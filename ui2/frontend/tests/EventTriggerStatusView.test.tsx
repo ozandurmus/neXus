@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { EventTriggerStatus, EventTriggerStatusUnitRow } from "../src/auth/adminApi";
-import { tabFromUrl } from "../src/screens/OperationsScreen";
-import { EventTriggerStatusBody, EventTriggerStatusView, moreLine } from "../src/screens/eventtrigger/EventTriggerStatusView";
-import { describeKillSwitchBanner } from "../src/screens/eventtrigger/eventTriggerModel";
+import { tabFromUrl } from "../src/product-modules/operations/OperationsScreen";
+import { EventTriggerStatusBody, EventTriggerStatusView, moreLine } from "../src/product-modules/operations/eventtrigger/EventTriggerStatusView";
+import { describeKillSwitchBanner } from "../src/product-modules/operations/eventtrigger/eventTriggerModel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const NOW = new Date("2026-12-01T12:00:00Z");

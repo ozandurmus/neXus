@@ -5,8 +5,8 @@ import type { CpFailoverRun, CpFailoverUnit } from "../src/auth/adminApi";
 const api = vi.hoisted(() => ({ detail: vi.fn() }));
 vi.mock("../src/auth/adminApi", () => ({ getCpFailoverRun: api.detail, resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn() }));
 const csv = vi.hoisted(() => ({ download: vi.fn() }));
-vi.mock("../src/screens/DeviceShared", async importOriginal => ({ ...(await importOriginal<typeof import("../src/screens/DeviceShared")>()), downloadText: csv.download }));
-const { FailoverHistory, runOutcomeWord, runOutcomeFilterValue, UNRECOGNISED_OUTCOME } = await import("../src/screens/failover/FailoverHistory");
+vi.mock("../src/ui-kit/csv", async importOriginal => ({ ...(await importOriginal<typeof import("../src/ui-kit/csv")>()), downloadText: csv.download }));
+const { FailoverHistory, runOutcomeWord, runOutcomeFilterValue, UNRECOGNISED_OUTCOME } = await import("../src/product-modules/operations/failover/FailoverHistory");
 
 const unit = { clusterId: "c", unitId: "c", cluster_member_ref: "CLS-ROMEO-01", vendor: "check_point", canApprove: true, canStart: true, canSchedule: false, masked: false, members: [] } as unknown as CpFailoverUnit;
 const run = (n: number, over: Partial<CpFailoverRun> = {}): CpFailoverRun => ({ runId: `run-${n}`, approvalId: "a", scheduledFor: `2026-11-${String(10 + n).padStart(2, "0")}T09:00:00Z`,

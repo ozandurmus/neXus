@@ -1,16 +1,16 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { CoverageTab } from "../src/screens/zonematrix/CoverageTab";
+import { CoverageTab } from "../src/product-modules/policy/zonematrix/CoverageTab";
 import {
   KNOWN_COVERAGE_ITEM_CODES, coverageItemText, coverageItemWords,
-} from "../src/screens/zonematrix/coverageItemWords";
-import { coverageVendorOptions, matchesCoverageVendor } from "../src/screens/zonematrix/coverageVendorFilter";
-import { UNKNOWN_VENDOR_VALUE } from "../src/screens/zonematrix/violationFilters";
+} from "../src/product-modules/policy/zonematrix/coverageItemWords";
+import { coverageVendorOptions, matchesCoverageVendor } from "../src/product-modules/policy/zonematrix/coverageVendorFilter";
+import { UNKNOWN_VENDOR_VALUE } from "../src/product-modules/policy/zonematrix/violationFilters";
 import type {
   SummaryNotEvaluated, SummaryPolicy, ZoneMatrixCan, ZoneMatrixSummaryResponse,
-} from "../src/screens/zonematrix/zoneMatrixApi";
-import type { ZoneSummaryHandle } from "../src/screens/zonematrix/zoneMatrixSummaryUi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
+import type { ZoneSummaryHandle } from "../src/product-modules/policy/zonematrix/zoneMatrixSummaryUi";
 
 /** Zone matrix delivery step AFD-4 (A.5 step 4): Coverage tab vendor filter and coverage item words. Synthetic values only. */
 const HASH = "b".repeat(64);

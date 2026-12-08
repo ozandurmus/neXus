@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3, m3Theme } from "../src/theme/m3Theme";
-import { PolicyScreen, collectionOutcome, progress, csvCell, collectedLabel, sourceStatusLabel, collectionStalled, runningLabel, collectionSummaryLine, usageRequest, oldestCollectedAt, snapshotDot } from "../src/screens/PolicyScreen";
-import { PolicyRuleTable, RULE_ROW_HEIGHT } from "../src/screens/PolicyRuleViewer";
+import { PolicyScreen, collectionOutcome, progress, csvCell, collectedLabel, sourceStatusLabel, collectionStalled, runningLabel, collectionSummaryLine, usageRequest, oldestCollectedAt, snapshotDot } from "../src/product-modules/policy/PolicyScreen";
+import { PolicyRuleTable, RULE_ROW_HEIGHT } from "../src/product-modules/policy/PolicyRuleViewer";
 import { loadErrorText } from "../e2e/safety";
 import { expandByText, openPicker, findButtonByText, findByAria, getFieldByLabel } from "./fastQueries";
 import type { PolicyMetadata, PolicyPage, PolicyRule, PolicyCollectionStatus } from "../src/auth/adminApi";

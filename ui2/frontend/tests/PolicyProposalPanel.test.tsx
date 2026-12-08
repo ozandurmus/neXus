@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyProposalPanel } from "../src/screens/PolicyProposalPanel";
-import { CHANGE_LIST_NOTICE, loadChangeList } from "../src/screens/policyInsightActions";
+import { PolicyProposalPanel } from "../src/product-modules/policy/PolicyProposalPanel";
+import { CHANGE_LIST_NOTICE, loadChangeList } from "../src/product-modules/policy/policyInsightActions";
 import type { PolicyProposalResponse } from "../src/auth/adminApi";
 
 const ref = (id: string, number: number, name: string) => ({ ruleId: id, ruleName: name, ruleNumber: number });

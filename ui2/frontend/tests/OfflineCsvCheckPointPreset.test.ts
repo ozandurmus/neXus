@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHECK_POINT_SPLUNK_PRESET, detectBindingMapping, detectMapping, presetName, suggestMapping } from "../src/screens/offlineCsv";
+import { CHECK_POINT_SPLUNK_PRESET, detectBindingMapping, detectMapping, presetName, suggestMapping } from "../src/product-modules/policy/offlineCsv";
 
 // Column NAMES only, taken from docs/design/ROU_CHECK_POINT_SPLUNK_EXPORT_MEASUREMENT_2026_11_30.md; no value of any export is in this file.
 const headers = ["_time", "time", "date", "source", "src", "src_ip", "dst", "dest", "dest_ip", "dest_port", "service", "proto", "transport", "protocol",

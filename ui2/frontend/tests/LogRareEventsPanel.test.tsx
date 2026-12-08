@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogRareAnswer, LogRareDetailAnswer, LogRareTemplate } from "../src/auth/adminApi";
-import { LogRareEventsPanel } from "../src/components/settings/LogRareEventsPanel";
-import { sourceLabel } from "../src/screens/DeviceLogsPanel";
-import { downloadText } from "../src/screens/DeviceShared";
+import { LogRareEventsPanel } from "../src/app-shell/admin/settings/LogRareEventsPanel";
+import { sourceLabel } from "../src/product-modules/inventory/DeviceLogsPanel";
+import { downloadText } from "../src/ui-kit/csv";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**
@@ -14,7 +14,7 @@ import { m3Theme } from "../src/theme/m3Theme";
  */
 const api = vi.hoisted(() => ({ list: vi.fn(), one: vi.fn(), masked: vi.fn(), read: vi.fn() }));
 
-vi.mock("../src/screens/DeviceShared", async (original) => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
+vi.mock("../src/ui-kit/csv", async (original) => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
   return { ...actual, getLogRareTemplates: api.list, getLogRareTemplate: api.one, responsesAreMasked: api.masked, getSystemLogText: api.read };

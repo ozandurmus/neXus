@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { interfacesFromConfiguration, interfacesNotCollected, interfacesSourceNote } from "../src/screens/InventoryPanels";
+import { interfacesFromConfiguration, interfacesNotCollected, interfacesSourceNote } from "../src/product-modules/inventory/InventoryPanels";
 
 /**
  * PO 2026-10-24 (replace_12): on PAN-OS 12 or later a firewall's interfaces come from the stored configuration. The

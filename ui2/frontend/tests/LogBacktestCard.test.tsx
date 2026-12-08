@@ -2,16 +2,16 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
-import { LogBacktestCard } from "../src/components/settings/LogBacktestCard";
-import type { BacktestDist, BacktestVendor, LogBacktestAnswer } from "../src/components/settings/logBacktestApi";
-import { capped, distText, parseDays } from "../src/components/settings/logBacktestModel";
+import { LogBacktestCard } from "../src/app-shell/admin/settings/LogBacktestCard";
+import type { BacktestDist, BacktestVendor, LogBacktestAnswer } from "../src/app-shell/admin/settings/logBacktestApi";
+import { capped, distText, parseDays } from "../src/app-shell/admin/settings/logBacktestModel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /** The Replay check card (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 and 6.3). Synthetic counts only. */
 const api = vi.hoisted(() => ({ run: vi.fn() }));
 
-vi.mock("../src/components/settings/logBacktestApi", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/components/settings/logBacktestApi")>();
+vi.mock("../src/app-shell/admin/settings/logBacktestApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/app-shell/admin/settings/logBacktestApi")>();
   return { ...actual, getLogBacktest: api.run };
 });
 

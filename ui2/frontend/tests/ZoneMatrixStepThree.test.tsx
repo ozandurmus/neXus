@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { clickWhenEnabled } from "./clickWhenEnabled";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import type {
   ZoneMatrixCan, ZoneMatrixEvaluationResponse, ZoneMatrixPoliciesResponse, ZoneVersionDetail, ZoneVersionSummary,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 const ACTIVE_SUMMARY: ZoneVersionSummary = {
   version_id: "v-active",

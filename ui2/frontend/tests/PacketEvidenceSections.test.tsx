@@ -14,8 +14,8 @@ import {
   ReferenceCompareSection,
   SessionsSection,
   UdpMediaSection,
-} from "../src/screens/packetanalysis/PacketEvidenceSections";
-import { PacketCaseWorkspace } from "../src/screens/packetanalysis/PacketCaseWorkspace";
+} from "../src/product-modules/operations/packetanalysis/PacketEvidenceSections";
+import { PacketCaseWorkspace } from "../src/product-modules/operations/packetanalysis/PacketCaseWorkspace";
 
 vi.mock("../src/auth/adminApi", async importOriginal => ({
   ...await importOriginal<typeof import("../src/auth/adminApi")>(),

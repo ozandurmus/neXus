@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { CollectionDetails } from "../src/screens/PolicyScreen";
-import { failureWords, failureLines, NO_DESCRIPTION } from "../src/screens/policyCollectionFailureWords";
+import { CollectionDetails } from "../src/product-modules/policy/PolicyScreen";
+import { failureWords, failureLines, NO_DESCRIPTION } from "../src/product-modules/policy/policyCollectionFailureWords";
 import type { PolicyCollectionStatus } from "../src/auth/adminApi";
 
 // The closed allowlist of PolicyPrivacy.failureCode, pinned literally (pattern codes with sample numbers).

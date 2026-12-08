@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import type { DeviceSummary } from "../src/auth/adminApi";
-import { DeviceList, isDeviceLive } from "../src/screens/InventoryScreen";
+import { DeviceList, isDeviceLive } from "../src/product-modules/inventory/InventoryScreen";
 
 function renderDevice(device: DeviceSummary) {
   return render(

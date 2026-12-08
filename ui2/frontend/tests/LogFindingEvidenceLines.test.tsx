@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { JobWindowContext } from "../src/ui-kit/JobWindow";
+import { JobWindowContext } from "../src/app-shell/JobWindow";
 import type { SystemLogTextPage } from "../src/auth/adminApi";
 
 const mocks = vi.hoisted(() => ({ read: vi.fn() }));
@@ -12,7 +12,7 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => ({
   getSystemLogText: mocks.read,
 }));
 
-import { LogFindingEvidenceLines, cliCommand, firstLine, pageLimit } from "../src/screens/LogFindingEvidenceLines";
+import { LogFindingEvidenceLines, cliCommand, firstLine, pageLimit } from "../src/product-modules/inventory/LogFindingEvidenceLines";
 
 /** Masked synthetic lines only (FW-TANGO-04, 192.0.2.x). */
 const page = (text: string, over: Partial<SystemLogTextPage> = {}): SystemLogTextPage => ({

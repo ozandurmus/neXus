@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { resetSharedApiCache, type ScriptRunSummary, type ScriptSummary } from "../src/auth/adminApi";
-import { CreateScriptDialog } from "../src/screens/ScriptCreateDialog";
-import { ScriptExecutionPanel } from "../src/screens/ScriptExecutionPanel";
-import { SCRIPT_MAIL_CONTENT_NOTE, describeRunNotification, notifySendsMail } from "../src/screens/ScriptFormHelpers";
+import { CreateScriptDialog } from "../src/product-modules/operations/ScriptCreateDialog";
+import { ScriptExecutionPanel } from "../src/product-modules/operations/ScriptExecutionPanel";
+import { SCRIPT_MAIL_CONTENT_NOTE, describeRunNotification, notifySendsMail } from "../src/product-modules/operations/ScriptFormHelpers";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution slice 3 (V266): the per-script "mail on failure only" option and the run-end notification outcome

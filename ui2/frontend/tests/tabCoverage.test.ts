@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 import ts from "typescript";
-import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/ui-kit/tabCoverage";
+import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/app-shell/tabCoverage";
 import { NAV_ENTRIES } from "../src/app-shell/navModel";
-import { SCREEN_IDS } from "../src/ui-kit/types";
+import { SCREEN_IDS } from "../src/contracts/screens";
 
-const sources = import.meta.glob("../src/screens/**/*.tsx", { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
+const sources = import.meta.glob(["../src/product-modules/**/*.tsx", "../src/app-shell/{Home,reports,admin}/**/*.tsx"], { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
 function labels(expression: ts.Node): string[] {
   if (ts.isStringLiteral(expression)) return [expression.text];
   if (ts.isConditionalExpression(expression)) return [...labels(expression.whenTrue), ...labels(expression.whenFalse)];
@@ -61,6 +61,6 @@ it("covers each screen/tab-list/label pair in the actual navigation definitions"
     .toEqual(ADMIN_PAGES.map(p => [p.heading, `?${p.query}`]));
   expect(SCREEN_HEADINGS.administration).toBe(ADMIN_PAGES[0].heading);
   for (const row of TAB_COVERAGE.filter(r => r.screen === "administration")) expect(ADMIN_PAGES).toContainEqual({ query: row.query, heading: row.heading });
-  const backups = sources["../src/screens/BackupScreen.tsx"];
+  const backups = sources["../src/product-modules/recovery/BackupScreen.tsx"];
   expect([...backups.matchAll(/\{chip\("[^"]+", "([^"]+)"/g)].map(m => m[1])).toEqual(BACKUP_SECTIONS);
 });

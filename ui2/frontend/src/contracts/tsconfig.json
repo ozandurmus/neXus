@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "../../.cache/tsc/out",
+    "tsBuildInfoFile": "../../.cache/tsc/contracts.tsbuildinfo"
+  },
+  "include": [
+    "./**/*.ts"
+  ]
+}

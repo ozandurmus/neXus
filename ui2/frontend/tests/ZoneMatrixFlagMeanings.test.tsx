@@ -2,15 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { clickWhenEnabled } from "./clickWhenEnabled";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import {
   KNOWN_ZONE_MATRIX_FLAGS, OUTSIDE_HEADLINE_LABEL, anyOutsideHeadline, flagMeaning,
-} from "../src/screens/zonematrix/zoneMatrixFlagMeanings";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixFlagMeanings";
 import type {
   EvaluationRuleRow, EvaluationWitness, SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixCan,
   ZoneMatrixEvaluationResponse, ZoneMatrixPoliciesResponse, ZoneMatrixSummaryResponse, ZoneVersionDetail,
   ZoneVersionSummary,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Zone Matrix finding flags say what they mean (docs/design/ZONE_MATRIX_CONTRACT.md 5.4 to 5.6, 7.2): a sentence as the

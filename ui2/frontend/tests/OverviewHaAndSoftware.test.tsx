@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EstateDetails, OverviewScreen, haReadinessSentence, reportedVersions } from "../src/screens/OverviewScreen";
+import { EstateDetails, OverviewScreen, haReadinessSentence, reportedVersions } from "../src/app-shell/Home/OverviewScreen";
 import type { DeviceSummary, OverviewView } from "../src/auth/adminApi";
 
 afterEach(() => vi.unstubAllGlobals());

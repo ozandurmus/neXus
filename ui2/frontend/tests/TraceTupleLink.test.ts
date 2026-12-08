@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { parseTraceTuple, traceTupleHref } from "../src/ui-kit/traceTupleLink";
-import { canonicalizeAppUrl, handleInAppLinkClick, isInAppNavigationHref, navigateTo, writeUrlParams } from "../src/ui-kit/urlParams";
+import { parseTraceTuple, traceTupleHref } from "../src/contracts/traceTupleLink";
+import { canonicalizeAppUrl, handleInAppLinkClick, isInAppNavigationHref, navigateTo, writeUrlParams } from "../src/app-shell/urlParams";
 
 const quad = (...octets: string[]) => octets.join(".");
 

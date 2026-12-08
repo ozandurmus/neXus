@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CutoverAssessmentPage } from "../src/screens/cutover/CutoverAssessmentPage";
-import { FORBIDDEN_PATTERN, REASON_SENTENCE } from "../src/screens/cutover/cutoverWording";
+import { CutoverAssessmentPage } from "../src/product-modules/policy/cutover/CutoverAssessmentPage";
+import { FORBIDDEN_PATTERN, REASON_SENTENCE } from "../src/product-modules/policy/cutover/cutoverWording";
 import { getCutoverAssessment, getCutoverFlows, getCutoverSegment, listDevices, type CutoverAssessmentView } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({

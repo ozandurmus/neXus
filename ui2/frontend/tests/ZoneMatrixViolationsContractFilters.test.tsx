@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import {
   NO_REASON_VALUE, UNKNOWN_VENDOR_VALUE,
   buildDeviceOptions, buildPolicySourceOptions, buildPolicyVendorByRunId, buildReasonOptions, buildVendorOptions,
   matchesFirstObserved, matchesViolationFilters, normalizePolicyStaleness, reasonLabel,
-} from "../src/screens/zonematrix/violationFilters";
-import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/violationFilters";
+import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /** Zone matrix step 4b-2: contract 7.1 client-side filters on the Violations tab. Synthetic values only. */
 const HASH = "d".repeat(64);

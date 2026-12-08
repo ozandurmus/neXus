@@ -3,7 +3,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PlatformHealthIndicator } from "../src/app-shell/PlatformHealthIndicator";
-import { SystemStatusPanel } from "../src/screens/SystemStatusPanel";
+import { SystemStatusPanel } from "../src/app-shell/admin/SystemStatusPanel";
 import { SessionContext } from "../src/auth/SessionContext";
 import * as api from "../src/auth/adminApi";
 import type { PodsView, SecurityScanSummaryView, StorageView } from "../src/auth/adminApi";

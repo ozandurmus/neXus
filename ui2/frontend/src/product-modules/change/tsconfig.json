@@ -1,0 +1,20 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "../../../.cache/tsc/out",
+    "tsBuildInfoFile": "../../../.cache/tsc/product-modules-change.tsbuildinfo"
+  },
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx"
+  ],
+  "exclude": [
+    "./tests/**"
+  ],
+  "references": [
+    {
+      "path": "../../contracts"
+    }
+  ]
+}

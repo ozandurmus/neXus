@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { DirectorySettingsPanel, ldapOutcomeSentence } from "../src/components/settings/DirectorySettingsPanel";
+import { DirectorySettingsPanel, ldapOutcomeSentence } from "../src/app-shell/admin/settings/DirectorySettingsPanel";
 
 /** Synthetic only: example.local names and 192.0.2.x addresses. */
 const PEM = "-----BEGIN CERTIFICATE-----\nc3ludGhldGlj\n-----END CERTIFICATE-----";

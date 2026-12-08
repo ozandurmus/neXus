@@ -3,13 +3,13 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSharedApiCache } from "../src/auth/adminApi";
-import { CreateScriptDialog } from "../src/screens/ScriptCreateDialog";
+import { CreateScriptDialog } from "../src/product-modules/operations/ScriptCreateDialog";
 import {
   CHECKING_SENTENCE,
   NO_SCHEDULE_SENTENCE,
   SCHEDULE_PREVIEW_DEBOUNCE_MS,
   UNREADABLE_SENTENCE,
-} from "../src/screens/ScriptSchedulePreview";
+} from "../src/product-modules/operations/ScriptSchedulePreview";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const FIRES = [

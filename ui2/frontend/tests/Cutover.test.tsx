@@ -2,9 +2,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/App";
-import { CutoverScreen } from "../src/screens/CutoverScreen";
-import { CutoverAssessmentPage } from "../src/screens/cutover/CutoverAssessmentPage";
-import { FORBIDDEN_PATTERN, READINESS, REASON_SENTENCE, coverageText, reasonWords } from "../src/screens/cutover/cutoverWording";
+import { CutoverScreen } from "../src/product-modules/policy/CutoverScreen";
+import { CutoverAssessmentPage } from "../src/product-modules/policy/cutover/CutoverAssessmentPage";
+import { FORBIDDEN_PATTERN, READINESS, REASON_SENTENCE, coverageText, reasonWords } from "../src/product-modules/policy/cutover/cutoverWording";
 import { activeLeafId, groupOfLeaf } from "../src/app-shell/navModel";
 import {
   createCutoverSegment, getCutoverAssessment, getCutoverSettings, getCutoverFlows, getCutoverSegment, listCutoverSegments, listDevices, listPolicies, runCutoverAssessment,
@@ -366,7 +366,7 @@ describe("assessment page (ACI-1, ACI-6)", () => {
     // The Trace screen is a lazy chunk: its first import transforms a large module graph, which on a loaded machine takes longer
     // than the findBy window below. Load it first (same module the lazy import resolves, so it is cached afterwards); the whole
     // test stays bounded by the suite-wide testTimeout.
-    await import("../src/screens/TraceScreen");
+    await import("../src/product-modules/policy/TraceScreen");
     window.history.replaceState(null, "", `/?screen=cutover&segment=${SEGMENT_ID}&assessment=${ASSESSMENT_ID}`);
     render(<App />);
     const link = await screen.findByRole("link", { name: "Open Trace for this tuple (192.0.2.10 → 198.51.100.20 tcp/22)" });

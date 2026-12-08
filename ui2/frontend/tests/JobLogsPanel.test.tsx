@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { JobLogsPanel, MASKED_SEARCH_NOTE, MASKED_TARGET_SORT_NOTE, jobTargetLabel, localInputToIso } from "../src/screens/JobLogsPanel";
-import { jobTypeLabel } from "../src/jobs/jobTypeLabel";
+import { JobLogsPanel, MASKED_SEARCH_NOTE, MASKED_TARGET_SORT_NOTE, jobTargetLabel, localInputToIso } from "../src/product-modules/operations/JobLogsPanel";
+import { jobTypeLabel } from "../src/ui-kit/presenters";
 
 // The panel writes `?job=<id>` when a row opens; jsdom keeps the URL between tests, so it is reset here.
 /** The Failed state opens on the last seven days (UI review 2026-11-05, B6): its page request carries a `since`. */

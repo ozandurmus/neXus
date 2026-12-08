@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { SanitizerScreen, sanitizerBytes, sanitizerError } from "../src/screens/SanitizerScreen";
+import { SanitizerScreen, sanitizerBytes, sanitizerError } from "../src/product-modules/operations/SanitizerScreen";
 import * as api from "../src/auth/adminApi";
 import type { SanitizeJob, SanitizerInfo } from "../src/auth/adminApi";
 

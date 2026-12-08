@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReportsScreen } from "../src/screens/ReportsScreen";
+import { ReportsScreen } from "../src/app-shell/reports/ReportsScreen";
 import type { ReportCatalogue, ReportRunView } from "../src/auth/adminApi";
 
 /** ACI-01 on the Reports screen: CSV only, one assessment id instead of a date range, and a run opened from the assessment page. */

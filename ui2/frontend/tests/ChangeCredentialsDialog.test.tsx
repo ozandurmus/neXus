@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ChangeCredentialsDialog } from "../src/screens/DeviceChangeCredentialsDialog";
+import { ChangeCredentialsDialog } from "../src/shared-domain/ChangeCredentialsDialog";
 import type { DeviceSummary } from "../src/auth/adminApi";
 
 afterEach(() => vi.unstubAllGlobals());

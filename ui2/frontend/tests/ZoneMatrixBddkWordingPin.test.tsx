@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OverviewView } from "../src/auth/adminApi";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { OverviewScreen } from "../src/screens/OverviewScreen";
-import { buildAttention, type AttentionInputs, type SourceRead } from "../src/screens/overview/attentionRules";
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { OverviewScreen } from "../src/app-shell/Home/OverviewScreen";
+import { buildAttention, type AttentionInputs, type SourceRead } from "../src/app-shell/Home/attentionRules";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import type {
   SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixCan, ZoneMatrixEvaluationResponse, ZoneMatrixSummaryResponse,
   ZoneMatrixView, ZoneVersionDetail,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * ZM-30, the surface-wide half (docs/design/ZONE_MATRIX_CONTRACT.md 10.2, 6.1, 7.2): no surface shows "BDDK compliant",
@@ -55,9 +55,9 @@ describe("the forbidden set", () => {
 
 /** Every zone matrix screen file, the Overview row's two modules and the navigation entry (path -> source text). */
 const SURFACES: Record<string, string> = {
-  ...(import.meta.glob("../src/screens/zonematrix/*.{ts,tsx}", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
-  ...(import.meta.glob("../src/screens/overview/{attentionRules,zoneMatrixAttention}.ts", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
-  ...(import.meta.glob("../src/{app-shell/navModel,ui-kit/tabCoverage}.ts", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
+  ...(import.meta.glob("../src/product-modules/policy/zonematrix/*.{ts,tsx}", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
+  ...(import.meta.glob("../src/app-shell/Home/{attentionRules,zoneMatrixAttention}.ts", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
+  ...(import.meta.glob("../src/app-shell/{navModel,tabCoverage}.ts", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
 };
 
 /** Source text without comments (a comment is not shown to anyone); string literals and JSX text stay. */

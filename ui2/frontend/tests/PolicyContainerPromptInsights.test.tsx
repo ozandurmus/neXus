@@ -2,8 +2,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyContainerPrompt } from "../src/screens/PolicyContainerPrompt";
-import type { ContainerSummary } from "../src/screens/PolicyScreen";
+import { PolicyContainerPrompt } from "../src/product-modules/policy/PolicyContainerPrompt";
+import type { ContainerSummary } from "../src/product-modules/policy/PolicyScreen";
 
 afterEach(cleanup);
 const row = (n: number, vendor: string): ContainerSummary => ({ key: `k${n}`, sourceId: "s", sourceName: "MGR-ALPHA-01", vendor, containerId: `c${n}`,

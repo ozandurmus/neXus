@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CpFailoverResumeFacts, CpFailoverRun, CpFailoverRunDetail, CpFailoverUnit } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", () => ({ getCpFailoverRun: vi.fn(), resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn() }));
-const { resumeHistoryLine, resumeHistoryShort } = await import("../src/screens/failover/resumeHistoryLine");
-const { FailoverRunView, RUN_STEPS } = await import("../src/screens/failover/FailoverRunView");
-const { FailoverHistory } = await import("../src/screens/failover/FailoverHistory");
+const { resumeHistoryLine, resumeHistoryShort } = await import("../src/product-modules/operations/failover/resumeHistoryLine");
+const { FailoverRunView, RUN_STEPS } = await import("../src/product-modules/operations/failover/FailoverRunView");
+const { FailoverHistory } = await import("../src/product-modules/operations/failover/FailoverHistory");
 
 // Fixed instants only; nothing here reads the clock, the pin keeps it that way.
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-01T12:00:00Z")); });

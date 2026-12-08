@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { BackupScreen, toFleetRows } from "../src/screens/BackupScreen";
+import { BackupScreen, toFleetRows } from "../src/product-modules/recovery/BackupScreen";
 import type { BackupArtefact } from "../src/auth/adminApi";
 import { targetSummariesOf } from "./targetSummaries";
 

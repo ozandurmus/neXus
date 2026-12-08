@@ -17,7 +17,7 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => {
   };
 });
 
-import { DeviceWorkspaceScreen } from "../src/screens/DeviceWorkspaceScreen";
+import { DeviceWorkspaceScreen } from "../src/product-modules/inventory/DeviceWorkspaceScreen";
 
 function workspace(vendor_hint: string): DeviceWorkspaceView {
   return {

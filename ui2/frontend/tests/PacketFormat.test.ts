@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ApiError } from "../src/auth/adminApi";
-import { packetBytes, packetError } from "../src/screens/packetanalysis/packetFormat";
+import { packetBytes, packetError } from "../src/product-modules/operations/packetanalysis/packetFormat";
 
 const KB = 1024;
 const MB = KB * 1024;

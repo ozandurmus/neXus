@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ConfigurationScreen, groupByCluster } from "../src/screens/ConfigurationScreen";
+import { ConfigurationScreen, groupByCluster } from "../src/product-modules/inventory/ConfigurationScreen";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });

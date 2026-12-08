@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyChangesTab, SLOW_AFTER_MS } from "../src/screens/PolicyChangesTab";
+import { PolicyChangesTab, SLOW_AFTER_MS } from "../src/product-modules/policy/PolicyChangesTab";
 import type { PolicyChangesPage } from "../src/auth/adminApi";
 const page: PolicyChangesPage = {
   rows: [{ revision: "2", policyId: "p1", policyName: "POL-ALPHA-01", targets: [{ deviceId: "d1", name: "FW-TANGO-04", context: "", syncStatus: "UNKNOWN" }],

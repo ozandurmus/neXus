@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import type { CpFailoverSummary, CpFailoverUnit, HaPairViewFacts } from "../src/auth/adminApi";
 import { m3Theme } from "../src/theme/m3Theme";
-import { HaPairLine, haRoleWord } from "../src/screens/HaPairLine";
-import { HaReadinessList } from "../src/screens/HaReadinessList";
-import { FailoverDetail } from "../src/screens/failover/FailoverDetail";
+import { HaPairLine, haRoleWord } from "../src/product-modules/operations/HaPairLine";
+import { HaReadinessList } from "../src/product-modules/operations/HaReadinessList";
+import { FailoverDetail } from "../src/product-modules/operations/failover/FailoverDetail";
 
 const api = vi.hoisted(() => ({ units: vi.fn(), approvals: vi.fn(), runs: vi.fn(), detail: vi.fn(), readiness: vi.fn(), approve: vi.fn(), second: vi.fn(), start: vi.fn(),
   incidents: vi.fn(), release: vi.fn(), resume: vi.fn(), approveResume: vi.fn() }));

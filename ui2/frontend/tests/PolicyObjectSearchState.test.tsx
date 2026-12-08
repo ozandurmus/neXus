@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyObjectSearch } from "../src/screens/PolicyObjectSearch";
-import type { ContainerSummary } from "../src/screens/PolicyScreen";
+import { PolicyObjectSearch } from "../src/product-modules/policy/PolicyObjectSearch";
+import type { ContainerSummary } from "../src/product-modules/policy/PolicyScreen";
 
 const container = { key: "src1:c1", sourceId: "src1", sourceName: "MGR-BRAVO-01", containerId: "c1", containerName: "DG-TANGO-04" } as unknown as ContainerSummary;
 const sched = (end: string, known: boolean) => ({ kind: "one-time", start: null, end, windows: [], timezone: "UTC", timezoneKnown: known });

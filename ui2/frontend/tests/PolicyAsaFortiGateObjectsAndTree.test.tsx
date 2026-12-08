@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyDomainTab } from "../src/screens/PolicyDomainTabs";
-import { PolicyScreen } from "../src/screens/PolicyScreen";
+import { PolicyDomainTab } from "../src/product-modules/policy/PolicyDomainTabs";
+import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
 import { expandByText, openPicker, findButtonByText, findByAria } from "./fastQueries";
 import type { PolicyInventoryObject, PolicyMetadata, PolicyObjectPage, PolicyPage } from "../src/auth/adminApi";
 

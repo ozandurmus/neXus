@@ -2,8 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyRuleTable } from "../src/screens/PolicyRuleViewer";
-import { ruleTimeWords } from "../src/screens/policyRuleTime";
+import { PolicyRuleTable } from "../src/product-modules/policy/PolicyRuleViewer";
+import { ruleTimeWords } from "../src/product-modules/policy/policyRuleTime";
 import { useServerTableSort } from "../src/ui-kit/tableSort";
 import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySchedule, PolicySection } from "../src/auth/adminApi";
 

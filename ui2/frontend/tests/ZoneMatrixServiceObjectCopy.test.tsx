@@ -2,14 +2,14 @@ import { act, fireEvent, render, screen, within, waitFor } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { listPolicies, responsesAreMasked, type PolicyInventoryObject, type PolicyMetadata, type PolicyObject } from "../src/auth/adminApi";
-import { CellDetailPanel } from "../src/screens/zonematrix/MatrixCellDetail";
-import { MatrixTab } from "../src/screens/zonematrix/MatrixTab";
+import { CellDetailPanel } from "../src/product-modules/policy/zonematrix/MatrixCellDetail";
+import { MatrixTab } from "../src/product-modules/policy/zonematrix/MatrixTab";
 import {
   extractServiceObjectPorts,
   mergeCopiedServiceEntries,
   resolveServiceObjectPorts,
-} from "../src/screens/zonematrix/serviceObjectPorts";
-import type { ZoneMatrixCan, ZoneMatrixSummaryResponse, ZoneMatrixView, ZoneVersionDetail } from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/serviceObjectPorts";
+import type { ZoneMatrixCan, ZoneMatrixSummaryResponse, ZoneMatrixView, ZoneVersionDetail } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 const HASH_ACTIVE = "1111111111111111111111111111111111111111111111111111111111111111";
 const HASH_DRAFT = "2222222222222222222222222222222222222222222222222222222222222222";

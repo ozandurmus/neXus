@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CutoverNewAssessment, LOOKUP_VENDOR_HINTS, zoneNoun } from "../src/screens/cutover/CutoverNewAssessment";
+import { CutoverNewAssessment, LOOKUP_VENDOR_HINTS, zoneNoun } from "../src/product-modules/policy/cutover/CutoverNewAssessment";
 import { listDevices, listPolicies } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({

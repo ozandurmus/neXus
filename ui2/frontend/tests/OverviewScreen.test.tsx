@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { OverviewScreen, estateDevicesLabel, relativeAge } from "../src/screens/OverviewScreen";
+import { OverviewScreen, estateDevicesLabel, relativeAge } from "../src/app-shell/Home/OverviewScreen";
 import type { OverviewView } from "../src/auth/adminApi";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 

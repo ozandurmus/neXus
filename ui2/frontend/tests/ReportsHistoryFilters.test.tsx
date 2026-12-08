@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ReportsScreen } from "../src/screens/ReportsScreen";
+import { ReportsScreen } from "../src/app-shell/reports/ReportsScreen";
 import { listReportRuns, type ReportCatalogue, type ReportRunView } from "../src/auth/adminApi";
 
 /** Reports history filters (backlog reports_r1__history_filters): Report and State selects, Show more, the caption. Masked fixtures only. */

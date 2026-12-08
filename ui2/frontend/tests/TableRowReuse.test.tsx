@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { DeviceManagementPane } from "../src/screens/DeviceRegistryPanel";
-import { RoutesPanel } from "../src/screens/InventoryPanels";
+import { DeviceManagementPane } from "../src/app-shell/admin/DeviceRegistryPanel";
+import { RoutesPanel } from "../src/product-modules/inventory/InventoryPanels";
 import type { DeviceSummary, InventoryContext } from "../src/auth/adminApi";
 import { bodyRowsOf, getSortButton } from "./fastQueries";
 

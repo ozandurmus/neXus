@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BackupDeviations } from "../src/auth/adminApi";
-import { BackupDeviationCard, MajorDeviationList, configChangesHref, majorDeviationsByDevice } from "../src/screens/BackupDeviationCard";
-import { BackupScreen, withMajorDeviations, type BackupDeviceItem } from "../src/screens/BackupScreen";
-import { DeviceConfigurationPanels } from "../src/screens/ConfigurationPanels";
+import { BackupDeviationCard, MajorDeviationList, configChangesHref, majorDeviationsByDevice } from "../src/product-modules/recovery/BackupDeviationCard";
+import { BackupScreen, withMajorDeviations, type BackupDeviceItem } from "../src/product-modules/recovery/BackupScreen";
+import { DeviceConfigurationPanels } from "../src/product-modules/inventory/ConfigurationPanels";
 import { targetSummariesOf } from "./targetSummaries";
 
 // docs/design/BACKUP_MAJOR_DEVIATIONS_2026_10_23.md -- masked pseudonyms only, as the replay viewer sees them.

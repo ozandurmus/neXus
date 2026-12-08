@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { CpFailoverPanel, FailoverRun, errorText, failoverReadinessVerdict, runStep } from "../src/screens/CpFailoverPanel";
+import { CpFailoverPanel, FailoverRun, errorText, failoverReadinessVerdict, runStep } from "../src/product-modules/operations/CpFailoverPanel";
 import type { CpFailoverRunDetail } from "../src/auth/adminApi";
 const api = vi.hoisted(() => ({ units: vi.fn(), approvals: vi.fn(), runs: vi.fn(), detail: vi.fn(), readiness: vi.fn(), approve: vi.fn(), second: vi.fn(), start: vi.fn(),
   incidents: vi.fn(), release: vi.fn(), resume: vi.fn(), approveResume: vi.fn(), fgtSwitch: vi.fn() }));

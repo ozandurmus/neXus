@@ -10,8 +10,8 @@ import {
   PathDiagram,
   PathResultView,
   buildPathDiagramModel,
-} from "../src/screens/pathanalysis/PathResultView";
-import { explain } from "../src/screens/pathanalysis/pathWords";
+} from "../src/product-modules/policy/pathanalysis/PathResultView";
+import { explain } from "../src/product-modules/policy/pathanalysis/pathWords";
 import { PathAnalysisPreview } from "../src/preview/PathAnalysisPreview";
 import {
   PATH_ALLOWED,
@@ -22,7 +22,7 @@ import {
   PATH_VALIDATION_COMPLETE,
   tangoHop,
 } from "../src/preview/pathPreviewData";
-import type { PathVerification } from "../src/screens/pathanalysis/usePathValidation";
+import type { PathVerification } from "../src/product-modules/policy/pathanalysis/usePathValidation";
 import * as api from "../src/auth/adminApi";
 import type { PathResult, TopologySnapshotView } from "../src/auth/adminApi";
 

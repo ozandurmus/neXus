@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CutoverAssessmentPage } from "../src/screens/cutover/CutoverAssessmentPage";
-import { FORBIDDEN_PATTERN } from "../src/screens/cutover/cutoverWording";
+import { CutoverAssessmentPage } from "../src/product-modules/policy/cutover/CutoverAssessmentPage";
+import { FORBIDDEN_PATTERN } from "../src/product-modules/policy/cutover/cutoverWording";
 import {
   generateReport, getCutoverAssessment, getCutoverFlows, getCutoverSegment, getReportCatalogue, listDevices,
   type CutoverAssessmentView, type ReportCatalogue, type ReportRunView,

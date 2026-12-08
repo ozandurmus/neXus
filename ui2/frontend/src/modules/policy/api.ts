@@ -1226,3 +1226,43 @@ export type RuleUsageLedgerReadiness = RuleUsageLedgerReadinessKnown | { state: 
 export function getRuleUsageLedgerReadiness(policy: string): Promise<RuleUsageLedgerReadiness> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/readiness`, "GET");
 }
+
+export interface ZoneMatrixCan {
+  readonly view_blocks: boolean;
+  readonly edit: boolean;
+  readonly publish: boolean;
+  readonly confirm_reference?: boolean;
+  readonly evaluate?: boolean;
+}
+
+export interface ZoneMatrixPolicyItem {
+  readonly id: string;
+  readonly name: string;
+  readonly vendor: string;
+  readonly source_id: string | null;
+  readonly source_name: string | null;
+  readonly container_id: string | null;
+  readonly container_name: string | null;
+  readonly collected_at: string | null;
+  readonly rule_count: number;
+  readonly target_count: number;
+}
+
+export interface ZoneMatrixNotEvaluatedItem {
+  readonly id: string;
+  readonly name: string;
+  readonly vendor: string;
+  readonly source_id: string | null;
+  readonly source_name: string | null;
+  readonly reason: string;
+}
+
+export interface ZoneMatrixPoliciesResponse {
+  readonly policies: readonly ZoneMatrixPolicyItem[];
+  readonly not_evaluated: readonly ZoneMatrixNotEvaluatedItem[];
+  readonly can: ZoneMatrixCan;
+}
+
+export function listZoneMatrixPolicies(): Promise<ZoneMatrixPoliciesResponse> {
+  return call("/api/v2/zone-matrix/policies", "GET");
+}

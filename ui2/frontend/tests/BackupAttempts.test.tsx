@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BackupAttempts } from "../src/screens/BackupAttempts";
-import { BackupScreen } from "../src/screens/BackupScreen";
-import { BackupPanel } from "../src/screens/InventoryPanels";
+import { BackupAttempts } from "../src/shared-domain/BackupAttempts";
+import { BackupScreen } from "../src/product-modules/recovery/BackupScreen";
+import { BackupPanel } from "../src/product-modules/inventory/InventoryPanels";
 import type { JobEventView } from "../src/auth/adminApi";
 import { targetSummariesOf } from "./targetSummaries";
 

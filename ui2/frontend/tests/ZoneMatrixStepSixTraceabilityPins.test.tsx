@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import type {
   SummaryFinding, SummaryHeadline, SummaryPolicy, SummaryResolvedFinding, ZoneMatrixSummaryResponse,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Round 2 traceability pins (docs/design/ZONE_MATRIX_CONTRACT.md sections 7.1, 7.2, 10.2; ZM-26 and ZM-36), over the wire

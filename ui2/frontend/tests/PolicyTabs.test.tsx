@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { openPicker } from "./fastQueries";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyScreen } from "../src/screens/PolicyScreen";
-import { PolicyDomainTab } from "../src/screens/PolicyDomainTabs";
+import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
+import { PolicyDomainTab } from "../src/product-modules/policy/PolicyDomainTabs";
 import type { PolicyMetadata } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "CP",

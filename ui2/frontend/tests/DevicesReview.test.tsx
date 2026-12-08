@@ -5,8 +5,8 @@ import { m3Theme } from "../src/theme/m3Theme";
 
 // The header's Platform identity panel remembers open/closed in the browser store (PO 2026-11-06): one test must not leave it open for the next.
 afterEach(() => { try { window.localStorage.clear(); } catch { /* a blocked store is fine */ } });
-import { InventoryScreen, clusterCounts, inventoryCsv } from "../src/screens/InventoryScreen";
-import { contentVersionText, isReportedZero, orderMembers } from "../src/screens/DeviceShared";
+import { InventoryScreen, clusterCounts, inventoryCsv } from "../src/product-modules/inventory/InventoryScreen";
+import { contentVersionText, isReportedZero, orderMembers } from "../src/product-modules/inventory/DeviceShared";
 import type { DeviceSummary } from "../src/auth/adminApi";
 
 function jsonResponse(status: number, body: unknown): Response {

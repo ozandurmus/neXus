@@ -21,7 +21,7 @@ import standalone_orchestrate as so  # noqa: E402
 
 E2E_DIR = ROOT / "ui2" / "frontend" / "e2e"
 COMPLIANCE = "ui2/worker-compliance/src/main/java/com/securityexpert/nexus/ui2/worker/compliance/Evaluator.java"
-BACKUP = "ui2/frontend/src/screens/BackupScreen.tsx"
+BACKUP = "ui2/frontend/src/product-modules/recovery/BackupScreen.tsx"
 PERSISTENCE = "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/Store.java"
 MIGRATION = "ui2/service/src/main/resources/db/migration/V999__synthetic.sql"
 

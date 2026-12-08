@@ -13,7 +13,7 @@ import {
   resolveScheduleZone,
   stemFromFileName,
   validateFiveFieldCronShape,
-} from "../src/screens/ScriptFormHelpers";
+} from "../src/product-modules/operations/ScriptFormHelpers";
 
 function makeRunSummary(overrides: Partial<ScriptRunSummary> = {}): ScriptRunSummary {
   return {

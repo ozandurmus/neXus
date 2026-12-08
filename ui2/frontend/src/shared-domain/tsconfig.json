@@ -1,0 +1,26 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "../../.cache/tsc/out",
+    "tsBuildInfoFile": "../../.cache/tsc/shared-domain.tsbuildinfo"
+  },
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx"
+  ],
+  "references": [
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../ui-kit"
+    },
+    {
+      "path": "../modules"
+    },
+    {
+      "path": "../app-shell/tsconfig.core.json"
+    }
+  ]
+}

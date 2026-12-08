@@ -1,7 +1,7 @@
 import { test, expect, visit, browserGet } from "./fixtures";
 import type { DeviceSummary, DeviceComplianceResult, JobPageView } from "../src/auth/adminApi";
 
-test("Inventory: opens a device and every available detail tab including Interfaces and Configuration", { tag: ["@module-devices", "@module-configuration"] }, async ({ page, safety }) => {
+test("Inventory: opens a device and every available detail tab including Interfaces and Configuration", { tag: ["@mod-inventory", "@module-devices", "@module-configuration"] }, async ({ page, safety }) => {
   await visit(page, "screen=inventory", "Devices");
   const devices = await browserGet<{ devices: DeviceSummary[] }>(page, "/devices");
   expect(devices.status).toBe(200);
@@ -28,7 +28,7 @@ test("Inventory: opens a device and every available detail tab including Interfa
   }
 });
 
-test("Inventory: Check Point failover units use the device list's VS names", { tag: ["@module-devices", "@module-operations"] }, async ({ page, safety }) => {
+test("Inventory: Check Point failover units use the device list's VS names", { tag: ["@mod-inventory", "@mod-operations", "@module-devices", "@module-operations"] }, async ({ page, safety }) => {
   await visit(page, "screen=inventory", "Devices");
   const devices = await browserGet<{ devices: DeviceSummary[] }>(page, "/devices");
   expect(devices.status).toBe(200);
@@ -54,7 +54,7 @@ test("Inventory: Check Point failover units use the device list's VS names", { t
 });
 
 for (const [vendor, label] of [["check_point", "Check Point"], ["palo_alto", "Palo Alto"], ["fortinet", "FortiGate"], ["cisco_asa", "Cisco ASA"]]) {
-  test(`Compliance: shows a control assigned to at least one ${label} device`, { tag: ["@module-compliance"] }, async ({ page, safety }) => {
+  test(`Compliance: shows a control assigned to at least one ${label} device`, { tag: ["@mod-inventory", "@module-compliance"] }, async ({ page, safety }) => {
     await visit(page, "screen=compliance", "Compliance");
     const devices = await browserGet<{ devices: DeviceSummary[] }>(page, "/devices");
     expect(devices.status).toBe(200);
@@ -77,14 +77,14 @@ for (const [vendor, label] of [["check_point", "Check Point"], ["palo_alto", "Pa
   });
 }
 
-test("Operations Jobs: lists at least one job", { tag: ["@module-operations"] }, async ({ page, safety }) => {
+test("Operations Jobs: lists at least one job", { tag: ["@mod-operations", "@module-operations"] }, async ({ page, safety }) => {
   await visit(page, "screen=operations", "Operations");
   await page.getByRole("tablist", { name: "Operations sections" }).getByRole("tab", { name: "Jobs", exact: true }).click();
   await expect(page.getByRole("table", { name: "Job logs" }).getByRole("row").nth(1)).toBeVisible();
   await safety.checkpoint();
 });
 
-test("Backups: lists at least one enabled backup target", { tag: ["@module-backup"] }, async ({ page, safety }) => {
+test("Backups: lists at least one enabled backup target", { tag: ["@mod-recovery", "@module-backup"] }, async ({ page, safety }) => {
   await visit(page, "screen=backups", "Backups");
   await page.getByRole("button", { name: /^Targets · \d+$/ }).click();
   // A role that cannot change the target (aiview) sees plain target text (role="img"); a role that can sees the switch (UI review 2026-12-07, X10).
@@ -94,7 +94,7 @@ test("Backups: lists at least one enabled backup target", { tag: ["@module-backu
   await safety.checkpoint();
 });
 
-test("aiview: a listed backup job transcript GET is forbidden with HTTP 403", { tag: ["@module-backup", "@module-operations"] }, async ({ page, safety }) => {
+test("aiview: a listed backup job transcript GET is forbidden with HTTP 403", { tag: ["@mod-recovery", "@mod-operations", "@module-backup", "@module-operations"] }, async ({ page, safety }) => {
   const jobsResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v2/jobs"
     && new URL(response.url()).searchParams.get("job_type") === "backup");
   await visit(page, "screen=operations&tab=jobs&job_type=backup", "Operations");

@@ -66,12 +66,18 @@ describe("module import fence", () => {
     }
   });
 
-  it("the shell split is real: no ui-kit file imports app-shell or a screen", () => {
+  it("the shell split is real: no ui-kit file imports app-shell, contracts, shared-domain, or a product module", () => {
     for (const file of listSourceFiles("src/ui-kit")) {
       const source = readFileSync(`${FRONTEND_ROOT}/${file}`, "utf8");
       for (const match of source.matchAll(importPattern)) {
         const target = resolveImport(file, match[1]);
-        expect(target === null || (!target.startsWith("src/app-shell/") && !target.startsWith("src/screens/"))).toBe(true);
+        expect(
+          target === null
+            || (!target.startsWith("src/app-shell/")
+              && !target.startsWith("src/product-modules/")
+              && !target.startsWith("src/shared-domain/")
+              && !target.startsWith("src/contracts/")),
+        ).toBe(true);
       }
     }
   });

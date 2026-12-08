@@ -2,14 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
-import { LogAlertBudgetCard } from "../src/components/settings/LogAlertBudgetCard";
-import type { LogAlertBudgetAnswer } from "../src/components/settings/logBudgetApi";
+import { LogAlertBudgetCard } from "../src/app-shell/admin/settings/LogAlertBudgetCard";
+import type { LogAlertBudgetAnswer } from "../src/app-shell/admin/settings/logBudgetApi";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /** The alert-budget card (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.2). Synthetic counts only. */
 const api = vi.hoisted(() => ({ read: vi.fn() }));
 
-vi.mock("../src/components/settings/logBudgetApi", () => ({ getLogAlertBudget: api.read }));
+vi.mock("../src/app-shell/admin/settings/logBudgetApi", () => ({ getLogAlertBudget: api.read }));
 
 function answer(over: Partial<LogAlertBudgetAnswer> = {}): LogAlertBudgetAnswer {
   return {

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogCatalogTemplatesAnswer, LogRareDetailAnswer } from "../src/auth/adminApi";
-import { LogCatalogTemplatesSection } from "../src/components/settings/LogCatalogTemplatesSection";
+import { LogCatalogTemplatesSection } from "../src/app-shell/admin/settings/LogCatalogTemplatesSection";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**

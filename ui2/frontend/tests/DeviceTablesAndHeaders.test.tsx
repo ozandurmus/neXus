@@ -4,15 +4,18 @@ import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { JobWindowContext } from "../src/ui-kit/JobWindow";
+import { JobWindowContext } from "../src/app-shell/JobWindow";
 import { plural } from "../src/ui-kit/plural";
 import {
   ClusterDetailPanels, DeviceInventoryPanels, InterfacesPanel, RoutesPanel, haStatement, interfaceRouteCounts, interfaceRouteLabel, ROUTES_PAGE_SIZE,
-} from "../src/screens/InventoryPanels";
-import { DeviceIdentityTable } from "../src/screens/DeviceShared";
-import { InventoryScreen } from "../src/screens/InventoryScreen";
+} from "../src/product-modules/inventory/InventoryPanels";
+import { DeviceIdentityTable } from "../src/product-modules/inventory/DeviceShared";
+import { InventoryScreen } from "../src/product-modules/inventory/InventoryScreen";
 import { bodyRowsOf, cellsOf, getByAria, getSortButton } from "./fastQueries";
 import type { DeviceSummary, InventoryContext } from "../src/auth/adminApi";
+import { registerClusterFailoverPanel } from "../src/shared-domain/moduleSlots";
+import { CpFailoverPanel as RegisteredCpFailoverPanel } from "../src/product-modules/operations/CpFailoverPanel";
+registerClusterFailoverPanel(RegisteredCpFailoverPanel);
 
 /**
  * UI review 2026-10-18: F-5 (tables that fit), F-15 (routes paged at 50), F-7 (one suffix rule and one Collect now per

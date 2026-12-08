@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BackupDeviations } from "../src/auth/adminApi";
-import { MajorDeviationList, groupSimultaneousDeviations, majorDeviationsByDevice } from "../src/screens/BackupDeviationCard";
-import { BackupScreen, SCHEDULE_STALE_HOURS, scheduledBackupStaleWords } from "../src/screens/BackupScreen";
+import { MajorDeviationList, groupSimultaneousDeviations, majorDeviationsByDevice } from "../src/product-modules/recovery/BackupDeviationCard";
+import { BackupScreen, SCHEDULE_STALE_HOURS, scheduledBackupStaleWords } from "../src/product-modules/recovery/BackupScreen";
 import { targetSummariesOf } from "./targetSummaries";
 
 // UI review 2026-11-05, B2 (PO approved). Masked pseudonyms only, as the replay viewer sees them.

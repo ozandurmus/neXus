@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { decomposeIpRange } from "../src/screens/zonematrix/cidrDecomposition";
+import { decomposeIpRange } from "../src/product-modules/policy/zonematrix/cidrDecomposition";
 
 type Family = "IPV4" | "IPV6";
 

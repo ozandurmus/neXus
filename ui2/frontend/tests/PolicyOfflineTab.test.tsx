@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PolicyOfflineTab, offlineResultsCsv } from "../src/screens/PolicyOfflineTab";
+import { PolicyOfflineTab, offlineResultsCsv } from "../src/product-modules/policy/PolicyOfflineTab";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { detectMapping, parsePreview } from "../src/screens/offlineCsv";
+import { detectMapping, parsePreview } from "../src/product-modules/policy/offlineCsv";
 import { deleteOfflineAnalysis, getOfflineAnalysis, listOfflineAnalyses, uploadOfflineAnalysis, type OfflineAnalysisResult } from "../src/auth/adminApi";
 vi.mock("../src/auth/adminApi", () => ({ deleteOfflineAnalysis: vi.fn(), getOfflineAnalysis: vi.fn(), listOfflineAnalyses: vi.fn(), uploadOfflineAnalysis: vi.fn() }));
 const result: OfflineAnalysisResult = {

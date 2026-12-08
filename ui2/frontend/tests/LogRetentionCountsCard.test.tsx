@@ -2,14 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
-import { LogRetentionCountsCard } from "../src/components/settings/LogRetentionCountsCard";
-import type { LogRetentionAnswer, LogRetentionTable } from "../src/components/settings/logRetentionApi";
+import { LogRetentionCountsCard } from "../src/app-shell/admin/settings/LogRetentionCountsCard";
+import type { LogRetentionAnswer, LogRetentionTable } from "../src/app-shell/admin/settings/logRetentionApi";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /** The retention counts card (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 8.5 and 9). Synthetic counts only. */
 const api = vi.hoisted(() => ({ read: vi.fn() }));
 
-vi.mock("../src/components/settings/logRetentionApi", () => ({ getLogRetention: api.read }));
+vi.mock("../src/app-shell/admin/settings/logRetentionApi", () => ({ getLogRetention: api.read }));
 
 function table(store: string, over: Partial<LogRetentionTable> = {}): LogRetentionTable {
   return {

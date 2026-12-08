@@ -3,12 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme, m3 } from "../src/theme/m3Theme";
-import { DeviceInventoryPanels, ClusterDetailPanels } from "../src/screens/InventoryPanels";
-import { DeviceConfigurationDetail } from "../src/screens/ConfigurationDetail";
+import { DeviceInventoryPanels, ClusterDetailPanels } from "../src/product-modules/inventory/InventoryPanels";
+import { DeviceConfigurationDetail } from "../src/product-modules/inventory/ConfigurationDetail";
 import {
   HeaderStateRow, backupFact, clusterComplianceFact, clusterConfigChangedFact, complianceCounts, complianceFact, configChangedFact, readinessFact,
-} from "../src/screens/HeaderStatePills";
+} from "../src/product-modules/inventory/HeaderStatePills";
 import type { BackupArtefact, CpFailoverSummary, DeviceConfiguration, DeviceSummary } from "../src/auth/adminApi";
+import { registerClusterFailoverPanel } from "../src/shared-domain/moduleSlots";
+import { CpFailoverPanel as RegisteredCpFailoverPanel } from "../src/product-modules/operations/CpFailoverPanel";
+registerClusterFailoverPanel(RegisteredCpFailoverPanel);
 
 /**
  * The object header's state row, part 2 (UI product review 2026-10-18 §4.2, roadmap 2.1): Compliance · Config changed ·

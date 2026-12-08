@@ -12,7 +12,7 @@ import {
   stateTone,
   statusRowTone,
   unparsedCell,
-} from "../src/components/settings/logPipelineWords";
+} from "../src/app-shell/admin/settings/logPipelineWords";
 
 /** The words of the pipeline panel: every count says what it counts, UNKNOWN is never 0, nothing says healthy. Synthetic. */
 const base: LogPipelineStatus = {

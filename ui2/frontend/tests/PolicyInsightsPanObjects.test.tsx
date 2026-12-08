@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { MAX_SCOPE_ROWS, PolicyInsightsTab, scopeWord } from "../src/screens/PolicyInsightsTab";
+import { MAX_SCOPE_ROWS, PolicyInsightsTab, scopeWord } from "../src/product-modules/policy/PolicyInsightsTab";
 import type { PolicyInsight, PolicyInsightCounts, PolicyInsightsPage, PolicyPanObjects, PolicyPanObjectsScope } from "../src/auth/adminApi";
 
 /**

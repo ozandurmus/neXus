@@ -2,13 +2,13 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PathAnalysisScreen } from "../src/screens/PathAnalysisScreen";
-import { PathResultView } from "../src/screens/pathanalysis/PathResultView";
-import { pollDelay, type PathVerification, type ValidationState } from "../src/screens/pathanalysis/usePathValidation";
+import { PathAnalysisScreen } from "../src/product-modules/policy/PathAnalysisScreen";
+import { PathResultView } from "../src/product-modules/policy/pathanalysis/PathResultView";
+import { pollDelay, type PathVerification, type ValidationState } from "../src/product-modules/policy/pathanalysis/usePathValidation";
 import {
   UDP_NOTICE, VERIFY_EXPLANATION, classifyValidationFailure, countValidation, explainValidation, hopValidation, requestFromResult, summarise,
   windowTime,
-} from "../src/screens/pathanalysis/pathValidationWords";
+} from "../src/product-modules/policy/pathanalysis/pathValidationWords";
 import { PATH_ALLOWED, PATH_PARTIAL, PATH_VALIDATION_COMPLETE, PATH_VALIDATION_PENDING, bravoHop, tangoHop } from "../src/preview/pathPreviewData";
 import * as api from "../src/auth/adminApi";
 import type { ApiError, PathResult, PathValidation, PathValidationHop } from "../src/auth/adminApi";

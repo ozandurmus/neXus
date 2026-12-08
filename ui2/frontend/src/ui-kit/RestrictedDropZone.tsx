@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { m3 } from "../theme/m3Theme";
-import { ROLE_LOCK_LABEL } from "./actionAccess";
+import { ROLE_LOCK_LABEL } from "./gateContext";
 
 /**
  * The one drop zone a role that may not upload sees (UI review 2026-12-07, lane F): the same dashed outline as a live

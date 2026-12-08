@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReportsScreen, reportRunErrorText } from "../src/screens/ReportsScreen";
+import { ReportsScreen, reportRunErrorText } from "../src/app-shell/reports/ReportsScreen";
 import type { ReportCatalogue, ReportDocumentView, ReportRunView } from "../src/auth/adminApi";
 
 // Masked fixtures only (REPORTS_R1_CONTRACT.md "UI"): pseudonyms and 192.0.2.x.

@@ -5,7 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import {
   STATIC_ROUTE_R0_BADGE,
   StaticRoutePreviewPanel,
-} from "../src/screens/StaticRoutePreviewPanel";
+} from "../src/product-modules/operations/StaticRoutePreviewPanel";
 import type { StaticRoutePreviewRecord, StaticRouteTargetOption } from "../src/auth/adminApi";
 
 function withTheme(node: React.ReactElement) {

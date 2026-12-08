@@ -4,11 +4,11 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { resetSharedApiCache } from "../src/auth/apiClient";
-import { PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
+import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
 import {
   DEFAULT_UNUSED_DAYS, UNUSED_DAY_PILLS, basketKey, buildBasketItem, disabledObservation,
   loadBasket, loadSavedProposals, queueNotEvaluable, ruleKeyOf, savedProposalsKey, upsertBasketItems,
-} from "../src/screens/policyInsightActions";
+} from "../src/product-modules/policy/policyInsightActions";
 import type {
   InsightGrade,
   InsightType,

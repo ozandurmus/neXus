@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyObjectSearch, SEARCH_CONTAINER_CAP } from "../src/screens/PolicyObjectSearch";
-import { PolicyHygieneFleet } from "../src/screens/PolicyHygieneFleet";
-import { JobLogsPanel, topFailureReasons, FAILED_DEFAULT_HOURS } from "../src/screens/JobLogsPanel";
-import { installationSummary } from "../src/screens/policyFirewalls";
-import { policyTabFromSlug, type ContainerSummary } from "../src/screens/PolicyScreen";
+import { PolicyObjectSearch, SEARCH_CONTAINER_CAP } from "../src/product-modules/policy/PolicyObjectSearch";
+import { PolicyHygieneFleet } from "../src/product-modules/policy/PolicyHygieneFleet";
+import { JobLogsPanel, topFailureReasons, FAILED_DEFAULT_HOURS } from "../src/product-modules/operations/JobLogsPanel";
+import { installationSummary } from "../src/product-modules/policy/policyFirewalls";
+import { policyTabFromSlug, type ContainerSummary } from "../src/product-modules/policy/PolicyScreen";
 
 const themed = (node: React.ReactElement) => <ThemeProvider theme={m3Theme}>{node}</ThemeProvider>;
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); window.history.replaceState(null, "", "/"); });

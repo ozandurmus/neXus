@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   DECISION, DIRECTION, FORBIDDEN_PATTERN, FORBIDDEN_WORDS, READINESS, RESULT_TABS, STALE_REASON, TARGET_SOURCE,
   coverageText, decisionOf, directionOf, flagText, readinessOf, ruleText, targetSourceLabel,
-} from "../src/screens/cutover/cutoverWording";
+} from "../src/product-modules/policy/cutover/cutoverWording";
 
 /**
  * ACI-1 (ACI segmentation design section 11, step 1): no verdict, state, flag, reason or coverage sentence of the cutover

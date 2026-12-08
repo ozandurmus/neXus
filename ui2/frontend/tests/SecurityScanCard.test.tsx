@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { SecurityScanCard, mailWarning } from "../src/screens/SecurityScanCard";
+import { SecurityScanCard, mailWarning } from "../src/app-shell/admin/SecurityScanCard";
 import * as api from "../src/auth/adminApi";
 import type { SecurityScanSummaryView } from "../src/auth/adminApi";
 

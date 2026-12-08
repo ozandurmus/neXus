@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { openPicker } from "./fastQueries";
-import { PolicyScreen } from "../src/screens/PolicyScreen";
+import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
 import type { PolicyMetadata } from "../src/auth/adminApi";
 
 /** Policy > Installation and Objects with no container chosen (UI review 2026-10-18, P0-4B): a prompt and the container list, never a blank pane. */
