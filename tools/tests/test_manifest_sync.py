@@ -18,6 +18,8 @@ import module_deploy as deploy
 
 IMAGE = 'registry.example.invalid/image@sha256:' + 'a' * 64
 OLD = 'registry.example.invalid/image@sha256:' + 'b' * 64
+# A rollback target that differs from the running digest (OLD); a rollback to the running digest is skipped (G2119).
+PREVIOUS = 'registry.example.invalid/image@sha256:' + 'c' * 64
 
 
 def deployment(text):
@@ -128,8 +130,8 @@ def test_the_policy_manifest_is_validated_before_any_drain(monkeypatch):
 
 def test_a_rollback_restores_only_the_recorded_image(monkeypatch):
     events, diffs = cluster(monkeypatch)
-    deploy.replace('policy', OLD, 'synthetic-snapshot', 20, authorization='synthetic-approval', rollback=True)
-    assert any(args[-1] == 'policy=' + OLD for args, _ in events if 'set' in args)
+    deploy.replace('policy', PREVIOUS, 'synthetic-snapshot', 20, authorization='synthetic-approval', rollback=True)
+    assert any(args[-1] == 'policy=' + PREVIOUS for args, _ in events if 'set' in args)
     assert not applies(events) and not diffs, 'the forward manifest is not applied or diffed on rollback'
 
 
@@ -159,8 +161,8 @@ def test_other_deployments_apply_their_manifest_after_the_diff_keeping_live_repl
 @pytest.mark.parametrize('target', ['service', 'configuration', 'compliance'])
 def test_other_deployments_roll_back_by_image_only(monkeypatch, target):
     events, diffs = cluster(monkeypatch)
-    deploy.replace(target, OLD, 'synthetic-snapshot', 20, rollback=True)
-    assert any(args[-1] == target + '=' + OLD for args, _ in events if 'set' in args)
+    deploy.replace(target, PREVIOUS, 'synthetic-snapshot', 20, rollback=True)
+    assert any(args[-1] == target + '=' + PREVIOUS for args, _ in events if 'set' in args)
     assert not applies(events) and not diffs
 
 
@@ -201,10 +203,10 @@ def test_a_worker_rollback_restores_only_the_recorded_image_with_the_runtime_pat
             return json.dumps({'spec': {'template': {'spec': {'containers': [worker]}}}})
         return inner(*args, input=input, timeout=timeout)
     monkeypatch.setattr(deploy, 'run', run)
-    deploy.replace('worker', OLD, 'synthetic-snapshot', 20, rollback=True)
+    deploy.replace('worker', PREVIOUS, 'synthetic-snapshot', 20, rollback=True)
     assert not applies(events) and not diffs, 'the forward manifest is not applied or diffed on rollback'
     patch, = [args for args, _ in events if 'patch' in args]
-    assert json.loads(patch[-1])['spec']['template']['spec']['containers'][0]['image'] == OLD
+    assert json.loads(patch[-1])['spec']['template']['spec']['containers'][0]['image'] == PREVIOUS
 
 
 def test_every_claim_mounted_by_the_worker_and_other_synced_manifests_has_an_earlier_committed_pvc_manifest():

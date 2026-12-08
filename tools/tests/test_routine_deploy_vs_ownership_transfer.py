@@ -230,7 +230,9 @@ def test_drain_timeout_keeps_the_drain_on_rollback_earlier_fence_or_quarantine(m
     events, _ = _harness(monkeypatch, target, fallback=False, drain_fails=True,
                          prior_drain=case == 'prior_drain', quarantined=case == 'quarantined')
     with pytest.raises(deploy.Blocked, match='drain retained') as raised:
-        deploy.replace(target, IMAGE, 'synthetic-snapshot', 20, rollback=case == 'rollback')
+        # A rollback to a digest that differs from the running one is a real replacement (an identical digest is skipped).
+        deploy.replace(target, 'registry.example.invalid/image@sha256:' + 'c' * 64 if case == 'rollback' else IMAGE,
+                       'synthetic-snapshot', 20, rollback=case == 'rollback')
     assert raised.value.continuable
     assert ('cancel_drain',) not in events and ('cancel_general_drain',) not in events
 
@@ -338,3 +340,134 @@ def test_a_failing_restore_is_not_reported_complete(monkeypatch, tmp_path, capsy
     with pytest.raises(SystemExit) as raised:
         deploy.main()
     assert raised.value.code == 5 and "ROLLBACK: complete" not in capsys.readouterr().out
+
+
+# ---- G2119 (failure class 46): a replace that changes nothing never leaves a module drained ------------------------
+
+OTHER_IMAGE = 'registry.example.invalid/image@sha256:' + 'b' * 64
+
+
+def _unchanged_harness(monkeypatch, running, template_changes, pods_stop=False, prior_drain=False):
+    """replace('worker') with a pod that never stops on its own, on a fake clock (no real sleeping).
+    `running` is the digest the Deployment runs; `template_changes` makes the replace alter the pod template."""
+    state = {'now': 0.0, 'replaced': False}
+    queries, events = [], []
+
+    def run(*args, **kwargs):
+        events.append(args)
+        if 'jsonpath={.spec.replicas}' in args:
+            return '1'
+        if args[:5] == ('kubectl', '-n', 'ui2', 'get', 'pods'):
+            stopped = pods_stop and state['replaced']
+            return json.dumps({'items': [] if stopped else [{'metadata': {'uid': 'pod-1'}}]})
+        if 'jsonpath={.spec.template.spec.containers[0].image}' in args:
+            return running
+        if 'deployment/ui2-worker' in args and 'json' in args:
+            image = (IMAGE if running != IMAGE else OTHER_IMAGE) if state['replaced'] and template_changes else running
+            return json.dumps({'spec': {'template': {'spec': {'containers': [
+                {'name': 'worker', 'image': image, 'env': []}]}}}})
+        if 'patch' in args or 'set' in args or 'apply' in args:
+            state['replaced'] = True
+        return ''
+
+    def query(sql):
+        queries.append(sql)
+        if sql.startswith('select drain_requested'):
+            return 't' if prior_drain else 'f'
+        if sql.startswith('select (exists'):
+            return 'f'
+        if 'returning drain_generation' in sql:
+            return '666'
+        return 't'
+
+    monkeypatch.setattr(deploy, 'run', run)
+    monkeypatch.setattr(deploy, 'query', query)
+    monkeypatch.setattr(deploy, 'kubectl_diff', lambda manifest: False)
+    monkeypatch.setattr(deploy, 'ensure_mounted_claims', lambda *a: None)
+    monkeypatch.setattr(deploy, 'wait_drain', lambda *a: None)
+    monkeypatch.setattr(deploy, 'wait_heartbeat', lambda *a: None)
+    monkeypatch.setattr(deploy, 'module_e2e', lambda *a: events.append(('e2e',)))
+    monkeypatch.setattr(deploy.time, 'monotonic', lambda: state['now'])
+    monkeypatch.setattr(deploy.time, 'sleep', lambda seconds: state.__setitem__('now', state['now'] + max(seconds, 1)))
+    return events, queries
+
+
+def test_a_rollback_to_the_running_digest_issues_no_drain_and_no_replace(monkeypatch, capsys):
+    events, queries = _unchanged_harness(monkeypatch, IMAGE, template_changes=False)
+    result = deploy.replace('worker', IMAGE, 'synthetic-snapshot', 20, rollback=True)
+    assert result['unchanged'] and result['drain_generation'] is None and result['e2e'] == 'SKIPPED'
+    assert not any(sql.startswith('begin;') for sql in queries)
+    assert not any(a[:4] == ('kubectl', '-n', 'ui2', 'patch') or 'set' in a or 'scale' in a
+                   for a in events if a[:1] == ('kubectl',))
+    assert ('e2e',) not in events
+    out = capsys.readouterr().out
+    assert 'ROLLBACK: unchanged worker' in out and '"unchanged": true' in out
+
+
+def test_a_replace_that_leaves_the_pod_unchanged_lifts_this_releases_drain(monkeypatch, capsys):
+    """The 2026-12-08 incident: same pod template, old pod never stops; the drain must not stay."""
+    events, queries = _unchanged_harness(monkeypatch, IMAGE, template_changes=False)
+    result = deploy.replace('worker', IMAGE, 'synthetic-snapshot', 20)
+    assert result['unchanged'] and result['drain_generation'] == 666
+    lift = [sql for sql in queries if 'drain_requested=false' in sql and 'drain_generation=666' in sql]
+    assert len(lift) == 1 and "module='general'" in lift[0]
+    assert ('e2e',) not in events
+    assert 'replace changed nothing' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('case', ['prior_drain', 'quarantined'])
+def test_an_unchanged_replace_keeps_an_earlier_fence_or_quarantine(monkeypatch, case):
+    events, queries = _unchanged_harness(monkeypatch, IMAGE, template_changes=False, prior_drain=case == 'prior_drain')
+    if case == 'quarantined':
+        monkeypatch.setattr(deploy, 'quarantine_holds', lambda *a: True)
+    result = deploy.replace('worker', IMAGE, 'synthetic-snapshot', 20)
+    assert result['unchanged']
+    assert not any('drain_requested=false' in sql for sql in queries)
+
+
+def test_a_real_rollback_still_drains_and_stays_blocked_when_the_old_pod_does_not_stop(monkeypatch):
+    events, queries = _unchanged_harness(monkeypatch, OTHER_IMAGE, template_changes=True)
+    with pytest.raises(deploy.Blocked, match='old owner did not stop; drain retained'):
+        deploy.replace('worker', IMAGE, 'synthetic-snapshot', 20, rollback=True)
+    assert any('drain_generation=drain_generation+1' in sql for sql in queries)
+    assert not any('drain_requested=false' in sql for sql in queries), 'a real replacement keeps its drain'
+
+
+def test_a_real_forward_replace_with_a_stuck_old_pod_stays_blocked(monkeypatch):
+    _, queries = _unchanged_harness(monkeypatch, OTHER_IMAGE, template_changes=True)
+    with pytest.raises(deploy.Blocked, match='old owner did not stop; drain retained'):
+        deploy.replace('worker', IMAGE, 'synthetic-snapshot', 20)
+    assert not any('drain_requested=false' in sql for sql in queries)
+
+
+def test_an_unreadable_template_never_counts_as_unchanged(monkeypatch):
+    _unchanged_harness(monkeypatch, IMAGE, template_changes=False)
+    monkeypatch.setattr(deploy, 'pod_template', lambda target: None)
+    with pytest.raises(deploy.Blocked, match='old owner did not stop'):
+        deploy.replace('worker', IMAGE, 'synthetic-snapshot', 20)
+
+
+def test_the_rollback_counts_unchanged_modules_and_still_runs_the_deferred_e2e(monkeypatch, tmp_path, capsys):
+    """edges mode: a changed middle step defers its e2e; an unchanged last step must not lose it."""
+    done, e2es = [], []
+
+    def replace(target, image, *args, **kwargs):
+        done.append(target)
+        if target == 'worker':
+            result = {'module': target, 'unchanged': True, 'e2e': 'SKIPPED'}
+            if not kwargs.get('defer_e2e'):
+                print(json.dumps(result))
+            return result
+        if kwargs.get('defer_e2e'):
+            return {'module': target, 'e2e': 'PASS'}
+    import release_snapshot
+    monkeypatch.setattr(release_snapshot, 'load_snapshot', lambda directory: _snapshot('service', 'packet-analysis', 'worker'))
+    _live(monkeypatch, {'service': 1, 'packet-analysis': 1, 'worker': 1})
+    monkeypatch.setattr(deploy, 'replace', replace)
+    monkeypatch.setattr(deploy, 'module_e2e', lambda commit=None: e2es.append(commit))
+    monkeypatch.setattr(deploy, 'ownership_preflight', lambda t, *a: t)
+    monkeypatch.setattr(sys, 'argv', ['module_deploy.py', '--rollback', '--rollback-e2e', 'edges', '--targets',
+                                      'service packet-analysis worker', '--snapshot', str(tmp_path / '20261208T000000Z_abc')])
+    deploy.main()
+    assert done == ['service', 'packet-analysis', 'worker'] and e2es == [None]
+    assert 'ROLLBACK: complete (2 restored, 0 skipped, 1 unchanged)' in capsys.readouterr().out
