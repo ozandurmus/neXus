@@ -30,7 +30,7 @@ function screenHits(term: string, session: NavSessionGrants | null): Hit[] {
   const out: Hit[] = [];
   const seen = new Set<string>();
   for (const leaf of NAV_LEAVES) {
-    if (!leaf.label.toLowerCase().includes(term) || !leafShown(leaf, session?.permissions, "") || seen.has(leaf.href)) continue;
+    if (!leaf.label.toLowerCase().includes(term) || !leafShown(leaf, session, "") || seen.has(leaf.href)) continue;
     seen.add(leaf.href);
     const where = groupOfLeaf(leaf.id)?.label ?? "Screen";
     out.push({ kind: "screen", label: leaf.label, sub: leafLocked(leaf, session) ? `${where} · locked` : where, href: leaf.href });

@@ -17,7 +17,8 @@ import { StatePanel, Ts, isRestricted } from "../../ui-kit/States";
 import { useDisplayMode } from "../../ui-kit/displayMode";
 import { DISPLAY_TZ_LABEL, formatStamp, formatUtc, relativeAge } from "../../ui-kit/time";
 import { MONO, m3 } from "../../theme/m3Theme";
-import { getChangeFeed, getComplianceControls, getLifecycle, getOverview, listCpFailoverSummary, listDevices, type ChangeFeedPage, type ComplianceControlItem, type CpFailoverSummary, type DeviceSummary, type CountTile, type EvidenceChip, type FailureReason, type LifecycleFleet, type OverviewView, type VersionSlice } from "../../auth/adminApi";
+import { getChangeFeed, getComplianceControls, getLifecycle, getOverview, listCpFailoverSummary, listDevices, listTargetSummaries, targetSummaryAsDevice, type ChangeFeedPage, type ComplianceControlItem, type CpFailoverSummary, type DeviceSummary, type CountTile, type EvidenceChip, type FailureReason, type LifecycleFleet, type OverviewView, type VersionSlice } from "../../auth/adminApi";
+import { parseEntitledModules } from "../../contracts/modules";
 import { useSession } from "../../auth/SessionContext";
 import { planeGranted } from "../actionAccess";
 import { EXEC } from "./EstateMap";
@@ -352,6 +353,8 @@ export function OverviewScreen() {
   const session = useSession();
   const permissions = session?.permissions;
   const planesKey = (permissions ?? []).join(",");
+  const hasExplicitEntitled = session?.entitledModules !== undefined;
+  const entitledKey = hasExplicitEntitled ? parseEntitledModules(session?.entitledModules).join(",") : null;
   const [ha, setHa] = useState<HaOverview | "loading" | "unknown">("loading");
   const [failover, setFailover] = useState<SourceRead<{ devices: readonly DeviceSummary[]; rows: readonly CpFailoverSummary[] }> | null>(null);
   const [lifecycle, setLifecycle] = useState<SourceRead<LifecycleFleet> | null>(null);
@@ -362,49 +365,67 @@ export function OverviewScreen() {
     const settle = <T,>(p: Promise<T>): Promise<SourceRead<T>> => p.then(
       (value) => ({ state: "ok", value }) as SourceRead<T>,
       (e: unknown) => ({ state: isRestricted(e) ? "restricted" : "failed" }) as SourceRead<T>);
-    Promise.all([settle(listDevices()), settle(listCpFailoverSummary())]).then(([dv, fo]) => {
-      if (!active) return;
-      const devices = dv.state === "ok" && Array.isArray(dv.value?.devices) ? dv.value.devices : null;
-      const rows = fo.state === "ok" && Array.isArray(fo.value) ? fo.value : null;
-      if (!devices || !rows) {
-        setHa("unknown");
-        setFailover(fo.state === "restricted" ? { state: "restricted" } : { state: "failed" });
-        return;
-      }
-      setFailover({ state: "ok", value: { devices, rows } });
-      const byRef: Record<string, typeof rows> = {};
-      for (const row of rows) (byRef[row.cluster_member_ref] ??= []).push(row);
-      const items = haReadinessItems(groupClusters(devices), byRef);
-      const fresh = readinessFreshness(items, new Date());
-      const newestOf = (status: string) => items.filter((i) => i.status === status).map((i) => i.base?.readiness?.observedAt)
-        .filter((t): t is string => Boolean(t)).sort().at(-1) ?? null;
-      setHa({ ...readinessCounts(items), evaluated: fresh.evaluatedAts.length, stale: fresh.staleAts.length, mostlyStale: fresh.mostlyStale,
-        notReadyAt: newestOf("NOT_READY"), unknownAt: newestOf("UNKNOWN") });
-    });
     const grants = planesKey ? planesKey.split(",") : undefined;
-    if (sourceWanted("lifecycle", grants)) settle(getLifecycle()).then((r) => {
+    const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
+
+    if (sourceWanted("failover", grants, entitled)) {
+      const readTargets =
+        entitled !== undefined && !entitled.includes("inventory")
+          ? listTargetSummaries().then((r) => ({ devices: (r.targets ?? []).map(targetSummaryAsDevice) }))
+          : listDevices();
+      Promise.all([settle(readTargets), settle(listCpFailoverSummary())]).then(([dv, fo]) => {
+        if (!active) return;
+        const devices = dv.state === "ok" && Array.isArray(dv.value?.devices) ? dv.value.devices : null;
+        const rows = fo.state === "ok" && Array.isArray(fo.value) ? fo.value : null;
+        if (!devices || !rows) {
+          setHa("unknown");
+          setFailover(fo.state === "restricted" ? { state: "restricted" } : { state: "failed" });
+          return;
+        }
+        setFailover({ state: "ok", value: { devices, rows } });
+        const byRef: Record<string, typeof rows> = {};
+        for (const row of rows) (byRef[row.cluster_member_ref] ??= []).push(row);
+        const items = haReadinessItems(groupClusters(devices), byRef);
+        const fresh = readinessFreshness(items, new Date());
+        const newestOf = (status: string) => items.filter((i) => i.status === status).map((i) => i.base?.readiness?.observedAt)
+          .filter((t): t is string => Boolean(t)).sort().at(-1) ?? null;
+        setHa({ ...readinessCounts(items), evaluated: fresh.evaluatedAts.length, stale: fresh.staleAts.length, mostlyStale: fresh.mostlyStale,
+          notReadyAt: newestOf("NOT_READY"), unknownAt: newestOf("UNKNOWN") });
+      });
+    } else {
+      setHa("unknown");
+      setFailover({ state: "skipped" });
+    }
+
+    if (sourceWanted("lifecycle", grants, entitled)) settle(getLifecycle()).then((r) => {
       if (active) setLifecycle(r.state === "ok" && !Array.isArray(r.value?.devices) ? { state: "failed" } : r);
     });
     else setLifecycle({ state: "skipped" });
-    if (sourceWanted("changes", grants)) {
+    if (sourceWanted("changes", grants, entitled)) {
       settle(getChangeFeed({ from: new Date(Date.now() - CHANGE_WINDOW_DAYS * 86_400_000).toISOString(), kinds: ["USER"], limit: 200 })).then((r) => {
         if (active) setChanges(r.state === "ok" && !Array.isArray(r.value?.events) ? { state: "failed" } : r);
       });
     } else setChanges({ state: "skipped" });
-    // The stored zone matrix summary (contract 7.2): read only for a session with the Policy plane, so no refused request is made.
-    if (sourceWanted("zonematrix", grants)) settle(getZoneMatrixSummaryForOverview()).then((r) => { if (active) setZoneMatrix(r); });
+    // The stored zone matrix summary (contract 7.2): read only for a session entitled to Policy Manager, so no refused request is made.
+    if (sourceWanted("zonematrix", grants, entitled)) settle(getZoneMatrixSummaryForOverview()).then((r) => { if (active) setZoneMatrix(r); });
     else setZoneMatrix({ state: "skipped" });
     return () => { active = false; };
-  }, [planesKey]);
+  }, [planesKey, entitledKey]);
 
   const load = useCallback(() => {
+    const grants = planesKey ? planesKey.split(",") : undefined;
+    const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
     getOverview().then((d) => {
       setData(d); setError(null);
-      getComplianceControls().then((r) => setControls(Array.isArray(r?.controls) ? r.controls : null)).catch(() => setControls(null));
+      if (sourceWanted("compliance", grants, entitled)) {
+        getComplianceControls().then((r) => setControls(Array.isArray(r?.controls) ? r.controls : null)).catch(() => setControls(null));
+      } else {
+        setControls(null);
+      }
     })
       .catch((e: { status?: number; message?: string }) => setError({
         message: e?.message ?? `The overview could not be read (status ${e?.status ?? "?"})`, restricted: isRestricted(e) }));
-  }, []);
+  }, [planesKey, entitledKey]);
 
   useEffect(() => {
     load();
@@ -414,24 +435,27 @@ export function OverviewScreen() {
     return () => { clearInterval(t); window.removeEventListener("focus", onFocus); };
   }, [load]);
 
-  // The attention list (design note §3), once every source has answered; recomputed when any read changes.
-  const attention = useMemo(() => (data && failover && lifecycle && changes && zoneMatrix
-    ? buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, controls }, planesKey ? planesKey.split(",") : undefined)
-    : null), [data, failover, lifecycle, changes, zoneMatrix, controls, planesKey]);
+  // The cross-module attention list, once every source has answered; filtered to the session's entitled modules.
+  const attention = useMemo(() => {
+    if (!data || !failover || !lifecycle || !changes || !zoneMatrix) return null;
+    const grants = planesKey ? planesKey.split(",") : undefined;
+    const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
+    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, controls }, grants, entitled);
+  }, [data, failover, lifecycle, changes, zoneMatrix, controls, planesKey, entitledKey]);
 
   if (error) {
     return (
       <ScreenRoot>
-        <ScreenHeader title="Overview" subtitle="The overview could not be read" />
+        <ScreenHeader title="Home" subtitle="The overview could not be read" />
         {error.restricted
-          ? <StatePanel variant="restricted" title="Overview" body="This account cannot view the overview." />
+          ? <StatePanel variant="restricted" title="Home" body="This account cannot view the overview." />
           : <StatePanel variant="error" title="Overview unavailable" body="The overview could not be read. It retries every 60 s." code={error.message}
               action={<Link component="button" onClick={load}>Retry</Link>} />}
       </ScreenRoot>
     );
   }
   if (!data) {
-    return <ScreenRoot><ScreenHeader title="Overview" subtitle="Reading the fleet…" /></ScreenRoot>;
+    return <ScreenRoot><ScreenHeader title="Home" subtitle="Reading the fleet…" /></ScreenRoot>;
   }
 
   // Every section below `denominators` can arrive as { state: "READ_FAILED" } without its fields (OverviewService.section).
@@ -551,11 +575,15 @@ export function OverviewScreen() {
   const haFig = typeof ha === "object" ? ha : null;
   const reads = (est?.devices ?? []).map((x) => x.last_read_at).filter((t): t is string => Boolean(t)).sort();
   const newestRead = data.evidence.inventory?.at ?? reads.at(-1) ?? null;
-  const devicesOpen = planeGranted(permissions, "Devices");
+  const entitledSet = hasExplicitEntitled ? new Set(parseEntitledModules(session?.entitledModules)) : null;
+  const devicesOpen = entitledSet ? entitledSet.has("inventory") : planeGranted(permissions, "Devices");
+  const operationsOpen = entitledSet ? entitledSet.has("operations") : true;
+  const recoveryOpen = entitledSet ? entitledSet.has("recovery") : true;
+  const complianceOpen = entitledSet ? entitledSet.has("inventory") : planeGranted(permissions, "Compliance");
   const facts: Array<{ key: string; value: string; label: string; href: string | null }> = [
     { key: "devices", value: String(d.active_devices), label: "enrolled devices", href: devicesOpen ? q({ screen: "inventory" }) : null },
-    { key: "ha", value: haFig ? `${haFig.ready} of ${haFig.total}` : ha === "loading" ? "…" : "UNKNOWN", label: "clusters ready for failover", href: q({ screen: "operations" }) },
-    { key: "backups", value: backups ? `${backups.archived} of ${backups.of}` : "UNKNOWN", label: "backup targets backed up", href: q({ screen: "backups" }) },
+    { key: "ha", value: haFig ? `${haFig.ready} of ${haFig.total}` : ha === "loading" ? "…" : "UNKNOWN", label: "clusters ready for failover", href: operationsOpen ? q({ screen: "operations" }) : null },
+    { key: "backups", value: backups ? `${backups.archived} of ${backups.of}` : "UNKNOWN", label: "backup targets backed up", href: recoveryOpen ? q({ screen: "backups" }) : null },
     { key: "freshness", value: freshness ? `${freshness.fresh} of ${freshness.of}` : "UNKNOWN", label: "devices read in 24 h", href: devicesOpen ? q({ screen: "inventory", inventory_age: "stale" }) : null },
   ];
   const frameworks = primaryFrameworksFirst(c.frameworks ?? [], (f) => f.name);
@@ -563,7 +591,7 @@ export function OverviewScreen() {
   return (
     <ScreenRoot>
       <ScreenHeader
-        title="Overview"
+        title="Home"
         // "Estate assurance · N enrolled devices" is also the e2e suite's populated-data check (e2e/screens.spec.ts).
         subtitle={`Estate assurance · ${estateDevicesLabel(d)} · ${clustersEnrolled} clusters · as of ${formatUtc(data.generated_at, false)} ${DISPLAY_TZ_LABEL}`}
         actions={<FreshnessChip evidence={data.evidence ?? {}} />}
@@ -592,7 +620,7 @@ export function OverviewScreen() {
       <AttentionList result={attention} />
 
 
-      {planeGranted(permissions, "Compliance") && (
+      {complianceOpen && (
         <Card sx={{ ...CARD, display: "flex", flexDirection: "column", gap: 1.5 }} data-testid="framework-bars">
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1 }}>
             <Box>

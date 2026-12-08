@@ -118,8 +118,8 @@ const option = (name: string | RegExp) => screen.queryByRole("option", { name })
 
 it("finds a menu page by name and opens its nav address", async () => {
   for (const [term, label, href, sub] of [
-    ["zone", "Zone matrix", "?screen=zone_matrix", "Policy and changes"],
-    ["event", "Event trigger", "?screen=operations&tab=event-trigger", "Operations"],
+    ["zone", "Zone matrix", "?screen=zone_matrix", "Policy Manager"],
+    ["event", "Event trigger", "?screen=operations&tab=event-trigger", "Administration"],
     ["audit", "Audit log", "?screen=administration&tab=audit", "Administration"],
   ]) {
     searchFor(term);
@@ -132,8 +132,8 @@ it("finds a menu page by name and opens its nav address", async () => {
 });
 
 it("lists a top-level link with the sub 'Screen'", async () => {
-  searchFor("overview");
-  expect(await screen.findByRole("option", { name: /Overview/ })).toHaveTextContent("Screen");
+  searchFor("home");
+  expect(await screen.findByRole("option", { name: /Home/ })).toHaveTextContent("Screen");
 });
 
 it("hides a page whose plane the session lacks, keeps pages without a plane, and lists everything without a plane list", async () => {
@@ -190,10 +190,29 @@ it("caps screens at five, says what it hides, and still lists the devices", asyn
   expect(options.some(o => o.getAttribute("href") === "?screen=inventory&device_id=opaque-001")).toBe(true);
 });
 
-it("never offers the Delivery plan to a session without the Engineering plane", async () => {
-  searchFor("Delivery plan", grants());
+it("never offers the Delivery plan to a session without the engineering-visibility flag", async () => {
+  searchFor("Delivery plan", grants({ canViewEngineeringSurfaces: false }));
   await screen.findByRole("listbox");
   expect(within(screen.getByRole("listbox")).queryByRole("option", { name: /Delivery plan/ })).toBeNull();
+  cleanup(); vi.unstubAllGlobals();
+  searchFor("Delivery plan", grants({ canViewEngineeringSurfaces: true }));
+  expect(await screen.findByRole("option", { name: /Delivery plan/ })).toHaveAttribute("href", "?screen=administration&tab=product");
+});
+
+it("filters screen hits strictly by entitled_modules and canReadReports when present", async () => {
+  const recoveryOnly = grants({ entitledModules: ["recovery"], canReadReports: false, canViewEngineeringSurfaces: false });
+  searchFor("Backups", recoveryOnly);
+  expect(await screen.findByRole("option", { name: /Backups/ })).toHaveAttribute("href", "?screen=backups");
+  cleanup(); vi.unstubAllGlobals();
+
+  searchFor("Zone matrix", recoveryOnly);
+  await screen.findByRole("listbox");
+  expect(option(/Zone matrix/)).toBeNull();
+  cleanup(); vi.unstubAllGlobals();
+
+  searchFor("Reports", recoveryOnly);
+  await screen.findByRole("listbox");
+  expect(option(/^Reports/)).toBeNull();
 });
 
 it("reaches every menu page by its exact label, first among the screens", async () => {

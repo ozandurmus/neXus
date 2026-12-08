@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import ts from "typescript";
 import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/app-shell/tabCoverage";
-import { NAV_ENTRIES } from "../src/app-shell/navModel";
+import { NAV_LEAVES } from "../src/app-shell/navModel";
 import { SCREEN_IDS } from "../src/contracts/screens";
 
 const sources = import.meta.glob(["../src/product-modules/**/*.tsx", "../src/app-shell/{Home,reports,admin}/**/*.tsx"], { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
@@ -57,7 +57,7 @@ it("covers each screen/tab-list/label pair in the actual navigation definitions"
   for (const row of TAB_COVERAGE) expect([...(actual.get(row.tabList) ?? [])].sort()).toEqual([...row.labels].sort());
   // The five pages, their headings and the navigation's own labels are the same words.
   expect(adminPages).toEqual(ADMIN_PAGES.map(p => p.heading));
-  expect(NAV_ENTRIES.flatMap(e => e.kind === "group" && e.id === "administration" ? e.children.map(c => [c.label, c.href]) : []))
+  expect(NAV_LEAVES.filter(l => l.screen === "administration").map(c => [c.label, c.href]))
     .toEqual(ADMIN_PAGES.map(p => [p.heading, `?${p.query}`]));
   expect(SCREEN_HEADINGS.administration).toBe(ADMIN_PAGES[0].heading);
   for (const row of TAB_COVERAGE.filter(r => r.screen === "administration")) expect(ADMIN_PAGES).toContainEqual({ query: row.query, heading: row.heading });

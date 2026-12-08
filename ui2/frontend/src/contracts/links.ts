@@ -239,6 +239,38 @@ export function isValidCorrelationId(value: string | null | undefined): boolean 
   return typeof value === "string" && UUID_PATTERN.test(value);
 }
 
+/**
+ * Extracts and validates the presentation-only `from` query parameter against the closed 6-value `ProductModuleId` set
+ * (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 6.2). Reserved `change` is rejected while unmounted.
+ */
+export function parseFromModule(search: string): Exclude<ProductModuleId, "change"> | null {
+  const raw = new URLSearchParams(search).get("from");
+  if (!isValidFromModule(raw) || raw === "change") return null;
+  return raw;
+}
+
+/** Extracts a UUID-validated `correlation_id` query parameter, or `null` when absent/invalid. */
+export function parseCorrelationId(search: string): string | null {
+  const raw = new URLSearchParams(search).get("correlation_id");
+  return isValidCorrelationId(raw) ? raw : null;
+}
+
+/** Default active SPA entry address for each active module and Home (permanent backward-compatible query routes). */
+export function moduleEntryHref(moduleId: Exclude<ProductModuleId, "change">): string {
+  switch (moduleId) {
+    case "inventory":
+      return "?screen=inventory";
+    case "policy":
+      return "?screen=policy";
+    case "operations":
+      return "?screen=operations";
+    case "recovery":
+      return "?screen=backups";
+    case "shell":
+      return "?screen=overview";
+  }
+}
+
 export interface HandoffOptions {
   readonly from?: ProductModuleId;
   readonly correlationId?: string;

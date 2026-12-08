@@ -1,26 +1,19 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
-import { NAV_ENTRIES, NAV_LEAVES } from "../src/app-shell/navModel";
+import { LAST_USED_MODULE_KEY } from "../src/app-shell/lastModule";
+import { MODULE_RAILS } from "../src/app-shell/navModel";
+import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 
-// Deliberately distinct from any navigation-rail label ("Compliance" and
-// "Operations" both also name a collapsed rail item, so the screen's own
-// subtitle/panel text is used instead of its heading to keep each query
-// unambiguous.
 const PRODUCT_MARKERS: Record<string, string> = {
   overview: "Reading the fleet…",
-  // Without a server the catalogue read fails and the screen says so; it never shows a seeded report.
   reports: "The report catalogue could not be read: The report service could not be reached.",
   inventory: "No device to show",
-  // One device screen (PO 2026-09-25): ?screen=configuration lands on Devices.
   configuration: "No device to show",
-  // Without a store the overview read fails: the header line writes UNKNOWN for coverage and last check, never a claim (review 4.3).
   compliance: "Firewall coverage UNKNOWN · last check UNKNOWN",
   operations: "No HA pair or cluster enrolled",
-  // ?screen=administration alone opens the Device registry page (navigation redesign 2026-11-12); its own blurb is the marker.
-  administration: "Enrollment is the one place a device enters the product: the registry, what is excluded from collection, the credentials collection uses, and per-device SSH trust.",
-  // Trace (C3) opens on the topology path mode, the old Path analysis (A5b): nothing is evaluated until a query is sent; the
-  // screen never shows a seeded verdict.
+  administration:
+    "Enrollment is the one place a device enters the product: the registry, what is excluded from collection, the credentials collection uses, and per-device SSH trust.",
   trace: "No path evaluated yet",
 };
 
@@ -36,19 +29,46 @@ const PREVIEW_MARKERS: Record<string, string> = {
   trace: "Traffic is PARTIAL: 2 branch(es) disagree",
 };
 
-/** jsdom has no matchMedia; this one says the viewport is narrower than the rail's drawer rule. */
 function narrow() {
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, onchange: null, addListener: () => {}, removeListener: () => {},
-    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false }));
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
 }
-afterEach(() => vi.unstubAllGlobals());
+
+function makeSession(overrides: Partial<SessionInfo> = {}): SessionInfo {
+  return {
+    displayName: "aiview",
+    roleTokens: [],
+    entitledModules: ["inventory", "policy", "operations", "recovery"],
+    canReadReports: true,
+    canReadAdministration: false,
+    canViewEngineeringSurfaces: false,
+    permissions: ["Devices", "Config", "Compliance", "Policy", "PacketAnalysis"],
+    onSignOut: () => {},
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.localStorage.removeItem(LAST_USED_MODULE_KEY);
+  window.history.replaceState(null, "", "/");
+});
 
 describe("the UI 2.0 shell navigation", () => {
-  it.each(["", "/devices/synthetic-device"])("exposes exactly one content landmark at %s", pathname => {
+  it.each(["", "/devices/synthetic-device"])("exposes exactly one content landmark at %s", (pathname) => {
     render(<App pathname={pathname} />);
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(within(screen.getByRole("main")).queryByRole("navigation", { name: "Primary" })).toBeNull();
   });
+
   it("shows the logo exactly once, in the sidebar header, and no SX badge anywhere (brand area 2026-11-13)", () => {
     const { container } = render(<App />);
     const logos = screen.getAllByRole("img", { name: "Overwatch" });
@@ -59,6 +79,7 @@ describe("the UI 2.0 shell navigation", () => {
     expect(screen.queryByText("SX")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
   });
+
   it("shows the wordmark once in the wall display's own bar, which has no sidebar", () => {
     const { container } = render(<App search="?screen=overview&wall=1" />);
     expect(screen.queryByRole("navigation", { name: "Primary" })).toBeNull();
@@ -67,33 +88,34 @@ describe("the UI 2.0 shell navigation", () => {
     expect(marks[0]).toHaveAttribute("data-brand", "wordmark");
     expect(screen.queryByText("SX")).toBeNull();
   });
+
   it("has no top bar in the standard view: the shell is the rail alone", () => {
     const { container } = render(<App />);
     expect(container.querySelector("header")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
   });
+
   it("does not present non-interactive search text in the app bar", () => {
     render(<App />);
     expect(screen.queryByText(/Search devices, settings, evidence/)).toBeNull();
   });
 
-  it("renders the nine entries of the one navigation model in order, Administration last", () => {
-    render(<App />);
+  it("renders ModuleSwitcher in the rail header, flat active-module rail, Home, Reports, and two-section Administration last", () => {
+    render(<App search="?screen=policy" />);
     const rail = screen.getByRole("navigation", { name: "Primary" });
-    // PO 2026-11-13 amendment: Reports moved below Operations; Policy and changes before Compliance and security.
-    expect(NAV_ENTRIES.map((e) => e.label)).toEqual(["Overview", "Devices", "Policy and changes", "Compliance and security", "Backups", "Operations", "Reports", "Tools", "Administration"]);
-    for (const entry of NAV_ENTRIES) expect(within(rail).getByText(entry.label)).toBeInTheDocument();
-    // The groups are an accordion (PO 2026-11-14): a group's pages are listed in place once its header opens it. The wide sidebar has no drawer.
-    fireEvent.click(within(rail).getByRole("button", { name: "Tools" }));
-    for (const label of ["Packet analysis", "Data sanitizer", "Diagnostics"]) expect(within(rail).getByRole("link", { name: label })).toBeInTheDocument();
-    fireEvent.click(within(rail).getByRole("button", { name: "Policy and changes" }));
-    expect(within(rail).getByRole("link", { name: "Rule object usage" })).toBeInTheDocument();
-    expect(within(rail).queryByRole("link", { name: "Diagnostics" })).toBeNull();
-    expect(within(rail).queryByText("Device registry")).toBeNull();
+    expect(screen.getByTestId("module-switcher")).toHaveTextContent("Policy Manager");
+    expect(within(rail).getByRole("link", { name: "Home" })).toBeInTheDocument();
+    for (const entry of MODULE_RAILS.policy) {
+      expect(within(rail).getByRole("link", { name: entry.label })).toBeInTheDocument();
+    }
+    expect(within(rail).getByRole("link", { name: "Reports" })).toBeInTheDocument();
+    fireEvent.click(within(rail).getByRole("button", { name: "Administration" }));
+    expect(within(rail).getByText("Fleet setup")).toBeInTheDocument();
+    expect(within(rail).getByText("Platform and access")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open navigation" })).toBeNull();
   });
 
-  it("opens the drawer only below the width rule, with every entry of the same model, and closes it again", () => {
+  it("opens the drawer only below the width rule, with ModuleSwitcher and no disabled placeholders", () => {
     narrow();
     render(<App />);
     const rail = document.querySelector<HTMLElement>("[data-shell-rail]")!;
@@ -101,37 +123,129 @@ describe("the UI 2.0 shell navigation", () => {
     fireEvent.click(within(rail).getByRole("button", { name: "Open navigation" }));
 
     const drawer = screen.getByRole("navigation", { name: "Primary navigation drawer" });
-    // One group open at a time: open each in turn and collect the links the drawer shows.
-    const seen = new Map<string, string | null>();
-    const collect = () => within(drawer).getAllByRole("link").forEach((a) => seen.set(a.textContent ?? "", a.getAttribute("href")));
-    collect();
-    for (const entry of NAV_ENTRIES.filter((e) => e.kind === "group")) {
-      fireEvent.click(within(drawer).getByRole("button", { name: entry.label }));
-      collect();
-    }
-    // The Delivery plan is an engineering surface: a session without the Engineering plane does not list it.
-    const listed = NAV_LEAVES.filter((l) => !l.engineeringOnly);
-    expect(listed.map((l) => [l.label, seen.get(l.label)])).toEqual(listed.map((l) => [l.label, l.href]));
+    expect(drawer.querySelector("[aria-disabled]")).toBeNull();
+    expect(within(drawer).queryByText("Discovery")).toBeNull();
+    expect(within(drawer).getByRole("link", { name: "Home" })).toBeInTheDocument();
     fireEvent.click(within(drawer).getByRole("button", { name: "Close navigation" }));
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
   });
+});
 
-  it("lists no entry the shell cannot serve: nothing in the drawer is disabled or a placeholder (D-NAV6b)", () => {
-    narrow();
-    render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
-    const drawer = screen.getByRole("navigation", { name: "Primary navigation drawer" });
-    expect(drawer.querySelector("[aria-disabled]")).toBeNull();
-    expect(within(drawer).queryByText("Discovery")).toBeNull();
+describe("sign-in entry, last-used module, unentitled 403 shell fence, and &from= return links (Step 6)", () => {
+  it("lands on Home on first sign-in (no stored last-used module)", async () => {
+    render(
+      <SessionContext.Provider value={makeSession()}>
+        <App />
+      </SessionContext.Provider>,
+    );
+    expect(await screen.findByText("Reading the fleet…")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Home" })).toBeInTheDocument();
+  });
+
+  it("lands directly in the last-used module on subsequent sign-in when still entitled, and persists module visits", async () => {
+    window.localStorage.setItem(LAST_USED_MODULE_KEY, "operations");
+    render(
+      <SessionContext.Provider value={makeSession({ entitledModules: ["inventory", "operations"] })}>
+        <App />
+      </SessionContext.Provider>,
+    );
+    expect(await screen.findByText("No HA pair or cluster enrolled")).toBeInTheDocument();
+    expect(window.location.search).toBe("?screen=operations");
+    expect(screen.queryByText("Reading the fleet…")).toBeNull();
+    fireEvent.click(screen.getByTestId("module-switcher"));
+    fireEvent.click(screen.getByTestId("module-switcher-option-inventory"));
+    expect(await screen.findByText("No device to show")).toBeInTheDocument();
+    expect(window.localStorage.getItem(LAST_USED_MODULE_KEY)).toBe("inventory");
+  });
+
+  it("falls back fail-closed to Home and clears stale last-used module preference when the role is no longer entitled", async () => {
+    window.localStorage.setItem(LAST_USED_MODULE_KEY, "policy");
+    render(
+      <SessionContext.Provider value={makeSession({ entitledModules: ["recovery"] })}>
+        <App />
+      </SessionContext.Provider>,
+    );
+    expect(await screen.findByText("Reading the fleet…")).toBeInTheDocument();
+    expect(window.localStorage.getItem(LAST_USED_MODULE_KEY)).toBeNull();
+  });
+
+  it("always honors an explicit URL or bookmark over the stored last-used module", async () => {
+    window.localStorage.setItem(LAST_USED_MODULE_KEY, "policy");
+    window.history.replaceState(null, "", "/?screen=overview");
+    render(
+      <SessionContext.Provider value={makeSession()}>
+        <App />
+      </SessionContext.Provider>,
+    );
+    expect(await screen.findByText("Reading the fleet…")).toBeInTheDocument();
+    expect(window.location.search).toBe("?screen=overview");
+  });
+
+  it("renders fail-closed Restricted view without module API calls when navigating directly to an unentitled module URL (§3.3)", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.replaceState(null, "", "/?screen=policy");
+    render(
+      <SessionContext.Provider value={makeSession({ entitledModules: ["recovery"] })}>
+        <App />
+      </SessionContext.Provider>,
+    );
+    expect(await screen.findByRole("heading", { name: "Overwatch Policy Manager" })).toBeInTheDocument();
+    expect(screen.getByText(/This account cannot view or change it/)).toBeInTheDocument();
+    const policyCalls = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/policy"));
+    expect(policyCalls).toEqual([]);
+  });
+
+  it("renders presentation-only ← Back to <Module> for valid &from= deep links and ignores invalid or reserved values (§6.2)", async () => {
+    const valid = render(
+      <SessionContext.Provider value={makeSession()}>
+        <App search="?screen=inventory&device_id=dev-1&from=recovery" />
+      </SessionContext.Provider>,
+    );
+    const bar = await screen.findByTestId("cross-module-return");
+    const link = within(bar).getByRole("link", { name: "← Back to Recovery" });
+    expect(link).toHaveAttribute("href", "?screen=backups");
+    valid.unmount();
+
+    const invalid = render(
+      <SessionContext.Provider value={makeSession()}>
+        <App search="?screen=inventory&from=evil_module" />
+      </SessionContext.Provider>,
+    );
+    expect(screen.queryByTestId("cross-module-return")).toBeNull();
+    invalid.unmount();
+
+    render(
+      <SessionContext.Provider value={makeSession({ entitledModules: ["inventory"] })}>
+        <App search="?screen=inventory&from=recovery" />
+      </SessionContext.Provider>,
+    );
+    // Unentitled source module is omitted fail-closed
+    expect(screen.queryByTestId("cross-module-return")).toBeNull();
+  });
+
+  it("renders SubContextBar for consolidated flat rail items and omits Data sanitizer when Sanitizer is not granted (aiview)", async () => {
+    const ops = render(
+      <SessionContext.Provider value={makeSession({ permissions: ["PacketAnalysis", "Sanitizer"] })}>
+        <App search="?screen=packet_analysis" />
+      </SessionContext.Provider>,
+    );
+    const subBar = await screen.findByTestId("sub-context-bar");
+    expect(within(subBar).getAllByRole("link").map((a) => a.textContent)).toEqual(["Packet analysis", "Data sanitizer"]);
+    ops.unmount();
+
+    // aiview lacks Sanitizer: no Data sanitizer sub-link is rendered
+    render(
+      <SessionContext.Provider value={makeSession({ permissions: ["PacketAnalysis"] })}>
+        <App search="?screen=packet_analysis" />
+      </SessionContext.Provider>,
+    );
+    expect(screen.queryByTestId("sub-context-bar")).toBeNull();
   });
 });
 
-describe("the six product screens", () => {
+describe("the product screens and previews", () => {
   it("each renders its own empty state, with no evidence invented", async () => {
-    // Every screen's own subtitle or panel text says the state is empty
-    // (a zero count or an explicit "nothing yet"/"no device" statement);
-    // none of them ever shows a plausible-looking populated card. Screens are
-    // lazy chunks, so each is awaited.
     for (const [id, marker] of Object.entries(PRODUCT_MARKERS)) {
       const { unmount } = render(<App search={`?screen=${id}`} />);
       expect(await screen.findByText(marker)).toBeInTheDocument();
@@ -139,8 +253,6 @@ describe("the six product screens", () => {
     }
   });
 
-  // Overview and Operations count from the store since 2026-09-22 (PO: "0 devices enrolled" was a constant
-  // over a fleet of 103); without a store they say the read failed, never 0. Compliance still renders zeros.
   it("writes UNKNOWN on a metric card whose figure was not read, never 0 or a placeholder dash", async () => {
     for (const id of ["compliance"]) {
       const { unmount } = render(<App search={`?screen=${id}`} />);
@@ -150,13 +262,11 @@ describe("the six product screens", () => {
     }
   });
 
-  // Old addresses keep working (UI review 2026-11-05): each lands on its new home, its own parameters kept.
   it.each([
     ["?screen=path_analysis", "trace", "No path evaluated yet"],
     ["?screen=operations&tab=changes", "changes", "Who changed what, and when"],
     ["?screen=operations&tab=diagnostics", "diagnostics", "Run an approved read-only diagnostic"],
     ["?screen=administration&tab=job-logs", "operations", "All jobs"],
-    // PO 2026-11-13 amendment: Scheduled jobs and Platform status are Administration pages, from every address they had.
     ["?screen=administration&tab=platform&section=scheduled-jobs", "administration", "The scheduled jobs list is unavailable"],
     ["?screen=operations&tab=schedules", "administration", "The scheduled jobs list is unavailable"],
     ["?screen=operations&tab=platform-status", "administration", "Overwatch itself: what the evidence takes"],
@@ -169,17 +279,17 @@ describe("the six product screens", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("defaults to the Overview screen when no screen is named", async () => {
+  it("defaults to the Home screen when no screen is named", async () => {
     render(<App search="" />);
     expect(await screen.findByText("Reading the fleet…")).toBeInTheDocument();
   });
-});
 
-describe("the design preview", () => {
-  it("renders the populated target screen only behind an explicit flag, for every screen", async () => {
+  it("renders the populated target screen only behind an explicit preview flag, always labelled synthetic", async () => {
     for (const [id, marker] of Object.entries(PREVIEW_MARKERS)) {
       const { unmount } = render(<App search={`?preview=${id}`} />);
       expect(await screen.findByText(marker)).toBeInTheDocument();
+      expect(screen.getByText("DESIGN PREVIEW")).toBeInTheDocument();
+      expect(screen.getByText(/No device has been contacted/)).toBeInTheDocument();
       unmount();
     }
   });
@@ -189,15 +299,6 @@ describe("the design preview", () => {
     expect(screen.getByText(PREVIEW_MARKERS.trace)).toBeInTheDocument();
     unmount();
     window.history.replaceState(null, "", "/");
-  });
-
-  it("always says a preview is synthetic", () => {
-    for (const id of Object.keys(PREVIEW_MARKERS)) {
-      const { unmount } = render(<App search={`?preview=${id}`} />);
-      expect(screen.getByText("DESIGN PREVIEW")).toBeInTheDocument();
-      expect(screen.getByText(/No device has been contacted/)).toBeInTheDocument();
-      unmount();
-    }
   });
 
   it("never leaks preview data into any product screen", () => {

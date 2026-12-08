@@ -179,11 +179,12 @@ function findPage(slug: string | null): AdminPageDef | null {
 export function resolveAdminRoute(tab: string | null, section: string | null, engineering = false): { readonly page: AdminPageDef; readonly section: string | null } {
   // An engineering page is not there for a session without the grant: its address lands on the default page, like an unknown one.
   const open = (page: AdminPageDef | null) => (page && (engineering || !page.engineeringOnly) ? page : null);
-  const direct = open(findPage(tab));
+  const normalizedTab = tab === "collection" ? "scheduled-jobs" : tab;
+  const direct = open(findPage(normalizedTab));
   if (direct) {
     return { page: direct, section: section && direct.sections.some((s) => s.slug === section) ? section : null };
   }
-  const legacy = tab ? LEGACY_ADMIN_TABS[tab] : undefined;
+  const legacy = normalizedTab ? LEGACY_ADMIN_TABS[normalizedTab] : undefined;
   const legacyPage = legacy ? open(findPage(legacy.group)) : null;
   if (legacy && legacyPage) return { page: legacyPage, section: legacy.section };
   return { page: PAGES[0], section: null };

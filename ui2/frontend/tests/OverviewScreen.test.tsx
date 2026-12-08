@@ -273,4 +273,42 @@ describe("Overview stale data and empty state", () => {
       expect(screen.queryByTestId("attention-empty")).toBeNull();
     });
   });
+
+  describe("Home cross-module attention filtering by entitled_modules (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md §3.1)", () => {
+    it("renders the Home heading, tags attention items with their owning module, and omits unentitled module reads and links", async () => {
+      stubWithControls(overview({ estate: ESTATE } as Partial<OverviewView>));
+      const recoveryOnly: SessionInfo = {
+        displayName: "TEST-USER-02",
+        roleTokens: [],
+        permissions: ["Operations", "Admin"],
+        entitledModules: ["recovery"],
+        canReadReports: true,
+        canViewEngineeringSurfaces: false,
+        onSignOut: () => {},
+      };
+      render(<SessionContext.Provider value={recoveryOnly}><OverviewScreen /></SessionContext.Provider>);
+      expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+      const list = await screen.findByTestId("attention-list");
+      const backupRow = (await within(list).findByText("1 backup target has no stored backup")).closest("[data-attention]") as HTMLElement;
+      expect(backupRow.querySelector("[data-attention-module]")?.getAttribute("data-attention-module")).toBe("recovery");
+      expect(within(backupRow).getByText("Recovery")).toBeInTheDocument();
+
+      // Unentitled modules (inventory, operations, policy) are filtered out of attention rows and never fetched
+      const shownKeys = [...list.querySelectorAll("[data-attention]")].map((el) => el.getAttribute("data-attention"));
+      expect(shownKeys).toEqual(["backup-missing"]);
+      const calledUrls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => String(u));
+      expect(calledUrls.some((u) => u.includes("/cp-failover/"))).toBe(false);
+      expect(calledUrls.some((u) => u.includes("/api/v2/lifecycle"))).toBe(false);
+      expect(calledUrls.some((u) => u.includes("/api/v2/changes/feed"))).toBe(false);
+      expect(calledUrls.some((u) => u.includes("/api/v2/zone-matrix/"))).toBe(false);
+      expect(calledUrls.some((u) => u.includes("/compliance/controls"))).toBe(false);
+
+      // Fleet summary only links to entitled modules
+      const fleet = screen.getByTestId("fleet-summary");
+      expect(fleet.querySelector('[data-fact="backups"]')?.tagName).toBe("A");
+      expect(fleet.querySelector('[data-fact="devices"]')?.tagName).not.toBe("A");
+      expect(fleet.querySelector('[data-fact="ha"]')?.tagName).not.toBe("A");
+      expect(screen.queryByTestId("framework-bars")).toBeNull();
+    });
+  });
 });
