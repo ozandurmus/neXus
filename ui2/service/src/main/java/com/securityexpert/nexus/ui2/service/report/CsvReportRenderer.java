@@ -64,11 +64,20 @@ public final class CsvReportRenderer implements ReportRenderer {
 
     /** One RFC 4180 field, quoted, with the formula guard. */
     public static String cell(String value) {
+        return "\"" + guard(value).replace("\"", "\"\"") + "\"";
+    }
+
+    /**
+     * The formula guard alone: a text a spreadsheet would read as a formula (leading {@code = + - @}, or a leading tab, CR or
+     * LF, after any leading whitespace or control characters) is prefixed with a single quote. The XLSX renderer applies the
+     * same guard to every text cell, so the two file formats cannot disagree.
+     */
+    public static String guard(String value) {
         String text = value == null ? "" : value;
         if (text.matches("(?s)^[\\s\\p{Cc}]*[=+@-].*") || text.startsWith("\t") || text.startsWith("\r")
                 || text.startsWith("\n")) {
             text = "'" + text;
         }
-        return "\"" + text.replace("\"", "\"\"") + "\"";
+        return text;
     }
 }

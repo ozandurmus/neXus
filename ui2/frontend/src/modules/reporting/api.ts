@@ -28,6 +28,8 @@ export interface ReportTemplateCard {
   readonly assessment_parameter?: boolean;
   /** LIC-01 only: the template takes the closed `license_scope` (EXPIRED by default) and the usual date-free run. */
   readonly license_scope_parameter?: boolean;
+  /** POL-01 only: the template takes one `proposal_id`, or `policy_id` with a `finding_queue` and `unused_days`, and no date range. */
+  readonly policy_proposal_parameters?: boolean;
   /** Underlying domain reads this session lacks; non-empty means the report is refused. */
   readonly missing_reads: readonly string[];
 }
@@ -121,6 +123,10 @@ export interface ReportRequest {
   readonly assessment_id?: string;
   /** LIC-01 only: EXPIRED, EXPIRING_30, EXPIRING_90 or ALL; refused on every other template. */
   readonly license_scope?: string;
+  /** POL-01 only (refused on every other template): one stored proposal, or `policy_id` with a queue and the unused window. */
+  readonly proposal_id?: string;
+  readonly finding_queue?: string;
+  readonly unused_days?: number;
   readonly projection: ReportProjection;
   readonly format?: ReportFormat;
 }

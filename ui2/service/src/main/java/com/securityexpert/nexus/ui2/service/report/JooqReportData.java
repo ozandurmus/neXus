@@ -26,6 +26,7 @@ public final class JooqReportData implements ReportData {
     private final ZoneMatrixEvidenceReportBuilder.Source zoneMatrix;
     private final CutoverImpactReportBuilder.Source cutover;
     private com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository adminAccounts;
+    private PolicyProposalReportBuilder.Source policyProposals;
 
     public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover) {
         this(reads, devices, failover, null);
@@ -57,6 +58,21 @@ public final class JooqReportData implements ReportData {
             com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository repository) {
         this.adminAccounts = repository;
         return this;
+    }
+
+    /** The POL-01 source (Part R lane R-6); without it the proposal report fails closed. */
+    public JooqReportData withPolicyProposals(PolicyProposalReportBuilder.Source source) {
+        this.policyProposals = source;
+        return this;
+    }
+
+    @Override
+    public PolicyProposalReportBuilder.Source policyProposals() {
+        if (policyProposals == null) {
+            // An absent source is not an empty proposal: fail the run instead of printing "no findings".
+            throw new IllegalStateException("Policy services are unavailable; the proposal report cannot be built");
+        }
+        return policyProposals;
     }
 
     @Override

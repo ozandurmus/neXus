@@ -165,6 +165,24 @@ class ReportsCliParityTest {
     }
 
     @Test
+    @DisplayName("the POL-01 proposal and queue parameters reach the routes byte for byte, in every file format")
+    void policyReportBodiesArePassedThrough(@TempDir Path home) throws Exception {
+        String proposal = "{\"template_id\":\"POL-01\",\"proposal_id\":\"aaaaaaaa-2222-4333-8444-555555555555\",\"projection\":\"MASKED\",\"format\":\"XLSX\"}";
+        String queue = "{ \"template_id\":\"POL-01\", \"policy_id\":\"POL-ALPHA\", \"finding_queue\":\"unused\", \"unused_days\":365, \"format\":\"CSV\" }";
+        Path file = home.resolve("pol01.json");
+        Files.writeString(file, queue);
+        withServer(home, "{\"ok\":true}", (cli, seen) -> {
+            Seen generated = one(cli, seen, "report-generate", proposal);
+            assertEquals("POST /runs", generated.route());
+            assertEquals(proposal, generated.body());
+            assertEquals(queue, one(cli, seen, "report-generate", "@" + file).body());
+            Seen previewed = one(cli, seen, "report-preview", queue);
+            assertEquals("POST /preview", previewed.route());
+            assertEquals(queue, previewed.body());
+        });
+    }
+
+    @Test
     @DisplayName("usage errors, including a malformed run id, exit 2 and send nothing")
     void usageErrorsSendNothing(@TempDir Path home) throws Exception {
         String dest = home.resolve("never.bin").toString();

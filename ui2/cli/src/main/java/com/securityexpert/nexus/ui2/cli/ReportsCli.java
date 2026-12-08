@@ -9,8 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * CLI parity for the Reports screen (Reports R1, {@code REPORTS_R1_CONTRACT.md}; the ZM-01 evidence report is generated
- * through the same routes; backlog {@code zone_matrix_delivery}, standing directive {@code cli_parity_for_every_ui_action}):
+ * CLI parity for the Reports screen (Reports R1, {@code REPORTS_R1_CONTRACT.md}; the ZM-01 evidence report and the POL-01
+ * Policy Insights proposal report (PDF, CSV, XLSX; Part R lane R-6) are generated through the same routes; backlog {@code zone_matrix_delivery}, standing directive {@code cli_parity_for_every_ui_action}):
  * one named command per route of {@code ReportsController}, same routes, session cookie, CSRF token and role gates as the
  * screen. A request body is the controller's {@code ReportRequest} as one JSON argument or {@code @file}; the CLI never
  * adds, renames or corrects a field and applies no default of its own. The output is the server's answer, so the server's
@@ -28,7 +28,7 @@ final class ReportsCli {
 
     static void printUsage() {
         System.out.println("  report-catalogue | report-runs [limit] [--template ID] [--state S] [--limit N] [--before CURSOR] | report-run <runId>   Reports: templates and permissions; history; one run (state, parameters)");
-        System.out.println("  report-preview <jsonBody|@file>                body: template_id, from, to, framework, projection, format, policy_id, outcome, include_blocks_appendix");
+        System.out.println("  report-preview <jsonBody|@file>                body: template_id, from, to, framework, projection, format, policy_id, outcome, include_blocks_appendix, assessment_id, license_scope, proposal_id, finding_queue, unused_days (POL-01: proposal_id, or policy_id with finding_queue and unused_days; format PDF, CSV or XLSX)");
         System.out.println("  report-generate <jsonBody|@file>               same body; starts a run (202), prints the run id and state the server returns");
         System.out.println("  report-download <runId> <dest>                 the finished report file of one run (replaces an existing dest)");
     }

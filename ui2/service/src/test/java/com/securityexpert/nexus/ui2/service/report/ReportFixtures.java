@@ -120,6 +120,8 @@ final class ReportFixtures {
                         "LOCAL", "UNKNOWN", "UNKNOWN", "YES", "uid=102"), FRESH)));
         /** One stored synthetic cutover assessment for ACI-01 (id {@link CutoverImpactFixture#ASSESSMENT_ID}). */
         CutoverImpactFixture cutover = new CutoverImpactFixture();
+        /** One stored synthetic policy proposal and policy snapshot analysis for POL-01 (id {@link PolicyProposalReportFixture#PROPOSAL_ID}). */
+        PolicyProposalReportFixture policy = new PolicyProposalReportFixture();
 
         @Override
         public List<DeviceSummaryRecord> devices() {
@@ -159,6 +161,11 @@ final class ReportFixtures {
         @Override
         public LifecycleService.FleetSnapshot lifecycleSnapshot(LocalDate today, Instant now) {
             return lifecycle;
+        }
+
+        @Override
+        public PolicyProposalReportBuilder.Source policyProposals() {
+            return policy;
         }
 
         @Override

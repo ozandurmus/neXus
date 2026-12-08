@@ -240,6 +240,8 @@ function mountTab(opts: {
 } = {}) {
   const headers = opts.masked ? { "X-Nexus-Masked": "true" } : undefined;
   const serverProposals: StoredProposalDetail[] = [];
+  /** Lane R-6: every POST /api/v2/reports/runs body the tab sent (the one-click POL-01 report). */
+  const reportRequests: Record<string, unknown>[] = [];
   let seq = 0;
 
   const fetchMock = vi.fn(async (rawUrl: string, init?: RequestInit) => {
@@ -247,6 +249,14 @@ function mountTab(opts: {
     const method = (init?.method ?? "GET").toUpperCase();
     if (u.pathname === "/session/status") {
       return new Response(JSON.stringify({ csrf_token: "csrf-synth-r2" }), { status: 200, headers });
+    }
+    if (u.pathname === "/api/v2/reports/runs" && method === "POST") {
+      reportRequests.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return new Response(JSON.stringify({
+        run_id: "11111111-2222-4333-8444-555555555555", template_id: "POL-01", title: "t", state: "SUCCEEDED", projection: "MASKED",
+        format: "PDF", parameters: {}, data_as_of: {}, plaintext_bytes: 10, error_code: null, requested_at: SNAPSHOT_AT,
+        finished_at: null, expires_at: null, downloadable: true, mine: true,
+      }), { status: 202, headers });
     }
     if (u.pathname.endsWith("/proposals") && method === "GET") {
       return new Response(JSON.stringify({
@@ -356,7 +366,7 @@ function mountTab(opts: {
   vi.stubGlobal("fetch", fetchMock);
   const tree = <ThemeProvider theme={m3Theme}><PolicyInsightsTab policy="pol-1" policyName="PKG-ALPHA-01" openRule={vi.fn()} /></ThemeProvider>;
   render(opts.session ? <SessionContext.Provider value={opts.session}>{tree}</SessionContext.Provider> : tree);
-  return { fetchMock, serverProposals };
+  return { fetchMock, serverProposals, reportRequests };
 }
 
 afterEach(() => {
@@ -488,8 +498,8 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(bar.querySelector("[data-basket-summary]")).toHaveTextContent(
       "2 rules in basket (2 Disable · 0 Delete · 0 Reorder · 0 Merge · 0 Keep) · 0 PROVEN no-change · 2 Behaviour may change",
     );
-    // Verify zero Report buttons in R-2/R-5 (reserved for R-6)
-    expect(within(bar).queryByRole("button", { name: /Report/i })).toBeNull();
+    // Lane R-6: the Basket Bar carries the one-click POL-01 report buttons (PDF, CSV, Excel).
+    expect(within(bar).getAllByRole("button", { name: /^Report \(/ }).map(b => b.textContent)).toEqual(["Report (PDF)", "Report (CSV)", "Report (Excel)"]);
 
     // Click 3: Save draft proposal (persisted via R-4 POST /proposals)
     fireEvent.click(bar.querySelector<HTMLElement>("[data-save-draft-proposal]")!);
@@ -726,5 +736,77 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(within(inspTable).getAllByRole("row")).toHaveLength(2);
     expect(inspTable).toHaveTextContent("#601 RULE-ALPHA-601 → above #20 RULE-ALPHA-020");
     expect(inspTable).toHaveTextContent("Verdict-safe, inspection changes");
+  });
+
+  it("Lane R-6: every queue toolbar and the All insights view carry the one-click report buttons for that queue", async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const { reportRequests } = mountTab();
+    await screen.findByRole("region", { name: "Action queues" });
+    expect(document.querySelector("[data-queue-report-toolbar]")).not.toBeNull(); // All insights view
+    for (const slug of ["expired", "disabled", "shadowed", "unused", "broad", "reorder"]) {
+      fireEvent.click(document.querySelector<HTMLElement>(`[data-queue-card="${slug}"]`)!);
+      const toolbar = document.querySelector<HTMLElement>("[data-queue-report-toolbar]")!;
+      expect(within(toolbar).getAllByRole("button").map(b => b.textContent)).toEqual(["Report (PDF)", "Report (CSV)", "Report (Excel)"]);
+    }
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="unused"]')!);
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-queue-report-toolbar]")!).getByRole("button", { name: "Report (Excel)" }));
+    await waitFor(() => expect(reportRequests).toHaveLength(1));
+    expect(reportRequests[0]).toEqual({
+      template_id: "POL-01", projection: "MASKED", format: "XLSX", policy_id: "pol-1", finding_queue: "unused", unused_days: 180,
+    });
+    await screen.findByRole("link", { name: /Open in Reports History/ });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-queue-report-toolbar]")!).getByRole("button", { name: "Report (CSV)" }));
+    await waitFor(() => expect(reportRequests).toHaveLength(2));
+    expect(reportRequests[1]).toEqual({ template_id: "POL-01", projection: "MASKED", format: "CSV", policy_id: "pol-1", finding_queue: "expired" });
+  });
+
+  it("Lane R-6: the Basket Bar saves the basket as a draft and reports that stored proposal without clearing the basket", async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const { serverProposals, reportRequests } = mountTab();
+    await screen.findByRole("region", { name: "Action queues" });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>("[data-select-all-queue]")!);
+    const bar = screen.getByRole("region", { name: "Sticky basket bar" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Report (PDF)" }));
+    await waitFor(() => expect(reportRequests).toHaveLength(1));
+    expect(serverProposals).toHaveLength(1);
+    expect(reportRequests[0]).toEqual({ template_id: "POL-01", projection: "MASKED", format: "PDF", proposal_id: serverProposals[0].proposalId });
+    // The operator is still working on the basket: it stays, and the next report updates the same draft instead of making another.
+    expect(screen.getByRole("region", { name: "Sticky basket bar" })).toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /Open in Reports History/ });
+    expect(link.getAttribute("href")).toContain(`correlation_id=${serverProposals[0].correlationId}`);
+  });
+
+  it("Lane R-6: every saved proposal card carries the report buttons for its own proposal", async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const { serverProposals, reportRequests } = mountTab();
+    await screen.findByRole("region", { name: "Action queues" });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>("[data-select-all-queue]")!);
+    fireEvent.click(screen.getByRole("region", { name: "Sticky basket bar" }).querySelector<HTMLElement>("[data-save-draft-proposal]")!);
+    await waitFor(() => expect(serverProposals).toHaveLength(1));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="proposals"]')!);
+    const card = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(`[data-saved-proposal="${serverProposals[0].proposalId}"]`);
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const buttons = within(card).getAllByRole("button", { name: /^Report \(/ });
+    expect(buttons.map(b => b.textContent)).toEqual(["Report (PDF)", "Report (CSV)", "Report (Excel)"]);
+    fireEvent.click(buttons[1]);
+    await waitFor(() => expect(reportRequests).toHaveLength(1));
+    expect(reportRequests[0]).toEqual({ template_id: "POL-01", projection: "MASKED", format: "CSV", proposal_id: serverProposals[0].proposalId });
+  });
+
+  it("Lane R-6: a masked (aiview) session still gets the read-only queue report buttons and no basket", async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const { reportRequests } = mountTab({ masked: true });
+    const strip = await screen.findByRole("region", { name: "Action queues" });
+    fireEvent.click(strip.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    expect(screen.queryByRole("region", { name: "Sticky basket bar" })).toBeNull();
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-queue-report-toolbar]")!).getByRole("button", { name: "Report (PDF)" }));
+    await waitFor(() => expect(reportRequests).toHaveLength(1));
+    expect(reportRequests[0]).toMatchObject({ projection: "MASKED", finding_queue: "expired" });
   });
 });

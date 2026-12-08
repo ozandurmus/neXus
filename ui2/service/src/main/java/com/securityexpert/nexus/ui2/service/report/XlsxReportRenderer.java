@@ -16,13 +16,16 @@ import java.util.zip.ZipOutputStream;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 /**
  * XLSX with the existing Apache POI (Reports R1 contract "Renderers"). A "Summary" sheet carries the header (report,
  * projection, generated, parameters, data as of, notices) and every section's figures and notes; each table gets its
- * own sheet. Every value is written as a string cell, never a formula. The package is repacked with fixed entry times
+ * own sheet with a bold frozen header row, an autofilter over its rows and column widths that follow the content
+ * (PO 2026-12-07, POL-01). Every value is written as a string cell, never a formula, and every text goes through the
+ * same formula guard as the CSV writer ({@link CsvReportRenderer#guard}). The package is repacked with fixed entry times
  * and fixed document properties, so the same document gives the same bytes.
  */
 public final class XlsxReportRenderer implements ReportRenderer {
@@ -78,7 +81,10 @@ public final class XlsxReportRenderer implements ReportRenderer {
                     for (List<ReportDocument.Cell> row : t.rows()) {
                         put(sheet, tr, null, row.stream().map(c -> ReportRenderer.show(c.text())).toArray(String[]::new));
                     }
-                    for (int c = 0; c < t.columns().size(); c++) sheet.setColumnWidth(c, 24 * 256);
+                    widths(sheet, t);
+                    if (!t.rows().isEmpty()) {
+                        sheet.setAutoFilter(new CellRangeAddress(1, t.rows().size() + 1, 0, t.columns().size() - 1));
+                    }
                     sheet.createFreezePane(0, 2);
                 }
             }
@@ -102,8 +108,20 @@ public final class XlsxReportRenderer implements ReportRenderer {
         Row r = sheet.createRow(row[0]++);
         for (int i = 0; i < values.length; i++) {
             var cell = r.createCell(i);
-            cell.setCellValue(values[i] == null ? "" : values[i]);
+            cell.setCellValue(CsvReportRenderer.guard(values[i]));
             if (style != null) cell.setCellStyle(style);
+        }
+    }
+
+    /** Column widths that follow the longest header or cell text of the column, between 10 and 60 characters. */
+    private static void widths(XSSFSheet sheet, ReportDocument.Table t) {
+        for (int c = 0; c < t.columns().size(); c++) {
+            int longest = t.columns().get(c).label().length();
+            for (List<ReportDocument.Cell> row : t.rows()) {
+                String text = ReportRenderer.show(row.get(c).text());
+                longest = Math.max(longest, text.length());
+            }
+            sheet.setColumnWidth(c, Math.max(10, Math.min(60, longest + 2)) * 256);
         }
     }
 

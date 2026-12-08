@@ -1,0 +1,508 @@
+package com.securityexpert.nexus.ui2.service.report;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.securityexpert.nexus.ui2.persistence.report.ReportRunStore;
+import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
+import com.securityexpert.nexus.ui2.platform.RoleToken;
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
+
+/**
+ * POL-01 (Policy Insights Part R lane R-6): parameters, document, masking and the three file formats, over a synthetic
+ * stored proposal and policy snapshot. Raw values are planted so a masked file can be proven free of them.
+ */
+class PolicyProposalReportTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-29T12:00:00Z");
+    private static final String SECADMIN = "synthetic-secadmin";
+    private static final String AIVIEW = "synthetic-aiview";
+    private static final String OPERATOR = "synthetic-operator";
+    private static final Map<String, Set<String>> ROLES = Map.of(
+            SECADMIN, Set.of(RoleToken.SECURITY_ADMIN),
+            AIVIEW, Set.of(RoleToken.REPLAY_VIEWER),
+            OPERATOR, Set.of(RoleToken.OPERATOR));
+    private static final ReportBuilder.Caller RAW = new ReportBuilder.Caller(ProjectionMode.RAW, false, true, false, true);
+    private static final ReportBuilder.Caller MASKED = new ReportBuilder.Caller(ProjectionMode.MASKED, false, true, false, false);
+
+    @TempDir Path root;
+    private ReportFixtures.Data data;
+    private PolicyProposalReportFixture fx;
+    private InMemoryReportRunStore runs;
+    private ReportService service;
+
+    @BeforeEach
+    void setUp() {
+        data = new ReportFixtures.Data();
+        fx = data.policy;
+        runs = new InMemoryReportRunStore();
+        service = new ReportService(data, runs, ReportServiceTest.store(root), ReportFixtures.masker(),
+                new ReportExecutor(Runnable::run, 2, Duration.ofSeconds(1)), new ReportAccess(rbac(), new ActionRegistry()),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private static RbacEvaluator rbac() {
+        RbacEvaluator rbac = mock(RbacEvaluator.class);
+        var permitted = new RbacEvaluator.Decision(AuthzOutcome.PERMITTED, Optional.of("test"), Optional.empty(), Optional.empty());
+        var denied = new RbacEvaluator.Decision(AuthzOutcome.DENIED, Optional.of("test"), Optional.empty(), Optional.empty());
+        when(rbac.evaluateAny(anyString(), anySet(), any())).thenAnswer(call -> {
+            Set<?> wanted = call.getArgument(1);
+            return ROLES.getOrDefault(call.getArgument(0), Set.of()).stream().anyMatch(wanted::contains) ? permitted : denied;
+        });
+        return rbac;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static ReportParameters proposal() {
+        return ReportParameters.parse(ReportTemplate.POL_01, null, null, null, null, null, null, null, null,
+                PolicyProposalReportFixture.PROPOSAL_ID, null, null, NOW);
+    }
+
+    private static ReportParameters queue(String queue, Integer days) {
+        return ReportParameters.parse(ReportTemplate.POL_01, null, null, null, PolicyProposalReportFixture.POLICY_ID, null, null,
+                null, null, null, queue, days, NOW);
+    }
+
+    private ReportDocument build(ReportParameters p, ReportBuilder.Caller caller) {
+        return new PolicyProposalReportBuilder().build(new ReportBuilder.Context(ReportTemplate.POL_01, p, NOW,
+                "synthetic-raw-actor", caller), data);
+    }
+
+    private static ReportDocument project(ReportDocument doc, ProjectionMode mode) {
+        return ReportFixtures.masker().project(doc, mode);
+    }
+
+    private static String csv(ReportDocument doc, ProjectionMode mode) {
+        return new String(new CsvReportRenderer().render(project(doc, mode)), StandardCharsets.UTF_8);
+    }
+
+    private static List<String> sectionIds(ReportDocument doc) {
+        return doc.sections().stream().map(ReportDocument.Section::id).toList();
+    }
+
+    private static Map<String, String> fields(ReportDocument doc, String table) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (List<String> row : ReportFixtures.rows(doc, table)) out.put(row.get(0), row.get(1));
+        return out;
+    }
+
+    // ------------------------------------------------------------------ catalogue and parameters
+
+    @Test
+    void theCatalogueEntryIsPdfXlsxCsvReadingPoliciesAndTakesTheProposalParameters() {
+        assertEquals(ReportTemplate.POL_01, ReportTemplate.fromId("POL-01").orElseThrow());
+        assertEquals(List.of(ReportFormat.PDF, ReportFormat.XLSX, ReportFormat.CSV), ReportTemplate.POL_01.fileFormatsOrdered());
+        assertEquals(List.of(ActionRegistry.POLICY_READ), ReportTemplate.POL_01.domainReadActions());
+        assertTrue(ReportTemplate.POL_01.policyProposalParameters());
+        assertFalse(ReportTemplate.ACI_01.policyProposalParameters());
+        assertTrue(ReportBuilder.forTemplate(ReportTemplate.POL_01) instanceof PolicyProposalReportBuilder);
+        assertEquals("Security / Change Board / Auditor", ReportTemplate.POL_01.audience());
+    }
+
+    @Test
+    void aProposalRunIsOneUuidAndAQueueRunIsAPolicyQueueAndUnusedDaysWithTheDefaultOf180() {
+        ReportParameters byProposal = proposal();
+        assertTrue(byProposal.proposalMode());
+        assertEquals(Map.of("proposal_id", PolicyProposalReportFixture.PROPOSAL_ID), byProposal.asMap());
+        ReportParameters byQueue = queue("unused", null);
+        assertFalse(byQueue.proposalMode());
+        assertEquals(180, byQueue.unusedDays());
+        assertEquals(Map.of("policy_id", PolicyProposalReportFixture.POLICY_ID, "finding_queue", "unused", "unused_days", "180"),
+                byQueue.asMap());
+        assertEquals(1, queue("all", 1).unusedDays());
+        assertEquals(36500, queue("all", 36500).unusedDays());
+        for (String q : ReportParameters.FINDING_QUEUES) assertEquals(q, queue(q, null).findingQueue());
+    }
+
+    @Test
+    void everyMalformedPolicyReportParameterIsRefusedByItsNamedCode() {
+        String id = PolicyProposalReportFixture.PROPOSAL_ID;
+        String policy = PolicyProposalReportFixture.POLICY_ID;
+        assertCode("POLICY_REPORT_TARGET_REQUIRED", null, null, null, null);
+        assertCode("INVALID_PROPOSAL_ID", "not-a-uuid", null, null, null);
+        assertCode("INVALID_PROPOSAL_ID", "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", null, null, null);
+        assertCode("INVALID_PROPOSAL_ID", " ", policy, "unused", null);
+        assertCode("INVALID_PARAMETER", id, policy, null, null);
+        assertCode("INVALID_PARAMETER", id, null, "unused", null);
+        assertCode("INVALID_PARAMETER", id, null, null, 90);
+        assertCode("INVALID_FINDING_QUEUE", null, policy, "everything", null);
+        assertCode("INVALID_FINDING_QUEUE", null, policy, null, null);
+        assertCode("INVALID_UNUSED_DAYS", null, policy, "unused", 0);
+        assertCode("INVALID_UNUSED_DAYS", null, policy, "unused", 36501);
+        assertCode("INVALID_POLICY_ID", null, "p".repeat(201), "unused", null);
+        assertCode("INVALID_POLICY_ID", null, "bad\u0007id", "unused", null);
+        // No date range, framework, zone matrix or assessment parameter.
+        assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
+                ReportTemplate.POL_01, "2026-11-01", null, null, null, null, null, null, null, id, null, null, NOW)).code());
+        assertEquals("INVALID_FRAMEWORK", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
+                ReportTemplate.POL_01, null, null, "CIS", null, null, null, null, null, id, null, null, NOW)).code());
+        assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
+                ReportTemplate.POL_01, null, null, null, null, "GAP", null, null, null, id, null, null, NOW)).code());
+        assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
+                ReportTemplate.POL_01, null, null, null, null, null, true, null, null, id, null, null, NOW)).code());
+        assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
+                ReportTemplate.POL_01, null, null, null, null, null, null, id, null, id, null, null, NOW)).code());
+        assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
+                ReportTemplate.POL_01, null, null, null, null, null, null, null, "ALL", id, null, null, NOW)).code());
+    }
+
+    private static void assertCode(String code, String proposalId, String policyId, String queue, Integer days) {
+        var e = assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(ReportTemplate.POL_01, null, null, null,
+                policyId, null, null, null, null, proposalId, queue, days, NOW));
+        assertEquals(code, e.code(), String.valueOf(proposalId) + "/" + policyId + "/" + queue + "/" + days);
+    }
+
+    @Test
+    void everyOtherTemplateRefusesTheProposalIdTheFindingQueueAndTheUnusedDays() {
+        for (ReportTemplate template : ReportTemplate.values()) {
+            if (template == ReportTemplate.POL_01) continue;
+            for (Object[] extra : List.of(new Object[] {PolicyProposalReportFixture.PROPOSAL_ID, null, null},
+                    new Object[] {null, "unused", null}, new Object[] {null, null, 90})) {
+                var e = assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(template, null, null, null, null,
+                        null, null, template == ReportTemplate.ACI_01 ? PolicyProposalReportFixture.PROPOSAL_ID : null, null,
+                        (String) extra[0], (String) extra[1], (Integer) extra[2], NOW), template.id());
+                assertEquals("INVALID_PARAMETER", e.code(), template.id());
+            }
+            if (template == ReportTemplate.ACI_01) continue; // ACI-01 needs its own assessment id (CutoverImpactReportTest)
+            assertNull(ReportParameters.parse(template, null, null, null, NOW).proposalId());
+            assertNull(ReportParameters.parse(template, null, null, null, NOW).findingQueue());
+            assertNull(ReportParameters.parse(template, null, null, null, NOW).unusedDays());
+        }
+    }
+
+    // ------------------------------------------------------------------ the document
+
+    @Test
+    void aProposalDocumentCarriesEverySectionTheCoverageBlockAndBothFixedSentences() {
+        ReportDocument doc = build(proposal(), RAW);
+        assertEquals(List.of("header", "coverage", "summary", "change_board", "order_appendix"), sectionIds(doc));
+        assertEquals("POL-01", doc.templateId());
+        assertEquals(PolicyProposalReportBuilder.HONESTY_RECORDS, doc.notices().get(0));
+        assertEquals(PolicyProposalReportBuilder.HONESTY_INTENT, doc.notices().get(1));
+        assertEquals("Overwatch records proposed policy changes and owner/administrator approvals; it has not modified any "
+                + "firewall or management server.", PolicyProposalReportBuilder.HONESTY_RECORDS);
+        assertTrue(PolicyProposalReportBuilder.HONESTY_INTENT.endsWith("(INSTALL_STATE_NOT_VERIFIED)."));
+
+        Map<String, String> header = fields(doc, "header");
+        assertEquals(PolicyProposalReportFixture.PROPOSAL_ID, header.get("Proposal id"));
+        assertEquals("APPROVED", header.get("Proposal state"));
+        assertEquals("b".repeat(64), header.get("Proposal digest (SHA-256)"));
+        assertEquals(PolicyProposalReportFixture.CORRELATION_ID, header.get("Correlation id"));
+        assertEquals("2026-11-28T10:00:00Z", header.get("Snapshot collected at (UTC)"));
+        assertEquals("COMPLETE", header.get("Snapshot completeness"));
+        assertEquals("26 h", header.get("Age of the snapshot evidence"));
+        assertEquals(PolicyProposalReportFixture.PACKAGE_NAME, header.get("Package"));
+
+        Map<String, String> coverage = fields(doc, "coverage");
+        assertEquals("120", coverage.get("Enabled security rules"));
+        assertEquals("9", coverage.get("Disabled rules"));
+        assertEquals("4", coverage.get("Rules outside the security rulebase"));
+        assertEquals("100", coverage.get("Rules decided"));
+        assertEquals("12", coverage.get("Rules not readable"));
+        assertEquals("0", coverage.get("Proposal items graded NOT_EVALUABLE"));
+        List<List<String>> reasons = ReportFixtures.rows(doc, "not_evaluated");
+        assertEquals(1, reasons.size());
+        assertEquals(List.of("I9", "schedule evidence not collected", "5", "to PROVEN needs NEW_COLLECTION"), reasons.get(0));
+    }
+
+    @Test
+    void theChangeBoardListsEveryItemInStepOrderWithItsOptionEffectAndPinnedRuleVersion() {
+        ReportDocument doc = build(proposal(), RAW);
+        List<List<String>> board = ReportFixtures.rows(doc, "change_board");
+        assertEquals(4, board.size());
+        assertEquals(List.of("1", "2", "3", "4"), board.stream().map(r -> r.get(0)).toList());
+        List<String> first = board.get(0);
+        assertEquals("7", first.get(1));
+        assertEquals(PolicyProposalReportFixture.RULE_NAME_1, first.get(2));
+        assertEquals("I9 Time-limited rule (expired)", first.get(5));
+        assertEquals("PROVEN", first.get(6));
+        assertEquals("Delete", first.get(8));
+        assertEquals("Behaviour may change", first.get(9));
+        assertEquals("RULE_WAS_ENABLED", first.get(10));
+        assertEquals("c1c1c1c1c1c1", first.get(11));
+        assertEquals("PENDING", first.get(14));
+        // An objects hash that could not be computed is UNKNOWN, never an empty cell that reads as pinned.
+        assertEquals("UNKNOWN", board.get(1).get(12));
+        assertEquals("Disable", board.get(1).get(8));
+        // A kept rule carries its reason in a RAW report; the reorder says where it goes.
+        assertEquals(PolicyProposalReportFixture.REASON, board.get(3).get(13));
+        List<List<String>> order = ReportFixtures.rows(doc, "order_appendix");
+        assertEquals(1, order.size());
+        assertTrue(order.get(0).get(6).contains("directly above rule #3 " + PolicyProposalReportFixture.TARGET_NAME), order.get(0).get(6));
+        Map<String, String> options = optionRow(doc, "options_by_effect", "Delete");
+        assertEquals("1", options.get("Behaviour may change"));
+        assertEquals("1", options.get("Total"));
+        assertEquals("1", optionRow(doc, "options_by_grade", "Reorder").get("PROVEN"));
+        assertEquals("1", optionRow(doc, "options_by_effect", "Keep (with reason)").get("Retention note"));
+    }
+
+    private static Map<String, String> optionRow(ReportDocument doc, String table, String option) {
+        for (ReportDocument.Section s : doc.sections()) {
+            for (ReportDocument.Table t : s.tables()) {
+                if (!t.id().equals(table)) continue;
+                for (List<ReportDocument.Cell> row : t.rows()) {
+                    if (!row.get(0).text().equals(option)) continue;
+                    Map<String, String> out = new java.util.LinkedHashMap<>();
+                    for (int c = 0; c < t.columns().size(); c++) out.put(t.columns().get(c).label(), row.get(c).text());
+                    return out;
+                }
+            }
+        }
+        throw new AssertionError("no row " + option + " in " + table);
+    }
+
+    @Test
+    void aQueueSnapshotListsFindingsOnlyAndNeverInventsAChosenOption() {
+        ReportDocument doc = build(queue("expired", null), RAW);
+        assertEquals(List.of("header", "coverage", "summary", "change_board"), sectionIds(doc));
+        List<List<String>> board = ReportFixtures.rows(doc, "change_board");
+        assertEquals(2, board.size(), "the expired queue holds the two I9 findings");
+        assertEquals("Not decided (queue snapshot)", board.get(0).get(8));
+        assertEquals("Not assessed", board.get(0).get(9));
+        assertEquals("Not pinned", board.get(0).get(11));
+        assertEquals("NOT_EVALUABLE", board.get(1).get(6));
+        assertEquals("1", fields(doc, "coverage").get("Listed findings graded NOT_EVALUABLE"));
+        assertEquals("expired", fields(doc, "header").get("Finding queue"));
+        assertEquals("180", fields(doc, "header").get("Unused window (days)"));
+        assertTrue(doc.notices().contains(PolicyProposalReportBuilder.HONESTY_RECORDS));
+        ReportDocument unused = build(queue("unused", 365), RAW);
+        assertEquals(1, ReportFixtures.rows(unused, "change_board").size());
+        assertEquals("365", fields(unused, "header").get("Unused window (days)"));
+        assertTrue(ReportFixtures.rows(unused, "change_board").get(0).get(7).contains("hits 0"));
+        ReportDocument all = build(queue("all", null), RAW);
+        assertEquals(3, ReportFixtures.rows(all, "change_board").size());
+    }
+
+    @Test
+    void aCappedQueueSaysHowManyFindingsItDoesNotList() {
+        fx.insightsTotal = 12;
+        ReportDocument doc = build(queue("all", null), RAW);
+        assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("+9 more findings of this queue are not listed")),
+                doc.notices().toString());
+        assertTrue(doc.sections().stream().filter(s -> s.id().equals("change_board")).findFirst().orElseThrow().notes()
+                .contains("+9 more not listed."));
+    }
+
+    @Test
+    void anUnreadableOrIncompleteSnapshotIsNeverPrintedAsComplete() {
+        fx.snapshotComplete = false;
+        ReportDocument incomplete = build(queue("expired", null), RAW);
+        assertEquals("INCOMPLETE", fields(incomplete, "header").get("Snapshot completeness"));
+        assertTrue(incomplete.notices().stream().anyMatch(n -> n.startsWith("INCOMPLETE:")));
+        fx.snapshotComplete = true;
+        fx.policyStored = false;
+        // The proposal outlives its snapshot: the report still prints the proposal and says what it could not read.
+        ReportDocument gone = build(proposal(), RAW);
+        assertTrue(gone.notices().stream().anyMatch(n -> n.startsWith("NO EVIDENCE: the stored policy snapshot")), gone.notices().toString());
+        assertEquals("UNKNOWN", fields(gone, "coverage").get("Enabled security rules"));
+        assertEquals("UNKNOWN", fields(gone, "coverage").get("Rules decided"));
+        assertEquals(4, ReportFixtures.rows(gone, "change_board").size());
+        // A queue of a policy that is not stored is refused by name, never an empty report.
+        var refused = assertThrows(ReportService.Refusal.class, () -> build(queue("expired", null), RAW));
+        assertEquals("POLICY_NOT_FOUND", refused.code());
+    }
+
+    // ------------------------------------------------------------------ the masked view
+
+    @Test
+    void aMaskedDocumentCarriesPseudonymsAndReasonPresentNeverTheRawValues() throws Exception {
+        for (ReportParameters p : List.of(proposal(), queue("all", null))) {
+            ReportDocument projected = project(build(p, MASKED), ProjectionMode.MASKED);
+            for (ReportRenderer renderer : List.of(new PdfReportRenderer(), new XlsxReportRenderer(), new CsvReportRenderer())) {
+                String scan = ReportMaskingBytesTest.scan(renderer.format(), renderer.render(projected));
+                for (String raw : PolicyProposalReportFixture.RAW_VALUES) {
+                    assertFalse(scan.contains(raw), renderer.format() + " " + p.asMap() + " MASKED leaks " + raw);
+                }
+                assertTrue(scan.contains("MASKED"), "the projection is stamped in the file");
+                assertTrue(scan.contains("INSTALL_STATE_NOT_VERIFIED"), "the fixed sentence is in every file");
+            }
+        }
+        String masked = csv(build(proposal(), MASKED), ProjectionMode.MASKED);
+        assertTrue(masked.contains("reason present"), "an operator reason is never printed in a masked file");
+        assertTrue(masked.contains("USR-"), "the principals are tokens");
+        // Non-vacuity: the same scan finds the raw values in the RAW file of the same proposal.
+        String raw = csv(build(proposal(), RAW), ProjectionMode.RAW);
+        for (String value : List.of(PolicyProposalReportFixture.RULE_NAME_1, PolicyProposalReportFixture.PACKAGE_NAME,
+                PolicyProposalReportFixture.REASON, PolicyProposalReportFixture.TARGET_NAME)) {
+            assertTrue(raw.contains(value), "a raw file carries " + value + ", or the masked scans prove nothing");
+        }
+    }
+
+    @Test
+    void aReplayViewerAskingForRawStillGetsTheMaskedView() {
+        ReportBuilder.Caller viewer = new ReportBuilder.Caller(ProjectionMode.RAW, true, true, false, false);
+        ReportDocument doc = build(proposal(), viewer);
+        String text = csv(doc, ProjectionMode.MASKED);
+        assertFalse(text.contains(PolicyProposalReportFixture.RULE_NAME_1));
+        assertTrue(text.contains("reason present"));
+    }
+
+    // ------------------------------------------------------------------ the files
+
+    @Test
+    void theXlsxHasABoldFrozenHeaderRowAnAutofilterOnTheChangeBoardAndReadableWidths() throws Exception {
+        ReportDocument doc = project(build(proposal(), RAW), ProjectionMode.RAW);
+        byte[] bytes = new XlsxReportRenderer().render(doc);
+        assertEquals(new String(bytes, StandardCharsets.ISO_8859_1).length(),
+                new String(new XlsxReportRenderer().render(doc), StandardCharsets.ISO_8859_1).length(), "stable bytes");
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertEquals("Summary", wb.getSheetName(0));
+            XSSFSheet board = wb.getSheet("Change board");
+            assertTrue(board != null, "the change board has its own sheet: " + wb.getSheetName(1));
+            var pane = board.getPaneInformation();
+            assertTrue(pane != null && pane.isFreezePane() && (pane.getHorizontalSplitPosition() == 2 || pane.getVerticalSplitPosition() == 2),
+                    "title and header rows are frozen");
+            assertTrue(board.getRow(1).getCell(0).getCellStyle().getFont().getBold(), "the header row is bold");
+            assertEquals("Step", board.getRow(1).getCell(0).getStringCellValue());
+            assertEquals("A2:O6", board.getCTWorksheet().getAutoFilter().getRef(), "autofilter over the header and the 4 items");
+            assertTrue(board.getColumnWidth(2) > board.getColumnWidth(0), "widths follow the content");
+            assertTrue(board.getColumnWidth(2) <= 60 * 256 && board.getColumnWidth(0) >= 10 * 256);
+            for (org.apache.poi.ss.usermodel.Sheet sheet : wb) {
+                for (var row : sheet) for (var cell : row) assertEquals(CellType.STRING, cell.getCellType());
+            }
+            for (String name : List.of("Header and freshness", "Coverage", "Change board", "Before and after")) {
+                assertTrue(wb.getSheet(name) != null, "one sheet per section block: " + name);
+            }
+        }
+    }
+
+    @Test
+    void theFormulaGuardPrefixesTheSameCellsInCsvAndXlsx() throws Exception {
+        fx.ruleNameIsFormula = true;
+        ReportDocument doc = project(build(proposal(), RAW), ProjectionMode.RAW);
+        String csv = new String(new CsvReportRenderer().render(doc), StandardCharsets.UTF_8);
+        assertTrue(csv.contains("\"'=HYPERLINK("), "the CSV guard prefixes the formula-shaped rule name");
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(new XlsxReportRenderer().render(doc)))) {
+            String cell = wb.getSheet("Change board").getRow(2).getCell(2).getStringCellValue();
+            assertTrue(cell.startsWith("'=HYPERLINK("), cell);
+            assertEquals(CsvReportRenderer.guard(PolicyProposalReportFixture.FORMULA_NAME), cell);
+        }
+        for (String lead : List.of("=1+1", "+1", "-1", "@SUM(A1)", "\tx", " =1")) {
+            assertTrue(CsvReportRenderer.guard(lead).startsWith("'"), lead);
+        }
+        assertEquals("FW-TANGO-04", CsvReportRenderer.guard("FW-TANGO-04"));
+    }
+
+    // ------------------------------------------------------------------ the service
+
+    private ReportRunStore.RunRow submit(String actor, boolean viewer, ReportParameters p, ProjectionMode mode, ReportFormat format) {
+        return service.submit(actor, viewer, ReportTemplate.POL_01, p, mode, format);
+    }
+
+    private byte[] download(String actor, boolean viewer, UUID runId) throws Exception {
+        try (InputStream in = service.download(actor, viewer, runId).stream()) {
+            return in.readAllBytes();
+        }
+    }
+
+    @Test
+    void everyFileFormatIsGeneratedStoredAndDownloadableForAProposalAndAQueue() throws Exception {
+        for (ReportParameters p : List.of(proposal(), queue("unused", 90))) {
+            for (ReportFormat format : List.of(ReportFormat.PDF, ReportFormat.CSV, ReportFormat.XLSX)) {
+                var run = submit(SECADMIN, false, p, ProjectionMode.MASKED, format);
+                assertEquals("SUCCEEDED", runs.find(run.runId()).orElseThrow().state(), format + " " + p.asMap());
+                byte[] bytes = download(SECADMIN, false, run.runId());
+                assertTrue(bytes.length > 100, format.name());
+                String scan = ReportMaskingBytesTest.scan(format, bytes);
+                for (String raw : PolicyProposalReportFixture.RAW_VALUES) assertFalse(scan.contains(raw), format + " leaks " + raw);
+            }
+        }
+        assertTrue(runs.rows.values().iterator().next().parametersJson().contains(PolicyProposalReportFixture.PROPOSAL_ID));
+    }
+
+    @Test
+    void aReplayViewerAndAnAdminGetTheSameMaskedFileAndRawIsRefusedToTheViewer() throws Exception {
+        String admin = new String(download(SECADMIN, false, submit(SECADMIN, false, proposal(), ProjectionMode.MASKED,
+                ReportFormat.CSV).runId()), StandardCharsets.UTF_8);
+        String viewer = new String(download(AIVIEW, true, submit(AIVIEW, true, proposal(), ProjectionMode.MASKED,
+                ReportFormat.CSV).runId()), StandardCharsets.UTF_8);
+        for (String file : List.of(admin, viewer)) {
+            assertTrue(file.contains("reason present"));
+            for (String raw : PolicyProposalReportFixture.RAW_VALUES) assertFalse(file.contains(raw), "a masked file carries " + raw);
+        }
+        var refused = assertThrows(ReportService.Refusal.class,
+                () -> submit(AIVIEW, true, proposal(), ProjectionMode.RAW, ReportFormat.CSV));
+        assertEquals("RAW_VIEW_REFUSED", refused.code());
+    }
+
+    @Test
+    void aCallerWithoutPolicyReadIsRefusedByNameAndNothingIsStored() {
+        var refused = assertThrows(ReportService.Refusal.class,
+                () -> submit(OPERATOR, false, proposal(), ProjectionMode.MASKED, ReportFormat.CSV));
+        assertEquals("DOMAIN_READ_REQUIRED", refused.code());
+        assertTrue(refused.getMessage().contains(ActionRegistry.POLICY_READ));
+        assertEquals(List.of(ActionRegistry.POLICY_READ), service.missingDomainReads(OPERATOR, ReportTemplate.POL_01));
+        assertTrue(runs.rows.isEmpty());
+        assertEquals(0, fx.proposalReads, "nothing was read for a refused caller");
+    }
+
+    @Test
+    void anUnknownProposalOrPolicyIsRefusedByNameBeforeAnyRunExists() {
+        ReportParameters unknownProposal = ReportParameters.parse(ReportTemplate.POL_01, null, null, null, null, null, null, null,
+                null, PolicyProposalReportFixture.UNKNOWN_ID, null, null, NOW);
+        var proposal = assertThrows(ReportService.Refusal.class,
+                () -> submit(SECADMIN, false, unknownProposal, ProjectionMode.MASKED, ReportFormat.CSV));
+        assertEquals(404, proposal.status());
+        assertEquals("PROPOSAL_NOT_FOUND", proposal.code());
+        fx.policyStored = false;
+        var policy = assertThrows(ReportService.Refusal.class,
+                () -> submit(SECADMIN, false, queue("expired", null), ProjectionMode.MASKED, ReportFormat.XLSX));
+        assertEquals("POLICY_NOT_FOUND", policy.code());
+        assertTrue(runs.rows.isEmpty(), "no run row for an unknown target");
+        var preview = assertThrows(ReportService.Refusal.class,
+                () -> service.preview(SECADMIN, false, ReportTemplate.POL_01, unknownProposal, ProjectionMode.MASKED));
+        assertEquals("PROPOSAL_NOT_FOUND", preview.code());
+    }
+
+    @Test
+    void anAbsentPolicySourceFailsTheRunClosedNeverAsNoFindings() {
+        ReportData withoutSource = new ReportData() {
+            @Override public List<com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord> devices() { return List.of(); }
+            @Override public List<com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.ComplianceRow> complianceEvaluations() { return List.of(); }
+            @Override public Map<String, Instant> newestInventory() { return Map.of(); }
+            @Override public Map<String, Instant> newestConfiguration() { return Map.of(); }
+            @Override public List<com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.BackupRow> latestBackups(Instant from, Instant to) { return List.of(); }
+            @Override public List<com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.DeviationRow> sizeDeviations(Instant from, Instant to) { return List.of(); }
+            @Override public List<HaUnit> haUnits(String actor) { return List.of(); }
+        };
+        var absent = new ReportService(withoutSource, runs, ReportServiceTest.store(root), ReportFixtures.masker(),
+                new ReportExecutor(Runnable::run, 2, Duration.ofSeconds(1)), new ReportAccess(rbac(), new ActionRegistry()),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        var refused = assertThrows(ReportService.Refusal.class,
+                () -> absent.submit(SECADMIN, false, ReportTemplate.POL_01, proposal(), ProjectionMode.MASKED, ReportFormat.CSV));
+        assertEquals("POLICY_UNAVAILABLE", refused.code());
+        assertEquals(503, refused.status());
+        assertTrue(runs.rows.isEmpty());
+    }
+}

@@ -41,10 +41,12 @@ class ReportMaskingBytesTest {
      * ZM-01 is excluded here because the generic fixture ({@code ReportFixtures.Data}) has no zone matrix source and
      * its builder masks per caller (the screen view, ZONE_MATRIX_CONTRACT.md 7.3) before the generic masking step;
      * {@code ZoneMatrixEvidenceReportWiringTest} scans the MASKED PDF and CSV bytes of ZM-01 through the service.
-     * ACI-01 takes one assessment id and is CSV only: {@code CutoverImpactReportTest} scans its masked bytes.
+     * ACI-01 takes one assessment id and is CSV only: {@code CutoverImpactReportTest} scans its masked bytes. POL-01 takes
+     * one proposal or one policy queue: {@link #maskedPolicyReportFilesOfAProposalAndOfEveryQueueCarryNoRawIdentity} scans
+     * its masked PDF, XLSX and CSV bytes.
      */
     @ParameterizedTest
-    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = {"ZM_01", "ACI_01"})
+    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = {"ZM_01", "ACI_01", "POL_01"})
     void maskedFilesOfEveryReportCarryNoRawIdentity(ReportTemplate template) throws Exception {
         ReportDocument doc = ReportBuilder.forTemplate(template).build(ReportFixtures.context(template), new ReportFixtures.Data());
         ReportDocument masked = ReportFixtures.masker().project(doc, ProjectionMode.MASKED);
@@ -67,6 +69,42 @@ class ReportMaskingBytesTest {
         if (template == ReportTemplate.RPT_05) {
             assertTrue(scan(ReportFormat.CSV, new CsvReportRenderer().render(masked)).contains("CLS-"));
         }
+    }
+
+    /**
+     * POL-01 (Policy Insights Part R lane R-6): the MASKED PDF, XLSX and CSV bytes of a stored proposal and of every queue of a
+     * stored policy carry no raw rule or package name, address, operator reason or principal; the RAW files of the same
+     * documents do, so the scan is not vacuous.
+     */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"proposal", "expired", "disabled", "shadowed", "unused", "broad",
+            "reorder", "all"})
+    void maskedPolicyReportFilesOfAProposalAndOfEveryQueueCarryNoRawIdentity(String target) throws Exception {
+        ReportFixtures.Data data = new ReportFixtures.Data();
+        ReportParameters parameters = "proposal".equals(target)
+                ? ReportParameters.parse(ReportTemplate.POL_01, null, null, null, null, null, null, null, null,
+                        PolicyProposalReportFixture.PROPOSAL_ID, null, null, ReportFixtures.NOW)
+                : ReportParameters.parse(ReportTemplate.POL_01, null, null, null, PolicyProposalReportFixture.POLICY_ID, null,
+                        null, null, null, null, target, null, ReportFixtures.NOW);
+        ReportDocument masked = ReportFixtures.masker().project(build(parameters, data, false), ProjectionMode.MASKED);
+        ReportDocument raw = ReportFixtures.masker().project(build(parameters, data, true), ProjectionMode.RAW);
+        for (ReportRenderer renderer : RENDERERS) {
+            String maskedScan = scan(renderer.format(), renderer.render(masked));
+            for (String value : PolicyProposalReportFixture.RAW_VALUES) {
+                assertFalse(maskedScan.contains(value), target + " " + renderer.format() + " MASKED leaks " + value);
+            }
+            assertTrue(maskedScan.contains("MASKED"), "the projection is stamped in the file");
+            String rawScan = scan(renderer.format(), renderer.render(raw));
+            assertTrue(rawScan.contains(PolicyProposalReportFixture.PACKAGE_NAME), target + " " + renderer.format()
+                    + ": the scan must see the raw package name in the RAW file, or the masked check proves nothing");
+        }
+    }
+
+    private static ReportDocument build(ReportParameters parameters, ReportFixtures.Data data, boolean rawView) {
+        ReportBuilder.Caller caller = new ReportBuilder.Caller(rawView ? ProjectionMode.RAW : ProjectionMode.MASKED, false, true,
+                false, rawView);
+        return new PolicyProposalReportBuilder().build(new ReportBuilder.Context(ReportTemplate.POL_01, parameters,
+                ReportFixtures.NOW, "synthetic-raw-actor", caller), data);
     }
 
     @Test

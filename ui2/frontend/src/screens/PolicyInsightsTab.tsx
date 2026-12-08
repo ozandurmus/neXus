@@ -25,6 +25,8 @@ import {
   type StoredProposalHeader,
 } from "../auth/adminApi";
 import { downloadText } from "./DeviceShared";
+import { PolicyReportButtons } from "./PolicyReportButtons";
+import type { PolicyReportTarget } from "./policyReportRun";
 import { BasketDrawerPanel, ChangeListPanel, InsightDetail, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
 import {
@@ -740,6 +742,48 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
       setProposalBusy(false);
     }
   }, [activeView, editingDraft, previewAcrossSections, policy, upsertStoredProposal, storeBasket, panel, masked, handleProposalFailure]);
+
+  /**
+   * Lane R-6: the Basket Bar's report button. The basket is saved as a draft proposal first (created, or updated when a draft is
+   * being edited) and the report is of that stored proposal, so it names the exact rule versions. Unlike Save draft it keeps the
+   * basket and the drawer as they are: the operator is still working on it.
+   */
+  const prepareBasketReport = useCallback(async (): Promise<PolicyReportTarget | null> => {
+    if (basket.length === 0) return null;
+    setProposalActionError("");
+    setDriftPrompt(null);
+    const built = buildProposalWriteRequest(basket, {
+      title: editingDraft?.title,
+      changeTicketRef: editingDraft?.changeTicketRef,
+      summaryNote: editingDraft?.summaryNote,
+      acrossSections: previewAcrossSections,
+      queue: activeView !== "all" && activeView !== "proposals" ? activeView : "all",
+    });
+    if (!built.request) {
+      setProposalActionError(built.validationError ?? "Proposal validation failed.");
+      return null;
+    }
+    setProposalBusy(true);
+    try {
+      const saved = editingDraft
+        ? await updatePolicyProposal(editingDraft.proposalId, built.request)
+        : await createPolicyProposal(policy, built.request);
+      upsertStoredProposal(saved);
+      setEditingDraft({
+        proposalId: saved.proposalId,
+        title: editingDraft?.title ?? "",
+        changeTicketRef: editingDraft?.changeTicketRef ?? "",
+        summaryNote: editingDraft?.summaryNote ?? "",
+      });
+      setSavedToast(`${editingDraft ? "Updated" : "Saved"} draft proposal "${formatProposalTitle(saved, masked === true)}" for the report (${formatCount(saved.itemCount)} ${saved.itemCount === 1 ? "rule" : "rules"}).`);
+      return { kind: "proposal", proposalId: saved.proposalId, correlationId: saved.correlationId };
+    } catch (failure) {
+      handleProposalFailure(failure, "basket", editingDraft?.proposalId);
+      return null;
+    } finally {
+      setProposalBusy(false);
+    }
+  }, [basket, editingDraft, previewAcrossSections, activeView, policy, upsertStoredProposal, masked, handleProposalFailure]);
 
   const submitProposalFromItems = useCallback(async (
     itemsToSave: readonly BasketItem[],
@@ -1736,6 +1780,13 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             />
           </Stack>
 
+          {/* One-click POL-01 report of this queue as the stored snapshot has it (Lane R-6): PDF, CSV and Excel. */}
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} data-queue-report-toolbar>
+            <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Report of this queue:</Typography>
+            <PolicyReportButtons scope={activeQueueSlug} label={`Report of the ${activeQueueSlug} queue`}
+              target={validDays ? { kind: "queue", policyId: policy, queue: activeQueueSlug, unusedDays: days } : null} />
+          </Stack>
+
           {/* Cross-page "Select all N matching in queue" over full cached report */}
           {canPropose && selectableQueueInsights.length > 0 && (
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1, pt: 1, borderTop: `1px solid ${m3.outlineVar}` }}>
@@ -1875,6 +1926,11 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
               onChange={setReviewFilter}
             />
           </Stack>
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} data-queue-report-toolbar>
+            <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Report of every insight:</Typography>
+            <PolicyReportButtons scope="all" label="Report of every insight"
+              target={validDays ? { kind: "queue", policyId: policy, queue: "all", unusedDays: days } : null} />
+          </Stack>
         </Box>
 
         <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 2 }} aria-label="Insights by type">
@@ -1955,7 +2011,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
         <PolicyProposalPanel policy={policy} days={days} />
       </>}
 
-      {/* Sticky Basket Bar (§2.3–§2.4, Lane R-5): connected to R-4 proposal ledger endpoints; zero Report buttons (reserved for R-6). */}
+      {/* Sticky Basket Bar (§2.3–§2.4, Lane R-5): connected to R-4 proposal ledger endpoints; Lane R-6 adds the one-click POL-01 report buttons. */}
       {canPropose && basket.length > 0 && (
         <Box role="region" aria-label="Sticky basket bar" data-basket-bar
           sx={{
@@ -1998,6 +2054,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             <Button ref={basketButton} size="small" variant="outlined" onClick={openBasketDrawer}>
               Review basket ({formatCount(basketSummary.total)})
             </Button>
+            <PolicyReportButtons scope="basket" label="Report of the basket" prepare={prepareBasketReport} />
             {mayWrite && (
               <Button
                 size="small"

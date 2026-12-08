@@ -93,7 +93,7 @@ class ReportRendererGoldenTest {
             var targets = wb.getSheetAt(1);
             assertEquals("Backup coverage - Targets", targets.getRow(0).getCell(0).getStringCellValue());
             assertEquals(List.of("Device", "State"), cells(targets.getRow(1)));
-            assertEquals(List.of("-1+2", "STALE"), cells(targets.getRow(2)));
+            assertEquals(List.of("'-1+2", "STALE"), cells(targets.getRow(2)), "the CSV formula guard applies to every XLSX text cell");
             for (var sheet : wb) for (var row : sheet) for (var cell : row) {
                 assertEquals(CellType.STRING, cell.getCellType(), "no formula and no number cell is ever written");
             }
