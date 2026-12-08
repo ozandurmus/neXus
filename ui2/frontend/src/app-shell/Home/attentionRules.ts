@@ -28,10 +28,39 @@ export const SEVERITY_WORD: Readonly<Record<AttentionSeverity, string>> = {
 };
 const SEVERITY_ORDER: Readonly<Record<AttentionSeverity, number>> = { critical: 0, serious: 1, unknown: 2, warning: 3 };
 
-export const BACKUP_STALE_DAYS = 7;
-export const LICENSE_SOON_DAYS = 30;
+/**
+ * The three thresholds an operator may change (Administration > Home attention thresholds, PO rule "configurable, not
+ * constant"); whole days. `licenseSoonDays` + 1 to `LICENSE_WATCH_DAYS` is the "watch" band.
+ */
+export interface AttentionThresholds {
+  /** A backup target whose newest backup is older than this many days is listed (1 to 90). */
+  readonly backupStaleDays: number;
+  /** A license or subscription ending within this many days is "soon" (1 to 59). */
+  readonly licenseSoonDays: number;
+  /** The unknown-actor change row looks back this many days (1 to 31). */
+  readonly changeWindowDays: number;
+}
+
+/** The numbers the list used while they were constants, and the ones in force when the settings cannot be read. */
+export const DEFAULT_ATTENTION_THRESHOLDS: AttentionThresholds = { backupStaleDays: 7, licenseSoonDays: 30, changeWindowDays: 7 };
+
+const wholeIn = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+
+/**
+ * The thresholds a `GET /api/v2/overview/attention-settings` answer carries, or null when any of the three is missing or outside
+ * its range (the Home list then uses the defaults and says so; a half-usable answer is never mixed with defaults).
+ */
+export function thresholdsOf(answer: unknown): AttentionThresholds | null {
+  const a = answer as { backup_stale_days?: unknown; license_soon_days?: unknown; change_window_days?: unknown } | null | undefined;
+  if (!a || !wholeIn(a.backup_stale_days, 1, 90) || !wholeIn(a.license_soon_days, 1, 59) || !wholeIn(a.change_window_days, 1, 31)) return null;
+  return { backupStaleDays: a.backup_stale_days, licenseSoonDays: a.license_soon_days, changeWindowDays: a.change_window_days };
+}
+
+/** "46–60 days"; "60 days" when the soon band leaves a one-day watch band (soon = 59). */
+const watchBandWords = (soonDays: number): string => (soonDays + 1 >= LICENSE_WATCH_DAYS ? `${LICENSE_WATCH_DAYS} days` : `${soonDays + 1}–${LICENSE_WATCH_DAYS} days`);
+
+/** The upper edge of the "watch" band: the Lifecycle screen's own "within 60 days" window, not a setting. */
 export const LICENSE_WATCH_DAYS = 60;
-export const CHANGE_WINDOW_DAYS = 7;
 /** Names shown per row before "and N more". */
 export const MAX_NAMES = 3;
 /** Rows shown before "Show all"; UNKNOWN rows are always shown. */
@@ -115,6 +144,8 @@ export interface AttentionInputs {
   readonly failover: SourceRead<{ readonly devices: readonly DeviceSummary[]; readonly rows: readonly CpFailoverSummary[] }>;
   readonly lifecycle: SourceRead<LifecycleFleet>;
   readonly changes: SourceRead<ChangeFeedPage>;
+  /** The thresholds in force (Administration > Home attention thresholds); absent: the defaults. */
+  readonly thresholds?: AttentionThresholds;
   /** The stored zone matrix summary body (`GET /api/v2/zone-matrix/summary`), checked here; absent for a caller that does not read it. */
   readonly zoneMatrix?: SourceRead<unknown>;
   /** The compliance control list, for the compliance row's detail line (most widespread failing critical control). */
@@ -185,15 +216,17 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "advisory-exploited": "devices affected by an actively exploited advisory", "compliance-critical": "firewalls failing a critical check",
   "advisory-critical-high": "devices matching a critical or high advisory", "backup-stale": "backup targets with an old newest backup",
   "failed-jobs": "jobs failed in the last 24 h", "not-read": "devices not read for over 72 h", "license-expired": "expired licenses",
-  "license-30": "licenses expiring within 30 days", "license-60": "licenses expiring in 31–60 days", "read-ageing": "devices last read 24–72 h ago",
+  "license-30": "licenses expiring within 30 days", "license-60": `licenses expiring in 31–${LICENSE_WATCH_DAYS} days`, "read-ageing": "devices last read 24–72 h ago",
   "live-patch-missing": "Check Point devices without a Live Patch package", "ha-unknown": "HA clusters with UNKNOWN readiness",
   "change-unknown-actor": "changes without a known actor", "zone-matrix-violations": "rules that violate the zone matrix",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
-function unevaluatedRow(key: RuleKey): AttentionRow {
+function unevaluatedRow(key: RuleKey, t: AttentionThresholds = DEFAULT_ATTENTION_THRESHOLDS): AttentionRow {
   const spec = RULES[key];
-  return { key: `unevaluated-${key}`, module: spec.module, severity: "unknown", rank: spec.rank, what: `This check could not be evaluated: ${CHECK_NAME[key]}`,
+  const check = key === "license-30" ? `licenses expiring within ${plural(t.licenseSoonDays, "day", "days")}`
+    : key === "license-60" ? `licenses expiring in ${watchBandWords(t.licenseSoonDays)}` : CHECK_NAME[key];
+  return { key: `unevaluated-${key}`, module: spec.module, severity: "unknown", rank: spec.rank, what: `This check could not be evaluated: ${check}`,
     names: [], more: 0, count: 0, detail: "the rule failed on the data it was given; its findings are missing from this list",
     at: null, atKind: "age", atLabel: "—", href: spec.href, linkLabel: spec.linkLabel };
 }
@@ -202,12 +235,12 @@ function unevaluatedRow(key: RuleKey): AttentionRow {
  * Runs one rule (or the shared step of several): its rows, or -- when it throws, e.g. on a field the server sent as null --
  * one "could not be evaluated" row per rule it stands for, so one bad rule never takes down the list.
  */
-function guarded(keys: readonly RuleKey[], build: () => AttentionRow | readonly AttentionRow[] | null): AttentionRow[] {
+function guarded(keys: readonly RuleKey[], build: () => AttentionRow | readonly AttentionRow[] | null, t: AttentionThresholds = DEFAULT_ATTENTION_THRESHOLDS): AttentionRow[] {
   try {
     const built = build();
     return built === null ? [] : Array.isArray(built) ? [...built] : [built as AttentionRow];
   } catch {
-    return keys.map(unevaluatedRow);
+    return keys.map((k) => unevaluatedRow(k, t));
   }
 }
 
@@ -228,7 +261,7 @@ export function unreadableOverviewParts(o: OverviewView): string[] {
   return parts;
 }
 
-function overviewRows(o: OverviewView, controls: readonly ComplianceControlItem[] | null | undefined, now: number): AttentionRow[] {
+function overviewRows(o: OverviewView, controls: readonly ComplianceControlItem[] | null | undefined, now: number, t: AttentionThresholds): AttentionRow[] {
   const out: AttentionRow[] = [];
   const devices = estateDevices(o);
   const byName = (d: EstateDevice, at?: string | null): Affected => ({ name: deviceName(d), at });
@@ -242,10 +275,10 @@ function overviewRows(o: OverviewView, controls: readonly ComplianceControlItem[
     }));
     out.push(...guarded(["backup-stale"], () => {
       const stale = devices.filter((d) => !d.no_archive && d.backup_target !== false && d.last_backup_at
-        && now - time(d.last_backup_at)! > BACKUP_STALE_DAYS * DAY_MS)
+        && now - time(d.last_backup_at)! > t.backupStaleDays * DAY_MS)
         .sort((a, b) => time(a.last_backup_at)! - time(b.last_backup_at)!);
       return stale.length === 0 ? null : row("backup-stale", stale.map((d) => byName(d, d.last_backup_at)),
-        `${plural(stale.length, "backup target's newest backup is", "backup targets' newest backups are")} older than ${BACKUP_STALE_DAYS} days`,
+        `${plural(stale.length, "backup target's newest backup is", "backup targets' newest backups are")} older than ${plural(t.backupStaleDays, "day", "days")}`,
         oldest(stale.map((d) => d.last_backup_at)), "oldest backup");
     }));
 
@@ -309,7 +342,7 @@ function failoverRows(value: { devices: readonly DeviceSummary[]; rows: readonly
     for (const r of value.rows) (byRef[r.cluster_member_ref] ??= []).push(r);
     items = haReadinessItems(groupClusters(value.devices), byRef);
   } catch {
-    return (["ha-not-ready", "ha-unknown"] as const).map(unevaluatedRow);
+    return (["ha-not-ready", "ha-unknown"] as const).map((k) => unevaluatedRow(k));
   }
   return [
     ...guarded(["ha-not-ready"], () => {
@@ -330,15 +363,15 @@ function failoverRows(value: { devices: readonly DeviceSummary[]; rows: readonly
   ];
 }
 
-/** A device's worst license state: expired, within 30 days, within 60 days, or null. Permanent and undated items never count. */
-export function licenseState(d: LifecycleDevice): { state: "expired" | "soon" | "watch"; label: string; expiry: string | null; days: number | null } | null {
+/** A device's worst license state: expired, within the "soon" days, within 60 days, or null. Permanent and undated items never count. */
+export function licenseState(d: LifecycleDevice, t: AttentionThresholds = DEFAULT_ATTENTION_THRESHOLDS): { state: "expired" | "soon" | "watch"; label: string; expiry: string | null; days: number | null } | null {
   let worst: { state: "expired" | "soon" | "watch"; label: string; expiry: string | null; days: number | null } | null = null;
   const order = { expired: 0, soon: 1, watch: 2 } as const;
   for (const l of d.licenses ?? []) {
     if (l.status === "PERMANENT") continue;
     const days = typeof l.days_remaining === "number" ? l.days_remaining : null;
     const state: "expired" | "soon" | "watch" | null = l.status === "EXPIRED" || (days !== null && days < 0) ? "expired"
-      : days !== null && days <= LICENSE_SOON_DAYS ? "soon" : days !== null && days <= LICENSE_WATCH_DAYS ? "watch" : null;
+      : days !== null && days <= t.licenseSoonDays ? "soon" : days !== null && days <= LICENSE_WATCH_DAYS ? "watch" : null;
     if (!state) continue;
     const candidate = { state, label: l.label, expiry: l.expiry ?? null, days };
     if (!worst || order[state] < order[worst.state] || (state === worst.state && (days ?? 0) < (worst.days ?? 0))) worst = candidate;
@@ -346,13 +379,13 @@ export function licenseState(d: LifecycleDevice): { state: "expired" | "soon" | 
   return worst;
 }
 
-function lifecycleRows(fleet: LifecycleFleet, enrolled: ReadonlySet<string> | null): AttentionRow[] {
+function lifecycleRows(fleet: LifecycleFleet, enrolled: ReadonlySet<string> | null, t: AttentionThresholds): AttentionRow[] {
   const LIFECYCLE_RULES = ["advisory-exploited", "advisory-critical-high", "license-expired", "license-30", "license-60", "live-patch-missing"] as const;
   let devices: LifecycleDevice[];
   try {
     devices = fleet.devices.filter((d) => !enrolled || enrolled.has(d.device_id));
   } catch {
-    return LIFECYCLE_RULES.map(unevaluatedRow);
+    return LIFECYCLE_RULES.map((k) => unevaluatedRow(k, t));
   }
   const out: AttentionRow[] = [];
   const name = (d: LifecycleDevice) => deviceName(d);
@@ -376,13 +409,13 @@ function lifecycleRows(fleet: LifecycleFleet, enrolled: ReadonlySet<string> | nu
   let withLicense: Array<{ d: LifecycleDevice; l: NonNullable<ReturnType<typeof licenseState>> }> = [];
   let licenseFailed = false;
   try {
-    withLicense = devices.flatMap((d) => { const l = licenseState(d); return l ? [{ d, l }] : []; });
+    withLicense = devices.flatMap((d) => { const l = licenseState(d, t); return l ? [{ d, l }] : []; });
   } catch {
     licenseFailed = true;
   }
   const bucket = (state: "expired" | "soon" | "watch") => withLicense.filter((x) => x.l.state === state)
     .sort((a, b) => (a.l.days ?? 0) - (b.l.days ?? 0));
-  if (licenseFailed) out.push(...(["license-expired", "license-30", "license-60"] as const).map(unevaluatedRow));
+  if (licenseFailed) out.push(...(["license-expired", "license-30", "license-60"] as const).map((k) => unevaluatedRow(k, t)));
   else {
     out.push(...guarded(["license-expired"], () => {
       const expired = bucket("expired");
@@ -392,7 +425,7 @@ function lifecycleRows(fleet: LifecycleFleet, enrolled: ReadonlySet<string> | nu
         `${plural(expired.length, "device has", "devices have")} an expired license, subscription or support contract`,
         latest.l.expiry, "latest expired", { atKind: "date", detail: `latest: ${latest.l.label}` });
     }));
-    for (const [state, key, words] of [["soon", "license-30", `within ${LICENSE_SOON_DAYS} days`], ["watch", "license-60", `in ${LICENSE_SOON_DAYS + 1}–${LICENSE_WATCH_DAYS} days`]] as const) {
+    for (const [state, key, words] of [["soon", "license-30", `within ${plural(t.licenseSoonDays, "day", "days")}`], ["watch", "license-60", `in ${watchBandWords(t.licenseSoonDays)}`]] as const) {
       out.push(...guarded([key], () => {
         const items = bucket(state);
         if (items.length === 0) return null;
@@ -401,7 +434,7 @@ function lifecycleRows(fleet: LifecycleFleet, enrolled: ReadonlySet<string> | nu
           `${plural(items.length, "device has", "devices have")} a license or subscription expiring ${words}`,
           first.l.expiry, "nearest expires",
           { atKind: "date", detail: `nearest: ${first.l.label}${first.l.days !== null ? `, in ${plural(first.l.days, "day", "days")}` : ""}` });
-      }));
+      }, t));
     }
   }
   out.push(...guarded(["live-patch-missing"], () => {
@@ -421,15 +454,15 @@ export function actorUnknown(actor: string | null | undefined): boolean {
   return !actor || /^\s*UNKNOWN\b/i.test(actor);
 }
 
-function changeRows(page: ChangeFeedPage): AttentionRow[] {
+function changeRows(page: ChangeFeedPage, t: AttentionThresholds): AttentionRow[] {
   return guarded(["change-unknown-actor"], () => {
     const events = page.events.filter((e) => e.kind === "USER" && actorUnknown(e.actor));
     if (events.length === 0) return null;
     const sorted = [...events].sort((a, b) => (time(b.time) ?? 0) - (time(a.time) ?? 0));
     const named = sorted.map((e) => ({ name: e.device_name?.trim() || (e.device_id ? e.device_id.slice(0, 8) : "unknown device") }));
-    return row("change-unknown-actor", named, `${plural(events.length, "change", "changes")} in the last ${CHANGE_WINDOW_DAYS} days without a known actor`,
+    return row("change-unknown-actor", named, `${plural(events.length, "change", "changes")} in the last ${plural(t.changeWindowDays, "day", "days")} without a known actor`,
       sorted[0].time, "newest", { count: events.length });
-  });
+  }, t);
 }
 
 /** The detail line parts, each saying what it counts; a zero count is left out, never printed as a reassurance. */
@@ -547,7 +580,8 @@ export function buildAttention(
   entitledModules?: readonly string[] | undefined,
 ): AttentionResult {
   const now = x.now.getTime();
-  const rows: AttentionRow[] = [...overviewRows(x.overview, x.controls, now)];
+  const t = x.thresholds ?? DEFAULT_ATTENTION_THRESHOLDS;
+  const rows: AttentionRow[] = [...overviewRows(x.overview, x.controls, now, t)];
   // A part of the overview the server could not build is UNKNOWN, not an empty result (the rules above skipped it).
   const unreadable = unreadableOverviewParts(x.overview);
   if (unreadable.length > 0) rows.push(unknownRow("overview", `The overview's ${unreadable.join(" and ")} could not be read`));
@@ -568,8 +602,8 @@ export function buildAttention(
   const enrolled = estate ? new Set(estate.flatMap((d) => (d ? [d.device_id] : []))) : null;
   const reads: Array<[Exclude<SourceKey, "overview" | "compliance">, SourceRead<never>["state"], () => AttentionRow[]]> = [
     ["failover", x.failover.state, () => (x.failover.state === "ok" ? failoverRows(x.failover.value) : [])],
-    ["lifecycle", x.lifecycle.state, () => (x.lifecycle.state === "ok" ? lifecycleRows(x.lifecycle.value, enrolled) : [])],
-    ["changes", x.changes.state, () => (x.changes.state === "ok" ? changeRows(x.changes.value) : [])],
+    ["lifecycle", x.lifecycle.state, () => (x.lifecycle.state === "ok" ? lifecycleRows(x.lifecycle.value, enrolled, t) : [])],
+    ["changes", x.changes.state, () => (x.changes.state === "ok" ? changeRows(x.changes.value, t) : [])],
   ];
   for (const [key, state, build] of reads) {
     sources.push({ key, label: UNKNOWN_SOURCE[key].label, state });

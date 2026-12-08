@@ -62,6 +62,7 @@ class PolicyCliParityTest {
         table.put("GET /policies/{id}/history", new String[] {"policy-history", POLICY});
         table.put("GET /objects/{id}", new String[] {"policy-object", OBJECT, DEVICE});
         table.put("GET /domains/{id}/objects", new String[] {"policy-domain-objects", DOMAIN, "SRC-1"});
+        table.put("GET /domains/{id}/objects.csv", new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1"});
         table.put("GET /domains/{id}/object-usage", new String[] {"policy-domain-object-usage", DOMAIN, "SRC-1", OBJECT});
         table.put("GET /domains/{id}/objects/duplicates", new String[] {"policy-domain-duplicates", DOMAIN, "SRC-1"});
         table.put("GET /domains/{id}/installation", new String[] {"policy-domain-installation", DOMAIN, "SRC-1"});
@@ -138,7 +139,7 @@ class PolicyCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(24, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
+        assertEquals(25, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no PolicyCli command in this test's mapping table");
@@ -302,6 +303,25 @@ class PolicyCliParityTest {
     }
 
     @Test
+    @DisplayName("policy-domain-objects-csv: the paged route's filters minus page, scheduleState last, and the controller's own parameter names")
+    void domainObjectsCsvParity(@TempDir Path home) throws Exception {
+        String source = Files.readString(OBJECTS_CONTROLLER, StandardCharsets.UTF_8);
+        int at = source.indexOf("@GetMapping(\"/api/v2/policy/domains/{id}/objects.csv\")");
+        assertTrue(at >= 0, "the controller route moved; extend PolicyCli");
+        String signature = source.substring(at, source.indexOf("HttpServletRequest request", at));
+        Matcher names = Pattern.compile("@RequestParam(?:\\(defaultValue = \"[^\"]*\"\\))? (?:String|int) (\\w+)").matcher(signature);
+        List<String> parameters = new ArrayList<>();
+        while (names.find()) parameters.add(names.group(1));
+        assertEquals(List.of("source", "q", "type", "hygiene", "sort", "order", "scheduleState"), parameters, "the controller's parameter list changed; extend PolicyCli");
+        withServer(home, "Container,Object name\r\n", (cli, seen) -> {
+            assertEquals("source=SRC-1&q=a&type=time&hygiene=unused&sort=name&order=asc&scheduleState=expired",
+                    one(cli, seen, "policy-domain-objects-csv", DOMAIN, "SRC-1", "a", "time", "unused", "name", "asc", "expired").query());
+            assertEquals("source=SRC-1&type=time&scheduleState=expiring",
+                    one(cli, seen, "policy-domain-objects-csv", DOMAIN, "SRC-1", "-", "time", "-", "-", "-", "expiring").query());
+        });
+    }
+
+    @Test
     @DisplayName("usage errors exit 2 and send nothing")
     void usageErrorsSendNothing(@TempDir Path home) throws Exception {
         List<String[]> bad = List.of(
@@ -336,6 +356,10 @@ class PolicyCliParityTest {
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "gone"},
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "Recurring"},
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "expired", "extra"},
+                new String[] {"policy-domain-objects-csv", DOMAIN},
+                new String[] {"policy-domain-objects-csv", DOMAIN, "-"},
+                new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "gone"},
+                new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "expired", "extra"},
                 new String[] {"policy-domain-object-usage", DOMAIN, "SRC-1"},
                 new String[] {"policy-domain-hits", "not-an-id", "SRC-1"},
                 new String[] {"policy-domain-hits", DOMAIN, "SRC-1", "1", "extra"});
@@ -365,7 +389,7 @@ class PolicyCliParityTest {
             for (String answer : List.of("{\"pairs\":[{\"name\":\"FW-TANGO-04\",\"state\":\"HA_POLICY_DIVERGENT\"}]}",
                     "rule,class,severity\nR1,SHADOWED,HIGH")) {
                 withServer(home, answer, (cli, seen) -> {
-                    for (String[] args : List.of(new String[] {"policy-ha-pairs"}, new String[] {"policy-hygiene-csv", POLICY}, new String[] {"policy-insights-csv", POLICY}, new String[] {"policy-rules-csv", POLICY})) {
+                    for (String[] args : List.of(new String[] {"policy-ha-pairs"}, new String[] {"policy-hygiene-csv", POLICY}, new String[] {"policy-insights-csv", POLICY}, new String[] {"policy-rules-csv", POLICY}, new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1"})) {
                         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
                         System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
                         int code = cli.run(args);

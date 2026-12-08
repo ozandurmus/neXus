@@ -34,7 +34,7 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
     href: "/admin/registry", query: "screen=administration&tab=registry", heading: "Device registry" },
   { screen: "administration", tabList: "Access and identity sections", labels: ["Local identities", "Sessions", "Roles and permissions", "LDAP settings", "SAML sign-in", "Local sign-in"],
     href: "/admin/access", query: "screen=administration&tab=access", heading: "Access and identity" },
-  { screen: "administration", tabList: "Notifications and logging sections", labels: ["Notifications", "Log collection", "Change tracking", "Policy schedules", "Template catalog", "Log detection pipeline", "Rare log events", "Fleet log findings"],
+  { screen: "administration", tabList: "Notifications and logging sections", labels: ["Notifications", "Log collection", "Change tracking", "Policy schedules", "Home attention", "Template catalog", "Log detection pipeline", "Rare log events", "Fleet log findings"],
     href: "/admin/platform", query: "screen=administration&tab=platform", heading: "Notifications and logging" },
   { screen: "trace", tabList: "Trace modes", labels: ["Topology path", "Policy rule lookup"] },
   { screen: "changes", tabList: "Changes views", labels: ["Timeline", "Policy rule revisions", "Policy installation status"] },

@@ -46,6 +46,8 @@ public final class ActionRegistry {
     public static final String POLICY_OFFLINE_WRITE = "policy_offline_write";
     /** Policy schedules: writes the expiring horizon ({@code PUT /api/v2/policy/schedule-settings}); security_admin, never aiview. The read is {@link #POLICY_READ}. */
     public static final String POLICY_SCHEDULE_SETTINGS_WRITE = "policy_schedule_settings_write";
+    /** Home attention thresholds: writes backup too old / license soon / change look-back ({@code PUT /api/v2/overview/attention-settings}); security_admin, never aiview. The read is {@link #SYSTEM_STATUS_READ}. */
+    public static final String OVERVIEW_ATTENTION_SETTINGS_WRITE = "overview_attention_settings_write";
     public static final String POLICY_COLLECT = "policy_collect";
     public static final String POLICY_READ = "policy_read";
     /**
@@ -517,6 +519,7 @@ public final class ActionRegistry {
         // Option P1 (contract section 4.4): role:policy_engineer takes every policy grant role:onboarding_admin held.
         register(explicit(POLICY_OFFLINE_WRITE, POLICY_OFFLINE_WRITE_ROLES));
         register(new ActionDescriptor(POLICY_SCHEDULE_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(OVERVIEW_ATTENTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LIFECYCLE_CATALOG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ZONE_MATRIX_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));

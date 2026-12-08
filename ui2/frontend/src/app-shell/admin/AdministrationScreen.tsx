@@ -31,6 +31,7 @@ import { NotificationSettingsPanel } from "./settings/NotificationSettingsPanel"
 import { SystemLogSettingsPanel } from "./settings/SystemLogSettingsPanel";
 import { ChangeFeedSettingsPanel } from "./settings/ChangeFeedSettingsPanel";
 import { PolicyScheduleSettingsPanel } from "./settings/PolicyScheduleSettingsPanel";
+import { OverviewAttentionSettingsPanel } from "./settings/OverviewAttentionSettingsPanel";
 import { LogDetectionCatalogPanel } from "./settings/LogDetectionCatalogPanel";
 import { LogDetectionPipelinePanel } from "./settings/LogDetectionPipelinePanel";
 import { LogRareEventsPanel } from "../../shared-domain/LogRareEventsPanel";
@@ -127,6 +128,8 @@ const PAGES: readonly AdminPageDef[] = [
       { slug: "change-tracking", administratorOnly: true, label: "Change tracking", panel: <ChangeFeedSettingsPanel /> },
       // How many days ahead a schedule end counts as expiring (backlog policy_collection_gaps__expiring_horizon_setting).
       { slug: "policy-schedules", administratorOnly: true, label: "Policy schedules", panel: <PolicyScheduleSettingsPanel /> },
+      // The thresholds of the Home attention list (backlog overview_attention__thresholds_as_settings).
+      { slug: "home-attention", administratorOnly: true, label: "Home attention", panel: <OverviewAttentionSettingsPanel /> },
       { slug: "log-detection", administratorOnly: true, label: "Template catalog", panel: <LogDetectionCatalogPanel /> },
       { slug: "log-detection-pipeline", administratorOnly: true, label: "Log detection pipeline", panel: <LogDetectionPipelinePanel /> },
       { slug: "log-rare-events", administratorOnly: true, label: "Rare log events", panel: <LogRareEventsPanel /> },

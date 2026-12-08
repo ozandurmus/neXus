@@ -400,6 +400,8 @@ public final class AuditPresentationAllowlist {
             Map.entry("report_settings", Set.of("retention_days", "settings_id", "updated_at", "updated_by")),
             // V360 (policy schedule settings): the singleton row holds the horizon in days, a timestamp and the writer's opaque fingerprint.
             Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "updated_at", "updated_by")),
+            Map.entry("overview_attention_settings", Set.of("backup_stale_days", "license_soon_days", "change_window_days", "settings_id",
+                    "updated_at", "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",
                     "previous_version", "state", "template_count")),
             Map.entry("log_finding_action", Set.of("action", "action_id", "created_at", "finding_id")),

@@ -330,6 +330,27 @@ public final class PolicyQueryService {
     /** {@code scheduleState}: "" or one of {@link PolicyScheduleState#FILTERS} (active, upcoming, expired, expiring, unknown, recurring); it narrows before paging and the total follows. */
     public Optional<PolicyResponse> domainObjects(String source, String domain, int page, String q, String type, String hygiene, boolean masked,
             String sort, String order, String scheduleState) {
+        var selection = selectObjects(source, domain, q, type, hygiene, masked, sort, order, scheduleState);
+        if (selection.isEmpty()) return Optional.empty();
+        var index = selection.get().index();
+        var objects = index.objects;
+        var items = selection.get().items();
+        var scheduleStates = selection.get().scheduleStates();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("objects", items.stream().skip((long) page * 200).limit(200)
+            .map(i -> withScheduleState(objects.get(i), scheduleStates.get(i))).toList());
+        body.put("total", items.size()); body.put("page", page); body.put("pageSize", 200);
+        body.put("expiringHorizonDays", selection.get().horizon().toDays());
+        body.put("types", typeStates(index)); body.put("usageGaps", index.usageGaps);
+        var inventory = panInventoryView(index);
+        if (inventory != null) body.put("inventory", inventory);
+        return Optional.of(new PolicyResponse(body));
+    }
+    /** The filtered, ordered object rows of one container (as indexes into {@code index.objects}) and each row's evaluated schedule state. */
+    private record ObjectSelection(PolicyDomainIndex index, List<Integer> items, Map<Integer, Map<String, Object>> scheduleStates, java.time.Duration horizon) {}
+    /** The filter-and-sort part both the paged object list and the CSV export run, so the file holds exactly the rows the list pages through. */
+    private Optional<ObjectSelection> selectObjects(String source, String domain, String q, String type, String hygiene, boolean masked,
+            String sort, String order, String scheduleState) {
         if (!validObjectSort(sort, order)) throw new IllegalArgumentException("Invalid object sort");
         if (!PolicyScheduleState.validFilter(scheduleState)) throw new IllegalArgumentException("Invalid schedule state");
         var index = domainIndex(source, domain);
@@ -362,15 +383,43 @@ public final class PolicyQueryService {
             }).filter(i -> PolicyScheduleState.matches(scheduleState, scheduleStates.get(i)))
             .filter(i -> needle.isEmpty() || views.text()[i].contains(needle)).boxed()
             .sorted(comparator).toList();
+        return Optional.of(new ObjectSelection(index, items, scheduleStates, horizon));
+    }
+    /** The objects export: the file bytes and whether more objects matched than the file holds ({@code X-Rows-Capped}). */
+    public record ObjectsCsv(byte[] body, boolean capped) {}
+    /**
+     * The object list of one container as a CSV file: every object the paged route would list for the same filters and sort,
+     * unpaged, at most {@link PolicyObjectsCsv#MAX_ROWS}. The selection is {@link #selectObjects} (the list's own), each cell is
+     * the list row's own field (usage unknown stays UNKNOWN, a time object carries its evaluated schedule state at one instant),
+     * and a masked caller's body goes through {@link PolicyPrivacy#mask} before a cell is written. Empty for an unknown container;
+     * an invalid sort or schedule state is an {@link IllegalArgumentException}, as for the list.
+     */
+    public Optional<ObjectsCsv> domainObjectsCsv(String source, String domain, String q, String type, String hygiene, boolean masked,
+            String sort, String order, String scheduleState) {
+        var selection = selectObjects(source, domain, q, type, hygiene, masked, sort, order, scheduleState);
+        if (selection.isEmpty()) return Optional.empty();
+        var objects = selection.get().index().objects;
+        var items = selection.get().items();
+        var scheduleStates = selection.get().scheduleStates();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i : items.subList(0, Math.min(items.size(), PolicyObjectsCsv.MAX_ROWS))) {
+            var object = objects.get(i);
+            var row = new LinkedHashMap<String, Object>();
+            for (String key : List.of("name", "type", "status", "unused", "duplicateId", "ruleCount", "groupCount", "usageComplete", "emptyGroup", "singleMember"))
+                row.put(key, object.get(key));
+            var members = object.get("members") instanceof List<?> list ? list : List.of();
+            if (!members.isEmpty()) row.put("memberCount", members.size());
+            if (scheduleStates.get(i) != null) row.put("scheduleState", scheduleStates.get(i));
+            rows.add(row);
+        }
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("objects", items.stream().skip((long) page * 200).limit(200)
-            .map(i -> withScheduleState(objects.get(i), scheduleStates.get(i))).toList());
-        body.put("total", items.size()); body.put("page", page); body.put("pageSize", 200);
-        body.put("expiringHorizonDays", horizon.toDays());
-        body.put("types", typeStates(index)); body.put("usageGaps", index.usageGaps);
-        var inventory = panInventoryView(index);
-        if (inventory != null) body.put("inventory", inventory);
-        return Optional.of(new PolicyResponse(body));
+        selection.get().index().snapshots.stream().map(s -> s.metadata().containerName()).filter(n -> n != null && !n.isEmpty()).findFirst()
+            .ifPresent(n -> body.put("containerName", n));
+        body.put("objects", rows);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> projected = masked ? (Map<String, Object>) PolicyPrivacy.mask(body, "", names, ips) : body;
+        var csv = PolicyObjectsCsv.render(projected, items.size(), PolicyObjectsCsv.MAX_ROWS);
+        return Optional.of(new ObjectsCsv(csv.body(), csv.capped()));
     }
     /** The one closed reason a rule's time status "unknown" carries when only the device time zone is missing ({@code timeStatusReason}). */
     static final String TIME_STATUS_REASON_ZONE = "TIMEZONE_UNKNOWN";

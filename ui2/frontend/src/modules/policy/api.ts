@@ -669,6 +669,18 @@ const policyDomainPath = (source: string, domain: string, view: string, page: nu
 export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = "") =>
   call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, "GET");
 
+/**
+ * The Objects tab's list for the same search, type, hygiene filter, schedule state and sort, as one CSV file (no paging; the server holds
+ * at most 20000 rows, each with the object's usage and a time object's evaluated schedule state). `capped` is true when the file holds
+ * fewer objects than matched (`X-Rows-Capped`). Read-only, from the stored inventory.
+ */
+export async function downloadPolicyObjects(source: string, domain: string, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = ""): Promise<{ blob: Blob; capped: boolean }> {
+  const response = await fetch(`/api/v2/policy/domains/${encodeURIComponent(domain)}/objects.csv?source=${encodeURIComponent(source)}&q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, { credentials: "include" });
+  // The same error shape as `call` (and downloadPolicyRules), so the bulkhead's 503 POLICY_BUSY reads as a wait on the export too.
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Objects export failed" })) } satisfies ApiError;
+  return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true" };
+}
+
 export const getPolicyUsage = (source: string, domain: string, uid: string, page = 0, sort = "", order = "") =>
   call<PolicyUsage>(`${policyDomainPath(source, domain, "object-usage", page)}&uid=${encodeURIComponent(uid)}${policySortParam(sort, order)}`, "GET");
 

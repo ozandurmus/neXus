@@ -23,7 +23,8 @@ import { useSession } from "../../auth/SessionContext";
 import { planeGranted } from "../actionAccess";
 import { EXEC } from "./EstateMap";
 import { AttentionList } from "./AttentionList";
-import { buildAttention, CHANGE_WINDOW_DAYS, sourceWanted, type SourceRead } from "./attentionRules";
+import { buildAttention, DEFAULT_ATTENTION_THRESHOLDS, sourceWanted, thresholdsOf, type AttentionThresholds, type SourceRead } from "./attentionRules";
+import { getOverviewAttentionSettings } from "../../auth/overviewAttentionSettingsApi";
 import { getZoneMatrixSummaryForOverview } from "./zoneMatrixAttention";
 import { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary } from "../../shared-domain/EstateDetails";
 export { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary };
@@ -360,6 +361,9 @@ export function OverviewScreen() {
   const [lifecycle, setLifecycle] = useState<SourceRead<LifecycleFleet> | null>(null);
   const [changes, setChanges] = useState<SourceRead<ChangeFeedPage> | null>(null);
   const [zoneMatrix, setZoneMatrix] = useState<SourceRead<unknown> | null>(null);
+  // The attention thresholds (Administration > Home attention): read once with the other sources. When the answer cannot be
+  // read or used, the defaults apply and the list says so; a failed read never fails Home.
+  const [thresholds, setThresholds] = useState<{ readonly value: AttentionThresholds; readonly fromSettings: boolean } | null>(null);
   useEffect(() => {
     let active = true;
     const settle = <T,>(p: Promise<T>): Promise<SourceRead<T>> => p.then(
@@ -401,11 +405,18 @@ export function OverviewScreen() {
       if (active) setLifecycle(r.state === "ok" && !Array.isArray(r.value?.devices) ? { state: "failed" } : r);
     });
     else setLifecycle({ state: "skipped" });
-    if (sourceWanted("changes", grants, entitled)) {
-      settle(getChangeFeed({ from: new Date(Date.now() - CHANGE_WINDOW_DAYS * 86_400_000).toISOString(), kinds: ["USER"], limit: 200 })).then((r) => {
-        if (active) setChanges(r.state === "ok" && !Array.isArray(r.value?.events) ? { state: "failed" } : r);
-      });
-    } else setChanges({ state: "skipped" });
+    settle(getOverviewAttentionSettings()).then((read) => {
+      if (!active) return;
+      const stored = read.state === "ok" ? thresholdsOf(read.value) : null;
+      const inForce = stored ?? DEFAULT_ATTENTION_THRESHOLDS;
+      setThresholds({ value: inForce, fromSettings: stored !== null });
+      // The change feed is asked for the look-back window in force.
+      if (sourceWanted("changes", grants, entitled)) {
+        settle(getChangeFeed({ from: new Date(Date.now() - inForce.changeWindowDays * 86_400_000).toISOString(), kinds: ["USER"], limit: 200 })).then((r) => {
+          if (active) setChanges(r.state === "ok" && !Array.isArray(r.value?.events) ? { state: "failed" } : r);
+        });
+      } else setChanges({ state: "skipped" });
+    });
     // The stored zone matrix summary (contract 7.2): read only for a session entitled to Policy Manager, so no refused request is made.
     if (sourceWanted("zonematrix", grants, entitled)) settle(getZoneMatrixSummaryForOverview()).then((r) => { if (active) setZoneMatrix(r); });
     else setZoneMatrix({ state: "skipped" });
@@ -437,11 +448,11 @@ export function OverviewScreen() {
 
   // The cross-module attention list, once every source has answered; filtered to the session's entitled modules.
   const attention = useMemo(() => {
-    if (!data || !failover || !lifecycle || !changes || !zoneMatrix) return null;
+    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !thresholds) return null;
     const grants = planesKey ? planesKey.split(",") : undefined;
     const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
-    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, controls }, grants, entitled);
-  }, [data, failover, lifecycle, changes, zoneMatrix, controls, planesKey, entitledKey]);
+    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, controls, thresholds: thresholds.value }, grants, entitled);
+  }, [data, failover, lifecycle, changes, zoneMatrix, controls, thresholds, planesKey, entitledKey]);
 
   if (error) {
     return (
@@ -617,7 +628,7 @@ export function OverviewScreen() {
         </Box>
       </Card>
 
-      <AttentionList result={attention} />
+      <AttentionList result={attention} defaultThresholdsInUse={thresholds !== null && !thresholds.fromSettings} />
 
 
       {complianceOpen && (

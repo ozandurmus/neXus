@@ -68,6 +68,13 @@ count (descending), then newest evidence first.
 | 15 | `change-unknown-actor` | change feed (user changes, 7 days) | change with no known actor | Watch | newest such change | Changes › Timeline |
 | 16 | `zone-matrix-violations` | stored zone matrix summary, `GET /api/v2/zone-matrix/summary` (plane Policy; skipped without it) | one row, never split: the server's headline sentence ("N rules violate the zone matrix (vK) ..." or "at least N"), the outside-the-headline split, NOT_EVALUABLE / UNKNOWN / STALE / INCOMPLETE / not-evaluated / older-version counts and findings resolved by a version change in the last 7 days; no active version: no row; no row when everything is evaluated, current, complete and clean | Act now (a critical rule violates); Review (rules violate, or a version change resolved findings); UNKNOWN (nothing proven, something undecided); never Watch, never "OK" | oldest policy snapshot | Zone matrix |
 
+Thresholds as settings (2026-12-08, backlog `overview_attention__thresholds_as_settings`, PO rule 2026-12-02 01:00 "configurable, not
+constant"): the numbers in rows 6, 10, 11 and 15 are the **defaults** of three whole-day operator settings, V362
+`overview_attention_settings`: `backup_stale_days` 1 to 90 (7), `license_soon_days` 1 to 59 (30), `change_window_days` 1 to 31 (7).
+The "watch" band stays "soon + 1 to 60 days"; the 60 is the Lifecycle screen's own window, not a setting. Administration > Home attention
+and the CLI `overview-attention-settings` / `overview-attention-settings-set` (security_admin, audited); the list prints the number in
+force and says "default thresholds in use" when the settings cannot be read.
+
 Rule 16 (zone matrix, `docs/design/ZONE_MATRIX_CONTRACT.md` section 7.2, FROZEN): the sentence, "at least N" and the
 `exact` flag are the server's and are never recomputed in the browser; a staleness threshold shown in the row is labelled
 interim (PO 2026-11-23, `PO_DECISION_RECORD_2026_11_23_P1_MIDDAY_ANSWERS.md` answer 1). **Its severity mapping and rank

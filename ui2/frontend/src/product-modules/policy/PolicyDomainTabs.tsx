@@ -1,7 +1,7 @@
 import { inventoryDeviceHref } from "../../contracts/links";
 import { useCallback, useEffect, useState } from "react";
 import { Box, Button, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
-import { getPolicyObjects, getPolicyUsage, getPolicyInstallations, type PolicyInventoryObject, type PolicyMetadata, type PolicyObjectPage, type PolicyInstallationPage, type PolicyUsage } from "../../auth/adminApi";
+import { downloadPolicyObjects, getPolicyObjects, getPolicyUsage, getPolicyInstallations, type PolicyInventoryObject, type PolicyMetadata, type PolicyObjectPage, type PolicyInstallationPage, type PolicyUsage } from "../../auth/adminApi";
 import { scheduleLabel, reportPolicyLoadError, policyFailureText } from "./PolicyRuleViewer";
 import { statusWord } from "../../ui-kit/presenters";
 import { PolicyDuplicateSetButton, ObjectEvidenceAge, PanScopeInventoryNote } from "./PolicyDuplicateSets";
@@ -63,6 +63,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
   const [horizonDays, setHorizonDays] = useState(DEFAULT_EXPIRING_HORIZON_DAYS);
   const [error, setError] = useState(""), [retry, setRetry] = useState(0);
   const [uid, setUid] = useState(""), [usagePage, setUsagePage] = useState(0), [usage, setUsage] = useState<PolicyUsage | null>(null), [usageError, setUsageError] = useState("");
+  const [objectExport, setObjectExport] = useState<{ busy: boolean; note: string }>({ busy: false, note: "" });
   const resetPage = useCallback(() => setPage(0), []);
   const resetUsagePage = useCallback(() => setUsagePage(0), []);
   const sort = useServerTableSort({ onChange: resetPage });
@@ -90,6 +91,18 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
     }).catch(failure => { if (active) { reportPolicyLoadError("inventory", failure); setError(policyFailureText(failure, `${tab} could not be loaded.`)); } });
     return () => { active = false; };
   }, [tab, metadata.sourceId, metadata.containerId, page, query, type, hygiene, policy, scheduleState, retry, sortKey, sortOrder]);
+  useEffect(() => { setObjectExport({ busy: false, note: "" }); }, [tab, metadata.sourceId, metadata.containerId, query, type, hygiene, scheduleState, sortKey, sortOrder]);
+  /** The list the filters now applied show, as the server's CSV file (every page, at most 20000 objects). */
+  const exportObjects = async () => {
+    if (objectExport.busy) return;
+    setObjectExport({ busy: true, note: "" });
+    try {
+      const { blob, capped } = await downloadPolicyObjects(metadata.sourceId, metadata.containerId, query, type, hygiene, sortKey, sortOrder, scheduleState);
+      const url = URL.createObjectURL(blob), anchor = document.createElement("a");
+      anchor.href = url; anchor.download = "policy-objects.csv"; anchor.click(); URL.revokeObjectURL(url);
+      setObjectExport({ busy: false, note: capped ? "The file holds the first 20 000 objects: capped at 20 000, narrow the filters." : "" });
+    } catch (failure) { setObjectExport({ busy: false, note: policyFailureText(failure, "Objects CSV could not be exported.") }); }
+  };
   useEffect(() => {
     if (!uid) return;
     let active = true; setUsage(null); setUsageError("");
@@ -125,6 +138,10 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
         <TextField select size="small" label="Schedule state" value={scheduleState} sx={{ minWidth: 200 }} onChange={e => { setScheduleState(e.target.value); setPage(0); }}>
           {Object.entries(scheduleStateFilters(horizonDays)).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
+        <Button size="small" disabled={!data || !("objects" in data) || data.total <= 0 || objectExport.busy} onClick={() => void exportObjects()}
+          title="Downloads every object that matches the current search and filters (at most 20 000) as a CSV file, with each object's usage and each time object's evaluated schedule state; read from the stored inventory">
+          Export CSV{data && "objects" in data ? ` (${data.total} objects)` : ""}</Button>
+        {objectExport.note && <Typography role="status" variant="caption" aria-label="Objects export note">{objectExport.note}</Typography>}
       </> : <TextField select size="small" label="Package" value={policy} sx={{ minWidth: 180 }} onChange={e => { setPolicy(e.target.value); setPage(0); }}>
         <MenuItem value="">All packages</MenuItem>{policies.filter(p => p.sourceId === metadata.sourceId && p.containerId === metadata.containerId)
           .map(p => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
