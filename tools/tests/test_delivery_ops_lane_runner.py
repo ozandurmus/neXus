@@ -590,6 +590,85 @@ def test_status_counts_briefs_waiting_after_and_the_waiter_still_sees_free_lanes
     assert r.stdout.strip() == "0"
 
 
+@pytest.mark.parametrize("value", ["G2001", "20261207-2328-G2001", "2026-12-07-G1-D1-x", "lane name"])
+def test_a_malformed_after_value_alerts_once_and_keeps_the_brief_queued(ops, value):
+    ship_marker(ops, "done")   # a well-formed second dependency that is met must not let the brief start
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\nafter={value}\n")
+    shown = value.replace(" ", "")
+    assert f"ALERT AFTER-MALFORMED {DEPENDENT} {shown}" in out and "started" not in out
+    assert (ops.lq / f"{DEPENDENT}.brief").exists()
+    again = ops.source("lane-runner.sh", "MAX=3; start_next_lane").stdout
+    assert "ALERT" not in again and (ops.lq / f"{DEPENDENT}.brief").exists()
+
+
+def test_a_failed_dependency_alerts_on_the_first_pass_not_after_the_unknown_window(ops):
+    ship_marker(ops, "failed")
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\n")
+    assert f"ALERT AFTER-BLOCKED {DEPENDENT} {DEP} dependency-in-ship-queue-failed" in out
+    assert not list(ops.lq.glob(".after-*.unknown.*"))
+
+
+def agy_started_args(ops, name):
+    return (ops.logs / f"q-{name}.log.args").read_text() if (ops.logs / f"q-{name}.log.args").exists() else ""
+
+
+AGY_NAME = "20261207-2330-G9-D1-docs-agy-path"
+
+
+def start_with_brief(ops, text, name=AGY_NAME, meta="base=main\nengine=agy\nmodel=gemini-4-neon-medium\n"):
+    agy_env(ops)
+    (ops.lq / "started").mkdir(exist_ok=True)
+    (ops.lq / f"{name}.brief").write_text(text)
+    (ops.lq / f"{name}.meta").write_text(meta)
+    r = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+@pytest.mark.parametrize("path", ["/Users/someone/ops/state.txt", "/private/var/x/y", "/tmp/notes.md", "~/ops/state.txt"])
+def test_a_brief_citing_an_outside_absolute_path_is_rerouted_from_agy_to_claude_sonnet(ops, path):
+    out = start_with_brief(ops, f"Read {path}, then fix.\n")
+    assert f"NOTE AGY-PATH {AGY_NAME} -> claude {path}" in out
+    assert "(claude sonnet" in out and "gemini-4-" not in out
+    meta = (ops.lq / "started" / f"{AGY_NAME}.meta").read_text()
+    assert "claude_model=sonnet" in meta
+
+
+def test_a_brief_without_outside_paths_stays_on_agy(ops):
+    out = start_with_brief(ops, "Edit tools/x.sh and docs/y.md only.\nRelative ui2/tmp/z is fine.\n")
+    assert "AGY-PATH" not in out and "gemini-4-neon-medium" in out
+
+
+def test_a_path_inside_the_future_worktree_is_not_outside(ops):
+    wt = f"{ops.codo}/nexus-q-{AGY_NAME}"
+    out = start_with_brief(ops, f"Read {wt}/docs/a.md\n")
+    assert "AGY-PATH" not in out and "gemini-4-" in out
+
+
+def test_a_bash_command_line_is_not_a_cited_path(ops):
+    text = ("Reserve the number first:\n"
+            "bash /Users/someone/ops-scripts/reserve-migration.sh my-lane\n"
+            "  $ bash ~/ops-scripts/x.sh\n"
+            "- `bash /tmp/y.sh`\n")
+    out = start_with_brief(ops, text)
+    assert "AGY-PATH" not in out and "gemini-4-" in out
+    out = start_with_brief(ops, text + "Also read /Users/someone/other.txt.\n", name="20261207-2331-G10-D2-docs-agy-path2")
+    assert "NOTE AGY-PATH 20261207-2331-G10-D2-docs-agy-path2 -> claude /Users/someone/other.txt" in out
+
+
+def test_a_path_after_bash_mid_sentence_is_a_command_not_a_cited_path(ops):
+    text = "Get the number from `bash /Users/someone/ops-scripts/reserve-migration.sh my-lane` and use it.\n"
+    out = start_with_brief(ops, text)
+    assert "AGY-PATH" not in out and "gemini-4-" in out
+    out = start_with_brief(ops, text + "Run bash /tmp/a.sh then read /tmp/b.txt.\n", name="20261207-2332-G11-D3-docs-agy-path3")
+    assert "NOTE AGY-PATH 20261207-2332-G11-D3-docs-agy-path3 -> claude /tmp/b.txt" in out
+
+
+def test_an_outside_path_never_blocks_a_claude_lane_or_changes_its_model(ops):
+    out = start_with_brief(ops, "Read /tmp/x\n", meta="base=main\nengine=claude\npin_claude=1\nclaude_model=opus\n")
+    assert "AGY-PATH" not in out and "(claude opus" in out
+
+
 def test_p1_port_and_fix_lanes_stay_on_claude_when_claude_has_quota(ops):
     """PO 2026-11-30: product (P1), port and fix lanes run on Claude; agy only for mechanical work and reviews."""
     for name in ("20261126-1300-G5-D5-p1-product", "20261126-1300-G5-D5-port-x", "20261126-1300-G5-D5-fix-y"):

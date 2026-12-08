@@ -95,6 +95,27 @@ after_resolve() {
 }
 after_shipped() { [ -e "$OPS_STATE/ship-queue/done/$(after_resolve "$1").ship" ]; }
 after_waiting() { local d; for d in $(after_deps "$1"); do after_shipped "$d" || return 0; done; return 1; }
+# after_wellformed <value>: an after= value must be a full standard lane name (2026-12-07 class 37: a short `after=G2001` waited
+# for ever and left 7 lanes idle ~5 h without an alert).
+after_wellformed() { printf '%s' "$1" | grep -qE '^[0-9]{8}-[0-9]{4}-G[0-9]+-D[0-9]+-.+$'; }
+
+# brief_outside_path <brief> <worktree>: prints the first absolute path (home dir, /private/, /tmp/, ~/) the brief cites outside
+# <worktree> and succeeds; fails when there is none (2026-12-07 class 38: headless agy auto-denies read_file outside the
+# worktree). A line that starts a shell command with `bash ` (optionally behind a bullet, `$ ` or a backtick) names a command
+# to run, not a file to read, and is ignored; so is a path that directly follows `bash ` anywhere else on a line.
+brief_outside_path() {
+  local line p home_re="/Us""ers/"
+  while IFS= read -r line; do
+    printf '%s' "$line" | grep -qE '^[[:space:]]*([-*>][[:space:]]+)?(\$[[:space:]]+)?`?bash[[:space:]]' && continue
+    while IFS= read -r p; do
+      p=$(printf '%s' "$p" | sed -E 's/^[^/~]*//; s/[.:!?]+$//')
+      [ -n "$p" ] || continue
+      case "$p" in "$2"|"$2"/*) continue;; esac
+      printf '%s\n' "$p"; return 0
+    done < <(printf '%s\n' "$line" | sed -E 's/(^|[^[:alnum:]_])bash[[:space:]]+[^[:space:]]+/ /g' | grep -oE "(^|[^[:alnum:]_./-])($home_re|/private/|/tmp/|~/)[^[:space:]\`\"'<>,;)]*" || true)
+  done < "$1"
+  return 1
+}
 
 # ---- flaky allowlist (council item 9 / review 2026-11-24: re-run only listed tests, never security tests) ----------
 # File format: one entry per line, "<kind> <name>", kind = java (simple or fully qualified class name) or vitest (the
