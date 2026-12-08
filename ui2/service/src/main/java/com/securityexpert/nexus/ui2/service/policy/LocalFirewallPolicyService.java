@@ -53,42 +53,83 @@ public final class LocalFirewallPolicyService {
     /**
      * Counts-only coverage of one vendor's enrolled gateways in the policy list: how many are enrolled, how many are listed
      * (at least one snapshot), how many have no readable stored configuration run, and how many have an artefact that could
-     * not be retrieved or parsed, or whose text is not that vendor's configuration. No device id, name or serial is kept.
+     * not be retrieved or parsed, or whose text is not that vendor's configuration.
      */
     public record GatewayCoverage(int enrolled, int listed, int noStoredConfiguration, int notReadable) {}
-    /** The device counts of the last list build of one vendor: {@code {rows, listed, notReadable}}; null until the list ran once. */
-    private final java.util.concurrent.atomic.AtomicReference<int[]> lastAsa = new java.util.concurrent.atomic.AtomicReference<>();
-    private final java.util.concurrent.atomic.AtomicReference<int[]> lastFgt = new java.util.concurrent.atomic.AtomicReference<>();
+    /**
+     * What the last list build of one vendor knew about its gateways: how many had a stored run, which of them could not be
+     * read (opaque id and the stored run's collection time, at most {@link #COVERAGE_CAP}), and every id with a stored run so
+     * that the enrolled gateways without one can be named later. Opaque ids only: never logged, never printed.
+     */
+    private record Pass(int rows, int listed, int unreadable, Set<String> accounted, List<NotReadable> notReadable) {}
+    private record NotReadable(String deviceId, String collectedAt) {}
+    /** At most this many gateways per vendor and reason are kept; the counts stay full. */
+    static final int COVERAGE_CAP = 200;
+    /** Closed reason words of a gateway that is not in the policy counts. */
+    public static final String NO_STORED_CONFIGURATION = "NO_STORED_CONFIGURATION";
+    public static final String STORED_CONFIGURATION_NOT_READABLE = "STORED_CONFIGURATION_NOT_READABLE";
+    /** One enrolled gateway left out of the counts: opaque device id, closed reason word, collection time of the newest stored run (null when none). */
+    public record GatewayOutcome(String deviceId, String reason, String lastRunAt) {}
+    /** The counts of one vendor and the (capped) gateways behind them: the {@code notReadable} first, then those with no stored run, each by id. */
+    public record GatewayCoverageDetail(GatewayCoverage counts, List<GatewayOutcome> gateways) {}
+    private final java.util.concurrent.atomic.AtomicReference<Pass> lastAsa = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicReference<Pass> lastFgt = new java.util.concurrent.atomic.AtomicReference<>();
     private static final String ENROLLED_FILTER = " and d.role in ('gateway', 'firewall') and not d.disabled "
         + "and d.enrollment_state in ('ENROLLED', 'DEGRADED')";
 
     /**
      * Coverage per vendor key ({@code cisco_asa}, {@code fortinet}), from the last run of {@link #asaSnapshots()} /
-     * {@link #fgtSnapshots()} plus one cheap enrolled-count query. A vendor whose list has not run yet is absent from the
-     * map: an unread coverage is unknown, never zero. A failed count query leaves every vendor absent.
+     * {@link #fgtSnapshots()} plus one cheap enrolled-id query. A vendor whose list has not run yet is absent from the
+     * map: an unread coverage is unknown, never zero. A failed enrolled query leaves every vendor absent.
      */
     public Map<String, GatewayCoverage> gatewayCoverage() {
         Map<String, GatewayCoverage> out = new LinkedHashMap<>();
         try {
-            addCoverage(out, "cisco_asa", lastAsa.get());
-            addCoverage(out, "fortinet", lastFgt.get());
-        } catch (RuntimeException unavailable) {
-            LOG.log(System.Logger.Level.WARNING, "[POLICY] gateway coverage unavailable: {0}", unavailable.getClass().getSimpleName());
+            for (var entry : gatewayCoverageDetail().entrySet()) out.put(entry.getKey(), entry.getValue().counts());
+        } catch (IllegalStateException unavailable) {
             return Map.of();
         }
         return out;
     }
 
-    private void addCoverage(Map<String, GatewayCoverage> out, String vendor, int[] last) {
+    /**
+     * {@link #gatewayCoverage()} with the gateways behind the counts: per vendor the enrolled gateways whose stored
+     * configuration is not readable (with the collection time of that stored run) and the enrolled ones with no stored run
+     * at all, the latter taken from the same enrolled query the count uses (enrolled ids not accounted for by the last list
+     * build). Opaque ids only, at most {@link #COVERAGE_CAP} per reason and vendor; no configuration text, address or serial.
+     * A vendor whose list has not run yet is absent (unknown, never zero). A failed enrolled query is an
+     * {@link IllegalStateException} ({@code LOCAL_POLICY_COVERAGE_UNAVAILABLE}), never an empty answer.
+     */
+    public Map<String, GatewayCoverageDetail> gatewayCoverageDetail() {
+        Map<String, GatewayCoverageDetail> out = new LinkedHashMap<>();
+        try {
+            addCoverage(out, "cisco_asa", lastAsa.get());
+            addCoverage(out, "fortinet", lastFgt.get());
+        } catch (RuntimeException unavailable) {
+            LOG.log(System.Logger.Level.WARNING, "[POLICY] gateway coverage unavailable: {0}", unavailable.getClass().getSimpleName());
+            throw new IllegalStateException("LOCAL_POLICY_COVERAGE_UNAVAILABLE");
+        }
+        return out;
+    }
+
+    private void addCoverage(Map<String, GatewayCoverageDetail> out, String vendor, Pass last) {
         if (last == null) return;
-        Long enrolled = tx.inTransaction(db -> {
-            var row = db.fetchOne("select count(*) from devices d where d.vendor_hint = '" + vendor + "'" + ENROLLED_FILTER);
-            return row == null ? null : row.get(0, Long.class);
+        List<String> enrolled = tx.inTransaction(db -> {
+            var rows = db.fetch("select d.device_id from devices d where d.vendor_hint = '" + vendor + "'" + ENROLLED_FILTER
+                + " order by d.device_id");
+            if (rows == null) return null;
+            List<String> ids = new ArrayList<>();
+            for (var row : rows) ids.add(row.get(0, String.class));
+            return ids;
         });
         if (enrolled == null) return;
         // Devices enrolled now minus the ones this vendor's list already accounts for: no readable stored run left them out.
-        int accounted = last[1] + last[2];
-        out.put(vendor, new GatewayCoverage(enrolled.intValue(), last[1], Math.max(0, enrolled.intValue() - accounted), last[2]));
+        List<String> none = enrolled.stream().filter(id -> !last.accounted().contains(id)).toList();
+        List<GatewayOutcome> gateways = new ArrayList<>();
+        for (var unreadable : last.notReadable()) gateways.add(new GatewayOutcome(unreadable.deviceId(), STORED_CONFIGURATION_NOT_READABLE, unreadable.collectedAt()));
+        for (String id : none.stream().limit(COVERAGE_CAP).toList()) gateways.add(new GatewayOutcome(id, NO_STORED_CONFIGURATION, null));
+        out.put(vendor, new GatewayCoverageDetail(
+            new GatewayCoverage(enrolled.size(), last.listed(), none.size(), last.unreadable()), List.copyOf(gateways)));
     }
 
     /**
@@ -126,6 +167,7 @@ public final class LocalFirewallPolicyService {
         List<PolicySnapshot> result = new ArrayList<>();
         Set<String> listed = new HashSet<>();
         int unreadable = 0;
+        List<NotReadable> failed = new ArrayList<>();
         for (var row : rows) {
             String deviceId = row.get("device_id", String.class);
             String collectedAt = row.get("collected_at", java.sql.Timestamp.class).toInstant().toString();
@@ -145,6 +187,7 @@ public final class LocalFirewallPolicyService {
                         collectedAt, PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)), config));
             } catch (Exception unavailable) {
                 unreadable++;
+                if (failed.size() < COVERAGE_CAP) failed.add(new NotReadable(deviceId, collectedAt));
                 continue;
             }
             long weight = 0;
@@ -153,8 +196,8 @@ public final class LocalFirewallPolicyService {
             result.addAll(fresh);
         }
         asaParsed.retainOnly(listed);
-        // Counts only, for gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed.
-        lastAsa.set(new int[] {listed.size(), listed.size() - unreadable, unreadable});
+        // For gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed. Opaque ids, never logged.
+        lastAsa.set(new Pass(listed.size(), listed.size() - unreadable, unreadable, Set.copyOf(listed), List.copyOf(failed)));
         if (unreadable > 0) LOG.log(System.Logger.Level.WARNING, "[POLICY] ASA configurations not readable: {0}", unreadable);
         return result;
     }
@@ -180,6 +223,7 @@ public final class LocalFirewallPolicyService {
         List<PolicySnapshot> result = new ArrayList<>();
         Set<String> listed = new HashSet<>();
         int unreadable = 0;
+        List<NotReadable> failed = new ArrayList<>();
         for (var row : rows) {
             String deviceId = row.get("device_id", String.class);
             String collectedAt = row.get("collected_at", java.sql.Timestamp.class).toInstant().toString();
@@ -203,6 +247,7 @@ public final class LocalFirewallPolicyService {
                         collectedAt, PolicySnapshot.ref("configuration-artefact", row.get("artefact_ref", String.class)), config);
             } catch (Exception unavailable) {
                 unreadable++;
+                if (failed.size() < COVERAGE_CAP) failed.add(new NotReadable(deviceId, collectedAt));
                 continue;
             }
             long weight = 0;
@@ -211,8 +256,8 @@ public final class LocalFirewallPolicyService {
             result.addAll(fresh);
         }
         fgtParsed.retainOnly(listed);
-        // Counts only, for gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed.
-        lastFgt.set(new int[] {listed.size(), listed.size() - unreadable, unreadable});
+        // For gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed. Opaque ids, never logged.
+        lastFgt.set(new Pass(listed.size(), listed.size() - unreadable, unreadable, Set.copyOf(listed), List.copyOf(failed)));
         if (unreadable > 0) LOG.log(System.Logger.Level.WARNING, "[POLICY] FortiGate configurations not readable: {0}", unreadable);
         return result;
     }

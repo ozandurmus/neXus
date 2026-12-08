@@ -81,7 +81,24 @@ class PolicyCliParityTest {
             new Extra(new String[] {"policy-rule-usage-ledger-rules", POLICY, "R1"}, "RuleUsageLedgerRulesController.java",
             "/api/v2/policy/policies/{id}/rule-usage-ledger/rules"),
             new Extra(new String[] {"policy-rule-usage-ledger-rule", POLICY, RULE}, "RuleUsageLedgerRuleController.java",
-                "/api/v2/policy/policies/{id}/rule-usage-ledger/rule-detail"));
+                "/api/v2/policy/policies/{id}/rule-usage-ledger/rule-detail"),
+            new Extra(new String[] {"policy-local-gateway-coverage"}, "PolicyGatewayCoverageController.java", "/api/v2/policy/local-gateways/coverage"));
+    }
+
+    @Test
+    @DisplayName("every mapping of PolicyGatewayCoverageController has a CLI command (a future route without one fails here)")
+    void gatewayCoverageControllerRoutesAllHaveCommands(@TempDir Path home) throws Exception {
+        String source = Files.readString(Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
+            "PolicyGatewayCoverageController.java"), StandardCharsets.UTF_8);
+        List<String> mapped = new ArrayList<>();
+        Matcher mapping = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\(\"([^\"]*)\"\\)").matcher(source);
+        while (mapping.find()) mapped.add(mapping.group(1).toUpperCase() + " " + mapping.group(2));
+        assertEquals(List.of("GET /api/v2/policy/local-gateways/coverage"), mapped,
+            "the controller's mappings changed; add a PolicyCli command and an extraCommands() row for every new route");
+        withServer(home, "{\"state\":\"NOT_READ_YET\",\"vendors\":{}}", (cli, seen) -> {
+            assertNull(one(cli, seen, "policy-local-gateway-coverage").query());
+            assertEquals("GET /local-gateways/coverage", seen.get(0).route());
+        });
     }
 
     private static String normalised(String method, String uri) {
@@ -389,7 +406,7 @@ class PolicyCliParityTest {
             for (String answer : List.of("{\"pairs\":[{\"name\":\"FW-TANGO-04\",\"state\":\"HA_POLICY_DIVERGENT\"}]}",
                     "rule,class,severity\nR1,SHADOWED,HIGH")) {
                 withServer(home, answer, (cli, seen) -> {
-                    for (String[] args : List.of(new String[] {"policy-ha-pairs"}, new String[] {"policy-hygiene-csv", POLICY}, new String[] {"policy-insights-csv", POLICY}, new String[] {"policy-rules-csv", POLICY}, new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1"})) {
+                    for (String[] args : List.of(new String[] {"policy-ha-pairs"}, new String[] {"policy-local-gateway-coverage"}, new String[] {"policy-hygiene-csv", POLICY}, new String[] {"policy-insights-csv", POLICY}, new String[] {"policy-rules-csv", POLICY}, new String[] {"policy-domain-objects-csv", DOMAIN, "SRC-1"})) {
                         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
                         System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
                         int code = cli.run(args);

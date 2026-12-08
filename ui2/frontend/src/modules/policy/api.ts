@@ -498,6 +498,20 @@ export interface PolicyHaPairsResponse {
 /** Read-only; the Hygiene fleet view calls it only when the operator opens the HA pair details. */
 export const getPolicyHaPairs = () => call<PolicyHaPairsResponse>("/api/v2/policy/ha-pairs", "GET");
 
+/** One enrolled gateway that is not in the policy counts: display name (masked for aiview), closed reason word, collection time of the newest stored run (null when none). */
+export interface PolicyLocalGatewayCoverageGateway { name: string; reason: "NO_STORED_CONFIGURATION" | "STORED_CONFIGURATION_NOT_READABLE" | (string & {}); lastRunAt: string | null }
+export interface PolicyLocalGatewayCoverageVendor {
+  state: "READY" | "NOT_READ_YET" | (string & {});
+  enrolled?: number; listed?: number; noStoredConfiguration?: number; notReadable?: number;
+  gateways?: PolicyLocalGatewayCoverageGateway[]; more?: number;
+}
+export interface PolicyLocalGatewayCoverageResponse {
+  state: "READY" | "NOT_READ_YET" | (string & {});
+  vendors: { cisco_asa?: PolicyLocalGatewayCoverageVendor; fortinet?: PolicyLocalGatewayCoverageVendor };
+}
+/** Read-only; the Hygiene fleet view calls it only when the operator opens "Show which gateways". */
+export const getPolicyLocalGatewayCoverage = () => call<PolicyLocalGatewayCoverageResponse>("/api/v2/policy/local-gateways/coverage", "GET");
+
 export const getPolicyRule = (id: string, rule: string, days = 90) =>
   call<PolicyRuleDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules?ruleId=${encodeURIComponent(rule)}&days=${days}`, "GET");
 /** The closed states of one ledger entry (ledger amendment section 13); REMOVED_FROM_RULE is history only. */

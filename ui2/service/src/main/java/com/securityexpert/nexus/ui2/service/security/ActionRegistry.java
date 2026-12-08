@@ -187,6 +187,7 @@ public final class ActionRegistry {
     public static final String DEVICE_CONFIGURATION_TEXT_READ = "device_configuration_text_read";
     /** NXS-LOCAL-0165: {@code GET /notifications} -- any authenticated session, like {@link #DEVICE_READ}. */
     public static final String NOTIFICATIONS_READ = "notifications_read";
+    public static final String NOTIFICATIONS_MARK_READ = "notifications_mark_read";
     /** 13G LIA-5: local identity administration, {@code role:security_admin} only. */
     public static final String LOCAL_IDENTITY_CREATE = "local_identity_create";
     public static final String LOCAL_IDENTITY_LIST = "local_identity_list";
@@ -636,6 +637,10 @@ public final class ActionRegistry {
                 java.util.Set.of(RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(DEVICE_CONFIGURATION_TEXT_READ, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
         register(explicit(NOTIFICATIONS_READ, ALL_ROLES));
+        // Marking the in-product feed read is an audited write: the two administrators, never aiview (like the finding
+        // acknowledgement). The read state is one per installation (the table has no user column).
+        register(new ActionDescriptor(NOTIFICATIONS_MARK_READ, true, Optional.of(RoleToken.OPERATION_ADMIN),
+                java.util.Set.of(RoleToken.SECURITY_ADMIN)));
         // 13G LIA-5: every local identity administration operation requires
         // role:security_admin, through this same E4 evaluation -- no second
         // authorization check exists.

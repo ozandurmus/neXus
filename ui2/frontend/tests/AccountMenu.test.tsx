@@ -65,3 +65,13 @@ it("shows a directory user by the account name alone, with initials from that na
   expect(screen.queryByText(/CN=|OU=|DC=/)).toBeNull();
   expect(screen.queryByText("CN")).toBeNull();
 });
+
+it("holds the notification bell as a button beside the account row, with no badge when nothing is unread", async () => {
+  mountBar();
+  const bell = await screen.findByRole("button", { name: "Notifications" });
+  expect(bell).toHaveAttribute("aria-haspopup", "dialog");
+  expect(bell).toHaveTextContent("");
+  fireEvent.click(bell);
+  const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+  expect(await within(dialog).findByText("No notifications")).toBeInTheDocument();
+});

@@ -3,6 +3,7 @@ import { Box, Typography } from "@mui/material";
 
 import { getPolicyHygieneSummary, type PolicyHygieneSummary } from "../../auth/adminApi";
 import { PolicyHaPairsList } from "./PolicyHaPairsList";
+import { PolicyLocalGatewayList } from "./PolicyLocalGatewayList";
 import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
 import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "./policyHygieneFleetCsv";
 import { downloadText } from "../../ui-kit/csv";
@@ -122,6 +123,7 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
       {missingGateways && (
         <Typography variant="body2" role="status" sx={{ color: m3.warningInk, fontWeight: 600, maxWidth: 820 }}>{missingGateways}</Typography>
       )}
+      {missingGateways && <PolicyLocalGatewayList now={now} />}
       {summary && summary.totals.unknown > 0 && <WhyUnknown summary={summary} />}
       <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 820 }}>
         Counts are rules carrying a finding of each class, read from each container's stored snapshot (time shown); a finding the stored evidence cannot decide is counted as UNKNOWN, never as clean.{haPairsCountedOnce > 0 ? ` Identical HA pairs (${plural(haPairsCountedOnce, "pair")}) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member wherever hit counters are read (Cisco ASA and FortiGate hit counters are not read in this phase).` : ""} Open a container below for the rules behind the numbers.

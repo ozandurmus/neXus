@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.persistence.device.configuration;
 
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -9,6 +10,7 @@ import java.util.UUID;
 
 import org.jooq.Record;
 import org.jooq.Result;
+import org.jooq.impl.DSL;
 
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
@@ -57,6 +59,27 @@ public final class JooqConfigurationNotificationRepository implements Configurat
                         Optional.ofNullable(row.get("read_at", Timestamp.class)).map(Timestamp::toInstant)));
             }
             return List.copyOf(result);
+        });
+    }
+
+    @Override
+    public MarkReadResult markRead(List<String> ids, boolean all, String actorFingerprint, String actionId) {
+        Objects.requireNonNull(ids, "ids");
+        List<String> distinct = List.copyOf(new LinkedHashSet<>(ids));
+        if (!all && distinct.isEmpty()) return new MarkReadResult(0, 0, 0);
+        return auditedTransactionBoundary.inTransaction(actorFingerprint, actionId, dsl -> {
+            if (all) {
+                int alreadyRead = dsl.fetchOne("select count(*) from configuration_notification "
+                        + "where read_at is not null").get(0, Integer.class);
+                int marked = dsl.execute("update configuration_notification set read_at = now() where read_at is null");
+                return new MarkReadResult(marked, alreadyRead, 0);
+            }
+            var idList = DSL.list(distinct.stream().map(DSL::val).toList());
+            int existing = dsl.fetchOne("select count(*) from configuration_notification where notification_id in ({0})",
+                    idList).get(0, Integer.class);
+            int marked = dsl.execute("update configuration_notification set read_at = now() "
+                    + "where notification_id in ({0}) and read_at is null", idList);
+            return new MarkReadResult(marked, Math.max(0, existing - marked), distinct.size() - existing);
         });
     }
 }
