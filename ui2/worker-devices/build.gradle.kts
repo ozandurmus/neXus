@@ -1,6 +1,8 @@
 // worker-devices: inventory and discovery (packages worker.inventory, worker.discovery). Depends on worker-core only.
 dependencies {
     api(project(":worker-core"))
+    implementation(project(":persistence-devices"))
+    implementation(project(":persistence-configuration"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)
     implementation(libs.jackson.databind)

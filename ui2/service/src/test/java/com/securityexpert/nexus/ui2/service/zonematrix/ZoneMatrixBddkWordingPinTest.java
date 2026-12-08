@@ -201,7 +201,7 @@ class ZoneMatrixBddkWordingPinTest {
         files.addAll(javaFiles(module(svc + "api"), "ZoneMatrix.*\\.java"));
         files.addAll(javaFiles(module(svc + "policy"), "ZoneMatrix.*\\.java"));
         files.addAll(javaFiles(module(svc + "boot"), "ZoneMatrix.*\\.java"));
-        files.addAll(javaFiles(module("../persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/zonematrix"), ".*\\.java"));
+        files.addAll(javaFiles(module("../persistence-policy/src/main/java/com/securityexpert/nexus/ui2/persistence/zonematrix"), ".*\\.java"));
         files.addAll(javaFiles(module("../cli/src/main/java/com/securityexpert/nexus/ui2/cli"), "ZonesMatrixCli\\.java"));
         return files;
     }

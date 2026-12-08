@@ -2,6 +2,7 @@
 // the worker modules are a star; the compliance evaluator is its own module, worker-compliance).
 dependencies {
     api(project(":worker-core"))
+    implementation(project(":persistence-configuration"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)
     implementation(libs.jackson.databind)

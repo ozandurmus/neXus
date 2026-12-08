@@ -4,6 +4,13 @@
 dependencies {
     testImplementation(project(":platform-core"))
     testImplementation(project(":persistence"))
+    testImplementation(project(":persistence-policy"))
+    testImplementation(project(":persistence-devices"))
+    testImplementation(project(":persistence-configuration"))
+    testImplementation(project(":persistence-failover"))
+    testImplementation(project(":persistence-diagnostics"))
+    testImplementation(project(":persistence-script"))
+    testImplementation(project(":persistence-platform"))
     testImplementation(project(":capability-registry"))
     testImplementation(project(":job-engine"))
     testImplementation(project(":ldap-adapter"))

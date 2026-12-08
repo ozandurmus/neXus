@@ -32,7 +32,7 @@ JAVA_SCANNER_PATH = (
     REPO_ROOT / "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/script/ScriptSecretScanner.java"
 )
 JAVA_FINDING_PATH = (
-    REPO_ROOT / "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/script/ScriptSecretFinding.java"
+    REPO_ROOT / "ui2/persistence-script/src/main/java/com/securityexpert/nexus/ui2/persistence/script/ScriptSecretFinding.java"
 )
 
 RULE_KEY = "PRIVATE_KEY_MATERIAL"

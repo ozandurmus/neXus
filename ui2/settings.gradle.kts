@@ -20,6 +20,14 @@ rootProject.name = "ui2"
 include(
     "platform-core",
     "persistence",
+    // Module independence phase 2, step 4b (2026-12-08): "persistence" stays the shared core; one slice per unit of the 4a map.
+    "persistence-policy",
+    "persistence-devices",
+    "persistence-configuration",
+    "persistence-failover",
+    "persistence-diagnostics",
+    "persistence-script",
+    "persistence-platform",
     "capability-registry",
     "job-engine",
     "ldap-adapter",

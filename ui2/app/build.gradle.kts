@@ -10,6 +10,11 @@ plugins {
 dependencies {
     api(project(":platform-core"))
     api(project(":persistence"))
+    api(project(":persistence-policy"))
+    api(project(":persistence-devices"))
+    api(project(":persistence-configuration"))
+    api(project(":persistence-failover"))
+    api(project(":persistence-diagnostics"))
     api(project(":capability-registry"))
     api(project(":job-engine"))
     api(project(":worker-core"))

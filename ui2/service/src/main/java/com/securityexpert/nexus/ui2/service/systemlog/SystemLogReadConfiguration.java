@@ -17,7 +17,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DevicePlatformFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePlatformFactsRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
-import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqEstateNameRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.JooqEstateNameRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogCollectionRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogReadRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogSettingsRepository;
