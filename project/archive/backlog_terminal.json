@@ -603,6 +603,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__i9_schedule_state_surfaces",
+      "category": "policy",
+      "title": "Policy Insights I9: detail, CSV and POL-01 report state the schedule state, its end and the evaluation day - done when the three surfaces print the I9 sub-kind in words",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__lookup_and_table_schedule_state",
+      "category": "policy",
+      "title": "Policy lookup and rules table: the deciding rule's time state and 'ends soon' are worded - done when a lookup decided by a time-limited rule prints its state, end and as-of",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -54,6 +54,9 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     String itemObservedAt;
     List<String> extraItemOneEvidence = List.of();
     int insightsTotal = 3;
+    /** When set, the first I9 finding (r-1) carries this stored counter and this evidence sentence instead of the plain ones. */
+    Map<String, Object> firstI9Counter;
+    List<String> firstI9Evidence = List.of("Schedule ended");
     int proposalReads;
 
     @Override
@@ -105,8 +108,10 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         body.put("notEvaluable", List.of(notEvaluable));
         List<Map<String, Object>> insights = new ArrayList<>();
         if (cap > 0) {
-            insights.add(insight("i-1", "I9", "PROVEN", rule("r-1", 7, ruleNameIsFormula ? FORMULA_NAME : RULE_NAME_1, "subject"),
-                    List.of("Schedule ended")));
+            var first = insight("i-1", "I9", "PROVEN", rule("r-1", 7, ruleNameIsFormula ? FORMULA_NAME : RULE_NAME_1, "subject"),
+                    firstI9Evidence);
+            if (firstI9Counter != null) first.put("counter", firstI9Counter);
+            insights.add(first);
             insights.add(insight("i-2", "I10", "INDICATED", rule("r-2", 8, RULE_NAME_2, "subject"),
                     List.of("No hits in the counter window", "last seen from " + ADDRESS_IN_EVIDENCE)));
             insights.add(insight("i-3", "I9", "NOT_EVALUABLE", rule("r-3", 9, RULE_NAME_3, "subject"),

@@ -180,6 +180,8 @@ export interface PolicyInsightsPage {
   safeReorder?: { evaluated: number; safe: number; safeInspectionChanges: number; unsafeDifferentEffect: number; anchorBlocked: number; crossesSection: number;
     notProven: number; notEvaluable: { reorderReason: string; rules: number }[] };
   total?: number; page?: number; pageSize?: number; days?: number; collectedAt?: string; complete?: boolean;
+  /** The instant the I9 schedule states of this page were evaluated at (ISO, UTC); null or absent when the service does not know it. */
+  schedulesAsOf?: string | null;
   recertification?: RecertificationSeamInfo;
 }
 
@@ -188,6 +190,8 @@ export interface PolicyInsightDetail {
   /** The objects the involved rules' cells and reference extras name (id, name, type, status), for the cell-by-cell comparison. Absent from an older service. */
   ruleObjects?: PolicyObject[];
   days: number; collectedAt?: string; complete?: boolean;
+  /** The instant the I9 schedule state of this insight was evaluated at (ISO, UTC); null or absent when the service does not know it. */
+  schedulesAsOf?: string | null;
   recertification?: RecertificationSeamInfo;
 }
 
@@ -720,7 +724,14 @@ export interface PolicyLookupQuery {
   source: string; destination: string; service: string; sourceZone?: string; destinationZone?: string; target?: string; context?: string;
 }
 
-export interface PolicyLookupRule { ruleId: string; number: number; name: string; sectionId: string; sectionName: string; action: string; lookupReason?: string }
+export interface PolicyLookupRule {
+  ruleId: string; number: number; name: string; sectionId: string; sectionName: string; action: string; lookupReason?: string;
+  /**
+   * The rule's time state at the lookup's own instant (`schedulesAsOf` of the result), the words and the schedule projection of the
+   * rules list. Absent for a rule with no time limit (and from an older server); an unreadable state is sent as "unknown".
+   */
+  timeStatus?: string; expiring?: boolean; timeStatusReason?: "TIMEZONE_UNKNOWN"; schedules?: PolicySchedule[];
+}
 
 export interface PolicyLookupDecision {
   verdict: "ALLOWED" | "DENIED" | "PARTIAL" | "UNKNOWN"; lookupReason: string;

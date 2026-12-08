@@ -25,6 +25,7 @@ import { readPreference, writePreference } from "../../ui-kit/preference";
 import { toCsv } from "../../ui-kit/csv";
 import { actionWord } from "./PolicyRuleViewer";
 import { horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
+import { asOfWord, dateWord } from "./scheduleStateWords";
 
 /** The finding sentence of a schedule that ends within the expiring horizon names the days it used ("... within 30 days."); "30 days" or null. */
 const EXPIRING_EVIDENCE = /^Stored schedule expires within ([0-9]{1,3}) days?\.$/;
@@ -615,6 +616,28 @@ export function i9HorizonDays(insight: PolicyInsight): number | null {
   if (insight.insightType !== "I9" || i9SubKind(insight) !== "EXPIRING_14D") return null;
   const counted = insight.counter?.expiringHorizonDays;
   return validHorizonDays(counted) ? counted : expiringWithinDays(insight.evidence);
+}
+export const I9_ENDED_WORD = "Ended", I9_EXPIRING_WORD = "Expiring", I9_UNKNOWN_WORD = "UNKNOWN: not collected or end not provable";
+export const I9_NOT_RECORDED_WORD = "evaluation time not recorded";
+export interface I9ScheduleStateWords { state: string; end: string | null; zone: string | null; evaluated: string }
+/**
+ * What an I9 insight says about its schedule, in words and never as its wire name: the state (Ended / Expiring within N days /
+ * UNKNOWN), the end date, the zone caveat (the stored `expiryMarginHours`, never a constant) and the day the schedules were
+ * evaluated (`evaluatedAt` from the response; without one "evaluation time not recorded", never the browser clock). Null for
+ * any other insight type.
+ */
+export function i9ScheduleStateWords(insight: PolicyInsight, evaluatedAt: string | null | undefined): I9ScheduleStateWords | null {
+  if (insight.insightType !== "I9") return null;
+  const kind = i9SubKind(insight);
+  const days = i9HorizonDays(insight);
+  const state = kind === "EXPIRED" ? I9_ENDED_WORD : kind === "EXPIRING_14D" ? (days === null ? I9_EXPIRING_WORD : `${I9_EXPIRING_WORD} within ${horizonDaysWords(days)}`) : I9_UNKNOWN_WORD;
+  const rawEnd = insight.counter?.scheduleEnd;
+  const end = kind !== "SCHEDULE_UNKNOWN" && typeof rawEnd === "string" ? dateWord(rawEnd) : null;
+  const margin = insight.counter?.expiryMarginHours;
+  const zone = end && insight.counter?.timezoneKnown === false
+    ? (typeof margin === "number" && margin > 0 ? `time zone unknown, ended only once ${margin} h have passed` : "time zone unknown") : null;
+  const evaluated = evaluatedAt && !Number.isNaN(Date.parse(evaluatedAt)) ? `Schedules evaluated ${asOfWord(evaluatedAt)}` : `Schedules: ${I9_NOT_RECORDED_WORD}`;
+  return { state, end, zone, evaluated };
 }
 /** The words after "within" for a horizon that may be unknown. */
 export const horizonWordsOrNeutral = (days: number | null): string => days === null ? "the expiring horizon" : horizonDaysWords(days);
