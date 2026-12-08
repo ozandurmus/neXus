@@ -56,6 +56,8 @@ LANE_TEST_RESERVE_S = 900
 LANE_MIN_BUILD_S = 300
 LANE_FAILURE_WINDOW_S = 600
 LANE_CACHE_KEEP = 8
+LANE_BUILDER_LOG = "lane-image-builder.log"
+LANE_BUILDER_LOG_MAX_BYTES = 65536
 # The files test_runner_pod.sh fingerprint() hashes, as the shell globs name them (a `*` never matches a leading dot).
 DEPENDENCY_FILES = tuple(re.compile(p) for p in (
     r"ui2/(?!\.)[^/]*\.gradle\.kts", r"ui2/(?!\.)[^/]*/build\.gradle\.kts", r"ui2/(?!\.)[^/]*/gradle\.lockfile",
@@ -337,6 +339,18 @@ def lane_lock(key, root, until, state):
             wait(until, state["poll"])
 
 
+def open_lane_builder_log(root=None, cap=LANE_BUILDER_LOG_MAX_BYTES):
+    """The builder's stderr sink, beside lane-image.log: appended to, and started afresh once it has reached `cap` bytes."""
+    root = Path(root or LANE_ROOT)
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / LANE_BUILDER_LOG
+    try:
+        fresh = path.stat().st_size >= cap
+    except OSError:
+        fresh = False
+    return open(path, "wb" if fresh else "ab")
+
+
 def build_lane_image(key, commit, repo, limit_s, state):
     """(reference, None) or (None, reason): one `hosta_test_runner_image.py lane-build` of the deployed checkout, bounded by
     `limit_s` (the tool also holds its own bound a little shorter) and killed on any way out of here."""
@@ -346,10 +360,20 @@ def build_lane_image(key, commit, repo, limit_s, state):
     argv = ["python3", "-I", script, "lane-build", "--key", key, "--commit", commit, "--repo", repo,
             "--timeout", str(max(60, int(limit_s) - 30))]
     try:
-        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        errors = open_lane_builder_log()
+        errors.write(("%s key=%s commit=%s lane-build stderr follows\n"
+                      % (time.strftime("%FT%TZ", time.gmtime()), key[:12], commit[:12])).encode())
+        errors.flush()
+    except OSError:
+        errors = subprocess.DEVNULL  # an unwritable log directory never blocks the build itself
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
                                    start_new_session=True)
     except OSError:
         return None, "lane_image_tool_missing"
+    finally:
+        if errors is not subprocess.DEVNULL:
+            errors.close()  # the child holds its own descriptor
     end = time.monotonic() + limit_s
     try:
         while process.poll() is None:

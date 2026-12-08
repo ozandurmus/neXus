@@ -40,6 +40,9 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static final Color HEADER_FILL = new Color(0xE8, 0xEA, 0xED);
     private static final Color RAW_FILL = new Color(0xFC, 0xE8, 0xE6);
     private static final Color MASKED_FILL = new Color(0xE6, 0xF4, 0xEA);
+    private static final Color STATUS_NEUTRAL_FILL = new Color(0xF1, 0xF3, 0xF4);
+    private static final Color STATUS_WARN_FILL = new Color(0xFE, 0xF7, 0xE0);
+    private static final Color STATUS_BAD_FILL = new Color(0xFC, 0xE8, 0xE6);
 
     @Override
     public ReportFormat format() {
@@ -104,7 +107,13 @@ public final class PdfReportRenderer implements ReportRenderer {
                         table.addCell(empty);
                     }
                     for (List<ReportDocument.Cell> row : t.rows()) {
-                        for (ReportDocument.Cell c : row) table.addCell(cell(ReportRenderer.show(c.text()), BODY, null));
+                        for (ReportDocument.Cell c : row) {
+                            boolean isStatus = c.kind() == ReportDocument.CellKind.STATUS;
+                            table.addCell(cell(
+                                    ReportRenderer.show(c.text()),
+                                    isStatus ? BOLD : BODY,
+                                    isStatus ? statusFill(c.text()) : null));
+                        }
                     }
                     doc.add(table);
                 }
@@ -148,6 +157,15 @@ public final class PdfReportRenderer implements ReportRenderer {
         c.setPadding(3);
         if (fill != null) c.setBackgroundColor(fill);
         return c;
+    }
+
+    private static Color statusFill(String text) {
+        if (text == null) return STATUS_NEUTRAL_FILL;
+        return switch (text.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "BAD", "FAILED", "NOT_READY", "CRITICAL", "OUT_OF_COMPLIANCE" -> STATUS_BAD_FILL;
+            case "WARN", "STALE", "OBSERVED_PARTIAL", "STALE_SNAPSHOT", "DRIFTED", "KEPT_INVALIDATED", "SUBMITTED", "REJECTED" -> STATUS_WARN_FILL;
+            default -> STATUS_NEUTRAL_FILL;
+        };
     }
 
     /** "Page n | template | projection" on every page. */

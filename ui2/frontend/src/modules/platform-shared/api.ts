@@ -1255,6 +1255,12 @@ export interface LogDetectionSettings {
   readonly budget_fleet_day: number;
   /** The default and the technical range of each tuning number. */
   readonly tuning_limits: LogDetectionTuningLimits;
+  /** Retention (design section 8.5, V356): event counts older than this many days are rolled up to days. */
+  readonly retention_event_count_days: number;
+  /** Findings, roll-ups, coverage and finding actions older than this many days are removed; an open finding is kept. */
+  readonly retention_keep_days: number;
+  /** The default and the technical range of each retention age, in days. */
+  readonly retention_limits: LogDetectionRetentionLimits;
   readonly updated_at: string | null;
   readonly updated_by: string | null;
   readonly can_write?: boolean;
@@ -1265,6 +1271,10 @@ export type LogDetectionTuningKey =
   | "budget_median_device_week"
   | "budget_p95_device_week"
   | "budget_fleet_day";
+
+export type LogDetectionRetentionKey = "retention_event_count_days" | "retention_keep_days";
+
+export type LogDetectionRetentionLimits = Readonly<Record<LogDetectionRetentionKey, LogDetectionTuningLimit>>;
 
 export interface LogDetectionTuningLimit {
   readonly default: number;
@@ -1283,6 +1293,8 @@ export interface LogDetectionSettingsPatch {
   readonly budget_median_device_week?: number;
   readonly budget_p95_device_week?: number;
   readonly budget_fleet_day?: number;
+  readonly retention_event_count_days?: number;
+  readonly retention_keep_days?: number;
 }
 
 export interface LogCatalogSummary {

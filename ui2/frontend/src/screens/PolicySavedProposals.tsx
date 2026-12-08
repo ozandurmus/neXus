@@ -20,10 +20,14 @@ import {
   CHANGE_LIST_NOTICE,
   INSTALL_CAVEAT,
   OPTION_SHORT_LABEL,
+  buildRecertificationHistoryHref,
   driftReasonLabel,
   formatCappedItems,
   formatProposalFreeText,
   formatProposalTitle,
+  itemObservationMeta,
+  proposalObservationMeta,
+  recertificationBadgeMeta,
   serverEffectToBasket,
   type OptionKind,
   type ParsedProposalDriftError,
@@ -49,30 +53,14 @@ function proposalStateMeta(state: ProposalState | string): { word: string; tone:
   }
 }
 
-function observationMeta(state: string | null | undefined): { word: string; tone: StateRole } | null {
-  if (!state || state === "NOT_APPLICABLE") return null;
-  switch (state) {
-    case "WAITING_COLLECTION": return { word: "Waiting for collection", tone: "neutral" };
-    case "OBSERVED_PARTIAL": return { word: "Observed partial", tone: "warn" };
-    case "OBSERVED_COMPLETE": return { word: "Observed complete", tone: "neutral" };
-    case "STALE_SNAPSHOT": return { word: "Stale snapshot", tone: "warn" };
-    default: return { word: "UNKNOWN", tone: "unknown" };
+function latestItemObservedAt(items: readonly StoredProposalItem[] | undefined): string | null {
+  if (!items || items.length === 0) return null;
+  let latest: string | null = null;
+  for (const item of items) {
+    if (!item.observedAt) continue;
+    if (!latest || item.observedAt > latest) latest = item.observedAt;
   }
-}
-
-function itemObservationWord(obs: string | null | undefined): string {
-  if (!obs) return "UNKNOWN";
-  switch (obs) {
-    case "PENDING": return "Pending collection";
-    case "DISABLE_OBSERVED": return "Disable observed";
-    case "REMOVAL_OBSERVED": return "Removal observed";
-    case "REORDER_OBSERVED": return "Reorder observed";
-    case "MERGE_OBSERVED": return "Merge observed";
-    case "DRIFTED": return "Drifted";
-    case "KEPT_VALID": return "Kept (valid)";
-    case "KEPT_INVALIDATED": return "Kept (invalidated)";
-    default: return statusWord(obs);
-  }
+  return latest;
 }
 
 function equivalenceSummaryWord(eq: string | null | undefined): string {
@@ -248,6 +236,8 @@ export interface ProposalActionCallbacks {
   readonly mayApprove: boolean;
   readonly masked: boolean;
   readonly busyProposalId: string | null;
+  readonly recertificationAvailable?: boolean;
+  readonly onOpenRecertificationHistory?: (args: { policyId: string; ruleId: string; proposalId: string }) => void;
   readonly onSubmit: (proposalId: string) => void;
   readonly onApprove: (proposalId: string) => void;
   readonly onReject: (proposalId: string, reason: string) => void;
@@ -449,12 +439,26 @@ export function PolicySavedProposalsList({
   const { masked, mayWrite, mayApprove } = callbacks;
 
   const stateCounts = useMemo(() => {
-    const counts = { DRAFT: 0, SUBMITTED: 0, APPROVED: 0, CLOSED: 0 };
+    const counts = {
+      DRAFT: 0,
+      SUBMITTED: 0,
+      APPROVED: 0,
+      CLOSED: 0,
+      WAITING_COLLECTION: 0,
+      OBSERVED_PARTIAL: 0,
+      OBSERVED_COMPLETE: 0,
+      STALE_SNAPSHOT: 0,
+    };
     for (const p of proposals) {
       if (p.proposalState === "DRAFT") counts.DRAFT++;
       else if (p.proposalState === "SUBMITTED") counts.SUBMITTED++;
-      else if (p.proposalState === "APPROVED") counts.APPROVED++;
-      else counts.CLOSED++;
+      else if (p.proposalState === "APPROVED") {
+        counts.APPROVED++;
+        if (p.observationState === "WAITING_COLLECTION") counts.WAITING_COLLECTION++;
+        else if (p.observationState === "OBSERVED_PARTIAL") counts.OBSERVED_PARTIAL++;
+        else if (p.observationState === "OBSERVED_COMPLETE") counts.OBSERVED_COMPLETE++;
+        else if (p.observationState === "STALE_SNAPSHOT") counts.STALE_SNAPSHOT++;
+      } else counts.CLOSED++;
     }
     return counts;
   }, [proposals]);
@@ -505,6 +509,12 @@ export function PolicySavedProposalsList({
         <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, mt: 0.25 }}>
           {proposalsNote ?? "All stored proposals of this policy."} Version-pinned to stored rule and object hashes; Overwatch records proposed policy changes and approvals without modifying any firewall. {INSTALL_CAVEAT}
         </Typography>
+        {stateCounts.APPROVED > 0 && (
+          <Typography variant="caption" display="block" data-saved-proposals-observation-summary sx={{ color: m3.onSurfaceVar, mt: 0.25 }}>
+            Passive post-collection observation ({formatCount(stateCounts.APPROVED)} approved {stateCounts.APPROVED === 1 ? "proposal" : "proposals"}):{" "}
+            {formatCount(stateCounts.OBSERVED_COMPLETE)} observed complete · {formatCount(stateCounts.OBSERVED_PARTIAL)} observed partial · {formatCount(stateCounts.WAITING_COLLECTION)} waiting for collection · {formatCount(stateCounts.STALE_SNAPSHOT)} stale snapshot
+          </Typography>
+        )}
         {!mayWrite && !mayApprove && (
           <Typography variant="caption" display="block" data-proposal-readonly-notice sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>
             Read-only view: your session can inspect stored proposals; creating, submitting, or approving proposals is not enabled for this session.
@@ -552,19 +562,27 @@ export function PolicySavedProposalsList({
           {filtered.map(proposal => {
             const detail = detailsById.get(proposal.proposalId);
             const stateBadge = proposalStateMeta(proposal.proposalState);
-            const obsBadge = observationMeta(proposal.observationState);
+            const obsBadge = proposalObservationMeta(proposal.observationState);
             const isExpanded = Boolean(expanded[proposal.proposalId]);
             const items = detail?.items ?? [];
+            const latestObsAt = latestItemObservedAt(items);
             const itemSummary = items.length > 0 ? summarizeStoredItems(items) : null;
             const cappedItems = formatCappedItems(items, isExpanded ? items.length : MAX_INLINE_PROPOSAL_ITEMS);
             const creator = actorLabel(proposal.createdBy);
             const approver = proposal.approvedBy ? actorLabel(proposal.approvedBy) : null;
+            const recertActive = Boolean(
+              callbacks.recertificationAvailable
+              || detail?.recertification?.available
+              || proposal.recertification?.available
+              || callbacks.onOpenRecertificationHistory,
+            );
 
             return (
               <Box
                 key={proposal.proposalId}
                 data-saved-proposal={proposal.proposalId}
                 data-proposal-state={proposal.proposalState}
+                data-proposal-observation={proposal.observationState}
                 sx={{
                   p: 1.5,
                   border: `1px solid ${m3.outlineVar}`,
@@ -577,7 +595,11 @@ export function PolicySavedProposalsList({
                     {formatProposalTitle(proposal, masked)}
                   </Typography>
                   <StatusPill dense tone={stateBadge.tone} word={stateBadge.word} />
-                  {obsBadge && <StatusPill dense tone={obsBadge.tone} word={obsBadge.word} />}
+                  {obsBadge && (
+                    <Box component="span" data-observation-badge={proposal.observationState}>
+                      <StatusPill dense tone={obsBadge.tone} word={obsBadge.word} />
+                    </Box>
+                  )}
                   {proposal.snapshotComplete === false && (
                     <StatusPill dense tone="warn" word="Snapshot incomplete" />
                   )}
@@ -587,6 +609,7 @@ export function PolicySavedProposalsList({
                   {formatCount(proposal.itemCount)} {proposal.itemCount === 1 ? "rule" : "rules"}
                   {" · "}{equivalenceSummaryWord(proposal.packageEquivalence)}
                   {" · "}Evidence: snapshot collected {proposal.snapshotCollectedAt ? formatStamp(proposal.snapshotCollectedAt) : "UNKNOWN"}
+                  {latestObsAt ? ` · Last observed ${formatStamp(latestObsAt)}` : ""}
                   {proposal.createdAt ? ` · Created ${formatStamp(proposal.createdAt)} by ${creator.label}` : ""}
                   {proposal.approvedAt && approver ? ` · Approved ${formatStamp(proposal.approvedAt)} by ${approver.label}` : ""}
                 </Typography>
@@ -631,18 +654,64 @@ export function PolicySavedProposalsList({
                 )}
 
                 {cappedItems.shown.length > 0 && (
-                  <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5, display: "grid", gap: 0.25 }}>
-                    {cappedItems.shown.map(item => (
-                      <Box component="li" key={item.itemId} sx={{ fontSize: 12 }}>
-                        <Box component="span" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
-                          #{item.number > 0 ? item.number : "?"} {item.ruleName}
+                  <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5, display: "grid", gap: 0.35 }}>
+                    {cappedItems.shown.map(item => {
+                      const itemObs = itemObservationMeta(item.itemObservation, item.optionKind);
+                      const showObsBadge = proposal.proposalState === "APPROVED" || (item.itemObservation && item.itemObservation !== "PENDING");
+                      return (
+                        <Box component="li" key={item.itemId} sx={{ fontSize: 12 }}>
+                          <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
+                            <Box component="span" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                              #{item.number > 0 ? item.number : "?"} {item.ruleName}
+                            </Box>
+                            <span>· {OPTION_SHORT_LABEL[item.optionKind as OptionKind] ?? item.optionKind}</span>
+                            <span>· {serverEffectToBasket(item.changeEffect)}</span>
+                            {showObsBadge && (
+                              <Box component="span" data-item-observation={item.itemObservation}>
+                                <StatusPill dense tone={itemObs.tone} word={itemObs.word} />
+                              </Box>
+                            )}
+                            {item.observedAt && (
+                              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
+                                observed {formatStamp(item.observedAt)}
+                              </Typography>
+                            )}
+                            {item.recertificationBadge && (
+                              <Box component="span" data-recertification-badge={item.recertificationBadge.recertificationState}>
+                                <StatusPill
+                                  dense
+                                  tone={recertificationBadgeMeta(item.recertificationBadge.recertificationState).tone}
+                                  word={recertificationBadgeMeta(item.recertificationBadge.recertificationState).word}
+                                />
+                              </Box>
+                            )}
+                            {item.decisionReason && (
+                              <span>· Reason: {formatProposalFreeText(item.decisionReason, masked)}</span>
+                            )}
+                            {item.optionKind === "KEEP_WITH_REASON" && recertActive && item.ruleId && (
+                              <Box
+                                component="a"
+                                data-recertification-history-link={item.ruleId}
+                                href={buildRecertificationHistoryHref(proposal.policyId, item.ruleId)}
+                                onClick={e => {
+                                  if (callbacks.onOpenRecertificationHistory) {
+                                    e.preventDefault();
+                                    callbacks.onOpenRecertificationHistory({
+                                      policyId: proposal.policyId,
+                                      ruleId: item.ruleId,
+                                      proposalId: proposal.proposalId,
+                                    });
+                                  }
+                                }}
+                                sx={{ fontSize: 12, color: m3.primary }}
+                              >
+                                Recertification history
+                              </Box>
+                            )}
+                          </Stack>
                         </Box>
-                        {" · "}{OPTION_SHORT_LABEL[item.optionKind as OptionKind] ?? item.optionKind}
-                        {" · "}{serverEffectToBasket(item.changeEffect)}
-                        {item.itemObservation && item.itemObservation !== "PENDING" ? ` · ${itemObservationWord(item.itemObservation)}` : ""}
-                        {item.decisionReason ? ` · Reason: ${formatProposalFreeText(item.decisionReason, masked)}` : ""}
-                      </Box>
-                    ))}
+                      );
+                    })}
                     {cappedItems.moreLabel && (
                       <Box component="li" data-proposal-more sx={{ fontSize: 12, color: m3.onSurfaceVar }}>
                         {cappedItems.moreLabel}{" "}
@@ -688,6 +757,14 @@ export function PolicySavedProposalsDrawer({
     ? proposals.find(p => p.proposalId === selectedProposalId) ?? detailsById.get(selectedProposalId) ?? null
     : null;
   const selectedDetail = selectedProposalId ? detailsById.get(selectedProposalId) : undefined;
+  const recertDrawerActive = Boolean(
+    callbacks.recertificationAvailable
+    || selectedDetail?.recertification?.available
+    || selectedHeader?.recertification?.available
+    || callbacks.onOpenRecertificationHistory,
+  );
+  const selectedPolicyId = selectedHeader?.policyId ?? "";
+  const selectedIdForLinks = selectedHeader?.proposalId ?? "";
 
   const itemColumns: ReadonlyArray<DataColumn<StoredProposalItem>> = useMemo(() => [
     {
@@ -748,11 +825,54 @@ export function PolicySavedProposalsDrawer({
     {
       key: "observation",
       header: "Observation",
-      width: 140,
+      width: 210,
       priority: 2,
-      render: row => itemObservationWord(row.itemObservation),
+      render: row => {
+        const obs = itemObservationMeta(row.itemObservation, row.optionKind);
+        return (
+          <Stack gap={0.35} alignItems="flex-start">
+            <Box component="span" data-item-observation={row.itemObservation}>
+              <StatusPill dense tone={obs.tone} word={obs.word} />
+            </Box>
+            {row.observedAt && (
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
+                Observed {formatStamp(row.observedAt)}
+              </Typography>
+            )}
+            {row.recertificationBadge && (
+              <Box component="span" data-recertification-badge={row.recertificationBadge.recertificationState}>
+                <StatusPill
+                  dense
+                  tone={recertificationBadgeMeta(row.recertificationBadge.recertificationState).tone}
+                  word={recertificationBadgeMeta(row.recertificationBadge.recertificationState).word}
+                />
+              </Box>
+            )}
+            {row.optionKind === "KEEP_WITH_REASON" && recertDrawerActive && row.ruleId && selectedPolicyId && (
+              <Box
+                component="a"
+                data-recertification-history-link={row.ruleId}
+                href={buildRecertificationHistoryHref(selectedPolicyId, row.ruleId)}
+                onClick={e => {
+                  if (callbacks.onOpenRecertificationHistory) {
+                    e.preventDefault();
+                    callbacks.onOpenRecertificationHistory({
+                      policyId: selectedPolicyId,
+                      ruleId: row.ruleId,
+                      proposalId: selectedIdForLinks,
+                    });
+                  }
+                }}
+                sx={{ fontSize: 12, color: m3.primary }}
+              >
+                Recertification history
+              </Box>
+            )}
+          </Stack>
+        );
+      },
     },
-  ], []);
+  ], [recertDrawerActive, selectedPolicyId, selectedIdForLinks, callbacks.onOpenRecertificationHistory]);
 
   const title = selectedHeader
     ? formatProposalTitle(selectedHeader, masked)
@@ -784,11 +904,12 @@ export function PolicySavedProposalsDrawer({
           )}
           {proposals.map(p => {
             const st = proposalStateMeta(p.proposalState);
-            const obs = observationMeta(p.observationState);
+            const obs = proposalObservationMeta(p.observationState);
             return (
               <Box
                 key={p.proposalId}
                 data-drawer-proposal-row={p.proposalId}
+                data-proposal-observation={p.observationState}
                 sx={{ py: 1.25, borderBottom: `1px solid ${m3.outlineVar}` }}
               >
                 <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
@@ -796,7 +917,11 @@ export function PolicySavedProposalsDrawer({
                     {formatProposalTitle(p, masked)}
                   </Typography>
                   <StatusPill dense tone={st.tone} word={st.word} />
-                  {obs && <StatusPill dense tone={obs.tone} word={obs.word} />}
+                  {obs && (
+                    <Box component="span" data-observation-badge={p.observationState}>
+                      <StatusPill dense tone={obs.tone} word={obs.word} />
+                    </Box>
+                  )}
                 </Stack>
                 <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, mt: 0.25 }}>
                   {formatCount(p.itemCount)} {p.itemCount === 1 ? "rule" : "rules"}
@@ -812,11 +937,13 @@ export function PolicySavedProposalsDrawer({
           })}
         </Stack>
       ) : (
-        <Box data-proposal-detail-sheet={selectedHeader.proposalId}>
+        <Box data-proposal-detail-sheet={selectedHeader.proposalId} data-proposal-observation={selectedHeader.observationState}>
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1.5 }}>
             <StatusPill dense tone={proposalStateMeta(selectedHeader.proposalState).tone} word={proposalStateMeta(selectedHeader.proposalState).word} />
-            {observationMeta(selectedHeader.observationState) && (
-              <StatusPill dense tone={observationMeta(selectedHeader.observationState)!.tone} word={observationMeta(selectedHeader.observationState)!.word} />
+            {proposalObservationMeta(selectedHeader.observationState) && (
+              <Box component="span" data-observation-badge={selectedHeader.observationState}>
+                <StatusPill dense tone={proposalObservationMeta(selectedHeader.observationState)!.tone} word={proposalObservationMeta(selectedHeader.observationState)!.word} />
+              </Box>
             )}
             {selectedHeader.snapshotComplete === false && (
               <StatusPill dense tone="warn" word="Snapshot incomplete" />
@@ -856,6 +983,13 @@ export function PolicySavedProposalsDrawer({
             <dd>
               {selectedHeader.snapshotCollectedAt ? formatStamp(selectedHeader.snapshotCollectedAt) : "UNKNOWN"}
               {" · "}{selectedHeader.snapshotComplete ? "Complete" : "Incomplete"}
+            </dd>
+            <dt>Passive observation</dt>
+            <dd>
+              {proposalObservationMeta(selectedHeader.observationState)?.word ?? statusWord(selectedHeader.observationState)}
+              {latestItemObservedAt(selectedDetail?.items)
+                ? ` · Last observed ${formatStamp(latestItemObservedAt(selectedDetail?.items)!)}`
+                : ""}
             </dd>
             <dt>Proposal digest</dt>
             <dd style={{ fontFamily: MONO, fontSize: 12, overflowWrap: "anywhere" }}>
@@ -935,13 +1069,21 @@ export function PolicySavedProposalsDrawer({
                 Approval ledger events ({formatCount(selectedDetail.events.length)})
               </Typography>
               <Box component="ol" aria-label="Proposal ledger events" sx={{ m: 0, pl: 2.5, display: "grid", gap: 0.35 }}>
-                {selectedDetail.events.map(ev => (
-                  <Box component="li" key={ev.eventId} sx={{ fontSize: 12 }}>
-                    <b>{statusWord(ev.eventType)}</b> ({ev.fromState ? `${statusWord(ev.fromState)} → ` : ""}{statusWord(ev.toState)})
-                    {" · "}{ev.occurredAt ? formatStamp(ev.occurredAt) : "UNKNOWN"}
-                    {" · "}{actorLabel(ev.actor).label}
-                  </Box>
-                ))}
+                {selectedDetail.events.map(ev => {
+                  const transitionText = ev.eventType === "OBSERVATION_RECORDED"
+                    ? (ev.toState ? statusWord(ev.toState) : "Approved")
+                    : `${ev.fromState ? `${statusWord(ev.fromState)} → ` : ""}${statusWord(ev.toState)}`;
+                  return (
+                    <Box component="li" key={ev.eventId} data-proposal-event={ev.eventType} sx={{ fontSize: 12 }}>
+                      <b>{statusWord(ev.eventType)}</b> ({transitionText})
+                      {" · "}{ev.occurredAt ? formatStamp(ev.occurredAt) : "UNKNOWN"}
+                      {ev.eventType === "OBSERVATION_RECORDED" && ev.snapshotCollectedAt
+                        ? ` · snapshot collected ${formatStamp(ev.snapshotCollectedAt)}`
+                        : ""}
+                      {" · "}{actorLabel(ev.actor).label}
+                    </Box>
+                  );
+                })}
               </Box>
             </>
           )}

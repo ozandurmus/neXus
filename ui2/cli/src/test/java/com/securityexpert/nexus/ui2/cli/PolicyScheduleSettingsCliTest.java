@@ -1,0 +1,96 @@
+package com.securityexpert.nexus.ui2.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * CLI parity for Administration > Policy schedules (standing directive {@code cli_parity_for_every_ui_action}): the two
+ * commands send the screen's own routes and body, and the controller and the route table still carry those routes. The cli
+ * module does not depend on the service module, so the mappings are read from the service sources next to this module.
+ */
+class PolicyScheduleSettingsCliTest {
+    private static final Path SERVICE = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service");
+    private static final String ROUTE = "/api/v2/policy/schedule-settings";
+
+    private record Seen(String call, String body) {}
+
+    private interface Body {
+        void run(NexusSessionCli cli, List<Seen> seen) throws Exception;
+    }
+
+    private static void withServer(Path home, Body body) throws Exception {
+        List<Seen> seen = new ArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String sent = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            seen.add(new Seen(exchange.getRequestMethod() + " " + exchange.getRequestURI(), sent));
+            byte[] out = "{\"expiring_horizon_days\":14}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            new NexusSessionCli(home).saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            body.run(new NexusSessionCli(home), seen);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("policy-schedule-settings reads and -set writes the screen's route and body")
+    void commandsSendTheScreensRoutes(@TempDir Path home) throws Exception {
+        withServer(home, (cli, seen) -> {
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings"}));
+            assertEquals(new Seen("GET " + ROUTE, ""), seen.get(0));
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days=30"}));
+            assertEquals(new Seen("PUT " + ROUTE, "{\"expiring_horizon_days\":30}"), seen.get(0));
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days=default"}));
+            assertEquals("{\"expiring_horizon_days\":14}", seen.get(0).body(), "default sends the 14 days the service declares");
+            seen.clear();
+            // Values the service refuses are still sent as typed, so the refusal names the range in the server's words.
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days=0"}));
+            assertEquals("{\"expiring_horizon_days\":0}", seen.get(0).body());
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days=abc"}));
+            assertEquals("{\"expiring_horizon_days\":\"abc\"}", seen.get(1).body());
+        });
+    }
+
+    @Test
+    @DisplayName("a missing, odd or foreign key is usage and never a call")
+    void usageErrorsSendNothing(@TempDir Path home) throws Exception {
+        withServer(home, (cli, seen) -> {
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "days=30"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days=30", "extra=1"}));
+            assertTrue(seen.isEmpty(), seen.toString());
+        });
+    }
+
+    @Test
+    @DisplayName("the controller and the route table still carry the routes the commands send")
+    void theServiceStillMapsTheRoutes() throws Exception {
+        String controller = Files.readString(SERVICE.resolve(Path.of("policy", "PolicyScheduleSettingsController.java")), StandardCharsets.UTF_8);
+        assertTrue(controller.contains("@GetMapping(\"" + ROUTE + "\")"), "the read route moved; extend NexusSessionCli");
+        assertTrue(controller.contains("@PutMapping(\"" + ROUTE + "\")"), "the write route moved; extend NexusSessionCli");
+        String routes = Files.readString(SERVICE.resolve(Path.of("security", "routes", "PolicyRoutes.java")), StandardCharsets.UTF_8);
+        assertTrue(routes.contains("\"GET " + ROUTE + "\", ActionRegistry.POLICY_READ"));
+        assertTrue(routes.contains("\"PUT " + ROUTE + "\", ActionRegistry.POLICY_SCHEDULE_SETTINGS_WRITE"));
+        assertEquals(ROUTE, NexusSessionCli.POLICY_SCHEDULE_SETTINGS);
+    }
+}

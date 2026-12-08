@@ -1,5 +1,6 @@
 import type { PolicySchedule, PolicyScheduleState } from "../auth/adminApi";
 import { plural } from "../ui-kit/plural";
+import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays, horizonDaysWords } from "../auth/policyScheduleSettingsApi";
 
 /**
  * Pure words for the evaluated state of a stored schedule object (the container object list and the cross-container
@@ -14,9 +15,11 @@ export const ZONE_UNKNOWN_SENTENCE = "time zone unknown: expiry is shown only 26
 /** Why "active now" and "not yet active" are not claimed for a schedule written in wall-clock time with no stored device time zone. */
 export const ZONE_UNKNOWN_STATUS_SENTENCE = "The device's time zone is not stored, so whether this schedule is active now depends on the zone. The schedule itself was read.";
 export const ZONE_UNKNOWN_STATUS_LABEL = "Unknown (time zone unknown)";
-export const SCHEDULE_STATE_FILTERS: Record<string, string> = {
-  "": "All", active: "Active now", upcoming: "Not yet active", expired: "Expired", expiring: "Expiring within 14 days", unknown: "Unknown", recurring: "Recurring",
-};
+/** The filter menu; "expiring" names the horizon the server answered with (14 days until a page says otherwise). */
+export const scheduleStateFilters = (horizonDays: number = DEFAULT_EXPIRING_HORIZON_DAYS): Record<string, string> => ({
+  "": "All", active: "Active now", upcoming: "Not yet active", expired: "Expired", expiring: `Expiring within ${horizonDaysWords(horizonDays)}`, unknown: "Unknown", recurring: "Recurring",
+});
+export const SCHEDULE_STATE_FILTERS: Record<string, string> = scheduleStateFilters();
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "2026-12-01T10:00…" -> "1 Dec 2026"; text that is not an ISO date stays out of the sentence. */
 export function dateWord(value: string | null | undefined): string | null {
@@ -37,8 +40,8 @@ function nextStart(schedule: PolicySchedule, asOf: string): string | null {
   const now = asOf.slice(0, 16);
   return starts.filter(s => s.slice(0, 16) > now).sort()[0] ?? null;
 }
-function expiresWord(days: number | null | undefined): string {
-  return days == null ? "Expires within 14 days" : days <= 0 ? "Expires today" : `Expires in ${plural(days, "day")}`;
+function expiresWord(days: number | null | undefined, horizonDays: number): string {
+  return days == null ? `Expires within ${horizonDaysWords(horizonDays)}` : days <= 0 ? "Expires today" : `Expires in ${plural(days, "day")}`;
 }
 export function scheduleStateWords(state: PolicyScheduleState, schedule: PolicySchedule | null | undefined): ScheduleStateWords {
   const words = statusWords(state, schedule);
@@ -50,12 +53,13 @@ function statusWords(state: PolicyScheduleState, schedule: PolicySchedule | null
   const hasEnd = !!schedule && schedule.kind !== "unknown" && !!schedule.end;
   const zoneNote = hasEnd && !(schedule?.timezoneKnown ?? state.timezoneKnown) ? ZONE_UNKNOWN_SENTENCE : null;
   const asOf = asOfWord(state.asOf);
+  const horizon = expiringHorizonDays(state);
   switch (state.status) {
-    case "active": return { label: state.expiring ? `Active now · ${expiresWord(state.daysLeft)}` : "Active now",
+    case "active": return { label: state.expiring ? `Active now · ${expiresWord(state.daysLeft, horizon)}` : "Active now",
       tone: state.expiring ? "warn" : "good", tooltip: "The stored schedule contains the evaluation time.", zoneNote, asOf };
     case "upcoming": {
       const start = schedule ? dateWord(nextStart(schedule, state.asOf)) : null;
-      return { label: `${start ? `Not yet active (starts ${start})` : "Not active now (outside its window)"}${state.expiring ? ` · ${expiresWord(state.daysLeft)}` : ""}`,
+      return { label: `${start ? `Not yet active (starts ${start})` : "Not active now (outside its window)"}${state.expiring ? ` · ${expiresWord(state.daysLeft, horizon)}` : ""}`,
         tone: state.expiring ? "warn" : "neutral", tooltip: "The stored schedule has not started, or the evaluation time is outside its recurring window.", zoneNote, asOf };
     }
     case "expired": return { label: end ? `Expired ${end}` : "Expired", tone: "bad", tooltip: "The stored end of the schedule is past.", zoneNote, asOf };
@@ -69,10 +73,11 @@ function statusWords(state: PolicyScheduleState, schedule: PolicySchedule | null
   }
 }
 /** What a filtered count counts, e.g. "3 expired time objects in this container". */
-export function scheduleStateCountSentence(filter: string, total: number): string | null {
+export function scheduleStateCountSentence(filter: string, total: number, horizonDays: number = DEFAULT_EXPIRING_HORIZON_DAYS): string | null {
+  const within = `within ${horizonDaysWords(horizonDays)}`;
   const noun: Record<string, [string, string]> = {
     active: ["active time object", "active time objects"], upcoming: ["not yet active time object", "not yet active time objects"],
-    expired: ["expired time object", "expired time objects"], expiring: ["time object expiring within 14 days", "time objects expiring within 14 days"],
+    expired: ["expired time object", "expired time objects"], expiring: [`time object expiring ${within}`, `time objects expiring ${within}`],
     unknown: ["time object with an unknown schedule state", "time objects with an unknown schedule state"],
     recurring: ["recurring time object", "recurring time objects"],
   };

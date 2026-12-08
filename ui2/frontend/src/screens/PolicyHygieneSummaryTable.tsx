@@ -1,5 +1,6 @@
 import { Box, Chip, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 
+import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays, horizonDaysWords } from "../auth/policyScheduleSettingsApi";
 import type { PolicyHygieneSummary, PolicyHygieneSummaryRow } from "../auth/adminApi";
 import { formatStamp } from "../ui-kit/time";
 import { plural } from "../ui-kit/plural";
@@ -7,8 +8,8 @@ import { m3 } from "../theme/m3Theme";
 
 export type HaPairOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN";
 
-/** The "expired" count split in two (one rule once): schedule ended, and schedule ends within 14 days; `asOf` is the instant the analysis ran. */
-export type ExpiredDetail = { readonly ended: number; readonly expiring: number; readonly asOf?: string | null };
+/** The "expired" count split in two (one rule once): schedule ended, and schedule ends within the expiring horizon; `asOf` is the instant the analysis ran, `expiringHorizonDays` the horizon (days) it used (14 when an older answer does not say). */
+export type ExpiredDetail = { readonly ended: number; readonly expiring: number; readonly asOf?: string | null; readonly expiringHorizonDays?: number };
 
 export type PolicyHygieneSummaryRowWithHa = PolicyHygieneSummaryRow & {
   readonly expiredDetail?: ExpiredDetail;
@@ -32,9 +33,10 @@ export const HYGIENE_SUMMARY_COLUMNS: readonly (readonly [string, string])[] = [
 ];
 
 /** Hover text per class key (kept out of the `[key, label]` tuples): the column header names both facts; each cell then splits its number (see `expiredSplit`). */
-export const HYGIENE_SUMMARY_COLUMN_TITLES: Readonly<Record<string, string>> = {
-  expired: "Rules whose stored schedule has ended, and rules whose schedule ends within 14 days. A rule counted here may still be active.",
-};
+export const hygieneSummaryColumnTitles = (horizonDays: number = DEFAULT_EXPIRING_HORIZON_DAYS): Readonly<Record<string, string>> => ({
+  expired: `Rules whose stored schedule has ended, and rules whose schedule ends within ${horizonDaysWords(horizonDays)}. A rule counted here may still be active.`,
+});
+export const HYGIENE_SUMMARY_COLUMN_TITLES: Readonly<Record<string, string>> = hygieneSummaryColumnTitles();
 
 const isCount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 
@@ -44,7 +46,7 @@ export function expiredSplit(detail: ExpiredDetail | undefined): { readonly text
   const asOf = detail.asOf ? `as of ${formatStamp(detail.asOf)}` : "as of UNKNOWN";
   return {
     text: `${detail.ended} ended · ${detail.expiring} ending soon`,
-    title: `The first number counts rules whose stored schedule has ended (an UNKNOWN time zone counts as ended only after the 26 hour margin of the schedule evaluation); the second counts rules whose schedule ends within 14 days; ${asOf}. The analysis is reused while the snapshots are unchanged, so it can be older than now.`,
+    title: `The first number counts rules whose stored schedule has ended (an UNKNOWN time zone counts as ended only after the 26 hour margin of the schedule evaluation); the second counts rules whose schedule ends within ${horizonDaysWords(expiringHorizonDays(detail))}; ${asOf}. The analysis is reused while the snapshots are unchanged, so it can be older than now.`,
   };
 }
 
@@ -96,10 +98,11 @@ function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
  * a finding of each class, the rule count and the time of the snapshot the counts were read from, and a total row. A container
  * whose analysis has not finished is shown as "not analysed yet", never as zeros. Counts are rules per class (a rule with two
  * findings counts once in each column), so the columns are not additive per rule. The "Expired or expiring" cell keeps that
- * number and, when the answer carries the split, says under it how many of those rules have ended and how many only end within 14 days.
+ * number and, when the answer carries the split, says under it how many of those rules have ended and how many only end within the horizon the answer names.
  */
 export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary: PolicyHygieneSummaryWithHa; readonly open?: (containerId: string, sourceId: string) => void }) {
   const cell = { px: 1, py: 0.75 } as const;
+  const titles = hygieneSummaryColumnTitles(expiringHorizonDays(summary.expiredDetailTotals ?? summary));
   return (
     <Box component="section" aria-label="Hygiene by container" sx={{ overflowX: "auto" }}>
       <Table size="small" aria-label="Hygiene findings per container">
@@ -107,7 +110,7 @@ export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary:
           <TableCell scope="col" sx={cell}>Container</TableCell>
           <TableCell scope="col" sx={cell}>Snapshot</TableCell>
           <TableCell scope="col" align="right" sx={cell}>Rules</TableCell>
-          {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => <TableCell key={key} scope="col" align="right" sx={cell} title={HYGIENE_SUMMARY_COLUMN_TITLES[key]}>{label}</TableCell>)}
+          {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => <TableCell key={key} scope="col" align="right" sx={cell} title={titles[key]}>{label}</TableCell>)}
         </TableRow></TableHead>
         <TableBody>
           {summary.containers.map(row => (

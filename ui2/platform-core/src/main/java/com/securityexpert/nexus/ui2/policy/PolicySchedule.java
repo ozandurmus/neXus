@@ -125,13 +125,20 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
             return "upcoming";
         } catch (RuntimeException invalid) { return "unknown"; }
     }
-    public boolean expiring(Instant now) {
+    /** The default look-ahead of {@link #expiring(Instant)}: 14 days (the stored setting overrides it per request). */
+    public static final Duration DEFAULT_EXPIRING_HORIZON = Duration.ofDays(14);
+    public boolean expiring(Instant now) { return expiring(now, DEFAULT_EXPIRING_HORIZON); }
+    /**
+     * Whether the schedule's end lies within {@code horizon} after {@code now} (inclusive at both edges). Both are
+     * parameters, never read from a clock or a setting here; a schedule whose end has already passed is never expiring.
+     */
+    public boolean expiring(Instant now, Duration horizon) {
         try {
             // An unsupported kind, an unreadable start or a start after the end leaves the stored bounds contradictory: no expiry is claimed.
             if (end == null || !Set.of("one-time", "recurring").contains(kind)) return false;
             Instant closes = at(end).toInstant();
             if (start != null && at(start).toInstant().isAfter(closes)) return false;
-            return !closes.isBefore(now) && !closes.isAfter(now.plus(Duration.ofDays(14)));
+            return !closes.isBefore(now) && !closes.isAfter(now.plus(horizon));
         }
         catch (RuntimeException invalid) { return false; }
     }

@@ -49,6 +49,10 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     boolean policyStored = true;
     boolean snapshotComplete = true;
     boolean ruleNameIsFormula;
+    String observationState = "WAITING_COLLECTION";
+    List<String> itemObservations = List.of();
+    String itemObservedAt;
+    List<String> extraItemOneEvidence = List.of();
     int insightsTotal = 3;
     int proposalReads;
 
@@ -162,7 +166,7 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         p.put("acrossSections", false);
         p.put("packageEquivalence", "MIXED_NON_EQUIVALENT");
         p.put("proposalState", "APPROVED");
-        p.put("observationState", "WAITING_COLLECTION");
+        p.put("observationState", observationState);
         p.put("proposalDigest", "b".repeat(64));
         p.put("digestPinned", true);
         p.put("createdBy", ACTOR);
@@ -170,8 +174,10 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         p.put("approvedBy", ACTOR);
         p.put("approvedAt", "2026-11-28T12:00:00Z");
         List<Map<String, Object>> items = new ArrayList<>();
+        List<String> firstEvidence = new ArrayList<>(List.of("EXPIRED"));
+        firstEvidence.addAll(extraItemOneEvidence);
         items.add(item(1, 7, ruleNameIsFormula ? FORMULA_NAME : RULE_NAME_1, "uuid:aaaa-1", "expired", "I9", "PROVEN",
-                List.of("EXPIRED"), "DELETE_RULE", "BEHAVIOUR_MAY_CHANGE", List.of("RULE_WAS_ENABLED"), null, null));
+                List.copyOf(firstEvidence), "DELETE_RULE", "BEHAVIOUR_MAY_CHANGE", List.of("RULE_WAS_ENABLED"), null, null));
         items.add(item(2, 8, RULE_NAME_2, "uuid:aaaa-2", "unused", "I10", "INDICATED", List.of("ZERO_HITS"), "DISABLE_RULE",
                 "BEHAVIOUR_MAY_CHANGE", List.of(), null, null));
         Map<String, Object> reorder = item(3, 9, RULE_NAME_3, RULE_KEY_FALLBACK, "reorder", "I7", "PROVEN", List.of("SAFE"),
@@ -181,6 +187,15 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         Map<String, Object> keep = item(4, 10, "synthetic-raw-" + "rule-four", "uuid:aaaa-4", "broad", "I6", "SUPPORTED",
                 List.of("ANY_SOURCE"), "KEEP_WITH_REASON", "RETENTION_NOTE", List.of(), null, REASON);
         items.add(keep);
+        for (int idx = 0; idx < items.size(); idx++) {
+            if (idx < itemObservations.size()) {
+                String obs = itemObservations.get(idx);
+                items.get(idx).put("itemObservation", obs);
+                if (!"PENDING".equals(obs) && itemObservedAt != null) {
+                    items.get(idx).put("observedAt", itemObservedAt);
+                }
+            }
+        }
         p.put("items", items);
         p.put("itemCount", items.size());
         p.put("events", List.of());

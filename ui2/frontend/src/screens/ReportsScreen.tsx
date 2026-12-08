@@ -11,6 +11,7 @@ import { formatStamp } from "../ui-kit/time";
 import { urlParam } from "../ui-kit/urlParams";
 import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { m3 } from "../theme/m3Theme";
+import { ReportRetentionControl } from "./ReportRetentionControl";
 import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, parametersSummary, planeLine, toneOf } from "./ReportDocumentPanel";
 import { listZoneMatrixPolicies, type ZoneMatrixPolicyItem } from "./zonematrix/zoneMatrixApi";
 
@@ -126,7 +127,8 @@ export function ReportsScreen() {
         { label: "Catalog", panel: <CataloguePanel catalogue={catalogue.data} error={catalogue.error} onRetry={catalogue.refresh} onOpen={open} /> },
         { label: "Run & preview", panel: <RunPanel catalogue={catalogue.data} error={catalogue.error} template={template} onTemplate={setTemplate}
           onGenerated={() => setHistoryKey(k => k + 1)} /> },
-        { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} templates={catalogue.data?.templates ?? []} /> },
+        { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} templates={catalogue.data?.templates ?? []}
+          retentionDays={catalogue.data?.retention_days ?? null} onRetentionChanged={catalogue.refresh} /> },
       ]} />
     </ScreenRoot>
   );
@@ -379,7 +381,13 @@ const RUN_STATES: readonly ReportRunView["state"][] = ["QUEUED", "RUNNING", "SUC
  * match the filters and that this session may see. A run opened from elsewhere (`focusRun`) is looked for in the first
  * page of the unfiltered history, which is the page this panel starts with.
  */
-function HistoryPanel({ focusRun, templates }: { readonly focusRun?: string | null; readonly templates: readonly ReportTemplateCard[] }) {
+function HistoryPanel({ focusRun, templates, retentionDays, onRetentionChanged }: {
+  readonly focusRun?: string | null; readonly templates: readonly ReportTemplateCard[];
+  readonly retentionDays: number | null; readonly onRetentionChanged: () => void;
+}) {
+  // The stored days: the settings read when it answers, else the catalogue's own figure; never a number the screen made up.
+  const [settingDays, setSettingDays] = useState<number | null>(null);
+  const keptDays = settingDays ?? retentionDays;
   const [template, setTemplate] = useState("");
   const [state, setState] = useState<"" | ReportRunView["state"]>("");
   const [rows, setRows] = useState<readonly ReportRunView[] | null>(null);
@@ -442,9 +450,10 @@ function HistoryPanel({ focusRun, templates }: { readonly focusRun?: string | nu
   return (
     <Stack spacing={1}>
       <Stack direction="row" spacing={1} alignItems="center">
-        <Typography variant="caption">Generated files are kept for 30 days. {permissions && !permissions.raw_view ? "Only masked reports are listed for this session." : ""}</Typography>
+        <Typography variant="caption" data-report-kept-sentence>{keptDays === null ? "Generated files are kept for a limited time." : `Generated files are kept for ${keptDays} days.`} {permissions && !permissions.raw_view ? "Only masked reports are listed for this session." : ""}</Typography>
         <M3Button emphasis="text" onClick={refresh}>Refresh</M3Button>
       </Stack>
+      <ReportRetentionControl onDays={setSettingDays} onSaved={onRetentionChanged} />
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         <TextField label="Report" select size="small" value={template} sx={{ minWidth: 260 }}
           onChange={e => changeFilter(() => setTemplate(e.target.value))}>

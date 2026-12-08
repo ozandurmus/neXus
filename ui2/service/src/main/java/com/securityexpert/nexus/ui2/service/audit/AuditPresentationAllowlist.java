@@ -376,19 +376,30 @@ public final class AuditPresentationAllowlist {
             // a digest, a count and two closed-key JSON objects written by the service (versions, parameters, ids,
             // counts; no log text); its created_by and frozen_by are tier-2 redacted.
             // V340: the fleet finding device threshold and the three alert budget targets are four whole numbers.
+            // V356: the two retention ages are whole numbers of days.
             Map.entry("log_detection_settings", Set.of("budget_fleet_day", "budget_median_device_week", "budget_p95_device_week",
-                    "enabled", "fleet_finding_min_devices", "notify_critical", "p2_enabled", "settings_id", "shadow_until",
-                    "updated_at", "updated_by")),
+                    "enabled", "fleet_finding_min_devices", "notify_critical", "p2_enabled", "retention_event_count_days",
+                    "retention_keep_days", "settings_id", "shadow_until", "updated_at", "updated_by")),
+            // V354: the Changes screen's stale-read window, one integer and the writer's opaque fingerprint on a single row.
+            Map.entry("change_feed_settings", Set.of("settings_id", "stale_after_hours", "default_range_hours", "max_range_days",
+                    "failure_lookback_days", "updated_at", "updated_by")),
             // V338 (Script Execution settings): the single settings row holds a whole number of retention days, a timestamp and
             // the writer's opaque actor fingerprint.
             Map.entry("script_execution_settings", Set.of("output_retention_days", "settings_id", "updated_at", "updated_by")),
             // V339: the zone matrix settings row: the staleness hours (a count, or null = interim), a timestamp and the actor.
             Map.entry("zone_matrix_settings", Set.of("settings_id", "staleness_hours", "updated_at", "updated_by")),
-            // V342: the ledger upload limits row: two counts, a timestamp and the actor.
-            Map.entry("rou_ledger_settings", Set.of("max_bytes", "max_rows", "settings_id", "updated_at", "updated_by")),
+            // V342/V357: the ledger settings row: two limit counts, two retention day counts, a timestamp and the actor.
+            Map.entry("rou_ledger_settings", Set.of("max_bytes", "max_rows", "removal_retention_days", "settings_id", "updated_at",
+                    "updated_by", "value_set_retention_days")),
             // V313: the cutover runtime settings row (flow retention days and its switch); numbers and a switch, no identity.
             Map.entry("cutover_settings", Set.of("flow_retention_days", "retention_enabled", "settings_id", "updated_at",
                     "updated_by")),
+            // The Backups major-change window row: the window in days (a count), a timestamp and the actor.
+            Map.entry("backup_deviation_settings", Set.of("settings_id", "updated_at", "updated_by", "window_days")),
+            // Reports: the one settings row (retention days of newly generated report files); a number, a time and the actor fingerprint.
+            Map.entry("report_settings", Set.of("retention_days", "settings_id", "updated_at", "updated_by")),
+            // V360 (policy schedule settings): the singleton row holds the horizon in days, a timestamp and the writer's opaque fingerprint.
+            Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "updated_at", "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",
                     "previous_version", "state", "template_count")),
             Map.entry("log_finding_action", Set.of("action", "action_id", "created_at", "finding_id")),

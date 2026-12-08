@@ -236,6 +236,63 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void theRetentionAgesDefaultToTheOldConstantsWriteOnlyThemselvesAndEveryChangeIsAudited() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_retention")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(new LogDetectionRepository.Retention(30, 180), repository.settings().retention(),
+                    "V356: the defaults equal the compiled constants of the retention pass");
+            repository.writeSettings("actor-retention", true, null, true, true);
+            repository.writeTuning("actor-retention", new LogDetectionRepository.Tuning(2, 2, 8, 40));
+            var written = repository.writeRetention("actor-retention", new LogDetectionRepository.Retention(45, 365));
+            assertEquals(new LogDetectionRepository.Retention(45, 365), written.retention());
+            assertEquals(new LogDetectionRepository.Retention(45, 365), repository.settings().retention());
+            assertTrue(written.enabled() && written.p2Enabled() && written.notifyCritical(), "the retention write keeps the switches");
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40), written.tuning(), "and the tuning numbers");
+            // The switch and tuning writes keep the retention ages.
+            repository.writeSettings("actor-retention", false, null, false, false);
+            repository.writeTuning("actor-retention", new LogDetectionRepository.Tuning(3, 1, 5, 20));
+            assertEquals(new LogDetectionRepository.Retention(45, 365), repository.settings().retention());
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
+                            + "and actor_fingerprint = 'actor-retention' and action_id = 'log_detection_settings_write' "
+                            + "and (after_state->>'retention_event_count_days') = '45' and (after_state->>'retention_keep_days') = '365'")) {
+                rs.next();
+                assertTrue(rs.getInt(1) >= 1, "the change of the retention ages is an audit row");
+            }
+        }
+    }
+
+    @Test
+    void theRetentionColumnsRefuseValuesOutsideTheirRangeAndARollUpAgeAboveTheKeepAge() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_retention_checks")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            for (int[] bad : new int[][] {{13, 180}, {91, 180}, {30, 89}, {30, 731}, {0, 180}, {30, 0}}) {
+                assertThrows(RuntimeException.class,
+                        () -> repository.writeRetention("actor-check", new LogDetectionRepository.Retention(bad[0], bad[1])), bad[0] + "/" + bad[1]);
+            }
+            for (int[] edge : new int[][] {{14, 90}, {90, 730}, {90, 90}, {14, 730}}) {
+                repository.writeRetention("actor-check", new LogDetectionRepository.Retention(edge[0], edge[1]));
+                assertEquals(new LogDetectionRepository.Retention(edge[0], edge[1]), repository.settings().retention());
+            }
+            // The table-level order rule holds even where the column ranges would allow the pair: lift the column range inside a
+            // transaction that is rolled back, then break the order directly on the row.
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute("select set_config('app.actor_fingerprint', 'actor-check', true), set_config('app.action_id', "
+                        + "'log_detection_settings_write', true)");
+                st.execute("alter table log_detection_settings drop constraint log_detection_settings_retention_event_count_days_check");
+                st.execute("alter table log_detection_settings drop constraint log_detection_settings_retention_keep_days_check");
+                assertThrows(java.sql.SQLException.class, () -> st.execute("update log_detection_settings set "
+                        + "retention_event_count_days = 120, retention_keep_days = 100 where settings_id = 'default'"));
+                db.rollback();
+            }
+            assertEquals(new LogDetectionRepository.Retention(14, 730), repository.settings().retention(), "a refused write changes nothing");
+        }
+    }
+
+    @Test
     void findingsOfMarkersReadsLayerARowsOfTheNamedMarkersFromTheDayOnNewestDayFirst() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_markers_read")) {
             fixture.runFlyway();

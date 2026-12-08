@@ -703,6 +703,16 @@ export const getLogFindings = (deviceId: string, days = 7) =>
 export const getLogCoverage = (deviceId: string) =>
   call<LogCoverageAnswer>(`/api/v2/log-findings/coverage?device_id=${encodeURIComponent(deviceId)}`, "GET");
 
+/** The counts-only retention read: the sentence of what is kept (built from the ages in force) and per-table counts. */
+export interface LogRetentionAnswer {
+  readonly kept?: string;
+  readonly retention_event_count_days?: number;
+  readonly retention_keep_days?: number;
+  readonly state?: string;
+}
+
+export const getLogRetention = () => call<LogRetentionAnswer>("/api/v2/log-findings/retention", "GET");
+
 export const getLogFinding = (findingId: string) =>
   call<LogFindingEnvelope & { readonly finding: LogFinding }>(`/api/v2/log-findings/${encodeURIComponent(findingId)}`, "GET");
 

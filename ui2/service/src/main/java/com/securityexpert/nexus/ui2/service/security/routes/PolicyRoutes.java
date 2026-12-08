@@ -61,6 +61,9 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/path-analysis/validate", ActionRegistry.PATH_ANALYSIS_VALIDATE),
             Map.entry("GET /api/v2/path-analysis/validate/*", ActionRegistry.PATH_ANALYSIS_VALIDATE),
             Map.entry("GET /api/v2/policy/sources", ActionRegistry.POLICY_READ),
+            // Policy schedules: the expiring horizon setting (V360); the read is the policy read right, the write security_admin only.
+            Map.entry("GET /api/v2/policy/schedule-settings", ActionRegistry.POLICY_READ),
+            Map.entry("PUT /api/v2/policy/schedule-settings", ActionRegistry.POLICY_SCHEDULE_SETTINGS_WRITE),
             Map.entry("GET /api/v2/policy/domains/*/objects", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/domains/*/object-usage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/domains/*/objects/duplicates", ActionRegistry.POLICY_READ),
@@ -135,6 +138,9 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/changes/actor-candidates", ActionRegistry.POLICY_READ),
             // Operations > Change feed: gated like Policy > Changes; the stored-log sources also need system_log_read (checked in the controller).
             Map.entry("GET /api/v2/changes/feed", ActionRegistry.POLICY_READ),
+            // The stale-read window of the coverage block: read like the feed, written by security_admin only.
+            Map.entry("GET /api/v2/changes/settings", ActionRegistry.POLICY_READ),
+            Map.entry("PUT /api/v2/changes/settings", ActionRegistry.CHANGE_FEED_SETTINGS_WRITE),
             // Operations > Policy installation, Phase 1 (OPERATIONS_POLICY_INSTALL_P1_MONITORING_CONTRACT_2026_11_18.md): GET-only monitoring.
             Map.entry("GET /api/v2/operations/policy-install/status", ActionRegistry.POLICY_INSTALL_READ),
             Map.entry("GET /api/v2/policy/tree", ActionRegistry.POLICY_READ),

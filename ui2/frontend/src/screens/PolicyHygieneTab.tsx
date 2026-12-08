@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays, horizonDaysWords } from "../auth/policyScheduleSettingsApi";
 import { Box, Button, Chip, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { downloadPolicyHygiene, getPolicyHygiene, getPolicyRule, type PolicyHygieneCoverage, type PolicyHygienePage, type PolicyRuleDetail } from "../auth/adminApi";
 import { RuleFields, blockedByLabel, hitsNotReadVendorName, policyFailureText, reasonGroupFor, unknownReasonGroup, unknownReasons, type ReasonGroup } from "./PolicyRuleViewer";
@@ -9,9 +10,9 @@ import { m3 } from "../theme/m3Theme";
 const classes = ["conflict", "shadowed", "broad", "unused", "expired", "disabled", "unknown"];
 /**
  * The `unknown` class is the analysis saying it could not decide, so its chip says so in words; the request key stays `unknown`.
- * The `expired` class holds a schedule already past its end and one that ends within 14 days, so its chip names both; the request key stays `expired`.
+ * The `expired` class holds a schedule already past its end and one that ends within the expiring horizon the answer names, so its chip names both; the request key stays `expired`.
  */
-const classLabel = (cls: string) => cls === "unknown" ? "not provable (UNKNOWN)" : cls === "expired" ? "expired or expiring (schedule ended or ends within 14 days)" : cls;
+const classLabel = (cls: string, horizonDays: number = DEFAULT_EXPIRING_HORIZON_DAYS) => cls === "unknown" ? "not provable (UNKNOWN)" : cls === "expired" ? `expired or expiring (schedule ended or ends within ${horizonDaysWords(horizonDays)})` : cls;
 const n = (value: number) => value.toLocaleString("en-US");
 
 export interface HygieneCoverage {
@@ -101,6 +102,7 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
     finally { setExporting(false); }
   };
   if (!policy) return <Typography role="status">Select a stored policy to view hygiene.</Typography>;
+  const horizon = expiringHorizonDays(data);
   const coverage = data ? hygieneCoverage(data.coverage) : null;
   const policyWide = data ? Array.isArray(data.unknownReasons) : false;
   const breakdown = data ? hygieneReasonBreakdown(data.rows, policyWide ? data.unknownReasons : undefined) : [];
@@ -143,12 +145,12 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
     </Box>}
     <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 2 }}>
       {/* Loading… while the read is in flight, then the count; UNKNOWN when the read failed. Never a dash. */}
-      {classes.map(cls => <Chip key={cls} label={`${classLabel(cls)}: ${data ? data.counts[cls] ?? "UNKNOWN" : error ? "UNKNOWN" : "Loading…"}`} onClick={() => { setClass(cls); setPage(0); }}
+      {classes.map(cls => <Chip key={cls} label={`${classLabel(cls, horizon)}: ${data ? data.counts[cls] ?? "UNKNOWN" : error ? "UNKNOWN" : "Loading…"}`} onClick={() => { setClass(cls); setPage(0); }}
         title={cls === "unknown" ? "Rules the analysis could not decide: an evidence limit, not a finding. Click to list them with their reasons." : undefined} />)}
     </Stack>
     <Stack direction="row" gap={2} flexWrap="wrap" sx={{ mb: 2 }}>
       <TextField select size="small" label="Finding class" value={findingClass} onChange={e => { setClass(e.target.value); setPage(0); }} sx={{ minWidth: 170 }}>
-        <MenuItem value="">All classes</MenuItem>{classes.map(cls => <MenuItem key={cls} value={cls}>{classLabel(cls)}</MenuItem>)}
+        <MenuItem value="">All classes</MenuItem>{classes.map(cls => <MenuItem key={cls} value={cls}>{classLabel(cls, horizon)}</MenuItem>)}
       </TextField>
       <TextField select size="small" label="Severity" value={severity} onChange={e => { setSeverity(e.target.value); setPage(0); }} sx={{ minWidth: 140 }}>
         <MenuItem value="">All severities</MenuItem>{["HIGH", "MEDIUM", "LOW"].map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}

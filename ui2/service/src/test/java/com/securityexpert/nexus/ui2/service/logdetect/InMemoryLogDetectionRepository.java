@@ -66,19 +66,19 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
 
     @Override
     public Settings writeSettings(String actor, boolean enabled, Instant shadowUntil) {
-        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, settings.p2Enabled(), settings.notifyCritical(), settings.tuning());
+        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, settings.p2Enabled(), settings.notifyCritical(), settings.tuning(), settings.retention());
         return settings;
     }
 
     @Override
     public Settings writeSettings(String actor, boolean enabled, Instant shadowUntil, boolean p2Enabled) {
-        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, p2Enabled, settings.notifyCritical(), settings.tuning());
+        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, p2Enabled, settings.notifyCritical(), settings.tuning(), settings.retention());
         return settings;
     }
 
     @Override
     public Settings writeSettings(String actor, boolean enabled, Instant shadowUntil, boolean p2Enabled, boolean notifyCritical) {
-        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, p2Enabled, notifyCritical, settings.tuning());
+        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, p2Enabled, notifyCritical, settings.tuning(), settings.retention());
         return settings;
     }
 
@@ -88,7 +88,14 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     @Override
     public Settings writeTuning(String actor, Tuning tuning) {
         settings = new Settings(settings.enabled(), settings.shadowUntil(), Instant.now(), actor, settings.p2Enabled(),
-                settings.notifyCritical(), tuning);
+                settings.notifyCritical(), tuning, settings.retention());
+        return settings;
+    }
+
+    @Override
+    public Settings writeRetention(String actor, Retention retention) {
+        settings = new Settings(settings.enabled(), settings.shadowUntil(), Instant.now(), actor, settings.p2Enabled(),
+                settings.notifyCritical(), settings.tuning(), retention);
         return settings;
     }
 

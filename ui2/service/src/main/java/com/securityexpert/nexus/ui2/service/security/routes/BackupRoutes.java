@@ -45,6 +45,10 @@ public final class BackupRoutes {
             Map.entry("PUT /api/v2/backups/store-quotas/*", ActionRegistry.BACKUP_STORE_QUOTA_SET),
             Map.entry("PUT /devices/*/backup-baseline", ActionRegistry.DEVICE_BACKUP_BASELINE_SET),
             Map.entry("GET /api/v2/backups/deviations", ActionRegistry.DEVICE_BACKUP_READ),
+            // The major-change window in days (PO 2026-12-02 configurable-not-constant): read like the deviations read; the
+            // write is security_admin and is checked again in the controller (never aiview).
+            Map.entry("GET /api/v2/backups/deviations/settings", ActionRegistry.DEVICE_BACKUP_READ),
+            Map.entry("PUT /api/v2/backups/deviations/settings", ActionRegistry.BACKUP_DEVIATION_SETTINGS_WRITE),
             Map.entry("POST /api/v2/backups/deviations/size-anomalies/*/accept", ActionRegistry.BACKUP_SIZE_ANOMALY_ACCEPT));
 
     private BackupRoutes() {

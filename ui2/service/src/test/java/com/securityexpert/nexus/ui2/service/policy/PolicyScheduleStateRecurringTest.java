@@ -103,8 +103,8 @@ class PolicyScheduleStateRecurringTest {
         hostile.put("windows", "09:00-17:00");
         var masked = PolicyScheduleState.mask(hostile);
         assertNull(masked.get("recurring"), "a non-boolean value never passes the projection");
-        assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf"), List.copyOf(masked.keySet()));
-        assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf"), List.copyOf(state(checkPointDaily()).keySet()));
+        assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf", "expiringHorizonDays"), List.copyOf(masked.keySet()));
+        assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf", "expiringHorizonDays"), List.copyOf(state(checkPointDaily()).keySet()));
     }
 
     @Test void theStateIsEvaluatedAtTheInstantItIsGivenAndRecurringDoesNotDependOnIt() {

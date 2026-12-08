@@ -67,8 +67,12 @@ class RuleUsageLedgerSettingsControllerTest {
         var body = body(response);
         assertEquals(10_000_000L, body.get("max_rows")); assertEquals(1_000_000_000L, body.get("max_bytes")); assertEquals(250_000_000L, body.get("max_compressed_bytes"));
         assertEquals("DEFAULT", body.get("source"));
-        assertEquals(Map.of("max_rows", 10_000_000L, "max_bytes", 1_000_000_000L, "max_compressed_bytes", 250_000_000L), body.get("defaults"));
-        assertEquals(Map.of("min_rows", 100_000L, "max_rows", 20_000_000L, "min_bytes", 10_000_000L, "max_bytes", 1_000_000_000L), body.get("bounds"));
+        assertEquals(Map.of("max_rows", 10_000_000L, "max_bytes", 1_000_000_000L, "max_compressed_bytes", 250_000_000L,
+            "value_set_retention_days", 90, "removal_retention_days", 400), body.get("defaults"));
+        assertEquals(Map.of("min_rows", 100_000L, "max_rows", 20_000_000L, "min_bytes", 10_000_000L, "max_bytes", 1_000_000_000L,
+            "min_value_set_retention_days", 1, "max_value_set_retention_days", 90,
+            "min_removal_retention_days", 100, "max_removal_retention_days", 800), body.get("bounds"));
+        assertEquals(90, body.get("value_set_retention_days")); assertEquals(400, body.get("removal_retention_days")); assertEquals("DEFAULT", body.get("retention_source"));
         assertNull(body.get("updated_at")); assertEquals(true, body.get("can_set"));
     }
 
@@ -89,7 +93,7 @@ class RuleUsageLedgerSettingsControllerTest {
         assertEquals(2_000_000L, body.get("max_rows")); assertEquals(50_000_000L, body.get("max_bytes")); assertEquals(12_500_000L, body.get("max_compressed_bytes"));
         assertEquals("SETTING", body.get("source")); assertEquals(true, body.get("changed")); assertFalse(body.containsKey("warning"));
         assertEquals(clock.instant().toString(), body.get("updated_at"));
-        assertEquals(java.util.List.of("synthetic-actor:2000000:50000000"), store.writes, "the signed-in actor reaches the audited write");
+        assertEquals(java.util.List.of("synthetic-actor:2000000:50000000:90:400"), store.writes, "the signed-in actor reaches the audited write");
         assertEquals(2_000_000L, body(controller.read(request(false))).get("max_rows"));
     }
 
@@ -146,6 +150,57 @@ class RuleUsageLedgerSettingsControllerTest {
     @Test void theSecurityAdminRoleIsAskedByItself() {
         controller.write(put(2_000_000L, null), request(false));
         org.mockito.Mockito.verify(rbac, org.mockito.Mockito.atLeastOnce()).evaluateAny(eq("synthetic-actor"), eq(Set.of(RoleToken.SECURITY_ADMIN)), any());
+    }
+
+    static Map<String, Object> windows(Object valueSetDays, Object removalDays) {
+        var body = new LinkedHashMap<String, Object>();
+        if (valueSetDays != null) body.put("value_set_retention_days", valueSetDays);
+        if (removalDays != null) body.put("removal_retention_days", removalDays);
+        return body;
+    }
+
+    @Test void aWindowPutStoresItAnswersBothWindowsAndKeepsTheLimits() {
+        controller.write(put(2_000_000L, null), request(false));
+        var response = controller.write(windows(null, 150), request(false));
+        assertEquals(200, response.getStatusCode().value());
+        var body = body(response);
+        assertEquals(90, body.get("value_set_retention_days")); assertEquals(150, body.get("removal_retention_days")); assertEquals(2_000_000L, body.get("max_rows"));
+        assertEquals("SETTING", body.get("retention_source")); assertEquals(true, body.get("can_set"));
+        assertEquals("synthetic-actor:2000000:1000000000:90:150", store.writes.get(1), "the signed-in actor reaches the audited write");
+        assertEquals(150, body(controller.read(request(false))).get("removal_retention_days"));
+    }
+
+    @Test void windowsOutsideTheirBoundsNonIntegersAndUnknownKeysAre400() {
+        Object[][] bad = {{0, null, "1 to 90"}, {91, null, "1 to 90"}, {null, 99, "100 to 800"}, {null, 801, "100 to 800"}, {"30", null, "whole number"}, {2.5d, null, "whole number"}};
+        for (Object[] row : bad) {
+            var response = controller.write(windows(row[0], row[1]), request(false));
+            assertEquals(400, response.getStatusCode().value(), String.valueOf(row[2]));
+            String error = (String) body(response).get("error");
+            assertTrue(error.contains((String) row[2]), error);
+        }
+        var nullWindow = new LinkedHashMap<String, Object>(); nullWindow.put("removal_retention_days", null);
+        assertEquals(400, controller.write(nullWindow, request(false)).getStatusCode().value());
+        assertEquals(400, controller.write(new LinkedHashMap<>(Map.of("removal_retention_days", 200, "retention", 1)), request(false)).getStatusCode().value());
+        assertTrue(store.writes.isEmpty());
+    }
+
+    @Test void aSameWindowIsA200NoOpAndOnlyALoweringCarriesTheWarning() {
+        var first = body(controller.write(windows(30, 150), request(false)));
+        assertTrue(((String) first.get("warning")).contains("this cannot be undone"), "from the default to 30 and 150 is a lowering");
+        var again = controller.write(windows(30, 150), request(false));
+        assertEquals(200, again.getStatusCode().value());
+        assertEquals(false, body(again).get("changed")); assertFalse(body(again).containsKey("warning"));
+        var raised = body(controller.write(windows(60, 200), request(false)));
+        assertEquals(true, raised.get("changed")); assertFalse(raised.containsKey("warning"));
+        assertEquals(2, store.writes.size());
+    }
+
+    @Test void aWindowWriteIsRefusedForTheMaskedViewerAndForARoleThatIsNotSecurityAdmin() {
+        roleIs(Set.of(RoleToken.ONBOARDING_ADMIN));
+        assertEquals(403, controller.write(windows(30, null), request(false)).getStatusCode().value());
+        roleIs(Set.of(RoleToken.SECURITY_ADMIN));
+        assertEquals(403, controller.write(windows(30, null), request(true)).getStatusCode().value());
+        assertTrue(store.writes.isEmpty());
     }
 
     @Test void theLiteralPathIsNotReadAsAPolicyIdOfThePolicyRoutes() {

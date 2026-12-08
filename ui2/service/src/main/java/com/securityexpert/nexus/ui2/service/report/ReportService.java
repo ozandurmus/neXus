@@ -37,7 +37,11 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService;
 public final class ReportService {
 
     private static final Logger LOG = Logger.getLogger(ReportService.class.getName());
-    public static final Duration RETENTION = Duration.ofDays(30);
+    /**
+     * The default of the {@code report_settings.retention_days} setting (REPORTS_R1_CONTRACT.md A3, amendment 2026-12-05):
+     * what applies when no row can be read. The configured value comes from {@link ReportSettingsService}.
+     */
+    public static final Duration DEFAULT_RETENTION = Duration.ofDays(ReportSettingsService.DEFAULT_DAYS);
     public static final String SYSTEM_ACTOR = "system:reports";
 
     /** A refused request: HTTP status, a stable code and a reason the screen shows. */
@@ -74,10 +78,17 @@ public final class ReportService {
     private final ReportExecutor executor;
     private final ReportAccess access;
     private final Clock clock;
+    private final ReportSettingsService settings;
     private final Map<ReportFormat, ReportRenderer> renderers = new EnumMap<>(ReportFormat.class);
 
+    /** The default retention (30 days) and no settings store: tests and runs without a database. */
     public ReportService(ReportData data, ReportRunStore runs, ArtefactStore storeOrNull, ReportDocumentMasker masker,
             ReportExecutor executor, ReportAccess access, Clock clock) {
+        this(data, runs, storeOrNull, masker, executor, access, clock, ReportSettingsService.defaults(clock));
+    }
+
+    public ReportService(ReportData data, ReportRunStore runs, ArtefactStore storeOrNull, ReportDocumentMasker masker,
+            ReportExecutor executor, ReportAccess access, Clock clock, ReportSettingsService settings) {
         this.data = Objects.requireNonNull(data, "data");
         this.runs = Objects.requireNonNull(runs, "runs");
         this.store = storeOrNull;
@@ -86,6 +97,7 @@ public final class ReportService {
         this.executor = Objects.requireNonNull(executor, "executor");
         this.access = Objects.requireNonNull(access, "access");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.settings = Objects.requireNonNull(settings, "settings");
         for (ReportRenderer r : List.of(new PdfReportRenderer(), new XlsxReportRenderer(), new CsvReportRenderer())) {
             renderers.put(r.format(), r);
         }
@@ -118,6 +130,16 @@ public final class ReportService {
                     : "A RAW report needs the report_raw_view action");
         }
         return requested;
+    }
+
+    /** The retention setting behind {@code GET/PUT /api/v2/reports/settings} and the catalogue's {@code retention_days}. */
+    public ReportSettingsService settings() {
+        return settings;
+    }
+
+    /** May this caller change the report settings: holds {@code report_settings_write} and is not the masked persona. */
+    public boolean maySetSettings(String actor, boolean replayViewer) {
+        return !replayViewer && access.holds(actor, ActionRegistry.REPORT_SETTINGS_WRITE);
     }
 
     public boolean mayRaw(String actor, boolean replayViewer) {
@@ -173,7 +195,7 @@ public final class ReportService {
         }
         Instant now = clock.instant();
         RunRow row = new RunRow(UUID.randomUUID(), template.id(), "QUEUED", mode.name(), format.name(),
-                json(parameters.asMap()), "{}", null, null, null, actor, now, null, now.plus(RETENTION));
+                json(parameters.asMap()), "{}", null, null, null, actor, now, null, now.plus(settings.retention()));
         runs.insertQueued(row);
         try {
             executor.submit(() -> execute(row, template, parameters, mode, format, caller));

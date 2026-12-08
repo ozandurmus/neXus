@@ -16,10 +16,13 @@ vi.mock("../src/auth/adminApi", async (original) => ({
 }));
 
 /** The "Upload limits" control of the Daily uploads panel (PO rule 2026-12-02 configurable-not-constant). Synthetic values only; no clock is read. */
-const DEFAULTS = { max_rows: 10_000_000, max_bytes: 1_000_000_000, max_compressed_bytes: 250_000_000 };
-const BOUNDS = { min_rows: 100_000, max_rows: 20_000_000, min_bytes: 10_000_000, max_bytes: 1_000_000_000 };
+const DEFAULTS = { max_rows: 10_000_000, max_bytes: 1_000_000_000, max_compressed_bytes: 250_000_000, value_set_retention_days: 90, removal_retention_days: 400 };
+const BOUNDS = {
+  min_rows: 100_000, max_rows: 20_000_000, min_bytes: 10_000_000, max_bytes: 1_000_000_000,
+  min_value_set_retention_days: 1, max_value_set_retention_days: 90, min_removal_retention_days: 100, max_removal_retention_days: 800,
+};
 const WARNING = "A limit above 10 million rows is stored as set, but at about 108 seconds per million rows with about 1 000 rules an upload above about 11 million rows may exceed the 20-minute wall-time budget the default was derived from.";
-const settings = (over: Partial<LedgerSettings> = {}): LedgerSettings => ({ ...DEFAULTS, source: "DEFAULT", defaults: DEFAULTS, bounds: BOUNDS, updated_at: "2026-12-05T10:00:00Z", can_set: true, ...over });
+const settings = (over: Partial<LedgerSettings> = {}): LedgerSettings => ({ ...DEFAULTS, source: "DEFAULT", retention_source: "DEFAULT", defaults: DEFAULTS, bounds: BOUNDS, updated_at: "2026-12-05T10:00:00Z", can_set: true, ...over });
 const stored = (rows: number, bytes: number, over: Partial<LedgerSettings> = {}) => settings({ max_rows: rows, max_bytes: bytes, max_compressed_bytes: Math.floor(bytes / 4), source: "SETTING", ...over });
 const rowsInput = () => document.querySelector("[data-ledger-limit-rows]") as HTMLInputElement;
 const bytesInput = () => document.querySelector("[data-ledger-limit-bytes]") as HTMLInputElement;

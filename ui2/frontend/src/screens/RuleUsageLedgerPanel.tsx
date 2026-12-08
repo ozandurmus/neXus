@@ -14,6 +14,7 @@ import {
 } from "./ruleUsageLedgerWords";
 import { policyFailureText } from "./PolicyRuleViewer";
 import { RuleUsageLedgerLimitsControl } from "./RuleUsageLedgerLimitsControl";
+import { RuleUsageLedgerRetentionControl } from "./RuleUsageLedgerRetentionControl";
 
 type Mapping = Partial<Record<LedgerField, string>>;
 const reasons = (counts: Record<string, number>) => Object.entries(counts).filter(([, n]) => n > 0).map(([word, n]) => `${n} ${ledgerRowReason(word)}`);
@@ -115,6 +116,11 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
       .catch(reason => { if (active) setFailure(policyFailureText(reason, "The daily uploads could not be read.")); });
     return () => { active = false; };
   }, [policy, refresh]);
+  /** Reads the summary again without blanking the panel, so the control that asked keeps its answer on screen (a failed re-read keeps what is held). */
+  const reread = useCallback(() => {
+    const asked = policy;
+    getRuleUsageLedger(asked).then(data => { if (mounted.current && asked === policy) setSummary(data); }).catch(() => undefined);
+  }, [policy]);
   const canConfirm = summary?.canConfirmAliases === true;
   useEffect(() => {
     let active = true; setAliases([]);
@@ -283,6 +289,7 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
           </Stack>
           <Typography variant="caption" display="block">Up to {summary.limits.maxRows.toLocaleString("en-US")} rows and {Math.round(summary.limits.maxBytes / 1_000_000).toLocaleString("en-US")} MB after decompression ({Math.round(summary.limits.maxCompressedBytes / 1_000_000).toLocaleString("en-US")} MB compressed). Every row must start and end on one day. The limits apply to each file; a larger day is split by gateway (origin) and the parts are chosen together.</Typography>
           <RuleUsageLedgerLimitsControl onChanged={next => setSummary(held => held && { ...held, limits: { maxRows: next.max_rows, maxBytes: next.max_bytes, maxCompressedBytes: next.max_compressed_bytes, source: next.source } })} />
+          <RuleUsageLedgerRetentionControl onChanged={reread} />
           {queue.length > 0 && <Box data-ledger-queue-region sx={{ mt: 1 }}>
             {queue.length > 1 && <Typography variant="caption" display="block" role="note" data-ledger-supersede>{SUPERSEDE_NOTE}</Typography>}
             {shared.map(line => <Alert key={line} severity="warning" sx={{ mt: 0.5 }} data-ledger-shared-gateway>{line}</Alert>)}

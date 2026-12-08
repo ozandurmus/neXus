@@ -176,7 +176,7 @@ final class InMemoryRouLedger implements RouLedgerRepository {
     }
     @Override public List<StoredValueSet> valueSets(String scope, String ruleKey) { throw new UnsupportedOperationException(); }
     @Override public FoldResult fold(String actor, LocalDate today, String onlyScope) { throw new UnsupportedOperationException(); }
-    @Override public RetentionResult retain(String actor, Instant now, LocalDate today, String onlyScope) { throw new UnsupportedOperationException(); }
+    @Override public RetentionResult retain(String actor, Instant now, LocalDate today, int valueSetDays, int removalDays, String onlyScope) { throw new UnsupportedOperationException(); }
     @Override public long deleteValueSets(String actor, String scope) { throw new UnsupportedOperationException(); }
     @Override public void deleteScope(String actor, String scope) { throw new UnsupportedOperationException(); }
 }

@@ -6,7 +6,8 @@ import { statusWord } from "../ui-kit/presenters";
 import { PolicyDuplicateSetButton, ObjectEvidenceAge, PanScopeInventoryNote } from "./PolicyDuplicateSets";
 import { SortHeaderCell, useServerTableSort } from "../ui-kit/tableSort";
 import { ScheduleStateLine } from "./ScheduleStateLine";
-import { SCHEDULE_STATE_FILTERS, scheduleStateCountSentence } from "./scheduleStateWords";
+import { scheduleStateFilters, scheduleStateCountSentence } from "./scheduleStateWords";
+import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays } from "../auth/policyScheduleSettingsApi";
 
 const objectTypes = ["host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone", "address", "schedule"];
 /** The container label by vendor: Check Point and Palo Alto keep "Domain"; an ASA names its context and a FortiGate its VDOM. */
@@ -57,6 +58,8 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
   const hygiene = gateway && hygieneState === "unused" ? "" : hygieneState;
   const visibleHygieneFilters = gateway ? Object.fromEntries(Object.entries(hygieneFilters).filter(([value]) => value !== "unused")) : hygieneFilters;
   const [data, setData] = useState<PolicyObjectPage | PolicyInstallationPage | null>(null);
+  // The horizon the server answered with; kept while the next page loads so the filter menu does not flicker back to 14.
+  const [horizonDays, setHorizonDays] = useState(DEFAULT_EXPIRING_HORIZON_DAYS);
   const [error, setError] = useState(""), [retry, setRetry] = useState(0);
   const [uid, setUid] = useState(""), [usagePage, setUsagePage] = useState(0), [usage, setUsage] = useState<PolicyUsage | null>(null), [usageError, setUsageError] = useState("");
   const resetPage = useCallback(() => setPage(0), []);
@@ -102,6 +105,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
   const [seenTypes, setSeenTypes] = useState<string[]>([]);
   useEffect(() => {
     if (!data || !("objects" in data)) return;
+    setHorizonDays(expiringHorizonDays(data));
     const found = [...data.types.map(t => t.type), ...data.objects.map(o => o.type)].filter(Boolean);
     setSeenTypes(previous => found.every(t => previous.includes(t)) ? previous : [...new Set([...previous, ...found])]);
   }, [data]);
@@ -118,7 +122,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
           {Object.entries(visibleHygieneFilters).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
         <TextField select size="small" label="Schedule state" value={scheduleState} sx={{ minWidth: 200 }} onChange={e => { setScheduleState(e.target.value); setPage(0); }}>
-          {Object.entries(SCHEDULE_STATE_FILTERS).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+          {Object.entries(scheduleStateFilters(horizonDays)).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
       </> : <TextField select size="small" label="Package" value={policy} sx={{ minWidth: 180 }} onChange={e => { setPolicy(e.target.value); setPage(0); }}>
         <MenuItem value="">All packages</MenuItem>{policies.filter(p => p.sourceId === metadata.sourceId && p.containerId === metadata.containerId)
@@ -133,7 +137,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
         {data.types.filter(t => t.status !== "RESOLVED").map(t => <Chip key={t.type} size="small" color="warning" label={`${t.type}: ${statusWord(t.status)}`} sx={{ mr: 1, mb: 1 }} />)}
         {tab === "Objects" && <Typography variant="caption" display="block">{gateway ? gatewayObjectsCaption
           : "Unused comes only from the management unused-object report. Where used counts references in collected rules and groups; when that evidence is incomplete it shows UNKNOWN or a lower bound (hover for reasons)."}</Typography>}
-        {tab === "Objects" && scheduleState && <Typography role="status" aria-label="Schedule state count" variant="body2" sx={{ fontWeight: 600 }}>{scheduleStateCountSentence(scheduleState, data.total)}</Typography>}
+        {tab === "Objects" && scheduleState && <Typography role="status" aria-label="Schedule state count" variant="body2" sx={{ fontWeight: 600 }}>{scheduleStateCountSentence(scheduleState, data.total, horizonDays)}</Typography>}
         {"objects" in data && !!data.usageGaps?.length && <Box role="note" aria-label="Where-used evidence gaps" sx={{ mt: 1 }}>
           <Typography variant="caption" display="block">Where-used evidence is incomplete for this domain:</Typography>
           {data.usageGaps.map(gap => <Typography key={gap} variant="caption" display="block">• {gap}</Typography>)}

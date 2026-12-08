@@ -180,6 +180,10 @@ adds, in the same change as the `report` artefact class:
 - a retention test that ages a synthetic `report` artefact past 30 days and proves it is removed and a younger one and
   all backup artefacts are kept.
 
+2026-12-05: the 30 days is the default of the security_admin setting `report_settings.retention_days` (1 to 365), per the PO
+rule of 2026-12-02 01:00; a file keeps the expiry it was created with. This supersedes "Retention is 30 days" and "(fixed R1
+value, no policy row)" above; the retention tier label `report_30d` stays a label, not the number of days.
+
 ## Amendment 2026-11-13 — rail position (PO decision)
 
 The PO decided on 2026-11-13 that Reports is not the second most important entry: the top-level "Reports" entry moves

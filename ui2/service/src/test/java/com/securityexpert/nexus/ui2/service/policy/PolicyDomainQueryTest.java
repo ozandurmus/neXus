@@ -311,6 +311,31 @@ class PolicyDomainQueryTest {
         assertEquals(11, query().domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "").orElseThrow().body().get("total"));
         assertThrows(IllegalArgumentException.class, () -> query().domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "always"));
     }
+    @SuppressWarnings("unchecked")
+    @Test void theExpiringFlagFollowsTheHorizonTheServiceWasGivenAndTheAnswerNamesIt() {
+        scheduleFixtures();
+        var def = query().domainObjects("source-1", "domain-1", 0, "", "", "", false).orElseThrow().body();
+        assertEquals(14L, def.get("expiringHorizonDays"));
+        var narrow = query(); narrow.setExpiringHorizon(() -> java.time.Duration.ofDays(5));
+        var body = narrow.domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "expiring").orElseThrow().body();
+        assertEquals(5L, body.get("expiringHorizonDays"));
+        assertEquals(0, body.get("total"), "the 10-day schedule is outside a 5-day horizon");
+        var wide = query(); wide.setExpiringHorizon(() -> java.time.Duration.ofDays(60));
+        var wideBody = wide.domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "expiring").orElseThrow().body();
+        assertEquals(60L, wideBody.get("expiringHorizonDays"));
+        assertEquals(2, wideBody.get("total"), "soon (10 days) and future (19 days) end within 60 days; open (62 days) does not");
+        var broken = query(); broken.setExpiringHorizon(() -> { throw new IllegalStateException("settings unreadable"); });
+        assertEquals(14L, broken.domainObjects("source-1", "domain-1", 0, "", "", "", false).orElseThrow().body().get("expiringHorizonDays"));
+        // "expired" and the unknown-zone margin do not move with the horizon.
+        for (var q : List.of(narrow, wide)) {
+            var states = new TreeMap<String, String>();
+            for (var row : (List<Map<String, Object>>) q.domainObjects("source-1", "domain-1", 0, "", "", "", false).orElseThrow().body().get("objects")) {
+                var state = (Map<String, Object>) row.get("scheduleState");
+                if (state != null) states.put(String.valueOf(row.get("uid")), String.valueOf(state.get("status")));
+            }
+            assertEquals("expired", states.get("known-expired")); assertEquals("unknown", states.get("unknown-zone-25h")); assertEquals("expired", states.get("unknown-zone-27h"));
+        }
+    }
     @Test void maskedAnswerKeepsTheClosedStateWords() {
         scheduleFixtures();
         var rows = query().domainObjects("source-1", "domain-1", 0, "", "", "", true).orElseThrow().body();
@@ -405,7 +430,7 @@ class PolicyDomainQueryTest {
             var state = row.path("scheduleState");
             assertTrue(state.path("recurring").isBoolean() && state.path("recurring").asBoolean());
             var keys = new ArrayList<String>(); state.fieldNames().forEachRemaining(keys::add);
-            assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf"), keys);
+            assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf", "expiringHorizonDays"), keys);
         }
         var unfiltered = mapper.valueToTree(PolicyPrivacy.mask(query().domainObjects("source-1", "domain-1", 0, "", "", "", true).orElseThrow().body(), "", names, ips));
         for (var row : unfiltered.path("objects")) if (row.has("scheduleState")) {

@@ -30,6 +30,7 @@ final class ReportsCli {
         System.out.println("  report-catalogue | report-runs [limit] [--template ID] [--state S] [--limit N] [--before CURSOR] | report-run <runId>   Reports: templates and permissions; history; one run (state, parameters)");
         System.out.println("  report-preview <jsonBody|@file>                body: template_id, from, to, framework, projection, format, policy_id, outcome, include_blocks_appendix, assessment_id, license_scope, proposal_id, finding_queue, unused_days (POL-01: proposal_id, or policy_id with finding_queue and unused_days; format PDF, CSV or XLSX)");
         System.out.println("  report-generate <jsonBody|@file>               same body; starts a run (202), prints the run id and state the server returns");
+        System.out.println("  report-settings | report-settings-set retention_days=<1-365|default>   how many days newly generated report files stay available (set: security_admin, audited; files already stored keep their expiry)");
         System.out.println("  report-download <runId> <dest>                 the finished report file of one run (replaces an existing dest)");
     }
 
@@ -100,6 +101,14 @@ final class ReportsCli {
                 requireExactly(args, 2, "report-generate <jsonBody|@file>");
                 yield NexusSessionCli.print(cli.call("POST", BASE + "/runs", body(args[1])));
             }
+            case "report-settings" -> {
+                requireExactly(args, 1, "report-settings");
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/settings", null));
+            }
+            case "report-settings-set" -> {
+                requireExactly(args, 2, SETTINGS_USAGE);
+                yield NexusSessionCli.print(cli.call("PUT", BASE + "/settings", settingsBody(args[1])));
+            }
             case "report-download" -> {
                 requireExactly(args, 3, "report-download <runId> <dest>");
                 String route = BASE + "/runs/" + NexusSessionCli.id(args[1]) + "/download";
@@ -107,6 +116,29 @@ final class ReportsCli {
             }
             default -> -1;
         };
+    }
+
+    private static final String SETTINGS_USAGE = "report-settings-set retention_days=<whole number|default>";
+    private static final java.util.regex.Pattern DEFAULT_DAYS = java.util.regex.Pattern.compile("\"default_days\"\\s*:\\s*([0-9]{1,9})");
+
+    /**
+     * {@code retention_days=N} is sent as given (the server holds the bounds and refuses a value outside them);
+     * {@code retention_days=default} asks the server for its {@code default_days} first and sends that, so the CLI keeps
+     * no default of its own.
+     */
+    private String settingsBody(String argument) throws IOException, InterruptedException {
+        if (!argument.startsWith("retention_days=")) throw new IllegalArgumentException("usage: " + SETTINGS_USAGE);
+        String value = argument.substring("retention_days=".length());
+        if (value.equals("default")) {
+            var current = cli.call("GET", BASE + "/settings", null);
+            java.util.regex.Matcher m = DEFAULT_DAYS.matcher(new String(current.body(), StandardCharsets.UTF_8));
+            if (current.statusCode() / 100 != 2 || !m.find()) {
+                throw new IllegalArgumentException("the server did not name its default retention days (HTTP " + current.statusCode() + "); nothing was changed");
+            }
+            value = m.group(1);
+        }
+        if (!value.matches("[0-9]{1,9}")) throw new IllegalArgumentException("usage: " + SETTINGS_USAGE);
+        return "{\"retention_days\":" + value + "}";
     }
 
     /** A JSON argument, or {@code @file}; sent as given, the server validates it. */

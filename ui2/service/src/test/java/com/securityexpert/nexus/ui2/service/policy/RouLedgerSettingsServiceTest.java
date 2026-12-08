@@ -40,29 +40,29 @@ class RouLedgerSettingsServiceTest {
     }
 
     @Test void aStoredValueIsUsedAndTheCompressedLimitIsAQuarterOfTheBytes() {
-        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(2_000_000L, 50_000_000L, clock.instant(), "a");
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(2_000_000L, 50_000_000L, 90, 400, clock.instant(), "a");
         var limits = service.limits();
         assertEquals(2_000_000L, limits.maxRows()); assertEquals(50_000_000L, limits.maxBytes()); assertEquals(12_500_000L, limits.maxCompressedBytes());
         assertEquals(LedgerUploadLimits.Source.SETTING, limits.source());
     }
 
     @Test void storedValuesEqualToTheDefaultsReadAsTheDefaultSource() {
-        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(10_000_000L, 1_000_000_000L, clock.instant(), "a");
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(10_000_000L, 1_000_000_000L, 90, 400, clock.instant(), "a");
         assertEquals(LedgerUploadLimits.Source.DEFAULT, service.limits().source());
     }
 
     @Test void aRowOutsideTheBoundsIsNotTrustedAndGivesTheDefaults() {
-        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(30_000_000L, 1_000_000_000L, clock.instant(), "a");
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(30_000_000L, 1_000_000_000L, 90, 400, clock.instant(), "a");
         assertEquals(LedgerUploadLimits.defaults(), service.limits());
     }
 
     @Test void theReadIsCachedForSixtySecondsAndThenReadAgain() {
-        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(2_000_000L, 50_000_000L, clock.instant(), "a");
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(2_000_000L, 50_000_000L, 90, 400, clock.instant(), "a");
         service.limits(); service.limits();
         assertEquals(1, repository.reads);
         clock.advance(Duration.ofSeconds(59)); service.limits();
         assertEquals(1, repository.reads);
-        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(3_000_000L, 50_000_000L, clock.instant(), "a");
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(3_000_000L, 50_000_000L, 90, 400, clock.instant(), "a");
         assertEquals(2_000_000L, service.limits().maxRows(), "still the cached value");
         clock.advance(Duration.ofSeconds(2));
         assertEquals(3_000_000L, service.limits().maxRows());
@@ -79,7 +79,7 @@ class RouLedgerSettingsServiceTest {
         var bytesOnly = service.set("actor-synth", body(null, 80_000_000L));
         assertEquals(3_000_000L, bytesOnly.get("max_rows")); assertEquals(80_000_000L, bytesOnly.get("max_bytes"));
         assertEquals(3, repository.writes.size());
-        assertEquals("actor-synth:3000000:80000000", repository.writes.get(2));
+        assertEquals("actor-synth:3000000:80000000:90:400", repository.writes.get(2));
     }
 
     @Test void theSameValuesAreANoOpThatWritesNothing() {
@@ -137,8 +137,130 @@ class RouLedgerSettingsServiceTest {
 
     @Test void theReadAnswerHasTheDefaultsAndTheBounds() {
         var read = service.read();
-        assertEquals(Map.of("max_rows", 10_000_000L, "max_bytes", 1_000_000_000L, "max_compressed_bytes", 250_000_000L), read.get("defaults"));
-        assertEquals(Map.of("min_rows", 100_000L, "max_rows", 20_000_000L, "min_bytes", 10_000_000L, "max_bytes", 1_000_000_000L), read.get("bounds"));
+        assertEquals(Map.of("max_rows", 10_000_000L, "max_bytes", 1_000_000_000L, "max_compressed_bytes", 250_000_000L,
+            "value_set_retention_days", 90, "removal_retention_days", 400), read.get("defaults"));
+        assertEquals(Map.of("min_rows", 100_000L, "max_rows", 20_000_000L, "min_bytes", 10_000_000L, "max_bytes", 1_000_000_000L,
+            "min_value_set_retention_days", 1, "max_value_set_retention_days", 90,
+            "min_removal_retention_days", 100, "max_removal_retention_days", 800), read.get("bounds"));
         assertEquals("DEFAULT", read.get("source"));
+        assertEquals(90, read.get("value_set_retention_days")); assertEquals(400, read.get("removal_retention_days"));
+        assertEquals("DEFAULT", read.get("retention_source"));
+    }
+
+    // ---- retention windows (value sets, removed rules and members)
+
+    static Map<String, Object> days(Object valueSetDays, Object removalDays) {
+        var body = new LinkedHashMap<String, Object>();
+        if (valueSetDays != null) body.put("value_set_retention_days", valueSetDays);
+        if (removalDays != null) body.put("removal_retention_days", removalDays);
+        return body;
+    }
+
+    @Test void noRowGivesNinetyAndFourHundredDays() {
+        var windows = service.retention();
+        assertEquals(90, windows.valueSetDays()); assertEquals(400, windows.removalDays());
+        assertEquals(LedgerUploadLimits.Source.DEFAULT, windows.source());
+        assertEquals(LedgerRetentionWindows.defaults(), windows);
+    }
+
+    @Test void aFailingReadGivesTheDefaultWindowsAndNeverThrows() {
+        repository.failReads = true;
+        assertEquals(LedgerRetentionWindows.defaults(), service.retention());
+    }
+
+    @Test void storedWindowsAreUsedAndTheSourceSaysSetting() {
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(10_000_000L, 1_000_000_000L, 30, 150, clock.instant(), "a");
+        var windows = service.retention();
+        assertEquals(30, windows.valueSetDays()); assertEquals(150, windows.removalDays()); assertEquals(LedgerUploadLimits.Source.SETTING, windows.source());
+        assertEquals(LedgerUploadLimits.Source.DEFAULT, service.limits().source(), "the limits' own source is separate");
+    }
+
+    @Test void aRowOutsideTheWindowBoundsIsNotTrusted() {
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(10_000_000L, 1_000_000_000L, 120, 400, clock.instant(), "a");
+        assertEquals(LedgerRetentionWindows.defaults(), service.retention());
+        repository.stored = new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerSettingsRepository.Settings(10_000_000L, 1_000_000_000L, 90, 50, clock.instant(), "a");
+        clock.advance(Duration.ofSeconds(61));
+        assertEquals(LedgerRetentionWindows.defaults(), service.retention());
+    }
+
+    @Test void limitsAndWindowsShareOneCachedRead() {
+        service.limits(); service.retention(); service.limits();
+        assertEquals(1, repository.reads);
+        service.set("a", days(30, null));
+        assertEquals(30, service.retention().valueSetDays(), "a write drops the cache");
+    }
+
+    @Test void aSetStoresEitherWindowAloneAndAnAbsentKeyKeepsTheOtherValueAndTheLimits() {
+        service.set("actor-synth", body(2_000_000L, 50_000_000L));
+        var first = service.set("actor-synth", days(30, null));
+        assertEquals(30, first.get("value_set_retention_days")); assertEquals(400, first.get("removal_retention_days"));
+        assertEquals(2_000_000L, first.get("max_rows")); assertEquals(true, first.get("changed")); assertEquals("SETTING", first.get("retention_source"));
+        var second = service.set("actor-synth", days(null, 150));
+        assertEquals(30, second.get("value_set_retention_days")); assertEquals(150, second.get("removal_retention_days"));
+        assertEquals("actor-synth:2000000:50000000:30:150", repository.writes.get(2));
+        var both = service.set("actor-synth", new LinkedHashMap<>(Map.of("max_rows", 3_000_000L, "value_set_retention_days", 60)));
+        assertEquals(3_000_000L, both.get("max_rows")); assertEquals(60, both.get("value_set_retention_days")); assertEquals(150, both.get("removal_retention_days"));
+    }
+
+    @Test void theSameWindowIsANoOpThatWritesNothing() {
+        service.set("a", days(30, 150));
+        var again = service.set("a", days(30, 150));
+        assertEquals(false, again.get("changed"));
+        assertFalse(again.containsKey("warning")); assertFalse(again.containsKey("retention_warning"));
+        assertEquals(1, repository.writes.size());
+        assertEquals(true, service.set("a", days(90, 400)).get("changed"), "the defaults are a change from the stored 30/150");
+    }
+
+    @Test void windowsOutsideTheirBoundsOrNotWholeNumbersAreRefusedWithTheBoundAndTheReason() {
+        Object[][] bad = {
+            {0, null, "value_set_retention_days must be a whole number of days from 1 to 90"},
+            {91, null, "from 1 to 90: observed value sets are tuple-derived traffic metadata"},
+            {null, 99, "removal_retention_days must be a whole number of days from 100 to 800"},
+            {null, 801, "from 100 to 800"},
+            {null, 99, "the 90-day evidence of a removed rule would not survive"},
+            {"30", null, "value_set_retention_days must be a whole number"},
+            {30.5d, null, "value_set_retention_days must be a whole number"},
+            {true, null, "value_set_retention_days must be a whole number"},
+            {null, "400", "removal_retention_days must be a whole number"}};
+        for (Object[] row : bad) {
+            var refused = assertThrows(RouLedgerSettingsService.Refused.class, () -> service.set("a", days(row[0], row[1])), String.valueOf(row[2]));
+            assertTrue(refused.getMessage().contains((String) row[2]), refused.getMessage());
+        }
+        var nullValue = new LinkedHashMap<String, Object>(); nullValue.put("value_set_retention_days", null);
+        assertThrows(RouLedgerSettingsService.Refused.class, () -> service.set("a", nullValue));
+        assertThrows(RouLedgerSettingsService.Refused.class, () -> service.set("a", new LinkedHashMap<>(Map.of("value_set_retention_days", 30, "unknown_key", 1))));
+        assertTrue(repository.writes.isEmpty(), "a refused value writes nothing");
+    }
+
+    @Test void theWindowBoundsAreInclusive() {
+        service.set("a", days(1, 100));
+        assertEquals(1, service.retention().valueSetDays()); assertEquals(100, service.retention().removalDays());
+        service.set("a", days(90, 800));
+        assertEquals(90, service.retention().valueSetDays()); assertEquals(800, service.retention().removalDays());
+    }
+
+    @Test void theIrreversibilityWarningIsOnlyForAValueLowerThanTheStoredOneAndNeverRefuses() {
+        assertFalse(service.set("a", days(90, 400)).containsKey("warning"), "the default over no row is not a lowering");
+        var lowered = service.set("a", days(30, null));
+        String warning = (String) lowered.get("warning");
+        assertTrue(warning.contains("next hourly pass removes observed value sets older than 30 days") && warning.contains("this cannot be undone"), warning);
+        assertEquals(warning, lowered.get("retention_warning"));
+        assertEquals(30, lowered.get("value_set_retention_days"), "a warning never refuses");
+        var raised = service.set("a", days(60, null));
+        assertFalse(raised.containsKey("warning"), "a longer window warns of nothing");
+        var removal = service.set("a", days(null, 120));
+        assertTrue(((String) removal.get("warning")).contains("removed more than 120 days ago (now 400 days); this cannot be undone"), (String) removal.get("warning"));
+        var both = service.set("a", days(10, 100));
+        String text = (String) both.get("warning");
+        assertTrue(text.contains("older than 10 days") && text.contains("more than 100 days ago"), text);
+        assertFalse(service.read().containsKey("retention_warning"), "the warning belongs to the write answer only");
+    }
+
+    @Test void aRowWarningAndARetentionWarningAreJoinedInOneWarningSentence() {
+        service.set("a", days(60, null));
+        var both = service.set("a", new LinkedHashMap<>(Map.of("max_rows", 15_000_000L, "value_set_retention_days", 30)));
+        String warning = (String) both.get("warning");
+        assertTrue(warning.contains("about 11 million rows") && warning.contains("this cannot be undone"), warning);
+        assertFalse(((String) both.get("retention_warning")).contains("million rows"));
     }
 }

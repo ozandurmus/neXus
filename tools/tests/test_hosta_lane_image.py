@@ -7,6 +7,7 @@ hosta_test_runner_image.py with a fake kubectl, and one end-to-end fallback thro
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -357,6 +358,7 @@ def _fake_tool(tmp_path, body):
 
 def test_the_build_tool_is_a_bounded_child_with_one_reference_on_stdout(tmp_path, monkeypatch):
     state = {"poll": 0.02}
+    monkeypatch.setattr(remote, "LANE_ROOT", tmp_path / "lane-root")
     monkeypatch.setenv("NEXUS_TEST_RUNNER_IMAGE_SCRIPT", str(tmp_path / "absent.py"))
     assert remote.build_lane_image(KEY, "1" * 40, "/x", 100, state) == (None, "lane_image_tool_missing")
     ok = _fake_tool(tmp_path, "import sys\nassert sys.argv[1] == 'lane-build' and '--key' in sys.argv\nprint('%s')\n" % LANE_REF)
@@ -370,9 +372,45 @@ def test_the_build_tool_is_a_bounded_child_with_one_reference_on_stdout(tmp_path
     assert remote.build_lane_image(KEY, "1" * 40, "/x", 100, state) == (None, "lane_image_build_failed")
 
 
+def test_the_builders_stderr_is_kept_in_a_bounded_log_beside_the_lane_image_log(tmp_path, monkeypatch):
+    root = tmp_path / "lane-root"
+    monkeypatch.setattr(remote, "LANE_ROOT", root)
+    state = {"poll": 0.02}
+    seen = []
+    real_popen = subprocess.Popen
+
+    def popen(*args, **kwargs):
+        seen.append(kwargs.get("stderr"))
+        return real_popen(*args, **kwargs)
+    monkeypatch.setattr(remote.subprocess, "Popen", popen)
+    bad = _fake_tool(tmp_path, "import sys\nsys.stderr.write('RuntimeError: could not load the lane context\\n')\n"
+                               "raise SystemExit(1)\n")
+    monkeypatch.setenv("NEXUS_TEST_RUNNER_IMAGE_SCRIPT", str(bad))
+    assert remote.build_lane_image(KEY, "1" * 40, "/x", 100, state) == (None, "lane_image_build_failed")
+    assert seen and seen[0] is not subprocess.DEVNULL and seen[0] is not None
+    log = root / remote.LANE_BUILDER_LOG
+    assert log.read_text().count("could not load the lane context") == 1 and log.parent == root
+    # a second failed build appends; a log that reached its cap starts afresh instead of growing
+    assert remote.build_lane_image(KEY, "2" * 40, "/x", 100, state) == (None, "lane_image_build_failed")
+    assert log.read_text().count("could not load the lane context") == 2
+    log.write_bytes(b"x" * remote.LANE_BUILDER_LOG_MAX_BYTES)
+    assert remote.build_lane_image(KEY, "3" * 40, "/x", 100, state) == (None, "lane_image_build_failed")
+    assert log.stat().st_size < 1024 and "xxxx" not in log.read_text()
+
+
+def test_an_unwritable_log_directory_never_blocks_the_build(tmp_path, monkeypatch):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setattr(remote, "LANE_ROOT", blocker / "lane-root")
+    ok = _fake_tool(tmp_path, "print('%s')\n" % LANE_REF)
+    monkeypatch.setenv("NEXUS_TEST_RUNNER_IMAGE_SCRIPT", str(ok))
+    assert remote.build_lane_image(KEY, "1" * 40, "/x", 100, {"poll": 0.02}) == (LANE_REF, None)
+
+
 def test_a_build_that_outlives_its_bound_is_killed(tmp_path, monkeypatch):
     # Ship failure class 8: no elapsed-time assertion. The tool records its pid before sleeping; once the call has
     # returned the timeout reason, that process must no longer exist (it was killed, not waited out).
+    monkeypatch.setattr(remote, "LANE_ROOT", tmp_path / "lane-root")
     marker = tmp_path / "survived"
     pidfile = tmp_path / "tool.pid"
     slow = _fake_tool(tmp_path, "import os, time, pathlib\npathlib.Path(%r).write_text(str(os.getpid()))\n"
@@ -553,6 +591,35 @@ def test_a_lane_build_uses_its_own_claim_job_and_repository_and_removes_everythi
     assert any(a[:3] == ("delete", "pvc", claim) for a, _ in calls[-3:])
     assert any(a[:3] == ("delete", "job", job) for a, _ in calls[-3:])
     assert [e for e in lane_env["execs"] if "exec" in e and loader in e], "the context is streamed into the lane loader"
+
+
+def test_the_loader_fixes_permissions_of_the_extracted_entries_and_never_of_the_mount_root(lane_env, monkeypatch):
+    monkeypatch.setattr(image_build, "wait_for_digest", lambda *a: LANE_REF)
+    image_build.lane_build(KEY, lane_env["commit"], lane_env["lane"], 900, checkout=lane_env["deployed"])
+    command = [e[-1] for e in lane_env["execs"] if "exec" in e][0]
+    assert command == image_build.LANE_LOAD_COMMAND
+    assert "-mindepth 1" in command and "chmod -R" not in command
+    assert not re.search(r"chmod\s+\S*\s*/workspace\s*($|&|;)", command)
+
+
+def test_a_failing_context_load_reports_the_bounded_stderr_tail_and_still_cleans_up(lane_env, monkeypatch):
+    real_run = image_build.subprocess.run
+    noise = b"x" * 5000
+    message = b"chmod: changing permissions of '/workspace': Operation not permitted\n\xff"
+
+    def run(argv, *args, **kwargs):
+        if argv[0] == "kubectl" and "exec" in argv:
+            kwargs["stdin"].read()
+            return subprocess.CompletedProcess(argv, 1, b"", noise + message)
+        return real_run(argv, *args, **kwargs)
+    monkeypatch.setattr(image_build.subprocess, "run", run)
+    monkeypatch.setattr(image_build, "wait_for_digest", lambda *a: LANE_REF)
+    with pytest.raises(RuntimeError) as failure:
+        image_build.lane_build(KEY, lane_env["commit"], lane_env["lane"], 900, checkout=lane_env["deployed"])
+    text = str(failure.value)
+    assert text.startswith("could not load the lane context: ") and "Operation not permitted" in text
+    assert len(text) < 1024 + 100 and "\ufffd" in text
+    assert lane_env["cluster"].calls[-1][0][:3] == ("delete", "pvc", image_build.lane_names(KEY)[0])
 
 
 @pytest.mark.parametrize("step", ["wait", "create"])

@@ -25,6 +25,15 @@ public final class ReportTestSupport {
                 Clock.systemUTC());
     }
 
+    /** As {@link #service}, with the retention setting behind {@code settings} and a given clock. */
+    public static ReportService service(RbacEvaluator rbac, Path root, TopologyNamePseudonymizer names,
+            SubnetPreservingIpMasker addresses, ReportSettingsService settings, Clock clock) {
+        return new ReportService(new ReportFixtures.Data(), new InMemoryReportRunStore(), ReportServiceTest.store(root),
+                new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)),
+                new ReportExecutor(Runnable::run, 2, Duration.ofSeconds(1)), new ReportAccess(rbac, new ActionRegistry()),
+                clock, settings);
+    }
+
     public static List<String> rawValues() {
         return ReportFixtures.RAW_VALUES;
     }

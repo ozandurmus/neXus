@@ -41,6 +41,8 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
 @Service
 public class PolicyProposalService {
     public static final int MAX_ITEMS = 1000;
+    public static final String OBSERVE_ACTOR = "system:policy-proposal-observer";
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PolicyProposalService.class);
     private static final Set<String> QUEUES = Set.of("expired", "disabled", "shadowed", "unused", "broad", "reorder");
     private static final Set<String> INSIGHT_TYPES = Set.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I13");
     private static final Set<String> OPTIONS = Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON");
@@ -77,6 +79,14 @@ public class PolicyProposalService {
     private final PolicyProposalRepository proposals;
     private final SnapshotSource snapshots;
     private final Clock clock;
+    private volatile PolicyRecertificationBridge recertification = PolicyRecertificationBridge.UNWIRED;
+    private final Map<String, Instant> evaluatedSnapshots = java.util.Collections.synchronizedMap(
+            new LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Instant> eldest) {
+                    return size() > 4096;
+                }
+            });
 
     @Autowired
     public PolicyProposalService(PolicyProposalRepository proposals, PolicyQueryService policies) {
@@ -87,6 +97,17 @@ public class PolicyProposalService {
         this.proposals = proposals;
         this.snapshots = snapshots;
         this.clock = clock;
+    }
+
+    @Autowired(required = false)
+    public void setRecertificationBridge(PolicyRecertificationBridge bridge) {
+        this.recertification = bridge == null ? PolicyRecertificationBridge.UNWIRED : bridge;
+    }
+
+    /** Seam for wiring Rule Recertification when available (or in tests); null resets to {@link PolicyRecertificationBridge#UNWIRED}. */
+    public PolicyProposalService useRecertificationBridge(PolicyRecertificationBridge bridge) {
+        setRecertificationBridge(bridge);
+        return this;
     }
 
     // ---------------------------------------------------------------- reads
@@ -105,6 +126,7 @@ public class PolicyProposalService {
         body.put("proposalsNote", rows.size() >= PolicyProposalRepository.MAX_LIST
                 ? "Newest " + PolicyProposalRepository.MAX_LIST + " proposals of this policy; older ones are not listed."
                 : "All stored proposals of this policy.");
+        body.put("recertification", recertification.seamView());
         return ok(body);
     }
 
@@ -225,9 +247,12 @@ public class PolicyProposalService {
             return new Answer(null, new Refusal(409, "RULE_CHANGED_WHILE_REVIEWING",
                     "A rule or its objects changed in a later collection; refresh the draft against the latest snapshot.", drifted));
         }
+        Instant approvedSnapshotAt = parseInstantOrFallback(
+                latest.get().metadata() == null ? null : latest.get().metadata().collectedAt(),
+                proposal.header().snapshotCollectedAt());
         return transitionAnswer(proposals.transition(actor, proposalId,
                 Set.of(PolicyProposalRepository.DRAFT, PolicyProposalRepository.SUBMITTED), PolicyProposalRepository.APPROVED,
-                PolicyProposalDigest::of, digest, null, clock.instant()));
+                PolicyProposalDigest::of, digest, null, clock.instant(), approvedSnapshotAt));
     }
 
     /** SUBMITTED -> REJECTED with a mandatory reason of 10 to 2000 characters. */
@@ -278,7 +303,7 @@ public class PolicyProposalService {
             item.put("findingQueue", old.findingQueue());
             item.put("insightType", old.insightType());
             item.put("evidenceGrade", old.evidenceGrade());
-            item.put("evidenceCodes", old.evidenceCodes());
+            item.put("evidenceCodes", PolicyProposalObservation.stripInternalMergePinTokens(old.evidenceCodes()));
             item.put("optionKind", old.optionKind());
             if (target != null) item.put("targetRuleId", target.rule().id());
             if (old.differingCell() != null) item.put("differingCell", old.differingCell());
@@ -303,6 +328,122 @@ public class PolicyProposalService {
         view.put("droppedItems", dropped.size());
         view.put("droppedStepOrders", dropped);
         return ok(view);
+    }
+
+    // --------------------------------------------------- passive observation
+
+    /**
+     * Passive post-collection observation across every policy that currently holds an {@code APPROVED} proposal
+     * (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.6.2, lane R-7). Reads stored snapshots only; contacts
+     * zero devices. Returns the number of proposals whose recorded observation changed.
+     */
+    public int observeCompletedCollections() {
+        int updated = 0;
+        for (String policyId : proposals.policiesWithApprovedProposals()) {
+            try {
+                updated += observePolicy(policyId);
+            } catch (RuntimeException failed) {
+                LOG.warn("Passive proposal observation skipped for one policy ({})", failed.getClass().getSimpleName());
+            }
+        }
+        return updated;
+    }
+
+    /**
+     * Evaluates all {@code APPROVED} proposals of {@code policyId} against its latest stored snapshot when that snapshot
+     * is rule-complete and strictly newer than the last snapshot evaluated for each proposal. An incomplete snapshot never
+     * concludes removal or invalidation.
+     */
+    public int observePolicy(String policyId) {
+        if (!validId(policyId)) return 0;
+        List<Proposal> approved = proposals.listApproved(policyId);
+        if (approved.isEmpty()) return 0;
+        Optional<PolicySnapshot> latest = snapshots.find(policyId);
+        if (latest.isEmpty() || !latest.get().ruleComplete()) return 0;
+        return observeSnapshot(latest.get(), approved);
+    }
+
+    /**
+     * Evaluates all {@code APPROVED} proposals of {@code snapshot}'s policy against {@code snapshot}. Returns {@code 0}
+     * without writing anything when {@code snapshot} is incomplete ({@code !snapshot.ruleComplete()}).
+     */
+    public int observeSnapshot(PolicySnapshot snapshot) {
+        if (snapshot == null || !snapshot.ruleComplete() || snapshot.metadata() == null || !validId(snapshot.metadata().id())) {
+            return 0;
+        }
+        List<Proposal> approved = proposals.listApproved(snapshot.metadata().id());
+        if (approved.isEmpty()) return 0;
+        return observeSnapshot(snapshot, approved);
+    }
+
+    private int observeSnapshot(PolicySnapshot snapshot, List<Proposal> approved) {
+        Instant snapAt = parseInstantOrFallback(snapshot.metadata().collectedAt(), null);
+        if (snapAt == null) return 0;
+        int changedCount = 0;
+        Instant now = clock.instant();
+        for (Proposal proposal : approved) {
+            Instant baseline = lastEvaluatedSnapshot(proposal);
+            if (baseline != null && !snapAt.isAfter(baseline)) {
+                continue;
+            }
+            Optional<PolicyProposalObservation.Evaluation> evaluated = PolicyProposalObservation.evaluate(snapshot, proposal, baseline);
+            if (evaluated.isEmpty()) {
+                continue;
+            }
+            PolicyProposalObservation.Evaluation eval = evaluated.get();
+            Optional<Proposal> after = proposals.recordObservation(
+                    OBSERVE_ACTOR,
+                    proposal.header().proposalId(),
+                    eval.observationState(),
+                    eval.items(),
+                    eval.snapshotCollectedAt(),
+                    now);
+            evaluatedSnapshots.put(proposal.header().proposalId(), snapAt);
+            if (after.isPresent() && !sameObservation(proposal, after.get())) {
+                changedCount++;
+            }
+        }
+        return changedCount;
+    }
+
+    private Instant lastEvaluatedSnapshot(Proposal proposal) {
+        Instant baseline = proposal.header().snapshotCollectedAt();
+        Instant cached = evaluatedSnapshots.get(proposal.header().proposalId());
+        if (cached != null && (baseline == null || cached.isAfter(baseline))) {
+            baseline = cached;
+        }
+        for (EventRow e : proposals.events(proposal.header().proposalId())) {
+            if (("APPROVED".equals(e.eventType()) || "OBSERVATION_RECORDED".equals(e.eventType()))
+                    && e.snapshotCollectedAt() != null
+                    && (baseline == null || e.snapshotCollectedAt().isAfter(baseline))) {
+                baseline = e.snapshotCollectedAt();
+            }
+        }
+        return baseline;
+    }
+
+    private static boolean sameObservation(Proposal before, Proposal after) {
+        if (!java.util.Objects.equals(before.header().observationState(), after.header().observationState())) {
+            return false;
+        }
+        if (before.items().size() != after.items().size()) {
+            return false;
+        }
+        for (int i = 0; i < before.items().size(); i++) {
+            if (!java.util.Objects.equals(before.items().get(i).itemObservation(), after.items().get(i).itemObservation())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Instant parseInstantOrFallback(String text, Instant fallback) {
+        if (text == null || text.isBlank()) return fallback;
+        try {
+            return Instant.parse(text);
+        } catch (RuntimeException unreadable) {
+            return fallback;
+        }
     }
 
     // ----------------------------------------------------------- internals
@@ -668,6 +809,12 @@ public class PolicyProposalService {
             row.put("driftReason", expectedRule != null && !expectedRule.equals(version.ruleHash()) ? "RULE_CHANGED" : "OBJECTS_CHANGED");
             stale.add(row);
         }
+        if ("MERGE_RULES".equals(option) && target != null) {
+            evidence = PolicyProposalObservation.combineEvidenceWithMergePins(
+                    evidence,
+                    PolicyProposalObservation.mergePinTokens(
+                            index.snapshot, rule.section(), rule.rule(), target.section(), target.rule(), (String) cell));
+        }
         return new Item(new ItemRow(UUID.randomUUID().toString(), null, step, PolicyDisabledRuleFacts.historyRuleKey(rule.section(), rule.rule()),
                 rule.rule().id(), rule.section().parentRuleId() == null ? "" : rule.section().parentRuleId(),
                 rule.rule().uuid() == null || rule.rule().uuid().isEmpty(), rule.rule().number(),
@@ -708,10 +855,20 @@ public class PolicyProposalService {
 
     private Map<String, Object> detail(Proposal proposal, boolean withEvents) {
         Map<String, Object> view = headerView(proposal.header(), proposal);
+        PolicyRecertificationBridge bridge = this.recertification;
+        Map<String, PolicyRecertificationBridge.RuleBadge> badges = Map.of();
+        if (bridge != PolicyRecertificationBridge.UNWIRED) {
+            badges = snapshots.find(proposal.header().policyId()).map(bridge::badgesForSnapshot).orElse(Map.of());
+        }
         List<Object> items = new ArrayList<>();
-        for (ItemRow i : proposal.items()) items.add(itemView(i));
+        for (ItemRow i : proposal.items()) {
+            Map<String, Object> row = itemView(i);
+            bridge.badgeForRule(badges, i.ruleId(), i.ruleKey()).ifPresent(b -> row.put("recertificationBadge", b.toView()));
+            items.add(row);
+        }
         view.put("items", items);
         view.put("itemCount", proposal.items().size());
+        view.put("recertification", bridge.seamView());
         if (withEvents) {
             List<Object> events = new ArrayList<>();
             for (EventRow e : proposals.events(proposal.header().proposalId())) events.add(eventView(e));

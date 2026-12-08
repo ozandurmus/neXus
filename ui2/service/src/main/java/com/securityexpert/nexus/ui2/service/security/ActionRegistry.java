@@ -44,6 +44,8 @@ public final class ActionRegistry {
      */
     public static final String TARGET_SUMMARY_READ = "target_summary_read";
     public static final String POLICY_OFFLINE_WRITE = "policy_offline_write";
+    /** Policy schedules: writes the expiring horizon ({@code PUT /api/v2/policy/schedule-settings}); security_admin, never aiview. The read is {@link #POLICY_READ}. */
+    public static final String POLICY_SCHEDULE_SETTINGS_WRITE = "policy_schedule_settings_write";
     public static final String POLICY_COLLECT = "policy_collect";
     public static final String POLICY_READ = "policy_read";
     /**
@@ -105,6 +107,8 @@ public final class ActionRegistry {
     public static final String SYSTEM_LOG_SETTINGS_READ = "system_log_settings_read";
     /** Phase B section 14: writes the settings row ({@code PUT /api/v2/config/system-logs}); security_admin, never aiview. */
     public static final String SYSTEM_LOG_SETTINGS_WRITE = "system_log_settings_write";
+    /** Operations > Change feed: the stale-read window ({@code PUT /api/v2/changes/settings}); security_admin, never aiview. The read is {@code policy_read}, like the feed. */
+    public static final String CHANGE_FEED_SETTINGS_WRITE = "change_feed_settings_write";
     /** Log detection engine P1: the engine's switch row ({@code GET /api/v2/config/log-detection}); security_admin, never aiview. */
     public static final String LOG_DETECTION_SETTINGS_READ = "log_detection_settings_read";
     /** Log detection engine P1: writes the switch row ({@code PUT /api/v2/config/log-detection}); security_admin, never aiview. */
@@ -238,6 +242,8 @@ public final class ActionRegistry {
     public static final String DEVICE_BACKUP_POLICY_SET = "device_backup_policy_set";
     /** V225: {@code PUT /api/v2/backups/store-quotas/{store}} -- one store's byte quota, {@code role:backup_admin}, audited. */
     public static final String BACKUP_STORE_QUOTA_SET = "backup_store_quota_set";
+    /** The Backups "major configuration changes" window in days ({@code PUT /api/v2/backups/deviations/settings}); security_admin, never aiview. The read is {@code device_backup_read}. */
+    public static final String BACKUP_DEVIATION_SETTINGS_WRITE = "backup_deviation_settings_write";
     /** V70: {@code POST /backups/{artefactId}/delete} -- a backup whose device no longer exists, {@code role:backup_admin}, a reason, audited. */
     public static final String DEVICE_BACKUP_ORPHAN_DELETE = "device_backup_orphan_delete";
     /** V44: {@code PUT /devices/{id}/backup-baseline} -- {@code role:backup_admin}, audited. */
@@ -386,6 +392,8 @@ public final class ActionRegistry {
     public static final String REPORT_READ = "report_read";
     public static final String REPORT_GENERATE = "report_generate";
     public static final String REPORT_RAW_VIEW = "report_raw_view";
+    /** Reports R1 A3 (amendment 2026-12-05): writes the report retention days ({@code PUT /api/v2/reports/settings}); security_admin, audited, never aiview. */
+    public static final String REPORT_SETTINGS_WRITE = "report_settings_write";
     /**
      * The alternatives to the required operator role. Module structure step 2 (contract section 4.4): every built-in role
      * reads and generates reports; the catalogue, preview, generation and history are filtered to the templates whose
@@ -508,6 +516,7 @@ public final class ActionRegistry {
     private void seedActions() {
         // Option P1 (contract section 4.4): role:policy_engineer takes every policy grant role:onboarding_admin held.
         register(explicit(POLICY_OFFLINE_WRITE, POLICY_OFFLINE_WRITE_ROLES));
+        register(new ActionDescriptor(POLICY_SCHEDULE_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LIFECYCLE_CATALOG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ZONE_MATRIX_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
@@ -596,6 +605,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(LOG_REVIEW_SAMPLE_DRAW, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_REVIEW_SAMPLE_LABEL, true, Optional.of(RoleToken.OPERATION_ADMIN),
                 java.util.Set.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(CHANGE_FEED_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // SNMP polling settings (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md section 11): security_admin, like the credentials.
@@ -670,6 +680,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(BACKUP_SIZE_ANOMALY_ACCEPT, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // Section 4.4 row 14 (Option E1, UD-6): the delivery plan is an engineering surface, aiview only.
         register(new ActionDescriptor(PROJECT_PLAN_READ, true, Optional.of(RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(BACKUP_DEVIATION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(RBAC_ROLE_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(RBAC_ROLE_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LDAP_CONFIG_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
@@ -731,6 +742,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(REPORT_READ, true, Optional.of(RoleToken.OPERATOR), REPORT_USER_ROLES));
         register(new ActionDescriptor(REPORT_GENERATE, true, Optional.of(RoleToken.OPERATOR), REPORT_USER_ROLES));
         register(new ActionDescriptor(REPORT_RAW_VIEW, false, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(REPORT_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // Support bundles: read for every role (aiview masked); request, cancel, retrieve, delete security_admin only.
         register(new ActionDescriptor(SUPPORT_BUNDLE_READ, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));

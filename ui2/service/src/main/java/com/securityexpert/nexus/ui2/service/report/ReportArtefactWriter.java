@@ -13,11 +13,15 @@ import com.securityexpert.nexus.ui2.persistence.artefact.BackupArtefactManifestR
 /**
  * Writes a rendered report file into the existing encrypted artefact store (Reports R1 contract "Storage"): class
  * {@code report}, a fresh data key per file (the store's own envelope), at most {@link ReportRenderer#MAX_BYTES}, and
- * an {@code expires_at} 30 days out that the retention janitor honours. Returns the manifest row; the caller records it
+ * the {@code expires_at} of its run (now plus the {@code report_settings.retention_days} setting, 30 days by default) that the retention janitor honours. Returns the manifest row; the caller records it
  * in the same transaction as the run's SUCCEEDED state.
  */
 public final class ReportArtefactWriter {
 
+    /**
+     * The retention tier is an internal label that the pruner and its tests match on, not the number of days: the
+     * expiry is each file's own {@code expires_at}, which follows the {@code report_settings.retention_days} setting.
+     */
     public static final String RETENTION_TIER = "report_30d";
     static final String NO_HOSTNAME = "not_applicable";
 

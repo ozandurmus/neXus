@@ -433,7 +433,7 @@ class RouLedgerStorageTest {
             repo.putUpload(ACTOR, u, List.of(), List.of(new ValueSetRow(RULE_A, Cell.SOURCE, 2, false, sealer.seal("198.51.100.0/24,203.0.113.7".getBytes(StandardCharsets.UTF_8)))), TODAY);
         }
         assertEquals(3, repo.valueSets(scope, RULE_A).size());
-        var result = repo.retain(ACTOR, NOW, TODAY, scope);
+        var result = repo.retain(ACTOR, NOW, TODAY, 90, 400, scope);
         assertEquals(2, result.valueSets());
         var left = repo.valueSets(scope, RULE_A);
         assertEquals(1, left.size());
@@ -442,7 +442,7 @@ class RouLedgerStorageTest {
         // The registry row of an upload whose value set was deleted stays: only the tuple-derived data goes.
         assertEquals(3, count("select count(*) from rou_ledger_upload where scope = '" + scope + "'"));
         // A second pass finds nothing more.
-        assertEquals(0, repo.retain(ACTOR, NOW, TODAY, scope).valueSets());
+        assertEquals(0, repo.retain(ACTOR, NOW, TODAY, 90, 400, scope).valueSets());
     }
 
     @Test
@@ -490,7 +490,7 @@ class RouLedgerStorageTest {
         assertEquals(2, registry);
 
         // 399 days after the removal: nothing goes (the value-set clock is far enough not to matter here).
-        var early = repo.retain(ACTOR, NOW, removal.plusDays(399), scope);
+        var early = repo.retain(ACTOR, NOW, removal.plusDays(399), 90, 400, scope);
         assertEquals(0, early.cumulativeRows());
         assertEquals(0, early.coverageRows());
         assertEquals(0, early.ruleRows());
@@ -499,7 +499,7 @@ class RouLedgerStorageTest {
         assertEquals(1, repo.usage(scope, RULE_B).stream().filter(r -> r.objectId().equals("obj-src-9")).count());
 
         // Exactly 400 days after: the removed member and the removed rule go with their history; the live rule stays.
-        var onTime = repo.retain(ACTOR, NOW, removal.plusDays(400), scope);
+        var onTime = repo.retain(ACTOR, NOW, removal.plusDays(400), 90, 400, scope);
         assertEquals(1 + 2, onTime.cumulativeRows(), "the removed member and the two rows of the removed rule");
         assertEquals(1, onTime.coverageRows());
         assertEquals(1, onTime.ruleRows());
@@ -512,7 +512,7 @@ class RouLedgerStorageTest {
         assertEquals(registry, count("select count(*) from rou_ledger_upload where scope = '" + scope + "'"));
         // ... and go once nothing rests on them and the day is past the removal window.
         repo.replaceCoverage(ACTOR, scope, day, List.of());
-        var last = repo.retain(ACTOR, NOW, day.plusDays(400), scope);
+        var last = repo.retain(ACTOR, NOW, day.plusDays(400), 90, 400, scope);
         assertEquals(registry, last.uploads());
         assertEquals(0, count("select count(*) from rou_ledger_upload where scope = '" + scope + "'"));
     }
@@ -523,8 +523,78 @@ class RouLedgerStorageTest {
         LocalDate day = LocalDate.of(2025, 3, 1);
         repo.putUpload(ACTOR, upload("g1", scope, day, List.of("dev-1"), "S1", 91), rowsOne(day), List.of(), day);
         repo.fold(ACTOR, day.plusDays(40), scope);
-        assertEquals(0, repo.retain(ACTOR, NOW, day.plusDays(399), scope).uploads());
-        assertEquals(1, repo.retain(ACTOR, NOW, day.plusDays(400), scope).uploads());
+        assertEquals(0, repo.retain(ACTOR, NOW, day.plusDays(399), 90, 400, scope).uploads());
+        assertEquals(1, repo.retain(ACTOR, NOW, day.plusDays(400), 90, 400, scope).uploads());
+    }
+
+    // ---- retention windows are parameters (rou_ledger_settings: value_set_retention_days, removal_retention_days)
+
+    /** One sealed value set of {@code RULE_A} created {@code ageHours} hours before {@link #NOW}. */
+    private void valueSetAged(String scope, String name, long ageHours) {
+        ObservedValueSetSealer sealer = sealer();
+        Upload u = new Upload(name + "-" + scope, scope, TODAY, List.of(name), "S1", null, null, "UTC", hex(name.hashCode() & 0xffff),
+                NOW.minus(Duration.ofHours(ageHours)), 1, 1, 0, 0, Map.of());
+        repo.putUpload(ACTOR, u, List.of(), List.of(new ValueSetRow(RULE_A, Cell.SOURCE, 2, false, sealer.seal("198.51.100.0/24".getBytes(StandardCharsets.UTF_8)))), TODAY);
+    }
+
+    @Test
+    void theValueSetWindowIsAParameterAndDeletesExactlyTheRowsOlderThanIt() {
+        for (int[] window : new int[][] {{90, 1}, {30, 2}, {7, 3}}) {
+            String scope = scope();
+            valueSetAged(scope, "v-10", 10 * 24L);
+            valueSetAged(scope, "v-31", 31 * 24L);
+            valueSetAged(scope, "v-91", 91 * 24L);
+            var result = repo.retain(ACTOR, NOW, TODAY, window[0], 400, scope);
+            assertEquals(window[1], result.valueSets(), "window " + window[0] + " days");
+            assertEquals(3 - window[1], repo.valueSets(scope, RULE_A).size(), "window " + window[0] + " days");
+        }
+    }
+
+    @Test
+    void aValueSetWindowOfOneDayDeletesYesterdaysSetsButNeverTheCumulativeOrCoverageRowsOfALiveRule() {
+        String scope = scope();
+        LocalDate day = TODAY.minusDays(40);
+        repo.recordRule(ACTOR, scope, RULE_A, false, day);
+        repo.putUpload(ACTOR, upload("w1", scope, day, List.of("dev-1"), "S1", 2201), rowsOne(day), List.of(), day);
+        repo.replaceCoverage(ACTOR, scope, day, List.of(new CoverageRow(RULE_A, day, CoverageWord.COVERED, 0, SnapshotBasis.SNAPSHOT_IN_FORCE)));
+        repo.fold(ACTOR, TODAY, scope);
+        valueSetAged(scope, "v-25h", 25);
+        valueSetAged(scope, "v-12h", 12);
+        long cumulative = count("select count(*) from rou_ledger_cumulative where scope = '" + scope + "'");
+        long coverage = count("select count(*) from rou_ledger_coverage where scope = '" + scope + "'");
+        assertTrue(cumulative > 0 && coverage > 0);
+        var result = repo.retain(ACTOR, NOW, TODAY, 1, 400, scope);
+        assertEquals(1, result.valueSets());
+        assertEquals(0, result.cumulativeRows());
+        assertEquals(0, result.coverageRows());
+        assertEquals("v-12h-" + scope, repo.valueSets(scope, RULE_A).get(0).uploadId());
+        assertEquals(cumulative, count("select count(*) from rou_ledger_cumulative where scope = '" + scope + "'"));
+        assertEquals(coverage, count("select count(*) from rou_ledger_coverage where scope = '" + scope + "'"));
+    }
+
+    @Test
+    void theRemovalWindowIsAParameterAndDeletesExactlyTheMembersRemovedLongEnoughAgo() {
+        for (int[] window : new int[][] {{400, 1}, {100, 2}}) {
+            String scope = scope();
+            for (int ago : new int[] {99, 101, 401}) {
+                repo.recordMember(ACTOR, scope, RULE_A, Dimension.SOURCE, "obj-" + ago, TODAY.minusDays(500));
+                repo.markMemberRemoved(ACTOR, scope, RULE_A, Dimension.SOURCE, "obj-" + ago, TODAY.minusDays(ago));
+            }
+            var result = repo.retain(ACTOR, NOW, TODAY, 90, window[0], scope);
+            assertEquals(window[1], result.cumulativeRows(), "removal window " + window[0] + " days");
+            assertEquals(3 - window[1], count("select count(*) from rou_ledger_cumulative where scope = '" + scope + "'"));
+            assertEquals(1, count("select count(*) from rou_ledger_cumulative where scope = '" + scope + "' and object_id = 'obj-99'"),
+                "a member removed 99 days ago is below both windows");
+        }
+    }
+
+    @Test
+    void aWindowBelowOneDayIsRefusedAndDeletesNothing() {
+        String scope = scope();
+        valueSetAged(scope, "v-91", 91 * 24L);
+        assertThrows(IllegalArgumentException.class, () -> repo.retain(ACTOR, NOW, TODAY, 0, 400, scope));
+        assertThrows(IllegalArgumentException.class, () -> repo.retain(ACTOR, NOW, TODAY, 90, 0, scope));
+        assertEquals(1, repo.valueSets(scope, RULE_A).size());
     }
 
     @Test
@@ -724,7 +794,7 @@ class RouLedgerStorageTest {
         repo.markRuleRemoved(ACTOR, scope, RULE_B, removal);
         Map<String, Long> beforeRetention = deleteAudit(scope);
         // The value sets are 90 days old when "now" is 100 days after their creation.
-        var result = repo.retain(ACTOR, Instant.now().plus(Duration.ofDays(100)), removal.plusDays(400), scope);
+        var result = repo.retain(ACTOR, Instant.now().plus(Duration.ofDays(100)), removal.plusDays(400), 90, 400, scope);
         assertEquals(2, result.valueSets());
         assertTrue(result.cumulativeRows() > 0 && result.coverageRows() > 0 && result.ruleRows() > 0);
         Map<String, Long> after = deleteAudit(scope);
@@ -733,7 +803,7 @@ class RouLedgerStorageTest {
         assertEquals(beforeRetention.getOrDefault("rou_ledger_coverage", 0L) + result.coverageRows(), after.get("rou_ledger_coverage"));
         assertEquals(beforeRetention.getOrDefault("rou_ledger_rule", 0L) + result.ruleRows(), after.get("rou_ledger_rule"));
         // A pass that purges nothing writes nothing.
-        repo.retain(ACTOR, Instant.now().plus(Duration.ofDays(100)), removal.plusDays(400), scope);
+        repo.retain(ACTOR, Instant.now().plus(Duration.ofDays(100)), removal.plusDays(400), 90, 400, scope);
         assertEquals(after, deleteAudit(scope));
     }
 

@@ -173,3 +173,17 @@ it("offers Recurring, sends scheduleState=recurring and says each recurring obje
   const row = within(screen.getByRole("table", { name: "Policy objects" })).getByText("TIME-NIGHTLY-06").closest("tr") as HTMLElement;
   expect(row).toHaveTextContent("Not active now (outside its window) · recurring");
 });
+
+it("names the horizon the page was answered with in the Schedule state menu and the count sentence; 14 for an answer without one", async () => {
+  const withHorizon = (days?: number) => ({ ...timePage([timeRow("t1", "TIME-SOON-02", "active", { expiring: true, daysLeft: null, expiringHorizonDays: days })]), ...(days === undefined ? {} : { expiringHorizonDays: days }) });
+  const fetcher = vi.fn(async (url: string) => response(url.includes("scheduleState=expiring") ? { ...withHorizon(30), total: 4 } : withHorizon(30)));
+  vi.stubGlobal("fetch", fetcher);
+  mount();
+  const table = await screen.findByRole("table", { name: "Policy objects" });
+  expect(within(table).getByText("TIME-SOON-02").closest("tr")).toHaveTextContent("Expires within 30 days");
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Schedule state" }));
+  const options = within(await screen.findByRole("listbox")).getAllByRole("option").map(o => o.textContent);
+  expect(options).toEqual(["All", "Active now", "Not yet active", "Expired", "Expiring within 30 days", "Unknown", "Recurring"]);
+  fireEvent.click(screen.getByRole("option", { name: "Expiring within 30 days" }));
+  expect(await screen.findByRole("status", { name: "Schedule state count" })).toHaveTextContent("4 time objects expiring within 30 days in this container");
+});

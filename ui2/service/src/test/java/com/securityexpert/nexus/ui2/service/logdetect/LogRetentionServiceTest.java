@@ -18,7 +18,9 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Retention;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository;
 import com.securityexpert.nexus.ui2.service.logdetect.LogRetentionController;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
@@ -175,6 +177,153 @@ class LogRetentionServiceTest {
         var pass = service.runOnce(Duration.ofMinutes(1));
         assertEquals("PARTIAL", pass.status());
         assertEquals("PARTIAL", store.recorded.get("log_event_count")[2]);
+    }
+
+    // ------------------------------------------------------------ the retention ages are settings (V356)
+
+    private void storeAges(int rollUp, int keep) {
+        settings.settings = new Settings(true, null, null, null, false, false, Tuning.DEFAULTS, new Retention(rollUp, keep));
+    }
+
+    @Test
+    void theShortestAgesRollAFixtureDayOfTwentyDaysAndRemoveAFindingOfOneHundredDays() {
+        storeAges(14, 90);
+        store.dailyRows = 1;
+        store.coverage = 1;
+        service(2).runOnce(Duration.ofMinutes(1));
+        assertEquals(TODAY.minusDays(14), store.before.get("roll"));
+        assertTrue(TODAY.minusDays(20).isBefore(store.before.get("roll")), "a day 20 days old is rolled up");
+        assertTrue(TODAY.minusDays(100).isBefore(store.before.get("finding")), "a finding 100 days old is removed");
+        assertEquals(TODAY.minusDays(90), store.before.get("daily"));
+        assertEquals(TODAY.minusDays(90), store.before.get("coverage"));
+        assertEquals(TODAY.minusDays(90).atStartOfDay(java.time.ZoneId.of("Europe/Istanbul")).toInstant(), store.orphanBefore);
+    }
+
+    @Test
+    void theLongestAgesLeaveTheSameFixtureRowsAlone() {
+        storeAges(90, 730);
+        service(2).runOnce(Duration.ofMinutes(1));
+        assertEquals(TODAY.minusDays(90), store.before.get("roll"));
+        assertFalse(TODAY.minusDays(20).isBefore(store.before.get("roll")), "a day 20 days old stays in the evidence table");
+        assertTrue(TODAY.minusDays(100).isBefore(store.before.get("roll")), "only a day older than 90 days is rolled up");
+        assertEquals(TODAY.minusDays(730), store.before.get("finding"));
+        assertFalse(TODAY.minusDays(100).isBefore(store.before.get("finding")), "a finding 100 days old stays");
+    }
+
+    @Test
+    void theDefaultsReproduceTheCurrentBehaviourAndAnUntouchedRowHoldsThem() {
+        assertEquals(new Retention(30, 180), settings.settings().retention());
+        service(2).runOnce(Duration.ofMinutes(1));
+        assertEquals(TODAY.minusDays(30), store.before.get("roll"));
+        assertEquals(TODAY.minusDays(180), store.before.get("finding"));
+        assertEquals(30, LogRetentionService.EVENT_COUNT_DAYS);
+        assertEquals(180, LogRetentionService.KEEP_DAYS);
+        assertEquals("Kept: findings 180 days, event counts 30 days then daily", LogRetentionService.KEPT);
+    }
+
+    @Test
+    void aFailingSettingsReadRunsThePassWithTheDefaultsAndNeverSkipsIt() {
+        storeAges(14, 90);
+        // the first read is the switch, the second the ages: only the second fails
+        var failing = new InMemoryLogDetectionRepository() {
+            int reads;
+
+            @Override
+            public Settings settings() {
+                if (++reads == 2) throw new IllegalStateException("synthetic");
+                return super.settings();
+            }
+        };
+        failing.settings = settings.settings;
+        var pass = new LogRetentionService(store, failing, CLOCK, System::nanoTime, 2).runOnce(Duration.ofMinutes(1));
+        assertEquals("COMPLETE", pass.status());
+        assertEquals(TODAY.minusDays(30), store.before.get("roll"));
+        assertEquals(TODAY.minusDays(180), store.before.get("finding"));
+    }
+
+    @Test
+    void aStoredPairThatBreaksTheOrderIsNotUsed() {
+        storeAges(120, 100);
+        service(2).runOnce(Duration.ofMinutes(1));
+        assertEquals(TODAY.minusDays(30), store.before.get("roll"), "an impossible pair falls back to the defaults");
+        assertEquals(TODAY.minusDays(180), store.before.get("finding"));
+    }
+
+    @Test
+    void theKeptSentenceAndThePerTableWordsCarryTheValuesInForce() {
+        storeAges(45, 365);
+        var body = service(2).read().body();
+        assertEquals("Kept: findings 365 days, event counts 45 days then daily", body.get("kept"));
+        assertEquals(45, body.get("retention_event_count_days"));
+        assertEquals(365, body.get("retention_keep_days"));
+        @SuppressWarnings("unchecked")
+        var tables = (List<Map<String, Object>>) body.get("tables");
+        assertEquals("45 days, then rolled up to days", tables.get(0).get("retention"));
+        assertEquals("365 days", tables.get(1).get("retention"));
+        assertEquals("365 days; an OPEN finding is kept", tables.get(2).get("retention"));
+        assertEquals("365 days; kept with a finding that is kept", tables.get(3).get("retention"));
+        assertEquals("365 days", tables.get(4).get("retention"));
+        for (var t : tables) {
+            assertFalse(String.valueOf(t.get("retention")).matches(".*\\b(30|180)\\b.*"), "no stale literal: " + t.get("retention"));
+        }
+    }
+
+    @Test
+    void theReadFallsBackToTheDefaultSentenceWhenTheSettingsCannotBeRead() {
+        settings.failNextSettingsReads = 1;
+        var body = service(2).read().body();
+        assertEquals("Kept: findings 180 days, event counts 30 days then daily", body.get("kept"));
+    }
+
+    @Test
+    void aChangedSettingIsReadByTheNextPassNotInTheMiddleOfOne() {
+        // the pass reads the ages once at its start: a write made while its batches run changes nothing until the next pass
+        store.rollRows = 6;
+        var wrapped = new LogRetentionService(new LogRetentionRepository() {
+            @Override
+            public Rolled rollUpEventCounts(LocalDate beforeDay, int maxRows) {
+                storeAges(90, 730); // the operator saves while the pass runs
+                return store.rollUpEventCounts(beforeDay, maxRows);
+            }
+
+            @Override
+            public int deleteDailyBefore(String actor, LocalDate beforeDay, int maxRows) {
+                return store.deleteDailyBefore(actor, beforeDay, maxRows);
+            }
+
+            @Override
+            public FindingsRemoved deleteFindingsBefore(String actor, LocalDate beforeDay, int maxFindings) {
+                return store.deleteFindingsBefore(actor, beforeDay, maxFindings);
+            }
+
+            @Override
+            public int deleteOrphanActionsBefore(String actor, Instant before, int maxRows) {
+                return store.deleteOrphanActionsBefore(actor, before, maxRows);
+            }
+
+            @Override
+            public int deleteCoverageBefore(String actor, LocalDate beforeDay, int maxRows) {
+                return store.deleteCoverageBefore(actor, beforeDay, maxRows);
+            }
+
+            @Override
+            public void recordPass(String table, Instant at, long removed, long rolled, String outcome) {
+                store.recordPass(table, at, removed, rolled, outcome);
+            }
+
+            @Override
+            public List<TableState> states() {
+                return store.states();
+            }
+        }, settings, CLOCK, System::nanoTime, 2);
+        storeAges(14, 90);
+        wrapped.runOnce(Duration.ofMinutes(1));
+        assertEquals(TODAY.minusDays(14), store.before.get("roll"), "the whole pass used the ages it read at its start");
+        assertEquals(TODAY.minusDays(90), store.before.get("finding"));
+        store.before.clear();
+        wrapped.runOnce(Duration.ofMinutes(1));
+        assertEquals(TODAY.minusDays(90), store.before.get("roll"), "the next pass reads the new ages");
+        assertEquals(TODAY.minusDays(730), store.before.get("finding"));
     }
 
     @Test

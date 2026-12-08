@@ -23,6 +23,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingQuery;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Pointer;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Retention;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
@@ -55,6 +56,8 @@ public final class LogFindingReadService {
     /** The tuning keys of the settings write and read, in screen order. */
     static final List<String> TUNING_KEYS = List.of("fleet_finding_min_devices", "budget_median_device_week",
             "budget_p95_device_week", "budget_fleet_day");
+    /** The retention keys (V356), in screen order: the roll-up age and the keep age, in days. */
+    static final List<String> RETENTION_KEYS = List.of("retention_event_count_days", "retention_keep_days");
     private static final Pattern FINDING_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final int MAX_NOTE = 500;
@@ -806,6 +809,10 @@ public final class LogFindingReadService {
         m.put("budget_p95_device_week", t.budgetP95DeviceWeek());
         m.put("budget_fleet_day", t.budgetFleetDay());
         m.put("tuning_limits", tuningLimits());
+        Retention ret = s.retention();
+        m.put("retention_event_count_days", ret.eventCountDays());
+        m.put("retention_keep_days", ret.keepDays());
+        m.put("retention_limits", retentionLimits());
         m.put("updated_at", iso(s.updatedAt()));
         m.put("updated_by", s.updatedBy() == null ? null : "recorded");
         return m;
@@ -824,6 +831,15 @@ public final class LogFindingReadService {
         return limits;
     }
 
+    /** The default and the technical range of each retention age, in days: what the screen shows beside the live value. */
+    private static Map<String, Object> retentionLimits() {
+        Map<String, Object> limits = new LinkedHashMap<>();
+        limits.put("retention_event_count_days", limit(Retention.DEFAULT_EVENT_COUNT_DAYS, Retention.MIN_EVENT_COUNT_DAYS,
+                Retention.MAX_EVENT_COUNT_DAYS));
+        limits.put("retention_keep_days", limit(Retention.DEFAULT_KEEP_DAYS, Retention.MIN_KEEP_DAYS, Retention.MAX_KEEP_DAYS));
+        return limits;
+    }
+
     private static Map<String, Object> limit(int def, int min, int max) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("default", def);
@@ -834,6 +850,8 @@ public final class LogFindingReadService {
 
     private static int[] rangeOf(String key) {
         return switch (key) {
+            case "retention_event_count_days" -> new int[] {Retention.MIN_EVENT_COUNT_DAYS, Retention.MAX_EVENT_COUNT_DAYS};
+            case "retention_keep_days" -> new int[] {Retention.MIN_KEEP_DAYS, Retention.MAX_KEEP_DAYS};
             case "fleet_finding_min_devices" -> new int[] {Tuning.MIN_FLEET_FINDING_MIN_DEVICES, Tuning.MAX_FLEET_FINDING_MIN_DEVICES};
             case "budget_median_device_week" -> new int[] {Tuning.MIN_BUDGET_MEDIAN_DEVICE_WEEK, Tuning.MAX_BUDGET_MEDIAN_DEVICE_WEEK};
             case "budget_p95_device_week" -> new int[] {Tuning.MIN_BUDGET_P95_DEVICE_WEEK, Tuning.MAX_BUDGET_P95_DEVICE_WEEK};
@@ -853,6 +871,10 @@ public final class LogFindingReadService {
      * {@code budget_p95_device_week}, {@code budget_fleet_day}) are patch fields too: whole numbers inside their range (the
      * refusal names the range, never the input), the median not above the effective p95; a value equal to the stored one is
      * not written. They change what the fleet view and the budget counters compare against, never what a finding is.</p>
+     *
+     * <p>The two retention ages (V356: {@code retention_event_count_days} 14 to 90, {@code retention_keep_days} 90 to 730) are
+     * patch fields as well: whole numbers inside their range, and the merged result must keep the roll-up age at or below the
+     * keep age (the refusal names both values). The next daily pass uses them; lowering one removes rows the next pass reaches.</p>
      */
     public Answer updateSettings(String actorFingerprint, Map<String, Object> body) {
         if (actorFingerprint == null || actorFingerprint.isBlank()) {
@@ -861,16 +883,17 @@ public final class LogFindingReadService {
         boolean switchKeys = body != null && (body.containsKey("enabled") || body.containsKey("p2_enabled")
                 || body.containsKey("notify_critical"));
         boolean tuningKeys = body != null && TUNING_KEYS.stream().anyMatch(body::containsKey);
-        if (body == null || body.isEmpty() || (!switchKeys && !tuningKeys)) {
+        boolean retentionKeys = body != null && RETENTION_KEYS.stream().anyMatch(body::containsKey);
+        if (body == null || body.isEmpty() || (!switchKeys && !tuningKeys && !retentionKeys)) {
             return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID",
-                    "The body must carry enabled, p2_enabled or notify_critical (true or false), or a tuning number.");
+                    "The body must carry enabled, p2_enabled or notify_critical (true or false), a tuning number or a retention age.");
         }
         if (body.containsKey("shadow_days") && !switchKeys) {
             return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", "shadow_days: send it together with enabled.");
         }
         for (String key : body.keySet()) {
             if (!key.equals("enabled") && !key.equals("shadow_days") && !key.equals("p2_enabled") && !key.equals("notify_critical")
-                    && !TUNING_KEYS.contains(key)) {
+                    && !TUNING_KEYS.contains(key) && !RETENTION_KEYS.contains(key)) {
                 return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", key + ": not a log detection setting");
             }
         }
@@ -906,6 +929,25 @@ public final class LogFindingReadService {
                     : "budget_p95_device_week: must not be below budget_median_device_week");
         }
         Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3]);
+        Retention currentRetention = current.retention();
+        int[] wantedAges = {currentRetention.eventCountDays(), currentRetention.keepDays()};
+        for (int i = 0; i < RETENTION_KEYS.size(); i++) {
+            String key = RETENTION_KEYS.get(i);
+            if (!body.containsKey(key)) continue;
+            int[] range = rangeOf(key);
+            Object v = body.get(key);
+            if (!(v instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue()) || n.doubleValue() < range[0]
+                    || n.doubleValue() > range[1]) {
+                return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID",
+                        key + ": must be a whole number of days from " + range[0] + " to " + range[1]);
+            }
+            wantedAges[i] = n.intValue();
+        }
+        if (wantedAges[0] > wantedAges[1]) {
+            return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", "retention_event_count_days (" + wantedAges[0]
+                    + "): must not be above retention_keep_days (" + wantedAges[1] + ")");
+        }
+        Retention wantedRetention = new Retention(wantedAges[0], wantedAges[1]);
         boolean enabled = body.containsKey("enabled") ? (Boolean) body.get("enabled") : current.enabled();
         boolean notifyCritical = body.containsKey("notify_critical") ? (Boolean) body.get("notify_critical") : current.notifyCritical();
         boolean p2Enabled = body.containsKey("p2_enabled") ? (Boolean) body.get("p2_enabled") : current.p2Enabled();
@@ -935,6 +977,9 @@ public final class LogFindingReadService {
         if (tuningKeys && !wantedTuning.equals(currentTuning)) {
             repository.writeTuning(actorFingerprint, wantedTuning);
             tuning.invalidate();
+        }
+        if (retentionKeys && !wantedRetention.equals(currentRetention)) {
+            repository.writeRetention(actorFingerprint, wantedRetention);
         }
         return Answer.ok(settings());
     }

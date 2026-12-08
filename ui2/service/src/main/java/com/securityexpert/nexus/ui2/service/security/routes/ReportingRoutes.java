@@ -22,7 +22,10 @@ public final class ReportingRoutes {
             Map.entry("GET /api/v2/reports/runs", ActionRegistry.REPORT_READ),
             Map.entry("GET /api/v2/reports/runs/*", ActionRegistry.REPORT_READ),
             Map.entry("POST /api/v2/reports/runs", ActionRegistry.REPORT_GENERATE),
-            Map.entry("GET /api/v2/reports/runs/*/download", ActionRegistry.REPORT_GENERATE));
+            Map.entry("GET /api/v2/reports/runs/*/download", ActionRegistry.REPORT_GENERATE),
+            // The retention days of generated report files (A3, amendment 2026-12-05): read like the catalogue, write security_admin.
+            Map.entry("GET /api/v2/reports/settings", ActionRegistry.REPORT_READ),
+            Map.entry("PUT /api/v2/reports/settings", ActionRegistry.REPORT_SETTINGS_WRITE));
 
     private ReportingRoutes() {
     }

@@ -226,8 +226,13 @@ export function shadowNote(shadow: boolean, until: string | null): string | null
 // ---------------------------------------------------------------------------------------------------------------
 // Suppression of a finding rule on chosen devices (design section 7.3).
 
-/** What the log detection keeps (design section 8.5, PROVISIONAL values; the server's retention read carries the same sentence). */
-export const LOG_RETENTION_NOTE = "Kept: findings 180 days, event counts 30 days then daily";
+/** The sentence for the default ages (design section 8.5), used only when the server's retention read has no `kept` sentence. */
+export const LOG_RETENTION_FALLBACK_NOTE = "Kept: findings 180 days, event counts 30 days then daily";
+
+/** What the log detection keeps: the server's sentence (built from the retention ages in force), else the default-ages text. */
+export function logRetentionNote(kept: string | null | undefined): string {
+  return typeof kept === "string" && kept.trim() !== "" ? kept : LOG_RETENTION_FALLBACK_NOTE;
+}
 
 export const SUPPRESSION_MAX_DAYS = 90;
 export const SUPPRESSION_MAX_REASON = 500;

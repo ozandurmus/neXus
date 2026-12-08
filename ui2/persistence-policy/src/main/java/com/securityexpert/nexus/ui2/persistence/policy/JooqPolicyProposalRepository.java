@@ -3,8 +3,11 @@ package com.securityexpert.nexus.ui2.persistence.policy;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -25,6 +28,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 public final class JooqPolicyProposalRepository implements PolicyProposalRepository {
     public static final String WRITE_ACTION = "policy_proposal_write";
     public static final String APPROVE_ACTION = "policy_proposal_approve";
+    public static final String OBSERVE_ACTION = "policy_proposal_observe";
 
     private static final String HEADER_COLUMNS = "proposal_id::text as proposal_id, correlation_id::text as correlation_id, policy_id, "
             + "source_id, container_id, vendor, title, change_ticket_ref, summary_note, snapshot_collected_at, snapshot_complete, "
@@ -123,6 +127,13 @@ public final class JooqPolicyProposalRepository implements PolicyProposalReposit
     @Override
     public Transition transition(String actor, String proposalId, Set<String> fromStates, String toState,
             Function<Proposal, String> digestOf, String expectedDigestHex, String reason, Instant at) {
+        return transition(actor, proposalId, fromStates, toState, digestOf, expectedDigestHex, reason, at, null);
+    }
+
+    @Override
+    public Transition transition(String actor, String proposalId, Set<String> fromStates, String toState,
+            Function<Proposal, String> digestOf, String expectedDigestHex, String reason, Instant at,
+            Instant eventSnapshotCollectedAt) {
         Optional<HeaderRow> current = find(proposalId).map(Proposal::header);
         if (current.isEmpty()) return new Transition(TransitionOutcome.NOT_FOUND, null);
         String action = APPROVED.equals(toState) || REJECTED.equals(toState) ? APPROVE_ACTION : WRITE_ACTION;
@@ -139,12 +150,92 @@ public final class JooqPolicyProposalRepository implements PolicyProposalReposit
             if (SUBMITTED.equals(stored.header().state()) && APPROVED.equals(toState) && pinned != null && !pinned.equalsIgnoreCase(digest)) {
                 return new Transition(TransitionOutcome.DIGEST_MISMATCH, null);
             }
-            return new Transition(TransitionOutcome.DONE, applyTransition(dsl, actor, stored, toState, digest, reason, at));
+            return new Transition(TransitionOutcome.DONE, applyTransition(dsl, actor, stored, toState, digest, reason, at,
+                    eventSnapshotCollectedAt));
         });
+    }
+
+    @Override
+    public List<String> policiesWithApprovedProposals() {
+        return transactions.inTransaction(dsl -> dsl.fetch(
+                "select distinct policy_id from policy_change_proposal where state = 'APPROVED' order by policy_id")
+                .map(r -> r.get("policy_id", String.class)));
+    }
+
+    @Override
+    public List<Proposal> listApproved(String policyId) {
+        return transactions.inTransaction(dsl -> {
+            List<HeaderRow> headers = dsl.fetch("select " + HEADER_COLUMNS
+                    + " from policy_change_proposal where policy_id = {0} and state = 'APPROVED' "
+                    + "order by created_at desc, proposal_id limit " + MAX_LIST, policyId)
+                    .map(JooqPolicyProposalRepository::header);
+            List<Proposal> out = new ArrayList<>(headers.size());
+            for (HeaderRow h : headers) {
+                List<ItemRow> items = dsl.fetch("select " + ITEM_COLUMNS
+                        + " from policy_change_proposal_item where proposal_id = cast({0} as uuid) order by step_order",
+                        h.proposalId()).map(JooqPolicyProposalRepository::item);
+                out.add(new Proposal(h, items));
+            }
+            return out;
+        });
+    }
+
+    @Override
+    public Optional<Proposal> recordObservation(String actor, String proposalId, String observationState, List<ObservedItem> items,
+            Instant snapshotCollectedAt, Instant occurredAt) {
+        Optional<Proposal> precheck = find(proposalId);
+        if (precheck.isEmpty() || !APPROVED.equals(precheck.get().header().state())) return Optional.empty();
+        if (!observationChanged(precheck.get(), observationState, items)) return precheck;
+        return audited.inTransaction(actor, OBSERVE_ACTION, precheck.get().header().correlationId(), dsl -> {
+            Optional<String> state = lockedState(dsl, proposalId);
+            if (state.isEmpty() || !APPROVED.equals(state.get())) return Optional.<Proposal>empty();
+            Proposal stored = load(dsl, proposalId).orElseThrow();
+            if (!observationChanged(stored, observationState, items)) return Optional.of(stored);
+            dsl.execute("update policy_change_proposal set observation_state = {1} where proposal_id = cast({0} as uuid)",
+                    proposalId, observationState);
+            Map<String, ItemRow> existingById = new HashMap<>();
+            for (ItemRow row : stored.items()) existingById.put(row.itemId(), row);
+            for (ObservedItem next : items) {
+                ItemRow old = existingById.get(next.itemId());
+                if (old == null || itemSame(old, next)) continue;
+                dsl.execute("update policy_change_proposal_item set item_observation = {2}, observed_at = {3} "
+                        + "where proposal_id = cast({0} as uuid) and item_id = cast({1} as uuid)",
+                        proposalId, next.itemId(), next.itemObservation(), utc(next.observedAt()));
+            }
+            appendEvent(dsl, proposalId, "OBSERVATION_RECORDED", APPROVED, APPROVED, actor,
+                    stored.header().proposalDigestHex(), snapshotCollectedAt, stored.items().size(),
+                    stored.header().correlationId(), occurredAt);
+            return load(dsl, proposalId);
+        });
+    }
+
+    private static boolean observationChanged(Proposal stored, String observationState, List<ObservedItem> items) {
+        if (!Objects.equals(stored.header().observationState(), observationState)) return true;
+        Map<String, ItemRow> existingById = new HashMap<>();
+        for (ItemRow row : stored.items()) existingById.put(row.itemId(), row);
+        for (ObservedItem next : items) {
+            ItemRow old = existingById.get(next.itemId());
+            if (old != null && !itemSame(old, next)) return true;
+        }
+        return false;
+    }
+
+    private static boolean itemSame(ItemRow old, ObservedItem next) {
+        return Objects.equals(old.itemObservation(), next.itemObservation())
+                && Objects.equals(micros(old.observedAt()), micros(next.observedAt()));
+    }
+
+    private static Instant micros(Instant i) {
+        return i == null ? null : i.truncatedTo(ChronoUnit.MICROS);
     }
 
     private static Proposal applyTransition(DSLContext dsl, String actor, Proposal stored, String toState, String digest, String reason,
             Instant at) {
+        return applyTransition(dsl, actor, stored, toState, digest, reason, at, null);
+    }
+
+    private static Proposal applyTransition(DSLContext dsl, String actor, Proposal stored, String toState, String digest, String reason,
+            Instant at, Instant eventSnapshotCollectedAt) {
         String id = stored.header().proposalId();
         String from = stored.header().state();
         switch (toState) {
@@ -160,7 +251,8 @@ public final class JooqPolicyProposalRepository implements PolicyProposalReposit
             default -> throw new IllegalArgumentException("unsupported target state " + toState);
         }
         boolean digestEvent = SUBMITTED.equals(toState) || APPROVED.equals(toState);
-        appendEvent(dsl, id, toState, from, toState, actor, digestEvent ? digest : null, stored.header().snapshotCollectedAt(),
+        Instant eventSnap = eventSnapshotCollectedAt != null ? eventSnapshotCollectedAt : stored.header().snapshotCollectedAt();
+        appendEvent(dsl, id, toState, from, toState, actor, digestEvent ? digest : null, eventSnap,
                 stored.items().size(), stored.header().correlationId(), at);
         return load(dsl, id).orElseThrow();
     }

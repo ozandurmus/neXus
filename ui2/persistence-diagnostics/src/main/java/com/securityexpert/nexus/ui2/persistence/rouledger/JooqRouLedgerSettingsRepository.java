@@ -32,21 +32,25 @@ public final class JooqRouLedgerSettingsRepository implements RouLedgerSettingsR
     }
 
     @Override
-    public Settings write(String actorFingerprint, long maxRows, long maxBytes) {
+    public Settings write(String actorFingerprint, long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays) {
         return audited.inTransaction(actorFingerprint, ACTION, dsl -> {
-            dsl.execute("insert into rou_ledger_settings(settings_id, max_rows, max_bytes, updated_at, updated_by) "
-                    + "values ('default', cast({0} as bigint), cast({1} as bigint), now(), {2}) on conflict (settings_id) do update set "
-                    + "max_rows = excluded.max_rows, max_bytes = excluded.max_bytes, updated_at = now(), updated_by = excluded.updated_by",
-                    maxRows, maxBytes, actorFingerprint);
+            dsl.execute("insert into rou_ledger_settings(settings_id, max_rows, max_bytes, value_set_retention_days, removal_retention_days, "
+                    + "updated_at, updated_by) values ('default', cast({0} as bigint), cast({1} as bigint), cast({2} as integer), "
+                    + "cast({3} as integer), now(), {4}) on conflict (settings_id) do update set "
+                    + "max_rows = excluded.max_rows, max_bytes = excluded.max_bytes, "
+                    + "value_set_retention_days = excluded.value_set_retention_days, removal_retention_days = excluded.removal_retention_days, "
+                    + "updated_at = now(), updated_by = excluded.updated_by",
+                    maxRows, maxBytes, valueSetRetentionDays, removalRetentionDays, actorFingerprint);
             return select(dsl).orElseThrow(() -> new IllegalStateException("rou_ledger_settings row missing after write"));
         });
     }
 
     private static Optional<Settings> select(DSLContext dsl) {
-        return dsl.fetchOptional("select max_rows, max_bytes, updated_at, updated_by from rou_ledger_settings where settings_id = 'default'")
+        return dsl.fetchOptional("select max_rows, max_bytes, value_set_retention_days, removal_retention_days, updated_at, updated_by from rou_ledger_settings where settings_id = 'default'")
                 .map(r -> {
                     OffsetDateTime at = r.get("updated_at", OffsetDateTime.class);
                     return new Settings(r.get("max_rows", Long.class), r.get("max_bytes", Long.class),
+                            r.get("value_set_retention_days", Integer.class), r.get("removal_retention_days", Integer.class),
                             at == null ? null : at.toInstant(), r.get("updated_by", String.class));
                 });
     }

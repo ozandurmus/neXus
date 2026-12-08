@@ -50,6 +50,8 @@ class ReportsCliParityTest {
         table.put("GET /runs", new String[] {"report-runs"});
         table.put("GET /runs/{id}", new String[] {"report-run", RUN});
         table.put("GET /runs/{id}/download", new String[] {"report-download", RUN, "<dest>"});
+        table.put("GET /settings", new String[] {"report-settings"});
+        table.put("PUT /settings", new String[] {"report-settings-set", "retention_days=7"});
         return table;
     }
 
@@ -111,7 +113,7 @@ class ReportsCliParityTest {
     }
 
     @Test
-    @DisplayName("every route of the reports controller has a CLI command that sends that method and route, with the CSRF header on POST")
+    @DisplayName("every route of the reports controller has a CLI command that sends that method and route, with the CSRF header on every write")
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
@@ -131,7 +133,7 @@ class ReportsCliParityTest {
                 }
                 Seen call = one(cli, seen, args);
                 assertEquals(row.getKey(), call.route(), "the command for " + row.getKey() + " must send exactly that route");
-                if (row.getKey().startsWith("POST ")) assertEquals("csrf-9", call.csrf(), "a POST must carry the session's CSRF token: " + row.getKey());
+                if (!row.getKey().startsWith("GET ")) assertEquals("csrf-9", call.csrf(), "a POST must carry the session's CSRF token: " + row.getKey());
             }
         });
     }
@@ -161,6 +163,30 @@ class ReportsCliParityTest {
             assertEquals(ZM01, one(cli, seen, "report-generate", ZM01).body());
             assertEquals(json, one(cli, seen, "report-generate", "@" + file).body());
             assertEquals(json, one(cli, seen, "report-preview", "@" + file).body());
+        });
+    }
+
+    @Test
+    @DisplayName("report-settings-set sends the number as given (the server holds the bounds) and default asks the server for its default first")
+    void settingsSet(@TempDir Path home) throws Exception {
+        withServer(home, "{\"retention_days\":30,\"default_days\":30,\"min_days\":1,\"max_days\":365}", (cli, seen) -> {
+            Seen set = one(cli, seen, "report-settings-set", "retention_days=7");
+            assertEquals("PUT /settings", set.route());
+            assertEquals("{\"retention_days\":7}", set.body());
+            assertEquals("csrf-9", set.csrf());
+            // outside the server's bounds: still sent, the server refuses it with its own words
+            assertEquals("{\"retention_days\":366}", one(cli, seen, "report-settings-set", "retention_days=366").body());
+            assertEquals("{\"retention_days\":0}", one(cli, seen, "report-settings-set", "retention_days=0").body());
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"report-settings-set", "retention_days=default"}));
+            assertEquals(List.of("GET /settings", "PUT /settings"), seen.stream().map(Seen::route).toList());
+            assertEquals("{\"retention_days\":30}", seen.get(1).body());
+            assertEquals("", one(cli, seen, "report-settings").body());
+        });
+        // a server that does not name its default: nothing is written
+        withServer(home, "{\"retention_days\":30}", (cli, seen) -> {
+            assertEquals(2, cli.run(new String[] {"report-settings-set", "retention_days=default"}));
+            assertEquals(List.of("GET /settings"), seen.stream().map(Seen::route).toList());
         });
     }
 
@@ -203,6 +229,15 @@ class ReportsCliParityTest {
                 new String[] {"report-preview"},
                 new String[] {"report-preview", ZM01, "extra"},
                 new String[] {"report-generate"},
+                new String[] {"report-settings", "extra"},
+                new String[] {"report-settings-set"},
+                new String[] {"report-settings-set", "retention_days"},
+                new String[] {"report-settings-set", "retention_days=abc"},
+                new String[] {"report-settings-set", "retention_days=-1"},
+                new String[] {"report-settings-set", "retention_days=7.5"},
+                new String[] {"report-settings-set", "retention_days="},
+                new String[] {"report-settings-set", "days=7"},
+                new String[] {"report-settings-set", "retention_days=7", "extra"},
                 new String[] {"report-download"},
                 new String[] {"report-download", RUN},
                 new String[] {"report-download", "not-an-id", dest},

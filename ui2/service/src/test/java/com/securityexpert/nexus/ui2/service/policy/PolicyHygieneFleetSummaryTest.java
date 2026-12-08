@@ -86,6 +86,28 @@ class PolicyHygieneFleetSummaryTest {
         assertEquals(2, rows.get(0).get("rules"));
     }
 
+    @Test void aChangedExpiringHorizonMakesEveryCountPendingUntilItIsReanalysedAndTheViewNamesTheHorizon() {
+        var v1 = meta("p1", "c1", "2026-11-01T10:00:00Z");
+        var rule = PolicyHygieneTest.rule("r1", "net", "port", "allow", false);
+        doReturn(List.of(v1)).when(query).catalog();
+        doReturn(Optional.of(snapshot(v1, List.of(rule)))).when(query).find(anyString());
+        var summary = new PolicyHygieneFleetSummary(query);
+        assertTrue(summary.refreshNext());
+        assertFalse(summary.refreshNext());
+        assertEquals(14, summary.view().get("expiringHorizonDays"));
+        assertEquals(0, summary.view().get("pending"));
+
+        query.setExpiringHorizon(() -> java.time.Duration.ofDays(30));
+        assertEquals(30, summary.view().get("expiringHorizonDays"));
+        assertEquals(1, summary.view().get("pending"), "the old counts were computed with another horizon: never served as the new one");
+        assertTrue(summary.refreshNext(), "the container is analysed again, snapshots unchanged");
+        assertEquals(0, summary.view().get("pending"));
+        assertFalse(summary.refreshNext());
+        verify(query, times(2)).hygieneReport(any(), anyInt());
+        @SuppressWarnings("unchecked") var rows = (List<Map<String, Object>>) summary.view().get("containers");
+        assertEquals("READY", rows.get(0).get("state"));
+    }
+
     @Test void aFailedContainerStaysPendingAndNeverShowsZeros() {
         var a = meta("p1", "c1", "2026-11-01T10:00:00Z");
         doReturn(List.of(a)).when(query).catalog();
@@ -683,8 +705,8 @@ class PolicyHygieneFleetSummaryTest {
         @SuppressWarnings("unchecked")
         var masked = (Map<String, Object>) PolicyPrivacy.mask(summary.view(), "", new TopologyNamePseudonymizer(new byte[32]), new SubnetPreservingIpMasker(new byte[32]));
         var rowDetail = detail(((List<?>) masked.get("containers")).get(0));
-        assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z"), rowDetail);
-        assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z"), masked.get("expiredDetailTotals"));
+        assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z", "expiringHorizonDays", 14), rowDetail);
+        assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z", "expiringHorizonDays", 14), masked.get("expiredDetailTotals"));
         assertFalse(new ObjectMapper().writeValueAsString(masked).contains("Withheld"));
     }
 }

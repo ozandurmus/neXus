@@ -89,6 +89,12 @@ const storedSettings: LogDetectionSettings = {
     budget_p95_device_week: { default: 5, min: 1, max: 50 },
     budget_fleet_day: { default: 20, min: 1, max: 500 },
   },
+  retention_event_count_days: 30,
+  retention_keep_days: 180,
+  retention_limits: {
+    retention_event_count_days: { default: 30, min: 14, max: 90 },
+    retention_keep_days: { default: 180, min: 90, max: 730 },
+  },
   updated_at: "2026-11-25T10:00:00Z",
   updated_by: "recorded",
 };

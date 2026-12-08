@@ -16,6 +16,13 @@ final class PolicyRuleMetrics {
         return time(rule, objects, now, vendor, new int[]{2048});
     }
     static Time time(Rule rule, Map<String, PolicyObject> objects, Instant now, String vendor, int[] budget) {
+        return time(rule, objects, now, vendor, budget, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
+    }
+    static Time time(Rule rule, Map<String, PolicyObject> objects, Instant now, String vendor, java.time.Duration horizon) {
+        return time(rule, objects, now, vendor, new int[]{2048}, horizon);
+    }
+    /** {@code horizon} only decides how far ahead "expiring" looks; "expired" and the unknown-zone margin do not depend on it. */
+    static Time time(Rule rule, Map<String, PolicyObject> objects, Instant now, String vendor, int[] budget, java.time.Duration horizon) {
         List<String> refs = new ArrayList<>(rule.extras().getOrDefault("time", List.of()));
         refs.addAll(rule.extras().getOrDefault("schedule", List.of()));
         // A0-FG-5: a FortiGate policy whose schedule was not collected has no default schedule; it is never read as "always".
@@ -35,7 +42,7 @@ final class PolicyRuleMetrics {
                 : !known || states.isEmpty() || states.contains("unknown") ? "unknown"
                 : states.contains("upcoming") ? "upcoming" : "expired";
         // Union: expiry is meaningful only when every alternative has a finite end.
-        boolean expiring = known && !schedules.isEmpty() && schedules.stream().allMatch(s -> s.expiring(now) || s.status(now).equals("expired")) && !status.equals("expired");
+        boolean expiring = known && !schedules.isEmpty() && schedules.stream().allMatch(s -> s.expiring(now, horizon) || s.status(now).equals("expired")) && !status.equals("expired");
         // The time zone alone explains an "unknown" when no schedule is unreadable for another reason (those keep the incomplete-evidence reading).
         boolean zoneUnknown = status.equals("unknown") && known && schedules.stream().anyMatch(s -> s.zoneOnlyUnknown(now))
                 && schedules.stream().allMatch(s -> !s.status(now).equals("unknown") || s.zoneOnlyUnknown(now));

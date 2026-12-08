@@ -13,6 +13,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportRunStore;
+import com.securityexpert.nexus.ui2.persistence.report.JooqReportSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.service.failover.CpFailoverService;
 import com.securityexpert.nexus.ui2.service.lifecycle.LifecycleService;
@@ -31,6 +32,7 @@ import com.securityexpert.nexus.ui2.service.report.ReportAccess;
 import com.securityexpert.nexus.ui2.service.report.ReportDocumentMasker;
 import com.securityexpert.nexus.ui2.service.report.ReportExecutor;
 import com.securityexpert.nexus.ui2.service.report.ReportService;
+import com.securityexpert.nexus.ui2.service.report.ReportSettingsService;
 import com.securityexpert.nexus.ui2.service.report.ZoneMatrixEvidenceReportBuilder;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
@@ -78,7 +80,8 @@ public class ReportConfiguration {
                         .withPolicyProposals(policyProposalSource(policyProposals.getIfAvailable(), policyQueries.getIfAvailable())),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
-                new ReportAccess(rbac, registry), Clock.systemUTC());
+                new ReportAccess(rbac, registry), Clock.systemUTC(),
+                new ReportSettingsService(new JooqReportSettingsRepository(transactionBoundary), Clock.systemUTC()));
         try {
             int recovered = service.recoverInterrupted();
             if (recovered > 0) LOG.info("[REPORTS] " + recovered + " run(s) left open by a restart marked FAILED");

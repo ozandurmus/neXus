@@ -19,7 +19,7 @@ final class FakeRouLedgerSettingsRepository implements RouLedgerSettingsReposito
 
     FakeRouLedgerSettingsRepository(Clock clock, long rows, long bytes) {
         this(clock);
-        this.stored = new Settings(rows, bytes, clock.instant(), "seed");
+        this.stored = new Settings(rows, bytes, 90, 400, clock.instant(), "seed");
     }
 
     @Override public Optional<Settings> read() {
@@ -28,9 +28,9 @@ final class FakeRouLedgerSettingsRepository implements RouLedgerSettingsReposito
         return Optional.ofNullable(stored);
     }
 
-    @Override public Settings write(String actorFingerprint, long maxRows, long maxBytes) {
-        writes.add(actorFingerprint + ":" + maxRows + ":" + maxBytes);
-        stored = new Settings(maxRows, maxBytes, clock.instant(), actorFingerprint);
+    @Override public Settings write(String actorFingerprint, long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays) {
+        writes.add(actorFingerprint + ":" + maxRows + ":" + maxBytes + ":" + valueSetRetentionDays + ":" + removalRetentionDays);
+        stored = new Settings(maxRows, maxBytes, valueSetRetentionDays, removalRetentionDays, clock.instant(), actorFingerprint);
         return stored;
     }
 }

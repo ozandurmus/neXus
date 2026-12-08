@@ -51,6 +51,8 @@ public final class PolicyPrivacy {
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
+        if (key.equals("recertification")) return maskRecertificationSeam(value);
+        if (key.equals("recertificationBadge")) return maskRecertificationBadge(value, names, ips);
         if (key.equals("crossedProof")) return value instanceof List<?> proofs ? maskCrossedProof(proofs, names) : List.of();
         if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
@@ -233,6 +235,8 @@ public final class PolicyPrivacy {
         if (key.equals("evidenceCodes") || key.equals("policyWarnings") || key.equals("droppedStepOrders")) return text.matches("[A-Za-z0-9_:.-]{1,64}") ? text : "UNKNOWN";
         if (key.equals("productModule")) return text.equals("policy") ? text : "UNKNOWN";
         if (key.equals("driftReason")) return PROPOSAL_DRIFT_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("recertificationState")) return PolicyRecertificationBridge.STATES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("recertificationReason")) return PolicyRecertificationBridge.validReasonToken(text) ? text : "UNKNOWN";
         if (Set.of("snapshotCollectedAt", "submittedAt", "approvedAt", "rejectedAt", "withdrawnAt", "occurredAt").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
@@ -362,6 +366,39 @@ public final class PolicyPrivacy {
         Map<String, Object> out = new LinkedHashMap<>();
         for (String word : PolicyProposalMerges.REFUSALS) {
             out.put(word, refused.get(word) instanceof Number n ? n : 0);
+        }
+        return out;
+    }
+
+    /** Closed AIView projection for the Rule Recertification seam descriptor (available boolean only). */
+    private static Map<String, Object> maskRecertificationSeam(Object value) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("available", value instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("available")));
+        return out;
+    }
+
+    /** Closed AIView projection for a rule's derived Recertification badge and V208 manager-change hint (lane R-7). */
+    private static Map<String, Object> maskRecertificationBadge(Object value, TopologyNamePseudonymizer names,
+            SubnetPreservingIpMasker ips) {
+        if (!(value instanceof Map<?, ?> badge)) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        String state = badge.get("recertificationState") instanceof String s && PolicyRecertificationBridge.STATES.contains(s)
+                ? s : "UNKNOWN";
+        out.put("recertificationState", state);
+        if (badge.get("recertificationReason") != null) {
+            out.put("recertificationReason", badge.get("recertificationReason") instanceof String r
+                    && PolicyRecertificationBridge.validReasonToken(r) ? r : "UNKNOWN");
+        }
+        if (badge.get("attributionState") != null) {
+            String attr = String.valueOf(mask(badge.get("attributionState"), "attributionState", names, ips));
+            out.put("attributionState", attr);
+            if (("VENDOR_STAMPED".equals(attr) || "MATCHED".equals(attr)) && badge.get("actorName") instanceof String actor
+                    && !actor.isBlank()) {
+                out.put("actorName", mask(actor, "actorName", names, ips));
+            }
+            if ("UNKNOWN".equals(attr) && badge.get("actorReason") != null) {
+                out.put("actorReason", mask(badge.get("actorReason"), "actorReason", names, ips));
+            }
         }
         return out;
     }

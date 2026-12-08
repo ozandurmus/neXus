@@ -57,7 +57,8 @@ final class RuleUsageLedgerCli {
     static final String SETTINGS_ROUTE = "/api/v2/policy/rule-usage-ledger-settings";
     static final String SETTINGS = "rou-ledger-settings";
     static final String SETTINGS_SET = "rou-ledger-settings-set";
-    static final String SETTINGS_SET_USAGE = SETTINGS_SET + " max_rows=<100000..20000000|default> max_bytes=<10000000..1000000000|default> | default";
+    static final String SETTINGS_SET_USAGE = SETTINGS_SET + " [max_rows=<100000..20000000|default>] [max_bytes=<10000000..1000000000|default>]"
+            + " [value_set_retention_days=<1..90|default>] [removal_retention_days=<100..800|default>] | default";
     private static final String[] NONE = {};
     private static final String UPLOAD = "rou-ledger-upload";
     private static final String UPLOAD_USAGE = UPLOAD + " <policyId> <file.csv|file.csv.gz> <field=column>...";
@@ -92,8 +93,8 @@ final class RuleUsageLedgerCli {
     static void printUsage() {
         System.out.println("  " + USAGE + "   " + DESCRIPTION);
         for (Command command : COMMANDS) System.out.println("  " + command.usage() + "   " + command.description());
-        System.out.println("  " + SETTINGS + "   the upload limits per file (rows, decompressed bytes), their defaults, bounds and source");
-        System.out.println("  " + SETTINGS_SET_USAGE + "   set either or both limits, or default (alone: both) for the 10 000 000 rows / 1 GB defaults (security_admin)");
+        System.out.println("  " + SETTINGS + "   the upload limits per file (rows, decompressed bytes) and the retention windows (observed value sets, removed rules and members), their defaults, bounds and sources");
+        System.out.println("  " + SETTINGS_SET_USAGE + "   set any of the limits and retention windows, or default (alone: all four) for the defaults 10 000 000 rows / 1 GB / 90 days / 400 days; lowering a window deletes older rows at the next hourly pass and cannot be undone (security_admin)");
         System.out.println("  " + UPLOAD_USAGE + "   upload one day of an S1 export; the mapping needs rule, device and time (and source, destination, port, protocol, count)");
     }
 
@@ -119,14 +120,17 @@ final class RuleUsageLedgerCli {
     }
 
     /**
-     * {@code max_rows=N|default} and/or {@code max_bytes=N|default}, each at most once, as the JSON body the screen sends; {@code default} is the
-     * default number, so the stored row ends up at the defaults. The server checks the bounds and answers with the bound it names.
+     * Any subset of {@code max_rows}, {@code max_bytes}, {@code value_set_retention_days} and {@code removal_retention_days} as
+     * {@code key=N|default}, each at most once, as the JSON body the screen sends; {@code default} is the default number, so the stored
+     * value ends up at the default. The bare word {@code default} sends all four defaults. The server checks the bounds and answers with
+     * the bound it names (and, for a retention window lower than the stored one, a warning that the deletion cannot be undone).
      */
     private int settingsSet(String[] args) throws IOException, InterruptedException {
         String usage = "usage: " + SETTINGS_SET_USAGE;
-        if (args.length < 2 || args.length > 3) throw new IllegalArgumentException(usage);
+        if (args.length < 2 || args.length > 5) throw new IllegalArgumentException(usage);
         if (args.length == 2 && args[1].equals("default")) {
-            return NexusSessionCli.print(cli.call("PUT", SETTINGS_ROUTE, "{\"max_rows\":10000000,\"max_bytes\":1000000000}"));
+            return NexusSessionCli.print(cli.call("PUT", SETTINGS_ROUTE,
+                    "{\"max_rows\":10000000,\"max_bytes\":1000000000,\"value_set_retention_days\":90,\"removal_retention_days\":400}"));
         }
         Map<String, String> body = new LinkedHashMap<>();
         for (int i = 1; i < args.length; i++) {
@@ -136,6 +140,8 @@ final class RuleUsageLedgerCli {
             String defaultValue = switch (key) {
                 case "max_rows" -> "10000000";
                 case "max_bytes" -> "1000000000";
+                case "value_set_retention_days" -> "90";
+                case "removal_retention_days" -> "400";
                 default -> throw new IllegalArgumentException(usage);
             };
             if (body.containsKey(key)) throw new IllegalArgumentException(usage);
