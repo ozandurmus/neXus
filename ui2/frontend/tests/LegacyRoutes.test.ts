@@ -79,6 +79,12 @@ describe("legacy route rewrites", () => {
     expect(to("?screen=policy&tab=installation")).toEqual({ screen: "policy", tab: "rules" });
   });
 
+  it("Policy > Changes is Changes and install > Policy rule revisions, its policy kept; Operations > Policy installation is the install view", () => {
+    expect(to("?screen=policy&tab=changes&policy_id=p1")).toEqual({ screen: "changes", view: "policy", policy_id: "p1" });
+    expect(to("?screen=operations&tab=policy-install")).toEqual({ screen: "changes", view: "install" });
+    for (const search of ["?screen=changes&view=install", "?screen=changes&view=policy&policy_id=p1"]) expect(rewriteLegacyRoute(search)).toBeNull();
+  });
+
   it("Operations > Change feed is Changes (timeline), its device filter kept; Operations > Diagnostics is Diagnostics", () => {
     expect(to("?screen=operations&tab=changes&device_id=d1")).toEqual({ screen: "changes", view: "feed", device_id: "d1" });
     expect(to("?screen=operations&tab=diagnostics")).toEqual({ screen: "diagnostics" });
@@ -208,7 +214,10 @@ describe("legacy route rewrites", () => {
     ["/compliance", "/m/inventory/compliance", "compliance", "inventory", "compliance", "compliance"],
     // Policy Manager
     ["?screen=policy", "/m/policy/rules", "policy", "policy", "policy", "policy"],
-    ["?screen=policy&tab=changes", "/m/policy/rules?tab=changes", "policy", "policy", "policy", "policy"],
+    ["?screen=policy&tab=changes", "/m/policy/changes?view=policy", "changes", "policy", "changes", "changes"],
+    ["?screen=policy&policy_id=pol-1&tab=changes", "/m/policy/changes?policy_id=pol-1&view=policy", "changes", "policy", "changes", "changes"],
+    ["/m/policy/rules?tab=changes", "/m/policy/changes?view=policy", "changes", "policy", "changes", "changes"],
+    ["/m/policy/rules?policy_id=pol-1&tab=changes", "/m/policy/changes?policy_id=pol-1&view=policy", "changes", "policy", "changes", "changes"],
     ["?screen=policy&tab=lookup", "/m/policy/trace?mode=lookup", "trace", "policy", "trace", "trace"],
     ["?screen=policy&tab=lookup&policy_id=pol-1", "/m/policy/trace?policy_id=pol-1&mode=lookup", "trace", "policy", "trace", "trace"],
     ["?screen=policy&tab=offline", "/m/policy/rule-usage?mode=policy", "rule_usage", "policy", "rule-usage", "rule-usage"],
@@ -220,7 +229,9 @@ describe("legacy route rewrites", () => {
     ["?screen=changes&view=policy", "/m/policy/changes?view=policy", "changes", "policy", "changes", "changes"],
     ["?screen=operations&tab=changes", "/m/policy/changes?view=feed", "changes", "policy", "changes", "changes"],
     ["?screen=operations&tab=changes&device_id=dev-1", "/m/policy/changes?device_id=dev-1&view=feed", "changes", "policy", "changes", "changes"],
-    ["?screen=operations&tab=policy-install", "/m/policy/changes?view=install", "operations", "policy", "operations-policy-install", "changes"],
+    ["?screen=operations&tab=policy-install", "/m/policy/changes?view=install", "changes", "policy", "operations-policy-install", "changes"],
+    ["?screen=changes&view=install", "/m/policy/changes?view=install", "changes", "policy", "operations-policy-install", "changes"],
+    ["/m/policy/changes?view=install", "/m/policy/changes?view=install", "changes", "policy", "operations-policy-install", "changes"],
     ["?screen=rule_usage", "/m/policy/rule-usage", "rule_usage", "policy", "rule-usage", "rule-usage"],
     ["?screen=offline_analysis", "/m/policy/rule-usage?mode=policy", "rule_usage", "policy", "rule-usage", "rule-usage"],
     ["?screen=zone_matrix", "/m/policy/zone-matrix", "zone_matrix", "policy", "zone-matrix", "zone-matrix"],

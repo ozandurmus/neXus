@@ -91,13 +91,13 @@ describe("Trace (C3): one screen, two modes", () => {
   });
 });
 
-describe("Changes (C3): one entry for the timeline and the policy rule revisions", () => {
-  it("opens on the timeline and offers the policy rule revisions as the second view", async () => {
+describe("Changes and install (C3, module step 8b): one entry for the timeline, the policy rule revisions and the install status", () => {
+  it("opens on the timeline and offers the policy rule revisions and the install status as the other views", async () => {
     const calls = stub();
     render(themed(<ChangesScreen />));
     expect(screen.getByRole("heading", { name: "Changes" })).toBeInTheDocument();
     const tabs = screen.getByRole("tablist", { name: "Changes views" });
-    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Timeline", "Policy rule revisions"]);
+    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Timeline", "Policy rule revisions", "Policy installation status"]);
     await waitFor(() => expect(calls.some(c => c.includes("/api/v2/changes/feed"))).toBe(true));
     expect(calls.some(c => c.includes("/api/v2/policy/changes"))).toBe(false);
     fireEvent.click(within(tabs).getByRole("tab", { name: "Policy rule revisions" }));
@@ -105,8 +105,33 @@ describe("Changes (C3): one entry for the timeline and the policy rule revisions
     expect(await screen.findByText("No rule changes match these filters.")).toBeInTheDocument();
   });
 
+  it("opens the policy installation status as its own view, read-only, and writes the view to the address", async () => {
+    const calls = stub({ "/api/v2/operations/policy-install/status": { counts: { INSTALLED: 1, OUT_OF_DATE: 0, NOT_INSTALLED: 0, SAVED: 0, UNSAVED: 0, NOT_APPLICABLE: 0, UNKNOWN: 0 },
+      total: 3, page: 0, page_size: 1, masked: true, contract_ref: "c", rows: [{ row_id: "r1", device_id: "dev-1", hostname: "FW-TANGO-04", context: "", vendor: "check_point", container_id: "c1", package_id: "pk1", package_name: "PKG-ALPHA-01",
+        container_name: "DG-ALPHA-01", state: "INSTALLED", policy_name: "PKG-ALPHA-01", installed_at: "2026-10-09T12:00:00Z", last_change_at: null, reason: "Reported installed.", ha_parity: null }] } });
+    render(themed(<ChangesScreen />));
+    const tabs = screen.getByRole("tablist", { name: "Changes views" });
+    fireEvent.click(within(tabs).getByRole("tab", { name: "Policy installation status" }));
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("install");
+    const table = await screen.findByRole("table", { name: "Policy installation status table" });
+    expect(calls.some(c => c.startsWith("/api/v2/operations/policy-install/status"))).toBe(true);
+    expect(within(table).getByText("FW-TANGO-04")).toBeInTheDocument();
+    // A capped list says what it did not show, and every control is a filter or a link: no write control on this view.
+    expect(screen.getByTestId("policy-install-scope")).toHaveTextContent("Showing 1 of 3 targets. +2 more not shown");
+    expect(screen.queryByRole("button", { name: /^(install|verify|schedule|push|apply|deploy)\b/i })).toBeNull();
+  });
+
+  it("opens the policy view scoped to the policy of ?policy_id (the old Policy screen Changes tab)", async () => {
+    window.history.replaceState(null, "", "/?screen=changes&view=policy&policy_id=p1");
+    const calls = stub();
+    render(themed(<ChangesScreen />));
+    await waitFor(() => expect(calls.some(c => c.includes("/api/v2/policy/changes?") && c.includes("policy=p1"))).toBe(true));
+  });
+
   it("opens the policy view from ?view=policy and hands a device filter to the timeline", () => {
     expect(changesViewFromUrl("policy")).toBe("policy");
+    expect(changesViewFromUrl("install")).toBe("install");
+    expect(changesViewFromUrl("bogus")).toBe("feed");
     expect(changesViewFromUrl("feed")).toBe("feed");
     expect(changesViewFromUrl(null)).toBe("feed");
     window.history.replaceState(null, "", "/?screen=changes&view=policy");

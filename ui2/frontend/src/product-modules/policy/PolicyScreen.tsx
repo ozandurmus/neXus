@@ -4,7 +4,6 @@ import { SelectField } from "../../ui-kit/SelectField";
 import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
 import { ScreenRoot, EmptyPanel } from "../../ui-kit/ScreenLayout";
 import { ScopeBar } from "../../ui-kit/ScopeBar";
-import { PRODUCT_NAME } from "../../brand/product";
 import { Ts, VendorBadge } from "../../ui-kit/States";
 import { Icon } from "../../ui-kit/Icon";
 import { LazyTooltip } from "../../ui-kit/LazyTooltip";
@@ -41,14 +40,13 @@ const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule:
 
 import { expiringHorizonDays } from "../../auth/policyScheduleSettingsApi";
 import { SCHEDULE_PRESETS, schedulePresetLabels, schedulePresetSentences, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
-import { PolicyChangesTab } from "./PolicyChangesTab";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightsTab } from "./PolicyInsightsTab";
 import { PolicyDomainTab } from "./PolicyDomainTabs";
 import { PolicyContainerPrompt } from "./PolicyContainerPrompt";
 import { PolicyHygieneFleet } from "./PolicyHygieneFleet";
 import { PolicyObjectSearch } from "./PolicyObjectSearch";
-import { changesHref, lookupInPolicyHref } from "../../app-shell/legacyRoutes";
+import { policyRevisionsHref, lookupInPolicyHref } from "../../app-shell/legacyRoutes";
 import { useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { statusWord } from "../../ui-kit/presenters";
 import { csvCell } from "./offlineCsv";
@@ -250,21 +248,21 @@ const GATEWAYS_SHOWN = 3;
 const GATEWAYS_INLINE = 3;
 const vendorLabel = (vendor: string) => vendor === "PAN" ? "Panorama" : vendor === "CP" ? "MDS" : vendor === "ASA" ? "Cisco ASA" : vendor === "FGT" ? "FortiGate" : "Management server";
 
-type PolicyTab = "Rules & Containers" | "Objects" | "Hygiene" | "Insights" | "Changes";
+type PolicyTab = "Rules & Containers" | "Objects" | "Hygiene" | "Insights";
 /**
- * The four tabs in their three kinds (UI review 2026-11-05, C2; Argon R-16): browse the stored policy (the rules, with the
- * containers and their installation, and the objects, searchable across containers), judge it (hygiene, with a fleet
- * summary until one container is open), trace its changes. The seven tabs of the 2026-10-18 layout are not lost: Installation is a
- * column and a section of Rules & Containers, Lookup is Trace > Policy rule lookup (reached from the "Search in this
- * policy" link), and Offline analysis is Rule object usage, a screen of its own. `?tab=` takes the slug of a tab; the old slugs are rewritten in
- * `legacyRoutes`.
+ * The four tabs in their two kinds (UI review 2026-11-05, C2; Argon R-16; module structure step 8b): browse the stored policy (the
+ * rules, with the containers and their installation, and the objects, searchable across containers) and judge it (hygiene, with a
+ * fleet summary until one container is open, and insights). The fifth tab, Changes, is not lost: it is Changes and install >
+ * Policy rule revisions (`/m/policy/changes?view=policy`), and `?tab=changes` is rewritten there for good, the open policy kept.
+ * The seven tabs of the 2026-10-18 layout are not lost either: Installation is a column and a section of Rules & Containers,
+ * Lookup is Trace > Policy rule lookup (reached from the "Search in this policy" link), and Offline analysis is Rule object
+ * usage, a screen of its own. `?tab=` takes the slug of a tab; the old slugs are rewritten in `legacyRoutes`.
  */
 export const POLICY_TAB_GROUPS: ReadonlyArray<{ readonly group: string; readonly tabs: readonly PolicyTab[] }> = [
   { group: "Browse", tabs: ["Rules & Containers", "Objects"] },
   { group: "Judge", tabs: ["Hygiene", "Insights"] },
-  { group: "Trace", tabs: ["Changes"] },
 ];
-const POLICY_TAB_SLUG: Readonly<Record<PolicyTab, string>> = { "Rules & Containers": "rules", Objects: "objects", Hygiene: "hygiene", Insights: "insights", Changes: "changes" };
+const POLICY_TAB_SLUG: Readonly<Record<PolicyTab, string>> = { "Rules & Containers": "rules", Objects: "objects", Hygiene: "hygiene", Insights: "insights" };
 export function policyTabFromSlug(slug: string | null): PolicyTab {
   return (Object.entries(POLICY_TAB_SLUG).find(([, value]) => value === slug)?.[0] as PolicyTab | undefined) ?? "Rules & Containers";
 }
@@ -766,6 +764,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         {/* Lookup is Trace > Policy rule lookup (C2/C3); this link opens it scoped to the policy open here. */}
         {selected && <Button size="small" variant="outlined" component="a" href={lookupInPolicyHref(selected)} sx={{ textTransform: "none", borderRadius: "16px" }}
           title="Opens Trace, policy rule lookup, scoped to this policy">Search in this policy</Button>}
+        {/* The old fifth Changes tab is Changes and install > Policy rule revisions (step 8b); this link opens it scoped to the policy open here. */}
+        {selected && <Button size="small" variant="outlined" component="a" href={policyRevisionsHref(selected)} sx={{ textTransform: "none", borderRadius: "16px" }}
+          title="Opens Changes and install, policy rule revisions, scoped to this policy">Rule revisions</Button>}
       </>}
       actions={!preview &&
         <Tooltip title="Refresh snapshots"><IconButton aria-label="Refresh snapshots" onClick={() => setRevision(n => n + 1)}><Box component="span" aria-hidden="true" sx={{ fontSize: 26, lineHeight: 1 }}>↻</Box></IconButton></Tooltip>} />
@@ -898,13 +899,6 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             key={`Objects:${objectMetadata.sourceId}:${objectMetadata.containerId}:${revision}`}
             tab="Objects" metadata={objectMetadata} policies={catalog} />}
           {!objectMetadata && !loadingTree && !error && <PolicyContainerPrompt tab="Objects" now={now} open={openContainer} rows={policyRows} />}
-        </>}
-        {tab === "Changes" && <>
-          <Typography variant="body2" sx={{ mb: 1 }}>
-            The stored rule revisions of every policy, with filters and a CSV export. The estate-wide timeline of user changes, {PRODUCT_NAME} jobs and device events is on{" "}
-            <Box component="a" href={changesHref("feed")} sx={{ color: m3.primary }}>Changes</Box>.
-          </Typography>
-          <PolicyChangesTab key={revision} policyId={selected} policies={catalog} devices={targets} openRule={(policy, rule) => void openRuleId(rule, 90, policy)} />
         </>}
         {tab === "Hygiene" && (selected || loadingTree || error
           ? <PolicyHygieneTab key={`${selected}:${revision}:${hygieneClass}`} policy={selected} vendor={headerMetadata?.vendor} initialClass={hygieneClass} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />

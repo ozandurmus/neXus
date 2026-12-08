@@ -38,10 +38,13 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
   fireEvent.click(screen.getByRole("button", { name: `Policy ${metadata.name}` }));
   await screen.findByRole("region", { name: "Policy rulebase" });
   expect(screen.getByRole("tab", { name: "Rules & Containers" })).toHaveAttribute("aria-selected", "true");
-  // Five tabs (UI review 2026-11-05, C2; Insights added by Policy Insights P1), each named by its own label, grouped Browse · Judge · Trace.
+  // Four tabs (UI review 2026-11-05, C2; Insights added by Policy Insights P1; Changes moved out in module step 8b), each named by its own label, grouped Browse · Judge.
   const tabs = within(screen.getByRole("tablist", { name: "Policy tabs" })).getAllByRole("tab");
-  expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual(["Rules & Containers", "Objects", "Hygiene", "Insights", "Changes"]);
-  expect(tabs.map(t => t.getAttribute("data-tab-group"))).toEqual(["Browse", "Browse", "Judge", "Judge", "Trace"]);
+  expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual(["Rules & Containers", "Objects", "Hygiene", "Insights"]);
+  expect(tabs.map(t => t.getAttribute("data-tab-group"))).toEqual(["Browse", "Browse", "Judge", "Judge"]);
+  // The old fifth tab is Changes and install > Policy rule revisions, scoped to the open policy.
+  expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Rule revisions" })).toHaveAttribute("href", "/m/policy/changes?view=policy&policy_id=policy-1");
   // The deep link to Trace > Policy rule lookup, scoped to the open policy.
   expect(screen.getByRole("link", { name: "Search in this policy" })).toHaveAttribute("href", "/m/policy/trace?mode=lookup&policy_id=policy-1");
   fireEvent.mouseDown(screen.getByLabelText("Usage filter")); fireEvent.click(await screen.findByRole("option", { name: "No hits recorded (0 hits)" }));
@@ -140,7 +143,7 @@ it("renders empty/single-member flags and readable schedule values in Objects", 
 });
 
 
-it("opens the estate Changes tab and links a rule from another policy into the rule viewer", async () => {
+it("opens a rule of another policy in the rule viewer from the deep link Policy rule revisions uses (module step 8b)", async () => {
   const cell = { refs: [], negated: false };
   const request = vi.fn(async (url: string) => {
     if (url.includes("/api/v2/policy/changes?")) return new Response(JSON.stringify({
@@ -156,9 +159,9 @@ it("opens the estate Changes tab and links a rule from another policy into the r
     if (url.includes("/policy/tree")) return new Response(JSON.stringify({ sources: [] }), { status: 200 });
     return new Response(JSON.stringify({ metadata, sections: [], objects: [], total: 0, page: 0, pageSize: 200 }), { status: 200 });
   });
+  // Changes and install > Policy rule revisions links a rule as `?screen=policy&policy_id=<id>&rule=<id>`.
+  window.history.replaceState(null, "", "/?screen=policy&policy_id=policy-2&rule=rule-2");
   vi.stubGlobal("fetch", request); mount(<PolicyScreen />);
-  fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
-  fireEvent.click(await screen.findByRole("button", { name: "2 · RULE-BRAVO-02" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining("/policy/policies/policy-2/rules?ruleId=rule-2"), expect.anything()));
   const dialog = await screen.findByRole("dialog", { name: "Rule details" });
   expect(dialog).toHaveTextContent("RULE-BRAVO-02");
@@ -167,7 +170,7 @@ it("opens the estate Changes tab and links a rule from another policy into the r
   expect(within(dialog).getByRole("button", { name: "Rule history" })).toBeInTheDocument();
 });
 
-it("keeps the Changes tab inline, linked to the estate-wide Changes screen, and Lookup and Offline analysis are no Policy tabs", async () => {
+it("has no Changes tab (it is Changes and install), and Lookup and Offline analysis are no Policy tabs either", async () => {
   const request = vi.fn(async (url: string) => {
     const body = url.includes("/changes?") ? { rows: [], summary: { total: 0, actors: 0, rules: 0, counts: {} }, nextCursor: "", rangeStart: "", rangeEnd: "" }
       : url.endsWith("/devices") ? { policies: [metadata], devices: [] }
@@ -178,10 +181,7 @@ it("keeps the Changes tab inline, linked to the estate-wide Changes screen, and 
   vi.stubGlobal("fetch", request); mount(<PolicyScreen />);
   expect(screen.queryByRole("tab", { name: "Lookup" })).toBeNull();
   expect(screen.queryByRole("tab", { name: "Offline analysis" })).toBeNull();
-  fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
-  expect(await screen.findByText("No rule changes match these filters.")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Changes" })).toHaveAttribute("href", "/m/policy/changes?view=feed");
-  // The tab is part of the address.
-  expect(new URLSearchParams(window.location.search).get("tab")).toBe("changes");
+  expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();
+  expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/api/v2/policy/changes"), expect.anything());
   window.history.replaceState(null, "", "/");
 });

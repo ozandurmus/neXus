@@ -9,20 +9,24 @@ import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../../app
 import type { ChangesView } from "../../app-shell/legacyRoutes";
 import { ChangeFeedPanel } from "./ChangeFeedPanel";
 import { PolicyChangesTab } from "./PolicyChangesTab";
+import { PolicyInstallMonitoringPanel } from "./PolicyInstallMonitoringPanel";
 import { policyFailureText } from "./PolicyRuleViewer";
 
 /**
- * Changes (UI review 2026-11-05, C3; Fable on section 2.2): "what changed in the last 24 hours" is answered in one place.
- * It merges what used to be Operations > Change feed and Policy > Changes into one rail entry with two views of the same
- * question. **Timeline** is the estate-wide feed (user changes, neXus jobs, device events). **Policy rule revisions** is
- * the stored rule history with its before and after and its CSV export. The view is part of the address
- * (`?screen=changes&view=feed|policy`); the old `?screen=operations&tab=changes` address lands on the timeline and the
- * Policy screen's own Changes tab keeps its policy-scoped link here. Neither view says what caused what.
+ * Changes and install (module structure step 8b; UI review 2026-11-05, C3; Fable on section 2.2): "what changed, and what is
+ * installed where" is answered in one place, three views of the same rail entry. **Timeline** is the estate-wide feed (user
+ * changes, neXus jobs, device events). **Policy rule revisions** is the stored rule history with its before and after and its
+ * CSV export; it is also where the Policy screen's old fifth Changes tab went (`?screen=policy&tab=changes` and
+ * `/m/policy/rules?tab=changes` rewrite here, their `policy_id` kept as the starting scope). **Policy installation status** is
+ * the P1 read-only monitoring of what each target reports as installed; it has no write control (installation writes belong to
+ * the future Change module). The view is part of the address (`?view=feed|policy|install`); the old
+ * `?screen=operations&tab=changes` address lands on the timeline and `?screen=operations&tab=policy-install` on the install
+ * view. No view says what caused what.
  */
-export const CHANGES_VIEWS = ["feed", "policy"] as const;
+export const CHANGES_VIEWS = ["feed", "policy", "install"] as const;
 
 export function changesViewFromUrl(value: string | null): ChangesView {
-  return value === "policy" ? "policy" : "feed";
+  return value === "policy" || value === "install" ? value : "feed";
 }
 
 export function ChangesScreen() {
@@ -36,18 +40,19 @@ export function ChangesScreen() {
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader title="Changes"
-        subtitle={`Who changed what, and when: user changes, ${PRODUCT_NAME} jobs and device events in one timeline, and the stored policy rule revisions with their before and after.`} />
+        subtitle={`Who changed what, and when, and what each target reports as installed: user changes, ${PRODUCT_NAME} jobs and device events in one timeline, the stored policy rule revisions with their before and after, and the read-only policy installation status.`} />
       <M3Tabs ariaLabel="Changes views" value={CHANGES_VIEWS.indexOf(view)} onChange={select}
         tabs={[
           { label: "Timeline", panel: <ChangeFeedPanel initialDevice={urlParam("device_id") ?? ""} initialVendor={urlParam("vendor") ?? ""} /> },
-          { label: "Policy rule revisions", panel: <PolicyRevisions /> },
+          { label: "Policy rule revisions", panel: <PolicyRevisions policyId={urlParam("policy_id") ?? ""} /> },
+          { label: "Policy installation status", panel: <PolicyInstallMonitoringPanel /> },
         ]} />
     </ScreenRoot>
   );
 }
 
 /** The stored rule history needs the policy catalog and the gateways, which the Policy screen used to pass down. */
-function PolicyRevisions() {
+function PolicyRevisions({ policyId }: { policyId: string }) {
   const [catalog, setCatalog] = useState<{ policies: PolicyMetadata[]; devices: PolicyTarget[] } | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
   useEffect(() => {
@@ -64,7 +69,7 @@ function PolicyRevisions() {
   }
   if (!catalog) return <StatePanel variant="empty" title="Reading the stored policies…" announce="status" />;
   return (
-    <PolicyChangesTab policies={catalog.policies} devices={catalog.devices}
+    <PolicyChangesTab policyId={policyId} policies={catalog.policies} devices={catalog.devices}
       openRule={(policy, rule) => navigateTo(`?screen=policy&policy_id=${encodeURIComponent(policy)}&rule=${encodeURIComponent(rule)}`)} />
   );
 }

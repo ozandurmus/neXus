@@ -261,12 +261,12 @@ describe("RuleDiff", () => {
     }
   });
 
-  it("is the one diff component of the three places that show a stored rule diff", () => {
+  it("is the one diff component of the places that show a stored rule diff", () => {
     const read = (path: string) => readFileSync(`src/${path}`, "utf8");
     expect(read("product-modules/policy/ChangeFeedPanel.tsx")).toContain('from "../../ui-kit/RuleDiff"');
     expect(read("product-modules/policy/PolicyChangesTab.tsx")).toContain('from "../../ui-kit/RuleDiff"');
-    // Policy > Changes and Changes > Policy rule revisions are both PolicyChangesTab
-    expect(read("product-modules/policy/PolicyScreen.tsx")).toContain("<PolicyChangesTab");
+    // The Policy screen's old Changes tab is Changes > Policy rule revisions (module step 8b): one PolicyChangesTab, one place.
+    expect(read("product-modules/policy/PolicyScreen.tsx")).not.toContain("<PolicyChangesTab");
     expect(read("product-modules/policy/ChangesScreen.tsx")).toContain("<PolicyChangesTab");
   });
 });

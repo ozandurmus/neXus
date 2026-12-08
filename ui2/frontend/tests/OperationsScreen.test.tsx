@@ -88,6 +88,17 @@ describe("OperationsScreen tabs", () => {
     expect(screen.queryByRole("tab", { name: "Platform status" })).toBeNull();
   });
 
+  it("keeps the Policy installation tab as a pointer to Policy Manager > Changes and install (module step 8b), with no install request of its own", async () => {
+    stubFetch([], null);
+    render(withTheme(<OperationsScreen />));
+    await screen.findByText("No HA pair or cluster enrolled");
+    fireEvent.click(screen.getByRole("tab", { name: "Policy installation" }));
+    expect(await screen.findByText("Policy installation status is now in Policy Manager")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open policy installation status" })).toHaveAttribute("href", "/m/policy/changes?view=install");
+    const calls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    expect(calls.some((url) => url.includes("policy-install"))).toBe(false);
+  });
+
   it("opens Device health at its old address and reads only the fleet there, never neXus' own status", async () => {
     stubFetch([], null);
     window.history.replaceState(null, "", "/?screen=operations&tab=health");

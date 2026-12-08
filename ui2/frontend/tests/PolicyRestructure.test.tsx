@@ -19,7 +19,8 @@ describe("Policy tab slugs (C2)", () => {
     expect(policyTabFromSlug("rules")).toBe("Rules & Containers");
     expect(policyTabFromSlug("objects")).toBe("Objects");
     expect(policyTabFromSlug("hygiene")).toBe("Hygiene");
-    expect(policyTabFromSlug("changes")).toBe("Changes");
+    // The retired fifth tab: its slug is rewritten to Changes and install in legacyRoutes, and falls back here if it ever arrives.
+    expect(policyTabFromSlug("changes")).toBe("Rules & Containers");
     expect(policyTabFromSlug(null)).toBe("Rules & Containers");
     expect(policyTabFromSlug("lookup")).toBe("Rules & Containers");
   });
