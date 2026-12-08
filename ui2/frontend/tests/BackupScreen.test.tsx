@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BackupScreen, toFleetRows } from "../src/product-modules/recovery/BackupScreen";
@@ -75,7 +75,7 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
     }));
   }
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
   it("describes the daily Istanbul backup window separately from polling", async () => {
     stub({ schedule_enabled: true, daily_backup_cron: "0 2 * * *", backup_retention_days: 14, snapshot_retention_depth: 1 },
@@ -83,6 +83,10 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
     render(<BackupScreen />);
     await screen.findByText("FW-TANGO-04-M1");
     expect(screen.getByText("02:00 daily")).toBeInTheDocument();
+    cleanup();
+    window.history.replaceState(null, "", "/m/recovery/retention");
+    render(<BackupScreen />);
+    expect(await screen.findByText("02:00 daily")).toBeInTheDocument();
     expect(screen.queryByText("00 / 06 / 12 / 18")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: /Retention/i })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Retention/i }));
@@ -158,7 +162,10 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
     expect(screen.getByText("Targets · 2")).toBeInTheDocument();
     expect(screen.getByText("Targets without archive · 1")).toBeInTheDocument();
     expect(screen.getByText("Backup-capable · 3")).toBeInTheDocument();
-    const retention = screen.getByText("Retention policy").closest("[data-kpi]")!;
+    cleanup();
+    window.history.replaceState(null, "", "/m/recovery/retention");
+    render(<BackupScreen />);
+    const retention = (await screen.findByText("Retention policy")).closest("[data-kpi]")!;
     expect(retention.textContent).toContain("Gaia snapshots: newest 1 kept per gateway");
     expect(retention.textContent).not.toContain("Snapshot depth: 1 retained");
   });
@@ -172,5 +179,67 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
     render(<BackupScreen />);
     const card = (await screen.findByText("Targets with a stored backup")).closest("[data-kpi]")!;
     expect(card.textContent).toContain("UNKNOWN");
+  });
+
+  describe("one context per rail entry (module structure step 8c)", () => {
+    const policy = { schedule_enabled: true, daily_backup_cron: "0 2 * * *", backup_retention_days: 14, snapshot_retention_depth: 1 };
+    const deviations = { active_major_deviations: [], total_deviations_checked: 0 };
+
+    it("keeps the fleet table and its run action on the fleet entry only", async () => {
+      stub(policy, deviations);
+      window.history.replaceState(null, "", "/m/recovery/fleet");
+      render(<BackupScreen />);
+      await screen.findByText("FW-TANGO-04-M1");
+      expect(screen.getByRole("button", { name: "Run Fleet Backup" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Retention/i })).toBeNull();
+    });
+
+    it("shows the deviation card with its window and an honest empty sentence on the deviations entry", async () => {
+      stub(policy, deviations);
+      window.history.replaceState(null, "", "/m/recovery/deviations");
+      render(<BackupScreen />);
+      expect(await screen.findByText("Deviations and anomalies")).toBeInTheDocument();
+      expect(await screen.findByText(/No active major deviation or size anomaly is on record/)).toBeInTheDocument();
+      expect(screen.queryByText("FW-TANGO-04-M1")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Run Fleet Backup" })).toBeNull();
+    });
+
+    it("says the deviation read failed instead of an empty list", async () => {
+      stub(policy, null);
+      window.history.replaceState(null, "", "/m/recovery/deviations");
+      render(<BackupScreen />);
+      expect(await screen.findByText(/The deviation read failed, so no deviation can be claimed or ruled out/)).toBeInTheDocument();
+    });
+
+    it("shows the schedule, retention and store quotas, with the policy dialog, on the retention entry", async () => {
+      stub(policy, deviations);
+      window.history.replaceState(null, "", "/m/recovery/retention");
+      render(<BackupScreen />);
+      expect(await screen.findByText("Retention policy")).toBeInTheDocument();
+      expect(screen.getByText("Scheduled fleet backup")).toBeInTheDocument();
+      expect(screen.queryByText("FW-TANGO-04-M1")).toBeNull();
+    });
+
+    it("lists backup jobs read-only on the jobs entry and names an unreadable list", async () => {
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        const body = url.startsWith("/api/v2/jobs")
+          ? { items: [{ job_id: "job-1", job_type: "backup", target_device_id: "d1", device_name: "FW-TANGO-04-M1", state: "COMPLETED", submitted_at: "2026-09-22T11:43:28Z", has_transcript: false }], page: 1, page_size: 25, total: 1 }
+          : url.startsWith("/api/v2/targets/summary") ? targetSummariesOf(devices)
+          : url.startsWith("/backups") ? { backups, baselines: {} } : {};
+        return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+      }));
+      window.history.replaceState(null, "", "/m/recovery/jobs");
+      render(<BackupScreen />);
+      const table = await screen.findByRole("table", { name: "Backup jobs" });
+      expect(within(table).getByText("FW-TANGO-04-M1")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Run Fleet Backup" })).toBeNull();
+    });
+
+    it("reads a legacy section parameter when the path is not canonical", async () => {
+      stub(policy, deviations);
+      window.history.replaceState(null, "", "/backups?section=retention");
+      render(<BackupScreen />);
+      expect(await screen.findByText("Retention policy")).toBeInTheDocument();
+    });
   });
 });

@@ -3,9 +3,12 @@ import { PRODUCT_NAME } from "../../brand/product";
 import { BackupAttempts, LatestAttemptCell, isFailedAttempt, latestAttemptTime, useLatestBackupAttempts, type LatestAttempt } from "../../shared-domain/BackupAttempts";
 import { DeviationChip, ValidationChip, deviationState, isArchiveManifestComplete } from "../../shared-domain/backupWords";
 import { BackupStoreQuotaCard } from "./BackupStoreQuotaCard";
-import { BackupDeviationCard, MajorDeviationDrawer, majorDeviceIds } from "./BackupDeviationCard";
+import { BackupDeviationCard, MajorDeviationDrawer, MajorDeviationList, majorDeviceIds } from "./BackupDeviationCard";
 import { bytesTitle, formatBytes } from "../../ui-kit/bytes";
 import { URL_CHANGE_EVENT, urlParam } from "../../app-shell/urlParams";
+import { useLocationPathname, useLocationSearch } from "../../ui-kit/locationStore";
+import { RecoveryJobsPanel } from "./RecoveryJobsPanel";
+import { RECOVERY_ENTRIES, recoveryEntryOf } from "./recoveryEntry";
 import { relativeAge } from "../../ui-kit/time";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
@@ -501,22 +504,72 @@ export function BackupScreen() {
   const storeCounts = listLoaded && !listError && fleetDevices
     ? backupFleetCounts(fleetDevices, new Set(devices.map((d) => d.deviceId))) : null;
 
+  const entry = recoveryEntryOf(useLocationPathname(), useLocationSearch());
+  const entryInfo = RECOVERY_ENTRIES[entry];
+  const refreshDeviations = () => { getBackupDeviations().then(setDeviations).catch(() => setDeviations(null)); };
+
+  const targetsCard = (
+    <MetricCard title="Targets with a stored backup" value={storeCounts ? storeCounts.targetsWithArchive : null}
+      unit={storeCounts ? `of ${storeCounts.targets} targets` : undefined}
+      detail={storeCounts && storeCounts.archivedNotTarget > 0
+        ? `${storeCounts.archivedDevices} devices hold a stored backup: ${storeCounts.archivedNotTarget} of them ${storeCounts.archivedNotTarget === 1 ? "is" : "are"} not a backup target`
+        : undefined}
+      state={storeCounts ? "ok" : "unknown"} reason={listError ?? (listLoaded && !fleetDevices ? "The device list could not be read" : undefined)}
+      note={listError ? "Store unreadable" : "Counted from the artefact store, not from inventory"} />
+  );
+  const retentionCard = (
+    <MetricCard title="Retention policy" value={policy ? `${policy.backup_retention_days} days` : null} state={policy ? "ok" : "unknown"}
+      note={policy ? retentionNote(policy) : "Policy unavailable"} />
+  );
+  const scheduleCard = (
+    <Card sx={{ p: 2.25, minWidth: 0, borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, boxShadow: "none", display: "flex", flexDirection: "column", gap: 1 }}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+        <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: m3.onSurfaceVar }}>Scheduled fleet backup</Typography>
+        {staleWords && <StatusChip tone="warn" label={staleWords} dense />}
+      </Box>
+      {!policy ? (
+        <Typography sx={{ fontSize: 22, lineHeight: "40px", fontWeight: 650, color: m3.neutralInk }}>UNKNOWN</Typography>
+      ) : policy.schedule_enabled ? (
+        <Typography sx={{ fontFamily: MONO, fontSize: 24, lineHeight: "40px", fontWeight: 600, color: m3.onSurface }}>02:00 daily</Typography>
+      ) : (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: 40 }}>
+          <StatusChip tone="warn" label="Not scheduled" />
+        </Box>
+      )}
+      <Typography variant="body2" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>
+        {policy
+          ? policy.schedule_enabled
+            ? <>GMT+3 · last run {policy.last_scheduled_run_at ? <Stamp at={policy.last_scheduled_run_at} /> : "never"}</>
+            : "No backup runs on its own. Enable the schedule under Retention & Policies."
+          : "Policy unavailable"}
+      </Typography>
+    </Card>
+  );
+
   return (
     <ScreenRoot screenType="list">
-      <ScreenHeader
-        title="Backups"
-        subtitle={backupsHeadline(storeCounts, policy)}
-        actions={
-          <Stack direction="row" spacing={1.5}>
-            <M3Button emphasis="outlined" onClick={() => setPolicyOpen(true)}>
-              Retention & Policies
-            </M3Button>
+      {/* The fleet keeps the literal heading "Backups" (the end-to-end waits for it); the other entries name themselves. */}
+      {entry === "fleet" ? (
+        <ScreenHeader
+          title="Backups"
+          subtitle={backupsHeadline(storeCounts, policy)}
+          actions={
             <M3Button deviceJob plane={PLANE_OPERATIONS} emphasis="filled" onClick={() => setFleetOpen(true)}>
               Run Fleet Backup
             </M3Button>
-          </Stack>
-        }
-      />
+          }
+        />
+      ) : (
+        <ScreenHeader
+          title={entryInfo.title}
+          subtitle={entryInfo.subtitle}
+          actions={entry === "retention" ? (
+            <M3Button emphasis="outlined" onClick={() => setPolicyOpen(true)}>
+              Retention & Policies
+            </M3Button>
+          ) : undefined}
+        />
+      )}
 
       {successMessage && (
         <Box sx={{ mb: 2 }}>
@@ -563,51 +616,43 @@ export function BackupScreen() {
         </DialogActions>
       </Dialog>
 
-      {/* Metric Cards, above the table (UI review 2026-10-18, F-4: the totals frame the list, they are read before it; the PO's 2026-09-24 placement below the table is superseded): a figure or the word for why there is none (UI review 2026-09-23) */}
-      {/* Five cards: a 5-across minimum width keeps the quota card in the row instead of alone on a second one. */}
-      <MetricGrid minCard={200}>
-        <MetricCard title="Targets with a stored backup" value={storeCounts ? storeCounts.targetsWithArchive : null}
-          unit={storeCounts ? `of ${storeCounts.targets} targets` : undefined}
-          detail={storeCounts && storeCounts.archivedNotTarget > 0
-            ? `${storeCounts.archivedDevices} devices hold a stored backup: ${storeCounts.archivedNotTarget} of them ${storeCounts.archivedNotTarget === 1 ? "is" : "are"} not a backup target`
-            : undefined}
-          state={storeCounts ? "ok" : "unknown"} reason={listError ?? (listLoaded && !fleetDevices ? "The device list could not be read" : undefined)}
-          note={listError ? "Store unreadable" : "Counted from the artefact store, not from inventory"} />
-        <Card sx={{ p: 2.25, minWidth: 0, borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, boxShadow: "none", display: "flex", flexDirection: "column", gap: 1 }}>
-          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
-            <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: m3.onSurfaceVar }}>Scheduled fleet backup</Typography>
-            {staleWords && <StatusChip tone="warn" label={staleWords} dense />}
-          </Box>
-          {!policy ? (
-            <Typography sx={{ fontSize: 22, lineHeight: "40px", fontWeight: 650, color: m3.neutralInk }}>UNKNOWN</Typography>
-          ) : policy.schedule_enabled ? (
-            <Typography sx={{ fontFamily: MONO, fontSize: 24, lineHeight: "40px", fontWeight: 600, color: m3.onSurface }}>02:00 daily</Typography>
-          ) : (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: 40 }}>
-              <StatusChip tone="warn" label="Not scheduled" />
-            </Box>
-          )}
-          <Typography variant="body2" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>
-            {policy
-              ? policy.schedule_enabled
-                ? <>GMT+3 · last run {policy.last_scheduled_run_at ? <Stamp at={policy.last_scheduled_run_at} /> : "never"}</>
-                : "No backup runs on its own. Enable the schedule under Retention & Policies."
-              : "Policy unavailable"}
-          </Typography>
-        </Card>
-        <MetricCard title="Retention policy" value={policy ? `${policy.backup_retention_days} days` : null} state={policy ? "ok" : "unknown"}
-          note={policy ? retentionNote(policy) : "Policy unavailable"} />
-        {/* Zero deviations found and zero comparisons run look identical and mean opposite things: UNKNOWN until a device is compared. */}
-        <BackupDeviationCard deviations={deviations} onOpen={() => setDeviationsOpen(true)}
-          onWindowChanged={() => { getBackupDeviations().then(setDeviations).catch(() => setDeviations(null)); }} />
-        <BackupStoreQuotaCard quotas={storeQuotas} onChanged={() => { getBackupStoreQuotas().then(setStoreQuotas).catch(() => setStoreQuotas(null)); }} />
-      </MetricGrid>
+      {/* One context per rail entry (module contract section 9 row 8c): the same cards and table as before, split by purpose. */}
+      {entry === "fleet" && (
+        <MetricGrid minCard={200}>
+          {targetsCard}
+          {scheduleCard}
+          <BackupDeviationCard deviations={deviations} onOpen={() => setDeviationsOpen(true)} />
+        </MetricGrid>
+      )}
+      {entry === "deviations" && (
+        <>
+          <MetricGrid minCard={200}>
+            {/* Zero deviations found and zero comparisons run look identical and mean opposite things: UNKNOWN until a device is compared. */}
+            <BackupDeviationCard deviations={deviations} onOpen={() => document.getElementById("major-deviations")?.scrollIntoView?.()}
+              onWindowChanged={refreshDeviations} />
+          </MetricGrid>
+          {deviations === null
+            ? <Alert severity="warning" sx={{ mb: 2 }}>The deviation read failed, so no deviation can be claimed or ruled out.</Alert>
+            : majorDeviceIds(deviations).size === 0 && (deviations.size_anomalies ?? []).length === 0
+              ? <Typography variant="body2" sx={{ color: m3.onSurfaceVar, mb: 2 }}>No active major deviation or size anomaly is on record; see the card above for how many devices were compared.</Typography>
+              : <MajorDeviationList deviations={deviations} onChanged={refreshDeviations} />}
+        </>
+      )}
+      {entry === "retention" && (
+        <MetricGrid minCard={200}>
+          {scheduleCard}
+          {retentionCard}
+          <BackupStoreQuotaCard quotas={storeQuotas} onChanged={() => { getBackupStoreQuotas().then(setStoreQuotas).catch(() => setStoreQuotas(null)); }} />
+        </MetricGrid>
+      )}
+      {entry === "jobs" && <RecoveryJobsPanel />}
+
       {/* UI review 2026-11-05, B2: the list opens from the card in a drawer, so the table below stays above the fold. */}
       <MajorDeviationDrawer open={deviationsOpen} onClose={() => setDeviationsOpen(false)} deviations={deviations}
         onChanged={() => { getBackupDeviations().then(setDeviations).catch(() => setDeviations(null)); }} />
 
       {/* One table per device (UI review 2026-09-23): target switch, latest archive, validation, deviation, latest attempt, every action in the row menu. */}
-      <BackupFleetTable
+      {entry === "fleet" && <BackupFleetTable
         version={targetsVersion}
         onTargetChanged={() => setTargetsVersion((v) => v + 1)}
         fleet={fleetRows}
@@ -622,8 +667,7 @@ export function BackupScreen() {
         onCompare={(d) => void openCompare(d)}
         onDownload={(d) => { setExportError(null); setSelectedDeviceExport(d); }}
         onDeleteOrphan={(d) => { setOrphanFor(d); setOrphanReason(""); setOrphanError(null); }}
-      />
-
+      />}
 
       {/* V70: remove the backups of a device that is no longer in neXus */}
       <Dialog open={orphanFor !== null} onClose={() => !orphanBusy && setOrphanFor(null)} fullWidth maxWidth="sm">
