@@ -102,6 +102,8 @@ server session and deletes the file.
 | `overview` | Overview screen: `GET /api/v2/overview`, printed as received |
 | `search <query> [limit] [group] [offset]` | Global search: `GET /api/v2/search?q=&limit=[&group=&offset=]` (`limit` default 20; `group` is `interfaces`, `routes` or `policy_objects`; the query is URL-encoded; an empty query is a usage error) |
 | `security-scan-summary` | The latest daily security scan summary: `GET /api/v2/security/scan-summary/latest`, printed as received |
+| `local-password-policy` | Administration > Access and identity > Password policy: the local-account password policy and its bounds (`security_admin`; off by default) |
+| `local-password-policy-set key=value …` | Password policy: Save; keys `enabled`, `min_length`, `require_upper`, `require_lower`, `require_digit`, `require_symbol`, `history_count`, `max_age_days` (booleans `true\|false`, integers whole); only the named keys are sent, the server's refusal code, sentence and `problems` are printed |
 | `api GET\|POST\|PUT <path> [json\|@file]` | anything else |
 
 Exit codes: 0 success, 1 the service refused or failed, 2 usage / not logged

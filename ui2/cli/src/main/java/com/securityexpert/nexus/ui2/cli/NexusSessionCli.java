@@ -109,6 +109,7 @@ final class NexusSessionCli {
         System.out.println("                                                 (blank keeps the stored one for the same servers)");
         System.out.println("  ldap-test <testUser> [settings.json] [--password-file <f>]");
         System.out.println("  local-auth-mode [ALL_LOCAL|BREAK_GLASS_ONLY]   show or switch which local accounts may sign in");
+        LocalPasswordPolicyCli.printUsage();
         System.out.println("  saml                                           SAML (ADFS) settings; never the SP private key");
         System.out.println("  saml-set <settings.json> [--metadata-file <idp.xml>] [--sp-key-file <key.pem>]");
         System.out.println("                                                 save SAML settings; IdP metadata and the SP key come from files");
@@ -256,6 +257,7 @@ final class NexusSessionCli {
                 case "local-auth-mode" -> args.length > 1
                         ? print(call("PUT", LOCAL_AUTH_MODE, json(Map.of("mode", args[1]))))
                         : print(call("GET", LOCAL_AUTH_MODE, null));
+                case "local-password-policy", "local-password-policy-set" -> new LocalPasswordPolicyCli(this).run(args);
                 case "saml" -> print(call("GET", SAML_SETTINGS, null));
                 case "saml-set" -> samlSet(args);
                 case "saml-off" -> print(call("PUT", SAML_SETTINGS, "{\"enabled\":false}"));

@@ -26,6 +26,7 @@ import { CustomRolesPanel } from "./CustomRolesPanel";
 import { AuditLogsPanel } from "./AuditLogsPanel";
 import { DirectorySettingsPanel } from "./settings/DirectorySettingsPanel";
 import { LocalSignInScopePanel } from "./settings/LocalSignInScopePanel";
+import { LocalPasswordPolicyPanel } from "./settings/LocalPasswordPolicyPanel";
 import { SamlSettingsPanel } from "./settings/SamlSettingsPanel";
 import { NotificationSettingsPanel } from "./settings/NotificationSettingsPanel";
 import { SystemLogSettingsPanel } from "./settings/SystemLogSettingsPanel";
@@ -103,6 +104,7 @@ const PAGES: readonly AdminPageDef[] = [
       { slug: "ldap-settings", administratorOnly: true, label: "LDAP settings", panel: <DirectorySettingsPanel /> },
       { slug: "saml-settings", administratorOnly: true, label: "SAML sign-in", panel: <SamlSettingsPanel /> },
       { slug: "local-sign-in", administratorOnly: true, label: "Local sign-in", panel: <LocalSignInScopePanel /> },
+      { slug: "password-policy", administratorOnly: true, label: "Password policy", panel: <LocalPasswordPolicyPanel /> },
     ],
   },
   {
