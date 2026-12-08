@@ -131,6 +131,22 @@ class RuleVersionTest {
                 base.action(), base.log(), base.comment(), extras, base.hitCounts());
     }
 
+    /** A device zone is evidence read at request time (Check Point) or at collection (Palo Alto), never part of a rule's identity. */
+    @Test
+    void theDeviceZoneOfAScheduleNeverChangesAVersion() {
+        Rule base = baseCpRule();
+        Section sec = new Section("sec-zone", "SEC-INBOUND-01", "CP access layer", null, List.of(base));
+        RuleVersion v0 = RuleVersion.compute(cpSnapshotWith(sec, baseObjects()), base);
+        for (PolicySchedule read : List.of(
+                new PolicySchedule("one-time", "2026-01-01T00:00", "2026-12-31T23:59", List.of(), "Europe/Istanbul", true),
+                new PolicySchedule("one-time", "2026-01-01T00:00", "2026-12-31T23:59", List.of(), PolicySchedule.UNKNOWN_ZONE, false),
+                new PolicySchedule("one-time", "2026-01-01T00:00", "2026-12-31T23:59", List.of(), "UTC", false))) {
+            Map<String, PolicyObject> objects = baseObjects();
+            objects.put("time-a", new PolicyObject("time-a", "OBJ-TIME-01", "time", List.of(), List.of(), "RESOLVED", read));
+            assertEquals(v0, RuleVersion.compute(cpSnapshotWith(sec, objects), base), "zone " + read.timezone());
+        }
+    }
+
     @Test
     void checkPointExcludedFieldsKeepBothHashesInvariantIncludingRenumberingAndSectionIdShift() {
         Rule base = baseCpRule();

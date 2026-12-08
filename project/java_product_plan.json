@@ -513,6 +513,7 @@
     "policy_collection_gaps__objects_cli_schedule_state": "java_feature",
     "policy_collection_gaps__expiring_horizon_setting": "java_feature",
     "policy_collection_gaps__i9_expiring_follows_horizon": "java_feature",
+    "policy_collection_gaps__schedule_device_timezone": "java_feature",
     "policy_collection_gaps__lookup_skips_proven_expired": "java_feature",
     "policy_collection_gaps__schedule_status_unknown_zone": "java_feature",
     "policy_collection_gaps__object_duplicate_sets": "java_feature",

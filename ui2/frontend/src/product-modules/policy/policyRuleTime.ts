@@ -40,7 +40,7 @@ export function ruleTimeWords(rule: Pick<PolicyRule, "timeStatus" | "expiring" |
   let endLine: string | null = null;
   if (status === "active" || status === "upcoming" || status === "expired") {
     const closing = closingSchedule(schedules);
-    if (closing?.end) endLine = `${status === "expired" ? "ended" : "ends"} ${scheduleDate(closing.end)} · ${closing.timezone}${closing.timezoneKnown ? "" : " · time zone unknown"}`;
+    if (closing?.end) endLine = `${status === "expired" ? "ended" : "ends"} ${scheduleDate(closing.end)} · ${closing.timezoneKnown ? closing.timezone : "time zone unknown"}`;
   } else if (status === "always") endLine = "No time limit";
   switch (status) {
     case "active": return { state: status, label: "Active now", endLine, tone: rule.expiring ? "warn" : "neutral", title: `The stored schedule contains the evaluation time. ${readFrom}` };
