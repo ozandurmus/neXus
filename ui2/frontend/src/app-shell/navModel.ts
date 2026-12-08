@@ -232,7 +232,7 @@ export const NAV_LEAVES: readonly NavLeaf[] = [
   { id: "policy", label: "Policy", screen: "policy", href: "/m/policy/rules", legacyHref: "?screen=policy", owner: "policy", railId: "policy", requiredPlane: "Policy" },
   { id: "trace", label: "Trace", screen: "trace", href: "/m/policy/trace", legacyHref: "?screen=trace", owner: "policy", railId: "trace" },
   { id: "changes", label: "Changes", screen: "changes", href: "/m/policy/changes", legacyHref: "?screen=changes", owner: "policy", railId: "changes" },
-  { id: "operations-policy-install", label: "Policy installation", screen: "operations", href: "/m/policy/changes?view=install", legacyHref: "?screen=operations&tab=policy-install", owner: "policy", railId: "changes" },
+  { id: "operations-policy-install", label: "Policy installation status", screen: "changes", href: "/m/policy/changes?view=install", legacyHref: "?screen=operations&tab=policy-install", owner: "policy", railId: "changes" },
   { id: "rule-usage", label: "Rule object usage", screen: "rule_usage", href: "/m/policy/rule-usage", legacyHref: "?screen=rule_usage", owner: "policy", railId: "rule-usage", requiredPlane: "Policy" },
   { id: "zone-matrix", label: "Zone matrix", screen: "zone_matrix", href: "/m/policy/zone-matrix", legacyHref: "?screen=zone_matrix", owner: "policy", railId: "zone-matrix", requiredPlane: "Policy" },
   { id: "cutover", label: "Cutover impact", screen: "cutover", href: "/m/policy/cutover", legacyHref: "?screen=cutover", owner: "policy", railId: "cutover", requiredPlane: "Policy" },
@@ -436,11 +436,7 @@ export function subContextItemsFor(
   session: NavSessionGrants | null | undefined,
 ): readonly SubContextItem[] {
   switch (railItemId) {
-    case "changes":
-      return [
-        { id: "changes", label: "Changes", href: "/m/policy/changes", leafId: "changes" },
-        { id: "policy-install", label: "Policy installation", href: "/m/policy/changes?view=install", leafId: "operations-policy-install" },
-      ];
+    // `changes` (Changes and install) is one screen with three in-page tabs since step 8b: no secondary bar.
     case "operations-diagnostics":
       return [
         { id: "diagnostics", label: "Diagnostics", href: "/m/operations/diagnostics", leafId: "diagnostics" },

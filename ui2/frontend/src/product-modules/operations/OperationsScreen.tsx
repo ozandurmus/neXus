@@ -17,7 +17,6 @@ import { M3Button, M3Tabs } from "../../ui-kit/M3Widgets";
 import { StatePanel } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { JobLogsPanel, type JobPill } from "./JobLogsPanel";
-import { PolicyInstallMonitoringPanel } from "./PolicyInstallMonitoringPanel";
 import { StaticRoutePreviewPanel } from "./StaticRoutePreviewPanel";
 import { ScriptExecutionPanel } from "./ScriptExecutionPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
@@ -455,7 +454,11 @@ export function OperationsScreen() {
           // The firewalls' own health: stored sar and watchdog facts per gateway (`tab=health`, the address it always had).
           // neXus' own health is Administration > Platform status and the indicator in the top bar (PO 2026-11-13).
           { label: "Device health", panel: <SystemHealthPanel /> },
-          { label: "Policy installation", panel: <PolicyInstallMonitoringPanel /> },
+          // The P1 read-only install monitoring moved to Policy Manager > Changes and install (module step 8b); the tab keeps its place
+          // here and points there, so no address and no habit is lost. Its operations tab is removed with the operations lane (8d).
+          { label: "Policy installation", panel: <StatePanel variant="empty" title="Policy installation status is now in Policy Manager"
+            body="The read-only status of what each target reports as installed is the Policy installation status tab of Changes and install."
+            action={<M3Button emphasis="outlined" href="/m/policy/changes?view=install">Open policy installation status</M3Button>} /> },
           { label: "Static routes", panel: <StaticRoutePreviewPanel /> },
           { label: "Script execution", panel: <ScriptExecutionPanel /> },
           // Read-only status of the policy-change event trigger: kill switch, event source liveness, per-unit state.

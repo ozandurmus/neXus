@@ -139,7 +139,7 @@ it("lists a top-level link with the sub 'Screen'", async () => {
 it("hides a page whose plane the session lacks, keeps pages without a plane, and lists everything without a plane list", async () => {
   const restricted = grants({ permissions: ["Devices"] });
   for (const [term, shown, hidden] of [
-    ["policy", ["Policy installation"], [/^Policy(?! installation)/]],
+    ["policy", ["Policy installation status"], [/^Policy(?! installation)/]],
     ["zone", [], [/Zone matrix/]],
     ["rule object", [], [/Rule object usage/]],
     ["cutover", [], [/Cutover impact/]],

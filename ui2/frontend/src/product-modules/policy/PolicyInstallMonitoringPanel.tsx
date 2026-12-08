@@ -3,7 +3,6 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
-import Drawer from "@mui/material/Drawer";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
@@ -20,6 +19,7 @@ import {
   type PolicyInstallStatusResponse,
   type PolicyInstallStatusRow,
 } from "../../auth/adminApi";
+import { DetailDrawer } from "../../ui-kit/DetailDrawer";
 import { Loadable } from "../../ui-kit/Loadable";
 import { SelectField } from "../../ui-kit/SelectField";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
@@ -68,6 +68,14 @@ export function stateTone(state: PolicyInstallState): StateRole {
     default:
       return "unknown";
   }
+}
+
+/** What the table and the state counts count, and how much of it is on screen: a capped list prints "+N more". */
+export function policyInstallScopeLine(shown: number, total: number | null | undefined): string {
+  const counted = "Each count is targets in that stored state, over every row matching the vendor and search filters.";
+  if (typeof total !== "number") return `${counted} Total UNKNOWN.`;
+  const more = total > shown ? ` +${formatCount(total - shown)} more not shown; narrow the filters.` : "";
+  return `${counted} Showing ${formatCount(shown)} of ${formatCount(total)} targets.${more}`;
 }
 
 export function parityLabel(parity: PolicyInstallHaParity | null): string | null {
@@ -162,16 +170,9 @@ function RowDetailDrawer({ row, onClose }: { row: PolicyInstallStatusRow | null;
   const links = row ? policyInstallRowLinks(row) : [];
   const haText = row ? parityLabel(row.ha_parity) : null;
   return (
-    <Drawer anchor="right" open={row !== null} onClose={onClose} PaperProps={{ sx: { width: { xs: "100%", sm: 440 }, p: 2.5 } }}>
+    <DetailDrawer open={row !== null} onClose={onClose} title={row ? `${row.hostname}${row.context ? ` (VS ${row.context})` : ""}` : "Policy installation row detail"} width="summary">
       {row ? (
-        <Box data-testid="policy-install-row-drawer" role="dialog" aria-label="Policy installation row detail">
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
-            <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>Row detail</Typography>
-            <Box component="button" type="button" onClick={onClose} aria-label="Close detail"
-              sx={{ border: 0, background: "none", cursor: "pointer", color: m3.primary, ...TYPE.body }}>
-              Close
-            </Box>
-          </Stack>
+        <Box data-testid="policy-install-row-drawer">
           <DetailItem label="Target">
             <Box sx={{ ...TYPE.mono, fontWeight: 600 }}>{row.hostname}{row.context ? ` (VS ${row.context})` : ""}</Box>
           </DetailItem>
@@ -210,7 +211,7 @@ function RowDetailDrawer({ row, onClose }: { row: PolicyInstallStatusRow | null;
           </DetailItem>
         </Box>
       ) : null}
-    </Drawer>
+    </DetailDrawer>
   );
 }
 
@@ -367,6 +368,12 @@ export function PolicyInstallMonitoringPanel() {
               />
             </Stack>
           )}
+
+          {data && !error ? (
+            <Typography data-testid="policy-install-scope" sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
+              {policyInstallScopeLine(rows.length, data.total)}
+            </Typography>
+          ) : null}
         </Stack>
       </Card>
 

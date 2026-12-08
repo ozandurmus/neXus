@@ -58,11 +58,19 @@ export function rewriteLegacyRoute(search: string): string | null {
       if (!params.get("mode")) params.set("mode", RULE_USAGE_LEGACY_MODE);
     } else if (tab === "installation") {
       params.set("tab", "rules");
+    } else if (tab === "changes") {
+      params.set("screen", "changes");
+      params.set("view", "policy");
+      params.delete("tab");
     }
   } else if (screen === "operations" && key === "screen") {
     if (tab === "changes") {
       params.set("screen", "changes");
       params.set("view", "feed");
+      params.delete("tab");
+    } else if (tab === "policy-install") {
+      params.set("screen", "changes");
+      params.set("view", "install");
       params.delete("tab");
     } else if (tab === "diagnostics") {
       params.set("screen", "diagnostics");
@@ -307,6 +315,18 @@ export function rewriteToCanonicalUrl(
     const entry = policyMatch[1];
     switch (entry) {
       case "rules":
+        // Step 8b: the Policy screen's fifth Changes tab is Changes and install > Policy rule revisions; its shipped
+        // `/m/policy/rules?tab=changes` form rewrites there for good, `policy_id` kept as the starting scope.
+        if (params.get("tab") === "changes") {
+          params.delete("tab");
+          params.set("view", "policy");
+          return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/changes", params, {
+            screen: "changes",
+            owner: "policy",
+            leafId: "changes",
+            railId: "changes",
+          });
+        }
         return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/rules", params, {
           screen: "policy",
           owner: "policy",
@@ -323,7 +343,7 @@ export function rewriteToCanonicalUrl(
       case "changes":
         if (params.get("view") === "install") {
           return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/changes", params, {
-            screen: "operations",
+            screen: "changes",
             owner: "policy",
             leafId: "operations-policy-install",
             railId: "changes",
@@ -692,7 +712,7 @@ export function rewriteToCanonicalUrl(
     return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/changes", params, {
       screen: "changes",
       owner: "policy",
-      leafId: "changes",
+      leafId: params.get("view") === "install" ? "operations-policy-install" : "changes",
       railId: "changes",
     });
   }
@@ -788,7 +808,7 @@ export function rewriteToCanonicalUrl(
       params.delete("tab");
       params.set("view", "install");
       return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/policy/changes", params, {
-        screen: "operations",
+        screen: "changes",
         owner: "policy",
         leafId: "operations-policy-install",
         railId: "changes",
@@ -930,5 +950,8 @@ export function rewriteToCanonicalUrl(
 export const lookupInPolicyHref = (policyId: string) =>
   `/m/policy/trace?mode=lookup&policy_id=${encodeURIComponent(policyId)}`;
 
-export type ChangesView = "feed" | "policy";
+export type ChangesView = "feed" | "policy" | "install";
 export const changesHref = (view: ChangesView) => `/m/policy/changes?view=${view}`;
+/** Changes and install > Policy rule revisions, starting scoped to one policy (the old Policy screen Changes tab). */
+export const policyRevisionsHref = (policyId: string) =>
+  `/m/policy/changes?view=policy&policy_id=${encodeURIComponent(policyId)}`;

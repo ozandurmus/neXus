@@ -7,7 +7,7 @@ import {
   groupByContainer,
   parityLabel,
   stateTone,
-} from "../src/product-modules/operations/PolicyInstallMonitoringPanel";
+} from "../src/product-modules/policy/PolicyInstallMonitoringPanel";
 import { tabFromUrl } from "../src/product-modules/operations/OperationsScreen";
 import type { PolicyInstallStatusResponse } from "../src/auth/adminApi";
 
