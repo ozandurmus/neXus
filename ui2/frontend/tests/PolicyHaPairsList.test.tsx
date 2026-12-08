@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyHaPairsList } from "../src/screens/PolicyHaPairsList";
-import { PolicyHygieneFleet } from "../src/screens/PolicyHygieneFleet";
-import { ageWords, haPairsView, memberLabels, orderRows } from "../src/screens/policyHaPairsModel";
+import { PolicyHaPairsList } from "../src/product-modules/policy/PolicyHaPairsList";
+import { PolicyHygieneFleet } from "../src/product-modules/policy/PolicyHygieneFleet";
+import { ageWords, haPairsView, memberLabels, orderRows } from "../src/product-modules/policy/policyHaPairsModel";
 import type { PolicyHaPairRow } from "../src/auth/adminApi";
-import type { ContainerSummary } from "../src/screens/PolicyScreen";
+import type { ContainerSummary } from "../src/product-modules/policy/PolicyScreen";
 
 // Opaque values are built at runtime so the test can prove they are never rendered.
 const ref = (n: number) => `pair-${n}-${"x".repeat(8)}`;

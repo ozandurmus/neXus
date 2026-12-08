@@ -2,10 +2,10 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ChangeFeedPage, CpFailoverSummary, DeviceSummary, LifecycleFleet, OverviewView } from "../src/auth/adminApi";
-import { AttentionList } from "../src/screens/overview/AttentionList";
-import { buildAttention, type AttentionInputs } from "../src/screens/overview/attentionRules";
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/screens/zonematrix/zoneMatrixApi";
+import { AttentionList } from "../src/app-shell/Home/AttentionList";
+import { buildAttention, type AttentionInputs } from "../src/app-shell/Home/attentionRules";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Step 5 traceability acceptance pins for docs/design/ZONE_MATRIX_CONTRACT.md (FROZEN, revision 2, sections 7.1, 7.2,

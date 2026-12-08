@@ -3,18 +3,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { JobWindowContext, JobButton } from "../src/ui-kit/JobWindow";
+import { JobWindowContext, JobButton } from "../src/app-shell/JobWindow";
 import { M3Button } from "../src/ui-kit/M3Widgets";
-import { AddDeviceDialogTrigger, ImportFromManagerTrigger } from "../src/screens/DeviceAddDialog";
-import { planeGranted, ROLE_REFUSAL } from "../src/ui-kit/actionAccess";
+import { AddDeviceDialogTrigger, ImportFromManagerTrigger } from "../src/shared-domain/AddDeviceDialog";
+import { planeGranted, ROLE_REFUSAL } from "../src/app-shell/actionAccess";
 import { DISABLED_STYLE } from "../src/ui-kit/disabledStyle";
-import { BackupScreen } from "../src/screens/BackupScreen";
-import { BackupPanel, InterfacesPanel } from "../src/screens/InventoryPanels";
-import { OperationsScreen } from "../src/screens/OperationsScreen";
-import { DeviceManagementPane } from "../src/screens/DeviceRegistryPanel";
-import { DeviceLifecycleLine } from "../src/screens/LifecycleScreen";
-import { SanitizerScreen } from "../src/screens/SanitizerScreen";
-import { PacketAnalysisScreen } from "../src/screens/PacketAnalysisScreen";
+import { BackupScreen } from "../src/product-modules/recovery/BackupScreen";
+import { BackupPanel, InterfacesPanel } from "../src/product-modules/inventory/InventoryPanels";
+import { OperationsScreen } from "../src/product-modules/operations/OperationsScreen";
+import { DeviceManagementPane } from "../src/app-shell/admin/DeviceRegistryPanel";
+import { DeviceLifecycleLine } from "../src/product-modules/inventory/LifecycleScreen";
+import { SanitizerScreen } from "../src/product-modules/operations/SanitizerScreen";
+import { PacketAnalysisScreen } from "../src/product-modules/operations/PacketAnalysisScreen";
 import { targetSummariesOf } from "./targetSummaries";
 
 /**

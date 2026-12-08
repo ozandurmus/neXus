@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backupFleetCounts, hasBackupMethod, isBackupFleetRow, retentionNote } from "../src/screens/backupCounts";
+import { backupFleetCounts, hasBackupMethod, isBackupFleetRow, retentionNote } from "../src/product-modules/recovery/backupCounts";
 
 /**
  * The backup counts, UI review 2026-10-17 P0-2, on a synthetic estate shaped like the reviewed one: 133 enrolled

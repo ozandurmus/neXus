@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
-import { CredentialsPanel, CreateCredentialDialog } from "../src/screens/CredentialsPanel";
+import { CredentialsPanel, CreateCredentialDialog } from "../src/app-shell/admin/CredentialsPanel";
 import * as api from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", () => ({ createCredential: vi.fn(), replaceCredentialSecret: vi.fn(),

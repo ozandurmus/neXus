@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
-import { EventTriggerPilotCard } from "../src/screens/eventtrigger/EventTriggerPilotCard";
+import { EventTriggerPilotCard } from "../src/product-modules/operations/eventtrigger/EventTriggerPilotCard";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const NOW = new Date("2026-12-05T12:00:00Z");

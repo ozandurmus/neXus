@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ComplianceScreen, complianceHeadline } from "../src/screens/ComplianceScreen";
-import { backupsHeadline } from "../src/screens/BackupScreen";
-import { policyHeadline, POLICY_TAB_GROUPS } from "../src/screens/PolicyScreen";
+import { ComplianceScreen, complianceHeadline } from "../src/product-modules/inventory/ComplianceScreen";
+import { backupsHeadline } from "../src/product-modules/recovery/BackupScreen";
+import { policyHeadline, POLICY_TAB_GROUPS } from "../src/product-modules/policy/PolicyScreen";
 import type { PolicyMetadata } from "../src/auth/adminApi";
 
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });

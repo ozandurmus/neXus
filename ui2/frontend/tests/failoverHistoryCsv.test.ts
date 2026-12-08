@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { CpFailoverRun, CpFailoverUnit } from "../src/auth/adminApi";
-import { failoverHistoryCsv, FAILOVER_HISTORY_CSV_HEADINGS, mayHaveChangedCell, stopReasonCell, type FailoverHistoryWords } from "../src/screens/failover/failoverHistoryCsv";
-import { toCsv } from "../src/screens/DeviceShared";
+import { failoverHistoryCsv, FAILOVER_HISTORY_CSV_HEADINGS, mayHaveChangedCell, stopReasonCell, type FailoverHistoryWords } from "../src/product-modules/operations/failover/failoverHistoryCsv";
+import { toCsv } from "../src/ui-kit/csv";
 
 const NOW = new Date("2026-12-05T10:30:00Z");
 const unit = (over: Partial<CpFailoverUnit> = {}) => ({ clusterId: "c", unitId: "c", cluster_member_ref: "CLS-ROMEO-01", vendor: "check_point", masked: false, ...over }) as unknown as CpFailoverUnit;

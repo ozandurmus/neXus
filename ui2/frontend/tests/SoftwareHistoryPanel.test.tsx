@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { DeviceSoftwareHistory, RecentUpgradesPanel, changeWindowText } from "../src/screens/SoftwareHistoryPanel";
+import { DeviceSoftwareHistory, RecentUpgradesPanel, changeWindowText } from "../src/product-modules/inventory/SoftwareHistoryPanel";
 import * as api from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async importOriginal => ({

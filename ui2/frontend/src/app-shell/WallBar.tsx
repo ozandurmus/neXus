@@ -6,7 +6,7 @@ import { MONO, m3 } from "../theme/m3Theme";
 import { DISPLAY_TZ_LABEL, formatUtc } from "../ui-kit/time";
 import { NexusWordmark } from "../brand/NexusWordmark";
 import { MaskChip } from "./RailFooter";
-import { useLocationSearch } from "../ui-kit/urlParams";
+import { useLocationSearch } from "./urlParams";
 
 /** The wall display's own slim bar (FABLE_SHELL_REDESIGN_2026_12_05.md): the wall has no rail, so it carries the wordmark. */
 export const WALL_BAR_PX = 44;

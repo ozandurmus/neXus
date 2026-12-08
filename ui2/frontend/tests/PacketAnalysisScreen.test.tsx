@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PacketAnalysisScreen, packetBytes, packetError, packetFailureText, packetWindowText } from "../src/screens/PacketAnalysisScreen";
+import { PacketAnalysisScreen, packetBytes, packetError, packetFailureText, packetWindowText } from "../src/product-modules/operations/PacketAnalysisScreen";
 import * as api from "../src/auth/adminApi";
 import type {
   PacketCaseDetail,

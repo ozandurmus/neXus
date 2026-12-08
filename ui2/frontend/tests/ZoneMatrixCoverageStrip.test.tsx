@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { deriveCoverageSummary, isCoverageClean } from "../src/screens/zonematrix/CoverageStrip";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { deriveCoverageSummary, isCoverageClean } from "../src/product-modules/policy/zonematrix/CoverageStrip";
 import type {
   SummaryFinding, SummaryHeadline, SummaryNotEvaluated, SummaryPolicy, ZoneMatrixPoliciesResponse, ZoneMatrixSummaryResponse,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Zone matrix coverage strip on every tab (ZONE_MATRIX_CONTRACT.md 7.1, 7.2, ZM-26, ZM-30, ZM-35, Amendment 2026-11-23).

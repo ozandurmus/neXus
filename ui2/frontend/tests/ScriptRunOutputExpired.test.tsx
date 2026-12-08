@@ -3,13 +3,13 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetSharedApiCache, type ScriptRunSummary, type ScriptSummary } from "../src/auth/adminApi";
-import { ScriptRunsSection } from "../src/screens/ScriptRunsSection";
+import { ScriptRunsSection } from "../src/product-modules/operations/ScriptRunsSection";
 import {
   NO_STORED_OUTPUT_SENTENCE,
   outputExpiredSentence,
   scriptRunOutputExpired,
   scriptRunStoredOutput,
-} from "../src/screens/scriptRunIntegrityLines";
+} from "../src/product-modules/operations/scriptRunIntegrityLines";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution: output older than 30 days is never served (PO 2026-11-30, B2 clause 2). The run detail says

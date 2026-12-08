@@ -12,9 +12,9 @@ import {
   type SystemHealth,
   type SystemLogSources,
 } from "../src/auth/adminApi";
-import { CollectNowButton, DeviceInventoryPanels, buildDeviceCollectMenuItems } from "../src/screens/InventoryPanels";
-import { DeviceLogsPanel, describeSystemLogCollectError, describeSystemLogCollectOutcome } from "../src/screens/DeviceLogsPanel";
-import { SystemHealthPanel } from "../src/screens/SystemHealthPanel";
+import { CollectNowButton, DeviceInventoryPanels, buildDeviceCollectMenuItems } from "../src/product-modules/inventory/InventoryPanels";
+import { DeviceLogsPanel, describeSystemLogCollectError, describeSystemLogCollectOutcome } from "../src/product-modules/inventory/DeviceLogsPanel";
+import { SystemHealthPanel } from "../src/product-modules/operations/SystemHealthPanel";
 
 const VIEWER_PERMS = ["Devices", "Config", "Compliance"] as const;
 const ONBOARDING_ADMIN_PERMS = ["Devices", "Config", "Admin"] as const;

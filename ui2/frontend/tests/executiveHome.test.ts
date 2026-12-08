@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   evidencedHeadline, evidencedShares, executiveVerdict, freshnessSentence,
   noEvidenceFromCoverage, primaryFrameworksFirst, type ExecutiveFigures,
-} from "../src/screens/overview/executiveHome";
+} from "../src/app-shell/Home/executiveHome";
 
 const CLEAN: ExecutiveFigures = {
   security: { failing: 0, of: 118 },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { runStatusPill } from "../src/screens/ScriptFormHelpers";
+import { runStatusPill } from "../src/product-modules/operations/ScriptFormHelpers";
 
 const STATES = [
   "REQUESTED", "CLAIMED", "EXECUTING", "RUNNING", "COMPLETED", "FAILED", "REJECTED", "CANCELLED",

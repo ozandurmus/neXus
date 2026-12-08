@@ -1,4 +1,4 @@
-import { apiCall } from "../../auth/adminApi";
+import { call as apiCall } from "../../auth/apiClient";
 
 /**
  * The rule object usage ledger's settings: the upload limits (rows and decompressed bytes per file) and the two retention windows

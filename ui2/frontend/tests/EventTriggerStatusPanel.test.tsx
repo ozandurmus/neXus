@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { EventTriggerStatusPanel } from "../src/screens/eventtrigger/EventTriggerStatusPanel";
+import { EventTriggerStatusPanel } from "../src/product-modules/operations/eventtrigger/EventTriggerStatusPanel";
 import {
   describeKillSwitchBanner,
   describeLiveness,
@@ -13,7 +13,7 @@ import {
   type EventTriggerProjection,
   type PendingDeferState,
   type ProjectedUnitRow,
-} from "../src/screens/eventtrigger/eventTriggerModel";
+} from "../src/product-modules/operations/eventtrigger/eventTriggerModel";
 
 const NOW = new Date("2026-11-27T12:00:00Z");
 

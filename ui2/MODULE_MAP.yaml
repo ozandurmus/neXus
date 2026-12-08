@@ -298,11 +298,14 @@ paths:
   - {prefix: ui2/service/, module: platform-shared, shared: false}
   - {prefix: ui2/cli/, module: platform-shared, shared: false, deploy_targets: [service]}
   - {prefix: ui2/ldap-adapter/, module: platform-shared, shared: false, deploy_targets: [service]}
-  # Frontend split (PO decision record 2026-12-07 M2): ui-kit (stable primitives) and app-shell (navigation, global search,
-  # platform health, rail footer) are platform-shared; module screens live under src/screens/<Prefix>* (rules below).
-  # Import fence: ui2/frontend/tests/moduleFence.test.ts. Per-module tests: `cd ui2/frontend && npm run test:module -- <module>`
-  # (the tests importing the module's source files; ui2/frontend/scripts/test-module.mjs).
+  # Frontend modular SPA layers (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md §8.2-§8.4): ui-kit, contracts, shared-domain
+  # and app-shell (Home, admin, navigation, search, platform health) are platform-shared; business product modules live
+  # under src/product-modules/{inventory,policy,operations,recovery,change}/ (rules below, annotated by product_module).
+  # Import fences: ui2/frontend/tests/moduleBoundary.test.ts and moduleFence.test.ts.
+  # Per-module tests: `cd ui2/frontend && npm run test:module -- <module>`.
   - {prefix: ui2/frontend/src/ui-kit/, module: platform-shared, shared: false}
+  - {prefix: ui2/frontend/src/contracts/, module: platform-shared, shared: false}
+  - {prefix: ui2/frontend/src/shared-domain/, module: platform-shared, shared: false}
   - {prefix: ui2/frontend/src/app-shell/, module: platform-shared, shared: false}
   # Persistence packages only the service reads (step 4a): not shared; the service rolls, the workers do not use them.
   - {gradle: persistence-platform, package: persistence/eventtrigger/, module: platform-shared, shared: false, deploy_targets: [service]}
@@ -340,15 +343,8 @@ paths:
   - {prefix: ui2/frontend/src/modules/sanitizer/, module: sanitizer}
   - {prefix: ui2/frontend/src/modules/reporting/, module: reporting}
 
-  - {prefix: ui2/frontend/src/screens/Policy, module: policy}
-  - {prefix: ui2/frontend/src/screens/policy, module: policy}
-  - {prefix: ui2/frontend/src/screens/RuleUsage, module: policy}
-  - {prefix: ui2/frontend/src/screens/ruleUsage, module: policy}
-  - {prefix: ui2/frontend/src/screens/zonematrix/, module: policy}
-  - {prefix: ui2/frontend/src/screens/cutover/, module: policy}
-  - {prefix: ui2/frontend/src/screens/CutoverScreen.tsx, module: policy}
-  - {prefix: ui2/frontend/src/screens/Change, module: policy}
-  - {prefix: ui2/frontend/src/screens/change, module: policy}
+  # product_module: policy
+  - {prefix: ui2/frontend/src/product-modules/policy/, module: policy}
 
   # ---- backup ------------------------------------------------------------------------------------------------------
   # Step 3 (2026-12-08): the worker modules are a star (every worker-<unit> depends on worker-core only). The backup plans and
@@ -358,8 +354,8 @@ paths:
   - {gradle: worker-core, package: worker/backup/, module: backup, contract: [backup, devices, operations, configuration]}
   - {gradle: worker-backup, package: worker/backup/, module: backup}
   - {gradle: service, package: service/device/backup/, module: backup}
-  - {prefix: ui2/frontend/src/screens/Backup, module: backup}
-  - {prefix: ui2/frontend/src/screens/backup, module: backup}
+  # product_module: recovery
+  - {prefix: ui2/frontend/src/product-modules/recovery/, module: backup}
 
   # ---- devices (inventory, discovery, enrollment, lifecycle) ------------------------------------------------------
   - {gradle: worker-devices, package: worker/inventory/, module: devices}
@@ -380,9 +376,8 @@ paths:
   - {gradle: service, package: service/discovery/, module: devices}
   - {gradle: service, package: service/lifecycle/, module: devices}
   - {gradle: service, package: service/lifecyclesource/, module: devices}
-  - {prefix: ui2/frontend/src/screens/Inventory, module: devices}
-  - {prefix: ui2/frontend/src/screens/Device, module: devices}
-  - {prefix: ui2/frontend/src/screens/Lifecycle, module: devices}
+  # product_module: inventory
+  - {prefix: ui2/frontend/src/product-modules/inventory/, module: devices}
 
   # ---- configuration -----------------------------------------------------------------------------------------------
   # The compliance evaluator and the inventory collector parse with these classes: consumers compliance and devices.
@@ -391,15 +386,19 @@ paths:
   - {gradle: worker-configuration, package: worker/configuration/, module: configuration}
   - {gradle: persistence-configuration, package: persistence/device/configuration/, module: configuration, contract: [configuration, devices]}
   - {gradle: service, package: service/device/configuration/, module: configuration}
-  - {prefix: ui2/frontend/src/screens/Configuration, module: configuration}
-  - {prefix: ui2/frontend/src/screens/configuration, module: configuration}
+  # product_module: inventory
+  - {prefix: ui2/frontend/src/product-modules/inventory/Configuration, module: configuration}
+  - {prefix: ui2/frontend/src/product-modules/inventory/configuration, module: configuration}
+  - {prefix: ui2/frontend/src/product-modules/inventory/AsaSavedConfigDiff.tsx, module: configuration}
+  - {prefix: ui2/frontend/src/product-modules/inventory/ClusterMemberDiffPanel.tsx, module: configuration}
 
   # ---- compliance --------------------------------------------------------------------------------------------------
   # Step 3: its own Gradle module, worker-compliance (depends on worker-core only).
   - {gradle: worker-compliance, package: worker/compliance/, module: compliance}
   - {gradle: service, package: service/compliance/, module: compliance}
-  - {prefix: ui2/frontend/src/screens/Compliance, module: compliance}
-  - {prefix: ui2/frontend/src/screens/compliance, module: compliance}
+  # product_module: inventory
+  - {prefix: ui2/frontend/src/product-modules/inventory/Compliance, module: compliance}
+  - {prefix: ui2/frontend/src/product-modules/inventory/compliance, module: compliance}
 
   # ---- operations (failover, diagnostics, script execution, static routes, support bundles, SNMP, path validation) --
   - {gradle: worker-operations, package: worker/failover/, module: operations}
@@ -437,14 +436,8 @@ paths:
   # use the policy engine); only the A6 validation planner is operations (its worker is worker/pathvalidation).
   - {gradle: service, package: service/pathanalysis/validation/, module: operations}
   - {gradle: service, package: service/logdetect/, module: operations}
-  - {prefix: ui2/frontend/src/screens/failover/, module: operations}
-  - {prefix: ui2/frontend/src/screens/Failover, module: operations}
-  - {prefix: ui2/frontend/src/screens/Diagnostic, module: operations}
-  - {prefix: ui2/frontend/src/screens/Operations, module: operations}
-  - {prefix: ui2/frontend/src/screens/pathanalysis/, module: operations}
-  - {prefix: ui2/frontend/src/screens/PathAnalysis, module: operations}
-  - {prefix: ui2/frontend/src/screens/script, module: operations}
-  - {prefix: ui2/frontend/src/screens/Script, module: operations}
+  # product_module: operations
+  - {prefix: ui2/frontend/src/product-modules/operations/, module: operations}
 
   # ---- tools (packet analysis) -------------------------------------------------------------------------------------
   # The packet-analysis subproject is a compile dependency of the service and the worker.
@@ -452,19 +445,20 @@ paths:
   - {gradle: worker-operations, package: worker/packetanalysis/, module: tools}
   - {gradle: persistence, package: persistence/packetanalysis/, module: tools}
   - {gradle: service, package: service/packetanalysis/, module: tools}
-  - {prefix: ui2/frontend/src/screens/packetanalysis/, module: tools}
-  - {prefix: ui2/frontend/src/screens/PacketAnalysis, module: tools}
+  # product_module: operations (forensic tools)
+  - {prefix: ui2/frontend/src/product-modules/operations/packetanalysis/, module: tools}
+  - {prefix: ui2/frontend/src/product-modules/operations/PacketAnalysis, module: tools}
 
   # ---- sanitizer ---------------------------------------------------------------------------------------------------
   - {prefix: ui2/sanitizer/, module: sanitizer, deploy_targets: [service]}
   - {gradle: persistence, package: persistence/sanitizer/, module: sanitizer}
   - {gradle: service, package: service/sanitizer/, module: sanitizer}
-  - {prefix: ui2/frontend/src/screens/Sanitizer, module: sanitizer}
+  - {prefix: ui2/frontend/src/product-modules/operations/Sanitizer, module: sanitizer}
 
   # ---- reporting ---------------------------------------------------------------------------------------------------
   - {gradle: persistence, package: persistence/report/, module: reporting}
   - {gradle: service, package: service/report/, module: reporting}
-  - {prefix: ui2/frontend/src/screens/Report, module: reporting}
+  - {prefix: ui2/frontend/src/app-shell/reports/, module: reporting}
 
 # Test scopes (module independence phase 2, step 1; PO decision D6, 2026-12-07): paths that are no Java module and no
 # deploy input, with what a change there needs. Read by pretest_scope.py only, checked BEFORE `paths` (so the Gradle build
@@ -510,7 +504,7 @@ ci_components:
       - ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/discovery/
       - ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/
       - ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/discovery/
-      - ui2/frontend/src/screens/DeviceAddDialog.tsx
+      - ui2/frontend/src/shared-domain/AddDeviceDialog.tsx
       - ui2/frontend/tests/AddDeviceDialog.test.tsx
   inventory:
     module: devices
@@ -523,10 +517,9 @@ ci_components:
       - ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/
       - ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/
       - ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/
-      - ui2/frontend/src/screens/DeviceRegistryPanel.tsx
-      - ui2/frontend/src/screens/Inventory
-      - ui2/frontend/src/screens/DeviceWorkspaceScreen.tsx
-      - ui2/frontend/src/screens/DeviceCopy.ts
+      - ui2/frontend/src/app-shell/admin/DeviceRegistryPanel.tsx
+      - ui2/frontend/src/product-modules/inventory/
+      - ui2/frontend/src/shared-domain/deviceCopy.ts
       - ui2/frontend/tests/AdministrationScreen.test.tsx
       - ui2/frontend/tests/Inventory
   privacy:

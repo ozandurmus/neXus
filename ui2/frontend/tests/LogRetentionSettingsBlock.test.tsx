@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogDetectionSettings } from "../src/auth/adminApi";
-import { LogRetentionSettingsBlock } from "../src/components/settings/LogRetentionSettingsBlock";
+import { LogRetentionSettingsBlock } from "../src/app-shell/admin/settings/LogRetentionSettingsBlock";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**

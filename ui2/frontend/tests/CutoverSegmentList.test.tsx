@@ -1,8 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CutoverScreen } from "../src/screens/CutoverScreen";
-import { FORBIDDEN_PATTERN } from "../src/screens/cutover/cutoverWording";
+import { CutoverScreen } from "../src/product-modules/policy/CutoverScreen";
+import { FORBIDDEN_PATTERN } from "../src/product-modules/policy/cutover/cutoverWording";
 import { formatStamp } from "../src/ui-kit/time";
 import { getCutoverSettings, listCutoverSegments, type CutoverAssessmentHead, type CutoverSegment } from "../src/auth/adminApi";
 

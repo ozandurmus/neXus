@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { packetContract, PacketAnalysisScreen } from "../src/screens/PacketAnalysisScreen";
-import { SANITIZER_CONTRACT, SANITIZER_ROLE_REFUSAL, SanitizerScreen } from "../src/screens/SanitizerScreen";
-import { ManagementTreePanel } from "../src/screens/ManagementTreePanel";
-import { ROLE_REFUSAL } from "../src/ui-kit/actionAccess";
+import { packetContract, PacketAnalysisScreen } from "../src/product-modules/operations/PacketAnalysisScreen";
+import { SANITIZER_CONTRACT, SANITIZER_ROLE_REFUSAL, SanitizerScreen } from "../src/product-modules/operations/SanitizerScreen";
+import { ManagementTreePanel } from "../src/product-modules/inventory/ManagementTreePanel";
+import { ROLE_REFUSAL } from "../src/app-shell/actionAccess";
 import type { ManagementTree, ManagementTreeNode } from "../src/auth/adminApi";
 
 afterEach(() => vi.unstubAllGlobals());

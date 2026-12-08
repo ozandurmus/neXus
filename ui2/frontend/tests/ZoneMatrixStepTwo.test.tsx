@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { looseningText } from "../src/screens/zonematrix/VersionsTab";
-import { zoneErrorLines, type ZoneMatrixCan, type ZoneMatrixView, type ZoneVersionDetail } from "../src/screens/zonematrix/zoneMatrixApi";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { looseningText } from "../src/product-modules/policy/zonematrix/VersionsTab";
+import { zoneErrorLines, type ZoneMatrixCan, type ZoneMatrixView, type ZoneVersionDetail } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 const HASH_ACTIVE = "1111111111111111111111111111111111111111111111111111111111111111";
 const HASH_DRAFT = "2222222222222222222222222222222222222222222222222222222222222222";

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ProjectPlanPanel } from "../src/screens/ProjectPlanPanel";
+import { ProjectPlanPanel } from "../src/app-shell/admin/ProjectPlanPanel";
 import type { ProjectPlanView } from "../src/auth/adminApi";
 import provenanceFixture from "./fixtures/project-plan-provenance.json";
 

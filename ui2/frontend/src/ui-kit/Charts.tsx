@@ -5,7 +5,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { m3 } from "../theme/m3Theme";
-import { navigateTo } from "./urlParams";
+import { navigateToLocation as navigateTo } from "./locationStore";
 
 /**
  * Small, dependency-free SVG charts for the executive summary (dataviz method: fixed categorical order,

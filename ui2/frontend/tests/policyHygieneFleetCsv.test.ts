@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { HYGIENE_FLEET_CSV_HEADER, NOT_ANALYSED, buildHygieneFleetCsv, hygieneFleetCsvFileName } from "../src/screens/policyHygieneFleetCsv";
-import { HYGIENE_SUMMARY_COLUMNS, type PolicyHygieneSummaryRowWithHa, type PolicyHygieneSummaryWithHa } from "../src/screens/PolicyHygieneSummaryTable";
+import { HYGIENE_FLEET_CSV_HEADER, NOT_ANALYSED, buildHygieneFleetCsv, hygieneFleetCsvFileName } from "../src/product-modules/policy/policyHygieneFleetCsv";
+import { HYGIENE_SUMMARY_COLUMNS, type PolicyHygieneSummaryRowWithHa, type PolicyHygieneSummaryWithHa } from "../src/product-modules/policy/PolicyHygieneSummaryTable";
 
 /** Fleet hygiene CSV model (pure, no clock). Synthetic pseudonyms only. */
 const at = "2026-12-05T10:00:00Z";

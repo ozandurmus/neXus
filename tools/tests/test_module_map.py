@@ -23,7 +23,7 @@ WORKER_POLICY = "ui2/worker-policy/src/main/java/" + J + "worker/policy/CheckPoi
 WORKER_POLICY_TEST = "ui2/worker-policy/src/test/java/" + J + "worker/policy/CheckPointPolicyRuleParserTest.java"
 SERVICE_POLICY = "ui2/service/src/main/java/" + J + "service/policy/PolicyQueryService.java"
 PERSISTENCE_POLICY = "ui2/persistence-policy/src/main/java/" + J + "persistence/policy/JooqPolicyRepository.java"
-POLICY_UI = "ui2/frontend/src/screens/PolicyScreen.tsx"
+POLICY_UI = "ui2/frontend/src/product-modules/policy/PolicyScreen.tsx"
 # Module step 3: the parsed-configuration types moved into worker-core (same package); the map keeps them configuration-owned.
 WORKER_CONFIGURATION = "ui2/worker-core/src/main/java/" + J + "worker/configuration/core/ConfigSection.java"
 WORKER_BACKUP = "ui2/worker-core/src/main/java/" + J + "worker/backup/BackupResult.java"
@@ -607,12 +607,12 @@ def test_a_module_api_client_change_scopes_vitest_to_the_files_that_import_it():
     scope = ps.scope_for([COMPLIANCE_FRONTEND_PATH], ROOT)
     assert scope["frontend"] is True and scope["frontend_related"] == [COMPLIANCE_FRONTEND_PATH]
     assert scope["gradle_tasks"] == [":architecture-tests:test"]
-    wider = ps.scope_for([COMPLIANCE_FRONTEND_PATH, "ui2/frontend/src/screens/ComplianceScreen.tsx"], ROOT)
+    wider = ps.scope_for([COMPLIANCE_FRONTEND_PATH, "ui2/frontend/src/product-modules/inventory/ComplianceScreen.tsx"], ROOT)
     assert wider["frontend"] is True and wider["frontend_related"] is None
 
 
 def test_a_batch_keeps_the_wide_run_when_one_lane_has_no_narrow_scope():
-    lanes = {"a": [SERVICE_COMPLIANCE, COMPLIANCE_FRONTEND_PATH], "b": ["ui2/frontend/src/screens/ComplianceScreen.tsx"]}
+    lanes = {"a": [SERVICE_COMPLIANCE, COMPLIANCE_FRONTEND_PATH], "b": ["ui2/frontend/src/product-modules/inventory/ComplianceScreen.tsx"]}
     union = ps.scope_for_lanes(lanes, ROOT)
     assert set(union["service_test_filters"]) == set(ps.scope_for([SERVICE_COMPLIANCE], ROOT)["service_test_filters"])
     assert union["frontend_related"] is None

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident } from "../src/auth/adminApi";
-import { failoverExecutionDisabled, failoverVendorLabel, haReadinessItems, pillOf, primaryReasonWord } from "../src/screens/HaReadinessList";
-import { READINESS_CSV_HEADINGS, buildReadinessCsv, readinessCsvText } from "../src/screens/failover/haReadinessCsv";
-import { rowState, type RowState, type Status } from "../src/screens/failover/failoverRowModel";
+import { failoverExecutionDisabled, failoverVendorLabel, haReadinessItems, pillOf, primaryReasonWord } from "../src/product-modules/operations/HaReadinessList";
+import { READINESS_CSV_HEADINGS, buildReadinessCsv, readinessCsvText } from "../src/product-modules/operations/failover/haReadinessCsv";
+import { rowState, type RowState, type Status } from "../src/product-modules/operations/failover/failoverRowModel";
 
 const NOW = new Date("2026-12-05T12:00:00Z");
 const at = "2026-12-05T09:30:00Z";

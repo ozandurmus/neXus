@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { LifecycleScreen, lifecycleCsv } from "../src/screens/LifecycleScreen";
+import { LifecycleScreen, lifecycleCsv } from "../src/product-modules/inventory/LifecycleScreen";
 import {
   ADVISORY_PAGE, AFFECTED_BY_VERSION, CHECKPOINT_COVERAGE, LifecycleVulnerabilitiesPanel, VULN_SCORE_FORMULA,
   VulnerabilityDetail, basisSentence, vendorLink, vulnerabilityBasis, vulnerabilitySummary,
-} from "../src/screens/LifecycleVulnerabilitiesPanel";
+} from "../src/product-modules/inventory/LifecycleVulnerabilitiesPanel";
 import * as api from "../src/auth/adminApi";
 import type { LifecycleAdvisory, LifecycleAdvisoryDevice, LifecycleFixRule, LifecycleAdvisorySource, LifecycleDevice, LifecycleVulnerabilities } from "../src/auth/adminApi";
 

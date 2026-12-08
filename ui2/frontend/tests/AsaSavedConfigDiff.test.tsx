@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { AsaConfigRelation } from "../src/auth/adminApi";
-import { ASA_UNSAVED_HINT, AsaSavedConfigNote, keywordCountsWords, savedConfigDiffersIds } from "../src/screens/AsaSavedConfigDiff";
+import { ASA_UNSAVED_HINT, AsaSavedConfigNote, keywordCountsWords, savedConfigDiffersIds } from "../src/product-modules/inventory/AsaSavedConfigDiff";
 
 const mismatch: AsaConfigRelation = {
   device_id: "dev-00000002", hostname: "FW-TANGO-04", relation: "MISMATCH", lines_differing: 4,

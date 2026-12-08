@@ -263,10 +263,10 @@ describe("RuleDiff", () => {
 
   it("is the one diff component of the three places that show a stored rule diff", () => {
     const read = (path: string) => readFileSync(`src/${path}`, "utf8");
-    expect(read("screens/ChangeFeedPanel.tsx")).toContain('from "../ui-kit/RuleDiff"');
-    expect(read("screens/PolicyChangesTab.tsx")).toContain('from "../ui-kit/RuleDiff"');
+    expect(read("product-modules/policy/ChangeFeedPanel.tsx")).toContain('from "../../ui-kit/RuleDiff"');
+    expect(read("product-modules/policy/PolicyChangesTab.tsx")).toContain('from "../../ui-kit/RuleDiff"');
     // Policy > Changes and Changes > Policy rule revisions are both PolicyChangesTab
-    expect(read("screens/PolicyScreen.tsx")).toContain("<PolicyChangesTab");
-    expect(read("screens/ChangesScreen.tsx")).toContain("<PolicyChangesTab");
+    expect(read("product-modules/policy/PolicyScreen.tsx")).toContain("<PolicyChangesTab");
+    expect(read("product-modules/policy/ChangesScreen.tsx")).toContain("<PolicyChangesTab");
   });
 });

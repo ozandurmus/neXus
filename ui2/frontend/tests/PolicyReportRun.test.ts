@@ -3,7 +3,7 @@ import type { ReportRequest, ReportRunView } from "../src/auth/adminApi";
 import {
   POLICY_REPORT_BUTTONS, policyReportErrorText, policyReportRequest, reportsHistoryHref, runPolicyReport,
   type PolicyReportDeps,
-} from "../src/screens/policyReportRun";
+} from "../src/product-modules/policy/policyReportRun";
 
 /**
  * Policy Insights Part R lane R-6 (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.5): the one-click POL-01 report

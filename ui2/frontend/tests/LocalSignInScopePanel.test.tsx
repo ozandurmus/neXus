@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { LocalSignInScopePanel } from "../src/components/settings/LocalSignInScopePanel";
+import { LocalSignInScopePanel } from "../src/app-shell/admin/settings/LocalSignInScopePanel";
 
 const view = (mode: string, canWrite = true) => ({
   mode, modes: ["ALL_LOCAL", "BREAK_GLASS_ONLY"], break_glass_accounts: ["nexusadmin (root identity)", "aiview"],

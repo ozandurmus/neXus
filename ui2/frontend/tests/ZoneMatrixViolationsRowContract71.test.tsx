@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import type {
   SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Zone matrix step 4b-2: Violations tab contract 7.1 row fields (rule_uid, Devices, Not-allowed part) and section 3.4 /

@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyRuleTable, RuleDetailPanel, RuleFields, actionTone, actionWord, containerLabel, policyVendorKind, unknownReasonGroup } from "../src/screens/PolicyRuleViewer";
+import { PolicyRuleTable, RuleDetailPanel, RuleFields, actionTone, actionWord, containerLabel, policyVendorKind, unknownReasonGroup } from "../src/product-modules/policy/PolicyRuleViewer";
 import type { PolicyMetadata, PolicyRule, PolicySection } from "../src/auth/adminApi";
 
 const asaMeta: PolicyMetadata = { id: "policy-asa", name: "FW-TANGO-04", sourceId: "source-1", sourceName: "FW-TANGO-04", vendor: "ASA", containerId: "c-1", containerName: "FW-TANGO-04", collectedAt: "2026-11-25T00:00:00Z", artefactRef: "artifact-1", targets: [] };

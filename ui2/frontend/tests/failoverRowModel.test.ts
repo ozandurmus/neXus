@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck, ReadinessMember } from "../src/auth/adminApi";
-import { haReadinessItems } from "../src/screens/HaReadinessList";
-import { allVirtualSystemsLabel, chassisRollup, incidentsUnreadableRow, failoverButtonLabel, groupChecks, readyBreakdownLine, reasonLine, rowState, segmentCounts, segmentFromReadiness, splitSummary } from "../src/screens/failover/failoverRowModel";
+import { haReadinessItems } from "../src/product-modules/operations/HaReadinessList";
+import { allVirtualSystemsLabel, chassisRollup, incidentsUnreadableRow, failoverButtonLabel, groupChecks, readyBreakdownLine, reasonLine, rowState, segmentCounts, segmentFromReadiness, splitSummary } from "../src/product-modules/operations/failover/failoverRowModel";
 
 const AT = "2026-11-20T09:00:00Z";
 const members: ReadinessMember[] = [

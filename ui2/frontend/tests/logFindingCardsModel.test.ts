@@ -4,7 +4,7 @@ import type { LogScenarioCard } from "../src/auth/adminApi";
 import {
   PROVISIONAL_CAP_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, cardsOf, incompleteNote, isCapped, notEvaluatedLine, provenanceLine,
   reviewLine, severityRuleLine, shortId,
-} from "../src/screens/logFindingCardsModel";
+} from "../src/shared-domain/logFindingCardsModel";
 
 const card = (over: Partial<LogScenarioCard> = {}): LogScenarioCard => ({
   card_id: "card.memory.dimm", name: "DIMM memory errors", device_id: "FW-TANGO-04", window_day: "2026-11-24", state: "RAISED",

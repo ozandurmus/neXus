@@ -4,10 +4,10 @@ import Typography from "@mui/material/Typography";
 
 import type { ChangeFeedPage, CpFailoverSummary, DeviceSummary, LifecycleDevice, OverviewView } from "../auth/adminApi";
 import { m3 } from "../theme/m3Theme";
-import { AttentionList } from "../screens/overview/AttentionList";
-import { buildAttention } from "../screens/overview/attentionRules";
-import { EXEC } from "../screens/overview/EstateMap";
-import { evidencedShares, primaryFrameworksFirst } from "../screens/overview/executiveHome";
+import { AttentionList } from "../app-shell/Home/AttentionList";
+import { buildAttention } from "../app-shell/Home/attentionRules";
+import { EXEC } from "../app-shell/Home/EstateMap";
+import { evidencedShares, primaryFrameworksFirst } from "../app-shell/Home/executiveHome";
 import { EXEC_HOME } from "./previewData";
 
 const CARD = { borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, p: 2.25, boxShadow: "none" } as const;

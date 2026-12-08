@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { DeviceSummary } from "../src/auth/adminApi";
-import { identityTiles } from "../src/screens/ConfigurationDetail";
+import { identityTiles } from "../src/product-modules/inventory/ConfigurationDetail";
 
 const device = (extra: Partial<DeviceSummary> = {}) => ({
   device_id: "device-1", hostname: "FW-TANGO-04", vendor_hint: "check_point", role: "gateway",

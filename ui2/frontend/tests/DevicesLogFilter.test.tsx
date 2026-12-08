@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { InventoryScreen, inventoryCsv } from "../src/screens/InventoryScreen";
+import { InventoryScreen, inventoryCsv } from "../src/product-modules/inventory/InventoryScreen";
 import { SessionContext } from "../src/auth/SessionContext";
 import type { DeviceSummary, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 

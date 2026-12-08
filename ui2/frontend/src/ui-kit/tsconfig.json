@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "../../.cache/tsc/out",
+    "tsBuildInfoFile": "../../.cache/tsc/ui-kit.tsbuildinfo"
+  },
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx",
+    "../theme/**/*.ts",
+    "../brand/**/*.ts",
+    "../brand/**/*.tsx"
+  ]
+}

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ComplianceScreen, compareControls } from "../src/screens/ComplianceScreen";
+import { ComplianceScreen, compareControls } from "../src/product-modules/inventory/ComplianceScreen";
 import type { ComplianceControlItem } from "../src/auth/adminApi";
 
 // The control drawer writes `?control=<id>`; jsdom keeps the URL between tests, so it is reset here.

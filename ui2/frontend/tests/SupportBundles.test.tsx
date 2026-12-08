@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SessionContext } from "../src/auth/SessionContext";
-import { SupportBundlesScreen, bundleDevice, collisionHint, nextQuietHourLocal, notStartedSentence, waitWarning } from "../src/screens/SupportBundlesScreen";
+import { SupportBundlesScreen, bundleDevice, collisionHint, nextQuietHourLocal, notStartedSentence, waitWarning } from "../src/product-modules/operations/SupportBundlesScreen";
 import {
   cleanupSupportBundleWorkDir, deleteSupportBundle, getSupportBundleCatalogue, getSupportBundleUploadDestinations, listDevices,
   listSupportBundleUploads, listSupportBundles, requestSupportBundle, requestSupportBundleDownloadTicket, startSupportBundleUpload,

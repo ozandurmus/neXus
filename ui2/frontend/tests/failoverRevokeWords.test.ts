@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { REVOKE_FALLBACK_WORDS, revokeRefusalWords } from "../src/screens/failover/failoverRevokeWords";
+import { REVOKE_FALLBACK_WORDS, revokeRefusalWords } from "../src/product-modules/operations/failover/failoverRevokeWords";
 
 it.each([
   ["ALREADY_USED", "The failover has already started, so the request can no longer be withdrawn."],

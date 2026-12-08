@@ -16,8 +16,8 @@ import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { listNotifications, getProjectPlan, responsesAreMasked } from "../auth/adminApi";
 import { primaryRoleLabel, roleTokenLabel } from "./roleLabel";
 import { PlatformHealthIndicator } from "./PlatformHealthIndicator";
-import { useLocationSearch } from "../ui-kit/urlParams";
-import { useEngineeringSurfaces } from "../ui-kit/actionAccess";
+import { useLocationSearch } from "./urlParams";
+import { useEngineeringSurfaces } from "./actionAccess";
 
 /**
  * The rail footer (FABLE_SHELL_REDESIGN_2026_12_05.md): everything the top app bar used to carry, pinned under the menu.

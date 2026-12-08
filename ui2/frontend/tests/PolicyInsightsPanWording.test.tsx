@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
-import { MERGE_CAVEAT, mergeCaveat, profileNote } from "../src/screens/policyInsightActions";
+import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
+import { MERGE_CAVEAT, mergeCaveat, profileNote } from "../src/product-modules/policy/policyInsightActions";
 import type { PolicyInsight, PolicyInsightCounts, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
 
 /** Policy Insights, Palo Alto package (design 3.1 and 9): NOT_EVALUABLE is a named reason, never a zero; no Check Point word. Masked pseudonyms only. */

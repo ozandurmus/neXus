@@ -34,16 +34,16 @@ def test_discovery_inventory_and_privacy_are_separate_components():
     assert classify(["ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/TopologyNamePseudonymizer.java"]) == "privacy"
     assert classify([
         "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/cp/MgmtCliEnumerationAdapter.java",
-        "ui2/frontend/src/screens/InventoryScreen.tsx",
+        "ui2/frontend/src/product-modules/inventory/InventoryScreen.tsx",
     ]) == "discovery+inventory"
 
 
 def test_pr_434_paths_do_not_block():
     assert classify([
-        "ui2/frontend/src/screens/DeviceRegistryPanel.tsx",
-        "ui2/frontend/src/screens/InventoryPanels.tsx",
-        "ui2/frontend/src/screens/InventoryScreen.tsx",
-        "ui2/frontend/src/screens/DeviceCopy.ts",
+        "ui2/frontend/src/app-shell/admin/DeviceRegistryPanel.tsx",
+        "ui2/frontend/src/product-modules/inventory/InventoryPanels.tsx",
+        "ui2/frontend/src/product-modules/inventory/InventoryScreen.tsx",
+        "ui2/frontend/src/shared-domain/deviceCopy.ts",
         "ui2/frontend/tests/AdministrationScreen.test.tsx",
         "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/JooqDeviceRepository.java",
         "ui2/persistence/src/test/java/com/securityexpert/nexus/ui2/persistence/device/JooqDeviceRepositoryTest.java",
@@ -59,7 +59,7 @@ def test_frontend_shell_paths_do_not_block():
         "ui2/frontend/tests/App.test.tsx",
     ]) == "shell"
     assert classify([
-        "ui2/frontend/src/screens/InventoryScreen.tsx",
+        "ui2/frontend/src/product-modules/inventory/InventoryScreen.tsx",
         "ui2/frontend/src/app-shell/NavigationRail.tsx",
     ]) == "inventory+shell"
 

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyScreen } from "../src/screens/PolicyScreen";
+import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
 import { expandByText, findButtonByText, findByAria } from "./fastQueries";
 import type { PolicyMetadata, PolicyPage } from "../src/auth/adminApi";
 

@@ -1,4 +1,4 @@
-import { apiCall, type ApiError } from "../../auth/adminApi";
+import { apiCall, type ApiError } from "../../auth/apiClient";
 
 /**
  * How long newly generated report files stay available (REPORTS_R1_CONTRACT.md A3, amendment 2026-12-05;

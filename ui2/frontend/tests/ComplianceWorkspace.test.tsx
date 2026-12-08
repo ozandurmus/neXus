@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ComplianceScreen } from "../src/screens/ComplianceScreen";
-import { gapReasons, splitFirewalls, WORKSPACE_ROW_CAP } from "../src/screens/ComplianceWorkspace";
+import { ComplianceScreen } from "../src/product-modules/inventory/ComplianceScreen";
+import { gapReasons, splitFirewalls, WORKSPACE_ROW_CAP } from "../src/product-modules/inventory/ComplianceWorkspace";
 
 afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear(); window.history.replaceState(null, "", "/"); });
 

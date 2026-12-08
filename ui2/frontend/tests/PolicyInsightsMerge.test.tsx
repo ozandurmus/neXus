@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { INSIGHT_TYPES, INSTALL_CAVEAT, PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
+import { INSIGHT_TYPES, INSTALL_CAVEAT, PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
 import { I5_NOT_PROVEN_SUGGESTION, MERGE_CAVEAT, TYPE_LABEL, TYPE_SUGGESTION, changeListText, coverReasons, gradeWarning,
-  insightGradeColor, insightHeadline, insightSuggestion, loadChangeList, suggestedActions } from "../src/screens/policyInsightActions";
+  insightGradeColor, insightHeadline, insightSuggestion, loadChangeList, suggestedActions } from "../src/product-modules/policy/policyInsightActions";
 import type { PolicyInsight, PolicyInsightCounts, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
 
 /** Policy Insights I5 (adjacent merge candidates, P2c-2a). Masked pseudonyms only. */

@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { JobLogsPanel } from "../src/screens/JobLogsPanel";
-import { JobReconcileDialog } from "../src/screens/JobReconcileDialog";
+import { JobLogsPanel } from "../src/product-modules/operations/JobLogsPanel";
+import { JobReconcileDialog } from "../src/product-modules/operations/JobReconcileDialog";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { JOB_TYPE_LABELS, jobStateWord } from "../src/ui-kit/presenters";
-import { JOB_PILLS } from "../src/screens/JobLogsPanel";
-import { EVIDENCE_MAX, FAILOVER_EXECUTION_JOB_TYPES, FAILOVER_RELEASE_NOTE, RECONCILE_STATUS_WORD, isFailoverRunJob, isReconcilable, reconcileRefusalWords } from "../src/jobs/jobReconcile";
-import { planesAllGranted } from "../src/ui-kit/actionAccess";
+import { JOB_PILLS } from "../src/product-modules/operations/JobLogsPanel";
+import { EVIDENCE_MAX, FAILOVER_EXECUTION_JOB_TYPES, FAILOVER_RELEASE_NOTE, RECONCILE_STATUS_WORD, isFailoverRunJob, isReconcilable, reconcileRefusalWords } from "../src/shared-domain/jobReconcile";
+import { planesAllGranted } from "../src/app-shell/actionAccess";
 
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 

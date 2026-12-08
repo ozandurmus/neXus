@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PolicySchedule, PolicyScheduleState } from "../src/auth/adminApi";
-import { SCHEDULE_STATE_FILTERS, ZONE_UNKNOWN_SENTENCE, ZONE_UNKNOWN_STATUS_LABEL, ZONE_UNKNOWN_STATUS_SENTENCE, asOfWord, dateWord, scheduleStateCountSentence, scheduleStateWords } from "../src/screens/scheduleStateWords";
+import { SCHEDULE_STATE_FILTERS, ZONE_UNKNOWN_SENTENCE, ZONE_UNKNOWN_STATUS_LABEL, ZONE_UNKNOWN_STATUS_SENTENCE, asOfWord, dateWord, scheduleStateCountSentence, scheduleStateWords } from "../src/product-modules/policy/scheduleStateWords";
 
 const asOf = "2026-12-01T12:00:00Z";
 const state = (status: PolicyScheduleState["status"], more: Partial<PolicyScheduleState> = {}): PolicyScheduleState =>

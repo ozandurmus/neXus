@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { LogFindingsTimeline } from "../src/screens/LogFindingsTimeline";
+import { LogFindingsTimeline } from "../src/product-modules/inventory/LogFindingsTimeline";
 import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer } from "../src/auth/adminApi";
 
 /** The device timeline as the operator reads it: hatch and word for UNKNOWN, accessible bars and markers, no claim of health. */

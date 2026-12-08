@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3, m3Theme } from "../src/theme/m3Theme";
-import { DeviceInventoryPanels } from "../src/screens/InventoryPanels";
-import { InventoryScreen } from "../src/screens/InventoryScreen";
+import { DeviceInventoryPanels } from "../src/product-modules/inventory/InventoryPanels";
+import { InventoryScreen } from "../src/product-modules/inventory/InventoryScreen";
 import type { DeviceSummary, ManagementTree } from "../src/auth/adminApi";
 
 /**

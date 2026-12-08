@@ -2,17 +2,17 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyChangesTab } from "../src/screens/PolicyChangesTab";
-import { PolicyHygieneTab } from "../src/screens/PolicyHygieneTab";
-import { PolicyContainerPrompt } from "../src/screens/PolicyContainerPrompt";
-import { PolicyLookupTab } from "../src/screens/PolicyLookupTab";
+import { PolicyChangesTab } from "../src/product-modules/policy/PolicyChangesTab";
+import { PolicyHygieneTab } from "../src/product-modules/policy/PolicyHygieneTab";
+import { PolicyContainerPrompt } from "../src/product-modules/policy/PolicyContainerPrompt";
+import { PolicyLookupTab } from "../src/product-modules/policy/PolicyLookupTab";
 import { GlobalSearch, matchingDeviceCount } from "../src/app-shell/GlobalSearch";
-import { SystemStatusPanel } from "../src/screens/SystemStatusPanel";
-import { ProjectPlanPanel } from "../src/screens/ProjectPlanPanel";
-import { JobLogsPanel } from "../src/screens/JobLogsPanel";
-import { DiagnosticPanel } from "../src/screens/DiagnosticPanel";
-import { PACKET_WORKFLOW_SENTENCES, PacketAnalysisScreen } from "../src/screens/PacketAnalysisScreen";
-import type { ContainerSummary } from "../src/screens/PolicyScreen";
+import { SystemStatusPanel } from "../src/app-shell/admin/SystemStatusPanel";
+import { ProjectPlanPanel } from "../src/app-shell/admin/ProjectPlanPanel";
+import { JobLogsPanel } from "../src/product-modules/operations/JobLogsPanel";
+import { DiagnosticPanel } from "../src/product-modules/operations/DiagnosticPanel";
+import { PACKET_WORKFLOW_SENTENCES, PacketAnalysisScreen } from "../src/product-modules/operations/PacketAnalysisScreen";
+import type { ContainerSummary } from "../src/product-modules/policy/PolicyScreen";
 import type { DeviceSummary, PolicyChangesPage, PolicyMetadata } from "../src/auth/adminApi";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });

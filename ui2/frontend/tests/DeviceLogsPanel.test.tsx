@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeviceLogsPanel, formatBytes, gapKindLabel, gapTone, gapWords, matchRanges, MAX_LOADED_LINES } from "../src/screens/DeviceLogsPanel";
-import { lineDeviceTime, lineSeverity, windowWords } from "../src/screens/logLineTime";
+import { DeviceLogsPanel, formatBytes, gapKindLabel, gapTone, gapWords, matchRanges, MAX_LOADED_LINES } from "../src/product-modules/inventory/DeviceLogsPanel";
+import { lineDeviceTime, lineSeverity, windowWords } from "../src/product-modules/inventory/logLineTime";
 import { m3 } from "../src/theme/m3Theme";
 import type { SystemLogChunk, SystemLogGap, SystemLogSource, SystemLogSources } from "../src/auth/adminApi";
 

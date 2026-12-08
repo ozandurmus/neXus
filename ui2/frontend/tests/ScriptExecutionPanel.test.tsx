@@ -9,7 +9,7 @@ import {
   type ScriptRunSummary,
   type ScriptSummary,
 } from "../src/auth/adminApi";
-import { tabFromUrl } from "../src/screens/OperationsScreen";
+import { tabFromUrl } from "../src/product-modules/operations/OperationsScreen";
 import {
   SCRIPT_KINDS,
   ScriptExecutionPanel,
@@ -19,7 +19,7 @@ import {
   parseEgressInput,
   resolveRunAsOptions,
   resolveScheduleZone,
-} from "../src/screens/ScriptExecutionPanel";
+} from "../src/product-modules/operations/ScriptExecutionPanel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const SECURITY_ADMIN_SESSION: SessionInfo = {

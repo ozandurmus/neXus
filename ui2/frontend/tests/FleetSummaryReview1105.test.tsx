@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { RankedBars, majorOrder, majorVersionVerdict, rankRows, reportedVersionVerdict } from "../src/screens/overview/RankedBars";
-import { EstateDetails } from "../src/screens/OverviewScreen";
-import { InventoryScreen, isProblemDevice, problemDeviceIds } from "../src/screens/InventoryScreen";
+import { RankedBars, majorOrder, majorVersionVerdict, rankRows, reportedVersionVerdict } from "../src/app-shell/Home/RankedBars";
+import { EstateDetails } from "../src/app-shell/Home/OverviewScreen";
+import { InventoryScreen, isProblemDevice, problemDeviceIds } from "../src/product-modules/inventory/InventoryScreen";
 import type { DeviceSummary, OverviewView } from "../src/auth/adminApi";
 
 // UI review 2026-11-05, C5 (PO approved). Masked pseudonyms and 192.0.2.x only.

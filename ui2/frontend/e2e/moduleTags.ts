@@ -1,24 +1,44 @@
-import type { ScreenId } from "../src/ui-kit/types";
+import type { ScreenId } from "../src/contracts/screens";
 
-// Module tags of the e2e specs (module independence phase 2, step 2; PO decision D6, 2026-12-07). A ship runs the smoke tests,
-// the tests tagged with a module its change touches and every test with no known tag; the nightly run is the full suite.
+// Module tags of the e2e specs (module independence phase 2, step 2; PO decision D6, 2026-12-07;
+// OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 8.4). A ship runs the smoke tests, the tests tagged with a module its
+// change touches and every test with no known tag; the nightly run is the full suite.
 // The selection lives in tools/delivery/module_affinity.py (it builds the grep that playwright.config.ts reads from
-// NEXUS_E2E_GREP); tools/tests/test_module_affinity.py pins these names to the module map and checks every literal in e2e/.
-// Tags are plain labels: they change which tests a ship runs, never what a test does.
+// NEXUS_E2E_GREP); tools/tests/test_module_affinity.py pins the @module-* names to the module map and checks every literal in e2e/.
+// Product-module tags (@mod-inventory, @mod-policy, @mod-operations, @mod-recovery, @shell) enable product-module Playwright runs.
+export type ProductModuleE2eTag =
+  | "@mod-inventory"
+  | "@mod-policy"
+  | "@mod-operations"
+  | "@mod-recovery"
+  | "@shell";
+
 export type E2eTag =
   | "@smoke"
+  | ProductModuleE2eTag
   | "@module-policy" | "@module-backup" | "@module-devices" | "@module-configuration" | "@module-compliance"
   | "@module-operations" | "@module-tools" | "@module-sanitizer" | "@module-reporting" | "@module-platform-shared";
 
-/** The module(s) whose code a screen shows; a screen reading two pods carries both tags. */
+/** The module(s) whose code a screen shows; carries both backend code-module tags and product-module tags (§8.4). */
 export const SCREEN_TAGS: Record<ScreenId, readonly E2eTag[]> = {
-  overview: ["@module-platform-shared"], reports: ["@module-reporting"], inventory: ["@module-devices"],
-  configuration: ["@module-devices", "@module-configuration"], policy: ["@module-policy"], trace: ["@module-policy"],
-  changes: ["@module-policy"], compliance: ["@module-compliance"], backups: ["@module-backup"],
-  operations: ["@module-operations"], administration: ["@module-platform-shared", "@module-devices"],
-  diagnostics: ["@module-operations"], rule_usage: ["@module-policy"], zone_matrix: ["@module-policy"],
-  cutover: ["@module-policy"], packet_analysis: ["@module-tools"], sanitizer: ["@module-sanitizer"],
-  support_bundles: ["@module-operations"],
+  overview: ["@shell", "@module-platform-shared"],
+  reports: ["@shell", "@module-reporting"],
+  administration: ["@shell", "@module-platform-shared", "@module-devices"],
+  inventory: ["@mod-inventory", "@module-devices"],
+  configuration: ["@mod-inventory", "@module-devices", "@module-configuration"],
+  compliance: ["@mod-inventory", "@module-compliance"],
+  policy: ["@mod-policy", "@module-policy"],
+  trace: ["@mod-policy", "@module-policy"],
+  changes: ["@mod-policy", "@module-policy"],
+  rule_usage: ["@mod-policy", "@module-policy"],
+  zone_matrix: ["@mod-policy", "@module-policy"],
+  cutover: ["@mod-policy", "@module-policy"],
+  backups: ["@mod-recovery", "@module-backup"],
+  operations: ["@mod-operations", "@module-operations"],
+  diagnostics: ["@mod-operations", "@module-operations"],
+  support_bundles: ["@mod-operations", "@module-operations"],
+  packet_analysis: ["@mod-operations", "@module-tools"],
+  sanitizer: ["@mod-operations", "@module-sanitizer"],
 };
 // The smoke set: login (the machine session every test starts from) and navigation through the shell, plus one read screen
 // per live pod -- service (overview), devices and configuration (inventory), policy, compliance, backup, the general worker

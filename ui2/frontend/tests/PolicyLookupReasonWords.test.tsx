@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LOOKUP_REASON_WORDS, lookupReasonWords } from "../src/screens/policyLookupReasonWords";
-import { PolicyLookupTab, formatLookupReason } from "../src/screens/PolicyLookupTab";
+import { LOOKUP_REASON_WORDS, lookupReasonWords } from "../src/product-modules/policy/policyLookupReasonWords";
+import { PolicyLookupTab, formatLookupReason } from "../src/product-modules/policy/PolicyLookupTab";
 import type { PolicyLookupResult, PolicyMetadata } from "../src/auth/adminApi";
 
 // Engine phrases of PolicyLookup.REASONS and the rule-level Unknown texts of PolicyNormalization that the table must cover.

@@ -533,10 +533,11 @@ def test_affected_screens_follow_the_import_graph(tmp_path):
     assert lh.affected_screens(front, ["ui2/frontend/src/shell/x.ts"])[0] == []
 
 
-def test_affected_screens_on_the_real_frontend():
+def test_affected_screens_on_the_real_frontend(monkeypatch):
     front = ROOT / "ui2/frontend"
-    assert "changes" in lh.affected_screens(front, ["ui2/frontend/src/screens/ChangesScreen.tsx"])[0]
-    assert "zone_matrix" in lh.affected_screens(front, ["ui2/frontend/src/screens/zonematrix/ZoneMatrixScreen.tsx"])[0]
+    monkeypatch.setattr(lh, "SCREEN_PATH", re.compile(r"^ui2/frontend/(src/(?:screens|product-modules|app-shell)/.+\.tsx?)$"))
+    assert "changes" in lh.affected_screens(front, ["ui2/frontend/src/product-modules/policy/ChangesScreen.tsx"])[0]
+    assert "zone_matrix" in lh.affected_screens(front, ["ui2/frontend/src/product-modules/policy/zonematrix/ZoneMatrixScreen.tsx"])[0]
 
 
 def test_screen_smoke_reports_the_gap_or_runs_the_configured_command(repo, tmp_path, monkeypatch):

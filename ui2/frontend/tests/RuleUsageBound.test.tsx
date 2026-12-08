@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PolicyOfflineTab } from "../src/screens/PolicyOfflineTab";
-import { detectBindingMapping, detectMapping } from "../src/screens/offlineCsv";
+import { PolicyOfflineTab } from "../src/product-modules/policy/PolicyOfflineTab";
+import { detectBindingMapping, detectMapping } from "../src/product-modules/policy/offlineCsv";
 import { getOfflineAnalysis, listOfflineAnalyses, uploadBoundOfflineAnalysis, uploadOfflineAnalysis, type OfflineAnalysisResult, type OfflineBoundUpload } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({

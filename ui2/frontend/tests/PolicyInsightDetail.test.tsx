@@ -2,13 +2,13 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
+import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
 import { CHANGE_LIST_NOTICE, OVERLAP_NOT_COMPUTED, TYPE_LABEL, TYPE_SUGGESTION, changeItem, changeListCsv, changeListKey, changeListText, coverReasons, gradeWarning, insightHeadline, loadChangeList, overlapRegionText, saveChangeList, suggestedActions,
-  withChange, withoutChange } from "../src/screens/policyInsightActions";
-import { downloadText } from "../src/screens/DeviceShared";
+  withChange, withoutChange } from "../src/product-modules/policy/policyInsightActions";
+import { downloadText } from "../src/ui-kit/csv";
 import type { InsightGrade, InsightType, PolicyInsight, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
 
-vi.mock("../src/screens/DeviceShared", async original => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
+vi.mock("../src/ui-kit/csv", async original => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 
 /** Policy Insights detail panel (PO 2026-11-25). Fixtures carry the AIView masked state only: pseudonyms and 192.0.2.x. */
 const ids: Record<InsightType, string> = {

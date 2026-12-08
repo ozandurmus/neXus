@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { REDUNDANT_BLOCKS_CAP } from "../src/screens/zonematrix/ZonesTab";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { REDUNDANT_BLOCKS_CAP } from "../src/product-modules/policy/zonematrix/ZonesTab";
 import type {
   RedundantBlock, ZoneLookupResult, ZoneMatrixCan, ZoneVersionDetail, ZoneVersionSummary, ZoneView,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Contract 7.1 conformance pins for the Zones tab (docs/design/ZONE_MATRIX_CONTRACT.md sections 7.1, 3.1, 3.2, 3.3, 3.4).

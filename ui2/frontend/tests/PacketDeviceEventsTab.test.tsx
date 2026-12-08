@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PacketDeviceEventsTab, resultTone, resultWord } from "../src/screens/packetanalysis/PacketDeviceEventsTab";
+import { PacketDeviceEventsTab, resultTone, resultWord } from "../src/product-modules/operations/packetanalysis/PacketDeviceEventsTab";
 import type { PacketDeviceEventsView } from "../src/auth/adminApi";
 
 /** Synthetic, masked-shaped data only: pseudonyms, opaque ids, no estate value. */

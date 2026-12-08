@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { FailoverIncidentsPanel } from "../src/screens/FailoverIncidentsPanel";
+import { FailoverIncidentsPanel } from "../src/product-modules/operations/FailoverIncidentsPanel";
 
 const api = vi.hoisted(() => ({ incidents: vi.fn(), release: vi.fn() }));
 vi.mock("../src/auth/adminApi", () => ({ listFailoverIncidents: api.incidents, releaseFailoverIncident: api.release }));

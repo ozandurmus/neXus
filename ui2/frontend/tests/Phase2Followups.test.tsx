@@ -3,17 +3,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { ComplianceScreen, deviceScopeOf } from "../src/screens/ComplianceScreen";
-import { clusterCompareFact, complianceFact } from "../src/screens/HeaderStatePills";
-import { ClusterDetailPanels, DeviceInventoryPanels } from "../src/screens/InventoryPanels";
-import { DeviceConfigurationDetail } from "../src/screens/ConfigurationDetail";
-import { FleetSummary, fleetQuickFilters } from "../src/screens/FleetSummary";
-import { InventoryScreen, formFromUrl, matchesForm } from "../src/screens/InventoryScreen";
-import { HttpsCertificateCard, hasCertificateRecord } from "../src/screens/HttpsCertificatePanel";
-import { JobLogsPanel, resultWords } from "../src/screens/JobLogsPanel";
-import { OperationsScreen, tabFromUrl } from "../src/screens/OperationsScreen";
-import { rewriteLegacyRoute } from "../src/ui-kit/legacyRoutes";
+import { ComplianceScreen, deviceScopeOf } from "../src/product-modules/inventory/ComplianceScreen";
+import { clusterCompareFact, complianceFact } from "../src/product-modules/inventory/HeaderStatePills";
+import { ClusterDetailPanels, DeviceInventoryPanels } from "../src/product-modules/inventory/InventoryPanels";
+import { DeviceConfigurationDetail } from "../src/product-modules/inventory/ConfigurationDetail";
+import { FleetSummary, fleetQuickFilters } from "../src/product-modules/inventory/FleetSummary";
+import { InventoryScreen, formFromUrl, matchesForm } from "../src/product-modules/inventory/InventoryScreen";
+import { HttpsCertificateCard, hasCertificateRecord } from "../src/product-modules/inventory/HttpsCertificatePanel";
+import { JobLogsPanel, resultWords } from "../src/product-modules/operations/JobLogsPanel";
+import { OperationsScreen, tabFromUrl } from "../src/product-modules/operations/OperationsScreen";
+import { rewriteLegacyRoute } from "../src/app-shell/legacyRoutes";
 import type { DeviceSummary, OverviewView } from "../src/auth/adminApi";
+import { registerClusterFailoverPanel } from "../src/shared-domain/moduleSlots";
+import { CpFailoverPanel as RegisteredCpFailoverPanel } from "../src/product-modules/operations/CpFailoverPanel";
+registerClusterFailoverPanel(RegisteredCpFailoverPanel);
 
 /**
  * Phase 2 follow-ups from the post-release review of 2026-10-18 (Fable, lane P4-B): the Compliance per-device filter the

@@ -8,9 +8,9 @@ const api = vi.hoisted(() => ({
   getFgtExecutionSwitch: vi.fn(), setFgtExecutionSwitch: vi.fn(), resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn(),
 }));
 vi.mock("../src/auth/adminApi", () => api);
-const { FailoverRunView, fgtRunStep, FGT_RUN_STEPS } = await import("../src/screens/failover/FailoverRunView");
-const { FgtExecutionSwitchControl, switchWord } = await import("../src/screens/failover/FgtExecutionSwitchControl");
-const { failoverExecutionDisabled } = await import("../src/screens/failover/failoverRowModel");
+const { FailoverRunView, fgtRunStep, FGT_RUN_STEPS } = await import("../src/product-modules/operations/failover/FailoverRunView");
+const { FgtExecutionSwitchControl, switchWord } = await import("../src/product-modules/operations/failover/FgtExecutionSwitchControl");
+const { failoverExecutionDisabled } = await import("../src/product-modules/operations/failover/failoverRowModel");
 
 afterEach(cleanup);
 beforeEach(() => { for (const fn of Object.values(api)) fn.mockReset(); });

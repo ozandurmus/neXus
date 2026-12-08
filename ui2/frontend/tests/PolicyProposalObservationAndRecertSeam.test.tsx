@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { resetSharedApiCache } from "../src/auth/apiClient";
-import { PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
-import { ReportDocumentPanel, toneOf } from "../src/screens/ReportDocumentPanel";
+import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
+import { ReportDocumentPanel, toneOf } from "../src/app-shell/reports/ReportDocumentPanel";
 import {
   buildRecertificationCleanupCampaignHref,
   buildRecertificationHistoryHref,
@@ -12,7 +12,7 @@ import {
   proposalObservationMeta,
   recertificationBadgeMeta,
   recertificationOwnerHintLabel,
-} from "../src/screens/policyInsightActions";
+} from "../src/product-modules/policy/policyInsightActions";
 import type {
   InsightGrade,
   InsightType,

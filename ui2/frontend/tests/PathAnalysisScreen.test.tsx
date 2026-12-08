@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PathAnalysisScreen, MASKED_INPUT_HINT, INPUT_HINT, toRequest } from "../src/screens/PathAnalysisScreen";
-import { PathResultView } from "../src/screens/pathanalysis/PathResultView";
-import { classifyPathFailure, dependsOn, explain, pathFormMissing, ruleLabel, ruleWithheld, verdictTone, verdictWord } from "../src/screens/pathanalysis/pathWords";
+import { PathAnalysisScreen, MASKED_INPUT_HINT, INPUT_HINT, toRequest } from "../src/product-modules/policy/PathAnalysisScreen";
+import { PathResultView } from "../src/product-modules/policy/pathanalysis/PathResultView";
+import { classifyPathFailure, dependsOn, explain, pathFormMissing, ruleLabel, ruleWithheld, verdictTone, verdictWord } from "../src/product-modules/policy/pathanalysis/pathWords";
 import { PATH_ALLOWED, PATH_ALLOWED_TO_EDGE, PATH_DENIED, PATH_DISCARD, PATH_PARTIAL, bravoHop, tangoHop } from "../src/preview/pathPreviewData";
 import * as api from "../src/auth/adminApi";
 import type { ApiError, PathResult } from "../src/auth/adminApi";

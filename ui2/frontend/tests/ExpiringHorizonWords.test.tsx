@@ -3,12 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays, horizonDaysWords } from "../src/auth/policyScheduleSettingsApi";
-import { scheduleStateCountSentence, scheduleStateFilters, scheduleStateWords, SCHEDULE_STATE_FILTERS } from "../src/screens/scheduleStateWords";
-import { SCHEDULE_PRESET_LABELS, SCHEDULE_PRESET_SENTENCES, schedulePresetLabels, schedulePresetSentences } from "../src/screens/policyScheduleFilter";
-import { HYGIENE_SUMMARY_COLUMN_TITLES, PolicyHygieneSummaryTable, expiredSplit, hygieneSummaryColumnTitles, type PolicyHygieneSummaryWithHa } from "../src/screens/PolicyHygieneSummaryTable";
-import { PolicyHygieneTab } from "../src/screens/PolicyHygieneTab";
-import { expiringWithin, insightHeadline, suggestedActions } from "../src/screens/policyInsightActions";
-import { hygieneBadges } from "../src/screens/PolicyRuleViewer";
+import { scheduleStateCountSentence, scheduleStateFilters, scheduleStateWords, SCHEDULE_STATE_FILTERS } from "../src/product-modules/policy/scheduleStateWords";
+import { SCHEDULE_PRESET_LABELS, SCHEDULE_PRESET_SENTENCES, schedulePresetLabels, schedulePresetSentences } from "../src/product-modules/policy/policyScheduleFilter";
+import { HYGIENE_SUMMARY_COLUMN_TITLES, PolicyHygieneSummaryTable, expiredSplit, hygieneSummaryColumnTitles, type PolicyHygieneSummaryWithHa } from "../src/product-modules/policy/PolicyHygieneSummaryTable";
+import { PolicyHygieneTab } from "../src/product-modules/policy/PolicyHygieneTab";
+import { expiringWithin, insightHeadline, suggestedActions } from "../src/product-modules/policy/policyInsightActions";
+import { hygieneBadges } from "../src/product-modules/policy/PolicyRuleViewer";
 import type { PolicyHygienePage, PolicyInsight, PolicyRule, PolicyScheduleState } from "../src/auth/adminApi";
 
 /**
