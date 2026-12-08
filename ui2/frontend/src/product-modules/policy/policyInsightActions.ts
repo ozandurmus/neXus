@@ -29,12 +29,18 @@ import { horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
 /** The finding sentence of a schedule that ends within the expiring horizon names the days it used ("... within 30 days."); "30 days" or null. */
 const EXPIRING_EVIDENCE = /^Stored schedule expires within ([0-9]{1,3}) days?\.$/;
 export function expiringWithin(evidence: readonly string[]): string | null {
+  const days = expiringWithinDays(evidence);
+  return days === null ? null : horizonDaysWords(days);
+}
+/** The same number as {@link expiringWithin}, whole days from 1 to 90, or null when no sentence of the evidence names a horizon. */
+export function expiringWithinDays(evidence: readonly string[]): number | null {
   for (const sentence of evidence) {
     const found = EXPIRING_EVIDENCE.exec(sentence);
-    if (found && Number(found[1]) >= 1 && Number(found[1]) <= 90) return horizonDaysWords(Number(found[1]));
+    if (found && Number(found[1]) >= 1 && Number(found[1]) <= 90) return Number(found[1]);
   }
   return null;
 }
+const validHorizonDays = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 90;
 
 /**
  * Policy Insights detail panel (PO 2026-11-25): the headline sentence of an insight, the changes it suggests and the
@@ -559,12 +565,21 @@ export const POLICY_WARNING_WORDS: Readonly<Record<PolicyWarningCode, string>> =
   PARTIAL_SHADOW_REMAINDER: "Rule still matches packets outside the earlier overlap — behaviour may change.",
   REORDER_NOT_VERDICT_SAFE: "Not verdict-safe — behaviour may change.",
   INSPECTION_PROFILE_OR_LOG_CHANGES: "Verdict-safe, inspection changes: review profile and log differences.",
-  SCHEDULE_NOT_YET_EXPIRED: "Stored schedule has not ended yet (expires within 14 days).",
+  SCHEDULE_NOT_YET_EXPIRED: "Stored schedule has not ended yet (expires within the expiring horizon).",
   EXPIRED_SCHEDULE_RENEWAL_CHECK: "Stored schedule ended; confirm no recurring window renewal is planned.",
   HOLDING_PERIOD_CHECK: "Confirm your team's disabled-rule holding period before deletion.",
   COUNTER_WINDOW_DOES_NOT_PROVE_UNUSED: "Stored hit counters do not prove zero seasonal need.",
   BROAD_RULE_TRAFFIC_UNKNOWN: "Residual live traffic is unknown from stored policy alone.",
 };
+
+/** The words of one warning; the not-yet-expired warning names the days of the row's own horizon when it is known. */
+export function policyWarningWords(code: PolicyWarningCode, insight?: PolicyInsight | null): string {
+  if (code === "SCHEDULE_NOT_YET_EXPIRED" && insight) {
+    const days = i9HorizonDays(insight);
+    if (days !== null) return `Stored schedule has not ended yet (expires within ${horizonDaysWords(days)}).`;
+  }
+  return POLICY_WARNING_WORDS[code];
+}
 
 /** Short human noun for cross-finding replace notices ("Rule #108 also has expired schedule; replaced Disable with Delete"). */
 export const FINDING_SHORT_NOUN: Readonly<Record<InsightType, string>> = {
@@ -588,8 +603,34 @@ export function i9SubKind(insight: PolicyInsight): I9SubKind {
   const explicit = insight.counter?.scheduleSubKind;
   if (explicit === "EXPIRED" || explicit === "EXPIRING_14D" || explicit === "SCHEDULE_UNKNOWN") return explicit;
   if (insight.evidenceGrade === "NOT_EVALUABLE") return "SCHEDULE_UNKNOWN";
-  if (insight.evidence.some(e => e.includes("expires within 14 days"))) return "EXPIRING_14D";
+  if (expiringWithinDays(insight.evidence) !== null) return "EXPIRING_14D";
   return "EXPIRED";
+}
+/**
+ * The expiring horizon (whole days) of an I9 row filed `EXPIRING_14D` (the wire name stays; it means "ends within the configured
+ * horizon"): the row's `counter.expiringHorizonDays`, else the number its finding sentence names, else null (print the neutral
+ * words "within the expiring horizon", never a guessed number). Null for any other sub-kind.
+ */
+export function i9HorizonDays(insight: PolicyInsight): number | null {
+  if (insight.insightType !== "I9" || i9SubKind(insight) !== "EXPIRING_14D") return null;
+  const counted = insight.counter?.expiringHorizonDays;
+  return validHorizonDays(counted) ? counted : expiringWithinDays(insight.evidence);
+}
+/** The words after "within" for a horizon that may be unknown. */
+export const horizonWordsOrNeutral = (days: number | null): string => days === null ? "the expiring horizon" : horizonDaysWords(days);
+/** The short sub-filter and chip form, "≤ 30 d" (the file's existing style), or neutral words when the horizon is unknown. */
+export const horizonShort = (days: number | null): string => days === null ? "within the expiring horizon" : `≤ ${days} d`;
+/** The chip of an expiring I9 row: "Expiring ≤ 30 d · PROVEN"; without a known horizon just "Expiring · PROVEN". */
+export const expiringChipLabel = (days: number | null): string => days === null ? "Expiring · PROVEN" : `Expiring ≤ ${days} d · PROVEN`;
+/**
+ * The horizon a page of insights was analysed with: the page's own `expiringHorizonDays`, else the first expiring row's, else null.
+ * Never 14 by default: an answer that names no horizon is worded neutrally.
+ */
+export function pageHorizonDays(allInsights: readonly PolicyInsight[], pageData: PolicyInsightsPage | null): number | null {
+  const page = pageData?.expiringHorizonDays;
+  if (validHorizonDays(page)) return page;
+  for (const i of allInsights) { const d = i9HorizonDays(i); if (d !== null) return d; }
+  return null;
 }
 
 export interface DisabledObservation {
@@ -761,7 +802,7 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
     case "expired":
       return [
         { id: "expired", label: "Already expired", count: countFor("expired"), whatItCounts: "already-expired rules" },
-        { id: "expiring_14d", label: "Expiring ≤ 14 d", count: countFor("expiring_14d"), whatItCounts: "rules expiring within 14 days" },
+        { id: "expiring_14d", label: `Expiring ${horizonShort(pageHorizonDays(allInsights, pageData))}`, count: countFor("expiring_14d"), whatItCounts: `rules expiring within ${horizonWordsOrNeutral(pageHorizonDays(allInsights, pageData))}` },
         { id: "schedule_unknown", label: "Schedule unknown", count: countFor("schedule_unknown"), whatItCounts: "rules with incomplete schedule evidence" },
         { id: "all", label: "All time-limited", count: countFor("all"), whatItCounts: "time-limited rules" },
       ];
@@ -964,6 +1005,7 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
   const expiredCount = i9All.filter(i => i9SubKind(i) === "EXPIRED").length;
   const expiring14Count = i9All.filter(i => i9SubKind(i) === "EXPIRING_14D").length;
   const schedUnknownCount = i9All.filter(i => i9SubKind(i) === "SCHEDULE_UNKNOWN").length;
+  const expiringShort = `expiring ${horizonShort(pageHorizonDays(allInsights, pageData))}`;
   const expiredNe = queueNotEvaluable("expired", allInsights, pageData);
 
   // 2. Disabled
@@ -1002,8 +1044,8 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
       slug: "expired",
       title: "Expired",
       count: expiredNe.wholePackage ? null : expiredCount,
-      breakdown: `+${formatCount(expiring14Count)} expiring ≤ 14 d · +${formatCount(schedUnknownCount)} schedule unknown`,
-      whatItCounts: `${formatCount(expiredCount)} already-expired ${expiredCount === 1 ? "rule" : "rules"} (${denom}; +${formatCount(expiring14Count)} expiring ≤ 14 d; +${formatCount(schedUnknownCount)} schedule evidence incomplete)`,
+      breakdown: `+${formatCount(expiring14Count)} ${expiringShort} · +${formatCount(schedUnknownCount)} schedule unknown`,
+      whatItCounts: `${formatCount(expiredCount)} already-expired ${expiredCount === 1 ? "rule" : "rules"} (${denom}; +${formatCount(expiring14Count)} ${expiringShort}; +${formatCount(schedUnknownCount)} schedule evidence incomplete)`,
       notEvaluable: expiredNe,
     },
     {
@@ -1228,7 +1270,7 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
       const sk = i9SubKind(insight);
       if (sk === "EXPIRING_14D") {
         addWarn("SCHEDULE_NOT_YET_EXPIRED");
-        plan = `${verb} ${ruleLabel} (stored schedule expires within 14 days).`;
+        plan = `${verb} ${ruleLabel} (stored schedule expires within ${horizonWordsOrNeutral(i9HorizonDays(insight))}).`;
       } else if (sk === "SCHEDULE_UNKNOWN") {
         addWarn("GRADE_NOT_PROVEN");
         plan = `${verb} ${ruleLabel} (stored schedule evidence is incomplete).`;
@@ -1291,7 +1333,7 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
     caveat = mergeCaveat(opts.vendor);
   }
 
-  const warningParts = warnings.map(code => code === "GRADE_NOT_PROVEN" && !proven ? gradeWarning(insight.evidenceGrade) : POLICY_WARNING_WORDS[code]);
+  const warningParts = warnings.map(code => code === "GRADE_NOT_PROVEN" && !proven ? gradeWarning(insight.evidenceGrade) : policyWarningWords(code, insight));
   const warningText = warningParts.join(" ");
   const inferredQueue: ActionQueueSlug | "all" = opts.queue ?? (
     insight.insightType === "I9" ? "expired"
@@ -1844,7 +1886,7 @@ export function storedProposalToBasketItems(
       differingCell: item.differingCell,
       effect,
       policyWarnings: warnings,
-      warningText: warnings.map(w => POLICY_WARNING_WORDS[w]).join(" "),
+      warningText: warnings.map(w => policyWarningWords(w, matchingInsight)).join(" "),
       caveat: "",
       decisionReason: item.decisionReason === "reason present" ? "" : (item.decisionReason ?? ""),
       plan,

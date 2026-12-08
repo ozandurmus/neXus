@@ -314,9 +314,9 @@
       "status": "done",
       "priority": "P1",
       "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 8 step 2 (14-day pilot record); PO 2026-12-02 01:00 configurable-not-constant rule",
-        "note": ""
-      },
-      {
+      "note": ""
+    },
+    {
       "id": "zone_matrix_delivery__evidence_report_stable_order_and_inconsistent_findings",
       "category": "policy",
       "title": "Zone matrix evidence report: rows that tie on every sort key follow a fixed last key, and an open finding that carries a resolved-at date is listed UNDECIDABLE - done when oracle pins Z-18 and Z-19 are flipped and the notice counts them",
@@ -512,6 +512,15 @@
       "status": "done",
       "priority": "P1",
       "target": "PO 2026-12-02 01:00 configurable-not-constant rule; PO priority 3 (2026-11-30 23:25)",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__i9_expiring_follows_horizon",
+      "category": "policy",
+      "title": "Policy Insights I9: expiring vs expired follows the stored expiring horizon - done when a rule ending inside a non-default horizon is EXPIRING and never EXPIRED, tests green",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
       "note": ""
     }
   ]

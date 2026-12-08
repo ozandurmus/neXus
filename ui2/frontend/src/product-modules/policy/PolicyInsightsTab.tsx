@@ -47,7 +47,7 @@ import {
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
   deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
-  formatProposalTitle, i9SubKind, insightGradeColor, insightParties, insightSuggestion,
+  expiringChipLabel, formatProposalTitle, i9HorizonDays, i9SubKind, pageHorizonDays, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
@@ -1543,7 +1543,7 @@ export function PolicyInsightsTab({
           <TableCell>
             {sk === "SCHEDULE_UNKNOWN"
               ? <StatusPill dense tone="unknown" word="Not evaluated" />
-              : <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={sk === "EXPIRING_14D" ? "Expiring ≤ 14 d · PROVEN" : "Expired · PROVEN"} />}
+              : <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={sk === "EXPIRING_14D" ? expiringChipLabel(i9HorizonDays(insight) ?? pageHorizonDays([], data)) : "Expired · PROVEN"} />}
           </TableCell>
           {canPropose && <TableCell>{renderInlineControls(insight)}</TableCell>}
         </>;

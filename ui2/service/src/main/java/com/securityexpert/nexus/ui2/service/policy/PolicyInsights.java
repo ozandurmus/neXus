@@ -51,8 +51,14 @@ public final class PolicyInsights {
     public static final List<String> GRADES = List.of(PROVEN, SUPPORTED, INDICATED, NOT_ESTABLISHED, NOT_EVALUABLE);
     /** The insight types of phases P1, P2a, P2b, P2c-1 and P2c-2a (design section 4), in display order. */
     public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13");
-    /** Closed I9 schedule sub-kinds (Part R lane R-1, POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2 row 1, §4.1). */
+    /**
+     * Closed I9 schedule sub-kinds (Part R lane R-1, POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2 row 1, §4.1).
+     * {@link #EXPIRING_14D} is the frozen wire name of "the stored schedule ends within the configured expiring horizon" (1 to 90
+     * days, default 14): the number of days is the row's {@code counter.expiringHorizonDays}, never the name. {@link #EXPIRED}
+     * is only a schedule that has ended.
+     */
     public static final String EXPIRED = "EXPIRED", EXPIRING_14D = "EXPIRING_14D", SCHEDULE_UNKNOWN = "SCHEDULE_UNKNOWN";
+    /** The I9 sub-kinds in display order; {@code EXPIRING_14D} follows the configured horizon (see {@link #EXPIRING_14D}). */
     public static final List<String> I9_SUB_KINDS = List.of(EXPIRED, EXPIRING_14D, SCHEDULE_UNKNOWN);
     /** Closed I8 disabled-since states (Part R lane R-1, §2.2 row 2, §4.1): never an invented duration when FIRST_COLLECTION or UNKNOWN. */
     public static final String DISABLED_OBSERVED = "OBSERVED", DISABLED_FIRST_COLLECTION = "FIRST_COLLECTION", DISABLED_UNKNOWN = "UNKNOWN";
@@ -330,7 +336,7 @@ public final class PolicyInsights {
                 if ("High".equals(level)) overlyBroad(meta, rule, a.permissiveness(), insights);
                 else if ("Unknown".equals(level)) unknownBreadth[0]++;
                 for (var f : a.findings()) {
-                    scheduleInsight(meta, section, rule, f, scheduleObjects, insights);
+                    scheduleInsight(meta, section, rule, f, scheduleObjects, hygiene.expiringHorizonDays(), insights);
                 }
                 unused(snapshot, rule, a, windowDays, thresholdDays, insights);
             }
@@ -418,12 +424,12 @@ public final class PolicyInsights {
      * schedule leaf resolves with a finite end.
      */
     private static void scheduleInsight(Metadata meta, Section section, Rule rule, PolicyHygiene.Finding f,
-            Map<String, PolicyObject> objects, List<Insight> out) {
+            Map<String, PolicyObject> objects, int expiringHorizonDays, List<Insight> out) {
         String subKind;
         String grade;
         String needs;
         if ("expired".equals(f.findingClass())) {
-            subKind = "Stored schedule expires within 14 days.".equals(f.evidence()) ? EXPIRING_14D : EXPIRED;
+            subKind = PolicyHygiene.isExpiringEvidence(f.evidence()) ? EXPIRING_14D : EXPIRED;
             grade = PROVEN;
             needs = NONE;
         } else if ("unknown".equals(f.findingClass()) && "Schedule evidence is incomplete.".equals(f.evidence())) {
@@ -463,6 +469,8 @@ public final class PolicyInsights {
         counter.put("scheduleEnd", scheduleEnd);
         counter.put("timezoneKnown", timezoneKnown);
         counter.put("expiryMarginHours", expiryMarginHours);
+        // The horizon the analysis used, only for a rule that ends inside it; null for an ended or an unknown schedule.
+        counter.put("expiringHorizonDays", EXPIRING_14D.equals(subKind) ? expiringHorizonDays : null);
         out.add(insight(meta, "I9", grade, rule, List.of(), needs, PROVEN, List.of(f.evidence()), Collections.unmodifiableMap(counter)));
     }
 

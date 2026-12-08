@@ -56,6 +56,18 @@ public final class PolicyHygiene {
     public static final int MIN_EXPIRING_DAYS = 1, MAX_EXPIRING_DAYS = 90;
     /** The finding sentence for a schedule that ends within {@code days} days; the number is the horizon the analysis used. */
     public static String expiringEvidence(long days) { return "Stored schedule expires within " + days + (days == 1 ? " day." : " days."); }
+    /** The expiring sentences of every allowed horizon ({@link #MIN_EXPIRING_DAYS} to {@link #MAX_EXPIRING_DAYS}), the closed set {@link #isExpiringEvidence} tests against. */
+    private static final Set<String> EXPIRING_EVIDENCE;
+    static {
+        var sentences = new LinkedHashSet<String>();
+        for (int d = MIN_EXPIRING_DAYS; d <= MAX_EXPIRING_DAYS; d++) sentences.add(expiringEvidence(d));
+        EXPIRING_EVIDENCE = Collections.unmodifiableSet(sentences);
+    }
+    /**
+     * True when {@code evidence} is the "ends within N days" sentence of some allowed horizon (1 to 90), whatever horizon the
+     * operator set; false for "Stored schedule has expired." and for anything else (null, a horizon outside the range).
+     */
+    public static boolean isExpiringEvidence(String evidence) { return evidence != null && EXPIRING_EVIDENCE.contains(evidence); }
     private static final Set<String> FIXED_EVIDENCE = Set.of(
         "Rule is disabled.", "Enabled state is unknown.", "Stored schedule has expired.",
         "Schedule evidence is incomplete.", "Permissiveness cannot be established from resolved selectors.",
@@ -70,7 +82,7 @@ public final class PolicyHygiene {
     public static final Set<String> EVIDENCE;
     static {
         var all = new LinkedHashSet<>(FIXED_EVIDENCE);
-        for (int d = MIN_EXPIRING_DAYS; d <= MAX_EXPIRING_DAYS; d++) all.add(expiringEvidence(d));
+        all.addAll(EXPIRING_EVIDENCE);
         EVIDENCE = Collections.unmodifiableSet(all);
     }
     /**
