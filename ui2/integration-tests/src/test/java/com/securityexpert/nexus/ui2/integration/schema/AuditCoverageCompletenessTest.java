@@ -201,6 +201,12 @@ class AuditCoverageCompletenessTest {
             Map.entry("log_review_sample_item", "V331: the findings of one review sample with their stratum, rank and ordering key "
                     + "value; written once, in the same audited transaction as their log_review_sample row (trg_audit_log_review_sample "
                     + "records the draw), insert-only (guard trigger); points at findings by id, holds no log text"),
+            Map.entry("policy_change_proposal_item", "V344: one rule decision of a proposal with its rule and objects hash pin; written in the "
+                    + "same audited transaction as its policy_change_proposal header (trg_audit_policy_change_proposal records every "
+                    + "transition), replaced only while the header is DRAFT and frozen by a guard trigger afterwards; holds no address"),
+            Map.entry("policy_change_proposal_event", "V344: the append-only ledger of the lifecycle events of a proposal (closed event "
+                    + "word, actor, digest, snapshot time); inserted in the same audited transaction as the header change it records, "
+                    + "insert-only by a guard trigger, so an audit row per event would only copy the ledger"),
             Map.entry("log_coverage", "V272: coverage state per device, source and collection window, derived by the service as a "
                     + "system job from the run, gap and index rows and recomputable"),
             Map.entry("log_finding", "V272: derived layer-A findings written by the service as a system job; recomputable from "

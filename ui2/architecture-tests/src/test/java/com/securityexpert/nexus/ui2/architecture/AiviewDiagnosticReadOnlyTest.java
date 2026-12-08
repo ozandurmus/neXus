@@ -95,7 +95,9 @@ class AiviewDiagnosticReadOnlyTest {
                 ActionRegistry.CUTOVER_ASSESSMENT_WRITE,
                 ActionRegistry.SUPPORT_BUNDLE_REQUEST, ActionRegistry.SUPPORT_BUNDLE_CANCEL, ActionRegistry.SUPPORT_BUNDLE_RETRIEVE,
                 ActionRegistry.SUPPORT_BUNDLE_DELETE, ActionRegistry.SUPPORT_BUNDLE_CLEANUP_WORKDIR, ActionRegistry.SUPPORT_BUNDLE_UPLOAD,
-                ActionRegistry.ZONE_MATRIX_REFERENCE_CONFIRM}) {
+                ActionRegistry.ZONE_MATRIX_REFERENCE_CONFIRM,
+                // Policy Insights Part R lane R-4: saving and approving a proposal are non-device writes the replay viewer never holds
+                ActionRegistry.POLICY_PROPOSAL_WRITE, ActionRegistry.POLICY_PROPOSAL_APPROVE}) {
             assertFalse(all.get(closed).requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER), closed);
         }
         assertFalse(all.get(ActionRegistry.REPORT_RAW_VIEW).requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));

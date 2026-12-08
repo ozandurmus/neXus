@@ -95,6 +95,20 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/policies/*/insight", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/proposal", ActionRegistry.POLICY_READ),
             Map.entry("POST /api/v2/policy/policies/*/proposals/preview", ActionRegistry.POLICY_READ),
+            // Policy Insights Part R lane R-4 (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.4): the durable proposal
+            // records and their approval ledger. A gate route carries one wildcard, so the policy id appears only on the list, the
+            // create and the one-click Propose & Approve; every step of one proposal is addressed by its proposal id alone. The
+            // controller re-checks the roles, so the root identity and the aiview persona are refused there too.
+            Map.entry("GET /api/v2/policy/policies/*/proposals", ActionRegistry.POLICY_READ),
+            Map.entry("POST /api/v2/policy/policies/*/proposals", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/proposals/propose-and-approve", ActionRegistry.POLICY_PROPOSAL_APPROVE),
+            Map.entry("GET /api/v2/policy/proposals/*", ActionRegistry.POLICY_READ),
+            Map.entry("PUT /api/v2/policy/proposals/*", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("POST /api/v2/policy/proposals/*/submit", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("POST /api/v2/policy/proposals/*/withdraw", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("POST /api/v2/policy/proposals/*/clone", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("POST /api/v2/policy/proposals/*/approve", ActionRegistry.POLICY_PROPOSAL_APPROVE),
+            Map.entry("POST /api/v2/policy/proposals/*/reject", ActionRegistry.POLICY_PROPOSAL_APPROVE),
             // Rule object usage ledger step L6 (amendment 6.4, 6.8): the rule-day coverage words of one rule; read-only, the existing action.
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-coverage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-ledger/rules", ActionRegistry.POLICY_READ),
