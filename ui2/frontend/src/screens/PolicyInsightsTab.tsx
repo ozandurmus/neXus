@@ -1,23 +1,57 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Button, Checkbox, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { downloadPolicyInsights, getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightNotEvaluable, type PolicyInsightsPage, type PolicyPanObjects } from "../auth/adminApi";
+import {
+  approvePolicyProposal,
+  clonePolicyProposal,
+  createPolicyProposal,
+  downloadPolicyInsights,
+  getPolicyInsights,
+  getStoredPolicyProposal,
+  listPolicyProposals,
+  proposeAndApprovePolicyProposal,
+  rejectPolicyProposal,
+  responsesAreMasked,
+  submitPolicyProposal,
+  updatePolicyProposal,
+  withdrawPolicyProposal,
+  type InsightGrade,
+  type InsightType,
+  type PolicyInsight,
+  type PolicyInsightCounts,
+  type PolicyInsightNotEvaluable,
+  type PolicyInsightsPage,
+  type PolicyPanObjects,
+  type StoredProposalDetail,
+  type StoredProposalHeader,
+} from "../auth/adminApi";
 import { downloadText } from "./DeviceShared";
-import { BasketDrawerPanel, ChangeListPanel, InsightDetail } from "./PolicyInsightDetail";
+import { BasketDrawerPanel, ChangeListPanel, InsightDetail, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
+import {
+  LegacyChangeListImportBanner,
+  PolicySavedProposalsDrawer,
+  PolicySavedProposalsList,
+  ProposalDriftRefreshBanner,
+  type ActiveDriftPrompt,
+  type ProposalActionCallbacks,
+} from "./PolicySavedProposals";
 import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel";
 import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import {
   ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DEFAULT_UNUSED_DAYS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
-  OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem, bulkSetBasketOption,
-  changeItem, changeListCsv, changeListText, createClientDraftProposal, defaultOptionForInsight, defaultSubFilter,
-  disabledObservation, formatCappedItems, i9SubKind, insightGradeColor, insightParties, insightSuggestion, loadBasket,
-  loadChangeList, loadSavedProposals, matchesQueueSubFilter, offeredOptionsForInsight, primaryRuleRef,
-  queueCardSummaries, queueNotEvaluable, queueSubFilters, raiseText, removeBasketByRuleKeys, ruleKeyOf,
-  saveBasket, saveChangeList, saveSavedProposals, shadowSubKind, summarizeBasket, updateBasketItemReason,
-  upsertBasketItems, withChange, withoutChange,
-  type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsViewSlug,
-  type OptionKind, type SuggestedAction,
+  OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
+  buildProposalWriteRequest, bulkSetBasketOption, changeItem, changeListCsv, changeListText,
+  clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
+  deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText, formatProposalTitle,
+  i9SubKind, insightGradeColor, insightParties, insightSuggestion, isLegacyChangeListMigrated,
+  keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
+  matchesReviewFilter, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
+  queueNotEvaluable, queueSubFilters, raiseText, removeBasketByRuleKeys, ruleKeyOf, saveBasket, saveChangeList,
+  shadowSubKind, storedProposalToBasketItems, summarizeBasket, updateBasketItemReason, upsertBasketItems,
+  withChange, withoutChange,
+  type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsReviewFilter,
+  type InsightsViewSlug, type OptionKind, type SuggestedAction,
 } from "./policyInsightActions";
 import { PLANE_ADMIN, useRoleAllows } from "../ui-kit/actionAccess";
 import { SelectField } from "../ui-kit/SelectField";
@@ -56,7 +90,6 @@ const MAX_WAITING_ROWS = 10;
 export const MAX_SCOPE_ROWS = 6;
 const MAX_INLINE_PEERS = 2;
 const MAX_INLINE_ALL_RULES = 3;
-const MAX_PROPOSAL_PREVIEW_ITEMS = 10;
 
 /** The scope word of a Palo Alto object row: Shared by its fixed word, a device group by its name (masked by the service in AIView), never a guessed name. */
 export const scopeWord = (scope: { scopeKind?: string; scopeName?: string | null }) =>
@@ -171,71 +204,49 @@ function UnusedThresholdPills({ days, customOpen, onSelectDays, onOpenCustom }: 
   </Stack>;
 }
 
-function SavedProposalsView({ proposals, canPropose, masked, onLoadToBasket, onExportCsv, onDelete }: {
-  readonly proposals: readonly ClientSavedProposal[];
-  readonly canPropose: boolean;
-  readonly masked: boolean;
-  readonly onLoadToBasket: (proposal: ClientSavedProposal) => void;
-  readonly onExportCsv: (proposal: ClientSavedProposal) => void;
-  readonly onDelete: (proposalId: string) => void;
+function ReviewFilterPills({ value, unreviewedCount, keptCount, totalCount, onChange }: {
+  readonly value: InsightsReviewFilter;
+  readonly unreviewedCount: number;
+  readonly keptCount: number;
+  readonly totalCount: number;
+  readonly onChange: (next: InsightsReviewFilter) => void;
 }) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  return <Box role="region" aria-label="Saved proposals" data-saved-proposals sx={{ my: 1.5 }}>
-    <Box sx={{ p: 1.5, mb: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        Saved draft proposals · {formatCount(proposals.length)} {proposals.length === 1 ? "draft" : "drafts"}
-      </Typography>
-      <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, mt: 0.25 }}>
-        Stored in this browser for this package until server-side proposal persistence and approval land (Lanes R-4/R-5). {CHANGE_LIST_NOTICE}
-      </Typography>
-    </Box>
-    {proposals.length === 0 && <Typography role="status" sx={{ color: m3.onSurfaceVar, py: 2 }}>
-      No saved draft proposals for this package. Select rules in an Action Queue and save a draft proposal.
-    </Typography>}
-    <Stack gap={1.5}>
-      {proposals.map(proposal => {
-        const sum = summarizeBasket(proposal.items);
-        const isExpanded = Boolean(expanded[proposal.proposalId]);
-        const capped = formatCappedItems(proposal.items, isExpanded ? proposal.items.length : MAX_PROPOSAL_PREVIEW_ITEMS);
-        return <Box key={proposal.proposalId} data-saved-proposal={proposal.proposalId}
-          sx={{ p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
-          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-            <Typography variant="subtitle2" sx={{ mr: "auto" }}>{proposal.title}</Typography>
-            <StatusPill dense tone="neutral" word="Draft" />
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
-              Snapshot collected {formatStamp(proposal.snapshotAt)} · Saved {formatStamp(proposal.updatedAt)}
-            </Typography>
-          </Stack>
-          <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>
-            {formatCount(sum.total)} {sum.total === 1 ? "rule" : "rules"} ({formatCount(sum.byOption.DISABLE_RULE)} Disable · {formatCount(sum.byOption.DELETE_RULE)} Delete · {formatCount(sum.byOption.REORDER_RULE)} Reorder · {formatCount(sum.byOption.MERGE_RULES)} Merge · {formatCount(sum.byOption.KEEP_WITH_REASON)} Keep)
-            {" · "}{formatCount(sum.provenNoChange)} PROVEN no-change · {formatCount(sum.behaviourMayChange)} Behaviour may change
-            {sum.verdictSafeInspection > 0 ? ` · ${formatCount(sum.verdictSafeInspection)} Verdict-safe, inspection changes` : ""}
-          </Typography>
-          <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5, display: "grid", gap: 0.25 }}>
-            {capped.shown.map(item => <Box component="li" key={item.ruleKey} sx={{ fontSize: 12 }}>
-              <Box component="span" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>#{item.ruleNumber > 0 ? item.ruleNumber : "?"} {item.ruleName}</Box>
-              {" · "}{OPTION_SHORT_LABEL[item.optionKind]} · {item.effect}
-              {item.replaceNotice ? ` · (${item.replaceNotice})` : ""}
-              {!masked && item.decisionReason ? ` · Reason: ${item.decisionReason}` : masked && item.decisionReason ? " · Withheld in masked view" : ""}
-            </Box>)}
-            {capped.moreLabel && <Box component="li" data-proposal-more sx={{ fontSize: 12, color: m3.onSurfaceVar }}>
-              {capped.moreLabel}{" "}
-              <Button size="small" onClick={() => setExpanded(prev => ({ ...prev, [proposal.proposalId]: true }))}>Show all</Button>
-            </Box>}
-          </Box>
-          <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
-            {canPropose && <Button size="small" variant="outlined" onClick={() => onLoadToBasket(proposal)}>Load into basket</Button>}
-            <Button size="small" variant="outlined" onClick={() => onExportCsv(proposal)}>Export CSV</Button>
-            {canPropose && <Button size="small" onClick={() => onDelete(proposal.proposalId)}>Delete draft</Button>}
-          </Stack>
-        </Box>;
+  const pills: readonly { id: InsightsReviewFilter; label: string }[] = [
+    { id: "unreviewed", label: `Unreviewed (${formatCount(unreviewedCount)})` },
+    { id: "kept", label: `Kept with reason (${formatCount(keptCount)})` },
+    { id: "all", label: `All (${formatCount(totalCount)})` },
+  ];
+  return (
+    <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" role="group" aria-label="Review filter">
+      {pills.map(pill => {
+        const active = value === pill.id;
+        return (
+          <Button
+            key={pill.id}
+            size="small"
+            variant={active ? "contained" : "outlined"}
+            data-review-filter={pill.id}
+            aria-pressed={active}
+            onClick={() => onChange(pill.id)}
+            sx={{ minHeight: 28, textTransform: "none", fontSize: 12 }}
+          >
+            {pill.label}
+          </Button>
+        );
       })}
     </Stack>
-  </Box>;
+  );
 }
 
 /** Which drawer is open: the detail of the highlighted insight, the legacy change list, or the multi-select basket. */
 type Panel = null | "detail" | "changes" | "basket";
+
+interface EditingDraftState {
+  readonly proposalId: string;
+  readonly title: string;
+  readonly changeTicketRef: string;
+  readonly summaryNote: string;
+}
 
 export function PolicyInsightsTab({ policy, policyName, openRule, openObject = () => {} }: { policy: string; policyName?: string;
   openRule: (id: string, days: number) => void; openObject?: (id: string) => void }) {
@@ -246,6 +257,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const [loadingRemainingPages, setLoadingRemainingPages] = useState(false);
 
   const [activeView, setActiveView] = useState<InsightsViewSlug>("all");
+  const [reviewFilter, setReviewFilter] = useState<InsightsReviewFilter>("unreviewed");
   const [subFilters, setSubFilters] = useState<Record<ActionQueueSlug, string>>({
     expired: defaultSubFilter("expired"),
     disabled: defaultSubFilter("disabled"),
@@ -266,9 +278,29 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const [selected, setSelected] = useState<string | null>(null), [panel, setPanel] = useState<Panel>(null);
   const [changes, setChanges] = useState<ChangeItem[]>([]), [masked, setMasked] = useState<boolean | null>(null);
   const [basket, setBasket] = useState<BasketItem[]>([]);
-  const [savedProposals, setSavedProposals] = useState<ClientSavedProposal[]>([]);
+  const [legacyClientDrafts, setLegacyClientDrafts] = useState<ClientSavedProposal[]>([]);
+  const [legacyMigrated, setLegacyMigrated] = useState<boolean>(false);
   const [bulkOption, setBulkOption] = useState<string>("");
   const [savedToast, setSavedToast] = useState("");
+
+  // Lane R-5 server-ledgered proposals, server-supplied allowed-actions booleans (`may_write`, `may_approve`), and 409 drift prompt.
+  const [storedProposals, setStoredProposals] = useState<StoredProposalHeader[]>([]);
+  const [proposalsNote, setProposalsNote] = useState<string>("");
+  const [proposalDetailsById, setProposalDetailsById] = useState<Map<string, StoredProposalDetail>>(() => new Map());
+  const [proposalsLoading, setProposalsLoading] = useState(false);
+  const [proposalsError, setProposalsError] = useState("");
+  const [proposalsRevision, setProposalsRevision] = useState(0);
+  const [serverMayWrite, setServerMayWrite] = useState<boolean | undefined>(undefined);
+  const [serverMayApprove, setServerMayApprove] = useState<boolean | undefined>(undefined);
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
+  const [proposalActionError, setProposalActionError] = useState("");
+  const [driftPrompt, setDriftPrompt] = useState<ActiveDriftPrompt | null>(null);
+  const [editingDraft, setEditingDraft] = useState<EditingDraftState | null>(null);
+  const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState(false);
+  const [drawerProposalId, setDrawerProposalId] = useState<string | null>(null);
+  const [loadingDrawerDetail, setLoadingDrawerDetail] = useState(false);
+  const proposalDetailsRef = useRef<Map<string, StoredProposalDetail>>(new Map());
 
   // Lane R-3 interactive subset reorder & merge preview selection (stateless, pre-ticked to SAFE I7 + I5 candidates).
   const [previewMoveIds, setPreviewMoveIds] = useState<string[]>([]);
@@ -284,12 +316,20 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const fullReportKeyRef = useRef("");
 
   const roleAllowsAdmin = useRoleAllows(PLANE_ADMIN);
-  const serverCanWrite = typeof (data as { canWriteProposals?: unknown } | null)?.canWriteProposals === "boolean"
+  const fallbackCanWrite = typeof (data as { canWriteProposals?: unknown } | null)?.canWriteProposals === "boolean"
     ? Boolean((data as { canWriteProposals?: boolean }).canWriteProposals)
     : undefined;
-  // Server-driven affordance only (zero frontend role:* checks; NoRoleConditionalRenderingInFrontendTest):
-  // masked (aiview X-Nexus-Masked header) or non-admin session plane hides write/approve basket controls.
-  const canPropose = serverCanWrite !== undefined ? serverCanWrite : (roleAllowsAdmin && masked !== true);
+  // Server-decided affordances ONLY (zero frontend role:* checks; NoRoleConditionalRenderingInFrontendTest):
+  // rendered strictly from the server's `may_write` and `may_approve` booleans (and X-Nexus-Masked header).
+  const mayWrite = masked === true
+    ? false
+    : serverMayWrite !== undefined
+      ? serverMayWrite
+      : (fallbackCanWrite !== undefined ? fallbackCanWrite : roleAllowsAdmin);
+  const mayApprove = masked === true
+    ? false
+    : serverMayApprove === true;
+  const canPropose = mayWrite || mayApprove;
 
   const validDays = Number.isInteger(days) && days >= 1 && days <= 36500;
 
@@ -298,12 +338,25 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     fullReportKeyRef.current = "";
     previewTouchedRef.current = false;
     previewPolicyKeyRef.current = "";
+    proposalDetailsRef.current = new Map();
     setPreviewMoveIds([]);
     setPreviewMergeIds([]);
     setPreviewAcrossSections(false);
     setReportPageData(null);
     setAllReportInsights([]);
+    setStoredProposals([]);
+    setProposalsNote("");
+    setProposalDetailsById(new Map());
+    setServerMayWrite(undefined);
+    setServerMayApprove(undefined);
+    setProposalsError("");
+    setProposalActionError("");
+    setDriftPrompt(null);
+    setEditingDraft(null);
+    setProposalsDrawerOpen(false);
+    setDrawerProposalId(null);
     setActiveView("all");
+    setReviewFilter("unreviewed");
     setQueuePage(0);
     setPage(0);
     setSavedToast("");
@@ -401,9 +454,55 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     if (policy && masked !== null) {
       setChanges(loadChangeList(policy, masked));
       setBasket(loadBasket(policy, masked));
-      setSavedProposals(loadSavedProposals(policy, masked));
+      setLegacyClientDrafts(loadSavedProposals(policy, masked));
+      setLegacyMigrated(isLegacyChangeListMigrated(policy, masked));
     }
   }, [policy, masked]);
+
+  // Load server-ledgered proposals and server-supplied `may_write` / `may_approve` booleans once the package supports Insights.
+  useEffect(() => {
+    let active = true;
+    if (!policy || !data?.supported) return;
+    setProposalsLoading(true);
+    setProposalsError("");
+    listPolicyProposals(policy).then(async resp => {
+      if (!active) return;
+      if (typeof resp?.may_write === "boolean") setServerMayWrite(resp.may_write);
+      if (typeof resp?.may_approve === "boolean") setServerMayApprove(resp.may_approve);
+      if (!Array.isArray(resp?.proposals)) {
+        setProposalsLoading(false);
+        return;
+      }
+      setStoredProposals(resp.proposals);
+      setProposalsNote(resp.proposalsNote ?? "");
+      setMasked(responsesAreMasked());
+
+      const toHydrate = resp.proposals
+        .filter(p => (p.proposalState === "APPROVED" || p.proposalState === "SUBMITTED" || p.proposalState === "DRAFT")
+          && !proposalDetailsRef.current.has(p.proposalId))
+        .slice(0, 20);
+      if (toHydrate.length > 0) {
+        const fetched = await Promise.all(
+          toHydrate.map(p => getStoredPolicyProposal(p.proposalId).catch(() => null)),
+        );
+        if (!active) return;
+        const nextMap = new Map(proposalDetailsRef.current);
+        for (const d of fetched) {
+          if (d && typeof d.proposalId === "string" && Array.isArray(d.items)) {
+            nextMap.set(d.proposalId, d);
+          }
+        }
+        proposalDetailsRef.current = nextMap;
+        setProposalDetailsById(nextMap);
+      }
+      setProposalsLoading(false);
+    }).catch(failure => {
+      if (!active) return;
+      setProposalsLoading(false);
+      setProposalsError(policyFailureText(failure, "Saved proposals could not be loaded."));
+    });
+    return () => { active = false; };
+  }, [policy, data?.supported, revision, proposalsRevision]);
 
   // Focus goes back to where the drawer was opened from, after the drawer has let go of it.
   useEffect(() => { if (panel === null && returnFocus.current) { returnFocus.current.focus(); returnFocus.current = null; } }, [panel]);
@@ -418,10 +517,21 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     if (policy && masked !== null) saveBasket(policy, masked, next);
   }, [policy, masked]);
 
-  const storeProposals = useCallback((next: ClientSavedProposal[]) => {
-    setSavedProposals(next);
-    if (policy && masked !== null) saveSavedProposals(policy, masked, next);
-  }, [policy, masked]);
+  const upsertStoredProposal = useCallback((detail: StoredProposalDetail) => {
+    if (typeof detail.may_write === "boolean") setServerMayWrite(detail.may_write);
+    if (typeof detail.may_approve === "boolean") setServerMayApprove(detail.may_approve);
+    const nextMap = new Map(proposalDetailsRef.current);
+    nextMap.set(detail.proposalId, detail);
+    proposalDetailsRef.current = nextMap;
+    setProposalDetailsById(nextMap);
+    setStoredProposals(prev => {
+      const idx = prev.findIndex(p => p.proposalId === detail.proposalId);
+      if (idx === -1) return [detail, ...prev];
+      const copy = [...prev];
+      copy[idx] = detail;
+      return copy;
+    });
+  }, []);
 
   const baseData = reportPageData ?? data;
   const fullInsights = allReportInsights.length > 0 ? allReportInsights : (data?.insights ?? []);
@@ -557,22 +667,390 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     }));
   }, [basket, insightsById, linkedI7ByRuleId, baseData, data, storeBasket]);
 
-  const saveDraftFromBasket = useCallback((customTitle?: string) => {
-    if (basket.length === 0) return;
-    const queueForDraft: ActionQueueSlug | "all" = activeView !== "all" && activeView !== "proposals" ? activeView : "all";
-    const draft = createClientDraftProposal(policy, basket, {
-      title: customTitle,
+  const handleProposalFailure = useCallback((
+    failure: unknown,
+    source: "proposal" | "basket" | "reorder",
+    proposalId?: string,
+  ) => {
+    const drift = parseProposalDriftError(failure);
+    if (drift) {
+      setDriftPrompt({ ...drift, source, proposalId });
+      setProposalActionError("");
+      return;
+    }
+    setProposalActionError(policyFailureText(failure, "Proposal request could not be completed."));
+  }, []);
+
+  const ensureProposalDetail = useCallback(async (proposalId: string): Promise<StoredProposalDetail | null> => {
+    const cached = proposalDetailsRef.current.get(proposalId);
+    if (cached) return cached;
+    setLoadingDrawerDetail(true);
+    try {
+      const detail = await getStoredPolicyProposal(proposalId);
+      if (detail && typeof detail.proposalId === "string" && Array.isArray(detail.items)) {
+        upsertStoredProposal(detail);
+        return detail;
+      }
+      return null;
+    } finally {
+      setLoadingDrawerDetail(false);
+    }
+  }, [upsertStoredProposal]);
+
+  const saveDraftFromItems = useCallback(async (
+    itemsToSave: readonly BasketItem[],
+    meta: BasketProposalMeta & { acrossSections?: boolean; preferredVerdict?: string | null; source?: "basket" | "reorder" } = {},
+  ) => {
+    if (itemsToSave.length === 0) return;
+    setProposalActionError("");
+    setDriftPrompt(null);
+    const queueForDraft: ActionQueueSlug | "all" = meta.source === "reorder"
+      ? "reorder"
+      : (activeView !== "all" && activeView !== "proposals" ? activeView : "all");
+    const built = buildProposalWriteRequest(itemsToSave, {
+      title: meta.title ?? editingDraft?.title,
+      changeTicketRef: meta.changeTicketRef ?? editingDraft?.changeTicketRef,
+      summaryNote: meta.summaryNote ?? editingDraft?.summaryNote,
+      acrossSections: meta.acrossSections ?? previewAcrossSections,
       queue: queueForDraft,
-      snapshotAt: baseData?.collectedAt ?? data?.collectedAt ?? null,
-      snapshotComplete: baseData?.complete ?? data?.complete ?? null,
-      seq: savedProposals.length + 1,
+      preferredVerdict: meta.preferredVerdict,
     });
-    storeProposals([draft, ...savedProposals]);
-    storeBasket([]);
-    setBulkOption("");
-    setSavedToast(`Saved draft proposal "${draft.title}" (${formatCount(draft.items.length)} ${draft.items.length === 1 ? "rule" : "rules"}).`);
-    if (panel === "basket") setPanel(null);
-  }, [basket, activeView, policy, baseData, data, savedProposals, storeProposals, storeBasket, panel]);
+    if (!built.request) {
+      setProposalActionError(built.validationError ?? "Proposal validation failed.");
+      return;
+    }
+    setProposalBusy(true);
+    try {
+      const targetEditId = meta.source === "reorder" ? null : editingDraft?.proposalId ?? null;
+      const saved = targetEditId
+        ? await updatePolicyProposal(targetEditId, built.request)
+        : await createPolicyProposal(policy, built.request);
+      upsertStoredProposal(saved);
+      if (meta.source !== "reorder") {
+        storeBasket([]);
+        setBulkOption("");
+        setEditingDraft(null);
+        if (panel === "basket") setPanel(null);
+      }
+      const titleLabel = formatProposalTitle(saved, masked === true);
+      setSavedToast(`${targetEditId ? "Updated" : "Saved"} draft proposal "${titleLabel}" (${formatCount(saved.itemCount)} ${saved.itemCount === 1 ? "rule" : "rules"}).`);
+    } catch (failure) {
+      handleProposalFailure(failure, meta.source ?? "basket", editingDraft?.proposalId);
+    } finally {
+      setProposalBusy(false);
+    }
+  }, [activeView, editingDraft, previewAcrossSections, policy, upsertStoredProposal, storeBasket, panel, masked, handleProposalFailure]);
+
+  const submitProposalFromItems = useCallback(async (
+    itemsToSave: readonly BasketItem[],
+    meta: BasketProposalMeta & { acrossSections?: boolean; preferredVerdict?: string | null; source?: "basket" | "reorder" } = {},
+  ) => {
+    if (itemsToSave.length === 0) return;
+    setProposalActionError("");
+    setDriftPrompt(null);
+    const queueForDraft: ActionQueueSlug | "all" = meta.source === "reorder"
+      ? "reorder"
+      : (activeView !== "all" && activeView !== "proposals" ? activeView : "all");
+    const built = buildProposalWriteRequest(itemsToSave, {
+      title: meta.title ?? editingDraft?.title,
+      changeTicketRef: meta.changeTicketRef ?? editingDraft?.changeTicketRef,
+      summaryNote: meta.summaryNote ?? editingDraft?.summaryNote,
+      acrossSections: meta.acrossSections ?? previewAcrossSections,
+      queue: queueForDraft,
+      preferredVerdict: meta.preferredVerdict,
+    });
+    if (!built.request) {
+      setProposalActionError(built.validationError ?? "Proposal validation failed.");
+      return;
+    }
+    setProposalBusy(true);
+    try {
+      const targetEditId = meta.source === "reorder" ? null : editingDraft?.proposalId ?? null;
+      const draft = targetEditId
+        ? await updatePolicyProposal(targetEditId, built.request)
+        : await createPolicyProposal(policy, built.request);
+      const submitted = await submitPolicyProposal(draft.proposalId);
+      upsertStoredProposal(submitted);
+      if (meta.source !== "reorder") {
+        storeBasket([]);
+        setBulkOption("");
+        setEditingDraft(null);
+        if (panel === "basket") setPanel(null);
+      }
+      const titleLabel = formatProposalTitle(submitted, masked === true);
+      setSavedToast(`Submitted proposal "${titleLabel}" for approval (${formatCount(submitted.itemCount)} ${submitted.itemCount === 1 ? "rule" : "rules"}).`);
+    } catch (failure) {
+      handleProposalFailure(failure, meta.source ?? "basket", editingDraft?.proposalId);
+    } finally {
+      setProposalBusy(false);
+    }
+  }, [activeView, editingDraft, previewAcrossSections, policy, upsertStoredProposal, storeBasket, panel, masked, handleProposalFailure]);
+
+  const approveProposalFromItems = useCallback(async (
+    itemsToSave: readonly BasketItem[],
+    meta: BasketProposalMeta & { acrossSections?: boolean; preferredVerdict?: string | null; source?: "basket" | "reorder" } = {},
+  ) => {
+    if (itemsToSave.length === 0) return;
+    setProposalActionError("");
+    setDriftPrompt(null);
+    const queueForDraft: ActionQueueSlug | "all" = meta.source === "reorder"
+      ? "reorder"
+      : (activeView !== "all" && activeView !== "proposals" ? activeView : "all");
+    const built = buildProposalWriteRequest(itemsToSave, {
+      title: meta.title ?? editingDraft?.title,
+      changeTicketRef: meta.changeTicketRef ?? editingDraft?.changeTicketRef,
+      summaryNote: meta.summaryNote ?? editingDraft?.summaryNote,
+      acrossSections: meta.acrossSections ?? previewAcrossSections,
+      queue: queueForDraft,
+      preferredVerdict: meta.preferredVerdict,
+    });
+    if (!built.request) {
+      setProposalActionError(built.validationError ?? "Proposal validation failed.");
+      return;
+    }
+    setProposalBusy(true);
+    const targetEditId = meta.source === "reorder" ? null : editingDraft?.proposalId ?? null;
+    try {
+      let approved: StoredProposalDetail;
+      if (targetEditId) {
+        const updated = await updatePolicyProposal(targetEditId, built.request);
+        upsertStoredProposal(updated);
+        approved = await approvePolicyProposal(updated.proposalId, updated.proposalDigest ?? "");
+      } else {
+        approved = await proposeAndApprovePolicyProposal(policy, built.request);
+      }
+      upsertStoredProposal(approved);
+      if (meta.source !== "reorder") {
+        storeBasket([]);
+        setBulkOption("");
+        setEditingDraft(null);
+        if (panel === "basket") setPanel(null);
+      }
+      const titleLabel = formatProposalTitle(approved, masked === true);
+      setSavedToast(`Approved proposal "${titleLabel}" (${formatCount(approved.itemCount)} ${approved.itemCount === 1 ? "rule" : "rules"}).`);
+    } catch (failure) {
+      handleProposalFailure(failure, meta.source ?? "basket", targetEditId ?? undefined);
+    } finally {
+      setProposalBusy(false);
+    }
+  }, [activeView, editingDraft, previewAcrossSections, policy, upsertStoredProposal, storeBasket, panel, masked, handleProposalFailure]);
+
+  const handleSubmitStoredProposal = useCallback(async (proposalId: string) => {
+    setProposalActionError("");
+    setDriftPrompt(null);
+    setBusyProposalId(proposalId);
+    try {
+      const submitted = await submitPolicyProposal(proposalId);
+      upsertStoredProposal(submitted);
+      setSavedToast(`Submitted proposal "${formatProposalTitle(submitted, masked === true)}" for approval.`);
+    } catch (failure) {
+      handleProposalFailure(failure, "proposal", proposalId);
+    } finally {
+      setBusyProposalId(null);
+    }
+  }, [upsertStoredProposal, masked, handleProposalFailure]);
+
+  const handleApproveStoredProposal = useCallback(async (proposalId: string) => {
+    setProposalActionError("");
+    setDriftPrompt(null);
+    setBusyProposalId(proposalId);
+    try {
+      const header = storedProposals.find(p => p.proposalId === proposalId);
+      let digest = proposalDetailsRef.current.get(proposalId)?.proposalDigest ?? header?.proposalDigest ?? null;
+      if (!digest) {
+        const detail = await ensureProposalDetail(proposalId);
+        digest = detail?.proposalDigest ?? null;
+      }
+      if (!digest) {
+        setProposalActionError("Proposal digest could not be read; reload the proposal and try again.");
+        return;
+      }
+      const approved = await approvePolicyProposal(proposalId, digest);
+      upsertStoredProposal(approved);
+      setSavedToast(`Approved proposal "${formatProposalTitle(approved, masked === true)}".`);
+    } catch (failure) {
+      handleProposalFailure(failure, "proposal", proposalId);
+    } finally {
+      setBusyProposalId(null);
+    }
+  }, [storedProposals, ensureProposalDetail, upsertStoredProposal, masked, handleProposalFailure]);
+
+  const handleRejectStoredProposal = useCallback(async (proposalId: string, reason: string) => {
+    setProposalActionError("");
+    setDriftPrompt(null);
+    setBusyProposalId(proposalId);
+    try {
+      const rejected = await rejectPolicyProposal(proposalId, reason);
+      upsertStoredProposal(rejected);
+      setSavedToast(`Rejected proposal "${formatProposalTitle(rejected, masked === true)}".`);
+    } catch (failure) {
+      handleProposalFailure(failure, "proposal", proposalId);
+    } finally {
+      setBusyProposalId(null);
+    }
+  }, [upsertStoredProposal, masked, handleProposalFailure]);
+
+  const handleWithdrawStoredProposal = useCallback(async (proposalId: string) => {
+    setProposalActionError("");
+    setDriftPrompt(null);
+    setBusyProposalId(proposalId);
+    try {
+      const withdrawn = await withdrawPolicyProposal(proposalId);
+      upsertStoredProposal(withdrawn);
+      if (editingDraft?.proposalId === proposalId) setEditingDraft(null);
+      setSavedToast(`Withdrawn proposal "${formatProposalTitle(withdrawn, masked === true)}".`);
+    } catch (failure) {
+      handleProposalFailure(failure, "proposal", proposalId);
+    } finally {
+      setBusyProposalId(null);
+    }
+  }, [upsertStoredProposal, editingDraft?.proposalId, masked, handleProposalFailure]);
+
+  const handleCloneStoredProposal = useCallback(async (proposalId: string) => {
+    setProposalActionError("");
+    setDriftPrompt(null);
+    setBusyProposalId(proposalId);
+    try {
+      const cloned = await clonePolicyProposal(proposalId);
+      upsertStoredProposal(cloned);
+      const dropped = cloned.droppedItems ?? 0;
+      const droppedNote = dropped > 0
+        ? ` (${formatCount(dropped)} ${dropped === 1 ? "rule" : "rules"} no longer in the latest snapshot dropped)`
+        : "";
+      setSavedToast(`Cloned to new draft "${formatProposalTitle(cloned, masked === true)}"${droppedNote}.`);
+      if (proposalsDrawerOpen && drawerProposalId === proposalId) {
+        setDrawerProposalId(cloned.proposalId);
+      }
+    } catch (failure) {
+      handleProposalFailure(failure, "proposal", proposalId);
+    } finally {
+      setBusyProposalId(null);
+    }
+  }, [upsertStoredProposal, masked, proposalsDrawerOpen, drawerProposalId, handleProposalFailure]);
+
+  const handleEditStoredInBasket = useCallback(async (proposalId: string) => {
+    setProposalActionError("");
+    setBusyProposalId(proposalId);
+    try {
+      const detail = await ensureProposalDetail(proposalId);
+      if (!detail) return;
+      const items = storedProposalToBasketItems(detail, fullInsights, baseData?.vendor ?? data?.vendor);
+      storeBasket(items);
+      setEditingDraft({
+        proposalId: detail.proposalId,
+        title: detail.proposalTitle === "reason present" ? "" : detail.proposalTitle,
+        changeTicketRef: detail.changeTicketRef === "reference present" ? "" : (detail.changeTicketRef ?? ""),
+        summaryNote: detail.summaryNote === "reason present" ? "" : (detail.summaryNote ?? ""),
+      });
+      setProposalsDrawerOpen(false);
+      setPanel("basket");
+    } catch (failure) {
+      handleProposalFailure(failure, "proposal", proposalId);
+    } finally {
+      setBusyProposalId(null);
+    }
+  }, [ensureProposalDetail, fullInsights, baseData?.vendor, data?.vendor, storeBasket, handleProposalFailure]);
+
+  const handleInspectStoredProposal = useCallback((proposalId: string) => {
+    setDrawerProposalId(proposalId);
+    setProposalsDrawerOpen(true);
+    void ensureProposalDetail(proposalId);
+  }, [ensureProposalDetail]);
+
+  const handleRefreshDrifted = useCallback(async () => {
+    if (!driftPrompt) return;
+    setProposalBusy(true);
+    setProposalActionError("");
+    const targetId = driftPrompt.proposalId;
+    const driftCode = driftPrompt.code;
+    try {
+      setRevision(r => r + 1);
+      if (targetId && mayWrite) {
+        if (driftCode === "PROPOSAL_CHANGED_DURING_APPROVAL") {
+          const fresh = await getStoredPolicyProposal(targetId);
+          upsertStoredProposal(fresh);
+          setDriftPrompt(null);
+          setSavedToast("Reloaded the latest proposal digest; review and approve when ready.");
+        } else {
+          const cloned = await clonePolicyProposal(targetId);
+          upsertStoredProposal(cloned);
+          setDriftPrompt(null);
+          if (drawerProposalId === targetId) setDrawerProposalId(cloned.proposalId);
+          const dropped = cloned.droppedItems ?? 0;
+          const droppedNote = dropped > 0
+            ? ` (${formatCount(dropped)} ${dropped === 1 ? "rule" : "rules"} absent from the latest snapshot dropped)`
+            : "";
+          setSavedToast(`Refreshed draft "${formatProposalTitle(cloned, masked === true)}" against the latest snapshot${droppedNote}.`);
+        }
+      } else if (targetId) {
+        const fresh = await getStoredPolicyProposal(targetId);
+        upsertStoredProposal(fresh);
+        setDriftPrompt(null);
+        setSavedToast("Reloaded proposal against the latest stored state.");
+      } else {
+        storeBasket(basket.map(item => ({ ...item, expectedRuleHash: null, expectedObjectsHash: null })));
+        setDriftPrompt(null);
+        setSavedToast("Refreshed insights against the latest snapshot; review your selection and try again.");
+      }
+    } catch (failure) {
+      setProposalActionError(policyFailureText(failure, "Draft refresh against the latest snapshot failed."));
+    } finally {
+      setProposalBusy(false);
+    }
+  }, [driftPrompt, mayWrite, upsertStoredProposal, drawerProposalId, masked, storeBasket, basket]);
+
+  const handleImportAndClearLegacy = useCallback(async () => {
+    if (!policy || masked === null) return;
+    setProposalActionError("");
+    setProposalBusy(true);
+    try {
+      const converted = convertLegacyLocalToBasketItems(changes, legacyClientDrafts, fullInsights, {
+        snapshotAt: baseData?.collectedAt ?? data?.collectedAt ?? null,
+        vendor: baseData?.vendor ?? data?.vendor,
+      });
+      if (converted.items.length === 0) {
+        clearLegacyLocalProposals(policy, masked);
+        setChanges([]);
+        setLegacyClientDrafts([]);
+        setLegacyMigrated(true);
+        setSavedToast(`Cleared legacy browser change list (0 matching security rules in the current snapshot; ${formatCount(converted.skippedCount)} non-rule or absent items skipped).`);
+        if (panel === "changes") setPanel(null);
+        return;
+      }
+      const built = buildProposalWriteRequest(converted.items, {
+        title: `Imported browser change list (${converted.items.length} ${converted.items.length === 1 ? "rule" : "rules"})`,
+        queue: "all",
+      });
+      if (!built.request) {
+        setProposalActionError(built.validationError ?? "Legacy change list could not be imported.");
+        return;
+      }
+      const created = await createPolicyProposal(policy, built.request);
+      upsertStoredProposal(created);
+      clearLegacyLocalProposals(policy, masked);
+      setChanges([]);
+      setLegacyClientDrafts([]);
+      setLegacyMigrated(true);
+      if (panel === "changes") setPanel(null);
+      const skipSuffix = converted.skippedCount > 0
+        ? ` (${formatCount(converted.skippedCount)} non-rule or absent ${converted.skippedCount === 1 ? "item" : "items"} skipped)`
+        : "";
+      setSavedToast(`Imported ${formatCount(created.itemCount)} ${created.itemCount === 1 ? "rule" : "rules"} into server draft "${formatProposalTitle(created, masked === true)}" and cleared browser storage${skipSuffix}.`);
+    } catch (failure) {
+      handleProposalFailure(failure, "basket");
+    } finally {
+      setProposalBusy(false);
+    }
+  }, [policy, masked, changes, legacyClientDrafts, fullInsights, baseData, data, panel, upsertStoredProposal, handleProposalFailure]);
+
+  const handleClearLegacyOnly = useCallback(() => {
+    if (!policy || masked === null) return;
+    clearLegacyLocalProposals(policy, masked);
+    setChanges([]);
+    setLegacyClientDrafts([]);
+    setLegacyMigrated(true);
+    setSavedToast("Cleared legacy browser change list.");
+  }, [policy, masked]);
 
   const exportList = (kind: "txt" | "csv") => {
     const at = new Date(), name = `policy-change-list-${at.toISOString().slice(0, 16).replace(/[:T]/g, "-")}Z.${kind}`;
@@ -614,11 +1092,66 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   );
   const activeSubFilterMeta = activeSubFilterOptions.find(o => o.id === activeSubFilter) ?? activeSubFilterOptions[0];
 
+  const keptIndex = useMemo(
+    () => deriveKeptRules(storedProposals, proposalDetailsById),
+    [storedProposals, proposalDetailsById],
+  );
+
   // Cross-page matching insights for the active queue + sub-filter across the FULL cached report (not just page 0).
-  const matchingQueueInsights = useMemo(() => {
+  const baseMatchingQueueInsights = useMemo(() => {
     if (!activeQueueSlug) return [];
     return fullInsights.filter(i => matchesQueueSubFilter(i, activeQueueSlug, activeSubFilter, baseData?.collectedAt ?? null));
   }, [activeQueueSlug, fullInsights, activeSubFilter, baseData?.collectedAt]);
+
+  const unreviewedQueueCount = useMemo(
+    () => baseMatchingQueueInsights.filter(i => matchesReviewFilter(i, "unreviewed", keptIndex)).length,
+    [baseMatchingQueueInsights, keptIndex],
+  );
+  const keptQueueCount = useMemo(
+    () => baseMatchingQueueInsights.filter(i => matchesReviewFilter(i, "kept", keptIndex)).length,
+    [baseMatchingQueueInsights, keptIndex],
+  );
+
+  const matchingQueueInsights = useMemo(
+    () => baseMatchingQueueInsights.filter(i => matchesReviewFilter(i, reviewFilter, keptIndex)),
+    [baseMatchingQueueInsights, reviewFilter, keptIndex],
+  );
+
+  const keptAllInsights = useMemo(
+    () => fullInsights.filter(i =>
+      (type === "" || i.insightType === type)
+      && (grade === "" || i.evidenceGrade === grade)
+      && matchesReviewFilter(i, "kept", keptIndex),
+    ),
+    [fullInsights, type, grade, keptIndex],
+  );
+  const totalMatchingAllFilter = data?.total ?? fullInsights.length;
+  const unreviewedAllCount = Math.max(0, totalMatchingAllFilter - keptAllInsights.length);
+  const displayedAllInsights = useMemo(() => {
+    if (reviewFilter === "kept") return keptAllInsights;
+    const pageRows = data?.insights ?? [];
+    if (reviewFilter === "all" || keptIndex.byRuleId.size === 0 && keptIndex.byRuleKey.size === 0) return pageRows;
+    return pageRows.filter(i => matchesReviewFilter(i, "unreviewed", keptIndex));
+  }, [reviewFilter, keptAllInsights, data?.insights, keptIndex]);
+
+  const proposalCallbacks: ProposalActionCallbacks = useMemo(() => ({
+    mayWrite,
+    mayApprove,
+    masked: masked === true,
+    busyProposalId,
+    onSubmit: id => void handleSubmitStoredProposal(id),
+    onApprove: id => void handleApproveStoredProposal(id),
+    onReject: (id, reason) => void handleRejectStoredProposal(id, reason),
+    onWithdraw: id => void handleWithdrawStoredProposal(id),
+    onClone: id => void handleCloneStoredProposal(id),
+    onEditInBasket: id => void handleEditStoredInBasket(id),
+    onInspect: handleInspectStoredProposal,
+    onExportCsv: detail => exportBasketFile(storedProposalToBasketItems(detail, fullInsights, detail.vendor)),
+  }), [
+    mayWrite, mayApprove, masked, busyProposalId, handleSubmitStoredProposal, handleApproveStoredProposal,
+    handleRejectStoredProposal, handleWithdrawStoredProposal, handleCloneStoredProposal, handleEditStoredInBasket,
+    handleInspectStoredProposal, fullInsights,
+  ]);
 
   const selectableQueueInsights = useMemo(
     () => matchingQueueInsights.filter(i => i.rules.length > 0),
@@ -785,7 +1318,22 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const renderRuleIdentity = (insight: PolicyInsight) => {
     const sub = primaryRuleRef(insight);
     if (!sub) return <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>UNKNOWN</Typography>;
-    return <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>#{sub.number > 0 ? sub.number : "?"} {sub.name}</Box>;
+    const keptRec = keptRecordForInsight(insight, keptIndex);
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+        <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>#{sub.number > 0 ? sub.number : "?"} {sub.name}</Box>
+        {keptRec && (
+          <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap" data-kept-rule-badge>
+            <StatusPill dense tone="neutral" word="Kept with reason" />
+            {keptRec.decisionReason && (
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
+                {formatProposalFreeText(keptRec.decisionReason, masked === true)}
+              </Typography>
+            )}
+          </Stack>
+        )}
+      </Box>
+    );
   };
 
   const renderSectionCell = (insight: PolicyInsight) => {
@@ -1069,29 +1617,71 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             Saved proposals
           </Typography>
           <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }} data-saved-proposals-count>
-            {formatCount(savedProposals.length)}
+            {formatCount(storedProposals.length)}
           </Typography>
           <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
-            Client drafts (R-2)
+            {storedProposals.length === 0
+              ? "0 stored proposals"
+              : `${formatCount(storedProposals.filter(p => p.proposalState === "APPROVED").length)} approved · ${formatCount(storedProposals.filter(p => p.proposalState === "SUBMITTED" || p.proposalState === "DRAFT").length)} open`}
           </Typography>
         </Box>
       </Box>
 
+      <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" sx={{ mb: 1 }}>
+        <Button
+          size="small"
+          variant="outlined"
+          data-open-saved-proposals-drawer
+          onClick={() => { setDrawerProposalId(null); setProposalsDrawerOpen(true); }}
+        >
+          Saved proposals drawer ({formatCount(storedProposals.length)})
+        </Button>
+      </Stack>
+
+      {mayWrite && !legacyMigrated && (changes.length > 0 || legacyClientDrafts.length > 0) && (
+        <LegacyChangeListImportBanner
+          changeCount={changes.length}
+          clientDraftCount={legacyClientDrafts.length}
+          busy={proposalBusy}
+          onImportAndClear={() => void handleImportAndClearLegacy()}
+          onClearOnly={handleClearLegacyOnly}
+        />
+      )}
+
+      {driftPrompt && (
+        <ProposalDriftRefreshBanner
+          drift={driftPrompt}
+          busy={proposalBusy}
+          onRefresh={() => void handleRefreshDrifted()}
+          onDismiss={() => setDriftPrompt(null)}
+        />
+      )}
+
+      {proposalActionError && (
+        <Box role="alert" data-proposal-action-error sx={{ mb: 1.5, p: 1.25, border: `1px solid ${m3.error}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <Typography variant="body2" sx={{ color: m3.error, flex: 1 }}>{proposalActionError}</Typography>
+            <Button size="small" onClick={() => setProposalActionError("")}>Dismiss</Button>
+          </Stack>
+        </Box>
+      )}
+
       {savedToast && <Box role="status" data-saved-proposal-toast sx={{ mb: 1.5, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLow }}>
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
           <Typography variant="body2">{savedToast}</Typography>
-          <Button size="small" onClick={() => setActiveView("proposals")}>Open saved proposals ({formatCount(savedProposals.length)})</Button>
+          <Button size="small" onClick={() => setActiveView("proposals")}>Open saved proposals ({formatCount(storedProposals.length)})</Button>
         </Stack>
       </Box>}
 
       {activeView === "proposals" && (
-        <SavedProposalsView
-          proposals={savedProposals}
-          canPropose={canPropose}
-          masked={masked === true}
-          onLoadToBasket={proposal => { storeBasket(proposal.items); setActiveView(proposal.findingQueue === "all" ? "all" : proposal.findingQueue); }}
-          onExportCsv={proposal => exportBasketFile(proposal.items)}
-          onDelete={proposalId => storeProposals(savedProposals.filter(p => p.proposalId !== proposalId))}
+        <PolicySavedProposalsList
+          proposals={storedProposals}
+          proposalsNote={proposalsNote}
+          detailsById={proposalDetailsById}
+          loading={proposalsLoading}
+          error={proposalsError}
+          onRetry={() => setProposalsRevision(r => r + 1)}
+          callbacks={proposalCallbacks}
         />
       )}
 
@@ -1124,17 +1714,26 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             )}
           </Stack>}
 
-          {/* 1-click sub-filter chips */}
-          <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} role="group" aria-label="Queue sub-filters">
-            {activeSubFilterOptions.map(opt => {
-              const selectedSub = opt.id === activeSubFilter;
-              return <Button key={opt.id} size="small" variant={selectedSub ? "contained" : "outlined"}
-                data-subfilter={opt.id} aria-pressed={selectedSub}
-                onClick={() => { setSubFilters(prev => ({ ...prev, [activeQueueSlug]: opt.id })); setQueuePage(0); }}
-                sx={{ minHeight: 30, textTransform: "none", fontSize: 12.5 }}>
-                {opt.label} · {opt.count === null ? "UNKNOWN" : formatCount(opt.count)}
-              </Button>;
-            })}
+          {/* 1-click sub-filter chips + Review state filter (Unreviewed default vs Kept with reason (M)) */}
+          <Stack direction="row" gap={1.5} alignItems="center" justifyContent="space-between" flexWrap="wrap" sx={{ mt: 1 }}>
+            <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" role="group" aria-label="Queue sub-filters">
+              {activeSubFilterOptions.map(opt => {
+                const selectedSub = opt.id === activeSubFilter;
+                return <Button key={opt.id} size="small" variant={selectedSub ? "contained" : "outlined"}
+                  data-subfilter={opt.id} aria-pressed={selectedSub}
+                  onClick={() => { setSubFilters(prev => ({ ...prev, [activeQueueSlug]: opt.id })); setQueuePage(0); }}
+                  sx={{ minHeight: 30, textTransform: "none", fontSize: 12.5 }}>
+                  {opt.label} · {opt.count === null ? "UNKNOWN" : formatCount(opt.count)}
+                </Button>;
+              })}
+            </Stack>
+            <ReviewFilterPills
+              value={reviewFilter}
+              unreviewedCount={unreviewedQueueCount}
+              keptCount={keptQueueCount}
+              totalCount={baseMatchingQueueInsights.length}
+              onChange={next => { setReviewFilter(next); setQueuePage(0); }}
+            />
           </Stack>
 
           {/* Cross-page "Select all N matching in queue" over full cached report */}
@@ -1245,8 +1844,13 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
               previewTouchedRef.current = true;
               setPreviewAcrossSections(next);
             }}
-            canPropose={canPropose}
+            canPropose={mayWrite}
+            mayApprove={mayApprove}
+            busy={proposalBusy}
             onApplyAcceptedToBasket={applyPreviewAcceptedToBasket}
+            onSaveReorderDraft={(items, across, verdict) => void saveDraftFromItems(items, { acrossSections: across, preferredVerdict: verdict, source: "reorder" })}
+            onSubmitReorderProposal={(items, across, verdict) => void submitProposalFromItems(items, { acrossSections: across, preferredVerdict: verdict, source: "reorder" })}
+            onApproveReorderProposal={(items, across, verdict) => void approveProposalFromItems(items, { acrossSections: across, preferredVerdict: verdict, source: "reorder" })}
             safeReorderCounts={baseData?.safeReorder ?? data.safeReorder}
             mergeCounts={baseData?.merge ?? data.merge}
           />
@@ -1256,11 +1860,20 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
       {activeView === "all" && <>
         <Box role="region" aria-label="All insights summary" data-queue-header="all"
           sx={{ mb: 1.5, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
-          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-queue-not-evaluable>
-            {(allNeSummary.wholePackage || (allNeSummary.count ?? 0) > 0) && (
-              <StatusPill dense tone="unknown" word="Not evaluated" count={allNeSummary.count ?? undefined} />
-            )}
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{allNeSummary.text}</Typography>
+          <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-queue-not-evaluable>
+              {(allNeSummary.wholePackage || (allNeSummary.count ?? 0) > 0) && (
+                <StatusPill dense tone="unknown" word="Not evaluated" count={allNeSummary.count ?? undefined} />
+              )}
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{allNeSummary.text}</Typography>
+            </Stack>
+            <ReviewFilterPills
+              value={reviewFilter}
+              unreviewedCount={unreviewedAllCount}
+              keptCount={keptAllInsights.length}
+              totalCount={totalMatchingAllFilter}
+              onChange={setReviewFilter}
+            />
           </Stack>
         </Box>
 
@@ -1291,18 +1904,19 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             {exporting ? "Exporting…" : "Export CSV"}</Button>
           {exportError && <Typography role="alert" variant="body2" data-export-error sx={{ color: m3.error }}>{exportError}</Typography>}
         </Stack>
-        {data.total === 0 && <Typography role="status">No insight matches these filters.</Typography>}
-        {(data.total ?? 0) > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">
+        {displayedAllInsights.length === 0 && <Typography role="status">No insight matches these filters.</Typography>}
+        {displayedAllInsights.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">
           <TableHead><TableRow>{[
             ...(canPropose ? ["Select"] : []),
             "Type", "Rules / objects", "Suggestion", "Grade", "Raise to",
             ...(canPropose ? ["Options", "Change list"] : []),
           ].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{data.insights!.map(insight => {
+          <TableBody>{displayedAllInsights.map(insight => {
             const planned = changes.find(c => c.insightId === insight.insightId);
             const key = ruleKeyOf(insight);
             const inBasket = basketByRuleKey.has(key);
             const sub = primaryRuleRef(insight);
+            const keptRec = keptRecordForInsight(insight, keptIndex);
             const extraRules = insight.insightType === "I4" ? Number(insight.counter?.moreOverlapping ?? 0)
               : insight.insightType === "I7" ? Number(insight.counter?.moreCrossed ?? 0) : 0;
             const cappedRules = formatCappedItems(insight.rules, MAX_INLINE_ALL_RULES, extraRules);
@@ -1319,7 +1933,11 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
               {/* The whole row opens the detail (click, Enter, Space); the button names the action for assistive technology and is not a second tab stop. */}
               <TableCell><Button size="small" tabIndex={-1} aria-label={`Open ${insight.insightType} detail`}>{insight.insightType} · {TYPE_LABEL[insight.insightType] ?? "UNKNOWN"}</Button></TableCell>
               <TableCell>{insight.rules.length > 0
-                ? <>{cappedRules.shown.map(r => `#${r.number || "?"} ${r.name}`).join(" · ")}{cappedRules.moreLabel ? <Box component="span" data-more-count sx={{ ml: 0.75, fontSize: 12, color: m3.onSurfaceVar }}>{cappedRules.moreLabel}</Box> : null}</>
+                ? <>{cappedRules.shown.map(r => `#${r.number || "?"} ${r.name}`).join(" · ")}{cappedRules.moreLabel ? <Box component="span" data-more-count sx={{ ml: 0.75, fontSize: 12, color: m3.onSurfaceVar }}>{cappedRules.moreLabel}</Box> : null}
+                  {keptRec && <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap" data-kept-rule-badge sx={{ mt: 0.25 }}>
+                    <StatusPill dense tone="neutral" word="Kept with reason" />
+                    {keptRec.decisionReason && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{formatProposalFreeText(keptRec.decisionReason, masked === true)}</Typography>}
+                  </Stack>}</>
                 : typeof insight.counter?.scopeKind === "string"
                   ? `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} defined in ${scopeWord({ scopeKind: insight.counter.scopeKind, scopeName: typeof insight.counter.scopeName === "string" ? insight.counter.scopeName : null })}`
                   : `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} (${insight.insightScope === "domain" ? "domain-wide" : "package"})`}</TableCell>
@@ -1337,7 +1955,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
         <PolicyProposalPanel policy={policy} days={days} />
       </>}
 
-      {/* Sticky Basket Bar (§2.3): backed by upgraded client store; zero Report buttons in R-2 (reserved for R-6). */}
+      {/* Sticky Basket Bar (§2.3–§2.4, Lane R-5): connected to R-4 proposal ledger endpoints; zero Report buttons (reserved for R-6). */}
       {canPropose && basket.length > 0 && (
         <Box role="region" aria-label="Sticky basket bar" data-basket-bar
           sx={{
@@ -1353,7 +1971,9 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
                 {basketSummary.retentionNote > 0 ? ` · ${formatCount(basketSummary.retentionNote)} Retention note` : ""}
               </Typography>
               <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
-                Evidence: snapshot collected {formatStamp(baseData?.collectedAt ?? data.collectedAt)} · Client draft store (server approval ledger lands in R-4/R-5; {CHANGE_LIST_NOTICE})
+                Evidence: snapshot collected {formatStamp(baseData?.collectedAt ?? data.collectedAt)}
+                {editingDraft ? ` · Editing draft "${editingDraft.title || editingDraft.proposalId.slice(0, 8)}"` : ""}
+                {" · "}{CHANGE_LIST_NOTICE}
               </Typography>
               {cappedReplaceNotices.shown.length > 0 && (
                 <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" sx={{ mt: 0.5 }} data-basket-replace-notices>
@@ -1378,13 +1998,59 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             <Button ref={basketButton} size="small" variant="outlined" onClick={openBasketDrawer}>
               Review basket ({formatCount(basketSummary.total)})
             </Button>
-            <Button size="small" variant="contained" data-save-draft-proposal onClick={() => saveDraftFromBasket()}>
-              Save draft proposal ({formatCount(basketSummary.total)})
+            {mayWrite && (
+              <Button
+                size="small"
+                variant="outlined"
+                data-save-draft-proposal
+                disabled={proposalBusy}
+                onClick={() => void saveDraftFromItems(basket)}
+              >
+                {editingDraft ? `Update draft (${formatCount(basketSummary.total)})` : `Save draft (${formatCount(basketSummary.total)})`}
+              </Button>
+            )}
+            {mayWrite && (
+              <Button
+                size="small"
+                variant={mayApprove ? "outlined" : "contained"}
+                data-submit-proposal
+                disabled={proposalBusy}
+                onClick={() => void submitProposalFromItems(basket)}
+              >
+                Submit ({formatCount(basketSummary.total)})
+              </Button>
+            )}
+            {mayApprove && (
+              <Button
+                size="small"
+                variant="contained"
+                data-approve-proposal
+                disabled={proposalBusy}
+                onClick={() => void approveProposalFromItems(basket)}
+              >
+                {proposalBusy ? "Approving…" : `Approve proposal (${formatCount(basketSummary.total)})`}
+              </Button>
+            )}
+            <Button size="small" disabled={proposalBusy} onClick={() => { storeBasket([]); setBulkOption(""); setEditingDraft(null); }}>
+              Clear basket
             </Button>
-            <Button size="small" onClick={() => { storeBasket([]); setBulkOption(""); }}>Clear basket</Button>
           </Stack>
         </Box>
       )}
+
+      <PolicySavedProposalsDrawer
+        open={proposalsDrawerOpen}
+        onClose={() => setProposalsDrawerOpen(false)}
+        proposals={storedProposals}
+        detailsById={proposalDetailsById}
+        selectedProposalId={drawerProposalId}
+        onSelectProposal={id => {
+          setDrawerProposalId(id);
+          if (id) void ensureProposalDetail(id);
+        }}
+        loadingDetail={loadingDrawerDetail}
+        callbacks={proposalCallbacks}
+      />
 
       {/* Esc and the backdrop close through onClose; focus is handed back by the effect above, so the drawer does not restore it itself. */}
       <Drawer anchor="right" open={panel !== null} onClose={close} ModalProps={{ disableRestoreFocus: true }}
@@ -1402,9 +2068,26 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             onUpdateBasketReason={updateReason}
             onClearBasketRule={removeRuleFromBasket} />}
           {panel === "changes" && <ChangeListPanel items={changes} remove={removeChange} exportText={() => exportList("txt")} exportCsv={() => exportList("csv")}
+            onImportAndClear={mayWrite ? () => void handleImportAndClearLegacy() : undefined} importBusy={proposalBusy}
             back={selected && returnFocus.current !== changesButton.current ? () => setPanel("detail") : undefined} close={close} />}
-          {panel === "basket" && <BasketDrawerPanel items={basket} onUpdateReason={updateReason} onRemoveRule={removeRuleFromBasket}
-            onSaveDraft={saveDraftFromBasket} onExportCsv={() => exportBasketFile(basket)} onClearAll={() => { storeBasket([]); setBulkOption(""); }} close={close} />}
+          {panel === "basket" && <BasketDrawerPanel items={basket}
+            mayWrite={mayWrite}
+            mayApprove={mayApprove}
+            editingProposalTitle={editingDraft ? (editingDraft.title || editingDraft.proposalId.slice(0, 8)) : null}
+            onDetachEdit={() => setEditingDraft(null)}
+            initialTitle={editingDraft?.title ?? ""}
+            initialTicketRef={editingDraft?.changeTicketRef ?? ""}
+            initialSummaryNote={editingDraft?.summaryNote ?? ""}
+            busy={proposalBusy}
+            validationError={proposalActionError}
+            onUpdateReason={updateReason}
+            onRemoveRule={removeRuleFromBasket}
+            onSaveDraft={(title, meta) => void saveDraftFromItems(basket, { title, ...meta })}
+            onSubmitProposal={meta => void submitProposalFromItems(basket, meta)}
+            onApproveProposal={meta => void approveProposalFromItems(basket, meta)}
+            onExportCsv={() => exportBasketFile(basket)}
+            onClearAll={() => { storeBasket([]); setBulkOption(""); setEditingDraft(null); }}
+            close={close} />}
         </Box>
       </Drawer>
     </>}
