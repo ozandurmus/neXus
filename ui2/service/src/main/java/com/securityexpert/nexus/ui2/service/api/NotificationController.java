@@ -1,20 +1,27 @@
 package com.securityexpert.nexus.ui2.service.api;
 
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationNotification;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationNotificationRepository;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
 /**
  * {@code GET /notifications} (14G CG-7d): the minimal notification surface
@@ -23,12 +30,17 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
  * per-category "override" marker is served from {@code
  * ConfigurationController}'s {@code overrides} field instead, so this
  * route stays a simple recent-notifications feed.
+ *
+ * <p>{@code POST /notifications/read} marks rows read (action {@code notifications_mark_read}: the two administrators,
+ * never aiview). The table has no user column, so the read state is one per installation: whoever marks a row read
+ * marks it for everyone. A per-user state would need a migration and a Product Owner decision.</p>
  */
 @RestController
 public final class NotificationController {
 
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ISO_INSTANT;
     private static final int DEFAULT_LIMIT = 50;
+    static final int MAX_IDS_PER_REQUEST = 100;
 
     private final ConfigurationNotificationRepository notificationRepository;
     private final TopologyNamePseudonymizer names;
@@ -47,6 +59,53 @@ public final class NotificationController {
                 .map(n -> toBody(n, masked, names))
                 .toList());
         return ResponseEntity.ok(body);
+    }
+
+    @PostMapping("/notifications/read")
+    public ResponseEntity<Map<String, Object>> markRead(@RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request) {
+        String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        if (actor == null || actor.isBlank() || PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) {
+            return error(HttpStatus.FORBIDDEN, "WRONG_ROLE");
+        }
+        boolean all;
+        List<String> ids = List.of();
+        if (body == null) return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+        for (String key : body.keySet()) {
+            if (!key.equals("notification_ids") && !key.equals("all")) return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+        }
+        boolean hasIds = body.containsKey("notification_ids");
+        boolean hasAll = body.containsKey("all");
+        if (hasIds == hasAll) return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+        if (hasAll) {
+            if (!Boolean.TRUE.equals(body.get("all"))) return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+            all = true;
+        } else {
+            all = false;
+            if (!(body.get("notification_ids") instanceof List<?> raw) || raw.isEmpty()
+                    || raw.size() > MAX_IDS_PER_REQUEST) {
+                return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+            }
+            Set<String> seen = new HashSet<>();
+            for (Object id : raw) {
+                if (!(id instanceof String text) || text.isBlank() || !seen.add(text)) {
+                    return error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST");
+                }
+            }
+            ids = List.copyOf(raw.stream().map(String.class::cast).toList());
+        }
+        var result = notificationRepository.markRead(ids, all, actor, ActionRegistry.NOTIFICATIONS_MARK_READ);
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("marked", result.marked());
+        answer.put("already_read", result.alreadyRead());
+        answer.put("unknown", result.unknown());
+        return ResponseEntity.ok(answer);
+    }
+
+    private static ResponseEntity<Map<String, Object>> error(HttpStatus status, String code) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", code);
+        return ResponseEntity.status(status).body(body);
     }
 
     /**

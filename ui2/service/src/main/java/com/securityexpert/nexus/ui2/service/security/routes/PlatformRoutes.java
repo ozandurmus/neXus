@@ -32,6 +32,7 @@ public final class PlatformRoutes {
             Map.entry("GET /api/v2/config/scheduled-jobs", ActionRegistry.SCHEDULED_JOBS_READ),
             Map.entry("PUT /api/v2/config/scheduled-jobs/*", ActionRegistry.SCHEDULED_JOBS_SET),
             Map.entry("GET /notifications", ActionRegistry.NOTIFICATIONS_READ),
+            Map.entry("POST /notifications/read", ActionRegistry.NOTIFICATIONS_MARK_READ),
             Map.entry("GET /roles", ActionRegistry.RBAC_ROLE_READ),
             Map.entry("POST /roles", ActionRegistry.RBAC_ROLE_WRITE),
             Map.entry("PUT /roles/*", ActionRegistry.RBAC_ROLE_WRITE),

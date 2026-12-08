@@ -76,6 +76,7 @@ final class PolicyCli {
 
     private static final List<Command> COMMANDS = List.of(
             new Command("policy-ha-pairs", "/ha-pairs", null, 0, NONE, "HA pair policy comparison: SAME, HA_POLICY_DIVERGENT or UNKNOWN per pair and context"),
+            new Command("policy-local-gateway-coverage", "/local-gateways/coverage", null, 0, NONE, "which enrolled ASA / FortiGate gateways are not in the policy counts, and why (NOT_READ_YET until the list has run)"),
             new Command("policy-hygiene-summary", "/hygiene-summary", null, 0, NONE, "the cached fleet hygiene summary"),
             new Command("policy-hygiene", "/policies/{id}/hygiene", "policyId", 0, new String[] {"page", "findingClass", "severity", "days"}, "one page of hygiene findings of a policy"),
             new Command("policy-insights", "/policies/{id}/insights", "policyId", 0, new String[] {"page", "type", "grade", "days"}, "package overview and one page of the insight list"),

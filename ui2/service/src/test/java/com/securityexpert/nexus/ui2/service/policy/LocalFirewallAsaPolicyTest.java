@@ -75,6 +75,12 @@ class LocalFirewallAsaPolicyTest {
         assertEquals(0, service.parseCount(), "ASA parses never count as Palo Alto parses");
     }
 
+    private static org.jooq.Record id(String device) {
+        var row = mock(org.jooq.Record.class);
+        when(row.get(0, String.class)).thenReturn(device);
+        return row;
+    }
+
     /** Gateway coverage: counts only; readable, unreadable artefact, non-ASA text, and enrolled devices with no stored run. */
     @Test void gatewayCoverageCountsListedUnreadableAndNoStoredConfigurationWithoutNamingDevices() throws Exception {
         var db = mock(DSLContext.class);
@@ -82,10 +88,11 @@ class LocalFirewallAsaPolicyTest {
         List<org.jooq.Record> rows = List.of(row("dev-1", "synthetic-ok"), row("dev-2", "synthetic-text"), row("dev-3", "synthetic-broken"));
         when(vendorRows.iterator()).thenAnswer(call -> rows.iterator());
         when(vendorRows.isEmpty()).thenReturn(false);
-        when(db.fetch(anyString())).thenReturn(vendorRows);
-        var count = mock(org.jooq.Record.class);
-        when(count.get(0, Long.class)).thenReturn(5L); // five enrolled gateways; two have no stored configuration run at all
-        when(db.fetchOne(argThat((String sql) -> sql != null && sql.contains("'cisco_asa'") && sql.contains("count(*)")))).thenReturn(count);
+        // Five enrolled gateways (the three above and two more); two have no stored configuration run at all.
+        @SuppressWarnings("unchecked") Result<org.jooq.Record> enrolled = mock(Result.class);
+        List<org.jooq.Record> enrolledRows = List.of(id("dev-1"), id("dev-2"), id("dev-3"), id("dev-4"), id("dev-5"));
+        when(enrolled.iterator()).thenAnswer(call -> enrolledRows.iterator());
+        when(db.fetch(anyString())).thenAnswer(call -> ((String) call.getArgument(0)).contains("r.read_kind") ? vendorRows : enrolled);
         TransactionBoundary tx = new TransactionBoundary() {
             @Override public <T> T inTransaction(java.util.function.Function<DSLContext, T> work) { return work.apply(db); }
         };

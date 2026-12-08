@@ -6,7 +6,7 @@
  */
 export {
   DEVICES_STALE_MS, SESSION_STATUS_STALE_MS, NOTIFICATIONS_STALE_MS, JOB_WINDOW_STALE_MS, SYSTEM_PODS_STALE_MS,
-  invalidateDevicesCache, invalidateSessionStatusCache, resetSharedApiCache, isSamlLoginOffered, getSessionStatus,
+  invalidateDevicesCache, invalidateNotificationsCache, invalidateSessionStatusCache, resetSharedApiCache, isSamlLoginOffered, getSessionStatus,
   logoutSession, BUSINESS_HOURS_CONFIRM_REQUIRED, BUSINESS_HOURS_ACK_HEADER, BUSINESS_HOURS_DEFAULT_MESSAGE,
   setBusinessHoursConfirm, newBusinessHoursAckScope, call, apiCall, responsesAreMasked
 } from "./apiClient";

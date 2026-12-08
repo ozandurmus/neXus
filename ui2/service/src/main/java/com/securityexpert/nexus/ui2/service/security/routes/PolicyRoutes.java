@@ -92,6 +92,7 @@ public final class PolicyRoutes {
             Map.entry("PUT /api/v2/cutover/settings", ActionRegistry.CUTOVER_SETTINGS_WRITE),
             Map.entry("GET /api/v2/policy/hygiene-summary", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/ha-pairs", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/local-gateways/coverage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/hygiene", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/hygiene.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/insights", ActionRegistry.POLICY_READ),

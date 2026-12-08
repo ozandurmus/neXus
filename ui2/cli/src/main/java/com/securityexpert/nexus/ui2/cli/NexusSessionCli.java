@@ -219,6 +219,7 @@ final class NexusSessionCli {
         LifecycleCli.printUsage();
         LogPipelineCli.printUsage();
         LogBacktestCli.printUsage();
+        NotificationFeedCli.printUsage();
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
         LogTemplateCli.printUsage();
@@ -592,6 +593,8 @@ final class NexusSessionCli {
                     if (logPipeline != -1) yield logPipeline;
                     int logBacktest = new LogBacktestCli(this).run(args);
                     if (logBacktest != -1) yield logBacktest;
+                    int notificationFeed = new NotificationFeedCli(this).run(args);
+                    if (notificationFeed != -1) yield notificationFeed;
                     int scripts = new ScriptCli(this).run(args);
                     if (scripts != -1) yield scripts;
                     int staticRoute = new StaticRouteCli(this).run(args);

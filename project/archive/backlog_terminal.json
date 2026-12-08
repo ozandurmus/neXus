@@ -585,6 +585,24 @@
       "priority": "P2",
       "target": "docs/history/backlog/ui2_password_policy_configurable.md; GET/PUT /api/v2/config/local-password-policy shipped (V223)",
       "note": ""
+    },
+    {
+      "id": "notification__config_feed_and_mark_read",
+      "category": "operations",
+      "title": "Notification feed in the rail footer: list, mark read, mark all read, with route, CLI and tests - done when the unread count can reach zero from the screen and the CLI",
+      "status": "done",
+      "priority": "P2",
+      "target": "ui2 NotificationController; docs/design/NOTIFICATION_ROUTING_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__local_gateway_coverage_list",
+      "category": "policy",
+      "title": "Hygiene fleet: list which enrolled ASA / FortiGate gateways are not in the policy counts and why - done when the route, the list, the CLI and their tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

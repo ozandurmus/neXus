@@ -52,6 +52,7 @@ public final class PolicyPrivacy {
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
         if (key.equals("recertification")) return maskRecertificationSeam(value);
+        if (key.equals("vendors")) return maskGatewayCoverage(value, names);
         if (key.equals("recertificationBadge")) return maskRecertificationBadge(value, names, ips);
         if (key.equals("crossedProof")) return value instanceof List<?> proofs ? maskCrossedProof(proofs, names) : List.of();
         if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
@@ -254,7 +255,7 @@ public final class PolicyPrivacy {
             if (!text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return null;
             try { return java.time.LocalDate.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
-        if (key.equals("state") && Set.of("USED", "NOT_SEEN", "NOT_AUDITABLE").contains(text)) return text;
+        if (key.equals("state") && Set.of("USED", "NOT_SEEN", "NOT_AUDITABLE", "READY", "NOT_READ_YET").contains(text)) return text;
         if (key.equals("state")) return Set.of("REQUESTED", "CLAIMED", "EXECUTING", "RECONCILING", "COMPLETED", "FAILED", "REJECTED", "CANCELLED", "OUTCOME_UNKNOWN", "RECONCILED").contains(text) ? text : "UNKNOWN";
         if (key.equals("outcome")) return Set.of("COMPLETED", "PARTIAL", "FAILED", "UNKNOWN").contains(text) ? text : "UNKNOWN";
         // HA pair policy comparison (HaPolicyPairService): closed outcome and reason sets; a VDOM name is configuration text.
@@ -318,6 +319,42 @@ public final class PolicyPrivacy {
         if (key.equals("values") && text.matches("(?:(?:ipv4-address|gateway-ipv4|ipv4-address-first|ipv4-address-last|subnet4|subnet-mask|ip-netmask|ip-range|ip-address-first|ip-address-last): )?[0-9./ -]+"))
             return ips.maskText(text);
         return names.maskPolicyName(key, text);
+    }
+    /**
+     * Local gateway coverage (PolicyGatewayCoverageService): per vendor a closed state word, counts, and per gateway a device
+     * pseudonym (the inventory hostname, never an id), a closed reason word and a collection time; nothing else survives.
+     */
+    private static final Set<String> GATEWAY_VENDORS = Set.of("cisco_asa", "fortinet");
+    private static Object maskGatewayCoverage(Object value, TopologyNamePseudonymizer names) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> vendors)) return out;
+        for (var entry : vendors.entrySet()) {
+            String vendor = String.valueOf(entry.getKey());
+            if (!GATEWAY_VENDORS.contains(vendor) || !(entry.getValue() instanceof Map<?, ?> one)) continue;
+            Map<String, Object> masked = new LinkedHashMap<>();
+            masked.put("state", Set.of("READY", "NOT_READ_YET").contains(String.valueOf(one.get("state"))) ? one.get("state") : "UNKNOWN");
+            for (String count : List.of("enrolled", "listed", "noStoredConfiguration", "notReadable", "more"))
+                if (one.get(count) instanceof Number n) masked.put(count, n);
+            if (one.get("gateways") instanceof List<?> gateways) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Object gateway : gateways) {
+                    if (!(gateway instanceof Map<?, ?> row)) continue;
+                    Map<String, Object> projected = new LinkedHashMap<>();
+                    Object name = row.get("name");
+                    projected.put("name", name instanceof String text && !text.isEmpty() ? "UNKNOWN".equals(text) ? text : names.maskDeviceName(text, null) : "UNKNOWN");
+                    Object reason = row.get("reason");
+                    projected.put("reason", Set.of(LocalFirewallPolicyService.NO_STORED_CONFIGURATION, LocalFirewallPolicyService.STORED_CONFIGURATION_NOT_READABLE).contains(reason) ? reason : "UNKNOWN");
+                    Object lastRunAt = row.get("lastRunAt");
+                    String instant = null;
+                    if (lastRunAt instanceof String text) { try { instant = java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { /* unreadable time: absent */ } }
+                    projected.put("lastRunAt", instant);
+                    rows.add(projected);
+                }
+                masked.put("gateways", rows);
+            }
+            out.put(vendor, masked);
+        }
+        return out;
     }
     /** Rule detail coverage days (RouLedgerRuleDetail): a date, a closed word, a clamped count and a closed basis; nothing else survives. */
     private static List<Map<String, Object>> maskCoverageDays(Object value) {
