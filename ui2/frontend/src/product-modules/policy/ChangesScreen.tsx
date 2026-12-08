@@ -43,7 +43,7 @@ export function ChangesScreen() {
         subtitle={`Who changed what, and when, and what each target reports as installed: user changes, ${PRODUCT_NAME} jobs and device events in one timeline, the stored policy rule revisions with their before and after, and the read-only policy installation status.`} />
       <M3Tabs ariaLabel="Changes views" value={CHANGES_VIEWS.indexOf(view)} onChange={select}
         tabs={[
-          { label: "Timeline", panel: <ChangeFeedPanel initialDevice={urlParam("device_id") ?? ""} initialVendor={urlParam("vendor") ?? ""} /> },
+          { label: "Timeline", panel: <ChangeFeedPanel initialDevice={urlParam("device_id") ?? ""} initialVendor={urlParam("vendor") ?? ""} initialActor={urlParam("actor") ?? ""} /> },
           { label: "Policy rule revisions", panel: <PolicyRevisions policyId={urlParam("policy_id") ?? ""} /> },
           { label: "Policy installation status", panel: <PolicyInstallMonitoringPanel /> },
         ]} />

@@ -961,6 +961,10 @@ export interface ChangeFeedPage {
   readonly kinds: readonly ChangeKind[];
   readonly vendor: string | null;
   readonly device_id: string | null;
+  /** The actor filter the server applied (`unknown`, `known`), null when none; absent from an older service. */
+  readonly actor?: string | null;
+  /** The sentence that says the list is a filtered view; present only when the actor filter is set. */
+  readonly actor_filter?: string;
   readonly masked: boolean;
   readonly ordering_note: string;
   readonly coverage: readonly ChangeFeedCoverage[];
@@ -970,7 +974,9 @@ export interface ChangeFeedPage {
   readonly automatic_reads?: ChangeFeedAutomaticReads | null;
 }
 
-export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; cursor?: string; limit?: number }
+/** `unknown`: user changes whose actor could not be named; `known`: user changes with a named actor (a server-side filter). */
+export type ChangeFeedActor = "unknown" | "known";
+export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; actor?: ChangeFeedActor; cursor?: string; limit?: number }
 
 export const getChangeFeed = (query: ChangeFeedQuery) => {
   const params = new URLSearchParams();
@@ -979,6 +985,7 @@ export const getChangeFeed = (query: ChangeFeedQuery) => {
   if (query.kinds && query.kinds.length > 0) params.set("kinds", query.kinds.join(","));
   if (query.vendor) params.set("vendor", query.vendor);
   if (query.device) params.set("device", query.device);
+  if (query.actor) params.set("actor", query.actor);
   if (query.cursor) params.set("cursor", query.cursor);
   if (query.limit) params.set("limit", String(query.limit));
   const text = params.toString();

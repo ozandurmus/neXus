@@ -162,6 +162,7 @@ class AiviewMaskingLeakAuditTest {
      */
     static final Map<String, String> REVIEWED = Map.ofEntries(
             Map.entry("actor", "ZoneMatrixService tokenises; DiagnosticService maskSerial; ChangeEvent self-masks"),
+            Map.entry("actor_filter", "ChangeFeedService coverage note: fixed product text naming the closed filter value (unknown or known), no identity"),
             Map.entry("actorCandidates", "PolicyPrivacy.mask projects it (policy bodies)"),
             Map.entry("actorState", "PolicyPrivacy closed vocabulary"),
             Map.entry("actorReason", "PolicyPrivacy closed vocabulary (ACTOR_REASONS, else UNCLASSIFIED)"),

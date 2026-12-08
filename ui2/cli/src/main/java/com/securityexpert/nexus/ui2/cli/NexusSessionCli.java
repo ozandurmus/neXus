@@ -132,7 +132,7 @@ final class NexusSessionCli {
         System.out.println("  backup-store-quotas | backup-store-quota-set <store> <bytes|clear>   per-store storage quota (no quota = unlimited)");
         System.out.println("  jobs [state=.. job_type=.. device_id=.. script_id=.. since=.. until=.. q=.. page=.. page_size=..]");
         System.out.println("  jobs-export <dest.csv> [same filters]");
-        System.out.println("  changes [from=.. to=.. kinds=USER,NEXUS_JOB,DEVICE_EVENT vendor=.. device=.. cursor=.. limit=..]");
+        System.out.println("  changes [from=.. to=.. kinds=USER,NEXUS_JOB,DEVICE_EVENT vendor=.. device=.. actor=unknown|known cursor=.. limit=..]");
         System.out.println("                                                 Operations > Change feed: who changed what, when (24 h by default; masked for aiview)");
         System.out.println("  inventory-collect <deviceId> | configuration-collect <deviceId>");
         System.out.println("  readiness-run <clusterId> <unitId> [check_point|palo_alto]   HA readiness pre-checks (read-only)");
