@@ -34,6 +34,8 @@ public final class PolicyPrivacy {
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
+        if (key.equals("crossedProof")) return value instanceof List<?> proofs ? maskCrossedProof(proofs, names) : List.of();
+        if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
         if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
         if (key.equals("byScheduleSubKind")) return maskScheduleSubKindCounts(value);
@@ -351,6 +353,27 @@ public final class PolicyPrivacy {
             row.put("accepted", Boolean.TRUE.equals(step.get("accepted")));
             row.put("equivalence", closedWord(step.get("equivalence"), MERGE_EQUIVALENCE));
             out.add(row);
+        }
+        return List.copyOf(out);
+    }
+
+    /** Closed-structure AIView projection for {@code crossedProof} rows on Insights and proposal preview steps. */
+    private static List<Map<String, Object>> maskCrossedProof(List<?> items, TopologyNamePseudonymizer names) {
+        List<Map<String, Object>> out = new ArrayList<>(items.size());
+        for (Object item : items) {
+            if (!(item instanceof Map<?, ?> row)) continue;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            if (row.get("ruleId") instanceof String id) entry.put("ruleId", id);
+            if (row.containsKey("ruleName")) {
+                entry.put("ruleName", row.get("ruleName") instanceof String name ? maskRuleName(name, names) : "UNKNOWN");
+            }
+            if (row.containsKey("ruleNumber")) {
+                entry.put("ruleNumber", row.get("ruleNumber") instanceof Number n ? n : 0);
+            }
+            entry.put("crossedReason", row.get("crossedReason") instanceof String reason
+                    && PolicyReorder.CROSSED_REASONS.contains(reason) ? reason : "UNKNOWN");
+            entry.put("inspectionChanges", Boolean.TRUE.equals(row.get("inspectionChanges")));
+            out.add(entry);
         }
         return List.copyOf(out);
     }

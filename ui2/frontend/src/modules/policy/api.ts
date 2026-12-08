@@ -175,9 +175,19 @@ export interface ProposalRuleRef { ruleId: string; ruleName: string; ruleNumber:
 /** A section a step leaves or enters: the opaque section reference and its title (masked for a masked caller). */
 export interface ProposalSectionRef { sectionId: string; sectionName: string }
 
+/** Per-rule crossed proof row on an accepted move step (disjoint or same verdict effect). */
+export interface ProposalCrossedProof {
+  ruleId: string;
+  ruleName: string;
+  ruleNumber: number;
+  crossedReason: string;
+  inspectionChanges?: boolean;
+}
+
 export interface ProposalStep {
   subject: ProposalRuleRef | null; above: ProposalRuleRef | null; result: string; reason?: string | null; accepted: boolean;
   equivalence?: string | null; crossedRules?: ProposalRuleRef[] | number | null; inspectionChanges?: boolean;
+  crossedProof?: ProposalCrossedProof[]; moreCrossed?: number;
   /** Present (true) only on a step the operator's choice let leave a Check Point section (decision record Q9). */
   crossesSection?: boolean; leavesSection?: ProposalSectionRef | null; entersSection?: ProposalSectionRef | null;
 }
@@ -197,7 +207,7 @@ export interface PolicyProposalResponse {
   /** The mode the answer was computed in (the operator's choice to include Check Point moves across a section). */
   acrossSections?: boolean;
   days?: number; collectedAt?: string; complete?: boolean;
-  packageVerdict?: string; label?: string | null; accepted?: number; refused?: Record<string, number>; inspectionChanges?: number;
+  packageVerdict?: string; label?: string | null; accepted?: number; refused?: Record<string, number>; inspectionChanges?: number | boolean;
   budgetStopped?: boolean; emptyReason?: string | null; maxSubjects?: number; candidatesTotal?: number; tried?: number; notTried?: number;
   truncated?: boolean; notTriedNote?: string | null;
   steps?: ProposalStep[]; order?: ProposalSectionOrder[]; caveat?: string; insightCaveats?: string[];
@@ -207,6 +217,17 @@ export interface PolicyProposalResponse {
 /** Read-only and can take seconds on a large package: call it only when the user asks. */
 export const getPolicyProposal = (id: string, days = 90, acrossSections = false) =>
   call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposal?${new URLSearchParams(acrossSections ? { days: String(days), acrossSections: "true" } : { days: String(days) })}`, "GET");
+
+export interface PolicyProposalPreviewRequest {
+  moveRuleIds: string[];
+  mergeSurvivingRuleIds: string[];
+  acrossSections?: boolean;
+  days?: number;
+}
+
+/** Stateless interactive subset reorder and merge preview (Part R, lane R-3): stores nothing and contacts no device. */
+export const previewPolicyProposal = (id: string, body: PolicyProposalPreviewRequest) =>
+  call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposals/preview`, "POST", body);
 
 export const getPolicyInsight = (id: string, insightId: string, days = 90) =>
   call<PolicyInsightDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/insight?${new URLSearchParams({ insightId, days: String(days) })}`, "GET");

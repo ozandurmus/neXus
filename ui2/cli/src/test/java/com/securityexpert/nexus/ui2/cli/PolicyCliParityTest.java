@@ -51,6 +51,7 @@ class PolicyCliParityTest {
         table.put("GET /policies/{id}/insights.csv", new String[] {"policy-insights-csv", POLICY});
         table.put("GET /policies/{id}/insight", new String[] {"policy-insight", POLICY, INSIGHT});
         table.put("GET /policies/{id}/proposal", new String[] {"policy-proposal", POLICY});
+        table.put("POST /policies/{id}/proposals/preview", new String[] {"policy-proposal-preview", POLICY});
         table.put("GET /policies/{id}/rules", new String[] {"policy-rule", POLICY, "RULE-1"});
         table.put("GET /policies/{id}/hygiene.csv", new String[] {"policy-hygiene-csv", POLICY});
         table.put("GET /policies/{id}/rules.csv", new String[] {"policy-rules-csv", POLICY});
@@ -97,8 +98,8 @@ class PolicyCliParityTest {
         return routes;
     }
 
-    /** What the local server saw: method + route, the raw query. */
-    private record Seen(String route, String query) {}
+    /** What the local server saw: method + route, the raw query, and the raw request body. */
+    private record Seen(String route, String query, String body) {}
 
     private interface Body {
         void run(NexusSessionCli cli, List<Seen> seen) throws Exception;
@@ -108,7 +109,9 @@ class PolicyCliParityTest {
         List<Seen> seen = new ArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
-            seen.add(new Seen(normalised(exchange.getRequestMethod(), exchange.getRequestURI().toString()), exchange.getRequestURI().getRawQuery()));
+            String reqBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            seen.add(new Seen(normalised(exchange.getRequestMethod(), exchange.getRequestURI().toString()),
+                    exchange.getRequestURI().getRawQuery(), reqBody));
             byte[] out = answer.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, out.length);
             exchange.getResponseBody().write(out);
@@ -135,7 +138,7 @@ class PolicyCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(23, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
+        assertEquals(24, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no PolicyCli command in this test's mapping table");
@@ -194,6 +197,16 @@ class PolicyCliParityTest {
             assertNull(one(cli, seen, "policy-proposal", POLICY).query());
             assertEquals("days=30", one(cli, seen, "policy-proposal", POLICY, "30").query());
             assertNull(one(cli, seen, "policy-proposal", POLICY, "-").query());
+            var previewEmpty = one(cli, seen, "policy-proposal-preview", POLICY);
+            assertEquals("POST /policies/{id}/proposals/preview", previewEmpty.route());
+            assertNull(previewEmpty.query());
+            assertEquals("{\"moveRuleIds\":[],\"mergeSurvivingRuleIds\":[],\"acrossSections\":false}", previewEmpty.body());
+            var previewSubset = one(cli, seen, "policy-proposal-preview", POLICY, "r2,r4", "m1", "180", "--acrossSections");
+            assertEquals("{\"moveRuleIds\":[\"r2\",\"r4\"],\"mergeSurvivingRuleIds\":[\"m1\"],\"acrossSections\":true,\"days\":180}",
+                    previewSubset.body());
+            var previewMergesOnly = one(cli, seen, "policy-proposal-preview", "--acrossSections", POLICY, "-", "m1,m2", "-");
+            assertEquals("{\"moveRuleIds\":[],\"mergeSurvivingRuleIds\":[\"m1\",\"m2\"],\"acrossSections\":true}",
+                    previewMergesOnly.body());
             // The ledger coverage route lives in RuleUsageCoverageController (see extraCommands); its query names are checked here.
             assertEquals("rule=K1", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1").query());
             assertEquals("rule=K1&since=2026-11-01", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1", "2026-11-01").query());
@@ -301,6 +314,11 @@ class PolicyCliParityTest {
                 new String[] {"policy-proposal"},
                 new String[] {"policy-proposal", "not-an-id"},
                 new String[] {"policy-proposal", POLICY, "30", "extra"},
+                new String[] {"policy-proposal-preview"},
+                new String[] {"policy-proposal-preview", "not-an-id"},
+                new String[] {"policy-proposal-preview", POLICY, "r1,"},
+                new String[] {"policy-proposal-preview", POLICY, "-", "m1", "0"},
+                new String[] {"policy-proposal-preview", POLICY, "-", "m1", "90", "extra"},
                 new String[] {"policy-rule", POLICY},
                 new String[] {"policy-rule-usage-coverage", POLICY},
                 new String[] {"policy-rule-usage-coverage", "not-an-id", "K1"},

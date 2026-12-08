@@ -1533,6 +1533,11 @@ public final class PolicyQueryService {
     public PolicyResponse proposal(PolicySnapshot snapshot, int days) { return proposals.response(snapshot, days); }
     /** The same proposal with the operator's choice (decision record Q9) to include the Check Point moves that leave a section. */
     public PolicyResponse proposal(PolicySnapshot snapshot, int days, boolean acrossSections) { return proposals.response(snapshot, days, acrossSections); }
+    /** Policy Insights Part R lane R-3: stateless interactive subset reorder and merge preview (stores nothing, caches nothing, contacts no device). */
+    public PolicyResponse proposalPreview(PolicySnapshot snapshot, List<String> moveRuleIds, List<String> mergeSurvivingRuleIds,
+            boolean acrossSections, int days) {
+        return proposals.preview(snapshot, moveRuleIds, mergeSurvivingRuleIds, acrossSections, days);
+    }
 
     public PolicyResponse page(PolicySnapshot snapshot, int page, String query, boolean masked) {
         return page(snapshot, page, query, masked, "", 90, "", "");

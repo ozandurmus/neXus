@@ -97,8 +97,54 @@ public final class PolicyController {
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(across ? policies.proposal(s, days, true) : policies.proposal(s, days)))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
+    private static final Set<String> PROPOSAL_PREVIEW_KEYS = Set.of("moveRuleIds", "mergeSurvivingRuleIds", "acrossSections", "days");
+    private static final int MAX_PREVIEW_REQUEST_IDS = 10_000;
+
     /** The default mode of the proposal (no section crossing): the route without its optional parameter. */
     public ResponseEntity<?> proposal(String id, int days) { return proposal(id, days, "false"); }
+
+    /**
+     * Policy Insights Part R lane R-3 (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.3 item 2, section 4.1 row R-3):
+     * stateless interactive subset reorder and merge preview over stored management intent. Gated by {@code POLICY_READ},
+     * runs inside {@link PolicyBulkhead}, stores nothing and contacts no device.
+     */
+    @PostMapping("/api/v2/policy/policies/{id}/proposals/preview")
+    public ResponseEntity<?> proposalPreview(@PathVariable String id, @RequestBody(required = false) Map<String, Object> body) {
+        if (id == null || id.isBlank() || id.length() > 200 || id.chars().anyMatch(Character::isISOControl)) return error(HttpStatus.BAD_REQUEST);
+        if (body == null || !PROPOSAL_PREVIEW_KEYS.containsAll(body.keySet())) return error(HttpStatus.BAD_REQUEST);
+        List<String> moveRuleIds = parsePreviewIdList(body.get("moveRuleIds"));
+        List<String> mergeSurvivingRuleIds = parsePreviewIdList(body.get("mergeSurvivingRuleIds"));
+        Boolean acrossSections = parsePreviewBoolean(body.get("acrossSections"), false);
+        Integer days = parsePreviewDays(body.get("days"), 90);
+        if (moveRuleIds == null || mergeSurvivingRuleIds == null || acrossSections == null || days == null
+                || !validInsight("", "", days)) return error(HttpStatus.BAD_REQUEST);
+        return heavy.run(() -> policies.find(id)
+                .<ResponseEntity<?>>map(s -> ok(policies.proposalPreview(s, moveRuleIds, mergeSurvivingRuleIds, acrossSections, days)))
+                .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+    }
+
+    private static List<String> parsePreviewIdList(Object raw) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> list) || list.size() > MAX_PREVIEW_REQUEST_IDS) return null;
+        List<String> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (!(item instanceof String s) || s.isBlank() || s.length() > 200 || s.chars().anyMatch(Character::isISOControl)) return null;
+            out.add(s);
+        }
+        return List.copyOf(out);
+    }
+
+    private static Boolean parsePreviewBoolean(Object raw, boolean defaultValue) {
+        if (raw == null) return defaultValue;
+        return raw instanceof Boolean b ? b : null;
+    }
+
+    private static Integer parsePreviewDays(Object raw, int defaultValue) {
+        if (raw == null) return defaultValue;
+        if (raw instanceof Integer i) return i;
+        if (raw instanceof Long l && l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) return l.intValue();
+        return null;
+    }
     private static boolean validInsight(String type, String grade, int days) {
         return (type.isEmpty() || PolicyInsights.TYPES.contains(type)) && (grade.isEmpty() || PolicyInsights.GRADES.contains(grade)) && days >= 1 && days <= 36500;
     }

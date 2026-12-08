@@ -1,10 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Accordion, AccordionDetails, AccordionSummary, Box, Button, Checkbox, Chip, FormControlLabel, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
-import { getPolicyProposal, responsesAreMasked, type PolicyProposalResponse, type ProposalSectionOrder } from "../auth/adminApi";
+import { getPolicyProposal, previewPolicyProposal, responsesAreMasked, type PolicyInsightsPage, type PolicyProposalResponse, type ProposalSectionOrder } from "../auth/adminApi";
 import { policyFailureText } from "./PolicyRuleViewer";
-import { CHANGE_LIST_NOTICE, CROSSED_REASON_WORDS, INSTALL_CAVEAT, loadChangeList, saveChangeList, withChange, type ChangeItem } from "./policyInsightActions";
-import { ACROSS_LABEL, ACROSS_MODE_ON, ACROSS_NOT_OFFERED, ACROSS_NOTE, CROSSING_HEADING, VENDOR_CP, acrossMode, crossesSection, crossingStepCount, ADD_LABEL, INCOMPLETE_TEXT, LOAD_FAILED_TEXT, PAN_CAVEAT, SHOW_LABEL, VENDOR_PAN, crossedCount, crossedRefs, equivalenceWord, hasMergePass, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord, mergeSentence, mergedAwayIds, namesById, MERGE_BUDGET_WARNING, orderRows,
-  proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord, scopeCaption, scopeHeading, stepSentence, unsupportedText } from "./policyProposalModel";
+import { CHANGE_LIST_NOTICE, INSTALL_CAVEAT, loadChangeList, saveChangeList, withChange, type BasketItem, type ChangeItem } from "./policyInsightActions";
+import {
+  ACROSS_LABEL, ACROSS_MODE_ON, ACROSS_NOT_OFFERED, ACROSS_NOTE, ADD_LABEL, CROSSING_HEADING, INCOMPLETE_TEXT, LOAD_FAILED_TEXT,
+  MAX_PREVIEW_SUBJECTS, MERGE_BUDGET_WARNING, PAN_CAVEAT, SHOW_LABEL, VENDOR_CP, VENDOR_PAN, acrossMode, crossedCount,
+  crossedReasonWord, crossedRefs, crossesSection, crossingStepCount, equivalenceWord, hasMergePass, mergeCountsLine,
+  mergeEmptySentence, mergeRefusalItems, mergeResultWord, mergeSentence, mergedAwayIds, moreCrossedNote, namesById, orderRows,
+  proposalBasketItems, proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord, scopeCaption,
+  scopeHeading, stepSentence, unsupportedText,
+} from "./policyProposalModel";
+import { StatusPill } from "../shell/StatusPill";
+import { formatCount } from "../shell/format";
+import { formatStamp } from "../shell/time";
+import { RADIUS } from "../theme/tokens";
 import { m3 } from "../theme/m3Theme";
 
 /** Reorder proposal (design section 8 items 4 and 6): read-only, requested only when the user clicks, words only. */
@@ -28,16 +38,35 @@ function OrderView({ section, names, merged, index, total, vendor }: { section: 
   </Box>;
 }
 
-function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy: string; masked: boolean }) {
+function Result({
+  resp,
+  policy,
+  masked,
+  canPropose = true,
+  onApplyAcceptedToBasket,
+}: {
+  resp: PolicyProposalResponse;
+  policy: string;
+  masked: boolean;
+  canPropose?: boolean;
+  onApplyAcceptedToBasket?: (items: BasketItem[]) => void;
+}) {
   const [added, setAdded] = useState(false);
+  const [basketApplied, setBasketApplied] = useState(false);
   const steps = resp.steps ?? [], merges = resp.merges ?? [], order = resp.order ?? [];
   const names = namesById(resp);
   const items = proposalChangeItems(resp, resp.collectedAt);
+  const basketItems = proposalBasketItems(resp, resp.collectedAt, resp.vendor);
   const addAll = () => {
     let list: ChangeItem[] = loadChangeList(policy, masked);
     for (const item of items) list = withChange(list, item);
     saveChangeList(policy, masked, list);
     setAdded(true);
+  };
+  const applyBasket = () => {
+    if (!onApplyAcceptedToBasket || basketItems.length === 0) return;
+    onApplyAcceptedToBasket(basketItems);
+    setBasketApplied(true);
   };
   if (!resp.supported) return <Typography role="status" data-proposal-supported="false">{unsupportedText(resp.vendor)}</Typography>;
   const across = acrossMode(resp), crossing = crossingStepCount(resp);
@@ -45,27 +74,43 @@ function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy
   const mergeRefusals = mergeRefusalItems(resp.mergesRefused, resp.vendor), mergeEmpty = mergeEmptySentence(resp);
   return <Box>
     {resp.complete === false && <Typography role="status" color="warning.main">{INCOMPLETE_TEXT}</Typography>}
-    <Typography variant="subtitle2" data-proposal-headline>{proposalHeadline(resp)}</Typography>
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+      <Typography variant="subtitle2" data-proposal-headline>{proposalHeadline(resp)}</Typography>
+      {resp.truncated === true && (
+        <Box component="span" data-proposal-truncated>
+          <StatusPill dense tone="warn" word={resp.notTriedNote || `+${formatCount(resp.notTried ?? 0)} more not tried`} />
+        </Box>
+      )}
+    </Stack>
     {crossing > 0 && <Typography variant="subtitle2" component="p" data-proposal-crossing>{CROSSING_HEADING}</Typography>}
     {across && <Typography variant="caption" display="block" data-proposal-mode sx={{ color: m3.onSurfaceVar }}>{ACROSS_MODE_ON}</Typography>}
     {resp.inspectionChanges ? <Chip size="small" color="warning" label="inspection changes" sx={{ mr: 1 }} /> : null}
     <Typography variant="body2" data-proposal-counts>{proposalCountsLine(resp)}</Typography>
     {refusals.length > 0 && <Box component="ul" aria-label="Refused moves by reason" sx={{ m: 0, pl: 2.5, fontSize: 12 }}>
       {refusals.map(r => <li key={r.word}>{r.count} {r.count === 1 ? "move" : "moves"} refused: {r.text}</li>)}</Box>}
-    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, my: 1 }}>{resp.caveat} {INSTALL_CAVEAT} Each step is proven after the earlier steps.</Typography>
+    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, my: 1 }}>
+      {resp.caveat} {INSTALL_CAVEAT} Each step is proven after the earlier steps.
+      {resp.collectedAt ? ` Evidence: snapshot collected ${formatStamp(resp.collectedAt)}.` : ""}
+    </Typography>
     {resp.vendor === VENDOR_PAN && <Typography variant="caption" display="block" data-pan-caveat sx={{ color: m3.onSurfaceVar, mb: 1 }}>{PAN_CAVEAT}</Typography>}
     {steps.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Proposed moves">
       <TableHead><TableRow>{["Step", "Change", "Result", "Equivalence", "Crossed rules"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
-      <TableBody>{steps.slice(0, MAX_ROWS).map((s, i) => <TableRow key={i} data-step={i + 1} data-crosses-section={crossesSection(s) || undefined}>
-        <TableCell>{i + 1}</TableCell>
-        <TableCell>{stepSentence(s)}</TableCell>
-        <TableCell>{resultWord(s.result, resp.vendor, across)}{s.inspectionChanges && <Chip size="small" color="warning" label="inspection changes" sx={{ ml: 1 }} />}</TableCell>
-        <TableCell>{equivalenceWord(s.equivalence)}</TableCell>
-        <TableCell>{s.accepted ? <>
-          {crossedCount(s)} crossed
-          {crossedRefs(s).length > 0 && <Box component="ul" sx={{ m: 0, pl: 2, fontSize: 12 }}>{crossedRefs(s).map((c, j) =>
-            <li key={j}>rule {c.ruleNumber || "?"} {c.ruleName}{(c as { reason?: string }).reason ? ` · ${CROSSED_REASON_WORDS[(c as { reason?: string }).reason!] ?? "UNKNOWN"}` : ""}</li>)}</Box>}</> : "—"}</TableCell>
-      </TableRow>)}</TableBody>
+      <TableBody>{steps.slice(0, MAX_ROWS).map((s, i) => {
+        const proofs = crossedRefs(s);
+        const moreCrossed = moreCrossedNote(s);
+        return <TableRow key={i} data-step={i + 1} data-crosses-section={crossesSection(s) || undefined}>
+          <TableCell>{i + 1}</TableCell>
+          <TableCell>{stepSentence(s)}</TableCell>
+          <TableCell>{resultWord(s.result, resp.vendor, across)}{s.inspectionChanges && <Chip size="small" color="warning" label="inspection changes" sx={{ ml: 1 }} />}</TableCell>
+          <TableCell>{equivalenceWord(s.equivalence)}</TableCell>
+          <TableCell>{s.accepted ? <>
+            {crossedCount(s)} crossed
+            {proofs.length > 0 && <Box component="ul" data-step-crossed-proof sx={{ m: 0, pl: 2, fontSize: 12 }}>{proofs.map((c, j) => {
+              const reasonText = crossedReasonWord(c);
+              return <li key={j}>rule {c.ruleNumber || "?"} {c.ruleName}{reasonText ? ` · ${reasonText}` : ""}</li>;
+            })}{moreCrossed && <li data-more-count>{moreCrossed}</li>}</Box>}</> : "—"}</TableCell>
+        </TableRow>;
+      })}</TableBody>
     </Table>{steps.length > MAX_ROWS && <Typography variant="caption">+{steps.length - MAX_ROWS} more steps</Typography>}</Box>}
     {merges.length > 0 && <Box sx={{ overflowX: "auto", mt: 1 }}><Table size="small" aria-label="Proposed merges">
       <TableHead><TableRow>{["Merge", "Change", "Result", "Equivalence"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
@@ -84,7 +129,17 @@ function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy
     </Box>}
     {order.slice(0, MAX_ROWS).map((o, i) => <OrderView key={o.sectionId} section={o} names={names} merged={mergedAwayIds(resp)} index={i} total={order.length} vendor={resp.vendor} />)}
     {order.length > MAX_ROWS && <Typography variant="caption">+{order.length - MAX_ROWS} more sections</Typography>}
-    <Button variant="outlined" size="small" disabled={items.length === 0} onClick={addAll}>{ADD_LABEL}</Button>
+    {canPropose && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
+      {onApplyAcceptedToBasket && (
+        <Button variant="contained" size="small" data-apply-preview-to-basket disabled={basketItems.length === 0} onClick={applyBasket}>
+          Add accepted preview to basket ({formatCount(basketItems.length)})
+        </Button>
+      )}
+      <Button variant="outlined" size="small" disabled={items.length === 0} onClick={addAll}>{ADD_LABEL}</Button>
+    </Stack>}
+    {basketApplied && <Typography role="status" variant="caption" display="block" data-preview-basket-applied sx={{ mt: 0.5 }}>
+      Added {formatCount(basketItems.length)} accepted {basketItems.length === 1 ? "item" : "items"} to the proposal basket. {CHANGE_LIST_NOTICE}
+    </Typography>}
     {added && <Typography role="status" variant="caption" display="block" data-proposal-added>{CHANGE_LIST_NOTICE}</Typography>}
   </Box>;
 }
@@ -122,7 +177,131 @@ export function PolicyProposalPanel({ policy, days = 90 }: { policy: string; day
       {vendor && state.kind !== "idle" && <CrossingChoice vendor={vendor} checked={across} disabled={state.kind === "pending"} onChange={next => { setAcross(next); load(next); }} />}
       {state.kind === "pending" && <Typography role="status">Computing the reorder proposal…</Typography>}
       {state.kind === "error" && <Box role="alert">{state.text}</Box>}
-      {state.kind === "done" && <Result key={`${state.resp.collectedAt ?? "r"}:${state.resp.acrossSections === true}`} resp={state.resp} policy={policy} masked={state.masked} />}
+      {state.kind === "done" && <Result key={`${state.resp.collectedAt ?? "r"}:${state.resp.acrossSections === true}`} resp={state.resp} policy={policy} masked={state.masked} canPropose={!state.masked} />}
     </AccordionDetails>
   </Accordion>;
+}
+
+export interface PolicySubsetProposalPreviewProps {
+  readonly policy: string;
+  readonly vendor?: string | null;
+  readonly days: number;
+  readonly moveRuleIds: readonly string[];
+  readonly mergeSurvivingRuleIds: readonly string[];
+  readonly acrossSections: boolean;
+  readonly onAcrossSectionsChange: (next: boolean) => void;
+  readonly canPropose: boolean;
+  readonly onApplyAcceptedToBasket?: (items: BasketItem[]) => void;
+  readonly safeReorderCounts?: PolicyInsightsPage["safeReorder"];
+  readonly mergeCounts?: PolicyInsightsPage["merge"];
+}
+
+/**
+ * Interactive subset reorder and merge preview (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.3 item 2, §4.1 row R-3):
+ * stateless live `POST /api/v2/policy/policies/{id}/proposals/preview` recomputing `packageVerdict`, `label`, per-step proofs
+ * and Before/After windows whenever the operator ticks or unticks moves, merges or Check Point `acrossSections`.
+ */
+export function PolicySubsetProposalPreview({
+  policy,
+  vendor,
+  days,
+  moveRuleIds,
+  mergeSurvivingRuleIds,
+  acrossSections,
+  onAcrossSectionsChange,
+  canPropose,
+  onApplyAcceptedToBasket,
+  safeReorderCounts,
+  mergeCounts,
+}: PolicySubsetProposalPreviewProps) {
+  const [state, setState] = useState<
+    | { kind: "idle" }
+    | { kind: "pending" }
+    | { kind: "error"; text: string }
+    | { kind: "done"; resp: PolicyProposalResponse; masked: boolean }
+  >({ kind: "idle" });
+  const run = useRef(0);
+  const moveKey = moveRuleIds.join("\u0000");
+  const mergeKey = mergeSurvivingRuleIds.join("\u0000");
+
+  const runPreview = useCallback(() => {
+    if (!policy || !Number.isInteger(days) || days < 1 || days > 36500) return;
+    const mine = ++run.current;
+    setState({ kind: "pending" });
+    previewPolicyProposal(policy, {
+      moveRuleIds: [...moveRuleIds],
+      mergeSurvivingRuleIds: [...mergeSurvivingRuleIds],
+      acrossSections,
+      days,
+    }).then(resp => {
+      if (mine !== run.current) return;
+      if (typeof resp?.supported !== "boolean") throw new Error("Invalid proposal preview response");
+      if (resp.supported && typeof resp.packageVerdict !== "string") {
+        setState({ kind: "idle" });
+        return;
+      }
+      setState({ kind: "done", resp, masked: responsesAreMasked() });
+    }).catch(failure => {
+      if (mine === run.current) setState({ kind: "error", text: policyFailureText(failure, LOAD_FAILED_TEXT) });
+    });
+  }, [policy, days, acrossSections, moveKey, mergeKey]);
+
+  useEffect(() => {
+    runPreview();
+    return () => { run.current++; };
+  }, [runPreview]);
+
+  const effectiveVendor = (state.kind === "done" ? state.resp.vendor : null) ?? vendor ?? null;
+  const overCapCount = Math.max(0, moveRuleIds.length - MAX_PREVIEW_SUBJECTS);
+  const blockedParts: string[] = [];
+  if (safeReorderCounts) {
+    if (safeReorderCounts.unsafeDifferentEffect > 0) blockedParts.push(`${formatCount(safeReorderCounts.unsafeDifferentEffect)} cross another verdict`);
+    if (safeReorderCounts.anchorBlocked > 0) blockedParts.push(`${formatCount(safeReorderCounts.anchorBlocked)} anchor blocked`);
+    if (safeReorderCounts.crossesSection > 0) blockedParts.push(`${formatCount(safeReorderCounts.crossesSection)} cross section`);
+  }
+  if (mergeCounts && mergeCounts.anchorBlocked > 0) {
+    blockedParts.push(`${formatCount(mergeCounts.anchorBlocked)} merge pairs anchor blocked`);
+  }
+
+  return <Box role="region" aria-label="Stacked subset preview" data-subset-preview
+    sx={{ my: 2, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+      <Typography variant="subtitle2" sx={{ mr: "auto" }}>Live stacked Before / After preview</Typography>
+      <Typography variant="caption" data-subset-selection-counts sx={{ color: m3.onSurfaceVar }}>
+        {formatCount(moveRuleIds.length)} {moveRuleIds.length === 1 ? "move" : "moves"} ticked · {formatCount(mergeSurvivingRuleIds.length)} {mergeSurvivingRuleIds.length === 1 ? "merge" : "merges"} ticked
+        {overCapCount > 0 ? ` · capped at ${formatCount(MAX_PREVIEW_SUBJECTS)} (+${formatCount(overCapCount)} more not tried)` : ""}
+      </Typography>
+      <Button size="small" variant="outlined" onClick={runPreview} disabled={state.kind === "pending"}>
+        Recompute preview
+      </Button>
+    </Stack>
+    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, mt: 0.25 }}>
+      Stateless preview over the exact ticked subset: unticking an earlier move recomputes later move proofs, merges, and Before / After section order. Stores nothing and contacts no device.
+    </Typography>
+    {blockedParts.length > 0 && (
+      <Typography variant="caption" display="block" data-reorder-blocked-summary sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>
+        Stored-order blocked summary: {blockedParts.join(" · ")}
+      </Typography>
+    )}
+    {effectiveVendor && (
+      <CrossingChoice
+        vendor={effectiveVendor}
+        checked={acrossSections}
+        disabled={state.kind === "pending" || !canPropose}
+        onChange={onAcrossSectionsChange}
+      />
+    )}
+    {state.kind === "pending" && <Typography role="status" data-subset-preview-pending sx={{ my: 1 }}>Recomputing stacked subset preview…</Typography>}
+    {state.kind === "error" && <Box role="alert" sx={{ my: 1 }}>{state.text}</Box>}
+    {state.kind === "done" && (
+      <Result
+        key={`${state.resp.collectedAt ?? "r"}:${state.resp.acrossSections === true}:${moveKey}:${mergeKey}`}
+        resp={state.resp}
+        policy={policy}
+        masked={state.masked}
+        canPropose={canPropose && !state.masked}
+        onApplyAcceptedToBasket={onApplyAcceptedToBasket}
+      />
+    )}
+  </Box>;
 }

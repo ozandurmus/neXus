@@ -28,7 +28,7 @@ log() { ops_log "$@"; }
 # credentials, failover, authorization, redaction/sanitizer, security, job claim/lease and endpoint admission.
 GUARD='^(\.github/|\.githooks/|deploy/|scripts/|tools/delivery/|security/|ui2/service/src/main/resources/db/migration/|ui2/capability-registry/src/main/resources/capabilities/|ui2/sanitizer/)|^ui2/[^/]+/src/main/java/.*/(transport|credential|failover|authz|redaction|security|lease|admission)/|Allowlist\.java$|GateRegistry'
 # Rendered files: on conflict take the current tree's copy and re-render after all lanes are applied.
-GEN='^(docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|ui2/service/src/test/resources/authorization/route-authorization-decision-table\.golden\.txt|tools/security/aiview_leak_audit/routes\.json|project/QUEUE\.md)$'
+GEN='^(docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|ui2/service/src/test/resources/authorization/route-authorization-[a-z0-9-]+\.golden\.txt|tools/security/aiview_leak_audit/routes\.json|project/QUEUE\.md)$'
 PROJECT_JSON='^project/(backlog\.json|archive/backlog_terminal\.json|java_product_plan\.json)$'
 # AGY_ONLY mode (PO decision record 2026-11-26): while lane-queue/AGY_ONLY exists a held guarded-path item gets an external
 # Neon review (scripts/consult_argon.py) instead of waiting for the Claude PO session.
@@ -817,7 +817,9 @@ ship_iteration() {
       python3 tools/delivery/project_queue.py render >/dev/null 2>&1; git add project/QUEUE.md
       (cd ui2 && UI2_DECISION_TABLE_RECORD=$PWD/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt \
         ./gradlew -q :service:test --tests '*RouteAuthorizationDecisionTableTest*' --offline >/dev/null 2>&1)
-      git add ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt 2>/dev/null
+      # Failure class 39: the record run also rewrites one route-authorization-<module>.golden.txt per module (and may
+      # create a new one); add every golden in the directory so none is left conflicted or untracked.
+      git add ui2/service/src/test/resources/authorization/route-authorization-*.golden.txt 2>/dev/null
       [ -f tools/security/aiview_leak_audit/gen_routes.py ] && python3 tools/security/aiview_leak_audit/gen_routes.py >/dev/null 2>&1 && git add -A tools/security/aiview_leak_audit
     fi
     read -r ID DTOT < <(bash "$OPS_DIR/counter.sh" D "${names[*]}")

@@ -30,6 +30,7 @@ final class PolicyCli {
      */
     static final String ACROSS_SECTIONS_FLAG = "--acrossSections";
     private static final String PROPOSAL = "policy-proposal";
+    private static final String PROPOSAL_PREVIEW = "policy-proposal-preview";
 
     /**
      * One command. {@code route} is relative to {@link #BASE}; {@code idLabel} is the label of the single path id ({@code null}
@@ -59,7 +60,7 @@ final class PolicyCli {
             if (idLabel != null) out.append(" <").append(idLabel).append('>');
             if (subLabel != null) out.append(" <").append(subLabel).append('>');
             for (int i = 0; i < query.length; i++) out.append(i < required ? " <" : " [").append(query[i]).append(i < required ? ">" : "]");
-            if (name.equals(PROPOSAL)) out.append(" [").append(ACROSS_SECTIONS_FLAG).append(']');
+            if (name.equals(PROPOSAL) || name.equals(PROPOSAL_PREVIEW)) out.append(" [").append(ACROSS_SECTIONS_FLAG).append(']');
             return out.toString();
         }
     }
@@ -81,6 +82,7 @@ final class PolicyCli {
             new Command("policy-insights-csv", "/policies/{id}/insights.csv", "policyId", 0, new String[] {"type", "grade", "days"}, "the insight list as CSV, all pages (printed as received)"),
             new Command("policy-insight", "/policies/{id}/insight", "policyId", 1, new String[] {"insightId", "days"}, "one insight"),
             new Command("policy-proposal", "/policies/{id}/proposal", "policyId", 0, new String[] {"days"}, "reorder-only proposal of a policy (--acrossSections also shows the Check Point moves that leave a section; the answer states the mode)"),
+            new Command(PROPOSAL_PREVIEW, "/policies/{id}/proposals/preview", "policyId", 0, new String[] {"moveRuleIds", "mergeSurvivingRuleIds", "days"}, "stateless interactive subset reorder and merge preview (comma-separated opaque rule ids or '-' for empty; --acrossSections enables Check Point cross-section moves)"),
             new Command("policy-rule-usage-coverage", "/policies/{id}/rule-usage-coverage", "policyId", 1, new String[] {"rule", "since"}, "rule-day coverage words and covered-day count of one rule in the usage ledger (rule = ledger rule key)"),
             new Command("policy-rule-usage-ledger-rules", "/policies/{id}/rule-usage-ledger/rules", "policyId", 1, new String[] {"rule"}, "what the usage ledger holds for one rule of a policy: last seen in logs, covered days, coverage word (rule = rule id of the snapshot; the route takes up to 200 ids, this command sends one)"),
             new Command("policy-rule-usage-ledger-rule", "/policies/{id}/rule-usage-ledger/rule-detail", "policyId", 1, new String[] {"rule"}, "per-object ledger detail of one rule: state, last seen, days seen, covered days, under observation or candidate (what the uploaded logs say)"),
@@ -131,7 +133,7 @@ final class PolicyCli {
         if (command == null) return -1;
         boolean acrossSections = false;
         String[] args = all;
-        if (command.name().equals(PROPOSAL)) {
+        if (command.name().equals(PROPOSAL) || command.name().equals(PROPOSAL_PREVIEW)) {
             List<String> kept = new ArrayList<>();
             for (String arg : all) {
                 if (arg.equals(ACROSS_SECTIONS_FLAG)) acrossSections = true;
@@ -140,6 +142,15 @@ final class PolicyCli {
             args = kept.toArray(new String[0]);
         }
         if (args.length < command.minArgs() || args.length > command.maxArgs()) throw new IllegalArgumentException("usage: " + command.usage());
+        if (command.name().equals(PROPOSAL_PREVIEW)) {
+            String policyId = SanitizerCli.id(args[1]);
+            List<String> moveRuleIds = args.length > 2 ? parseOpaqueIdList(args[2], command.usage()) : List.of();
+            List<String> mergeSurvivingRuleIds = args.length > 3 ? parseOpaqueIdList(args[3], command.usage()) : List.of();
+            Integer days = args.length > 4 ? parseOptionalDays(args[4], command.usage()) : null;
+            String route = command.route().replace("{id}", policyId);
+            return NexusSessionCli.print(cli.call("POST", BASE + route,
+                    previewJson(moveRuleIds, mergeSurvivingRuleIds, acrossSections, days)));
+        }
         int next = 1;
         String route = command.route();
         if (command.idLabel() != null) route = route.replace("{id}", SanitizerCli.id(args[next++]));
@@ -156,5 +167,57 @@ final class PolicyCli {
         }
         if (acrossSections) query.add("acrossSections=true");
         return NexusSessionCli.print(cli.call("GET", BASE + route + (query.isEmpty() ? "" : "?" + String.join("&", query)), null));
+    }
+
+    private static List<String> parseOpaqueIdList(String raw, String usage) {
+        if (raw.equals("-")) return List.of();
+        if (raw.isBlank()) throw new IllegalArgumentException("usage: " + usage);
+        String[] parts = raw.split(",", -1);
+        List<String> ids = new ArrayList<>(parts.length);
+        for (String part : parts) {
+            if (part.isBlank() || part.length() > 200 || part.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("usage: " + usage);
+            }
+            ids.add(part);
+        }
+        return List.copyOf(ids);
+    }
+
+    private static Integer parseOptionalDays(String raw, String usage) {
+        if (raw.equals("-")) return null;
+        try {
+            int days = Integer.parseInt(raw);
+            if (days < 1 || days > 36500) throw new IllegalArgumentException("usage: " + usage);
+            return days;
+        } catch (NumberFormatException bad) {
+            throw new IllegalArgumentException("usage: " + usage);
+        }
+    }
+
+    private static String previewJson(List<String> moveRuleIds, List<String> mergeSurvivingRuleIds,
+            boolean acrossSections, Integer days) {
+        StringBuilder sb = new StringBuilder("{\"moveRuleIds\":");
+        appendJsonStringArray(sb, moveRuleIds);
+        sb.append(",\"mergeSurvivingRuleIds\":");
+        appendJsonStringArray(sb, mergeSurvivingRuleIds);
+        sb.append(",\"acrossSections\":").append(acrossSections);
+        if (days != null) sb.append(",\"days\":").append(days);
+        return sb.append('}').toString();
+    }
+
+    private static void appendJsonStringArray(StringBuilder sb, List<String> items) {
+        sb.append('[');
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append('"');
+            String item = items.get(i);
+            for (int c = 0; c < item.length(); c++) {
+                char ch = item.charAt(c);
+                if (ch == '"' || ch == '\\') sb.append('\\').append(ch);
+                else sb.append(ch);
+            }
+            sb.append('"');
+        }
+        sb.append(']');
     }
 }

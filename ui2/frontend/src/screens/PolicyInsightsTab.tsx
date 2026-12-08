@@ -3,7 +3,8 @@ import { Box, Button, Checkbox, Chip, Drawer, MenuItem, Stack, Table, TableBody,
 import { downloadPolicyInsights, getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightNotEvaluable, type PolicyInsightsPage, type PolicyPanObjects } from "../auth/adminApi";
 import { downloadText } from "./DeviceShared";
 import { BasketDrawerPanel, ChangeListPanel, InsightDetail } from "./PolicyInsightDetail";
-import { PolicyProposalPanel } from "./PolicyProposalPanel";
+import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
+import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel";
 import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import {
@@ -269,6 +270,13 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const [bulkOption, setBulkOption] = useState<string>("");
   const [savedToast, setSavedToast] = useState("");
 
+  // Lane R-3 interactive subset reorder & merge preview selection (stateless, pre-ticked to SAFE I7 + I5 candidates).
+  const [previewMoveIds, setPreviewMoveIds] = useState<string[]>([]);
+  const [previewMergeIds, setPreviewMergeIds] = useState<string[]>([]);
+  const [previewAcrossSections, setPreviewAcrossSections] = useState(false);
+  const previewTouchedRef = useRef(false);
+  const previewPolicyKeyRef = useRef("");
+
   const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState("");
   const rows = useRef(new Map<string, HTMLTableRowElement>()), changesButton = useRef<HTMLButtonElement | null>(null);
   const basketButton = useRef<HTMLButtonElement | null>(null);
@@ -288,6 +296,11 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   // Reset active view & report cache when switching policy packages.
   useEffect(() => {
     fullReportKeyRef.current = "";
+    previewTouchedRef.current = false;
+    previewPolicyKeyRef.current = "";
+    setPreviewMoveIds([]);
+    setPreviewMergeIds([]);
+    setPreviewAcrossSections(false);
     setReportPageData(null);
     setAllReportInsights([]);
     setActiveView("all");
@@ -413,6 +426,22 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const baseData = reportPageData ?? data;
   const fullInsights = allReportInsights.length > 0 ? allReportInsights : (data?.insights ?? []);
 
+  // Pre-tick proven SAFE I7 moves and I5 merges for the subset preview until the operator edits the subset.
+  useEffect(() => {
+    const scopeKey = `${policy}:${days}:${revision}`;
+    if (previewPolicyKeyRef.current !== scopeKey) {
+      previewPolicyKeyRef.current = scopeKey;
+      previewTouchedRef.current = false;
+    }
+    if (!baseData?.supported || previewTouchedRef.current) return;
+    const defaults = defaultSubsetSelection(fullInsights);
+    setPreviewMoveIds(defaults.moveRuleIds);
+    setPreviewMergeIds(defaults.mergeSurvivingRuleIds);
+  }, [policy, days, revision, baseData?.supported, fullInsights]);
+
+  const previewMoveIdSet = useMemo(() => new Set(previewMoveIds), [previewMoveIds]);
+  const previewMergeIdSet = useMemo(() => new Set(previewMergeIds), [previewMergeIds]);
+
   const insightsById = useMemo(() => {
     const m = new Map<string, PolicyInsight>();
     for (const i of fullInsights) m.set(i.insightId, i);
@@ -455,7 +484,46 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     });
     storeBasket(upsertBasketItems(basket, [item]));
     setSavedToast("");
-  }, [basket, baseData, data, linkedI7ByRuleId, activeView, storeBasket]);
+    if (sub?.ruleId && (insight.insightType === "I7" || insight.insightType === "I5")) {
+      previewTouchedRef.current = true;
+      const nextMoves = new Set(previewMoveIds);
+      const nextMerges = new Set(previewMergeIds);
+      if (insight.insightType === "I7") {
+        if (optionKind === "KEEP_WITH_REASON") nextMoves.delete(sub.ruleId);
+        else if (optionKind === "REORDER_RULE") nextMoves.add(sub.ruleId);
+      } else if (insight.insightType === "I5") {
+        if (optionKind === "KEEP_WITH_REASON") nextMerges.delete(sub.ruleId);
+        else if (optionKind === "MERGE_RULES") nextMerges.add(sub.ruleId);
+      }
+      const ordered = orderedSubsetIds(fullInsights, nextMoves, nextMerges);
+      setPreviewMoveIds(ordered.moveRuleIds);
+      setPreviewMergeIds(ordered.mergeSurvivingRuleIds);
+    }
+  }, [basket, baseData, data, linkedI7ByRuleId, activeView, storeBasket, previewMoveIds, previewMergeIds, fullInsights]);
+
+  const toggleReorderPreviewInsight = useCallback((insight: PolicyInsight) => {
+    const sub = primaryRuleRef(insight);
+    if (!sub?.ruleId) return;
+    previewTouchedRef.current = true;
+    const nextMoves = new Set(previewMoveIds);
+    const nextMerges = new Set(previewMergeIds);
+    if (insight.insightType === "I5") {
+      if (nextMerges.has(sub.ruleId)) nextMerges.delete(sub.ruleId);
+      else nextMerges.add(sub.ruleId);
+    } else {
+      if (nextMoves.has(sub.ruleId)) nextMoves.delete(sub.ruleId);
+      else nextMoves.add(sub.ruleId);
+    }
+    const ordered = orderedSubsetIds(fullInsights, nextMoves, nextMerges);
+    setPreviewMoveIds(ordered.moveRuleIds);
+    setPreviewMergeIds(ordered.mergeSurvivingRuleIds);
+  }, [previewMoveIds, previewMergeIds, fullInsights]);
+
+  const applyPreviewAcceptedToBasket = useCallback((items: BasketItem[]) => {
+    if (items.length === 0) return;
+    storeBasket(upsertBasketItems(basket, items));
+    setSavedToast("");
+  }, [basket, storeBasket]);
 
   const toggleRowCheckbox = useCallback((insight: PolicyInsight) => {
     if (insight.rules.length === 0) return;
@@ -557,7 +625,30 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     [matchingQueueInsights],
   );
 
+  const isReorderQueue = activeQueueSlug === "reorder";
+
+  const isPreviewRowChecked = useCallback((insight: PolicyInsight): boolean => {
+    const sub = primaryRuleRef(insight);
+    if (!sub?.ruleId) return false;
+    return insight.insightType === "I5" ? previewMergeIdSet.has(sub.ruleId) : previewMoveIdSet.has(sub.ruleId);
+  }, [previewMergeIdSet, previewMoveIdSet]);
+
+  const unpromotedI4Insights = useMemo(() => {
+    return fullInsights.filter(i => {
+      if (i.insightType !== "I4" || i.evidenceGrade !== "PROVEN") return false;
+      const sub = primaryRuleRef(i);
+      return Boolean(sub?.ruleId && !linkedI7ByRuleId.has(sub.ruleId));
+    });
+  }, [fullInsights, linkedI7ByRuleId]);
+
   const selectedMatchingCount = useMemo(() => {
+    if (isReorderQueue) {
+      let count = 0;
+      for (const i of selectableQueueInsights) {
+        if (isPreviewRowChecked(i)) count++;
+      }
+      return count;
+    }
     const seenKeys = new Set<string>();
     let count = 0;
     for (const i of selectableQueueInsights) {
@@ -567,19 +658,40 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
       if (basketByRuleKey.has(k)) count++;
     }
     return count;
-  }, [selectableQueueInsights, basketByRuleKey]);
+  }, [isReorderQueue, selectableQueueInsights, isPreviewRowChecked, basketByRuleKey]);
 
   const uniqueSelectableQueueCount = useMemo(() => {
+    if (isReorderQueue) return selectableQueueInsights.length;
     const s = new Set<string>();
     for (const i of selectableQueueInsights) s.add(ruleKeyOf(i));
     return s.size;
-  }, [selectableQueueInsights]);
+  }, [isReorderQueue, selectableQueueInsights]);
 
   const allMatchingSelected = uniqueSelectableQueueCount > 0 && selectedMatchingCount === uniqueSelectableQueueCount;
   const someMatchingSelected = selectedMatchingCount > 0 && !allMatchingSelected;
 
   const toggleSelectAllInQueue = () => {
     if (selectableQueueInsights.length === 0) return;
+    if (isReorderQueue) {
+      previewTouchedRef.current = true;
+      const nextMoves = new Set(previewMoveIds);
+      const nextMerges = new Set(previewMergeIds);
+      for (const insight of selectableQueueInsights) {
+        const sub = primaryRuleRef(insight);
+        if (!sub?.ruleId) continue;
+        if (insight.insightType === "I5") {
+          if (allMatchingSelected) nextMerges.delete(sub.ruleId);
+          else nextMerges.add(sub.ruleId);
+        } else {
+          if (allMatchingSelected) nextMoves.delete(sub.ruleId);
+          else nextMoves.add(sub.ruleId);
+        }
+      }
+      const ordered = orderedSubsetIds(fullInsights, nextMoves, nextMerges);
+      setPreviewMoveIds(ordered.moveRuleIds);
+      setPreviewMergeIds(ordered.mergeSurvivingRuleIds);
+      return;
+    }
     if (allMatchingSelected) {
       const keys = new Set(selectableQueueInsights.map(ruleKeyOf));
       storeBasket(removeBasketByRuleKeys(basket, keys));
@@ -1069,16 +1181,21 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             const key = ruleKeyOf(insight);
             const inBasket = basketByRuleKey.has(key);
             const sub = primaryRuleRef(insight);
-            return <TableRow key={insight.insightId} hover selected={selected === insight.insightId || inBasket}
+            const rowChecked = isReorderQueue ? isPreviewRowChecked(insight) : inBasket;
+            return <TableRow key={insight.insightId} hover selected={selected === insight.insightId || rowChecked}
               tabIndex={0} data-insight-id={insight.insightId}
               ref={(el: HTMLTableRowElement | null) => { if (el) rows.current.set(insight.insightId, el); else rows.current.delete(insight.insightId); }}
               onClick={() => openDetail(insight.insightId)}
               onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openDetail(insight.insightId); } }}
               sx={{ cursor: "pointer", "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: "-2px" } }}>
               {canPropose && <TableCell onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()} sx={{ width: 44 }}>
-                {insight.rules.length > 0 && <Checkbox size="small" checked={inBasket}
-                  onChange={() => toggleRowCheckbox(insight)}
-                  inputProps={{ "aria-label": `Select rule #${sub?.number || "?"} ${sub?.name ?? insight.insightId}` }} />}
+                {insight.rules.length > 0 && <Checkbox size="small" checked={rowChecked}
+                  onChange={() => isReorderQueue ? toggleReorderPreviewInsight(insight) : toggleRowCheckbox(insight)}
+                  inputProps={{
+                    "aria-label": isReorderQueue && insight.insightType === "I5"
+                      ? `Select merge #${sub?.number || "?"} ${sub?.name ?? insight.insightId}`
+                      : `Select rule #${sub?.number || "?"} ${sub?.name ?? insight.insightId}`,
+                  }} />}
               </TableCell>}
               {renderQueueRowCells(insight, activeQueueSlug)}
             </TableRow>;
@@ -1091,7 +1208,49 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
           <Button disabled={(queuePage + 1) * effectivePageSize >= matchingQueueInsights.length} onClick={() => setQueuePage(p => p + 1)}>Next insights page</Button>
         </Stack>}
 
-        {activeQueueSlug === "reorder" && <PolicyProposalPanel policy={policy} days={days} />}
+        {activeQueueSlug === "reorder" && <>
+          {canPropose && unpromotedI4Insights.length > 0 && (
+            <Box role="region" aria-label="Additional partial-shadow move candidates" data-unpromoted-i4-candidates
+              sx={{ mt: 1.5, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
+              <Typography variant="caption" display="block" sx={{ fontWeight: 600 }}>
+                Additional partly shadowed rules ({formatCount(unpromotedI4Insights.length)}) — blocked alone in stored order, re-evaluated when ticked after earlier moves or across sections:
+              </Typography>
+              <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 0.5 }}>
+                {unpromotedI4Insights.slice(0, 25).map(i4 => {
+                  const sub = primaryRuleRef(i4);
+                  if (!sub) return null;
+                  const checked = previewMoveIdSet.has(sub.ruleId);
+                  return <Box key={i4.insightId} component="label" sx={{ display: "inline-flex", alignItems: "center", fontSize: 12, cursor: "pointer" }}>
+                    <Checkbox size="small" checked={checked} onChange={() => toggleReorderPreviewInsight(i4)}
+                      inputProps={{ "aria-label": `Include partly shadowed rule #${sub.number || "?"} ${sub.name}` }} />
+                    <span>#{sub.number || "?"} {sub.name}</span>
+                  </Box>;
+                })}
+                {unpromotedI4Insights.length > 25 && (
+                  <Typography variant="caption" data-more-count sx={{ color: m3.onSurfaceVar, alignSelf: "center" }}>
+                    +{formatCount(unpromotedI4Insights.length - 25)} more
+                  </Typography>
+                )}
+              </Stack>
+            </Box>
+          )}
+          <PolicySubsetProposalPreview
+            policy={policy}
+            vendor={baseData?.vendor ?? data.vendor}
+            days={days}
+            moveRuleIds={previewMoveIds}
+            mergeSurvivingRuleIds={previewMergeIds}
+            acrossSections={previewAcrossSections}
+            onAcrossSectionsChange={next => {
+              previewTouchedRef.current = true;
+              setPreviewAcrossSections(next);
+            }}
+            canPropose={canPropose}
+            onApplyAcceptedToBasket={applyPreviewAcceptedToBasket}
+            safeReorderCounts={baseData?.safeReorder ?? data.safeReorder}
+            mergeCounts={baseData?.merge ?? data.merge}
+          />
+        </>}
       </>}
 
       {activeView === "all" && <>

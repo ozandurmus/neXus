@@ -84,6 +84,9 @@ final class PolicyProposal {
     /** The shadow verdicts do not depend on the threshold or the clock; these only fill the hygiene signature. */
     private static final int DAYS = 90;
 
+    /** Why one crossed rule in an accepted step is harmless, and whether its profile or log setting differs. */
+    record CrossedProof(String ruleId, String crossedReason, boolean inspectionChanges) {}
+
     /**
      * One subject in the caller's order. {@code above}: the rule B it was to be promoted above in the order current at its
      * step (null when none was read: {@link #NO_LONGER_A_CANDIDATE}, or a run stopped before it). {@code result}: an offered
@@ -92,10 +95,15 @@ final class PolicyProposal {
      * the accepted move crossed (0 for a refusal). {@code inspectionChanges}: an accepted SAFE_INSPECTION_CHANGES step.
      */
     record Step(String subject, String above, String result, String reason, boolean accepted, String equivalence,
-            int crossedRules, boolean inspectionChanges, String fromSection, String intoSection) {
+            int crossedRules, boolean inspectionChanges, String fromSection, String intoSection,
+            List<CrossedProof> crossedProof) {
+        Step(String subject, String above, String result, String reason, boolean accepted, String equivalence,
+                int crossedRules, boolean inspectionChanges, String fromSection, String intoSection) {
+            this(subject, above, result, reason, accepted, equivalence, crossedRules, inspectionChanges, fromSection, intoSection, List.of());
+        }
         Step(String subject, String above, String result, String reason, boolean accepted, String equivalence,
                 int crossedRules, boolean inspectionChanges) {
-            this(subject, above, result, reason, accepted, equivalence, crossedRules, inspectionChanges, null, null);
+            this(subject, above, result, reason, accepted, equivalence, crossedRules, inspectionChanges, null, null, List.of());
         }
         /** An accepted step the operator's choice allowed to leave its section (the ids of the section it leaves and enters). */
         boolean crossesSection() { return fromSection != null; }
@@ -184,8 +192,10 @@ final class PolicyProposal {
             }
             current = next; partial = null; reorder = null;
             analysis.accepted(subject);
+            List<CrossedProof> proof = move.crossed().isEmpty() ? List.of()
+                : move.crossed().stream().map(c -> new CrossedProof(c.rule().id(), c.reason(), c.inspectionChanges())).toList();
             steps.add(new Step(subject, above, move.result(), null, true, move.equivalence(), move.crossed().size(),
-                PolicyReorder.SAFE_INSPECTION_CHANGES.equals(move.result()), move.fromSection(), move.intoSection()));
+                PolicyReorder.SAFE_INSPECTION_CHANGES.equals(move.result()), move.fromSection(), move.intoSection(), proof));
         }
         return result(steps, stopped, current);
     }

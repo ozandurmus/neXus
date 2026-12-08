@@ -208,6 +208,24 @@ class AiviewNonGetRoutesSweepTest {
                                     "service", "tcp/443", "target", c.e.cpMemberA().hostname(), "context", c.e.cluster()))
                                     .typedRaw());
                 }));
+        TABLE.put("POST /api/v2/policy/policies/*/proposals/preview", Row.fire(
+                "stateless interactive subset reorder and merge preview on the seeded policy: one request with the seeded "
+                        + "rule id and acrossSections=true, and one carrying raw seeded rule name, hostname and management "
+                        + "address in moveRuleIds and mergeSurvivingRuleIds (unknown ids resolve to UNKNOWN, never echoed)",
+                200, c -> {
+                    String policy = enc(c.e.policyId());
+                    return List.of(
+                            Req.json("POST", "/api/v2/policy/policies/" + policy + "/proposals/preview", Map.of(
+                                    "moveRuleIds", List.of(c.e.ruleId()),
+                                    "mergeSurvivingRuleIds", List.of(c.e.ruleId()),
+                                    "acrossSections", true,
+                                    "days", 180)),
+                            Req.json("POST", "/api/v2/policy/policies/" + policy + "/proposals/preview", Map.of(
+                                    "moveRuleIds", List.of(c.e.ruleName(), c.e.cpMemberA().hostname()),
+                                    "mergeSurvivingRuleIds", List.of(c.e.panFirewall().managementAddress()),
+                                    "acrossSections", false,
+                                    "days", 90)));
+                }));
         TABLE.put("POST /compliance/evaluate", Row.fire(
                 "device evaluation of the seeded member and the estate overview (empty body)",
                 200, c -> List.of(
