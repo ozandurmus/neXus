@@ -180,7 +180,7 @@ class PolicyInsightsQueryTest {
 
     @Test void csvHasAFixedHeaderAndOneRowPerListedInsightForEveryFilter() {
         var snapshot = csvSnapshot("RULE-ALPHA-02");
-        String header = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence";
+        String header = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end";
         var all = json(query.insights(snapshot, 0, "", "", 90).body());
         assertTrue(all.path("total").asInt() >= 3, "the fixture carries several insight types");
         var types = new TreeSet<String>(); var grades = new TreeSet<String>();

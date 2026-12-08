@@ -418,6 +418,44 @@ public final class PolicyInsights {
         out.add(insight(meta, "I8", PROVEN, rule, List.of(), NONE, PROVEN, List.of("Rule is disabled."), Collections.unmodifiableMap(counter)));
     }
 
+    /** The words of an I9 sub-kind on the detail, the insights CSV and nowhere else the wire name: a closed vocabulary. */
+    public static final String SCHEDULE_ENDED_WORD = "Ended", SCHEDULE_EXPIRING_WORD = "Expiring",
+            SCHEDULE_UNKNOWN_WORD = "UNKNOWN: not collected or end not provable";
+
+    /**
+     * The operator word of an I9 insight's {@code scheduleSubKind} ({@code counter}), or "" for an insight that is not an I9 row
+     * (an unreadable sub-kind reads as unknown, never as ended). "Expiring within N days" only when the stored counter carries a
+     * valid horizon (1 to 90): the current setting is never read to describe a stored row.
+     */
+    public static String scheduleStateWord(String insightType, Map<?, ?> counter) {
+        if (!"I9".equals(insightType)) return "";
+        Object subKind = counter == null ? null : counter.get("scheduleSubKind");
+        if (EXPIRED.equals(subKind)) return SCHEDULE_ENDED_WORD;
+        if (EXPIRING_14D.equals(subKind)) {
+            Object days = counter.get("expiringHorizonDays");
+            return days instanceof Number n && n.intValue() >= 1 && n.intValue() <= 90 && n.doubleValue() == n.intValue()
+                    ? SCHEDULE_EXPIRING_WORD + " within " + n.intValue() + (n.intValue() == 1 ? " day" : " days") : SCHEDULE_EXPIRING_WORD;
+        }
+        return SCHEDULE_UNKNOWN_WORD;
+    }
+
+    /**
+     * The end of an I9 insight's schedule as a date in words ("1 Dec 2026", UTC date of the stored end instant) with the zone
+     * word when the stored zone is unknown, or "" when the row is not an I9, has no provable end, or the end is unreadable.
+     * The margin is the stored {@code expiryMarginHours}, never a constant.
+     */
+    public static String scheduleEndWord(String insightType, Map<?, ?> counter) {
+        if (!"I9".equals(insightType) || counter == null || !(counter.get("scheduleEnd") instanceof String end)) return "";
+        java.time.LocalDate day;
+        try { day = java.time.Instant.parse(end).atZone(java.time.ZoneOffset.UTC).toLocalDate(); } catch (RuntimeException unreadable) { return ""; }
+        String text = day.getDayOfMonth() + " " + day.getMonth().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) + " " + day.getYear();
+        if (Boolean.FALSE.equals(counter.get("timezoneKnown"))) {
+            text += counter.get("expiryMarginHours") instanceof Number h && h.intValue() > 0
+                    ? " (time zone unknown, ended only once " + h.intValue() + " h have passed)" : " (time zone unknown)";
+        }
+        return text;
+    }
+
     /**
      * I9 (Part R lane R-1): splits schedule findings into {@link #EXPIRED}, {@link #EXPIRING_14D}, and
      * {@link #SCHEDULE_UNKNOWN}, attaching the pure stored end timestamp and timezone-margin metadata when every

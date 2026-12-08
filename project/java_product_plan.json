@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "policy_collection_gaps__lookup_and_table_schedule_state": "java_feature",
     "overview_attention__failover_incident_and_ended_schedule": "java_feature",
     "failover_controlled_execution__run_release_incident_fgt_pan": "java_feature",
     "policy_schedule_objects__objects_tab_recurring_state": "java_feature",
@@ -459,6 +460,7 @@
     "hosta_test_namespace_apply": "agent_operations",
     "policy_insights_p2": "java_feature",
     "policy_insights_p2__proposal_vendor_words": "java_feature",
+    "policy_insights_p2__i9_schedule_state_surfaces": "java_feature",
     "policy_insights_p2__section_crossing_choice": "java_feature",
     "policy_insights_p2__rules_csv_export": "java_feature",
     "policy_insights_p2__cli_stored_proposals": "java_feature",

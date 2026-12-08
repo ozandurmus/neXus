@@ -3,8 +3,9 @@ import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/
 import { DISABLED_STYLE } from "../../ui-kit/disabledStyle";
 import { statusWord } from "../../ui-kit/presenters";
 import { formatStamp } from "../../ui-kit/time";
-import { lookupPolicy, type PolicyMetadata, type PolicyLookupQuery, type PolicyLookupResult, type PolicyLookupDecision } from "../../auth/adminApi";
+import { lookupPolicy, type PolicyMetadata, type PolicyLookupQuery, type PolicyLookupResult, type PolicyLookupDecision, type PolicyLookupRule } from "../../auth/adminApi";
 import { lookupReasonParts, lookupReasonWords } from "./policyLookupReasonWords";
+import { lookupRuleTimeLine } from "./policyRuleTime";
 import { SnapshotFreshnessChip, isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
 
 export function formatLookupReason(reason: string | undefined, vendor?: string): string {
@@ -167,11 +168,11 @@ export function PolicyLookupTab({ policies, policy, selectPolicy, openRule }: {
           {vendorContext && <Typography variant="caption">{vendorContext}</Typography>}
           <SnapshotFreshnessChip at={result.collectedAt} now={new Date()} />
         </Stack>
-        <Decision decision={result} vendor={resultPolicy?.vendor} openRule={rule => openRule(result.policyId, rule)} />
+        <Decision decision={result} asOf={result.schedulesAsOf} vendor={resultPolicy?.vendor} openRule={rule => openRule(result.policyId, rule)} />
         <ExpiredScheduleNotes result={result} openRule={rule => openRule(result.policyId, rule)} />
         {result.parts.map((part, n) => <Box key={n} sx={{ mt: 1, pl: 2 }}>
           <Typography variant="body2">{part.querySource} → {part.queryDestination}</Typography>
-          <Decision decision={part} vendor={resultPolicy?.vendor} openRule={rule => openRule(result.policyId, rule)} />
+          <Decision decision={part} asOf={result.schedulesAsOf} vendor={resultPolicy?.vendor} openRule={rule => openRule(result.policyId, rule)} />
         </Box>)}
         <Typography variant="body2">{result.limitations}</Typography>
       </Box>;
@@ -183,6 +184,10 @@ function utcStamp(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toISOString().slice(0, 16).replace("T", " ");
 }
+/** The instant schedules were judged at, as the lookup prints it everywhere: display time, then UTC. One helper for the note and the rule lines. */
+function schedulesAsOfText(iso: string | undefined): string | null {
+  return iso ? `${formatStamp(iso)} (UTC ${utcStamp(iso)})` : null;
+}
 /**
  * Under the verdict: when rule schedules were judged, and the rules skipped because every schedule they name had provably
  * ended. A rule whose schedule is not proven expired is not here; it keeps its UNKNOWN row above.
@@ -193,7 +198,7 @@ export function ExpiredScheduleNotes({ result, openRule }: { result: Pick<Policy
   if (!result.schedulesAsOf && total === 0) return null;
   return <Box data-testid="lookup-schedules">
     {result.schedulesAsOf && <Typography variant="body2">
-      Schedules evaluated as of {formatStamp(result.schedulesAsOf)} (UTC {utcStamp(result.schedulesAsOf)}).
+      Schedules evaluated as of {schedulesAsOfText(result.schedulesAsOf)}.
     </Typography>}
     {total > 0 && <Typography variant="body2" component="div">
       {total} {total === 1 ? "rule" : "rules"} skipped: their schedule had ended (proven).{" "}
@@ -202,7 +207,12 @@ export function ExpiredScheduleNotes({ result, openRule }: { result: Pick<Policy
     </Typography>}
   </Box>;
 }
-function Decision({ decision, vendor, openRule }: { decision: PolicyLookupDecision; vendor?: string; openRule: (id: string) => void }) {
+/** The time state of a rule the lookup names; nothing for a rule with no time limit. */
+function RuleTimeLine({ rule, asOf }: { rule: PolicyLookupRule; asOf: string | undefined }) {
+  const line = lookupRuleTimeLine(rule, schedulesAsOfText(asOf));
+  return line === null ? null : <Typography variant="body2" data-testid="lookup-rule-time" data-time-state={rule.timeStatus}>{line}</Typography>;
+}
+function Decision({ decision, asOf, vendor, openRule }: { decision: PolicyLookupDecision; asOf?: string; vendor?: string; openRule: (id: string) => void }) {
   return <Box>
     <Chip label={statusWord(decision.verdict)} color={decision.verdict === "ALLOWED" ? "success" : decision.verdict === "DENIED" ? "error" : "warning"} />
     <Typography variant="body2"><ReasonText reason={decision.lookupReason} vendor={vendor} /></Typography>
@@ -210,9 +220,11 @@ function Decision({ decision, vendor, openRule }: { decision: PolicyLookupDecisi
       <Typography variant="caption">{decision.verdict === "UNKNOWN" ? "First proven match after uncertainty (not a verdict)" : "Deciding rule"}</Typography>
       <Button onClick={() => openRule(decision.decidingRule!.ruleId)}>{decision.decidingRule.number} · {decision.decidingRule.name || "Unnamed rule"}</Button>
       <Typography variant="body2">{decision.decidingRule.sectionName} · {decision.decidingRule.action}</Typography>
+      <RuleTimeLine rule={decision.decidingRule} asOf={asOf} />
     </Box>}
-    {decision.undecidableRules.map(rule => <Typography key={rule.ruleId} variant="body2">
+    {decision.undecidableRules.map(rule => <Typography key={rule.ruleId} variant="body2" component="div">
       UNKNOWN: rule {rule.number} could match (<ReasonText reason={rule.lookupReason} vendor={vendor} />). <Button onClick={() => openRule(rule.ruleId)}>{rule.name || "View rule"}</Button>
+      <RuleTimeLine rule={rule} asOf={asOf} />
     </Typography>)}
   </Box>;
 }

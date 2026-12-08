@@ -3,7 +3,7 @@ import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, Table
 import { getPolicyInsight, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
 import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, buildBasketItem, coverReasons,
-  insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
+  i9ScheduleStateWords, i9SubKind, insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
   type BasketItem, type ChangeItem, type OptionKind, type SuggestedAction } from "./policyInsightActions";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
@@ -62,6 +62,17 @@ const roleLabel = (insight: PolicyInsight, role: InsightRuleRef["insightRole"]) 
   return ROLE_TAG[insight.insightType] || "Rule";
 };
 
+/** The I9 state of the schedule in words: Ended / Expiring / UNKNOWN, the end date with its zone caveat, and the day it was evaluated. */
+function ScheduleStateLine({ insight, evaluatedAt }: { insight: PolicyInsight; evaluatedAt: string | null | undefined }) {
+  const words = i9ScheduleStateWords(insight, evaluatedAt);
+  if (!words) return null;
+  return <Box data-testid="i9-schedule-state">
+    <Typography variant="body2" sx={{ fontWeight: 700 }}>{words.state}</Typography>
+    {words.end && <Typography variant="body2">{i9SubKind(insight) === "EXPIRED" ? "Ended" : "Ends"} {words.end}{words.zone ? ` (${words.zone})` : ""}</Typography>}
+    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{words.evaluated}</Typography>
+  </Box>;
+}
+
 function RuleComparison({ insight, detail, vendor, days, openRule, openObject }: { insight: PolicyInsight; detail: PolicyInsightDetail; vendor?: string; days: number;
   openRule: (id: string, days: number) => void; openObject: (id: string) => void }) {
   const objects = useMemo(() => new Map<string, PolicyObject>((detail.ruleObjects ?? []).map(o => [o.id, o])), [detail.ruleObjects]);
@@ -82,6 +93,7 @@ function RuleComparison({ insight, detail, vendor, days, openRule, openObject }:
     { key: "action", label: "Action", render: r => plain(actionWord(r.action)) },
     { key: "log", label: "Track / log", render: r => plain(r.log || "UNKNOWN") },
     { key: "enabled", label: "Enabled", render: r => plain(r.enabled === false ? "Disabled" : r.enabled === true ? "Enabled" : "UNKNOWN") },
+    ...(insight.insightType === "I9" ? [{ key: "scheduleState", label: "Schedule state", render: () => <ScheduleStateLine insight={insight} evaluatedAt={detail.schedulesAsOf} /> }] : []),
     ...(insight.insightType === "I9" ? [{ key: "schedule", label: "Schedule", render: (r: PolicyRule) => r.schedules?.length
       ? <>{r.schedules.map((s, i) => <Typography key={i} variant="body2">{scheduleLabel(s)}</Typography>)}</> : plain(`Time status: ${r.timeStatus ?? "unknown"}`) }] : []),
     { key: "installOn", label: "Install on", render: r => refs(r.extras?.["install-on"]) },

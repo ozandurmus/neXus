@@ -305,6 +305,30 @@ class PolicyProposalReportTest {
     }
 
     @Test
+    void anI9FindingPrintsItsSubKindInWordsAndNoNumberTheStoredInsightDoesNotCarry() {
+        Map<String, Object> counter = new java.util.LinkedHashMap<>();
+        counter.put("scheduleSubKind", "EXPIRING_14D");
+        counter.put("expiringHorizonDays", 30);
+        counter.put("scheduleEnd", "2026-12-20T00:00:00Z");
+        fx.firstI9Counter = counter;
+        fx.firstI9Evidence = List.of("Stored schedule expires within 30 days.");
+        ReportDocument doc = build(queue("expired", null), RAW);
+        String evidence = ReportFixtures.rows(doc, "change_board").get(0).get(7);
+        assertEquals("Stored schedule expires within 30 days. [expiring]", evidence);
+        assertFalse(evidence.contains("14"), evidence);
+        assertFalse(evidence.contains("EXPIRING_14D"), evidence);
+        for (var entry : Map.of("EXPIRED", "[expired]", "SCHEDULE_UNKNOWN", "[schedule unknown]", "LEAK", "[schedule unknown]").entrySet()) {
+            fx.firstI9Counter = Map.of("scheduleSubKind", entry.getKey());
+            fx.firstI9Evidence = List.of("Schedule ended");
+            String text = ReportFixtures.rows(build(queue("expired", null), RAW), "change_board").get(0).get(7);
+            assertEquals("Schedule ended " + entry.getValue(), text);
+        }
+        // The same words in the file a masked caller downloads: no wire name in any format's cell text.
+        fx.firstI9Counter = counter;
+        assertFalse(csv(build(queue("expired", null), RAW), ProjectionMode.MASKED).contains("EXPIRING_14D"));
+    }
+
+    @Test
     void aCappedQueueSaysHowManyFindingsItDoesNotList() {
         fx.insightsTotal = 12;
         ReportDocument doc = build(queue("all", null), RAW);

@@ -135,9 +135,10 @@ public final class PolicyLookup {
         private final Evaluation evaluation;
         private final String problem;
         private final ExpirySkip skip;
+        private final Map<String, PolicyObject> scheduleObjects;
         private Prepared(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
             if (workLimit < 0 || skip == null) throw invalid();
-            this.snapshot = snapshot; this.skip = skip;
+            this.snapshot = snapshot; this.skip = skip; this.scheduleObjects = scheduleObjects;
             var budget = new Budget(workLimit);
             Evaluation parsed = null; String failure = null;
             try { parsed = entries(snapshot, budget, skip, scheduleObjects); }
@@ -145,10 +146,11 @@ public final class PolicyLookup {
             evaluation = parsed; problem = failure; this.workLimit = Math.max(0, budget.left[0]);
         }
         public PolicyResponse evaluate(Query query) {
-            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem, skip);
+            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem, skip, scheduleObjects);
         }
     }
-    private static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem, ExpirySkip skip) {
+    private static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem, ExpirySkip skip,
+            Map<String, PolicyObject> scheduleObjects) {
         var budget = new Budget(workLimit);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("policyId", snapshot.metadata().id()); result.put("collectedAt", snapshot.metadata().collectedAt());
@@ -189,8 +191,12 @@ public final class PolicyLookup {
             var sources = partitions(source, cuts, 0, budget); var destinations = partitions(destination, cuts, 1, budget);
             if ((long) sources.size() * destinations.size() > 128) throw new Unknown("analysis budget");
             List<Map<String, Object>> parts = new ArrayList<>(); List<Decision> decisions = new ArrayList<>();
+            // The time state of every rule row is read at the same instant that decided the skip (schedulesAsOf), never from a second clock.
+            var times = skip.active() ? new RuleTimes(snapshot, scheduleObjects, skip.asOf()) : null;
             for (Range s : sources) for (Range d : destinations) {
-                Decision decision = decide(snapshot, evaluation, query, s, d, budget); decisions.add(decision);
+                Decision decision = decide(snapshot, evaluation, query, s, d, budget);
+                if (times != null) decision = times.stamp(decision);
+                decisions.add(decision);
                 var part = new LinkedHashMap<String, Object>();
                 part.put("querySource", rangeText(s)); part.put("queryDestination", rangeText(d));
                 part.put("verdict", decision.verdict()); part.put("lookupReason", decision.reason());
@@ -732,6 +738,49 @@ public final class PolicyLookup {
     }
     private static boolean covers(Selector selector, String family, Range range, Budget budget) {
         return contains(selector, new Selector(false, Map.of(family, List.of(range))), budget);
+    }
+    /**
+     * The time state of the rules a result names, judged at the one instant of the lookup ({@code asOf}, the instant behind
+     * {@code schedulesAsOf}). A rule row with a time restriction gains {@code timeStatus}, {@code expiring}, {@code timeStatusReason}
+     * (only the closed zone word) and {@code schedules}, the same projection the rules list sends; a rule with no time limit
+     * ("always") gains nothing. An unreadable state is "unknown", never "always" ({@link PolicyRuleMetrics#time}). The state never
+     * changes which rule decides, and a verdict is never turned into a definite one by it.
+     */
+    private static final class RuleTimes {
+        private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+        private final Map<String, Rule> rules = new HashMap<>();
+        private final Map<String, Map<String, Object>> fields = new HashMap<>();
+        private final Map<String, PolicyObject> objects; private final Instant asOf; private final String vendor;
+        RuleTimes(PolicySnapshot snapshot, Map<String, PolicyObject> objects, Instant asOf) {
+            this.objects = objects == null ? snapshot.objects() : objects; this.asOf = asOf; this.vendor = snapshot.metadata().vendor();
+            for (Section section : snapshot.sections()) for (Rule rule : section.rules()) rules.putIfAbsent(rule.id(), rule);
+        }
+        Decision stamp(Decision decision) {
+            return new Decision(decision.verdict(), decision.reason(), row(decision.rule()), decision.undecidable().stream().map(this::row).toList(),
+                decision.layers().stream().map(this::layer).toList());
+        }
+        private Map<String, Object> layer(Map<String, Object> layer) {
+            var out = new LinkedHashMap<>(layer);
+            if (layer.get("decidingRule") instanceof Map<?, ?> rule) out.put("decidingRule", row(cast(rule)));
+            if (layer.get("undecidableRules") instanceof List<?> rows)
+                out.put("undecidableRules", rows.stream().map(r -> r instanceof Map<?, ?> m ? row(cast(m)) : r).toList());
+            return out;
+        }
+        @SuppressWarnings("unchecked") private static Map<String, Object> cast(Map<?, ?> map) { return (Map<String, Object>) map; }
+        private Map<String, Object> row(Map<String, Object> row) {
+            if (row == null || !(row.get("ruleId") instanceof String id) || !rules.containsKey(id)) return row;
+            var time = fields.computeIfAbsent(id, key -> {
+                var t = PolicyRuleMetrics.time(rules.get(key), objects, asOf, vendor);
+                if (t.status().equals("always")) return Map.of();
+                var out = new LinkedHashMap<String, Object>();
+                out.put("timeStatus", t.status()); out.put("expiring", t.expiring());
+                if (t.status().equals("unknown") && t.zoneUnknown()) out.put("timeStatusReason", PolicyQueryService.TIME_STATUS_REASON_ZONE);
+                out.put("schedules", t.schedules().stream().map(schedule -> (Object) JSON.convertValue(schedule, Map.class)).toList());
+                return out;
+            });
+            if (time.isEmpty()) return row;
+            var out = new LinkedHashMap<>(row); out.putAll(time); return out;
+        }
     }
     private static Map<String, Object> rule(Entry entry) {
         return Map.of("ruleId", entry.rule().id(), "number", entry.rule().number(), "name", entry.rule().name(),

@@ -62,7 +62,7 @@ it("prints the state word and the end of the window in the rule's own zone, with
   expect(cell(3).textContent).toBe("Endedended 30 Nov 2026 12:00 · UTC");
   expect(cell(6).textContent).toBe("Endedended 29 Nov 2026 12:00 · time zone unknown");
   // Two alternatives: the later end is the one that closes the rule.
-  expect(cell(7).textContent).toBe("Active nowends 12 Dec 2026 17:45 · UTC");
+  expect(cell(7).textContent).toBe("Ends soonends 12 Dec 2026 17:45 · UTC");
 });
 
 it("says No time limit only for always, never for UNKNOWN, and prints no end for a window without one", () => {
@@ -105,4 +105,20 @@ it("fitColumns pilot: a compact table keeps the Time column out of the row and l
     const extra = document.querySelector<HTMLElement>("[data-rule-extra-columns]")!;
     expect(within(extra).getByText("Time")).toBeTruthy();
   } finally { HTMLElement.prototype.getBoundingClientRect = original; }
+});
+
+it("words an expiring active or upcoming rule as Ends soon while its state, tone and title stay those of active or upcoming", () => {
+  mount();
+  const soon = cell(7);
+  expect(soon.firstElementChild!.getAttribute("data-time-state")).toBe("active");
+  expect(soon.firstElementChild!.getAttribute("title")).toContain("The stored schedule contains the evaluation time.");
+  const upcoming = ruleTimeWords({ timeStatus: "upcoming", expiring: true, schedules: [schedule({ start: "2026-12-06T00:00", end: "2026-12-10T00:00" })] });
+  expect(upcoming).toMatchObject({ state: "upcoming", label: "Ends soon", tone: "warn" });
+  expect(upcoming.title).toContain("has not started");
+  expect(ruleTimeWords({ timeStatus: "active", expiring: true, schedules: [] })).toMatchObject({ state: "active", label: "Ends soon", tone: "warn" });
+  // Not expiring: the old words. An ended rule is never "Ends soon" even if a stale flag says expiring.
+  expect(ruleTimeWords({ timeStatus: "active", expiring: false, schedules: [] }).label).toBe("Active now");
+  expect(ruleTimeWords({ timeStatus: "upcoming", expiring: false, schedules: [] }).label).toBe("Not yet active");
+  expect(ruleTimeWords({ timeStatus: "expired", expiring: true, schedules: [] }).label).toBe("Ended");
+  expect(ruleTimeWords({ timeStatus: "unknown", expiring: true, schedules: [] }).label).toBe("UNKNOWN");
 });

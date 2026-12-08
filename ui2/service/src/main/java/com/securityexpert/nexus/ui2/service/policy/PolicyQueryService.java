@@ -1044,6 +1044,16 @@ public final class PolicyQueryService {
             throw failed;
         }
     }
+    /**
+     * The instant (ISO, UTC) the cached analysis of this snapshot evaluated its schedules at, which is the instant every I9
+     * sub-kind of the page rests on; null when no analysis of this very snapshot is cached (never the clock of the reply).
+     */
+    String analysisInstant(PolicySnapshot snapshot) {
+        synchronized (hygieneCache) {
+            var entry = hygieneCache.get(snapshot.metadata().id());
+            return entry != null && entry.snapshot() == snapshot ? entry.at().toString() : null;
+        }
+    }
     PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now) {
         return compute(snapshot, days, now, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
     }
@@ -1225,6 +1235,7 @@ public final class PolicyQueryService {
         var rows = report.insights().stream().filter(i -> type.isEmpty() || i.type().equals(type)).filter(i -> grade.isEmpty() || i.grade().equals(grade)).toList();
         body.put("supported", true); body.put("days", days); body.put("page", page); body.put("pageSize", 200); body.put("total", rows.size());
         body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
+        body.put("schedulesAsOf", analysisInstant(snapshot));
         body.put("counts", map(report.counts())); body.put("byType", report.byType()); body.put("byGrade", report.byGrade());
         body.put("byScheduleSubKind", report.byScheduleSubKind());
         body.put("unionCover", map(report.unionCover())); body.put("partialShadow", map(report.partialShadow()));
@@ -1310,6 +1321,7 @@ public final class PolicyQueryService {
         // The comparison view names the objects in each rule's cells; the same projection the rule detail carries.
         body.put("ruleObjects", referencedObjects(snapshot, involved));
         body.put("days", days); body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
+        body.put("schedulesAsOf", analysisInstant(snapshot));
         body.put("recertification", bridge.seamView());
         return Optional.of(new PolicyResponse(body));
     }
@@ -1601,12 +1613,14 @@ public final class PolicyQueryService {
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
     /** Header of {@link #insightsCsv}: fixed order, one row per insight, the rule cells joined with "; " in the insight's own rule order. */
-    static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence\r\n";
+    static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end\r\n";
     /**
      * Policy Insights: the insight list of {@link #insights} as CSV (design section 8 item 2), every insight that matches the
      * filters in the list's order, unpaged. The columns are the closed-vocabulary and name fields the list already returns for
      * one insight; a masked caller gets the AIView projection of the same rows (the one the JSON list receives), so no column
-     * carries more than the list. An unsupported package answers the header row only, never invented rows.
+     * carries more than the list. The last two columns, "Schedule state" and "Schedule end", say in words what an I9 insight's
+     * counter stores (empty for every other type; {@link PolicyInsights#scheduleStateWord}). An unsupported package answers the
+     * header row only, never invented rows.
      */
     public byte[] insightsCsv(PolicySnapshot snapshot, String type, String grade, int days, boolean masked) {
         StringBuilder csv = new StringBuilder(INSIGHTS_CSV_HEADER);
@@ -1623,9 +1637,11 @@ public final class PolicyQueryService {
                 Map<?, ?> row = (Map<?, ?>) item;
                 List<?> rules = row.get("rules") instanceof List<?> l ? l : List.of();
                 Map<?, ?> raise = row.get("raiseTo") instanceof Map<?, ?> m ? m : Map.of();
+                Map<?, ?> counter = row.get("counter") instanceof Map<?, ?> m ? m : Map.of();
                 var fields = Arrays.asList(row.get("insightId"), row.get("insightType"), row.get("evidenceGrade"), raise.get("evidenceGrade"), raise.get("insightNeeds"),
                     row.get("insightScope"), joinField(rules, "number"), joinField(rules, "name"), joinField(rules, "ruleId"), joinField(rules, "insightRole"),
-                    joinList(row.get("objectIds")), joinList(row.get("insightCaveats")), joinList(row.get("evidence")));
+                    joinList(row.get("objectIds")), joinList(row.get("insightCaveats")), joinList(row.get("evidence")),
+                    PolicyInsights.scheduleStateWord(String.valueOf(row.get("insightType")), counter), PolicyInsights.scheduleEndWord(String.valueOf(row.get("insightType")), counter));
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
         }

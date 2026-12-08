@@ -509,6 +509,9 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         return out;
     }
 
+    /** The words of the I9 sub-kinds in the report (the wire name {@code EXPIRING_14D} never prints; the horizon is in the evidence sentence). */
+    private static final Map<String, String> SCHEDULE_WORDS = Map.of("EXPIRED", "expired", "EXPIRING_14D", "expiring", "SCHEDULE_UNKNOWN", "schedule unknown");
+
     private static String counterText(Object counter) {
         if (!(counter instanceof Map<?, ?> c)) return "";
         List<String> parts = new ArrayList<>();
@@ -516,7 +519,9 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         if (hits instanceof Number n) parts.add("hits " + n.longValue());
         Object age = c.get("disabledAgeDays");
         if (age instanceof Number n) parts.add("disabled " + n.longValue() + " d at the snapshot");
-        for (String key : List.of("scheduleSubKind", "reorderResult", "mergeResult")) {
+        // An I9 sub-kind prints as words, never as its frozen wire name; no number that the stored insight does not carry.
+        if (c.get("scheduleSubKind") instanceof String sub) parts.add(SCHEDULE_WORDS.getOrDefault(sub, "schedule unknown"));
+        for (String key : List.of("reorderResult", "mergeResult")) {
             if (c.get(key) instanceof String s && s.matches("[A-Z_0-9]{1,40}")) parts.add(s);
         }
         return parts.isEmpty() ? "" : " [" + String.join("; ", parts) + "]";
