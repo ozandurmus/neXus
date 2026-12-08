@@ -235,6 +235,39 @@ def test_watch_check_flags_work_that_left_the_pipeline(ops):
         assert needle in out, out
 
 
+def stale_runner_checkout(ops, idle_s):
+    """A runner checkout one tools/delivery file behind origin/main, and an inflight dir idle for idle_s seconds."""
+    co = ops.tmp / "no-runner-checkout"
+    ops.git_repo(co, {"tools/delivery/lane_harness.py": "a\n", "docs/x.md": "a\n"})
+    (co / "tools/delivery/lane_harness.py").write_text("b\n")
+    (co / "docs/x.md").write_text("b\n")
+    ops.git(co, "add", "-A"); ops.git(co, "commit", "-q", "-m", "main moves")
+    ops.git(co, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ops.git(co, "checkout", "-q", "--detach", "HEAD~1")
+    t = time.time() - idle_s
+    os.utime(ops.sq / "inflight", (t, t))
+    ops.fake("launchctl", "exit 0")
+    (ops.logs / "ship-runner.log").write_text("")
+    (ops.logs / "lane-runner.log").write_text("")
+    return ops.bash(f'bash "{OPS}/watch-check.sh"', extra_env={"NEXUS_LAUNCHCTL": str(ops.bin / "launchctl")}).stdout
+
+
+def test_watch_check_alerts_when_the_runner_checkout_is_stale_on_tools_delivery(ops):
+    out = stale_runner_checkout(ops, 20 * 60)
+    assert "ALERT RUNNER-STALE 1 files" in out, out    # only the tools/delivery file counts, not docs/
+
+
+def test_watch_check_stays_quiet_on_a_stale_checkout_while_a_batch_ran_recently(ops):
+    out = stale_runner_checkout(ops, 5 * 60)
+    assert "RUNNER-STALE" not in out, out
+
+
+def test_watch_check_stays_quiet_on_a_stale_checkout_while_a_batch_is_in_flight(ops):
+    (ops.sq / "inflight" / "B7").mkdir(parents=True)
+    out = stale_runner_checkout(ops, 20 * 60)
+    assert "RUNNER-STALE" not in out, out
+
+
 # ---- counters / names / migration numbers --------------------------------------------------------------------------
 
 def test_lane_names_and_counters(ops):
@@ -414,6 +447,39 @@ def test_a_shipped_batch_touching_the_ops_scripts_marks_a_self_update(ops):
     shipped_batch(ops, "B2", {"docs/x.md": "x\n"})
     r = ops.source("ship-runner.sh", 'finish_batch B2; echo "SU=$SELF_UPDATE"')
     assert "SU=0" in r.stdout
+
+
+def test_a_shipped_batch_touching_only_other_delivery_files_marks_a_checkout_update_without_re_exec(ops):
+    shipped_batch(ops, "B3", {"tools/delivery/lane_harness.py": "# new\n"})
+    r = ops.source("ship-runner.sh", 'finish_batch B3; echo "SU=$SELF_UPDATE"')
+    assert "SU=2" in r.stdout
+    shipped_batch(ops, "B4", {"requirements-dev.txt": "x\n"})
+    r = ops.source("ship-runner.sh", 'finish_batch B4; echo "SU=$SELF_UPDATE"')
+    assert "SU=2" in r.stdout
+    # an ops change in the same pass keeps the stronger re-exec mark; a later delivery-only batch never downgrades it
+    shipped_batch(ops, "B5", {"tools/delivery/ops/status.sh": "# n\n"})
+    shipped_batch(ops, "B6", {"tools/delivery/pretest_scope.py": "# n\n"})
+    r = ops.source("ship-runner.sh", 'finish_batch B5; finish_batch B6; echo "SU=$SELF_UPDATE"')
+    assert "SU=1" in r.stdout
+
+
+def test_a_delivery_only_self_update_moves_the_checkout_but_does_not_re_execute(ops):
+    co = ops.tmp / "runner-checkout"
+    ops.git_repo(co, {"tools/delivery/ops/x.sh": "a\n", "tools/delivery/lane_harness.py": "a\n"})
+    (co / "tools/delivery/lane_harness.py").write_text("b\n")
+    ops.git(co, "add", "-A"); ops.git(co, "commit", "-q", "-m", "main moves")
+    ops.git(co, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ops.git(co, "checkout", "-q", "--detach", "HEAD~1")
+    r = ops.source("ship-runner.sh", f'runner_checkout() {{ echo "{co}"; }}; runner_reexec() {{ echo REEXEC; }}\n'
+                                     'SELF_UPDATE=2; self_update_if_idle; echo "SU=$SELF_UPDATE"')
+    assert r.returncode == 0, r.stderr
+    assert "REEXEC" not in r.stdout and "SU=0" in r.stdout
+    assert (co / "tools/delivery/lane_harness.py").read_text() == "b\n"
+    for rel in ("tools/delivery", "tools/delivery/ops"):
+        os.chmod(co / rel, 0o755)
+    for f in (co / "tools").rglob("*"):
+        if f.is_file():
+            os.chmod(f, 0o644)
 
 
 def self_update(ops, inflight_dirs):
