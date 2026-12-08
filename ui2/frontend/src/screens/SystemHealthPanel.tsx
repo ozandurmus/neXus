@@ -55,9 +55,17 @@ const STATE_WORD: Record<HealthState, { readonly tone: StateRole; readonly word:
 export function reasonWords(code: string | null | undefined): string | null {
   if (!code) return null;
   if (code.startsWith("CPU_P95_OVER_THRESHOLD_") && code.endsWith("_IN_A_ROW")) return "CPU p95 above the threshold on consecutive sar days";
-  if (code.startsWith("CPU_P95_OVER_THRESHOLD_")) return "CPU p95 above the threshold on one or two sar days";
+  if (code.startsWith("CPU_P95_OVER_THRESHOLD_")) {
+    // The count is in the code (CPU_P95_OVER_THRESHOLD_<n>_DAYS); the Critical day count is a setting, so no number is baked in here.
+    const days = /^CPU_P95_OVER_THRESHOLD_(\d+)_DAYS$/.exec(code)?.[1];
+    return days ? `CPU p95 above the threshold on ${days} sar ${days === "1" ? "day" : "days"}, fewer than the Critical day count in a row` : "CPU p95 above the threshold on some sar days, fewer than the Critical day count in a row";
+  }
   if (code.startsWith("NEW_CRASH_OR_DUMP_FILE_ALERT_")) return "a new crash or dump file was listed since monitoring began";
-  if (code.startsWith("RESTARTS_")) return "three or more cpwd process restarts in one hour";
+  if (code.startsWith("RESTARTS_")) {
+    // RESTARTS_<n>_IN_ONE_HOUR: the Attention restart count is a setting, so the sentence quotes the count the code carries.
+    const n = /^RESTARTS_(\d+)_IN_ONE_HOUR$/.exec(code)?.[1];
+    return n ? `${n} cpwd process restarts in one hour, at or above the Attention restart count` : "cpwd process restarts in one hour at or above the Attention restart count";
+  }
   switch (code) {
     case "NO_SAR_DAY_STORED": return "no sar text of the window is stored";
     case "SAR_TEXT_WITHOUT_CPU_SAMPLES": return "the stored sar text holds no CPU sample";

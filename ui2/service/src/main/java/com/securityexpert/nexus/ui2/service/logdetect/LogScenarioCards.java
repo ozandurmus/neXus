@@ -34,6 +34,10 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 public final class LogScenarioCards {
     public static final String CARD_DIMM = "card.memory.dimm";
     public static final String CARD_DISK = "card.disk";
+    /** The reboot card is not derived yet (its corroboration line says so); its id is part of the closed notification list. */
+    public static final String CARD_REBOOT_UNEXPECTED_ID = "card.reboot.unexpected";
+    /** The layer A markers the derivation of the cards above reads (the input of {@link #derive}). */
+    public static final List<String> INPUT_MARKERS = List.of("hw.edac.ce", "hw.edac.ue", "hw.mce", "kern.oom", "fs.readonly", "io.error");
     /** No measurement record or vendor citation exists for the card (design 5): PROVISIONAL until a lane records one. */
     static final LogProvenance DIMM_PROVENANCE = LogProvenance.PROVISIONAL;
     static final LogProvenance DISK_PROVENANCE = LogProvenance.PROVISIONAL;

@@ -296,6 +296,8 @@ finish_lane() {
       else
         log "SIGNAL-KILLED $n exit=$rc -> clean tree, continued as $nn"
       fi
+      local dep_brief
+      for dep_brief in $(after_repoint "$n" "$nn" "$Q"); do log "NOTE AFTER-REPOINTED $dep_brief $n -> $nn"; done
       archive_lane "$n" "$s" "SIGNAL_KILLED_REQUEUED"; return 0;;
     NO_CHANGE)
       # Worktree leak (handover 2026-11-23: ~75 left behind): a lane that changed nothing needs no worktree; plain remove

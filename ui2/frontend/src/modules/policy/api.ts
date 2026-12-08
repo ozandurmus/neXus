@@ -941,7 +941,7 @@ export interface RuleUsageLedgerDay {
 }
 export interface RuleUsageLedgerSummary {
   days: RuleUsageLedgerDay[]; daysHeld: number; moreDays: number; coverage: string; canManage: boolean; canConfirmAliases: boolean; aliasCount: number;
-  limits: { maxRows: number; maxBytes: number; maxCompressedBytes: number };
+  limits: { maxRows: number; maxBytes: number; maxCompressedBytes: number; source?: "DEFAULT" | "SETTING" };
 }
 /** The word an upload answered with: ACCEPTED, SUPERSEDED, ALREADY_INGESTED, DAY_OVERLAP, DAY_SEALED or a named refusal. */
 export type RuleUsageLedgerOutcomeWord = "ACCEPTED" | "SUPERSEDED" | "ALREADY_INGESTED" | "DAY_OVERLAP" | "DAY_SEALED" | "DAY_MISMATCH" | "LIMIT_EXCEEDED"

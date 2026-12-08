@@ -15,7 +15,7 @@ vi.mock("../src/auth/adminApi", () => ({
 
 const types: NotificationRouteView["type"][] = ["admin_event", "login_security", "backup_failure",
   "job_failure", "config_change", "compliance_regression", "device_health", "security_scan",
-  "device_crash_file", "backup_size_anomaly"];
+  "device_crash_file", "backup_size_anomaly", "log_finding_critical"];
 const settings: NotificationSettingsView = {
   syslog_enabled: false, syslog_host: null, syslog_port: 514, syslog_protocol: "udp", syslog_facility: 16,
   smtp_enabled: true, smtp_host: "relay.example.test", smtp_port: 25, smtp_starttls: false,
@@ -32,9 +32,13 @@ describe("NotificationSettingsPanel", () => {
     api.credentials.mockReset().mockResolvedValue({ credentials: [] });
   });
 
-  it("lists ten types with separate recipients and tests the current form values", async () => {
+  it("lists eleven types with separate recipients and tests the current form values", async () => {
     render(<NotificationSettingsPanel />);
     for (const type of types) expect(await screen.findByTestId(`route-${type}`)).toBeInTheDocument();
+    expect(types).toHaveLength(11);
+    const critical = within(screen.getByTestId("route-log_finding_critical"));
+    expect(critical.getByText("Critical log findings")).toBeInTheDocument();
+    expect(critical.getByLabelText("Critical log findings recipients")).toHaveValue("");
     const row = within(screen.getByTestId("route-admin_event"));
     fireEvent.change(row.getByLabelText("Administration changes recipients"), { target: { value: "admin@example.test" } });
     fireEvent.change(screen.getByLabelText("Relay host"), { target: { value: "unsaved.example.test" } });

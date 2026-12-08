@@ -49,6 +49,8 @@ export interface LogFleetFinding {
 export interface LogFleetThreshold {
   readonly state: "PROVISIONAL";
   readonly min_devices: number;
+  /** Where the number comes from: the contract default or a security_admin setting (V340). */
+  readonly source?: "DEFAULT" | "OPERATOR";
   readonly window_hours: number;
   readonly scope: string;
   readonly decision: string;

@@ -503,6 +503,39 @@ public final class JooqScriptRepository implements ScriptRepository {
                 .toList());
     }
 
+    /** Action id of the audited settings write: the existing security_admin script write action (no new action id). */
+    public static final String SETTINGS_ACTION = "script_write";
+
+    private static final String SETTINGS_SELECT =
+            "select output_retention_days, updated_at, updated_by from script_execution_settings where settings_id = 'default'";
+
+    private static ScriptExecutionSettings toSettings(Record row) {
+        Timestamp at = row.get("updated_at", Timestamp.class);
+        return new ScriptExecutionSettings(row.get("output_retention_days", Integer.class),
+                at == null ? null : at.toInstant(), row.get("updated_by", String.class));
+    }
+
+    @Override
+    public Optional<ScriptExecutionSettings> readExecutionSettings() {
+        return transactionBoundary.inTransaction(dsl -> dsl.fetchOptional(SETTINGS_SELECT).map(JooqScriptRepository::toSettings));
+    }
+
+    @Override
+    public ScriptExecutionSettings writeOutputRetentionDays(int days, String actorFingerprint) {
+        if (!ScriptExecutionSettings.isAllowedDays(days)) {
+            throw new IllegalArgumentException("output_retention_days must be between "
+                    + ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS + " and "
+                    + ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS);
+        }
+        return auditedTransactionBoundary.inTransaction(actorFingerprint, SETTINGS_ACTION, dsl -> {
+            dsl.execute("insert into script_execution_settings(settings_id, output_retention_days, updated_at, updated_by) "
+                    + "values ('default', {0}, now(), {1}) on conflict (settings_id) do update set "
+                    + "output_retention_days = excluded.output_retention_days, updated_at = now(), "
+                    + "updated_by = excluded.updated_by", days, actorFingerprint);
+            return toSettings(dsl.fetchOne(SETTINGS_SELECT));
+        });
+    }
+
     @Override
     public boolean clearExpiredRunOutput(String jobId, String actorFingerprint) {
         if (jobId == null || jobId.isBlank()) {

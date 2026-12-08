@@ -93,6 +93,24 @@ after_resolve() {
   done
   printf '%s\n' "$d"
 }
+# after_repoint <old> <new> [queue-dir]: a lane continued under a new name (class 37, 2026-12-08: G2063 kept waiting on G2062
+# after it continued as G2081). Rewrite every queued meta (top level of lane-queue/ only) whose line is exactly `after=<old>`
+# to `after=<new>`, atomically (temp file in the same dir + mv); other lines and metas stay byte-identical. Prints the brief
+# name of each meta changed, one per line. Idempotent: a second call finds no `after=<old>` line.
+after_repoint() {
+  local old=$1 new=$2 qd=${3:-$OPS_STATE/lane-queue} m tmp
+  [ -n "$old" ] && [ -n "$new" ] && [ "$old" != "$new" ] || return 0
+  for m in "$qd"/*.meta; do
+    [ -f "$m" ] && grep -qxF "after=$old" "$m" || continue
+    tmp=$(mktemp "$m.XXXXXX") || continue
+    if awk -v o="after=$old" -v n="after=$new" '{ if ($0 == o) print n; else print }' "$m" > "$tmp" && mv "$tmp" "$m"; then
+      basename "$m" .meta
+    else
+      rm -f "$tmp"
+    fi
+  done
+  return 0
+}
 after_shipped() { [ -e "$OPS_STATE/ship-queue/done/$(after_resolve "$1").ship" ]; }
 after_waiting() { local d; for d in $(after_deps "$1"); do after_shipped "$d" || return 0; done; return 1; }
 # after_wellformed <value>: an after= value must be a full standard lane name (2026-12-07 class 37: a short `after=G2001` waited

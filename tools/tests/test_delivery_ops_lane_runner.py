@@ -875,3 +875,44 @@ def test_dead_wrapper_twice_in_a_row_is_held(ops):
     out = finish(ops, name=new_lane)
     assert f"ALERT HELD {new_lane}: second signal death" in out and "dead wrapper" in out
     assert (ops.lq / "hold" / f"{new_lane}.brief").exists() and not list(ops.lq.glob("*.brief"))
+
+
+DEP_A = "20261208-0100-G2063-D1-dep-a"
+DEP_B = "20261208-0101-G2064-D1-dep-b"
+OTHER = "20261208-0102-G2065-D1-other"
+
+
+def _queue_meta(ops, name, text):
+    (ops.lq / f"{name}.meta").write_text(text)
+
+
+def test_signal_continuation_repoints_queued_dependents(ops):
+    _make_lane_wt(ops)
+    brief_path = ops.write_lane(LANE, "[argon] exit=143 head=abc x", meta="base=main\nprio=1\n", age_s=900)
+    brief_path.write_text("brief\n")
+    _queue_meta(ops, DEP_A, f"prio=2\nafter={LANE}\nengine=agy\n")
+    _queue_meta(ops, DEP_B, f"after={OTHER}\nafter={LANE}\n")
+    unrelated = f"prio=3\nafter={OTHER}\nnote=after={LANE}x\n"
+    _queue_meta(ops, OTHER, unrelated)
+
+    out = finish(ops)
+    new_lane = next(p.stem for p in ops.lq.glob("*.meta") if "continuation_of=" in p.read_text())
+    assert f"NOTE AFTER-REPOINTED {DEP_A} {LANE} -> {new_lane}" in out
+    assert f"NOTE AFTER-REPOINTED {DEP_B} {LANE} -> {new_lane}" in out
+    assert out.count("AFTER-REPOINTED") == 2
+    assert (ops.lq / f"{DEP_A}.meta").read_text() == f"prio=2\nafter={new_lane}\nengine=agy\n"
+    assert (ops.lq / f"{DEP_B}.meta").read_text() == f"after={OTHER}\nafter={new_lane}\n"
+    assert (ops.lq / f"{OTHER}.meta").read_text() == unrelated
+    assert not list(ops.lq.glob("*.meta.*"))
+
+
+def test_after_repoint_is_idempotent_and_exact(ops):
+    _queue_meta(ops, DEP_A, f"after={LANE}\n")
+    _queue_meta(ops, OTHER, f"after={LANE}-2\nafter=x{LANE}\n")
+    new = "20261208-0200-G2081-D1-new"
+    first = ops.source("ops_lib.sh", f'after_repoint "{LANE}" "{new}" "$OPS_STATE/lane-queue"').stdout
+    assert first.split() == [DEP_A]
+    second = ops.source("ops_lib.sh", f'after_repoint "{LANE}" "{new}" "$OPS_STATE/lane-queue"').stdout
+    assert second == ""
+    assert (ops.lq / f"{DEP_A}.meta").read_text() == f"after={new}\n"
+    assert (ops.lq / f"{OTHER}.meta").read_text() == f"after={LANE}-2\nafter=x{LANE}\n"

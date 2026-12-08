@@ -209,6 +209,60 @@
       "note": ""
     },
     {
+      "id": "log_detection_engine_design_open_questions__critical_finding_notification",
+      "category": "engineering",
+      "title": "CRITICAL log findings (card.reboot.unexpected, card.memory.dimm, card.disk) go to the notification forwarder behind a setting, off by default",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 12 question 7; PO_DECISION_RECORD_2026_11_24_LOG_DETECTION_ENGINE.md row 7",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__output_retention_setting",
+      "category": "ui2",
+      "title": "Script run output retention is a security_admin setting (default 30 days, 1 to 365) with screen and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md section 4 item 3 (configurable later); PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__staleness_threshold_setting",
+      "category": "policy",
+      "title": "Zone matrix snapshot staleness threshold is a security_admin setting (interim 24 h until set) with Coverage control and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md sections 5.9, 6.2 item 9, Amendment 2026-11-23; PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__tuning_settings",
+      "category": "engineering",
+      "title": "Log detection: fleet-finding device threshold and alert budget targets are security_admin settings with screen and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.2; PO 2026-12-01 Group B 6; PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "system_log_device_health__thresholds_setting",
+      "category": "ui2",
+      "title": "Device health CPU p95 threshold, critical days and restart threshold are security_admin settings with screen and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/SYSTEM_HEALTH_SCREEN_2026_10_20.md; PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_upload_limits_setting",
+      "category": "policy",
+      "title": "ROU ledger upload limits (rows and decompressed bytes per file) are security_admin settings with the ledger-screen control and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ROU_MEMORY_MEASUREMENT_2026_11_30.md; PO 2026-12-02 00:45 limits (10M rows, 1 GB per file); PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
       "id": "policy_change_event_trigger__receiver_settings_backend",
       "category": "policy",
       "title": "Event trigger: stored receiver setting, enrolled sources, kill-switch write route, live listener and source status",

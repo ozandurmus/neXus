@@ -64,6 +64,8 @@ class ZonesMatrixCliParityTest {
         table.put("POST /evaluate", new String[] {"zone-matrix-evaluate"});
         table.put("GET /summary", new String[] {"zone-matrix-summary"});
         table.put("POST /runs", new String[] {"zone-matrix-run", "POL-ALPHA"});
+        table.put("GET /settings", new String[] {"zone-matrix-settings"});
+        table.put("PUT /settings", new String[] {"zone-matrix-settings-set", "staleness_hours=6"});
         table.put("GET /findings/{id}/witness", new String[] {"zone-matrix-finding-witness", "4711"});
         return table;
     }
@@ -176,6 +178,12 @@ class ZonesMatrixCliParityTest {
             assertEquals("{\"policy_id\":\"POL-ALPHA\",\"version_id\":\"" + VERSION + "\"}",
                     one(cli, seen, "zone-matrix-run", "POL-ALPHA", "--version", VERSION).body());
             assertNull(one(cli, seen, "zone-matrix-run", "POL-ALPHA").query());
+            // the staleness threshold setting: a GET without query or body; the set sends a number, or null for "interim".
+            assertEquals("", one(cli, seen, "zone-matrix-settings").body());
+            assertNull(one(cli, seen, "zone-matrix-settings").query());
+            assertEquals("{\"staleness_hours\":6}", one(cli, seen, "zone-matrix-settings-set", "staleness_hours=6").body());
+            assertEquals("{\"staleness_hours\":720}", one(cli, seen, "zone-matrix-settings-set", "staleness_hours=720").body());
+            assertEquals("{\"staleness_hours\":null}", one(cli, seen, "zone-matrix-settings-set", "staleness_hours=interim").body());
             // step 4b-2: the audited witness read of one stored finding is a GET with no query and no body.
             Seen witness = one(cli, seen, "zone-matrix-finding-witness", "4711");
             assertEquals("GET /findings/{id}/witness", witness.route());
@@ -188,6 +196,12 @@ class ZonesMatrixCliParityTest {
     @DisplayName("usage errors exit 2 and send nothing")
     void usageErrorsSendNothing(@TempDir Path home) throws Exception {
         List<String[]> bad = List.of(
+                new String[] {"zone-matrix-settings", "extra"},
+                new String[] {"zone-matrix-settings-set"},
+                new String[] {"zone-matrix-settings-set", "6"},
+                new String[] {"zone-matrix-settings-set", "staleness_hours=abc"},
+                new String[] {"zone-matrix-settings-set", "staleness_hours=-3"},
+                new String[] {"zone-matrix-settings-set", "staleness_hours=6", "extra"},
                 new String[] {"zone-matrix-version"},
                 new String[] {"zone-matrix-version", "not-an-id"},
                 new String[] {"zone-matrix-version", VERSION, "names"},

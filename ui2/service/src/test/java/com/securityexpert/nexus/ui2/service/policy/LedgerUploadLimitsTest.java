@@ -27,6 +27,20 @@ class LedgerUploadLimitsTest {
     }
 
     @Test
+    void theDefaultsLieInsideTheSettableBoundsAndAboveTheOneOffLimits() {
+        assertTrue(LedgerUploadLimits.MAX_ROWS >= LedgerUploadLimits.MIN_ROWS && LedgerUploadLimits.MAX_ROWS <= LedgerUploadLimits.CEILING_ROWS);
+        assertTrue(LedgerUploadLimits.MAX_BYTES >= LedgerUploadLimits.MIN_BYTES && LedgerUploadLimits.MAX_BYTES <= LedgerUploadLimits.CEILING_BYTES);
+        assertTrue(LedgerUploadLimits.MIN_ROWS > 0 && LedgerUploadLimits.MIN_BYTES > 0);
+        assertTrue(LedgerUploadLimits.MAX_ROWS > OfflineCsv.MAX_ROWS && LedgerUploadLimits.MAX_BYTES > OfflineCsv.MAX_BYTES);
+        assertEquals(20_000_000L, LedgerUploadLimits.CEILING_ROWS);
+        assertEquals(1_000_000_000L, LedgerUploadLimits.CEILING_BYTES);
+        assertEquals(LedgerUploadLimits.MAX_COMPRESSED_BYTES, LedgerUploadLimits.MAX_BYTES / LedgerUploadLimits.COMPRESSED_DIVISOR);
+        var defaults = LedgerUploadLimits.defaults();
+        assertEquals(new LedgerUploadLimits.Current(10_000_000L, 1_000_000_000L, 250_000_000L, LedgerUploadLimits.Source.DEFAULT), defaults);
+        assertEquals(defaults, LedgerUploadLimits.of(10_000_000L, 1_000_000_000L));
+    }
+
+    @Test
     void theLimitsCiteTheMeasurementRecord() throws Exception {
         String source = Files.readString(SOURCE);
         assertTrue(source.contains("ROU_MEMORY_MEASUREMENT_2026_11_30.md"), "record citation");

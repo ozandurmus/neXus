@@ -138,9 +138,114 @@ class LogFleetFindingReadServiceTest {
         assertEquals(ROW_FIELDS, row.keySet());
         assertEquals("update service <*> failed 1", row.get("template_text"));
         assertEquals("PROVISIONAL", a.body().get("thresholdState"));
-        assertEquals(LogFleetFindingReadService.THRESHOLD_LABEL, ((Map<?, ?>) a.body().get("threshold")).get("label"));
+        assertEquals(LogFleetFindingReadService.thresholdLabel(3, false), ((Map<?, ?>) a.body().get("threshold")).get("label"));
+        assertEquals("3 devices, 24 h, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review",
+                ((Map<?, ?>) a.body().get("threshold")).get("label"));
+        assertEquals(3, ((Map<?, ?>) a.body().get("threshold")).get("min_devices"));
+        assertEquals("DEFAULT", ((Map<?, ?>) a.body().get("threshold")).get("source"));
         assertEquals(1, a.body().get("total"));
         assertNull(a.body().get("more_text"));
+    }
+
+    /** A clock the test moves; the day stays 2026-11-20 in Europe/Istanbul for every move the tests make. */
+    private static final class MovableClock extends Clock {
+        private Instant now = NOW;
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return Clock.fixed(now, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+
+        void advance(java.time.Duration d) {
+            now = now.plus(d);
+        }
+    }
+
+    private LogFleetFindingReadService serviceOn(Clock clock) {
+        return new LogFleetFindingReadService(p1, repo, ids -> {
+            Map<String, String> names = new TreeMap<>();
+            for (String id : ids) names.put(id, "FW-TANGO-" + id.substring(4));
+            return names;
+        }, ids -> {
+            Map<String, DeviceFact> out = new HashMap<>();
+            for (String id : ids) if (facts.containsKey(id)) out.put(id, facts.get(id));
+            return out;
+        }, clock);
+    }
+
+    private void withTuning(int fleetMin) {
+        Settings s = p1.settings;
+        p1.settings = new Settings(s.enabled(), s.shadowUntil(), s.updatedAt(), s.updatedBy(), s.p2Enabled(), s.notifyCritical(),
+                new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(fleetMin, 1, 5, 20));
+    }
+
+    @Test
+    void theStoredThresholdDecidesTwoCarryingDevicesAreAFindingAtTwoAndNotAtThreeAndSaysWhoSetIt() {
+        ready();
+        catalogTemplate(1, CP);
+        count(CP, tid(1), 1, D19, 4);
+        count(CP, tid(1), 2, D19, 4);
+        withTuning(2);
+        Answer two = serviceOn(Clock.fixed(NOW, ZoneOffset.UTC)).findings(null, null);
+        assertEquals(List.of(tid(1)), ids(two), "2 devices meet a stored threshold of 2");
+        Map<?, ?> threshold = (Map<?, ?>) two.body().get("threshold");
+        assertEquals(2, threshold.get("min_devices"));
+        assertEquals("OPERATOR", threshold.get("source"));
+        assertEquals("PROVISIONAL", threshold.get("state"));
+        assertEquals("2 devices, 24 h, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review; set by an operator",
+                threshold.get("label"));
+        withTuning(3);
+        Answer three = serviceOn(Clock.fixed(NOW, ZoneOffset.UTC)).findings(null, null);
+        assertTrue(rows(three).isEmpty(), "2 devices do not meet 3");
+        assertEquals("DEFAULT", ((Map<?, ?>) three.body().get("threshold")).get("source"));
+    }
+
+    @Test
+    void aChangedThresholdIsPickedUpOnlyAfterTheSixtySecondCache() {
+        ready();
+        catalogTemplate(1, CP);
+        count(CP, tid(1), 1, D19, 4);
+        count(CP, tid(1), 2, D19, 4);
+        MovableClock clock = new MovableClock();
+        LogFleetFindingReadService live = serviceOn(clock);
+        assertTrue(rows(live.findings(null, null)).isEmpty());
+        withTuning(2);
+        clock.advance(java.time.Duration.ofSeconds(59));
+        assertTrue(rows(live.findings(null, null)).isEmpty(), "inside the cache time the old number stands");
+        clock.advance(java.time.Duration.ofSeconds(2));
+        assertEquals(List.of(tid(1)), ids(live.findings(null, null)), "after 60 s the stored number is read");
+    }
+
+    @Test
+    void aFailingReadFallsBackToThreeAndFlagsDefaultThenRecoversAfterTheCacheTime() {
+        ready();
+        catalogTemplate(1, CP);
+        for (int d = 1; d <= 3; d++) count(CP, tid(1), d, D19, 4);
+        withTuning(4);
+        p1.failNextSettingsReads = 1; // the tuning read is the first settings read of an answer
+        MovableClock clock = new MovableClock();
+        LogFleetFindingReadService live = serviceOn(clock);
+        Answer a = live.findings(null, null);
+        Map<?, ?> threshold = (Map<?, ?>) a.body().get("threshold");
+        assertEquals(3, threshold.get("min_devices"), "the contract default stands in, not the stored 4");
+        assertEquals("DEFAULT", threshold.get("source"));
+        assertEquals(List.of(tid(1)), ids(a), "three devices meet the default");
+        assertEquals(List.of(tid(1)), ids(live.findings(null, null)), "the fallback is cached for the cache time");
+        clock.advance(java.time.Duration.ofSeconds(61));
+        Answer b = live.findings(null, null);
+        assertEquals(4, ((Map<?, ?>) b.body().get("threshold")).get("min_devices"));
+        assertEquals("OPERATOR", ((Map<?, ?>) b.body().get("threshold")).get("source"));
+        assertTrue(rows(b).isEmpty(), "three devices do not meet the stored 4");
     }
 
     @Test

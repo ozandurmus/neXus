@@ -515,8 +515,11 @@ class ZoneMatrixAcceptanceCriteriaTest {
                 assertFalse(path.matches(".*(revision|finding|/runs?(/|$)).*"), "no route addresses revisions, runs or findings: " + path);
                 if (path.endsWith("/delete")) assertTrue(path.contains("/draft/"), "a delete-style route only edits the draft: " + path);
             }
+            // the staleness threshold setting (section 5.9, 6.2 item 9, Amendment 2026-11-23): the one PUT outside the draft. It
+            // changes the settings row only; it addresses no revision, version, run or finding (checked above) and is audited.
             if (method.getAnnotation(PutMapping.class) != null)
-                assertTrue(paths(method).stream().allMatch(p -> p.contains("/draft/")), "an update route only edits the draft");
+                assertTrue(paths(method).stream().allMatch(p -> p.contains("/draft/") || p.equals("/api/v2/zone-matrix/settings")),
+                        "an update route only edits the draft, or the settings row");
         }
         var repository = com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository.class;
         List<String> names = new ArrayList<>();

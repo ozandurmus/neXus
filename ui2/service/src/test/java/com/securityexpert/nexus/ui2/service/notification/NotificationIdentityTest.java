@@ -56,7 +56,20 @@ class NotificationIdentityTest {
         return DSL.using(new MockConnection(ctx -> {
             String sql = ctx.sql();
             Result<Record> result;
-            if (sql.contains("from notification_state")) {
+            if (sql.contains("updated_at from notification_state")) {
+                // announced CRITICAL cards: the state value carries the opaque device id; the label comes from the lookup
+                result = rows(create, new String[] { "key", "value", "updated_at" },
+                        new String[] { "log_finding_notified:card.disk:" + RAW_ID + ":2026-09-27",
+                                new LogCriticalFindingNotifier.Notice(RAW_ID, "card.disk", "CRITICAL", 3, "2026-09-27T08:12",
+                                        "2026-09-27T09:40", "f1").serialise(), AT },
+                        new String[] { "log_finding_notified:card.disk:" + NOHOST_ID + ":2026-09-27",
+                                new LogCriticalFindingNotifier.Notice(NOHOST_ID, "card.disk", "CRITICAL", 5, "2026-09-27T08:12",
+                                        "2026-09-27T09:40", "f2").serialise(), AT });
+            } else if (sql.contains("from devices where device_id")) {
+                boolean noHost = NOHOST_ID.equals(String.valueOf(ctx.bindings()[0]));
+                result = rows(create, new String[] { "device_id", "device_name", "observed_hostname" },
+                        new String[] { noHost ? NOHOST_ID : RAW_ID, noHost ? NOHOST_ID : RAW_HOST, noHost ? null : RAW_HOST });
+            } else if (sql.contains("from notification_state")) {
                 result = rows(create, new String[] { "key", "value" },
                         new String[] { "c:" + RAW_ID + ":CTRL-1", "PASS" }, new String[] { "h:" + RAW_ID, "reachable" });
             } else if (sql.contains("from devices where observed_hostname is not null")) {

@@ -68,7 +68,7 @@ public final class ScriptScheduler {
     }
 
     /**
-     * 30-day retention pruner for {@code script_output} artefacts on the report-store claim and inline
+     * Output retention pruner (stored days, default 30; V338) for {@code script_output} artefacts on the report-store claim and inline
      * {@code script_run.output_tail} ({@code SCRIPT_EXECUTION_CONTRACT.md} sections 2 and 4.3).
      */
     @Scheduled(

@@ -356,9 +356,9 @@ class LogBacktestServiceTest {
         }
         Map<String, Object> budget = map(body.get("budget"));
         assertEquals("PROVISIONAL", budget.get("status"));
-        assertEquals(LogFindingReadService.BUDGET_MEDIAN_DEVICE_WEEK, budget.get("median_device_week"));
-        assertEquals(LogFindingReadService.BUDGET_P95_DEVICE_WEEK, budget.get("p95_device_week"));
-        assertEquals(LogFindingReadService.BUDGET_FLEET_DAY, budget.get("fleet_day"));
+        assertEquals(LogFindingReadService.DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK, budget.get("median_device_week"));
+        assertEquals(LogFindingReadService.DEFAULT_BUDGET_P95_DEVICE_WEEK, budget.get("p95_device_week"));
+        assertEquals(LogFindingReadService.DEFAULT_BUDGET_FLEET_DAY, budget.get("fleet_day"));
         assertEquals(58, budget.get("max_fleet_day_observed"));
         assertEquals(List.of("2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"),
                 budget.get("fleet_days_over_budget"));

@@ -531,7 +531,7 @@ public final class LogBacktestService {
                 row.put("layer_a_stored", s[2]);
                 row.put("layer_a_device_days_unknown", s[4]);
                 row.put("attention_or_higher", total);
-                boolean over = total > LogFindingReadService.BUDGET_FLEET_DAY;
+                boolean over = total > LogFindingReadService.DEFAULT_BUDGET_FLEET_DAY;
                 row.put("over_budget", over);
                 if (over) daysOver.add(d.toString());
                 maxFleetDay = Math.max(maxFleetDay, total);
@@ -546,9 +546,9 @@ public final class LogBacktestService {
         budget.put("status", "PROVISIONAL");
         budget.put("counts", "findings of ATTENTION or higher: layer B replayed plus layer A stored (not suppressed), per device-week"
                 + " and per fleet-day; replayed layer B findings are counted before any suppression");
-        budget.put("median_device_week", LogFindingReadService.BUDGET_MEDIAN_DEVICE_WEEK);
-        budget.put("p95_device_week", LogFindingReadService.BUDGET_P95_DEVICE_WEEK);
-        budget.put("fleet_day", LogFindingReadService.BUDGET_FLEET_DAY);
+        budget.put("median_device_week", LogFindingReadService.DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK);
+        budget.put("p95_device_week", LogFindingReadService.DEFAULT_BUDGET_P95_DEVICE_WEEK);
+        budget.put("fleet_day", LogFindingReadService.DEFAULT_BUDGET_FLEET_DAY);
         Dist fleetWeek = LogBacktestStats.of(budgetDeviceWeeks);
         budget.put("device_week_observed", fleetWeek.toMap());
         budget.put("max_fleet_day_observed", maxFleetDay < 0 ? null : maxFleetDay);
@@ -556,7 +556,7 @@ public final class LogBacktestService {
         List<Map<String, Object>> weeksOver = new ArrayList<>();
         for (var we : budgetByWeek.entrySet()) {
             Dist wd = LogBacktestStats.of(we.getValue());
-            if (wd.median() > LogFindingReadService.BUDGET_MEDIAN_DEVICE_WEEK || wd.p95() > LogFindingReadService.BUDGET_P95_DEVICE_WEEK) {
+            if (wd.median() > LogFindingReadService.DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK || wd.p95() > LogFindingReadService.DEFAULT_BUDGET_P95_DEVICE_WEEK) {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("from", newest.minusDays(we.getKey() * 7L + 6).toString());
                 row.put("to", newest.minusDays(we.getKey() * 7L).toString());
@@ -567,8 +567,8 @@ public final class LogBacktestService {
         }
         budget.put("weeks_over_budget", weeksOver);
         boolean breach = !daysOver.isEmpty() || !weeksOver.isEmpty()
-                || (fleetWeek.n() > 0 && (fleetWeek.median() > LogFindingReadService.BUDGET_MEDIAN_DEVICE_WEEK
-                        || fleetWeek.p95() > LogFindingReadService.BUDGET_P95_DEVICE_WEEK));
+                || (fleetWeek.n() > 0 && (fleetWeek.median() > LogFindingReadService.DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK
+                        || fleetWeek.p95() > LogFindingReadService.DEFAULT_BUDGET_P95_DEVICE_WEEK));
         boolean basisComplete = budgetBasisComplete && !anyAUnknownDay && fleetWeek.n() > 0 && maxFleetDay >= 0
                 && completeDays.size() == days;
         // UNKNOWN (null) unless a breach was seen or every day, week and layer A window was evaluated

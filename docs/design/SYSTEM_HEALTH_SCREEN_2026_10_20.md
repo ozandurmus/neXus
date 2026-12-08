@@ -46,6 +46,17 @@ reader judges); nothing is derived from the chunk index that the text does not s
 - **Attention**: CPU p95 above the threshold on 1 or 2 stored days; or **3 or more cpwd restarts in one device-local
   hour**.
 - **Normal**: every applicable fact evidenced and none of the above.
+- **Amendment 2026-12-05 (PO rule 2026-12-02 01:00: an operational value an operator may change is a setting).** The
+  three numbers above are the **defaults** of three `system_log_settings` columns (V341):
+  `health_cpu_p95_threshold_percent` (1-100, 85), `health_cpu_days_critical` (1-7, 3) and
+  `health_restarts_per_hour_attention` (1-60, 3), changed by a `security_admin` on Administration › Platform › System
+  logs (group "Device health") or with `syslog-settings-set`, through the existing audited
+  `PUT /api/v2/config/system-logs` (action `system_log_settings_write`). The stored value wins; the deploy property
+  `ui2.system-health.cpu-p95-threshold-percent` is read only as the CPU fallback when the settings read fails. A
+  snapshot keeps the values it was computed with (the `thresholds` object of the answer); a changed setting makes the
+  next request answer from that snapshot as `REFRESHING` (with `computation.thresholds_pending`) and start a refresh, so
+  the table follows the new values after one refresh and never mixes two rules. Attention for CPU is 1 to N-1 days over
+  (none when N is 1). `WINDOW_DAYS` (7) and the snapshot TTL stay constants.
 - Rows sort worst first (state order, then newest CPU p95 descending, then pseudonym).
 - KPI "CPU p95 above threshold": devices whose **newest** stored sar day is yesterday or today and above the threshold
   (the "24 h" of the mockup, given that sar arrives once a day), beside the evidenced and UNKNOWN counts.

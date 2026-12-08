@@ -27,6 +27,7 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2Rows;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogTemplateRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CoverageRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.EventRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingQuery;
@@ -155,6 +156,98 @@ class LogDetectionRepositoryTest {
                 rs.next();
                 assertTrue(rs.getInt(1) >= 1);
             }
+        }
+    }
+
+    @Test
+    void theCriticalNotificationSwitchIsOffByDefaultKeepsItsValueAcrossOtherWritesAndItsChangeIsAudited() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_notify_critical")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertFalse(repository.settings().notifyCritical(), "V337: off by default");
+            var on = repository.writeSettings("actor-notify", true, null, false, true);
+            assertTrue(on.notifyCritical());
+            // The older write shapes (P1 switch, P1 and P2 switches) do not move it.
+            assertTrue(repository.writeSettings("actor-notify", true, null).notifyCritical());
+            assertTrue(repository.writeSettings("actor-notify", true, null, true).notifyCritical());
+            assertFalse(repository.writeSettings("actor-notify", true, null, true, false).notifyCritical());
+            assertTrue(repository.settings().p2Enabled(), "the notification write keeps the P2 switch");
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
+                            + "and actor_fingerprint = 'actor-notify' and action_id = 'log_detection_settings_write' "
+                            + "and after_state ? 'notify_critical' and (after_state->>'notify_critical') = 'true'")) {
+                rs.next();
+                assertTrue(rs.getInt(1) >= 1, "the change of the switch is an audit row");
+            }
+        }
+    }
+
+    @Test
+    void theTuningNumbersDefaultToTheContractWriteOnlyThemselvesAndEveryChangeIsAudited() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_tuning")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(new LogDetectionRepository.Tuning(3, 1, 5, 20), repository.settings().tuning(), "V340: the contract defaults");
+            repository.writeSettings("actor-tuning", true, null, true, true);
+            var written = repository.writeTuning("actor-tuning", new LogDetectionRepository.Tuning(2, 2, 8, 40));
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40), written.tuning());
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40), repository.settings().tuning());
+            assertTrue(written.enabled() && written.p2Enabled() && written.notifyCritical(), "the tuning write keeps the switches");
+            // The switch writes keep the tuning numbers.
+            repository.writeSettings("actor-tuning", false, null, false, false);
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40), repository.settings().tuning());
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
+                            + "and actor_fingerprint = 'actor-tuning' and action_id = 'log_detection_settings_write' "
+                            + "and (after_state->>'fleet_finding_min_devices') = '2' and (after_state->>'budget_fleet_day') = '40'")) {
+                rs.next();
+                assertTrue(rs.getInt(1) >= 1, "the change of the tuning numbers is an audit row");
+            }
+        }
+    }
+
+    @Test
+    void theTuningColumnsRefuseValuesOutsideTheirRangeAndAMedianAboveTheP95() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_tuning_checks")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            int[][] edges = {{2, 50}, {1, 20}, {1, 50}, {1, 500}};
+            for (int column = 0; column < edges.length; column++) {
+                for (int value : new int[] {edges[column][0] - 1, edges[column][1] + 1}) {
+                    int[] numbers = {3, 1, 5, 20};
+                    numbers[column] = value;
+                    var tuning = new LogDetectionRepository.Tuning(numbers[0], numbers[1], numbers[2], numbers[3]);
+                    assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-check", tuning), "column " + column + " value " + value);
+                }
+                for (int value : new int[] {edges[column][0], edges[column][1]}) {
+                    int[] numbers = {3, 1, 50, 20};
+                    numbers[column] = value;
+                    repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(numbers[0], numbers[1], numbers[2], numbers[3]));
+                    assertEquals(value, new int[] {repository.settings().tuning().fleetFindingMinDevices(),
+                            repository.settings().tuning().budgetMedianDeviceWeek(), repository.settings().tuning().budgetP95DeviceWeek(),
+                            repository.settings().tuning().budgetFleetDay()}[column]);
+                }
+            }
+            repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(3, 5, 5, 20));
+            assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(3, 6, 5, 20)),
+                    "median above p95");
+            assertEquals(new LogDetectionRepository.Tuning(3, 5, 5, 20), repository.settings().tuning(), "a refused write changes nothing");
+        }
+    }
+
+    @Test
+    void findingsOfMarkersReadsLayerARowsOfTheNamedMarkersFromTheDayOnNewestDayFirst() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_markers_read")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            repository.upsertFinding(finding("a".repeat(32), "fs.readonly", "ATTENTION"));
+            repository.upsertFinding(finding("b".repeat(32), "io.error", "ATTENTION"));
+            repository.upsertFinding(finding("c".repeat(32), "kern.panic", "ATTENTION"));
+            var rows = repository.findingsOfMarkers(List.of("fs.readonly", "io.error"), DAY, 1000, 0);
+            assertEquals(List.of("a".repeat(32), "b".repeat(32)), rows.stream().map(FindingRow::findingId).toList());
+            assertTrue(repository.findingsOfMarkers(List.of("fs.readonly"), DAY.plusDays(1), 1000, 0).isEmpty());
+            assertEquals(1, repository.findingsOfMarkers(List.of("fs.readonly", "io.error"), DAY, 1000, 1).size());
+            assertTrue(repository.findingsOfMarkers(List.of(), DAY, 1000, 0).isEmpty());
         }
     }
 

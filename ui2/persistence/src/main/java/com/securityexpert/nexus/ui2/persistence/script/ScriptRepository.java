@@ -186,6 +186,19 @@ public interface ScriptRepository {
                 .toList();
     }
 
+    /** The stored Script Execution settings (V338), or empty when the row cannot be found. A read failure throws. */
+    default Optional<ScriptExecutionSettings> readExecutionSettings() {
+        return Optional.empty();
+    }
+
+    /**
+     * Audited: stores the output retention in days (1 to 365, checked by the caller and by the table) and returns the row
+     * as stored. The V338 audit trigger records the change with the actor and action id.
+     */
+    default ScriptExecutionSettings writeOutputRetentionDays(int days, String actorFingerprint) {
+        throw new UnsupportedOperationException("writeOutputRetentionDays");
+    }
+
     /** Clears {@code output_artefact_ref}, {@code output_key_id}, {@code output_wrapped_data_key} and {@code output_tail}. */
     default boolean clearExpiredRunOutput(String jobId, String actorFingerprint) {
         return false;

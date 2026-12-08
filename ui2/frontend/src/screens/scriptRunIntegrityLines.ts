@@ -19,8 +19,14 @@ export const MASKED_ABSENT = "-";
 /** The one sentence for a run without a stored output artefact. */
 export const NO_STORED_OUTPUT_SENTENCE = "No stored output artefact for this run.";
 
-/** The one sentence for a run whose output is older than the 30-day retention (never an empty box or a dead download). */
-export const OUTPUT_EXPIRED_SENTENCE = "Output expired (kept 30 days)";
+/**
+ * The one sentence for a run whose output is older than the output retention (never an empty box or a dead download).
+ * `days` is the stored retention (a security_admin setting, default 30); without it the sentence does not claim a number.
+ */
+export function outputExpiredSentence(days: number | null | undefined): string {
+  if (typeof days !== "number" || !Number.isInteger(days) || days < 1) return "Output expired";
+  return `Output expired (kept ${days} ${days === 1 ? "day" : "days"})`;
+}
 
 /**
  * True when the server says the run's output is past the retention AND the run had output (an artefact, a tail, or
@@ -56,8 +62,12 @@ export type ScriptRunStoredOutput =
     };
 
 /** The recorded size and checksum of the stored output. */
-export function scriptRunStoredOutput(run: ScriptRunSummary, isMasked: boolean): ScriptRunStoredOutput {
-  if (scriptRunOutputExpired(run)) return { kind: "expired", sentence: OUTPUT_EXPIRED_SENTENCE };
+export function scriptRunStoredOutput(
+  run: ScriptRunSummary,
+  isMasked: boolean,
+  retentionDays?: number | null,
+): ScriptRunStoredOutput {
+  if (scriptRunOutputExpired(run)) return { kind: "expired", sentence: outputExpiredSentence(retentionDays) };
   if (!run.has_output) return { kind: "none", sentence: NO_STORED_OUTPUT_SENTENCE };
   const size = run.output_size_bytes;
   const sizeLine =

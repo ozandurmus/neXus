@@ -45,6 +45,8 @@ final class ZonesMatrixCli {
         System.out.println("  zone-matrix-evaluate [policyId|-] [versionId|-] [witnesses]   evaluate a version against the policies; witnesses adds witness data");
         System.out.println("  zone-matrix-summary [policyId|-] [outcome|-] [limit]   stored summary of the latest complete run of each policy");
         System.out.println("  zone-matrix-run <policyId> [--version <versionId>]   start a stored run of one policy (active version unless named); prints run_id, already_running, state");
+        System.out.println("  zone-matrix-settings                            the snapshot staleness threshold setting: hours (null = interim 24 h), range, label");
+        System.out.println("  zone-matrix-settings-set staleness_hours=<1..720|interim>   set the threshold in hours, or interim to clear it back to 24 h (security_admin)");
         System.out.println("  zone-matrix-finding-witness <findingId>         stored witness tuples of one finding (finding_id from zone-matrix-summary); needs zone_matrix_zones_read, audited, not for aiview");
     }
 
@@ -120,6 +122,15 @@ final class ZonesMatrixCli {
                         + (args.length == 4 ? ",\"version_id\":" + quote(SanitizerCli.id(args[3])) : "") + "}";
                 yield NexusSessionCli.print(cli.call("POST", BASE + "/runs", body));
             }
+            case "zone-matrix-settings" -> {
+                requireExactly(args, 1, "zone-matrix-settings");
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/settings", null));
+            }
+            case "zone-matrix-settings-set" -> {
+                String usage = "zone-matrix-settings-set staleness_hours=<1..720|interim>";
+                requireExactly(args, 2, usage);
+                yield NexusSessionCli.print(cli.call("PUT", BASE + "/settings", "{\"staleness_hours\":" + stalenessHours(args[1], usage) + "}"));
+            }
             case "zone-matrix-finding-witness" -> {
                 requireExactly(args, 2, "zone-matrix-finding-witness <findingId>");
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/findings/" + findingId(args[1]) + "/witness", null));
@@ -153,6 +164,16 @@ final class ZonesMatrixCli {
 
     private static boolean present(String[] args, int index) {
         return args.length > index && !args[index].equals("-");
+    }
+
+    /** {@code staleness_hours=N} as a JSON number, or {@code staleness_hours=interim} as {@code null}; the server checks the range. */
+    private static String stalenessHours(String argument, String usage) {
+        String prefix = "staleness_hours=";
+        if (!argument.startsWith(prefix)) throw new IllegalArgumentException("usage: " + usage);
+        String value = argument.substring(prefix.length());
+        if (value.equals("interim")) return "null";
+        if (!value.matches("[0-9]{1,9}")) throw new IllegalArgumentException("usage: " + usage);
+        return value;
     }
 
     private static String revision(String value) {
