@@ -159,7 +159,7 @@ describe("global search", () => {
   it("offers See all N devices and carries the term to the Devices screen", async () => {
     search(json({ error: "ACTION_REFUSED" }, 403));
     const link = await screen.findByText("See all 4 devices");
-    expect(link).toHaveAttribute("href", "?screen=inventory&device_search=APOLLO");
+    expect(link).toHaveAttribute("href", "/m/inventory/devices?device_search=APOLLO");
   });
 
   it("names what a refused search cannot find instead of a bare 'restricted'", async () => {

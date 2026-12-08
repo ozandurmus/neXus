@@ -123,8 +123,8 @@ describe("ChangeFeedPanel", () => {
     expect(within(items[2]).getByText("Overwatch job").closest("[data-pill]")).toHaveAttribute("data-pill", "neutral");
     // the folded jobs line names the job type in words and links to the jobs of that type
     expect(within(items[2]).getByText(/Check Point log collection · 47 jobs/)).toBeInTheDocument();
-    expect(within(items[2]).getByRole("link", { name: "Jobs of this type" })).toHaveAttribute("href", "?screen=operations&tab=jobs&job_type=cp_system_log_collect");
-    expect(within(items[0]).getByRole("link", { name: "Job" })).toHaveAttribute("href", "?screen=operations&tab=jobs&job=j-log");
+    expect(within(items[2]).getByRole("link", { name: "Jobs of this type" })).toHaveAttribute("href", "/m/operations/jobs?job_type=cp_system_log_collect");
+    expect(within(items[0]).getByRole("link", { name: "Job" })).toHaveAttribute("href", "/m/operations/jobs?job=j-log");
     // an event that carries a rule id opens the rule in Policy > Changes, not only the policy
     expect(within(items[3]).getByRole("link", { name: "Rule history" })).toHaveAttribute("href", "?screen=policy&policy_id=p1&rule=r1");
     expect(within(items[3]).queryByRole("link", { name: "Policy history" })).toBeNull();

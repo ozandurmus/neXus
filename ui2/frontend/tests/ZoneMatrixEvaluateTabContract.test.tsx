@@ -395,10 +395,10 @@ describe("EvaluateTab contract 7.1: Open in Policy, fail-closed Open in Trace, a
   it("evaluationWitnessTraceHref allows single IPv4 host over tcp/udp and fails closed on ranges, CIDRs, IPv6, port ranges, and non-TCP/UDP", () => {
     expect(
       evaluationWitnessTraceHref({ source_range: "192.0.2.10", destination_range: "192.0.2.25", service: "tcp/443" }),
-    ).toBe("?screen=trace&mode=path#tuple=192.0.2.10,192.0.2.25,tcp,443");
+    ).toBe("/m/policy/trace?mode=path#tuple=192.0.2.10,192.0.2.25,tcp,443");
     expect(
       evaluationWitnessTraceHref({ source_range: "198.51.100.1", destination_range: "203.0.113.9", service: "udp/53" }),
-    ).toBe("?screen=trace&mode=path#tuple=198.51.100.1,203.0.113.9,udp,53");
+    ).toBe("/m/policy/trace?mode=path#tuple=198.51.100.1,203.0.113.9,udp,53");
 
     const invalidCases: EvaluationWitness[] = [
       { source_range: "192.0.2.10-192.0.2.20", destination_range: "192.0.2.25", service: "tcp/443" },
@@ -446,7 +446,7 @@ describe("EvaluateTab contract 7.1: Open in Policy, fail-closed Open in Trace, a
 
     const traceLink = within(detail).getByTestId("evaluate-witness-trace-link");
     expect(traceLink).toHaveTextContent("Open in Trace");
-    expect(traceLink.getAttribute("href")).toBe("?screen=trace&mode=path#tuple=192.0.2.10,192.0.2.25,tcp,443");
+    expect(traceLink.getAttribute("href")).toBe("/m/policy/trace?mode=path#tuple=192.0.2.10,192.0.2.25,tcp,443");
     expect(traceLink.getAttribute("href")!.split("#")[0]).not.toContain("192.0.2");
   });
 

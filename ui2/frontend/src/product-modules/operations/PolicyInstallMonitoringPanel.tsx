@@ -102,17 +102,18 @@ export const POLICY_INSTALL_BANNER =
 
 /** Carries the `aiview` / `standard` view parameters of the current address onto an in-app link. */
 function withViewParams(href: string): string {
-  let extra = "";
   try {
     const here = new URLSearchParams(window.location.search);
     const out = new URL(href, "http://x.invalid");
     if (here.get("aiview") && !out.searchParams.has("aiview")) out.searchParams.set("aiview", here.get("aiview")!);
     if (here.get("standard") && !out.searchParams.has("standard")) out.searchParams.set("standard", here.get("standard")!);
-    extra = out.search;
+    if (href.startsWith("/")) {
+      return `${out.pathname}${out.search}${out.hash}`;
+    }
+    return out.search || href;
   } catch {
-    extra = href;
+    return href;
   }
-  return extra || href;
 }
 
 /** Deep links of one row: policy, changes and devices views for its target. `standard=1` keeps them out of the Estate shell. */

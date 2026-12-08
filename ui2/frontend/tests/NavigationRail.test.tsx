@@ -123,7 +123,8 @@ describe("the 232 px modular sidebar (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md §3
 
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Recovery" }));
     expect(window.localStorage.getItem(LAST_USED_MODULE_KEY)).toBe("recovery");
-    expect(window.location.search).toBe("?screen=backups");
+    expect(window.location.pathname).toBe("/m/recovery/fleet");
+    expect(window.location.search).toBe("");
   });
 
   it("hides ModuleSwitcher and business module rails when entitled_modules is empty, and hides Reports when canReadReports is false", () => {

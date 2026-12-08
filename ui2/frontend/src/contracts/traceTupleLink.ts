@@ -1,7 +1,7 @@
 /**
  * Deep link to Trace's Topology path mode carrying a flow four-tuple (`src`, `dst`, `protocol`, `port`).
  *
- * The tuple travels in the URL fragment (`?screen=trace&mode=path#tuple=<src>,<dst>,<tcp|udp>,<port>`), never in the
+ * The tuple travels in the URL fragment (`/m/policy/trace?mode=path#tuple=<src>,<dst>,<tcp|udp>,<port>`), never in the
  * query string: browsers do not send a URL fragment to the server, so flow source and destination addresses do not land
  * in ingress access logs or the server audit trail (AGENTS.md privacy and sensitive identity-reporting laws).
  *
@@ -27,7 +27,7 @@ export interface TraceTupleInput {
   readonly port: string | number;
 }
 
-const TRACE_PATH_BASE = "?screen=trace&mode=path";
+const TRACE_PATH_BASE = "/m/policy/trace?mode=path";
 const FRAGMENT_PREFIX = "#tuple=";
 /** Longest valid `#tuple=255.255.255.255,255.255.255.255,tcp,65535` is 48 characters; refuse over-long inputs up front. */
 const MAX_FRAGMENT_LENGTH = 64;

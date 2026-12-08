@@ -124,7 +124,7 @@ describe("Lane J: freshness card, categorical palette, Other vendors alignment, 
     expect(activity.textContent).toContain("Completed (24 h)1,424");
     expect(activity.textContent).toContain("Running now8 · oldest start UNKNOWN");
     expect(activity.textContent).not.toContain("oldest running none");
-    expect(within(card).getByRole("link", { name: /jobs/ })).toHaveAttribute("href", "?screen=operations&tab=jobs");
+    expect(within(card).getByRole("link", { name: /jobs/ })).toHaveAttribute("href", "/m/operations/jobs");
   });
 
   it("formats runningJobsSummary cleanly across unknown, zero, known-start and unknown-start cases", () => {

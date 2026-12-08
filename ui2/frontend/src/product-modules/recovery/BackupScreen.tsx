@@ -5,7 +5,7 @@ import { DeviationChip, ValidationChip, deviationState, isArchiveManifestComplet
 import { BackupStoreQuotaCard } from "./BackupStoreQuotaCard";
 import { BackupDeviationCard, MajorDeviationDrawer, majorDeviceIds } from "./BackupDeviationCard";
 import { bytesTitle, formatBytes } from "../../ui-kit/bytes";
-import { urlParam } from "../../app-shell/urlParams";
+import { URL_CHANGE_EVENT, urlParam } from "../../app-shell/urlParams";
 import { relativeAge } from "../../ui-kit/time";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
@@ -1263,9 +1263,23 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
   const [devices, setDevices] = useState<DeviceSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  // `q` carries a filter from other screens (the cluster context strip); `artefact=none` from the Overview tile.
-  const [search, setSearch] = useState(() => urlParam("q") ?? "");
+  // Opaque `device_id` / `cluster_ref` carry cross-module filters (§6.1); `q` supports local filter links; `artefact=none` from Home.
+  const initialFilterFromUrl = () => urlParam("device_id") ?? urlParam("cluster_ref") ?? urlParam("q") ?? "";
+  const [search, setSearch] = useState(initialFilterFromUrl);
   const [show, setShow] = useState<Show>(() => (urlParam("artefact") === "none" ? "without_archive" : "all"));
+  useEffect(() => {
+    const syncUrlFilters = () => {
+      const nextFilter = initialFilterFromUrl();
+      if (nextFilter) setSearch(nextFilter);
+      if (urlParam("artefact") === "none") setShow("without_archive");
+    };
+    window.addEventListener("popstate", syncUrlFilters);
+    window.addEventListener(URL_CHANGE_EVENT, syncUrlFilters);
+    return () => {
+      window.removeEventListener("popstate", syncUrlFilters);
+      window.removeEventListener(URL_CHANGE_EVENT, syncUrlFilters);
+    };
+  }, []);
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [search, show]);
   const firstPage = useCallback(() => setPage(0), []);

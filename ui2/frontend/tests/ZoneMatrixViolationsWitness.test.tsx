@@ -200,7 +200,7 @@ describe("Zone matrix Violations: Open in Trace", () => {
     const { shown } = await show();
     const link = within(shown).getByTestId("witness-trace-link");
     expect(link).toHaveTextContent("Open in Trace");
-    expect(link.getAttribute("href")).toBe("?screen=trace&mode=path#tuple=198.51.100.17,198.51.100.200,udp,53");
+    expect(link.getAttribute("href")).toBe("/m/policy/trace?mode=path#tuple=198.51.100.17,198.51.100.200,udp,53");
     expect(link.getAttribute("href")!.split("#")[0]).not.toContain("198.51.100");
     expect(within(shown).getByTestId("witness-tuple")).toBeInTheDocument();
   });

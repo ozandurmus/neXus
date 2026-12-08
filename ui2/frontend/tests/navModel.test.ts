@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEGACY_ADMIN_TABS, rewriteLegacyRoute } from "../src/app-shell/legacyRoutes";
+import { LEGACY_ADMIN_TABS, rewriteLegacyRoute, rewriteToCanonicalUrl } from "../src/app-shell/legacyRoutes";
 import {
   ADMIN_SECTIONS,
   MODULE_RAILS,
@@ -34,8 +34,8 @@ describe("the modular navigation model (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md Â
       SCREEN_IDS.filter((s) => s !== "configuration").sort(),
     );
 
-    expect(SHELL_HOME_ITEM).toMatchObject({ id: "overview", label: "Home", href: "?screen=overview" });
-    expect(SHELL_REPORTS_ITEM).toMatchObject({ id: "reports", label: "Reports", href: "?screen=reports" });
+    expect(SHELL_HOME_ITEM).toMatchObject({ id: "overview", label: "Home", href: "/home", legacyHref: "?screen=overview" });
+    expect(SHELL_REPORTS_ITEM).toMatchObject({ id: "reports", label: "Reports", href: "/reports", legacyHref: "?screen=reports" });
     expect(MODULE_SWITCHER_ITEMS.map((m) => [m.id, m.label])).toEqual([
       ["inventory", "Inventory"],
       ["policy", "Policy Manager"],
@@ -101,11 +101,15 @@ describe("the lit entry and active rail item", () => {
     expect(activeRailItemId(screen, `?screen=${screen}`, { canViewEngineeringSurfaces: true })).toBeTruthy();
   });
 
-  it("every leaf's own address lights that leaf", () => {
+  it("every leaf's canonical href and legacyHref light that leaf", () => {
     for (const leaf of NAV_LEAVES) {
-      const screen = new URLSearchParams(leaf.href).get("screen");
-      expect(isScreenId(screen)).toBe(true);
-      expect(activeLeafId(screen as ScreenId, leaf.href)).toBe(leaf.id);
+      const parsed = new URL(leaf.href, "http://overwatch.local/");
+      const resolved = rewriteToCanonicalUrl(parsed.pathname, parsed.search);
+      expect(isScreenId(resolved.screen)).toBe(true);
+      expect(activeLeafId(resolved.screen, parsed.search, parsed.pathname)).toBe(leaf.id);
+
+      const legacyResolved = rewriteToCanonicalUrl("/", leaf.legacyHref);
+      expect(legacyResolved.leafId).toBe(leaf.id);
     }
   });
 

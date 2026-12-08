@@ -129,7 +129,7 @@ for (const screen of SCREEN_IDS) {
     await visit(page, `screen=${screen}`, headings[screen]);
     await screenHasData(page, screen, safety.checkpoint);
     if (screen === "configuration") {
-      expect(new URL(page.url()).searchParams.get("screen"), "Legacy Configuration routes to Devices").toBe("inventory");
+      expect(new URL(page.url()).pathname, "Legacy Configuration routes to Devices").toBe("/m/inventory/devices");
     }
     await safety.checkpoint();
   });

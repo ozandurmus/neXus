@@ -8,11 +8,10 @@ import { SubContextBar } from "./app-shell/SubContextBar";
 import { WallBar } from "./app-shell/WallBar";
 import { reloadOnceForStaleChunk } from "./app-shell/chunkReload";
 import { resolveSignInEntry, writeLastUsedModule } from "./app-shell/lastModule";
-import { rewriteLegacyRoute } from "./app-shell/legacyRoutes";
+import { rewriteToCanonicalUrl } from "./app-shell/legacyRoutes";
 import {
   activeLeafId,
   activeRailItemId,
-  resolveRouteOwner,
   subContextItemsFor,
 } from "./app-shell/navModel";
 import {
@@ -27,9 +26,11 @@ import { PRODUCT_NAME } from "./brand/product";
 import {
   PRODUCT_MODULE_DISPLAY_NAMES,
   isActiveBusinessModuleId,
+  isBusinessModuleId,
   parseEntitledModules,
+  type ProductModuleId,
 } from "./contracts/modules";
-import { isScreenId, type ScreenId } from "./contracts/screens";
+import type { ScreenId } from "./contracts/screens";
 import { PreviewBanner } from "./preview/PreviewBanner";
 import { registerClusterFailoverPanel } from "./shared-domain/moduleSlots";
 import { PanelErrorBoundary } from "./ui-kit/PanelErrorBoundary";
@@ -139,39 +140,17 @@ const PREVIEW_SCREENS: Record<ScreenId, ComponentType> = {
   support_bundles: SupportBundlesPreview,
 };
 
-export function screenFromSearch(search: string): { readonly screen: ScreenId; readonly preview: boolean } {
-  const rewritten = rewriteLegacyRoute(search);
-  if (rewritten !== null) {
-    search = rewritten;
-    if (typeof window !== "undefined") window.history.replaceState(null, "", `?${rewritten}`);
+/** Resolves any legacy query string (or canonical path) to its active `ScreenId` and preview state, rewriting `window.location` in place. */
+export function screenFromSearch(
+  search: string,
+  pathname = "/",
+): { readonly screen: ScreenId; readonly preview: boolean } {
+  const hash = typeof window !== "undefined" ? window.location.hash : "";
+  const resolved = rewriteToCanonicalUrl(pathname, search, hash);
+  if (resolved.rewritten && typeof window !== "undefined") {
+    window.history.replaceState(null, "", resolved.href);
   }
-  const params = new URLSearchParams(search);
-  const preview = params.get("preview");
-  if (isScreenId(preview)) return { screen: preview, preview: true };
-  const screen = params.get("screen");
-  if ((screen === "configuration" || screen === "devices") && typeof window !== "undefined") {
-    params.set("screen", "inventory");
-    if (screen === "configuration" && (params.get("device_id") || params.get("cluster_ref"))) {
-      params.set("tab", "configuration");
-    }
-    window.history.replaceState(null, "", `?${params.toString()}`);
-    return { screen: "inventory", preview: false };
-  }
-  if (
-    screen === "administration" &&
-    params.get("tab") === "collection" &&
-    params.get("section") === "event-trigger" &&
-    typeof window !== "undefined"
-  ) {
-    params.set("screen", "operations");
-    params.set("tab", "event-trigger");
-    params.delete("section");
-    window.history.replaceState(null, "", `?${params.toString()}`);
-    return { screen: "operations", preview: false };
-  }
-  if (isScreenId(screen)) return { screen, preview: false };
-  if (!screen && params.get("job")) return { screen: "operations", preview: false };
-  return { screen: "overview", preview: false };
+  return { screen: resolved.screen, preview: resolved.preview };
 }
 
 export function App({
@@ -223,14 +202,16 @@ export function App({
   }, []);
 
   const rawSearch = !initialRef.current.navigated && searchProp !== undefined ? searchProp : liveSearch;
-  const pathname = !initialRef.current.navigated && pathnameProp !== undefined ? pathnameProp : livePathname;
+  const rawPathname = !initialRef.current.navigated
+    ? pathnameProp ?? (searchProp !== undefined ? "/" : livePathname)
+    : livePathname;
 
   // Sign-in entry rule (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 3.1):
   // evaluated once on initial bare-root arrival so Home never flashes before redirecting to an entitled last-used module,
-  // and explicit subsequent navigation to Home (`?screen=overview`) stays on Home.
+  // and explicit subsequent navigation to Home (`/home` or `?screen=overview`) stays on Home.
   if (!initialRef.current.entryEvaluated && !initialRef.current.navigated) {
     initialRef.current.entryEvaluated = true;
-    const landing = resolveSignInEntry(pathname, rawSearch, session?.entitledModules);
+    const landing = resolveSignInEntry(rawPathname, rawSearch, session?.entitledModules);
     initialRef.current.entryRedirectHref = landing.redirectHref;
   }
   const pendingEntryHref = !initialRef.current.navigated ? initialRef.current.entryRedirectHref : null;
@@ -241,32 +222,44 @@ export function App({
     }
   }, [pendingEntryHref]);
 
-  const search = pendingEntryHref ?? rawSearch;
+  const effectivePathname = pendingEntryHref ? pendingEntryHref.split("?")[0] || "/" : rawPathname;
+  const effectiveSearch = pendingEntryHref
+    ? pendingEntryHref.includes("?")
+      ? `?${pendingEntryHref.split("?")[1]}`
+      : ""
+    : rawSearch;
+  const currentHash = typeof window !== "undefined" ? window.location.hash : "";
 
-  const deviceId = pathname.startsWith("/devices/") ? pathname.substring("/devices/".length) : "";
+  const resolved = rewriteToCanonicalUrl(effectivePathname, effectiveSearch, currentHash);
+  if (resolved.rewritten && !pendingEntryHref && typeof window !== "undefined") {
+    const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (currentHref !== resolved.href) {
+      window.history.replaceState(null, "", resolved.href);
+      if (!initialRef.current.navigated) {
+        initialRef.current.pathname = resolved.pathname;
+        initialRef.current.search = resolved.search;
+      }
+    }
+  }
+
+  const pathname = resolved.pathname;
+  const search = resolved.search;
+  const screen = resolved.screen;
+  const preview = resolved.preview;
+  const deviceId = resolved.deviceWorkspaceId ?? "";
   const isDeviceWorkspace = deviceId !== "";
+  const routeOwner = resolved.owner;
 
-  const { screen: searchScreen, preview } = isDeviceWorkspace
-    ? { screen: "inventory" as ScreenId, preview: false }
-    : screenFromSearch(search);
-  const screen: ScreenId = isDeviceWorkspace
-    ? "inventory"
-    : pathname === "/compliance" || pathname === "/compliance/"
-      ? "compliance"
-      : pathname === "/backups" || pathname === "/backups/"
-        ? "backups"
-        : pathname === "/home" || pathname === "/home/"
-          ? "overview"
-          : searchScreen;
-
-  const routeOwner = resolveRouteOwner(screen, search);
   const hasExplicitEntitlements = session !== null && session.entitledModules !== undefined;
+  // Reserved `change` (`/m/change/*`) is always refused fail-closed until Step 10 freezes and mounts it;
+  // active business modules are refused when absent from the session's server-computed `entitled_modules`.
   const entitledModules = hasExplicitEntitlements ? parseEntitledModules(session.entitledModules) : null;
   const moduleAccessDenied =
     !preview &&
-    entitledModules !== null &&
-    isActiveBusinessModuleId(routeOwner) &&
-    !entitledModules.includes(routeOwner);
+    (routeOwner === "change"
+      || (entitledModules !== null
+        && isActiveBusinessModuleId(routeOwner)
+        && !entitledModules.includes(routeOwner)));
 
   // Persist last-used business module whenever viewing an entitled business module (never when denied or in preview).
   useEffect(() => {
@@ -283,6 +276,7 @@ export function App({
   return (
     <DisplayModeProvider search={search}>
       <AppViewport
+        pathname={pathname}
         search={search}
         screen={screen}
         preview={preview}
@@ -298,6 +292,7 @@ export function App({
 }
 
 function AppViewport({
+  pathname,
   search,
   screen,
   preview,
@@ -308,24 +303,26 @@ function AppViewport({
   Product,
   Preview,
 }: {
+  readonly pathname: string;
   readonly search: string;
   readonly screen: ScreenId;
   readonly preview: boolean;
   readonly isDeviceWorkspace: boolean;
   readonly deviceId: string;
-  readonly routeOwner: ReturnType<typeof resolveRouteOwner>;
+  readonly routeOwner: ProductModuleId;
   readonly moduleAccessDenied: boolean;
   readonly Product: ComponentType;
   readonly Preview: ComponentType;
 }) {
   const session = useSession();
   const wallMode = isWall(search);
-  const railId = activeRailItemId(screen, search, session);
-  const leafId = activeLeafId(screen, search);
+  const railId = activeRailItemId(screen, search, session, pathname);
+  const leafId = activeLeafId(screen, search, pathname);
   const subContextItems =
     !wallMode && !isDeviceWorkspace && !preview && !moduleAccessDenied
       ? subContextItemsFor(railId, session)
       : [];
+  const activeFromOwner: Exclude<ProductModuleId, "change"> = routeOwner === "change" ? "shell" : routeOwner;
 
   return (
     <Box
@@ -339,7 +336,7 @@ function AppViewport({
         {wallMode ? <WallBar /> : null}
         {!isDeviceWorkspace && preview && <PreviewBanner />}
         {!wallMode && !preview && (
-          <CrossModuleReturnBar search={search} currentOwner={routeOwner} session={session} />
+          <CrossModuleReturnBar search={search} currentOwner={activeFromOwner} session={session} />
         )}
         {subContextItems.length > 1 && (
           <SubContextBar items={subContextItems} activeLeaf={leafId} />
@@ -347,11 +344,11 @@ function AppViewport({
         <Box
           component="main"
           onClick={(e) => {
-            handleInAppLinkClick(e, { fromModule: routeOwner });
+            handleInAppLinkClick(e, { fromModule: activeFromOwner });
           }}
           sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
         >
-          {moduleAccessDenied && isActiveBusinessModuleId(routeOwner) ? (
+          {moduleAccessDenied && isBusinessModuleId(routeOwner) ? (
             <ScreenRoot>
               <ScreenHeader
                 title={PRODUCT_MODULE_DISPLAY_NAMES[routeOwner]}

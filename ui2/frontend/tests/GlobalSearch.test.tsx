@@ -37,8 +37,8 @@ it("debounces and groups devices, settings, and evidence with their target links
   await waitFor(() => expect(screen.getByText("Settings")).toBeInTheDocument());
   expect(screen.getByText("Evidence")).toBeInTheDocument();
   expect(screen.getByText("Devices")).toBeInTheDocument();
-  expect(screen.getByRole("option", { name: /Primary DNS/ })).toHaveAttribute("href", "?screen=configuration&device_id=opaque-001");
-  expect(screen.getByRole("option", { name: /job-123/ })).toHaveAttribute("href", "?screen=operations&tab=jobs&q=job-123");
+  expect(screen.getByRole("option", { name: /Primary DNS/ })).toHaveAttribute("href", "/m/inventory/devices?device_id=opaque-001&tab=configuration");
+  expect(screen.getByRole("option", { name: /job-123/ })).toHaveAttribute("href", "/m/operations/jobs?q=job-123");
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(within(screen.getByRole("listbox")).getAllByRole("option").some(option => option.getAttribute("aria-selected") === "true")).toBe(true);
 });
@@ -88,7 +88,7 @@ it("groups IP matches with counts, route details and policy usage, then pages on
   await waitFor(() => expect(screen.getByText("Interfaces (1)")).toBeInTheDocument());
   expect(screen.getByText("Routes (2)")).toBeInTheDocument();
   expect(screen.getByText("Policy objects (1)")).toBeInTheDocument();
-  expect(screen.getByRole("option", { name: /used in 3 rules/ })).toHaveAttribute("href", "?screen=policy&tab=objects&policy_id=policy-1");
+  expect(screen.getByRole("option", { name: /used in 3 rules/ })).toHaveAttribute("href", "/m/policy/rules?tab=objects&policy_id=policy-1");
   expect(screen.getByRole("option", { name: /192.0.2.0\/24/ })).toHaveTextContent("VS-ROMEO-01 · VRF-ROMEO-01 · 192.0.2.1 · eth0 · static");
   fireEvent.click(screen.getByRole("button", { name: "Show more routes" }));
   await waitFor(() => expect(calls).toContain("/api/v2/search?q=192.0.2.10&limit=20&group=routes&offset=1"));
@@ -118,9 +118,9 @@ const option = (name: string | RegExp) => screen.queryByRole("option", { name })
 
 it("finds a menu page by name and opens its nav address", async () => {
   for (const [term, label, href, sub] of [
-    ["zone", "Zone matrix", "?screen=zone_matrix", "Policy Manager"],
-    ["event", "Event trigger", "?screen=operations&tab=event-trigger", "Administration"],
-    ["audit", "Audit log", "?screen=administration&tab=audit", "Administration"],
+    ["zone", "Zone matrix", "/m/policy/zone-matrix", "Policy Manager"],
+    ["event", "Event trigger", "/admin/collection?section=event-trigger", "Administration"],
+    ["audit", "Audit log", "/admin/audit", "Administration"],
   ]) {
     searchFor(term);
     const row = await screen.findByRole("option", { name: new RegExp(label) });
@@ -154,8 +154,8 @@ it("hides a page whose plane the session lacks, keeps pages without a plane, and
     cleanup(); vi.unstubAllGlobals();
   }
   for (const session of [null, grants({ permissions: [] })]) {
-    for (const [term, label, href] of [["zone", /Zone matrix/, "?screen=zone_matrix"], ["rule object", /Rule object usage/, "?screen=rule_usage"],
-      ["cutover", /Cutover impact/, "?screen=cutover"], ["policy", /^Policy(?! installation)/, "?screen=policy"]] as const) {
+    for (const [term, label, href] of [["zone", /Zone matrix/, "/m/policy/zone-matrix"], ["rule object", /Rule object usage/, "/m/policy/rule-usage"],
+      ["cutover", /Cutover impact/, "/m/policy/cutover"], ["policy", /^Policy(?! installation)/, "/m/policy/rules"]] as const) {
       searchFor(term, session);
       expect(await screen.findByRole("option", { name: label })).toHaveAttribute("href", href);
       cleanup(); vi.unstubAllGlobals();
@@ -167,7 +167,7 @@ it("marks a locked page, never hides it, and drops the mark with the grant", asy
   searchFor("audit", grants({ canReadAdministration: false }));
   const locked = await screen.findByRole("option", { name: /Audit log/ });
   expect(locked).toHaveTextContent("Administration · locked");
-  expect(locked).toHaveAttribute("href", "?screen=administration&tab=audit");
+  expect(locked).toHaveAttribute("href", "/admin/audit");
   cleanup(); vi.unstubAllGlobals();
   searchFor("audit", grants({ canReadAdministration: true }));
   const open = await screen.findByRole("option", { name: /Audit log/ });
@@ -181,13 +181,14 @@ it("caps screens at five, says what it hides, and still lists the devices", asyn
   searchFor("o");
   await screen.findByText("Devices");
   const options = within(screen.getByRole("listbox")).getAllByRole("option");
-  const screens = options.filter(o => (o.getAttribute("href") ?? "").startsWith("?screen=") && !(o.getAttribute("href") ?? "").includes("device_id"));
+  const leafHrefSet = new Set(NAV_LEAVES.map(l => l.href));
+  const screens = options.filter(o => leafHrefSet.has(o.getAttribute("href") ?? ""));
   expect(screens).toHaveLength(5);
   expect(screens.map(o => o.getAttribute("href"))).toEqual(NAV_LEAVES.filter(l => l.label.toLowerCase().includes("o")).slice(0, 5).map(l => l.href));
   const caption = screen.getByText(`+${total - 5} more screens, refine the search`);
   expect(caption.closest("[role=option]")).toBeNull();
   expect(caption.closest("a")).toBeNull();
-  expect(options.some(o => o.getAttribute("href") === "?screen=inventory&device_id=opaque-001")).toBe(true);
+  expect(options.some(o => o.getAttribute("href") === "/m/inventory/devices?device_id=opaque-001")).toBe(true);
 });
 
 it("never offers the Delivery plan to a session without the engineering-visibility flag", async () => {
@@ -196,13 +197,13 @@ it("never offers the Delivery plan to a session without the engineering-visibili
   expect(within(screen.getByRole("listbox")).queryByRole("option", { name: /Delivery plan/ })).toBeNull();
   cleanup(); vi.unstubAllGlobals();
   searchFor("Delivery plan", grants({ canViewEngineeringSurfaces: true }));
-  expect(await screen.findByRole("option", { name: /Delivery plan/ })).toHaveAttribute("href", "?screen=administration&tab=product");
+  expect(await screen.findByRole("option", { name: /Delivery plan/ })).toHaveAttribute("href", "/admin/product");
 });
 
 it("filters screen hits strictly by entitled_modules and canReadReports when present", async () => {
   const recoveryOnly = grants({ entitledModules: ["recovery"], canReadReports: false, canViewEngineeringSurfaces: false });
   searchFor("Backups", recoveryOnly);
-  expect(await screen.findByRole("option", { name: /Backups/ })).toHaveAttribute("href", "?screen=backups");
+  expect(await screen.findByRole("option", { name: /Backups/ })).toHaveAttribute("href", "/m/recovery/fleet");
   cleanup(); vi.unstubAllGlobals();
 
   searchFor("Zone matrix", recoveryOnly);
@@ -218,11 +219,12 @@ it("filters screen hits strictly by entitled_modules and canReadReports when pre
 it("reaches every menu page by its exact label, first among the screens", async () => {
   expect(new Set(NAV_LEAVES.map(l => l.href)).size).toBe(NAV_LEAVES.length);
   // The Delivery plan is an engineering surface: search lists it for a session with the Engineering plane only.
+  const leafHrefSet = new Set(NAV_LEAVES.map(l => l.href));
   for (const leaf of NAV_LEAVES.filter(l => !l.engineeringOnly)) {
     searchFor(leaf.label, grants());
     await screen.findByRole("listbox");
     const first = within(screen.getByRole("listbox")).getAllByRole("option")
-      .find(o => (o.getAttribute("href") ?? "").startsWith("?screen=") && !(o.getAttribute("href") ?? "").includes("device_id"));
+      .find(o => leafHrefSet.has(o.getAttribute("href") ?? ""));
     expect(first?.getAttribute("href"), leaf.label).toBe(leaf.href);
     cleanup(); vi.unstubAllGlobals();
   }

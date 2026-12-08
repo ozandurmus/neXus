@@ -48,13 +48,13 @@ const item = (controlId: string, displayStatus: string, severity = "HIGH") => ({
 describe("the device header's Compliance pill lands on that device's checks (item 1)", () => {
   it("links to ?device=<id> when the device has checks, and keeps the vendor critical-failures list when it has none", () => {
     const checked = complianceFact({ items: [item("c1", "FAIL", "CRITICAL"), item("c2", "PASS")] }, { configurationRead: true, vendor: "check_point", deviceId: "dev-1" })!;
-    expect(checked.href).toBe("?screen=compliance&device=dev-1");
+    expect(checked.href).toBe("/m/inventory/compliance?device=dev-1");
     expect(checked.label).toBe("Compliance 1 critical failing · 2 checked");
     const none = complianceFact({ items: [item("c1", "NOT_APPLICABLE")] }, { configurationRead: true, vendor: "check_point", deviceId: "dev-1" })!;
-    expect(none.href).toBe("?screen=compliance&result=fail&severity=critical&vendor=check_point");
+    expect(none.href).toBe("/m/inventory/compliance?result=fail&severity=critical&vendor=check_point");
     expect(none.label).toBe("Compliance · Not assessed");
     // no device id: the vendor list, as before
-    expect(complianceFact({ items: [item("c1", "PASS")] }, { configurationRead: true, vendor: "palo_alto" })!.href).toBe("?screen=compliance&result=fail&severity=critical&vendor=palo_alto");
+    expect(complianceFact({ items: [item("c1", "PASS")] }, { configurationRead: true, vendor: "palo_alto" })!.href).toBe("/m/inventory/compliance?result=fail&severity=critical&vendor=palo_alto");
   });
 
   it("reads one device's checks by control id, with NOT_APPLICABLE left out and any non-verdict as a check without evidence", () => {
@@ -136,7 +136,7 @@ const diffOverview = (over: Partial<OverviewView["exceptions"]["cluster_diff"]> 
 describe("the cluster header's Members compared pill (item 3)", () => {
   it("words the setting count for a listed cluster, 'differ' for one named without its count, 'no differences' only when every cluster was comparable", () => {
     const listed = clusterCompareFact(diffOverview(), "CLS-APOLLO-01")!;
-    expect(listed).toMatchObject({ label: "Members compared · 7 settings differ", tone: "warn", href: "?screen=inventory&cluster_ref=CLS-APOLLO-01&tab=configuration" });
+    expect(listed).toMatchObject({ label: "Members compared · 7 settings differ", tone: "warn", href: "/m/inventory/devices?cluster_ref=CLS-APOLLO-01&tab=configuration" });
     expect(listed.title).toMatch(/^2 sections: DNS · NTP · compared 2026-10-18/);
     expect(clusterCompareFact(diffOverview({ rows: [{ cluster_ref: "CLS-APOLLO-01", diff_section_count: 1, diff_setting_count: 1, diff_sections: ["DNS"], computed_at: "2026-10-18T03:00:00Z" }] }), "CLS-APOLLO-01")!.label).toBe("Members compared · 1 setting differs");
     // UI review 2026-11-05, B5: a difference is amber, agreement stays grey
@@ -164,7 +164,7 @@ describe("the cluster header's Members compared pill (item 3)", () => {
     await waitFor(() => expect(Array.from(row.querySelectorAll("[data-fact]")).map((p) => p.textContent)).toEqual([
       "Compliance · Not assessed", "Config unchanged", "Members compared · 7 settings differ", "Backup M1 · no archive", "Backup M2 · no archive", "Readiness · Not read yet",
     ]));
-    expect(within(row).getByRole("link", { name: "Members compared · 7 settings differ" })).toHaveAttribute("href", "?screen=inventory&cluster_ref=CLS-APOLLO-01&tab=configuration");
+    expect(within(row).getByRole("link", { name: "Members compared · 7 settings differ" })).toHaveAttribute("href", "/m/inventory/devices?cluster_ref=CLS-APOLLO-01&tab=configuration");
   });
 });
 
@@ -260,7 +260,7 @@ describe("the Devices chrome while an object is open (item 2)", () => {
     fireEvent.click(within(header).getByRole("button", { name: "Fleet actions" }));
     const group = await screen.findByRole("group", { name: "Fleet actions" });
     expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["Lifecycle and security", "Export inventory", "Bulk Collect", "Read configuration, all"]);
-    expect(within(group).getByRole("link", { name: "Add device" })).toHaveAttribute("href", "?screen=administration");
+    expect(within(group).getByRole("link", { name: "Add device" })).toHaveAttribute("href", "/admin/registry");
     fireEvent.keyDown(group, { key: "Escape" });
     fireEvent.click(within(header).getByRole("button", { name: "← Fleet summary" }));
     expect(await screen.findByTestId("screen-header-title")).toBeInTheDocument();

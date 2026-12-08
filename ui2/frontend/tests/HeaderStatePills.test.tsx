@@ -48,7 +48,7 @@ describe("the fact words", () => {
     const fact = complianceFact({ items: items(3, 2, 50, 4, 8) }, { configurationRead: true, vendor: "check_point" })!;
     expect(fact.label).toBe("Compliance 3 critical failing · 59 checked");
     expect(fact.tone).toBe("bad");
-    expect(fact.href).toBe("?screen=compliance&result=fail&severity=critical&vendor=check_point");
+    expect(fact.href).toBe("/m/inventory/compliance?result=fail&severity=critical&vendor=check_point");
     expect(fact.title).toBe("50 passing · 5 failing · 4 without evidence");
   });
 
@@ -70,7 +70,7 @@ describe("the fact words", () => {
   });
 
   it("counts the distinct sections a configuration change touched, stays grey, and leaves out an unread configuration", () => {
-    expect(configChangedFact(configuration())).toMatchObject({ label: "Config changed · 2 sections", tone: "neutral", href: "?screen=inventory&change_state=changed" });
+    expect(configChangedFact(configuration())).toMatchObject({ label: "Config changed · 2 sections", tone: "neutral", href: "/m/inventory/devices?change_state=changed" });
     expect(configChangedFact(configuration({ change_deviation_summary: null }))).toMatchObject({ label: "Config changed" });
     expect(configChangedFact(configuration({ change_state: "unchanged" }))).toMatchObject({ label: "Config unchanged" });
     expect(configChangedFact(configuration({ change_state: "first_run" }))).toMatchObject({ label: "Config first read" });
@@ -92,7 +92,7 @@ describe("the fact words", () => {
   });
 
   it("words readiness as Ready / Not ready / Unknown with its age, Not read yet without a record, nothing without rows", () => {
-    expect(readinessFact([summaryRow("READY")], "CLS-ROMEO-01")).toMatchObject({ label: "Readiness Ready · 4 h ago", tone: "ok", href: "?screen=operations&cluster_ref=CLS-ROMEO-01" });
+    expect(readinessFact([summaryRow("READY")], "CLS-ROMEO-01")).toMatchObject({ label: "Readiness Ready · 4 h ago", tone: "ok", href: "/m/operations/ha?cluster_ref=CLS-ROMEO-01" });
     const notReady = readinessFact([summaryRow("NOT_READY")], "CLS-ROMEO-01")!;
     expect(notReady).toMatchObject({ label: "Readiness Not ready · 4 h ago", tone: "bad" });
     expect(notReady.title).toContain("Cluster state not ready");
@@ -105,7 +105,7 @@ describe("the fact words", () => {
     expect(readinessFact([vs, summaryRow("READY")], "CLS-ROMEO-01")?.label).toBe("Readiness Ready · 4 h ago");
     // R-04 / B1 / 2026-12-07: a Ready evaluation takes the one freshness scale's colour: warn past 24 h (never red on an age)
     const staleReady = readinessFact([summaryRow("READY", ago(31 * H))], "CLS-ROMEO-01")!;
-    expect(staleReady).toMatchObject({ label: "Readiness Ready · 31 h ago", tone: "warn", href: "?screen=operations&cluster_ref=CLS-ROMEO-01" });
+    expect(staleReady).toMatchObject({ label: "Readiness Ready · 31 h ago", tone: "warn", href: "/m/operations/ha?cluster_ref=CLS-ROMEO-01" });
     expect(staleReady.title).toContain("Stale (over 24 h)");
     const veryStale = readinessFact([summaryRow("READY", ago(80 * H))], "CLS-ROMEO-01")!;
     expect(veryStale).toMatchObject({ tone: "warn" });
@@ -148,9 +148,9 @@ describe("the device header's state row", () => {
     const r = await row();
     await waitFor(() => expect(pillTexts(r)).toEqual(["Compliance 3 critical failing · 59 checked", "Config changed · 2 sections", "Backup 8 h ago · Checked"]));
     // the device has checks, so its pill lands on the Compliance screen filtered to that device (Phase 2 follow-up)
-    expect(within(r).getByRole("link", { name: /^Compliance/ })).toHaveAttribute("href", "?screen=compliance&device=dev-1");
-    expect(within(r).getByRole("link", { name: /^Config changed/ })).toHaveAttribute("href", "?screen=inventory&change_state=changed");
-    expect(within(r).getByRole("link", { name: /^Backup/ })).toHaveAttribute("href", "?screen=backups&q=dev-1");
+    expect(within(r).getByRole("link", { name: /^Compliance/ })).toHaveAttribute("href", "/m/inventory/compliance?device=dev-1");
+    expect(within(r).getByRole("link", { name: /^Config changed/ })).toHaveAttribute("href", "/m/inventory/devices?change_state=changed");
+    expect(within(r).getByRole("link", { name: /^Backup/ })).toHaveAttribute("href", "/m/recovery/fleet?device_id=dev-1");
     expect(within(r).getByText(/^Compliance/)).toHaveStyle({ backgroundColor: m3.errorContainer });
     // no readiness on a standalone device; the read ages stay on the same row
     expect(within(r).queryByText(/^Readiness/)).toBeNull();
@@ -173,8 +173,8 @@ describe("the device header's state row", () => {
     await waitFor(() => expect(pillTexts(r)).toEqual(["Compliance · Not assessed", "Config unchanged", "Backup · no archive", "Readiness Not ready · 4 h ago"]));
     expect(within(r).getByText("Backup · no archive")).toHaveStyle({ backgroundColor: m3.warningContainer });
     expect(within(r).getByText(/^Readiness/)).toHaveStyle({ backgroundColor: m3.errorContainer });
-    expect(within(r).getByRole("link", { name: /^Readiness/ })).toHaveAttribute("href", "?screen=operations&cluster_ref=CLS-ROMEO-01");
-    expect(within(r).getByRole("link", { name: /^Backup/ })).toHaveAttribute("href", "?screen=backups&q=CLS-ROMEO-01");
+    expect(within(r).getByRole("link", { name: /^Readiness/ })).toHaveAttribute("href", "/m/operations/ha?cluster_ref=CLS-ROMEO-01");
+    expect(within(r).getByRole("link", { name: /^Backup/ })).toHaveAttribute("href", "/m/recovery/fleet?cluster_ref=CLS-ROMEO-01");
     // the certificate state is the last pill of the row, not an identity chip
     const chips = Array.from(r.querySelectorAll("[data-pill]")).map((c) => c.textContent);
     expect(chips.some((c) => /^Certificate expires in/.test(c ?? ""))).toBe(true);
@@ -252,8 +252,8 @@ describe("the cluster header's state row and its one Collect now", () => {
     await waitFor(() => expect(pillTexts(r)).toEqual([
       "Compliance 3 critical failing · 118 checked", "Config changed · M1 2 sections", "Backup M1 8 h ago · Checked", "Backup M2 9 h ago · NONE", "Readiness Ready · 4 h ago",
     ]));
-    expect(within(r).getByRole("link", { name: /^Readiness/ })).toHaveAttribute("href", "?screen=operations&cluster_ref=CLS-ROMEO-01");
-    expect(within(r).getByRole("link", { name: /^Backup M1/ })).toHaveAttribute("href", "?screen=backups&q=CLS-ROMEO-01");
+    expect(within(r).getByRole("link", { name: /^Readiness/ })).toHaveAttribute("href", "/m/operations/ha?cluster_ref=CLS-ROMEO-01");
+    expect(within(r).getByRole("link", { name: /^Backup M1/ })).toHaveAttribute("href", "/m/recovery/fleet?cluster_ref=CLS-ROMEO-01");
     expect(within(r).getByText(/^Readiness/)).toHaveStyle({ backgroundColor: m3.successContainer });
     // the plain Backups / Readiness links are not repeated once the pills carry them
     expect(within(r).queryByRole("link", { name: "Backups" })).toBeNull();
@@ -264,8 +264,8 @@ describe("the cluster header's state row and its one Collect now", () => {
     stub({ "/clusters/CLS-ROMEO-01/inventory": inventory });
     mount(<ClusterDetailPanels clusterRef="CLS-ROMEO-01" members={members} />);
     const header = await screen.findByTestId("entity-header");
-    await waitFor(() => expect(within(header).getByRole("link", { name: "Backups" })).toHaveAttribute("href", "?screen=backups&q=CLS-ROMEO-01"));
-    expect(within(header).getByRole("link", { name: "Readiness" })).toHaveAttribute("href", "?screen=operations&cluster_ref=CLS-ROMEO-01");
+    await waitFor(() => expect(within(header).getByRole("link", { name: "Backups" })).toHaveAttribute("href", "/m/recovery/fleet?cluster_ref=CLS-ROMEO-01"));
+    expect(within(header).getByRole("link", { name: "Readiness" })).toHaveAttribute("href", "/m/operations/ha?cluster_ref=CLS-ROMEO-01");
     expect(header.querySelectorAll("[data-fact]")).toHaveLength(0);
   });
 

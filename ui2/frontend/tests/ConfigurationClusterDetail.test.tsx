@@ -80,9 +80,9 @@ describe("Configuration cluster detail after the Fable review", () => {
     const m1 = container.querySelector('[data-member-chip="m1"]') as HTMLElement;
     expect(within(m1).getByText("PASSIVE")).toHaveAttribute("data-role", "PASSIVE");
     const strip = screen.getByRole("navigation", { name: "This cluster on other screens" });
-    expect(within(strip).getByRole("link", { name: "Backups" })).toHaveAttribute("href", "?screen=backups&q=CLS-ROMEO-01");
+    expect(within(strip).getByRole("link", { name: "Backups" })).toHaveAttribute("href", "/m/recovery/fleet?cluster_ref=CLS-ROMEO-01");
     // Configuration is a tab of the device screen now (PO 2026-09-25): the strip links the device screen itself.
-    expect(within(strip).getByRole("link", { name: "Device screen" })).toHaveAttribute("href", "?screen=inventory&cluster_ref=CLS-ROMEO-01");
+    expect(within(strip).getByRole("link", { name: "Device screen" })).toHaveAttribute("href", "/m/inventory/devices?cluster_ref=CLS-ROMEO-01");
     // Setting columns run M1, M2 as well.
     const heads = screen.getAllByRole("columnheader").map((h) => h.textContent);
     expect(heads.indexOf("FW-TANGO-01")).toBeLessThan(heads.indexOf("FW-TANGO-02"));

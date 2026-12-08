@@ -22,7 +22,7 @@ import { StaticRoutePreviewPanel } from "./StaticRoutePreviewPanel";
 import { ScriptExecutionPanel } from "./ScriptExecutionPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 import { EventTriggerStatusView } from "./eventtrigger/EventTriggerStatusView";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { URL_CHANGE_EVENT, navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { useJobWindow } from "../../app-shell/JobWindow";
 import { getJobStats, getCpFailoverRun, listCpFailoverSummary, listTargetSummaries, listFailoverIncidents, newBusinessHoursAckScope, runCpFailoverReadiness, targetSummaryAsDevice, type BusinessHoursAckScope, type CpFailoverSummary, type DeviceSummary, type FailoverIncidents } from "../../auth/adminApi";
 import { deriveClusterTitle } from "../../shared-domain/clusterTitle";
@@ -51,10 +51,54 @@ export function tabFromUrl(slug: string | null, jobId: string | null = null): { 
     case "health": return { tab: 2, pill: null };
     case "policy-install": return { tab: 3, pill: null };
     case "routes": return { tab: 4, pill: null };
+    case "scripts":
     case "script-execution": return { tab: 5, pill: null };
     case "event-trigger": return { tab: 6, pill: null };
     case "ha": return { tab: 0, pill: null };
     default: return jobId ? { tab: 1, pill: null } : { tab: 0, pill: null };
+  }
+}
+
+export function operationsRouteFromLocation(
+  pathname: string,
+  search: string,
+): { readonly tab: number; readonly pill: JobPill | null } {
+  const params = new URLSearchParams(search);
+  const tabSlug = params.get("tab");
+  const jobId = params.get("job");
+  if (pathname === "/m/operations/jobs") {
+    if (tabSlug === "queue") return { tab: 1, pill: "active" };
+    if (tabSlug === "history") return { tab: 1, pill: "finished" };
+    return { tab: 1, pill: null };
+  }
+  if (pathname === "/m/operations/health") {
+    return { tab: 2, pill: null };
+  }
+  if (pathname === "/m/operations/automation") {
+    return { tab: tabSlug === "scripts" || tabSlug === "script-execution" ? 5 : 4, pill: null };
+  }
+  if (pathname === "/m/policy/changes" && params.get("view") === "install") {
+    return { tab: 3, pill: null };
+  }
+  if (pathname === "/admin/collection" && params.get("section") === "event-trigger") {
+    return { tab: 6, pill: null };
+  }
+  if (pathname === "/m/operations/ha") {
+    return tabSlug ? tabFromUrl(tabSlug, jobId) : { tab: 0, pill: null };
+  }
+  return tabFromUrl(tabSlug, jobId);
+}
+
+function canonicalOperationsTabHref(tabIndex: number): string {
+  switch (tabIndex) {
+    case 1: return "/m/operations/jobs";
+    case 2: return "/m/operations/health";
+    case 3: return "/m/policy/changes?view=install";
+    case 4: return "/m/operations/automation?tab=routes";
+    case 5: return "/m/operations/automation?tab=scripts";
+    case 6: return "/admin/collection?section=event-trigger";
+    case 0:
+    default: return "/m/operations/ha";
   }
 }
 
@@ -180,28 +224,61 @@ export function OperationsScreen() {
   const selectedReadinessRow = selectedReadinessRows.find(row => row.unitId === expandedUnit)
     ?? selectedReadinessRows.find(row => row.unitId === row.clusterId);
 
-  const [initialRoute] = useState(() => tabFromUrl(urlParam("tab"), urlParam("job")));
+  const [initialRoute] = useState(() =>
+    typeof window === "undefined"
+      ? tabFromUrl(urlParam("tab"), urlParam("job"))
+      : operationsRouteFromLocation(window.location.pathname, window.location.search),
+  );
   const [tab, setTabState] = useState(initialRoute.tab);
   // A pill the screen asks of the Jobs table: the retired Queue / History routes on load, the Failed card's link later.
   const [pillRequest, setPillRequest] = useState<{ pill: JobPill; seq: number } | null>(initialRoute.pill ? { pill: initialRoute.pill, seq: 0 } : null);
-  useUrlParamSync("tab", (nextTab) => {
-    const nextRoute = tabFromUrl(nextTab, urlParam("job"));
+  useEffect(() => {
+    const syncFromLocation = () => {
+      const nextRoute = operationsRouteFromLocation(window.location.pathname, window.location.search);
+      setTabState(nextRoute.tab);
+      if (nextRoute.pill) {
+        setPillRequest((current) => ({ pill: nextRoute.pill!, seq: (current?.seq ?? 0) + 1 }));
+      }
+    };
+    window.addEventListener("popstate", syncFromLocation);
+    window.addEventListener(URL_CHANGE_EVENT, syncFromLocation);
+    return () => {
+      window.removeEventListener("popstate", syncFromLocation);
+      window.removeEventListener(URL_CHANGE_EVENT, syncFromLocation);
+    };
+  }, []);
+  useUrlParamSync("tab", () => {
+    const nextRoute = operationsRouteFromLocation(window.location.pathname, window.location.search);
     setTabState(nextRoute.tab);
     if (nextRoute.pill) {
       setPillRequest((current) => ({ pill: nextRoute.pill!, seq: (current?.seq ?? 0) + 1 }));
     }
   });
-  // The tab is part of the address (a job link needs `tab=jobs` beside `job=<id>`); replaced, never pushed.
-  const setTab = (next: number) => { setTabState(next); writeUrlParams({ tab: next === 0 ? null : TAB_SLUGS[next] }); };
+  // The tab is part of the address; replaced, never pushed.
+  const setTab = (next: number) => {
+    setTabState(next);
+    const currentPath = typeof window === "undefined" ? "/" : window.location.pathname;
+    if (currentPath.startsWith("/m/") || currentPath.startsWith("/admin/")) {
+      const targetHref = canonicalOperationsTabHref(next);
+      const [targetPath] = targetHref.split("?");
+      if (currentPath === targetPath && (next === 0 || next === 1 || next === 2)) {
+        writeUrlParams({ tab: null });
+      } else {
+        navigateTo(targetHref, "replace");
+      }
+    } else {
+      writeUrlParams({ tab: next === 0 ? null : TAB_SLUGS[next] });
+    }
+  };
   const openJobs = (pill: JobPill) => { setTab(1); setPillRequest((current) => ({ pill, seq: (current?.seq ?? 0) + 1 })); };
 
-  // A cluster header elsewhere in the product links here as ?screen=operations&cluster_ref=<ref>; preselect it.
+  // A cluster header elsewhere in the product links here as /m/operations/ha?cluster_ref=<ref>; preselect it.
   useEffect(() => {
     if (!clusters || clusters.length === 0 || selectedCluster) return;
     const ref = urlParam("cluster_ref");
     if (ref && clusters.some((c) => c.ref === ref)) {
       setSelectedCluster(ref);
-      setTab(0);
+      setTabState(0);
     }
   }, [clusters]);
 

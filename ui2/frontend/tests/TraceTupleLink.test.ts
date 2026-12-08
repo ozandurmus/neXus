@@ -12,9 +12,10 @@ afterEach(() => {
 describe("traceTupleHref and parseTraceTuple", () => {
   it("round-trips valid TCP and UDP IPv4 tuples in the URL fragment, never in the query string", () => {
     const tcpHref = traceTupleHref({ src: "192.0.2.10", dst: "198.51.100.20", protocol: "tcp", port: 443 });
-    expect(tcpHref).toBe("?screen=trace&mode=path#tuple=192.0.2.10,198.51.100.20,tcp,443");
+    expect(tcpHref).toBe("/m/policy/trace?mode=path#tuple=192.0.2.10,198.51.100.20,tcp,443");
     const tcpUrl = new URL(tcpHref, "http://localhost/");
-    expect(tcpUrl.search).toBe("?screen=trace&mode=path");
+    expect(tcpUrl.pathname).toBe("/m/policy/trace");
+    expect(tcpUrl.search).toBe("?mode=path");
     expect(tcpUrl.searchParams.get("tuple")).toBeNull();
     expect(parseTraceTuple(tcpUrl.hash)).toEqual({
       src: "192.0.2.10",
@@ -89,17 +90,20 @@ describe("traceTupleHref and parseTraceTuple", () => {
 
     expect(isInAppNavigationHref(href)).toBe(true);
     const canonical = canonicalizeAppUrl(href);
-    expect(canonical.search).toBe("?screen=trace&mode=path");
+    expect(canonical.pathname).toBe("/m/policy/trace");
+    expect(canonical.search).toBe("?mode=path");
     expect(canonical.hash).toBe("#tuple=192.0.2.10,198.51.100.20,tcp,22");
 
     window.history.replaceState(null, "", "/?screen=cutover&assessment=a1");
     navigateTo(href);
-    expect(window.location.search).toBe("?screen=trace&mode=path");
+    expect(window.location.pathname).toBe("/m/policy/trace");
+    expect(window.location.search).toBe("?mode=path");
     expect(window.location.hash).toBe("#tuple=192.0.2.10,198.51.100.20,tcp,22");
 
     // writeUrlParams updates query params without discarding an existing fragment.
     writeUrlParams({ mode: "lookup" });
-    expect(window.location.search).toBe("?screen=trace&mode=lookup");
+    expect(window.location.pathname).toBe("/m/policy/trace");
+    expect(window.location.search).toBe("?mode=lookup");
     expect(window.location.hash).toBe("#tuple=192.0.2.10,198.51.100.20,tcp,22");
 
     // In-app anchor click interception preserves the fragment end to end.
@@ -113,7 +117,8 @@ describe("traceTupleHref and parseTraceTuple", () => {
       const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
       Object.defineProperty(click, "target", { value: anchor });
       expect(handleInAppLinkClick(click)).toBe(true);
-      expect(window.location.search).toBe("?screen=trace&mode=path");
+      expect(window.location.pathname).toBe("/m/policy/trace");
+      expect(window.location.search).toBe("?mode=path");
       expect(window.location.hash).toBe("#tuple=192.0.2.10,198.51.100.20,tcp,22");
     } finally {
       document.body.removeChild(container);

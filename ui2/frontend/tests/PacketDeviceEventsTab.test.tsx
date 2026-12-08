@@ -87,7 +87,7 @@ describe("PacketDeviceEventsTab", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(4);
     const linked = rows[0]!;
-    expect(within(linked).getByRole("link", { name: "FW-TANGO-04" })).toHaveAttribute("href", "?screen=inventory&device_id=dev-cp-1&tab=logs");
+    expect(within(linked).getByRole("link", { name: "FW-TANGO-04" })).toHaveAttribute("href", "/m/inventory/devices?device_id=dev-cp-1&tab=logs");
     expect(within(linked).getByText("On the finding's hop")).toBeInTheDocument();
     expect(within(linked).getByText("cpwd: Process cpd restarted by watchdog")).toBeInTheDocument();
     expect(within(linked).getByText("15 Nov 01:13:30")).toBeInTheDocument();

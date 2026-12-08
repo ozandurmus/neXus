@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import ts from "typescript";
 import { ADMIN_PAGES, SCREEN_HEADINGS, TAB_COVERAGE } from "../src/app-shell/tabCoverage";
 import { NAV_LEAVES } from "../src/app-shell/navModel";
+import { validateCanonicalDeepLink } from "../src/contracts/links";
 
 // The ship's preview runs only the quick e2e suite; the full suite (every-tab.spec.ts) runs at night. On 2026-11-14 the
 // nightly run failed because the full suite still expected the "Devices" heading on the Lifecycle and security view after
@@ -21,7 +22,8 @@ function e2eVisits(): Map<string, string> {
 it("visits every navigation entry at its address under the heading the entry names", () => {
   const visits = e2eVisits();
   for (const leaf of NAV_LEAVES) {
-    const query = leaf.href.replace(/^\?/, "");
+    expect(validateCanonicalDeepLink(leaf.href).valid, `canonical href ${leaf.href}`).toBe(true);
+    const query = leaf.legacyHref.replace(/^\?/, "");
     const heading = visits.get(query);
     if (heading === leaf.label) continue;
     // An entry that opens a tab of a screen (Operations' children) is named as that tab; the e2e reaches it through the

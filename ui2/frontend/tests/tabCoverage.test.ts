@@ -57,10 +57,12 @@ it("covers each screen/tab-list/label pair in the actual navigation definitions"
   for (const row of TAB_COVERAGE) expect([...(actual.get(row.tabList) ?? [])].sort()).toEqual([...row.labels].sort());
   // The five pages, their headings and the navigation's own labels are the same words.
   expect(adminPages).toEqual(ADMIN_PAGES.map(p => p.heading));
-  expect(NAV_LEAVES.filter(l => l.screen === "administration").map(c => [c.label, c.href]))
-    .toEqual(ADMIN_PAGES.map(p => [p.heading, `?${p.query}`]));
+  expect(NAV_LEAVES.filter(l => l.screen === "administration").map(c => [c.label, c.href, c.legacyHref]))
+    .toEqual(ADMIN_PAGES.map(p => [p.heading, p.href, `?${p.query}`]));
   expect(SCREEN_HEADINGS.administration).toBe(ADMIN_PAGES[0].heading);
-  for (const row of TAB_COVERAGE.filter(r => r.screen === "administration")) expect(ADMIN_PAGES).toContainEqual({ query: row.query, heading: row.heading });
+  for (const row of TAB_COVERAGE.filter(r => r.screen === "administration")) {
+    expect(ADMIN_PAGES).toContainEqual({ href: row.href, query: row.query, heading: row.heading });
+  }
   const backups = sources["../src/product-modules/recovery/BackupScreen.tsx"];
   expect([...backups.matchAll(/\{chip\("[^"]+", "([^"]+)"/g)].map(m => m[1])).toEqual(BACKUP_SECTIONS);
 });

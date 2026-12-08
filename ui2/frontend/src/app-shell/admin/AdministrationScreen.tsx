@@ -13,7 +13,7 @@ import { RestrictedPanel } from "../../ui-kit/States";
 import { PanelErrorBoundary } from "../../ui-kit/PanelErrorBoundary";
 import { useEngineeringSurfaces } from "../actionAccess";
 import { LEGACY_ADMIN_TABS, type AdminGroupSlug } from "../legacyRoutes";
-import { useLocationSearch, writeUrlParams } from "../urlParams";
+import { useLocationPathname, useLocationSearch, navigateTo, writeUrlParams } from "../urlParams";
 import { CredentialsPanel } from "./CredentialsPanel";
 import { LocalIdentitiesPanel } from "./LocalIdentitiesPanel";
 import { SessionsPanel } from "./SessionsPanel";
@@ -210,24 +210,53 @@ function SectionBody({ section, locked }: { readonly section: AdminSectionDef; r
   );
 }
 
-/** One Administration page. `?screen=administration` alone opens Device registry; enrollment is the one place a device enters the product. */
+/** One Administration page. `/admin/registry` (or legacy `?screen=administration`) opens Device registry; enrollment is the one place a device enters the product. */
 export function AdministrationScreen() {
   // The address is the state: the page and the open tab are read from it on every change (a tab switch here, the
   // browser's Back and Forward, any in-app link), so the screen, its tab and the lit navigation entry stay in step.
+  const pathname = useLocationPathname();
   const search = useLocationSearch();
   const params = new URLSearchParams(search);
-  const route = resolveAdminRoute(params.get("tab"), params.get("section"), useEngineeringSurfaces());
+  const adminPathMatch = /^\/admin\/([^/]+)$/.exec(pathname);
+  const effectiveTab = adminPathMatch
+    ? decodeURIComponent(adminPathMatch[1])
+    : pathname === "/m/operations/health"
+      ? "platform"
+      : params.get("tab");
+  const effectiveSection =
+    pathname === "/m/operations/health"
+      ? params.get("section") ?? params.get("tab")
+      : params.get("section");
+  const route = resolveAdminRoute(effectiveTab, effectiveSection, useEngineeringSurfaces());
   const page = route.page;
   const addressTab = Math.max(0, page.sections.findIndex((s) => s.slug === route.section));
+  const locationKey = `${pathname}${search}`;
   // Where the address cannot be written (not a browser, or the history API refuses), the click still selects in memory.
-  const [picked, setPicked] = useState<{ readonly search: string; readonly page: AdminGroupSlug; readonly tab: number } | null>(null);
-  const tab = picked && picked.search === search && picked.page === page.slug ? picked.tab : addressTab;
+  const [picked, setPicked] = useState<{ readonly locationKey: string; readonly page: AdminGroupSlug; readonly tab: number } | null>(null);
+  const tab = picked && picked.locationKey === locationKey && picked.page === page.slug ? picked.tab : addressTab;
   const locked = useSectionLocked();
 
   const select = (next: number) => {
-    // The address names the open tab, so it is a shareable link and the navigation follows.
-    writeUrlParams({ screen: "administration", tab: page.slug, section: page.sections[next].slug });
-    setPicked({ search: typeof window === "undefined" ? search : window.location.search, page: page.slug, tab: next });
+    const nextSection = page.sections[next].slug;
+    if (adminPathMatch) {
+      const canonicalSlug = page.slug === "scheduled-jobs" ? "collection" : page.slug;
+      if (pathname !== `/admin/${canonicalSlug}`) {
+        navigateTo(`/admin/${canonicalSlug}?section=${encodeURIComponent(nextSection)}`, "replace");
+      } else {
+        writeUrlParams({ screen: null, tab: null, section: nextSection });
+      }
+    } else if (pathname === "/m/operations/health") {
+      if (nextSection === "log-fleet-findings" || nextSection === "log-rare-events") {
+        writeUrlParams({ screen: null, section: null, tab: nextSection });
+      } else {
+        navigateTo(`/admin/platform?section=${encodeURIComponent(nextSection)}`, "replace");
+      }
+    } else {
+      // Standalone unit-test mount at `/`: preserve query-string tab selection.
+      writeUrlParams({ screen: "administration", tab: page.slug, section: nextSection });
+    }
+    const nextKey = typeof window === "undefined" ? locationKey : `${window.location.pathname}${window.location.search}`;
+    setPicked({ locationKey: nextKey, page: page.slug, tab: next });
   };
   // Enrollment belongs to the registry list itself: its buttons show on Device management only, not beside Credentials.
   const enrollment = page.slug === "registry" && page.sections[tab]?.slug === "device-management";

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { screenFromSearch } from "../src/App";
 import { ADMIN_PAGE_ROUTES } from "../src/app-shell/admin/AdministrationScreen";
-import { ADMIN_GROUP_SLUGS, LEGACY_ADMIN_TABS, rewriteLegacyRoute } from "../src/app-shell/legacyRoutes";
+import { ADMIN_GROUP_SLUGS, LEGACY_ADMIN_TABS, rewriteLegacyRoute, rewriteToCanonicalUrl } from "../src/app-shell/legacyRoutes";
 import {
   ADMIN_SECTIONS,
   MODULE_RAILS,
@@ -30,6 +30,7 @@ import {
   recoveryBackupsHref,
   shellAdminHref,
   shellReportsHref,
+  validateCanonicalDeepLink,
   withHandoffParams,
 } from "../src/contracts/links";
 import {
@@ -143,9 +144,13 @@ const LEAF_OWNERS = uniqueMap(LEAF_OWNER_REGISTRY);
 const OPERATIONS_TAB_OWNERS = uniqueMap(OPERATIONS_TAB_OWNER_REGISTRY);
 const ADMIN_SECTION_OWNERS = uniqueMap(ADMIN_SECTION_OWNER_REGISTRY);
 
-/** Resolves any canonical query string (after legacy rewrite) to its single ProductModuleId owner. */
-function resolveQueryOwner(query: string): ProductModuleId | null {
-  const clean = query.replace(/^\/?\?/, "");
+/** Resolves any canonical or legacy URL (path + query) to its single ProductModuleId owner. */
+function resolveQueryOwner(rawHref: string): ProductModuleId | null {
+  if (rawHref.startsWith("/")) {
+    const parsed = new URL(rawHref, "http://overwatch.local/");
+    return rewriteToCanonicalUrl(parsed.pathname, parsed.search, parsed.hash).owner;
+  }
+  const clean = rawHref.replace(/^\/?\?/, "");
   const params = new URLSearchParams(clean);
   const screen = params.get("screen") ?? (params.get("job") ? "operations" : "overview");
   if (screen === "devices" || screen === "configuration") return "inventory";
@@ -158,6 +163,9 @@ function resolveQueryOwner(query: string): ProductModuleId | null {
   }
   if (screen === "administration") {
     const rawTab = params.get("tab") ?? "registry";
+    if ((rawTab === "collection" || rawTab === "scheduled-jobs") && params.get("section") === "event-trigger") {
+      return "shell";
+    }
     const tab = rawTab === "collection" ? "scheduled-jobs" : rawTab;
     const page = ADMIN_PAGE_ROUTES.find((p) => p.pageSlug === tab);
     if (!page) return null;
@@ -307,10 +315,13 @@ describe("OVERWATCH_MODULE_STRUCTURE_CONTRACT §2.2 exhaustiveness & uniqueness"
           id: r.id,
           label: r.label,
           canonicalPath: r.canonicalPath,
-          legacyHref: r.href,
+          legacyHref: r.legacyHref,
           screen: r.screen,
         })),
       ).toEqual(manifest.railEntries);
+      for (const r of rail) {
+        expect(r.href).toBe(r.canonicalPath);
+      }
     }
 
     // Switcher lists strictly entitled_modules in contract order
@@ -372,6 +383,9 @@ describe("OVERWATCH_MODULE_STRUCTURE_CONTRACT §2.2 exhaustiveness & uniqueness"
     ];
     for (const [href, expectedOwner] of builtLinks) {
       expect(resolveQueryOwner(href), `builder href ${href}`).toBe(expectedOwner);
+      const validation = validateCanonicalDeepLink(href);
+      expect(validation.valid, `${href}: ${validation.errors.join(", ")}`).toBe(true);
+      expect(validation.owner).toBe(expectedOwner);
     }
 
     // Handoff validation (§6.2): `from` accepts only active ProductModuleId; `correlation_id` accepts only UUID.

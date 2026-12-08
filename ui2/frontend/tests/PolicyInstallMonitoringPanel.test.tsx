@@ -218,9 +218,9 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     );
     expect(within(drawer).getByText("Installed at")).toBeInTheDocument();
     expect(within(drawer).getByText("Last change at")).toBeInTheDocument();
-    expect(within(drawer).getByRole("link", { name: "Policy" }).getAttribute("href")).toContain("screen=policy&device_id=dev-cp-1");
-    expect(within(drawer).getByRole("link", { name: "Changes" }).getAttribute("href")).toContain("screen=changes&device_id=dev-cp-1");
-    expect(within(drawer).getByRole("link", { name: "Devices" }).getAttribute("href")).toContain("screen=inventory&device_id=dev-cp-1");
+    expect(within(drawer).getByRole("link", { name: "Policy" }).getAttribute("href")).toContain("/m/policy/rules?device_id=dev-cp-1");
+    expect(within(drawer).getByRole("link", { name: "Changes" }).getAttribute("href")).toContain("/m/policy/changes?device_id=dev-cp-1");
+    expect(within(drawer).getByRole("link", { name: "Devices" }).getAttribute("href")).toContain("/m/inventory/devices?device_id=dev-cp-1");
   });
 
   it("keeps UNKNOWN visible in the drawer and carries the aiview parameter into links", async () => {

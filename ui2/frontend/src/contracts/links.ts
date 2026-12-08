@@ -9,13 +9,14 @@ export {
 } from "./traceTupleLink";
 
 /**
- * Unified route and deep-link schema v1 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 6).
+ * Unified route and deep-link schema v1 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 6 & section 9 row 7).
  *
  * Opaque identifier law (section 6.1): cross-module URLs carry opaque record IDs only
- * (never raw hostnames, customer names, management/HA IPs, serial numbers, rule names, or usernames).
+ * (never raw hostnames, customer names, management/HA IPs, serial numbers, rule names, usernames, or `target_ref`).
  *
  * Anti-confused-deputy law (section 6.2): deep links are untrusted navigation pointers;
- * `from` is presentation-only and validated against `ProductModuleId`; `correlation_id` is UUID-validated.
+ * `from` is presentation-only and validated against `ProductModuleId`; `correlation_id` is UUID-validated;
+ * `target_ref` is prohibited in URLs and ignored by authorization.
  */
 export const ROUTE_SCHEMA_VERSION = 1 as const;
 
@@ -49,6 +50,23 @@ export const ALLOWED_OPAQUE_ID_PARAMS = [
 
 export type OpaqueIdParam = (typeof ALLOWED_OPAQUE_ID_PARAMS)[number];
 
+/** Query parameters strictly prohibited in cross-module URLs (§6.1 opaque identifier law & §6.2 anti-confused-deputy law). */
+export const FORBIDDEN_URL_PARAM_NAMES = [
+  "target_ref",
+  "hostname",
+  "host",
+  "ip",
+  "management_ip",
+  "ha_ip",
+  "serial",
+  "serial_number",
+  "rule_name",
+  "username",
+  "password",
+  "secret",
+  "token",
+] as const;
+
 export interface RouteSchemaEntry {
   readonly id: string;
   readonly owner: ProductModuleId;
@@ -65,15 +83,15 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
     owner: "shell",
     canonicalPaths: ["/home"],
     opaqueIdParams: [],
-    subViewParams: [],
+    subViewParams: ["wall"],
     legacyAddresses: ["/", "?screen=overview"],
   },
   {
     id: "shell-reports",
     owner: "shell",
     canonicalPaths: ["/reports"],
-    opaqueIdParams: ["run", "assessment_id"],
-    subViewParams: ["tab", "template", "category"],
+    opaqueIdParams: ["run", "assessment_id", "policy_id", "proposal_id"],
+    subViewParams: ["tab", "template", "category", "finding_queue", "unused_days"],
     legacyAddresses: ["?screen=reports"],
   },
   {
@@ -95,6 +113,8 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "?screen=administration&tab=registry",
       "?screen=administration&tab=access",
       "?screen=administration&tab=scheduled-jobs",
+      "?screen=administration&tab=collection&section=scheduled-jobs",
+      "?screen=administration&tab=collection&section=event-trigger",
       "?screen=administration&tab=platform",
       "?screen=administration&tab=platform-status",
       "?screen=administration&tab=audit",
@@ -106,6 +126,18 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "?screen=administration&tab=system",
       "?screen=administration&tab=platform&section=system",
       "?screen=administration&tab=platform&section=scheduled-jobs",
+      "?screen=administration&tab=device-management",
+      "?screen=administration&tab=inventory-exclusions",
+      "?screen=administration&tab=credentials",
+      "?screen=administration&tab=ssh-trust",
+      "?screen=administration&tab=local-identities",
+      "?screen=administration&tab=sessions",
+      "?screen=administration&tab=roles-permissions",
+      "?screen=administration&tab=ldap-settings",
+      "?screen=administration&tab=notifications",
+      "?screen=administration&tab=system-logs",
+      "?screen=administration&tab=delivery-plan",
+      "?screen=administration&tab=audit-logs",
     ],
   },
   {
@@ -137,6 +169,16 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "change_state",
       "cluster_diff",
       "log",
+      "log_day",
+      "standard",
+      "result",
+      "severity",
+      "family",
+      "group",
+      "q",
+      "vuln_severity",
+      "lifecycle_device",
+      "device_search",
     ],
     legacyAddresses: [
       "?screen=inventory",
@@ -160,7 +202,7 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "/m/policy/cutover",
     ],
     opaqueIdParams: ["source_id", "policy_id", "container_id", "rule", "device_id", "segment", "assessment"],
-    subViewParams: ["tab", "mode", "view"],
+    subViewParams: ["tab", "mode", "view", "standard", "vendor", "reason", "display"],
     legacyAddresses: [
       "?screen=policy",
       "?screen=policy&tab=changes",
@@ -171,6 +213,7 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "?screen=trace",
       "?screen=path_analysis",
       "?screen=changes",
+      "?screen=operations&tab=changes",
       "?screen=operations&tab=policy-install",
       "?screen=rule_usage",
       "?screen=offline_analysis",
@@ -187,9 +230,15 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "/m/recovery/retention",
       "/m/recovery/jobs",
     ],
-    opaqueIdParams: ["artefact", "device_id", "job"],
+    opaqueIdParams: ["artefact", "device_id", "cluster_ref", "job"],
     subViewParams: ["section"],
-    legacyAddresses: ["?screen=backups", "/backups"],
+    legacyAddresses: [
+      "?screen=backups",
+      "/backups",
+      "?screen=backups&section=deviations",
+      "?screen=backups&section=retention",
+      "?screen=backups&section=jobs",
+    ],
   },
   {
     id: "operations",
@@ -203,9 +252,16 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "/m/operations/forensics",
     ],
     opaqueIdParams: ["cluster_ref", "device_id", "job", "script_id", "case_id", "bundle_id"],
-    subViewParams: ["tab", "view", "state", "job_type", "since_hours", "q"],
+    subViewParams: ["tab", "view", "state", "job_type", "since_hours", "q", "readiness"],
     legacyAddresses: [
       "?screen=operations",
+      "?screen=operations&tab=ha",
+      "?screen=operations&tab=jobs",
+      "?screen=operations&tab=queue",
+      "?screen=operations&tab=history",
+      "?screen=operations&tab=health",
+      "?screen=operations&tab=routes",
+      "?screen=operations&tab=script-execution",
       "?job=:id",
       "?screen=administration&job=:id",
       "?screen=administration&tab=job-logs",
@@ -230,6 +286,13 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
 ];
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const IPV4_ADDRESS_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?$/;
+const IPV6_ADDRESS_PATTERN = /^\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\]?(?:\/\d{1,3})?$/i;
+
+export function isRawIpLiteral(value: string): boolean {
+  const trimmed = value.trim();
+  return IPV4_ADDRESS_PATTERN.test(trimmed) || IPV6_ADDRESS_PATTERN.test(trimmed);
+}
 
 export function isValidFromModule(value: string | null | undefined): value is ProductModuleId {
   return isProductModuleId(value);
@@ -255,19 +318,19 @@ export function parseCorrelationId(search: string): string | null {
   return isValidCorrelationId(raw) ? raw : null;
 }
 
-/** Default active SPA entry address for each active module and Home (permanent backward-compatible query routes). */
+/** Canonical active SPA entry address for each active module and Home (Step 7, section 6.3). */
 export function moduleEntryHref(moduleId: Exclude<ProductModuleId, "change">): string {
   switch (moduleId) {
     case "inventory":
-      return "?screen=inventory";
+      return "/m/inventory/devices";
     case "policy":
-      return "?screen=policy";
+      return "/m/policy/rules";
     case "operations":
-      return "?screen=operations";
+      return "/m/operations/ha";
     case "recovery":
-      return "?screen=backups";
+      return "/m/recovery/fleet";
     case "shell":
-      return "?screen=overview";
+      return "/home";
   }
 }
 
@@ -294,16 +357,20 @@ export function withHandoffParams(href: string, options?: HandoffOptions): strin
   return `${base}${sep}${parts.join("&")}${hash}`;
 }
 
-function assertNonEmptyOpaqueId(value: string, name: string): string {
+/**
+ * Validates and URI-encodes an opaque record identifier for cross-module deep links (§6.1):
+ * refuses empty/control-character strings and raw IPv4/IPv6 network addresses.
+ */
+export function assertOpaqueIdentifier(value: string, name: string): string {
   const trimmed = value.trim();
-  if (!trimmed || /[\r\n\0]/.test(trimmed)) {
+  if (!trimmed || /[\r\n\0]/.test(trimmed) || isRawIpLiteral(trimmed)) {
     throw new Error(`Invalid opaque identifier for ${name}`);
   }
   return encodeURIComponent(trimmed);
 }
 
 // ---------------------------------------------------------------------------
-// Canonical schema v1 path builders (section 6.3; activated in router Step 7)
+// Canonical schema v1 path builders (section 6.3; active in Step 7)
 // ---------------------------------------------------------------------------
 
 export type AdminCanonicalPage =
@@ -315,18 +382,62 @@ export type AdminCanonicalPage =
   | "audit"
   | "product";
 
+export const ADMIN_CANONICAL_PAGES: readonly AdminCanonicalPage[] = [
+  "registry",
+  "collection",
+  "access",
+  "platform",
+  "platform-status",
+  "audit",
+  "product",
+] as const;
+
+export function isAdminCanonicalPage(value: string | null | undefined): value is AdminCanonicalPage {
+  return typeof value === "string" && (ADMIN_CANONICAL_PAGES as readonly string[]).includes(value);
+}
+
+const LEGACY_ADMIN_SLUG_TO_CANONICAL: Readonly<Record<string, { readonly page: AdminCanonicalPage; readonly section?: string }>> = {
+  registry: { page: "registry" },
+  collection: { page: "collection" },
+  "scheduled-jobs": { page: "collection" },
+  access: { page: "access" },
+  platform: { page: "platform" },
+  "platform-status": { page: "platform-status" },
+  audit: { page: "audit" },
+  product: { page: "product" },
+  "device-management": { page: "registry", section: "device-management" },
+  "inventory-exclusions": { page: "registry", section: "inventory-exclusions" },
+  credentials: { page: "registry", section: "credentials" },
+  "ssh-trust": { page: "registry", section: "ssh-trust" },
+  "local-identities": { page: "access", section: "local-identities" },
+  sessions: { page: "access", section: "sessions" },
+  "roles-permissions": { page: "access", section: "roles-permissions" },
+  "ldap-settings": { page: "access", section: "ldap-settings" },
+  notifications: { page: "platform", section: "notifications" },
+  "system-logs": { page: "platform", section: "system-logs" },
+  "delivery-plan": { page: "product", section: "delivery-plan" },
+  "audit-logs": { page: "audit", section: "audit-logs" },
+};
+
 export const canonicalHomeHref = (handoff?: HandoffOptions): string =>
   withHandoffParams("/home", handoff);
 
 export const canonicalReportsHref = (
-  params?: { readonly template?: string; readonly run?: string; readonly tab?: string; readonly category?: string },
+  params?: {
+    readonly template?: string;
+    readonly run?: string;
+    readonly assessmentId?: string;
+    readonly tab?: string;
+    readonly category?: string;
+  },
   handoff?: HandoffOptions,
 ): string => {
   const q: string[] = [];
   if (params?.tab) q.push(`tab=${encodeURIComponent(params.tab)}`);
   if (params?.template) q.push(`template=${encodeURIComponent(params.template)}`);
   if (params?.category) q.push(`category=${encodeURIComponent(params.category)}`);
-  if (params?.run) q.push(`run=${assertNonEmptyOpaqueId(params.run, "run")}`);
+  if (params?.run) q.push(`run=${assertOpaqueIdentifier(params.run, "run")}`);
+  if (params?.assessmentId) q.push(`assessment_id=${assertOpaqueIdentifier(params.assessmentId, "assessment_id")}`);
   return withHandoffParams(q.length > 0 ? `/reports?${q.join("&")}` : "/reports", handoff);
 };
 
@@ -339,9 +450,14 @@ export const canonicalAdminHref = (
 
 export const canonicalInventoryDevicesHref = (deviceId?: string, handoff?: HandoffOptions): string =>
   withHandoffParams(
-    deviceId ? `/m/inventory/devices/${assertNonEmptyOpaqueId(deviceId, "device_id")}` : "/m/inventory/devices",
+    deviceId ? `/m/inventory/devices/${assertOpaqueIdentifier(deviceId, "device_id")}` : "/m/inventory/devices",
     handoff,
   );
+
+export const canonicalInventoryEntryHref = (
+  entry: "devices" | "lifecycle" | "compliance",
+  handoff?: HandoffOptions,
+): string => withHandoffParams(`/m/inventory/${entry}`, handoff);
 
 export const canonicalPolicyEntryHref = (
   entry: "rules" | "trace" | "changes" | "rule-usage" | "zone-matrix" | "cutover",
@@ -359,8 +475,8 @@ export const canonicalRecoveryEntryHref = (
 ): string => withHandoffParams(`/m/recovery/${entry}`, handoff);
 
 // ---------------------------------------------------------------------------
-// Active SPA cross-module deep-link builders (permanent backward-compatible
-// addresses; zero visual or URL behaviour change in Step 5).
+// Active SPA cross-module deep-link builders (canonical Schema v1 addresses
+// carrying opaque IDs only; section 6.1-6.3 & section 9 row 7).
 // ---------------------------------------------------------------------------
 
 export function inventoryDeviceHref(
@@ -373,12 +489,11 @@ export function inventoryDeviceHref(
     readonly handoff?: HandoffOptions;
   },
 ): string {
-  const prefix = options?.rootRelative ? "/?screen=inventory" : "?screen=inventory";
-  const parts = [`${prefix}&device_id=${assertNonEmptyOpaqueId(deviceId, "device_id")}`];
+  const parts = [`device_id=${assertOpaqueIdentifier(deviceId, "device_id")}`];
   if (options?.tab) parts.push(`tab=${encodeURIComponent(options.tab)}`);
   if (options?.configTab) parts.push(`config_tab=${encodeURIComponent(options.configTab)}`);
   if (options?.standard) parts.push("standard=1");
-  return withHandoffParams(parts.join("&"), options?.handoff);
+  return withHandoffParams(`/m/inventory/devices?${parts.join("&")}`, options?.handoff);
 }
 
 export function inventoryConfigChangesHref(deviceId: string, handoff?: HandoffOptions): string {
@@ -389,21 +504,21 @@ export function inventoryDeviceLogsHref(
   deviceId: string,
   options?: { readonly logDay?: string | null; readonly handoff?: HandoffOptions },
 ): string {
-  const q = new URLSearchParams({ screen: "inventory", device_id: deviceId.trim(), tab: "logs" });
-  if (!deviceId.trim() || /[\r\n\0]/.test(deviceId)) {
-    throw new Error("Invalid opaque identifier for device_id");
-  }
-  if (options?.logDay) q.set("log_day", options.logDay);
-  return withHandoffParams(`?${q.toString()}`, options?.handoff);
+  const encodedId = assertOpaqueIdentifier(deviceId, "device_id");
+  const parts = [`device_id=${encodedId}`, "tab=logs"];
+  if (options?.logDay) parts.push(`log_day=${encodeURIComponent(options.logDay)}`);
+  return withHandoffParams(`/m/inventory/devices?${parts.join("&")}`, options?.handoff);
 }
 
 export function policyForDeviceHref(
   deviceId: string,
   options?: { readonly rootRelative?: boolean; readonly standard?: boolean; readonly handoff?: HandoffOptions },
 ): string {
-  const prefix = options?.rootRelative ? "/?screen=policy" : "?screen=policy";
   const suffix = options?.standard ? "&standard=1" : "";
-  return withHandoffParams(`${prefix}&device_id=${assertNonEmptyOpaqueId(deviceId, "device_id")}${suffix}`, options?.handoff);
+  return withHandoffParams(
+    `/m/policy/rules?device_id=${assertOpaqueIdentifier(deviceId, "device_id")}${suffix}`,
+    options?.handoff,
+  );
 }
 
 export function changesForDeviceHref(
@@ -411,47 +526,180 @@ export function changesForDeviceHref(
   options?: { readonly standard?: boolean; readonly handoff?: HandoffOptions },
 ): string {
   const suffix = options?.standard ? "&standard=1" : "";
-  return withHandoffParams(`?screen=changes&device_id=${assertNonEmptyOpaqueId(deviceId, "device_id")}${suffix}`, options?.handoff);
+  return withHandoffParams(
+    `/m/policy/changes?device_id=${assertOpaqueIdentifier(deviceId, "device_id")}${suffix}`,
+    options?.handoff,
+  );
 }
 
 export function operationsClusterReadinessHref(clusterRef: string, handoff?: HandoffOptions): string {
-  return withHandoffParams(`?screen=operations&cluster_ref=${assertNonEmptyOpaqueId(clusterRef, "cluster_ref")}`, handoff);
+  return withHandoffParams(
+    `/m/operations/ha?cluster_ref=${assertOpaqueIdentifier(clusterRef, "cluster_ref")}`,
+    handoff,
+  );
 }
 
 export function operationsJobsHref(
   params?: { readonly jobId?: string; readonly jobType?: string; readonly scriptId?: string },
   handoff?: HandoffOptions,
 ): string {
-  const parts = ["?screen=operations&tab=jobs"];
-  if (params?.jobId) parts.push(`job=${assertNonEmptyOpaqueId(params.jobId, "job")}`);
-  if (params?.jobType) parts.push(`job_type=${encodeURIComponent(params.jobType)}`);
-  if (params?.scriptId) parts.push(`script_id=${assertNonEmptyOpaqueId(params.scriptId, "script_id")}`);
-  return withHandoffParams(parts.join("&"), handoff);
+  const q: string[] = [];
+  if (params?.jobId) q.push(`job=${assertOpaqueIdentifier(params.jobId, "job")}`);
+  if (params?.jobType) q.push(`job_type=${encodeURIComponent(params.jobType)}`);
+  if (params?.scriptId) q.push(`script_id=${assertOpaqueIdentifier(params.scriptId, "script_id")}`);
+  return withHandoffParams(q.length > 0 ? `/m/operations/jobs?${q.join("&")}` : "/m/operations/jobs", handoff);
 }
 
-export function recoveryBackupsHref(query?: string, handoff?: HandoffOptions): string {
-  return withHandoffParams(
-    query ? `?screen=backups&q=${assertNonEmptyOpaqueId(query, "q")}` : "?screen=backups",
-    handoff,
-  );
+export interface RecoveryBackupsTarget {
+  readonly deviceId?: string;
+  readonly clusterRef?: string;
+  readonly artefact?: string;
+  readonly jobId?: string;
+}
+
+export function recoveryBackupsHref(
+  target?: string | RecoveryBackupsTarget,
+  handoff?: HandoffOptions,
+): string {
+  if (!target) {
+    return withHandoffParams("/m/recovery/fleet", handoff);
+  }
+  if (typeof target === "string") {
+    return withHandoffParams(
+      `/m/recovery/fleet?device_id=${assertOpaqueIdentifier(target, "device_id")}`,
+      handoff,
+    );
+  }
+  const q: string[] = [];
+  if (target.deviceId) q.push(`device_id=${assertOpaqueIdentifier(target.deviceId, "device_id")}`);
+  if (target.clusterRef) q.push(`cluster_ref=${assertOpaqueIdentifier(target.clusterRef, "cluster_ref")}`);
+  if (target.artefact) q.push(`artefact=${assertOpaqueIdentifier(target.artefact, "artefact")}`);
+  if (target.jobId) q.push(`job=${assertOpaqueIdentifier(target.jobId, "job")}`);
+  return withHandoffParams(q.length > 0 ? `/m/recovery/fleet?${q.join("&")}` : "/m/recovery/fleet", handoff);
 }
 
 export function shellReportsHref(
-  params?: { readonly template?: string; readonly run?: string },
+  params?: { readonly template?: string; readonly run?: string; readonly assessmentId?: string },
   handoff?: HandoffOptions,
 ): string {
-  const parts = ["?screen=reports"];
-  if (params?.template) parts.push(`template=${encodeURIComponent(params.template)}`);
-  if (params?.run) parts.push(`run=${assertNonEmptyOpaqueId(params.run, "run")}`);
-  return withHandoffParams(parts.join("&"), handoff);
+  return canonicalReportsHref(params, handoff);
 }
 
 export function shellAdminHref(
   params?: { readonly tab?: string; readonly section?: string },
   handoff?: HandoffOptions,
 ): string {
-  const parts = ["?screen=administration"];
-  if (params?.tab) parts.push(`tab=${encodeURIComponent(params.tab)}`);
-  if (params?.section) parts.push(`section=${encodeURIComponent(params.section)}`);
-  return withHandoffParams(parts.join("&"), handoff);
+  const mapped = params?.tab ? LEGACY_ADMIN_SLUG_TO_CANONICAL[params.tab] : undefined;
+  const page: AdminCanonicalPage = mapped?.page ?? "registry";
+  const section = params?.section ?? mapped?.section;
+  return canonicalAdminHref(page, section, handoff);
+}
+
+export interface CanonicalLinkValidation {
+  readonly valid: boolean;
+  readonly owner: ProductModuleId | null;
+  readonly schemaId: string | null;
+  readonly errors: readonly string[];
+}
+
+function matchesCanonicalPattern(pattern: string, pathname: string): Record<string, string> | null {
+  const patternSegs = pattern.split("/");
+  const pathSegs = pathname.split("/");
+  if (patternSegs.length !== pathSegs.length) return null;
+  const captured: Record<string, string> = {};
+  for (let i = 0; i < patternSegs.length; i++) {
+    const p = patternSegs[i];
+    const s = pathSegs[i];
+    if (p.startsWith(":")) {
+      if (!s) return null;
+      captured[p.slice(1)] = decodeURIComponent(s);
+    } else if (p !== s) {
+      return null;
+    }
+  }
+  return captured;
+}
+
+/**
+ * Validates that a built canonical deep-link conforms to `ROUTE_SCHEMA_V1`, carries zero forbidden params
+ * (including `target_ref`), and passes opaque-ID checks on every path/query identifier (§6.1-§6.3).
+ */
+export function validateCanonicalDeepLink(href: string): CanonicalLinkValidation {
+  const errors: string[] = [];
+  let url: URL;
+  try {
+    url = new URL(href, "http://overwatch.local/");
+  } catch {
+    return { valid: false, owner: null, schemaId: null, errors: ["Malformed URL"] };
+  }
+
+  let matchedEntry: RouteSchemaEntry | null = null;
+  let pathIds: Record<string, string> = {};
+  for (const entry of ROUTE_SCHEMA_V1) {
+    for (const pattern of entry.canonicalPaths) {
+      const captured = matchesCanonicalPattern(pattern, url.pathname);
+      if (captured !== null) {
+        matchedEntry = entry;
+        pathIds = captured;
+        break;
+      }
+    }
+    if (matchedEntry) break;
+  }
+
+  if (!matchedEntry) {
+    return {
+      valid: false,
+      owner: null,
+      schemaId: null,
+      errors: [`Path "${url.pathname}" is not a registered canonical route in ROUTE_SCHEMA_V1`],
+    };
+  }
+
+  for (const [paramName, paramValue] of Object.entries(pathIds)) {
+    if (!paramValue.trim() || /[\r\n\0]/.test(paramValue) || isRawIpLiteral(paramValue)) {
+      errors.push(`Path parameter "${paramName}" is not a valid opaque identifier`);
+    }
+  }
+
+  const forbidden = new Set<string>(FORBIDDEN_URL_PARAM_NAMES);
+  const opaqueSet = new Set<string>(matchedEntry.opaqueIdParams);
+  const allowedSub = new Set<string>([
+    ...matchedEntry.subViewParams,
+    "from",
+    "correlation_id",
+    "wall",
+    "aiview",
+  ]);
+
+  for (const [key, value] of url.searchParams.entries()) {
+    if (forbidden.has(key)) {
+      errors.push(`Forbidden URL parameter "${key}" (§6.1/§6.2)`);
+      continue;
+    }
+    if (key === "from") {
+      if (!isValidFromModule(value)) errors.push(`Invalid "from" module "${value}"`);
+      continue;
+    }
+    if (key === "correlation_id") {
+      if (!isValidCorrelationId(value)) errors.push(`Invalid "correlation_id" UUID`);
+      continue;
+    }
+    if (opaqueSet.has(key)) {
+      if (!value.trim() || /[\r\n\0]/.test(value) || isRawIpLiteral(value)) {
+        errors.push(`Opaque ID parameter "${key}" is invalid or carries a raw IP literal`);
+      }
+      continue;
+    }
+    if (!allowedSub.has(key)) {
+      errors.push(`Unregistered query parameter "${key}" on ${matchedEntry.id} (${url.pathname})`);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    owner: matchedEntry.owner,
+    schemaId: matchedEntry.id,
+    errors,
+  };
 }

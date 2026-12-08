@@ -47,7 +47,7 @@ it("sends a cluster member to its cluster from the header instead of a Cluster m
   vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({device_id:"member",members:[],contexts:[]}))));
   render(<ThemeProvider theme={m3Theme}><DeviceInventoryPanels device={clusterMember}/></ThemeProvider>);
   expect(screen.queryByRole('tab',{name:'Cluster members'})).toBeNull();
-  expect(screen.getByRole('link',{name:'Check Point ClusterXL · CLS-ROMEO-01'})).toHaveAttribute('href','?screen=inventory&cluster_ref=CLS-ROMEO-01');
+  expect(screen.getByRole('link',{name:'Check Point ClusterXL · CLS-ROMEO-01'})).toHaveAttribute('href','/m/inventory/devices?cluster_ref=CLS-ROMEO-01');
 });
 it("passes the selected listed child from the manager sidebar",async()=>{
   vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({device_id:"smc",vendor:"bluecoat",run_id:null,domains:[],counts:{}}))));

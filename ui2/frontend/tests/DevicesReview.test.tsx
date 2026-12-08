@@ -97,8 +97,8 @@ describe("Devices screen after the Fable review", () => {
     const header = screen.getByTestId("entity-header");
     const hrefs = within(header).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
     expect(hrefs).toEqual([
-      ["Backups", "?screen=backups&q=CLS-ROMEO-01"],
-      ["Readiness", "?screen=operations&cluster_ref=CLS-ROMEO-01"],
+      ["Backups", "/m/recovery/fleet?cluster_ref=CLS-ROMEO-01"],
+      ["Readiness", "/m/operations/ha?cluster_ref=CLS-ROMEO-01"],
     ]);
 
     // Interfaces: "n of m shown · Active only"; the member columns run M1, M2; the link state is a word.

@@ -30,7 +30,7 @@ public class IndexHtmlNoCacheFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String path = request.getRequestURI();
-        if ("/".equals(path) || "/index.html".equals(path)) {
+        if ("/".equals(path) || "/index.html".equals(path) || StaticResourceConfig.isCanonicalSpaPath(path)) {
             response.setHeader("Cache-Control", "no-cache, must-revalidate");
         }
         chain.doFilter(request, response);

@@ -50,7 +50,7 @@ describe("fleet lifecycle", () => {
     themed(<LifecycleScreen />);
     await screen.findByText("FW-TANGO-04");
     fireEvent.click(screen.getByRole("button", { name: "Expired licenses report" }));
-    expect(window.location.search).toContain("screen=reports");
+    expect(window.location.pathname).toBe("/reports");
     expect(window.location.search).toContain("template=LIC-01");
   });
   it("shows separate masked members, consolidated summary tiles, one device link opening the drawer, and GMT+3 as-of", async () => {

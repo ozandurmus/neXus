@@ -1,6 +1,5 @@
-import { withHandoffParams } from "../contracts/links";
-import { SCREEN_OWNER_BY_ID, type ProductModuleId } from "../contracts/modules";
-import { isScreenId } from "../contracts/screens";
+import { isAdminCanonicalPage, withHandoffParams } from "../contracts/links";
+import type { ProductModuleId } from "../contracts/modules";
 import {
   URL_CHANGE_EVENT,
   navigateToLocation,
@@ -11,7 +10,7 @@ import {
   useUrlParamSync,
   writeUrlParams,
 } from "../ui-kit/locationStore";
-import { rewriteLegacyRoute } from "./legacyRoutes";
+import { rewriteToCanonicalUrl } from "./legacyRoutes";
 
 export {
   URL_CHANGE_EVENT,
@@ -22,78 +21,58 @@ export {
   writeUrlParams,
 };
 
-function isPathRoute(pathname: string): boolean {
-  return (
-    pathname === "/home" ||
-    pathname === "/home/" ||
-    pathname === "/compliance" ||
-    pathname === "/compliance/" ||
-    pathname === "/backups" ||
-    pathname === "/backups/" ||
-    /^\/devices\/[^/]+$/.test(pathname)
-  );
+/** True when `pathname` is a canonical Schema v1 SPA path or a legacy path route (`/devices/<id>`, `/compliance`, `/backups`). */
+export function isSpaPathRoute(pathname: string): boolean {
+  const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (clean === "/home" || clean === "/reports" || clean === "/compliance" || clean === "/backups") {
+    return true;
+  }
+  const adminMatch = /^\/admin\/([^/]+)$/.exec(clean);
+  if (adminMatch && isAdminCanonicalPage(adminMatch[1])) {
+    return true;
+  }
+  if (/^\/m\/(inventory|policy|operations|recovery|change)(?:\/|$)/.test(clean)) {
+    return true;
+  }
+  if (
+    /^\/devices\/[^/]+$/.test(clean)
+    && clean !== "/devices/add-single"
+    && clean !== "/devices/inventory"
+  ) {
+    return true;
+  }
+  return false;
 }
 
-/** Resolves an in-app target href and applies legacy-route, `?screen=configuration`, `?screen=devices`, and `?job=` redirects. */
+function isLegacyRootQueryHref(rawHref: string): boolean {
+  if (!rawHref.startsWith("?")) return false;
+  const hashIdx = rawHref.indexOf("#");
+  const queryPart = hashIdx >= 0 ? rawHref.slice(0, hashIdx) : rawHref;
+  const params = new URLSearchParams(queryPart);
+  return params.has("screen") || params.has("preview") || params.has("job");
+}
+
+/**
+ * Resolves an in-app target href and permanently rewrites legacy query-string (`?screen=...`, `?job=...`)
+ * and legacy path (`/`, `/devices/<id>`, `/compliance`, `/backups`) addresses to their canonical Schema v1 URLs.
+ */
 export function canonicalizeAppUrl(rawHref: string): URL {
   const baseHref =
-    rawHref.startsWith("?") && isPathRoute(window.location.pathname)
+    isLegacyRootQueryHref(rawHref) && isSpaPathRoute(window.location.pathname)
       ? `${window.location.origin}/`
       : window.location.href;
-  const url = new URL(rawHref, baseHref);
-  const rewritten = rewriteLegacyRoute(url.search);
-  if (rewritten !== null) {
-    url.search = `?${rewritten}`;
-  }
-  const screen = url.searchParams.get("screen");
-  if (screen === "configuration" || screen === "devices") {
-    url.searchParams.set("screen", "inventory");
-    if (screen === "configuration" && (url.searchParams.get("device_id") || url.searchParams.get("cluster_ref"))) {
-      url.searchParams.set("tab", "configuration");
-    }
-  } else if (
-    screen === "administration" &&
-    url.searchParams.get("tab") === "collection" &&
-    url.searchParams.get("section") === "event-trigger"
-  ) {
-    url.searchParams.set("screen", "operations");
-    url.searchParams.set("tab", "event-trigger");
-    url.searchParams.delete("section");
-  }
-  return url;
+  const parsed = new URL(rawHref, baseHref);
+  const resolved = rewriteToCanonicalUrl(parsed.pathname, parsed.search, parsed.hash);
+  return new URL(resolved.href, parsed.origin);
 }
 
 registerUrlCanonicalizer(canonicalizeAppUrl);
 
-/** Resolves the target `ProductModuleId` owner of a canonicalized in-app URL, for automatic cross-module `&from=` tagging. */
+/** Resolves the target `ProductModuleId` owner of an in-app URL, for automatic cross-module `&from=` tagging. */
 export function resolveUrlOwner(url: URL): Exclude<ProductModuleId, "change"> | null {
-  if (/^\/devices\/[^/]+$/.test(url.pathname)) return "inventory";
-  if (url.pathname === "/compliance" || url.pathname === "/compliance/") return "inventory";
-  if (url.pathname === "/backups" || url.pathname === "/backups/") return "recovery";
-  if (url.pathname === "/home" || url.pathname === "/home/") return "shell";
   if (url.searchParams.has("preview")) return null;
-
-  const screen = url.searchParams.get("screen");
-  if (!screen) {
-    return url.searchParams.has("job") ? "operations" : "shell";
-  }
-  if (!isScreenId(screen)) return null;
-  if (screen === "operations") {
-    const tab = url.searchParams.get("tab");
-    if (tab === "policy-install") return "policy";
-    if (tab === "event-trigger") return "shell";
-    return "operations";
-  }
-  if (screen === "administration") {
-    const tab = url.searchParams.get("tab");
-    const section = url.searchParams.get("section");
-    if (tab === "platform" && (section === "log-rare-events" || section === "log-fleet-findings")) {
-      return "operations";
-    }
-    return "shell";
-  }
-  const owner = SCREEN_OWNER_BY_ID[screen];
-  return owner === "change" ? null : owner;
+  const resolved = rewriteToCanonicalUrl(url.pathname, url.search, url.hash);
+  return resolved.owner === "change" ? null : resolved.owner;
 }
 
 /** True when `rawHref` is an in-app screen or workspace route that should navigate via `history.pushState`. */
@@ -114,14 +93,19 @@ export function isInAppNavigationHref(rawHref: string): boolean {
   try {
     const url = new URL(trimmed, window.location.href);
     if (url.origin !== window.location.origin) return false;
+    if (url.pathname.startsWith("/api/")) return false;
     if (trimmed.startsWith("?")) return true;
-    return url.pathname === "/" || isPathRoute(url.pathname) || (url.pathname === window.location.pathname && url.search !== "");
+    return (
+      url.pathname === "/"
+      || isSpaPathRoute(url.pathname)
+      || (url.pathname === window.location.pathname && url.search !== "")
+    );
   } catch {
     return false;
   }
 }
 
-/** Navigates within the single-page shell without reloading the document, preserving legacy-route redirects. */
+/** Navigates within the single-page shell without reloading the document, applying canonical Schema v1 rewrites. */
 export function navigateTo(rawHref: string, mode: "push" | "replace" = "push"): void {
   navigateToLocation(rawHref, mode);
 }

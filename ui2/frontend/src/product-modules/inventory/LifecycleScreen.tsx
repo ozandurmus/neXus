@@ -1,4 +1,4 @@
-import { shellReportsHref } from "../../contracts/links";
+import { inventoryDeviceHref, shellReportsHref } from "../../contracts/links";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Box, Checkbox, Link, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import { getLifecycle, getDeviceLifecycle, type LifecycleDevice, type LifecycleLicense } from "../../auth/adminApi";
@@ -378,7 +378,7 @@ function CompactLifecycleStrip({ tiles }: { readonly tiles: readonly CompactTile
 }
 
 function drawerHref(deviceId: string): string {
-  if (typeof window === "undefined") return `?screen=inventory&view=lifecycle&lifecycle_device=${encodeURIComponent(deviceId)}`;
+  if (typeof window === "undefined") return `/m/inventory/lifecycle?lifecycle_device=${encodeURIComponent(deviceId)}`;
   const next = new URLSearchParams(window.location.search);
   next.set("lifecycle_device", deviceId);
   return `?${next.toString()}`;
@@ -813,7 +813,7 @@ export function LifecycleScreen() {
               width="triage"
               title={selectedDevice ? `${shown(selectedDevice.hostname)}${selectedDevice.cluster_member_ref ? ` · ${selectedDevice.cluster_member_ref}` : ""}` : ""}
               actions={selectedDevice ? (
-                <M3Button emphasis="outlined" onClick={() => navigateTo(`?screen=inventory&device_id=${encodeURIComponent(selectedDevice.device_id)}`, "push")}>
+                <M3Button emphasis="outlined" onClick={() => navigateTo(inventoryDeviceHref(selectedDevice.device_id), "push")}>
                   Open in Devices
                 </M3Button>
               ) : undefined}

@@ -97,13 +97,15 @@ describe("client-side pushState navigation", () => {
 
     expect(prevented).toBe(true);
     expect(pushSpy).toHaveBeenCalled();
-    expect(window.location.search).toBe("?screen=inventory");
+    expect(window.location.pathname).toBe("/m/inventory/devices");
+    expect(window.location.search).toBe("");
     expect(await screen.findByText("FW-TANGO-04")).toBeInTheDocument();
 
     // Switching modules to Recovery via the rail header ModuleSwitcher navigates client-side to Backups
     fireEvent.click(screen.getByTestId("module-switcher"));
     fireEvent.click(screen.getByTestId("module-switcher-option-recovery"));
-    expect(window.location.search).toBe("?screen=backups");
+    expect(window.location.pathname).toBe("/m/recovery/fleet");
+    expect(window.location.search).toBe("");
     expect(await screen.findByRole("heading", { name: "Backups" })).toBeInTheDocument();
   });
 
@@ -141,16 +143,19 @@ describe("client-side pushState navigation", () => {
     const rail = screen.getByRole("navigation", { name: "Primary" });
 
     fireEvent.click(within(rail).getByRole("link", { name: "Devices" }));
-    expect(window.location.search).toBe("?screen=inventory");
+    expect(window.location.pathname).toBe("/m/inventory/devices");
+    expect(window.location.search).toBe("");
     expect(await screen.findByText("No device to show")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("module-switcher"));
     fireEvent.click(screen.getByTestId("module-switcher-option-operations"));
-    expect(window.location.search).toBe("?screen=operations");
+    expect(window.location.pathname).toBe("/m/operations/ha");
+    expect(window.location.search).toBe("");
     expect(await screen.findByText("No HA pair or cluster enrolled")).toBeInTheDocument();
 
     fireEvent.click(within(rail).getByRole("link", { name: "Device health" }));
-    expect(window.location.search).toBe("?screen=operations&tab=health");
+    expect(window.location.pathname).toBe("/m/operations/health");
+    expect(window.location.search).toBe("");
     expect(await screen.findByTestId("health-rules")).toBeInTheDocument();
 
     // Simulate browser Back to ?screen=operations
@@ -213,7 +218,8 @@ describe("client-side pushState navigation", () => {
       expect(handleInAppLinkClick(plainClick)).toBe(true);
       expect(plainClick.defaultPrevented).toBe(true);
       expect(pushSpy).toHaveBeenCalledTimes(1);
-      expect(window.location.search).toBe("?screen=inventory");
+      expect(window.location.pathname).toBe("/m/inventory/devices");
+      expect(window.location.search).toBe("");
     } finally {
       document.body.removeChild(container);
     }
@@ -225,19 +231,22 @@ describe("client-side pushState navigation", () => {
     act(() => {
       navigateTo("?screen=path_analysis");
     });
-    expect(window.location.search).toBe("?screen=trace&mode=path");
+    expect(window.location.pathname).toBe("/m/policy/trace");
+    expect(window.location.search).toBe("?mode=path");
     expect(await screen.findByRole("heading", { name: "Trace" })).toBeInTheDocument();
 
     act(() => {
       navigateTo("?screen=operations&tab=changes");
     });
-    expect(window.location.search).toBe("?screen=changes&view=feed");
+    expect(window.location.pathname).toBe("/m/policy/changes");
+    expect(window.location.search).toBe("?view=feed");
     expect(await screen.findByRole("heading", { name: "Changes" })).toBeInTheDocument();
 
     act(() => {
       navigateTo("?screen=configuration&device_id=dev-synthetic-1");
     });
-    expect(window.location.search).toBe("?screen=inventory&device_id=dev-synthetic-1&tab=configuration");
+    expect(window.location.pathname).toBe("/m/inventory/devices");
+    expect(window.location.search).toBe("?device_id=dev-synthetic-1&tab=configuration");
   });
 
   it("renders a screen's frame immediately on navigation while its own data is still loading", async () => {

@@ -194,7 +194,7 @@ describe("backup attempt transcript entry points", () => {
 
     await within(sparkRow).findByText("Failed · Spark backup or backup receiver credential (backup_receiver) is missing");
     const credLink = within(sparkRow).getByRole("link", { name: "Administration > Credentials" });
-    expect(credLink).toHaveAttribute("href", "?screen=administration&tab=registry&section=credentials");
+    expect(credLink).toHaveAttribute("href", "/admin/registry?section=credentials");
 
     await within(panOkRow).findByText("Partial · stored without running config (timeout)");
     expect(within(panOkRow).queryByText(/^Failed/)).toBeNull();
