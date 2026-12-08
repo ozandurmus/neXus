@@ -10,7 +10,7 @@ import { STATUS, STATUS_INK } from "../../ui-kit/Charts";
 import { DISPLAY_TZ_LABEL, formatUtc, relativeAge } from "../../ui-kit/time";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
-import { SEVERITY_WORD, severityCounts, visibleRows, type AttentionResult, type AttentionRow, type AttentionSeverity } from "./attentionRules";
+import { DEFAULT_ATTENTION_THRESHOLDS, SEVERITY_WORD, severityCounts, visibleRows, type AttentionResult, type AttentionRow, type AttentionSeverity } from "./attentionRules";
 
 /**
  * The Overview attention list (docs/design/OVERVIEW_ATTENTION_LIST_DESIGN_2026_11_13.md, DRAFT): one row per finding,
@@ -96,7 +96,10 @@ function Row({ r, first }: { readonly r: AttentionRow; readonly first: boolean }
   );
 }
 
-export function AttentionList({ result }: { readonly result: AttentionResult | null }) {
+/** The numbers a list built without stored settings used, in words (the muted line when the defaults are in force). */
+const DEFAULT_THRESHOLDS_LINE = `The attention thresholds could not be read; default thresholds in use (backups older than ${DEFAULT_ATTENTION_THRESHOLDS.backupStaleDays} days, licenses ending within ${DEFAULT_ATTENTION_THRESHOLDS.licenseSoonDays} days, changes of the last ${DEFAULT_ATTENTION_THRESHOLDS.changeWindowDays} days).`;
+
+export function AttentionList({ result, defaultThresholdsInUse = false }: { readonly result: AttentionResult | null; readonly defaultThresholdsInUse?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const rows = result?.rows ?? [];
   const shown = visibleRows(rows, expanded);
@@ -140,6 +143,9 @@ export function AttentionList({ result }: { readonly result: AttentionResult | n
             </Typography>
           </Box>
         </>
+      )}
+      {result && defaultThresholdsInUse && (
+        <Typography data-testid="attention-default-thresholds" sx={{ fontSize: 12, color: m3.onSurfaceVar, mt: 0.75 }}>{DEFAULT_THRESHOLDS_LINE}</Typography>
       )}
     </Card>
   );

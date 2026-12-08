@@ -65,6 +65,7 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/schedule-settings", ActionRegistry.POLICY_READ),
             Map.entry("PUT /api/v2/policy/schedule-settings", ActionRegistry.POLICY_SCHEDULE_SETTINGS_WRITE),
             Map.entry("GET /api/v2/policy/domains/*/objects", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/objects.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/domains/*/object-usage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/domains/*/objects/duplicates", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/domains/*/installation", ActionRegistry.POLICY_READ),

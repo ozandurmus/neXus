@@ -47,6 +47,8 @@ public final class PlatformRoutes {
             Map.entry("POST /api/v2/config/notifications/test-mail", ActionRegistry.NOTIFICATION_CONFIG_WRITE),
             Map.entry("GET /api/v2/system/pods", ActionRegistry.SYSTEM_STATUS_READ),
             Map.entry("GET /api/v2/overview", ActionRegistry.SYSTEM_STATUS_READ),
+            Map.entry("GET /api/v2/overview/attention-settings", ActionRegistry.SYSTEM_STATUS_READ),
+            Map.entry("PUT /api/v2/overview/attention-settings", ActionRegistry.OVERVIEW_ATTENTION_SETTINGS_WRITE),
             Map.entry("GET /api/v2/estate/as-of", ActionRegistry.ESTATE_SHELL_READ),
             Map.entry("GET /api/v2/search", ActionRegistry.GLOBAL_SEARCH_READ),
             Map.entry("GET /api/v2/system/storage", ActionRegistry.SYSTEM_STATUS_READ),

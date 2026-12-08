@@ -434,6 +434,10 @@ class AuditRedactionPolicyTest {
             // policy_schedule_settings (V360): the singleton row; the horizon in days, a timestamp, the opaque actor fingerprint
             "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.settings_id",
             "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
+            // overview_attention_settings (V362): the singleton row; three whole-day thresholds, a timestamp, the opaque actor fingerprint
+            "overview_attention_settings.backup_stale_days", "overview_attention_settings.change_window_days",
+            "overview_attention_settings.license_soon_days", "overview_attention_settings.settings_id",
+            "overview_attention_settings.updated_at", "overview_attention_settings.updated_by",
             // log_template_catalog (V273): catalog versions; manifest and diff hold closed keys, versions, ids and counts,
             // never a log line; created_by and frozen_by are tier-2 redacted
             "log_template_catalog.catalog_version", "log_template_catalog.state", "log_template_catalog.previous_version",

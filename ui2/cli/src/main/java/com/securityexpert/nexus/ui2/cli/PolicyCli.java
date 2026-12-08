@@ -12,7 +12,7 @@ import java.util.List;
  * routes, session cookie and role gates as the screens. Arguments are the controller's own parameter names, in the order of
  * the usage text; an optional argument given as {@code -} is "not given" and the server's own default applies. The CLI never
  * adds, renames or corrects a parameter. The output is the server's answer, so the server's aiview projection is the CLI's
- * output; {@code policy-hygiene-csv}, {@code policy-insights-csv} and {@code policy-rules-csv} print the CSV body as it came.
+ * output; {@code policy-hygiene-csv}, {@code policy-insights-csv}, {@code policy-rules-csv} and {@code policy-domain-objects-csv} print the CSV body as it came.
  *
  * <p>{@code rule-usage-ledger-calendar} is the one command of the usage ledger screen's own controller
  * ({@code RuleUsageLedgerCalendarController}); it lives in this table because it is a policy read on the same base route.</p>
@@ -96,6 +96,7 @@ final class PolicyCli {
             new Command("policy-history", "/policies/{id}/history", "policyId", 0, new String[] {"rule", "page"}, "change history of a policy or one rule"),
             new Command("policy-object", "/objects/{id}", "objectId", 0, new String[] {"device", "policy"}, "one object (device or policy is required by the server)"),
             new Command("policy-domain-objects", "/domains/{id}/objects", "domainId", 1, new String[] {"source", "page", "q", "type", "hygiene", "sort", "order", SCHEDULE_STATE}, "objects of a domain; the last argument filters time objects by state: active, upcoming, expired, expiring, unknown or recurring (like the Objects tab)"),
+            new Command("policy-domain-objects-csv", "/domains/{id}/objects.csv", "domainId", 1, new String[] {"source", "q", "type", "hygiene", "sort", "order", SCHEDULE_STATE}, "the objects of a domain matching the same filters as policy-domain-objects, every page, at most 20000, as CSV with each time object's evaluated schedule state (printed as received)"),
             new Command("policy-domain-object-usage", "/domains/{id}/object-usage", "domainId", 2, new String[] {"source", "uid", "page", "sort", "order"}, "where one object is used"),
             new Command("policy-domain-duplicates", "/domains/{id}/objects/duplicates", "domainId", 1, new String[] {"source", "page", "q"}, "duplicate objects of a domain"),
             new Command("policy-domain-installation", "/domains/{id}/installation", "domainId", 1, new String[] {"source", "page", "q", "policy", "sort", "order"}, "installation targets of a domain"),

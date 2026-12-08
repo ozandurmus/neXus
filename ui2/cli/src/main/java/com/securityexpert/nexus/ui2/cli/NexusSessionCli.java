@@ -168,6 +168,7 @@ final class NexusSessionCli {
         System.out.println("                                                 max_range_days 1-31 (31), failure_lookback_days 1-31 (7); the default range may not exceed the longest range");
         System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14)");
         System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default   security_admin (audited); default sets 14 days");
+        OverviewAttentionSettingsCli.printUsage();
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
         System.out.println("                                                 default_credential_reference_id=<ref>|null; vendor=<vendor>:on|off[:<ref>] (repeat: the");
@@ -468,6 +469,7 @@ final class NexusSessionCli {
                             json(reclassifyBody(args))));
                 }
                 case "syslog-settings" -> print(call("GET", SYSLOG_SETTINGS, null));
+                case "overview-attention-settings", "overview-attention-settings-set" -> new OverviewAttentionSettingsCli(this).run(args);
                 case "policy-schedule-settings" -> print(call("GET", POLICY_SCHEDULE_SETTINGS, null));
                 case "policy-schedule-settings-set" -> {
                     require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default");

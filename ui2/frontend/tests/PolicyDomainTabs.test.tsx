@@ -187,3 +187,53 @@ it("names the horizon the page was answered with in the Schedule state menu and 
   fireEvent.click(screen.getByRole("option", { name: "Expiring within 30 days" }));
   expect(await screen.findByRole("status", { name: "Schedule state count" })).toHaveTextContent("4 time objects expiring within 30 days in this container");
 });
+
+function stubObjectsDownload() {
+  const created: Blob[] = [];
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => { created.push(blob); return "blob:objects"; }, revokeObjectURL: () => undefined }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  return { created, click };
+}
+function objectsFetch(csv: () => Response) {
+  const fetcher = vi.fn(async (url: string) => String(url).includes("/objects.csv") ? csv() : response(timePage([timeRow("t1", "TIME-EXPIRED-01", "expired")])));
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
+}
+it("exports the filtered Objects list as a CSV file for the filters applied now", async () => {
+  const fetcher = objectsFetch(() => new Response("Container,Object name\r\n", { status: 200, headers: { "Content-Type": "text/csv" } }));
+  const download = stubObjectsDownload();
+  mount();
+  const button = await screen.findByRole("button", { name: "Export CSV (1 objects)" });
+  fireEvent.change(screen.getByLabelText("Search objects"), { target: { value: "TIME" } });
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Schedule state" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Expired" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("/objects?") && String(url).includes("q=TIME") && String(url).includes("scheduleState=expired"))).toBe(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Export CSV (1 objects)" }));
+  await waitFor(() => expect(download.click).toHaveBeenCalledTimes(1));
+  const call = fetcher.mock.calls.map(([url]) => String(url)).find(url => url.includes("/objects.csv"))!;
+  expect(call).toBe("/api/v2/policy/domains/c1/objects.csv?source=src1&q=TIME&type=&hygiene=&scheduleState=expired");
+  expect(download.created).toHaveLength(1);
+  expect(button).toBeInTheDocument();
+  expect(screen.queryByLabelText("Objects export note")).toBeNull();
+});
+it("says the file is capped and asks to narrow the filters when the response carries the cap header", async () => {
+  objectsFetch(() => new Response("Container,Object name\r\n", { status: 200, headers: { "X-Rows-Capped": "true" } }));
+  stubObjectsDownload();
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Export CSV (1 objects)" }));
+  expect(await screen.findByLabelText("Objects export note")).toHaveTextContent("capped at 20 000, narrow the filters");
+});
+it("shows the failure text when the export fails, a busy answer reading as a wait", async () => {
+  objectsFetch(() => new Response(JSON.stringify({ error: "POLICY_BUSY" }), { status: 503, headers: { "Retry-After": "5" } }));
+  const download = stubObjectsDownload();
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Export CSV (1 objects)" }));
+  expect(await screen.findByLabelText("Objects export note")).toHaveTextContent("Policy analysis is busy; retry in a few seconds.");
+  expect(download.click).not.toHaveBeenCalled();
+});
+it("offers the export on the Objects tab only", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => response({ installations: [], types: [], total: 0, page: 0, pageSize: 200 })));
+  render(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Installation" metadata={metadata} policies={[metadata]} /></ThemeProvider>);
+  await screen.findByRole("table", { name: "Policy installation" });
+  expect(screen.queryByRole("button", { name: /Export CSV/ })).toBeNull();
+});
