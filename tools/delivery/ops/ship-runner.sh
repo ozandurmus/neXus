@@ -75,6 +75,9 @@ busy() {
     ps -o command= -p "$p" | head -1 | grep -qE 'argon_task|agy -p|claude -p' && continue
     # A Claude shell whose command text merely names shipq3.sh blocked the runner 08:43-10:05 on 2026-11-23.
     ps -o command= -p "$p" | head -1 | grep -qE 'shell-snapshots|^/bin/zsh -c' && continue
+    # A HOST-A test run (hosta_test_run.py) is 'ssh ... python3 -I -c <inline script>' whose text names hosta_deploy.sh: not a deploy
+    # (G2117, 2026-12-08 16:10-16:20). A real deploy runs these scripts as their own processes, which still count.
+    ps -o command= -p "$p" | head -1 | grep -qE '^([^ ]*/)?ssh( |$)|^([^ ]*/)?python[0-9.]*( +-[A-Za-z]+)* +-[A-Za-z]*c( |$)' && continue
     return 0
   done; return 1; }
 # No batch or merge hold here: only the production rollout waits for its slot at a job window start

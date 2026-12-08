@@ -1149,3 +1149,20 @@ def test_watch_check_migration_alert_lists_at_most_ten_lanes(ops):
     stamp_reservation(ops, [(n, f"p{n}", 5) for n in nums] + [(n, f"q{n}", 5) for n in (1, 2, 3)])
     out = watch_migrations(ops, env)
     assert out.count("ALERT MIGRATION-OVERTAKEN") == 11 and "ALERT MIGRATION-OVERTAKEN +2 more" in out
+
+
+# ---- busy(): a HOST-A test run is not a deploy (G2117) -------------------------------------------------------------
+@pytest.mark.parametrize("command,expected", [
+    ("ssh -o BatchMode=yes host python3 -I -c 'run(\"bash hosta_deploy.sh\")'", "IDLE"),
+    ("/usr/bin/ssh host python3 -I -c 'hosta_deploy.sh'", "IDLE"),
+    ("python3 -I -c 'print(\"module_deploy.py\")'", "IDLE"),
+    ("/bin/bash /x/tools/delivery/shipq3.sh B1", "BUSY"),
+    ("python3 /x/tools/delivery/module_deploy.py ship", "BUSY"),
+])
+def test_busy_ignores_ssh_and_inline_scripts_but_counts_real_deploys(ops, command, expected):
+    stub = ('pgrep() { echo 4242; }\n'          # stubs only: the test never touches a real process
+            'ps() { case "$*" in *comm=*) echo bash;; *) printf "%s\\n" "$FAKE_CMD";; esac; }\n'
+            'busy && echo BUSY || echo IDLE')
+    r = ops.source("ship-runner.sh", stub, extra_env={"FAKE_CMD": command})
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().splitlines()[-1] == expected
