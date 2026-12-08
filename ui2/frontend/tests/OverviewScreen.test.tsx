@@ -48,11 +48,17 @@ function overview(partial: Partial<OverviewView> = {}): OverviewView {
 /** A stored summary with no active zone matrix version: no row (contract 7.2). */
 const NO_ACTIVE_VERSION = { state: "NO_ACTIVE_VERSION", state_text: "no active zone matrix version: nothing is evaluated yet", headline: null, staleness_threshold: null, policies: [] };
 
+/** A stored fleet hygiene summary that claims the ended / ending split; `ended` rules have an ended schedule. */
+const HYGIENE_WITH_SPLIT = (ended: number, asOf: string = NOW) => ({
+  containers: [{ sourceId: "s1", state: "READY" }], totals: { expired: ended }, rules: 10, pending: 0, days: 90,
+  expiredDetailTotals: { ended, expiring: 0, asOf, expiringHorizonDays: 14 },
+});
+
 function stub(body: OverviewView) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
 }
 
-function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown } = {}) {
+function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown } = {}) {
   vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
     const payload = url.includes("/compliance/controls") ? { total_controls: controls.length, controls }
@@ -61,6 +67,8 @@ function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: {
       : url.startsWith("/api/v2/lifecycle") ? (extra.lifecycle ?? { as_of: NOW, devices: [], summary: {} })
       : url.startsWith("/api/v2/changes/feed") ? (extra.changes ?? { events: [] })
       : url.startsWith("/api/v2/zone-matrix/summary") ? (extra.zoneMatrix ?? NO_ACTIVE_VERSION)
+      : url.startsWith("/api/v2/cp-failover/incidents") ? (extra.incidents ?? { canRelease: false, roleNote: null, incidents: [] })
+      : url.startsWith("/api/v2/policy/hygiene-summary") ? (extra.hygiene ?? HYGIENE_WITH_SPLIT(0))
       : body;
     return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
   }));
@@ -223,7 +231,7 @@ describe("Overview stale data and empty state", () => {
     stubWithControls(overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>));
     render(<OverviewScreen />);
     const empty = await screen.findByTestId("attention-empty");
-    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 6 sources\.$/);
+    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 8 sources\.$/);
     expect(screen.queryByRole("status", { name: "Data freshness warning" })).toBeNull();
   });
 
@@ -270,6 +278,84 @@ describe("Overview stale data and empty state", () => {
       const row = (await screen.findByText("The zone matrix summary could not be read")).closest("[data-attention]") as HTMLElement;
       expect(row.getAttribute("data-attention")).toBe("unknown-zonematrix");
       expect(within(row).getByText("UNKNOWN")).toBeInTheDocument();
+      expect(screen.queryByTestId("attention-empty")).toBeNull();
+    });
+  });
+
+  describe("open failover incident and ended-schedule rows (design note rules 17 and 18)", () => {
+    const clean = { ...ESTATE, devices: ESTATE.devices.map((x) => ({ ...x, critical_fail: 0, no_archive: false, last_read_at: NOW })) };
+    const quiet = () => overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>);
+    const as = (permissions: readonly string[], entitledModules?: string[]): SessionInfo => ({ displayName: "TEST-USER-01", roleTokens: [], permissions, entitledModules, onSignOut: () => {} });
+    const urls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => String(u));
+    const incident = { incidentRef: "INC-1", clusterId: "c1", unitId: "u1", cluster_member_ref: "CLS-ROMEO-01", maskedName: "FW-TANGO-04", vendor: "checkpoint", reason: "UNRESOLVED_SEND",
+      openedAt: NOW, incidentActive: true, blocksEstate: true, unresolvedSends: 1, members: [] };
+
+    it("lists a blocking incident as Act now and the ended schedules, each with its link, for an Operations and Policy session", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(NOW));
+      try {
+        stubWithControls(quiet(), [], { incidents: { canRelease: false, roleNote: null, incidents: [incident] }, hygiene: HYGIENE_WITH_SPLIT(4, NOW) });
+        render(<SessionContext.Provider value={as(["Operations", "Policy"])}><OverviewScreen /></SessionContext.Provider>);
+        const inc = (await screen.findByText("1 failover incident open; 1 blocks every failover in the estate")).closest("[data-attention]") as HTMLElement;
+        expect(inc.getAttribute("data-attention")).toBe("failover-incident-open");
+        expect(within(inc).getByText("Act now")).toBeInTheDocument();
+        expect(within(inc).getByText("FW-TANGO-04")).toBeInTheDocument();
+        expect(within(inc).getByRole("link", { name: /Open failover incidents/ })).toHaveAttribute("href", "?screen=operations");
+        const sched = (await screen.findByText(/^4 rules have a schedule that has ended \(as of /)).closest("[data-attention]") as HTMLElement;
+        expect(sched.getAttribute("data-attention")).toBe("policy-schedule-ended");
+        expect(within(sched).getByText("Review")).toBeInTheDocument();
+        expect(within(sched).getByText(/Cisco ASA and FortiGate rules whose schedule is not evaluated are not in this count/)).toBeInTheDocument();
+        expect(within(sched).getByRole("link", { name: /Open Policy hygiene/ })).toHaveAttribute("href", "?screen=policy&tab=hygiene");
+        expect(urls().filter((u) => u.startsWith("/api/v2/cp-failover/incidents"))).toHaveLength(1);
+        expect(urls().filter((u) => u.startsWith("/api/v2/policy/hygiene-summary"))).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shows nothing for no open incident and no ended schedule, and the status line says when the split is not available", async () => {
+      stubWithControls(quiet(), [], { hygiene: { containers: [], totals: {}, rules: 0, pending: 0, days: 90 } });
+      render(<SessionContext.Provider value={as(["Operations", "Policy"])}><OverviewScreen /></SessionContext.Provider>);
+      const empty = await screen.findByTestId("attention-empty");
+      expect(screen.queryByText(/failover incident/)).toBeNull();
+      expect(screen.queryByText(/schedule that has ended/)).toBeNull();
+      expect(screen.getByTestId("attention-source-notes").textContent).toContain("the schedule split is not available");
+      expect(empty.textContent).not.toMatch(/ 0 /);
+    });
+
+    it("issues neither read for a session that is not entitled to Operations or Policy", async () => {
+      stubWithControls(overview({ estate: ESTATE } as Partial<OverviewView>));
+      render(<SessionContext.Provider value={as(["Admin"], ["recovery"])}><OverviewScreen /></SessionContext.Provider>);
+      await screen.findByTestId("attention-list");
+      await screen.findByText("1 backup target has no stored backup");
+      expect(urls().some((u) => u.includes("/cp-failover/incidents"))).toBe(false);
+      expect(urls().some((u) => u.includes("/policy/hygiene-summary"))).toBe(false);
+    });
+
+    it("reads only the module the session is entitled to", async () => {
+      stubWithControls(quiet());
+      render(<SessionContext.Provider value={as(["Policy"], ["policy"])}><OverviewScreen /></SessionContext.Provider>);
+      await screen.findByTestId("attention-list");
+      await screen.findByTestId("attention-empty");
+      expect(urls().some((u) => u.includes("/cp-failover/incidents"))).toBe(false);
+      expect(urls().filter((u) => u.includes("/policy/hygiene-summary"))).toHaveLength(1);
+    });
+
+    it("gives an UNKNOWN row for each source whose read failed, never a silent no row", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+        if (url.startsWith("/api/v2/cp-failover/incidents") || url.startsWith("/api/v2/policy/hygiene-summary")) return Promise.resolve(new Response("{}", { status: 500 }));
+        const payload = url.includes("/compliance/controls") ? { total_controls: 0, controls: [] } : url === "/devices" ? { devices: [] }
+          : url.includes("/cp-failover/summary") ? [] : url.startsWith("/api/v2/lifecycle") ? { as_of: NOW, devices: [], summary: {} }
+          : url.startsWith("/api/v2/changes/feed") ? { events: [] } : url.startsWith("/api/v2/zone-matrix/summary") ? NO_ACTIVE_VERSION : quiet();
+        return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
+      }));
+      render(<SessionContext.Provider value={as(["Operations", "Policy"])}><OverviewScreen /></SessionContext.Provider>);
+      const inc = (await screen.findByText("The failover incidents could not be read")).closest("[data-attention]") as HTMLElement;
+      expect(inc.getAttribute("data-attention")).toBe("unknown-incidents");
+      expect(within(inc).getByText("UNKNOWN")).toBeInTheDocument();
+      const sched = (await screen.findByText("The policy hygiene summary could not be read")).closest("[data-attention]") as HTMLElement;
+      expect(sched.getAttribute("data-attention")).toBe("unknown-schedules");
       expect(screen.queryByTestId("attention-empty")).toBeNull();
     });
   });

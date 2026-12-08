@@ -8,6 +8,8 @@ import { plural } from "../../ui-kit/plural";
 import { failureCauseLabel } from "../../ui-kit/presenters";
 import { groupClusters, haReadinessItems } from "../../shared-domain/haReadinessSummary";
 import { parseZoneMatrixAttention, type ZoneMatrixAttentionSummary } from "./zoneMatrixAttention";
+import { parseEndedSchedules, parseIncidentsAttention, type EndedScheduleAttention, type IncidentAttention } from "./incidentScheduleAttention";
+import { formatStamp } from "../../ui-kit/time";
 
 /**
  * The Overview attention list: "what should I look at today" (PO direction 2026-11-13). Every rule, threshold,
@@ -79,9 +81,10 @@ const lifecycleHref = (focus: string) => q({ screen: "inventory", view: "lifecyc
 export type RuleKey =
   | "ha-not-ready" | "backup-missing" | "advisory-exploited" | "compliance-critical" | "advisory-critical-high"
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
-  | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations";
+  | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
+  | "failover-incident-open" | "policy-schedule-ended";
 
-export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix";
+export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules";
 
 interface RuleSpec {
   readonly rank: number;
@@ -113,6 +116,10 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // Zone matrix (contract 7.2). The severity here is the default; `zoneMatrixRows` sets critical / serious / unknown from the
   // stored headline. The mapping is an engineering default awaiting the Product Owner (design note section 3), never a warning.
   "zone-matrix-violations": { rank: 16, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "zone_matrix" }), linkLabel: "Open Zone matrix" },
+  // Open failover incident and ended schedules (design note section 3, rules 17 and 18). Severity and rank are an engineering
+  // default awaiting the Product Owner: the incident row is critical when an unresolved send blocks every failover, else serious.
+  "failover-incident-open": { rank: 17, severity: "serious", module: "operations", plane: null, href: q({ screen: "operations" }), linkLabel: "Open failover incidents" },
+  "policy-schedule-ended": { rank: 18, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -129,6 +136,10 @@ const UNKNOWN_SOURCE: Readonly<Record<SourceKey, RuleSpec & { readonly label: st
     label: "Changes", what: "The change feed could not be read", detail: "changes without a known actor are missing from this list" },
   zonematrix: { rank: 24, severity: "unknown", module: "policy", plane: PLANE_POLICY, href: q({ screen: "zone_matrix" }), linkLabel: "Open Zone matrix",
     label: "Zone matrix", what: "The zone matrix summary could not be read", detail: "rules that violate the zone matrix are missing from this list" },
+  incidents: { rank: 25, severity: "unknown", module: "operations", plane: null, href: q({ screen: "operations" }), linkLabel: "Open failover incidents",
+    label: "Failover incidents", what: "The failover incidents could not be read", detail: "open failover incidents are missing from this list" },
+  schedules: { rank: 26, severity: "unknown", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene",
+    label: "Policy hygiene", what: "The policy hygiene summary could not be read", detail: "rules whose schedule has ended are missing from this list" },
 };
 
 /** What a read gave: its value, a refusal for this role, a failure, or "not read" (its target plane is not granted). */
@@ -148,6 +159,10 @@ export interface AttentionInputs {
   readonly thresholds?: AttentionThresholds;
   /** The stored zone matrix summary body (`GET /api/v2/zone-matrix/summary`), checked here; absent for a caller that does not read it. */
   readonly zoneMatrix?: SourceRead<unknown>;
+  /** The open failover incidents body (`GET /api/v2/cp-failover/incidents`), checked here; absent for a caller that does not read it. */
+  readonly incidents?: SourceRead<unknown>;
+  /** The stored fleet hygiene summary body (`GET /api/v2/policy/hygiene-summary`), checked here; absent for a caller that does not read it. */
+  readonly schedules?: SourceRead<unknown>;
   /** The compliance control list, for the compliance row's detail line (most widespread failing critical control). */
   readonly controls?: readonly ComplianceControlItem[] | null;
 }
@@ -177,7 +192,13 @@ export interface AttentionRow {
   readonly linkLabel: string;
 }
 
-export interface SourceStatus { readonly key: SourceKey; readonly label: string; readonly state: SourceRead<unknown>["state"] }
+export interface SourceStatus {
+  readonly key: SourceKey;
+  readonly label: string;
+  readonly state: SourceRead<unknown>["state"];
+  /** What the source could not say although it was read (for example the schedule split); shown in the status line, never as a count. */
+  readonly note?: string;
+}
 
 export interface AttentionResult {
   readonly rows: readonly AttentionRow[];
@@ -219,6 +240,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "license-30": "licenses expiring within 30 days", "license-60": `licenses expiring in 31–${LICENSE_WATCH_DAYS} days`, "read-ageing": "devices last read 24–72 h ago",
   "live-patch-missing": "Check Point devices without a Live Patch package", "ha-unknown": "HA clusters with UNKNOWN readiness",
   "change-unknown-actor": "changes without a known actor", "zone-matrix-violations": "rules that violate the zone matrix",
+  "failover-incident-open": "open failover incidents", "policy-schedule-ended": "rules whose schedule has ended",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
@@ -517,6 +539,34 @@ function zoneMatrixRows(s: ZoneMatrixAttentionSummary): AttentionRow[] {
     href: spec.href, linkLabel: spec.linkLabel }];
 }
 
+/**
+ * The open failover incident row (design note rule 17): one row, the count of listed incidents; critical when any of them has an
+ * unresolved send that blocks every failover in the estate, otherwise serious. Names are the masked unit names the server sent;
+ * "since" is the oldest `openedAt`. No incident, no row.
+ */
+function incidentRows(incidents: readonly IncidentAttention[]): AttentionRow[] {
+  if (incidents.length === 0) return [];
+  const blocking = incidents.filter((i) => i.blocksEstate);
+  const ordered = [...blocking, ...incidents.filter((i) => !i.blocksEstate)];
+  const named = ordered.flatMap((i) => (i.name ? [{ name: i.name }] : []));
+  const unnamed = ordered.length - named.length;
+  const blocks = blocking.length > 0 ? `; ${blocking.length} ${blocking.length === 1 ? "blocks" : "block"} every failover in the estate` : "";
+  const r = row("failover-incident-open", named, `${plural(incidents.length, "failover incident", "failover incidents")} open${blocks}`,
+    oldest(incidents.map((i) => i.openedAt)), "oldest opened",
+    { count: incidents.length, detail: unnamed > 0 ? `${plural(unnamed, "incident has", "incidents have")} no unit name in the answer` : null });
+  return [{ ...r, severity: blocking.length > 0 ? "critical" : "serious" }];
+}
+
+const SCHEDULE_SCOPE = "Counts rules whose stored schedule was evaluated and has ended; Cisco ASA and FortiGate rules whose schedule is not evaluated are not in this count";
+
+/** The ended-schedule row (design note rule 18): the server's `expiredDetailTotals.ended`, "as of" its oldest analysis instant; none ended, no row. */
+function endedScheduleRows(s: EndedScheduleAttention): AttentionRow[] {
+  if (s.ended === null || s.ended === 0) return [];
+  const asOf = s.asOf && time(s.asOf) !== null ? s.asOf : null;
+  return [row("policy-schedule-ended", [], `${plural(s.ended, "rule has", "rules have")} a schedule that has ended (as of ${asOf ? formatStamp(asOf) : "UNKNOWN"})`,
+    asOf, "analysed", { count: s.ended, detail: SCHEDULE_SCOPE })];
+}
+
 function unknownRow(source: SourceKey, what?: string): AttentionRow {
   const s = UNKNOWN_SOURCE[source];
   return { key: `unknown-${source}`, module: s.module, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
@@ -558,19 +608,19 @@ export function rowAllowed(
  * checks `entitled_modules` when defined so unentitled module reads are never issued (avoiding 403 refusals).
  */
 export function sourceWanted(
-  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix",
+  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules",
   permissions: readonly string[] | undefined,
   entitledModules?: readonly string[] | undefined,
 ): boolean {
   if (entitledModules !== undefined) {
     const entitled = parseEntitledModules(entitledModules);
-    if (source === "failover") return entitled.includes("operations");
-    if (source === "changes" || source === "zonematrix") return entitled.includes("policy");
+    if (source === "failover" || source === "incidents") return entitled.includes("operations");
+    if (source === "changes" || source === "zonematrix" || source === "schedules") return entitled.includes("policy");
     return entitled.includes("inventory");
   }
-  if (source === "failover") return true;
+  if (source === "failover" || source === "incidents") return true;
   if (source === "compliance") return planeGranted(permissions, PLANE_COMPLIANCE);
-  return planeGranted(permissions, source === "changes" || source === "zonematrix" ? PLANE_POLICY : PLANE_DEVICES);
+  return planeGranted(permissions, source === "changes" || source === "zonematrix" || source === "schedules" ? PLANE_POLICY : PLANE_DEVICES);
 }
 
 /** The cross-module attention list: every rule over the reads given, filtered to the session's entitled modules, most severe first. */
@@ -600,7 +650,7 @@ export function buildAttention(
 
   const estate = estateDevices(x.overview);
   const enrolled = estate ? new Set(estate.flatMap((d) => (d ? [d.device_id] : []))) : null;
-  const reads: Array<[Exclude<SourceKey, "overview" | "compliance">, SourceRead<never>["state"], () => AttentionRow[]]> = [
+  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules">, SourceRead<never>["state"], () => AttentionRow[]]> = [
     ["failover", x.failover.state, () => (x.failover.state === "ok" ? failoverRows(x.failover.value) : [])],
     ["lifecycle", x.lifecycle.state, () => (x.lifecycle.state === "ok" ? lifecycleRows(x.lifecycle.value, enrolled, t) : [])],
     ["changes", x.changes.state, () => (x.changes.state === "ok" ? changeRows(x.changes.value, t) : [])],
@@ -622,6 +672,36 @@ export function buildAttention(
       } else rows.push(...guarded(["zone-matrix-violations"], () => zoneMatrixRows(summary)));
     } else if (read.state === "failed") rows.push(unknownRow("zonematrix"));
     sources.push({ key: "zonematrix", label: UNKNOWN_SOURCE.zonematrix.label, state });
+  }
+  if (x.incidents) {
+    const read = x.incidents;
+    let state: SourceRead<unknown>["state"] = read.state;
+    if (read.state === "ok") {
+      const incidents = parseIncidentsAttention(read.value);
+      if (!incidents) {
+        // A body that is not a list of incidents (or an incident that does not say whether it blocks) is unreadable, not "none open".
+        state = "failed";
+        rows.push(unknownRow("incidents"));
+      } else rows.push(...guarded(["failover-incident-open"], () => incidentRows(incidents)));
+    } else if (read.state === "failed") rows.push(unknownRow("incidents"));
+    sources.push({ key: "incidents", label: UNKNOWN_SOURCE.incidents.label, state });
+  }
+  if (x.schedules) {
+    const read = x.schedules;
+    let state: SourceRead<unknown>["state"] = read.state;
+    let note: string | undefined;
+    if (read.state === "ok") {
+      const schedules = parseEndedSchedules(read.value);
+      if (!schedules) {
+        state = "failed";
+        rows.push(unknownRow("schedules"));
+      } else {
+        // A summary without the split is not a zero: no row, and the status line says the split is not available.
+        if (schedules.ended === null) note = "the schedule split is not available, so rules whose schedule has ended are not counted";
+        rows.push(...guarded(["policy-schedule-ended"], () => endedScheduleRows(schedules)));
+      }
+    } else if (read.state === "failed") rows.push(unknownRow("schedules"));
+    sources.push({ key: "schedules", label: UNKNOWN_SOURCE.schedules.label, state, ...(note ? { note } : {}) });
   }
   return { rows: rows.filter((r) => rowAllowed(r, permissions, entitledModules)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
 }

@@ -557,6 +557,15 @@
       "status": "done",
       "priority": "P1",
       "target": "PO priority 3 (2026-11-30 23:25); same pattern as the rules CSV export",
+        "note": ""
+      },
+      {
+      "id": "overview_attention__failover_incident_and_ended_schedule",
+      "category": "policy",
+      "title": "Home attention list: open failover incident row and ended-schedule rules row - done when both rows read their stored sources and open the screen that fixes them",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/OVERVIEW_ATTENTION_LIST_DESIGN_2026_11_13.md",
       "note": ""
     },
     {

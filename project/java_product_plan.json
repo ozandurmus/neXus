@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "overview_attention__failover_incident_and_ended_schedule": "java_feature",
     "failover_controlled_execution__run_release_incident_fgt_pan": "java_feature",
     "policy_schedule_objects__objects_tab_recurring_state": "java_feature",
     "ui_shell_search__screens_from_nav_model": "java_feature",

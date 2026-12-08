@@ -249,6 +249,9 @@ function stubOverviewAndZoneMatrix(zoneBody: ZoneMatrixSummaryResponse) {
     if (url.includes("/cp-failover/summary")) return reply([]);
     if (url.startsWith("/api/v2/lifecycle")) return reply({ as_of: NOW, devices: [], summary: {} });
     if (url.startsWith("/api/v2/changes/feed")) return reply({ events: [] });
+    // The two Home sources added 2026-12-08: no open incident, a hygiene summary that claims the schedule split with none ended.
+    if (path === "/api/v2/cp-failover/incidents") return reply({ canRelease: false, roleNote: null, incidents: [] });
+    if (path === "/api/v2/policy/hygiene-summary") return reply({ containers: [], totals: {}, rules: 0, pending: 0, days: 90, expiredDetailTotals: { ended: 0, expiring: 0, asOf: NOW } });
     if (path === "/api/v2/zone-matrix/summary") return reply(zoneBody);
     if (path === "/api/v2/zone-matrix/draft") return reply({ active: activeVersionSummary, draft: null, diff: null, publish_check: null, can: CAN_READ });
     if (path === "/api/v2/zone-matrix/versions/v-active") return reply({ ...activeVersionDetail, can: CAN_READ });
