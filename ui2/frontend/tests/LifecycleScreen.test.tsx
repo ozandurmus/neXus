@@ -39,6 +39,12 @@ beforeEach(() => {
   vi.mocked(api.getLifecycleCatalogSources).mockResolvedValue(sourcesBody());
 });
 
+function applySearch(value: string) {
+  const box = screen.getByLabelText("Search lifecycle");
+  fireEvent.change(box, { target: { value } });
+  fireEvent.keyDown(box, { key: "Enter" });
+}
+
 describe("fleet lifecycle", () => {
   it("offers an Expired licenses report shortcut that opens Reports with LIC-01 selected", async () => {
     themed(<LifecycleScreen />);
@@ -47,29 +53,46 @@ describe("fleet lifecycle", () => {
     expect(window.location.search).toContain("screen=reports");
     expect(window.location.search).toContain("template=LIC-01");
   });
-  it("shows separate masked members, summary counts, unknown reasons and collection gaps", async () => {
+  it("shows separate masked members, consolidated summary tiles, one device link opening the drawer, and GMT+3 as-of", async () => {
     themed(<LifecycleScreen />);
     const table = await screen.findByRole("table", { name: "Fleet lifecycle" });
+    expect(screen.getByTestId("lifecycle-fleet-table")).toHaveAttribute("data-fit-columns", "true");
+    expect(document.querySelector("[data-lifecycle-as-of]")).toHaveTextContent("as of 2026-10-09 GMT+3");
+    expect(document.querySelector("[data-lifecycle-as-of]")?.textContent).not.toContain("(UTC)");
+    // Consolidated to 4 headline KPIs + 6 compact summary tiles
+    expect(screen.getByRole("group", { name: "Vulnerability summary" }).querySelectorAll("[data-vulnerability-card]")).toHaveLength(4);
+    expect(screen.getByRole("group", { name: "Lifecycle summary" }).querySelectorAll("[data-lifecycle-tile]")).toHaveLength(6);
     expect(within(table).getByText("FW-TANGO-04")).toBeInTheDocument();
     expect(within(table).getByText("FW-JULIET-06")).toBeInTheDocument();
     expect(within(table).getAllByText("CLS-ROMEO-01")).toHaveLength(2);
     expect(within(table).getAllByText("NO_LIFECYCLE_DATA")).toHaveLength(2);
     expect(within(table).getAllByText("Not collected")).toHaveLength(2);
-    expect(within(table).getAllByRole("button", { name: "Details" })).toHaveLength(2);
-    fireEvent.click(within(table).getAllByRole("button", { name: "Details" })[0]);
-    expect(within(table).getByText("Support contract not collected for this device")).toBeInTheDocument();
+    // One link per device, no separate Details button
+    expect(within(table).getAllByRole("link").map(a => a.textContent)).toEqual(["FW-TANGO-04", "FW-JULIET-06"]);
+    expect(within(table).queryByRole("button", { name: "Details" })).toBeNull();
+    fireEvent.click(within(table).getByRole("link", { name: "FW-TANGO-04" }));
+    const dialog = await screen.findByRole("dialog", { name: "FW-TANGO-04 · CLS-ROMEO-01" });
+    expect(dialog).toHaveAttribute("data-drawer-width", "720");
+    expect(window.location.search).toContain("lifecycle_device=dev-1");
+    expect(within(dialog).getByText("Support contract not collected for this device")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Open in Devices" })).toBeInTheDocument();
     expect(screen.getByText("No lifecycle data")).toBeInTheDocument();
     expect(within(table).getAllByText("No catalog match · No catalog match")).toHaveLength(2);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.location.search).not.toContain("lifecycle_device");
   });
-  it("filters rows and exports the same projected identities with CSV formula protection", async () => {
+  it("filters rows through FilterToolbar (including More filters) and exports the same projected identities with CSV formula protection", async () => {
     themed(<LifecycleScreen />);
     await screen.findByText("FW-TANGO-04");
-    fireEvent.change(screen.getByLabelText("Search lifecycle"), { target: { value: "JULIET" } });
+    const toolbar = screen.getByRole("search", { name: "Fleet lifecycle filters" });
+    expect(within(toolbar).queryByRole("button", { name: /apply/i })).toBeNull();
+    applySearch("JULIET");
     expect(screen.queryByText("FW-TANGO-04")).not.toBeInTheDocument();
     expect(screen.getByText("FW-JULIET-06")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Search lifecycle"), { target: { value: "" } });
-    fireEvent.mouseDown(screen.getByLabelText("Risk"));
-    fireEvent.click(screen.getByRole("option", { name: "HIGH" }));
+    applySearch("");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Risk" }));
+    fireEvent.click(screen.getByRole("option", { name: "High (within 180 days)" }));
     expect(screen.queryByText("FW-TANGO-04")).not.toBeInTheDocument();
     expect(screen.getByText("FW-JULIET-06")).toBeInTheDocument();
     const csv = lifecycleCsv([{ ...row("dev-1"), hostname: "=synthetic_formula" }]);
@@ -77,42 +100,124 @@ describe("fleet lifecycle", () => {
     expect(csv).toContain("CLS-ROMEO-01");
     expect(csv).toContain("UNKNOWN");
   });
-  it("preserves unknown stored license labels and shows dated license evidence", async () => {
+  it("preserves unknown stored license labels and shows dated license evidence in the drawer", async () => {
     const device = { ...row("dev-1"), vendor: "INFOBLOX", license_status: "COLLECTED", licenses: [
       { name: "DNS", member: "FW-BRAVO-02", label: "Never", expiry: null, status: "UNKNOWN" },
       { name: "DHCP", member: "FW-BRAVO-02", label: "2026-10-20", expiry: "2026-10-20", status: "DATED" },
     ], nearest_license: { label: "2026-10-20", expiry: "2026-10-20", status: "DATED" } };
     vi.mocked(api.getLifecycle).mockResolvedValue({ as_of: "2026-10-09", summary: {}, devices: [device] });
     themed(<LifecycleScreen />);
-    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
-    expect(await screen.findByText(/^DNS · FW-BRAVO-02 · Never · UNKNOWN$/)).toBeInTheDocument();
-    expect(screen.getByText(/^DHCP · FW-BRAVO-02 · 2026-10-20$/)).toBeInTheDocument();
-    expect(screen.getAllByText("Licenses").length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(await screen.findByRole("link", { name: "FW-TANGO-04" }));
+    const detail = await screen.findByRole("group", { name: /Details of FW-TANGO-04/ });
+    expect(within(detail).getByText(/^DNS · FW-BRAVO-02 · Never · UNKNOWN$/)).toBeInTheDocument();
+    expect(within(detail).getByText(/^DHCP · FW-BRAVO-02 · 2026-10-20$/)).toBeInTheDocument();
+    expect(within(detail).getByText("Licenses")).toBeInTheDocument();
     expect(lifecycleCsv([device])).toContain("DNS · FW-BRAVO-02 · Never · UNKNOWN");
   });
-  it("shows and exports sale and engineering milestones as separate dates", async () => {
+  it("moves end-of-sale and end-of-engineering sub-dates out of table cells into the detail drawer while keeping them in CSV", async () => {
     const device = { ...row("dev-1"), hardware: { status: "MATCHED" as const, reason: null, basis: "model exact",
       catalog: { ...entry, end_of_sale: "2025-01-01", end_of_engineering: "2029-01-01" } } };
     vi.mocked(api.getLifecycle).mockResolvedValue({ as_of: "2026-10-09", summary: {}, devices: [device] });
     themed(<LifecycleScreen />);
-    expect(await screen.findByText(/End of sale: 2025-01-01 · End of engineering: 2029-01-01/)).toBeInTheDocument();
+    const table = await screen.findByRole("table", { name: "Fleet lifecycle" });
+    expect(within(table).getByText("2030-01-01")).toBeInTheDocument();
+    expect(within(table).queryByText(/End of sale: 2025-01-01/)).toBeNull();
+    fireEvent.click(within(table).getByRole("link", { name: "FW-TANGO-04" }));
+    const dialog = await screen.findByRole("dialog", { name: /FW-TANGO-04/ });
+    expect(within(dialog).getByText(/End of sale: 2025-01-01 · End of engineering: 2029-01-01/)).toBeInTheDocument();
     expect(lifecycleCsv([device])).toContain("Hardware end of engineering");
     expect(lifecycleCsv([device])).toContain("2025-01-01,2029-01-01");
   });
-  it("pages the fleet at 50 with '+N more' and keeps every row reachable (post-release review 2026-10-18, 1.7)", async () => {
+  it("pages the fleet with the standard PaginationFooter and keeps Export lifecycle CSV in the footer bar", async () => {
     const many = Array.from({ length: LIFECYCLE_PAGE + 12 }, (_, i) => ({ ...row(`member-${i}`), hostname: `FW-TANGO-${String(i + 1).padStart(3, "0")}` }));
     vi.mocked(api.getLifecycle).mockResolvedValue({ as_of: "2026-10-09", summary: {}, devices: many });
     themed(<LifecycleScreen />);
     const table = await screen.findByRole("table", { name: "Fleet lifecycle" });
+    const footer = screen.getByTestId("table-footer");
     expect(within(table).getAllByRole("row")).toHaveLength(LIFECYCLE_PAGE + 1);
-    expect(document.querySelector("[data-lifecycle-page]")).toHaveTextContent(`1–${LIFECYCLE_PAGE} of ${LIFECYCLE_PAGE + 12} · +12 more`);
-    fireEvent.click(screen.getByRole("button", { name: "Show next 12" }));
-    expect(within(table).getAllByRole("row")).toHaveLength(LIFECYCLE_PAGE + 13);
-    expect(document.querySelector("[data-lifecycle-page]")).toHaveTextContent(`1–${LIFECYCLE_PAGE + 12} of ${LIFECYCLE_PAGE + 12}`);
+    expect(within(footer).getByText(`1–${LIFECYCLE_PAGE} of ${LIFECYCLE_PAGE + 12} devices`)).toBeInTheDocument();
+    expect(within(footer).getByRole("button", { name: "Export lifecycle CSV" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /^Show next/ })).toBeNull();
-    // a new filter starts again at the first page
-    fireEvent.change(screen.getByLabelText("Search lifecycle"), { target: { value: "FW-TANGO-0" } });
+    const nextPage = within(footer).getByRole("button", { name: "Go to next page" });
+    await waitFor(() => expect(nextPage).toBeEnabled());
+    fireEvent.click(nextPage);
+    expect(within(table).getAllByRole("row")).toHaveLength(13);
+    expect(within(footer).getByText(`${LIFECYCLE_PAGE + 1}–${LIFECYCLE_PAGE + 12} of ${LIFECYCLE_PAGE + 12} devices`)).toBeInTheDocument();
+    // a new filter resets to the first page
+    applySearch("FW-TANGO-0");
     expect(within(table).getAllByRole("row")).toHaveLength(LIFECYCLE_PAGE + 1);
+    expect(within(footer).getByText(`1–${LIFECYCLE_PAGE} of ${LIFECYCLE_PAGE + 12} devices`)).toBeInTheDocument();
+  });
+  it("turns consolidated lifecycle counts into filters under More filters and supports compact tile toggles", async () => {
+    const expiredDev = { ...row("dev-exp", "EXPIRED"), hostname: "FW-ALPHA-01", status: "MATCHED" };
+    const medDev = { ...row("dev-med", "MEDIUM"), hostname: "FW-BRAVO-02", status: "MATCHED" };
+    const needsReviewDev = { ...row("dev-rev", "UNKNOWN"), hostname: "FW-CHARLIE-03", status: "NEEDS_REVIEW" };
+    const licSoonDev = { ...row("dev-lic", "LOW"), hostname: "FW-DELTA-04", status: "MATCHED", nearest_license: { label: "2026-11-15", expiry: "2026-11-15", status: "DATED", days_remaining: 30 } };
+    const noPatchDev = { ...row("dev-lp", "LOW"), hostname: "FW-ECHO-05", status: "MATCHED", live_patch: { package_take: null, jumbo: null, read_outcome: "EMPTY", observed_at: null, armed: 0, ready: 0, jumbofix: 0, other: 0, missing: true, items: [] } };
+    vi.mocked(api.getLifecycle).mockResolvedValue({
+      as_of: "2026-12-07T09:00:00Z",
+      devices: [expiredDev, medDev, needsReviewDev, licSoonDev, noPatchDev],
+      summary: { devices: 5, past_end_of_support: 1, within_180_days: 0, within_365_days: 1, no_lifecycle_data: 0, lifecycle_needs_review: 1, licenses_within_60_days: 1, license_problems: 0, live_patch_not_active: 0, live_patch_missing: 1 },
+    });
+    themed(<LifecycleScreen />);
+    const table = await screen.findByRole("table", { name: "Fleet lifecycle" });
+    expect(document.querySelector("[data-lifecycle-as-of]")).toHaveTextContent("2026-12-07 12:00 GMT+3");
+    const names = () => within(table).getAllByRole("link").map(a => a.textContent);
+
+    // Compact tile toggles Risk = EXPIRED
+    fireEvent.click(screen.getByRole("button", { name: /Past end of support/ }));
+    expect(names()).toEqual(["FW-ALPHA-01"]);
+    fireEvent.click(screen.getByRole("button", { name: /Past end of support/ }));
+    expect(names()).toHaveLength(5);
+
+    // Within 365 days via Risk = Medium
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Risk" }));
+    fireEvent.click(screen.getByRole("option", { name: "Medium (within 365 days)" }));
+    expect(names()).toEqual(["FW-BRAVO-02"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Risk: Medium (within 365 days)" }));
+
+    // Lifecycle needs review, Licenses within 60 days, and No Live Patch package via More filters
+    fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Lifecycle data" }));
+    fireEvent.click(screen.getByRole("option", { name: "Lifecycle needs review" }));
+    fireEvent.keyDown(screen.getByRole("group", { name: "More filters" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("group", { name: "More filters" })).toBeNull());
+    expect(names()).toEqual(["FW-CHARLIE-03"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Lifecycle data: Lifecycle needs review" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Licenses" }));
+    fireEvent.click(screen.getByRole("option", { name: "Licenses within 60 days" }));
+    fireEvent.keyDown(screen.getByRole("group", { name: "More filters" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("group", { name: "More filters" })).toBeNull());
+    expect(names()).toEqual(["FW-DELTA-04"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Licenses: Licenses within 60 days" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Live Patch" }));
+    fireEvent.click(screen.getByRole("option", { name: "No Live Patch package" }));
+    fireEvent.keyDown(screen.getByRole("group", { name: "More filters" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("group", { name: "More filters" })).toBeNull());
+    expect(names()).toEqual(["FW-ECHO-05"]);
+  });
+  it("hides priority-3 columns at wide width and priority-2 columns at compact width via fitColumns", async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 1280, height: 600, top: 0, left: 0, bottom: 600, right: 1280, x: 0, y: 0, toJSON: () => ({}),
+    });
+    const wideRender = themed(<LifecycleScreen />);
+    const wideTable = await screen.findByRole("table", { name: "Fleet lifecycle" });
+    const wideHeaders = within(wideTable).getAllByRole("columnheader").map(h => h.textContent || h.getAttribute("aria-label"));
+    expect(wideHeaders).toEqual(["Device / cluster", "Vendor", "Version", "Vulnerabilities", "Vuln score", "HW support", "SW support", "Risk", "Licenses", "Details"]);
+    wideRender.unmount();
+
+    rectSpy.mockReturnValue({
+      width: 960, height: 600, top: 0, left: 0, bottom: 600, right: 960, x: 0, y: 0, toJSON: () => ({}),
+    });
+    themed(<LifecycleScreen />);
+    const compactTable = await screen.findByRole("table", { name: "Fleet lifecycle" });
+    const compactHeaders = within(compactTable).getAllByRole("columnheader").map(h => h.textContent || h.getAttribute("aria-label"));
+    expect(compactHeaders).toEqual(["Device / cluster", "Vendor", "Version", "Vulnerabilities", "Vuln score", "Risk", "Details"]);
+    rectSpy.mockRestore();
   });
   it("shows empty and failed reads without fabricating data", async () => {
     vi.mocked(api.getLifecycle).mockRejectedValue({ status: 503, body: { error: "UNAVAILABLE" } });
@@ -171,7 +276,7 @@ describe("license and Live Patch view", () => {
   it("groups the detail by category with the manager note, permanent and state words", async () => {
     load([problemDevice]);
     themed(<LifecycleScreen />);
-    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+    fireEvent.click(await screen.findByRole("link", { name: "FW-TANGO-04" }));
     const detail = await screen.findByRole("group", { name: /Details of FW-TANGO-04/ });
     for (const title of ["Subscriptions", "Support contracts"]) expect(within(detail).getByText(title)).toBeInTheDocument();
     expect(within(detail).getByText("CPSB-FW · Permanent")).toBeInTheDocument();
@@ -183,23 +288,23 @@ describe("license and Live Patch view", () => {
     expect(within(detail).getByText("License problems: CPSB-IPS (EXPIRED)")).toBeInTheDocument();
   });
 
-  it("lists the Live Patch rows with ready shown as installed, not active, and references as text", async () => {
+  it("lists the Live Patch rows with ready shown as installed, not active, GMT+3 timestamp, and references as text", async () => {
     load([problemDevice]);
     themed(<LifecycleScreen />);
-    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+    fireEvent.click(await screen.findByRole("link", { name: "FW-TANGO-04" }));
     const list = await screen.findByRole("table", { name: "Live Patch patches" });
     expect(within(list).getByText("PATCH-SYNTH-02")).toBeInTheDocument();
     expect(within(list).getByText("installed, not active")).toBeInTheDocument();
     expect(within(list).queryByText("ready")).toBeNull();
     expect(within(list).getByText("CVE-2026-0001, sk000001")).toBeInTheDocument();
     expect(within(list).getByText("0 of 2")).toBeInTheDocument();
-    expect(screen.getByText(/Package take 42 · Jumbo Jumbo Hotfix Take 99 · read COLLECTED/)).toBeInTheDocument();
+    expect(screen.getByText(/Package take 42 · Jumbo Jumbo Hotfix Take 99 · read COLLECTED · 2026-10-09 04:00 GMT\+3/)).toBeInTheDocument();
   });
 
   it("shows the read outcomes when collection is UNKNOWN", async () => {
     load([unknownDevice]);
     themed(<LifecycleScreen />);
-    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+    fireEvent.click(await screen.findByRole("link", { name: "FW-OSCAR-05" }));
     expect(await screen.findByText(/Read fgt_update_info_contract: FAILED \(TIMEOUT\)/)).toBeInTheDocument();
   });
 
@@ -343,8 +448,8 @@ describe("lifecycle vendor sources", () => {
     themed(<LifecycleScreen />);
     const table = await screen.findByRole("table", { name: "Fleet lifecycle" });
     expect(within(table).getByText("2032-02")).toBeInTheDocument();
-    expect(within(table).getAllByText("NOT_EVALUATED").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Lifecycle not evaluated")).toBeInTheDocument();
+    expect(within(table).getAllByText("Not evaluated").length).toBeGreaterThanOrEqual(2);
+    expect(within(table).getByText("NOT_EVALUATED")).toBeInTheDocument();
   });
 });
 

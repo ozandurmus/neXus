@@ -154,28 +154,46 @@ describe("Fleet tab: the Vulnerabilities cell", () => {
     expect(names()).toEqual(["FW-TANGO-04"]);
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Vulnerability state" }));
     fireEvent.click(screen.getByRole("option", { name: "Any vulnerability state" }));
-    fireEvent.change(screen.getByLabelText("Search lifecycle"), { target: { value: "exploited" } });
+    const searchBox = screen.getByLabelText("Search lifecycle");
+    fireEvent.change(searchBox, { target: { value: "exploited" } });
+    fireEvent.keyDown(searchBox, { key: "Enter" });
     expect(names()).toEqual(["FW-TANGO-04"]);
   });
 
-  it("shows the four cards with the term defined once, and UNKNOWN instead of zero when the backend sent no counter", async () => {
+  it("shows the four KpiCards with numeric age (0 for today), neutral figures, and UNKNOWN when the backend sent no counter", async () => {
     themed(<LifecycleScreen />);
     await screen.findByRole("table", { name: "Fleet lifecycle" });
     const cards = screen.getByRole("group", { name: "Vulnerability summary" });
     const card = (key: string) => cards.querySelector(`[data-vulnerability-card="${key}"]`) as HTMLElement;
-    expect(card("vuln_devices_exploited")).toHaveTextContent("1Devices with an exploited advisory");
-    expect(card("vuln_devices_affected")).toHaveTextContent("2Devices affected by an advisory");
-    expect(card("vuln_devices_not_evaluated")).toHaveTextContent("3Devices not evaluated");
-    expect(card("vuln_oldest_source_age_days")).toHaveTextContent("9 d agoOldest advisory source load");
+    expect(card("vuln_devices_exploited").querySelector("[data-kpi-figure]")).toHaveTextContent("1");
+    expect(card("vuln_devices_exploited")).toHaveTextContent("Devices with an exploited advisory");
+    expect(card("vuln_devices_affected").querySelector("[data-kpi-figure]")).toHaveTextContent("2");
+    expect(card("vuln_devices_affected")).toHaveTextContent("Devices affected by an advisory");
+    expect(card("vuln_devices_not_evaluated").querySelector("[data-kpi-figure]")).toHaveTextContent("3");
+    expect(card("vuln_devices_not_evaluated")).toHaveTextContent("Devices not evaluated");
+    expect(card("vuln_oldest_source_age_days").querySelector("[data-kpi-figure]")).toHaveTextContent("9");
+    expect(card("vuln_oldest_source_age_days")).toHaveTextContent("days");
+    expect(card("vuln_oldest_source_age_days").querySelector('[data-fact="advisory:source-age"]')).toHaveAttribute("data-pill", "warn");
     // a count is said with what it was counted over, and the devices outside the check are not left out of sight
     expect(card("vuln_devices_exploited")).toHaveTextContent("of 4 evaluated");
     expect(card("vuln_devices_not_evaluated")).toHaveTextContent("1 more without an advisory source");
     // the vulnerability cards come before the lifecycle cards
     expect(cards.compareDocumentPosition(screen.getByText("Past end of support")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByText(/Exploited: the advisory is listed in the CISA Known Exploited Vulnerabilities catalog/)).toHaveLength(1);
-    // the existing cards are still there
+    // the consolidated compact tiles are present
     expect(screen.getByText("Past end of support")).toBeInTheDocument();
     expect(screen.getByText("Live Patch not active")).toBeInTheDocument();
+  });
+
+  it("renders 0 days as a numeric KPI figure with 'Loaded today' rather than using 'today' as the figure", async () => {
+    loadFleet(fleet, { vuln_devices_exploited: 0, vuln_devices_affected: 0, vuln_devices_not_evaluated: 0, vuln_oldest_source_age_days: 0 });
+    themed(<LifecycleScreen />);
+    await screen.findByRole("table", { name: "Fleet lifecycle" });
+    const ageCard = screen.getByRole("group", { name: "Vulnerability summary" }).querySelector('[data-vulnerability-card="vuln_oldest_source_age_days"]') as HTMLElement;
+    expect(ageCard.querySelector("[data-kpi-figure]")).toHaveTextContent("0");
+    expect(ageCard).toHaveTextContent("days");
+    expect(ageCard).toHaveTextContent("Loaded today");
+    expect(ageCard.querySelector('[data-fact="advisory:source-age"]')).toBeNull();
   });
 
   it("still renders a payload without vulnerabilities (older backend)", async () => {
@@ -186,21 +204,23 @@ describe("Fleet tab: the Vulnerabilities cell", () => {
     const cards = screen.getByRole("group", { name: "Vulnerability summary" });
     expect(within(cards).getAllByText("UNKNOWN")).toHaveLength(4);
     expect(within(cards).queryByText("0")).toBeNull();
-    fireEvent.click(within(table).getAllByRole("button", { name: "Details" })[0]);
-    expect(within(screen.getByRole("group", { name: /Details of FW-LIMA-09/ })).queryByText("Vulnerabilities")).toBeNull();
+    fireEvent.click(within(table).getByRole("link", { name: "FW-LIMA-09" }));
+    expect(within(await screen.findByRole("group", { name: /Details of FW-LIMA-09/ })).queryByText("Vulnerabilities")).toBeNull();
   });
 
-  it("carries the counts and the comparison basis in the detail row", async () => {
+  it("carries the counts and the comparison basis in the detail drawer", async () => {
     loadFleet([exploitedDevice, neverLoadedDevice]);
     themed(<LifecycleScreen />);
     const table = await screen.findByRole("table", { name: "Fleet lifecycle" });
-    fireEvent.click(within(rowOf(table, "FW-TANGO-04")).getByRole("button", { name: "Details" }));
-    const detail = screen.getByRole("group", { name: /Details of FW-TANGO-04/ });
+    fireEvent.click(within(rowOf(table, "FW-TANGO-04")).getByRole("link", { name: "FW-TANGO-04" }));
+    const detail = await screen.findByRole("group", { name: /Details of FW-TANGO-04/ });
     expect(within(detail).getByText("3 advisories name this version as affected · 2 exploited · 2 critical or high · worst severity Critical · 4 fixed in this version · 1 could not be judged")).toBeInTheDocument();
     expect(within(detail).getByText(/^Compared against Palo Alto Networks: 359 advisories from 2019-01-09 to 2026-11-08, loaded 1 d ago \(2026-11-09 06:00 GMT\+3\)$/)).toBeInTheDocument();
     expect(within(detail).getByText(/Affected by version; exposure depends on configuration\./)).toBeInTheDocument();
-    fireEvent.click(within(rowOf(table, "FW-OSCAR-05")).getByRole("button", { name: "Details" }));
-    expect(within(screen.getByRole("group", { name: /Details of FW-OSCAR-05/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(within(rowOf(table, "FW-OSCAR-05")).getByRole("link", { name: "FW-OSCAR-05" }));
+    expect(within(await screen.findByRole("group", { name: /Details of FW-OSCAR-05/ }))
       .getByText("Not evaluated · advisory source never loaded. This device is not known to be unaffected.")).toBeInTheDocument();
   });
 
@@ -238,7 +258,7 @@ describe("Fleet tab: the Vulnerabilities cell", () => {
 
     const header = within(table).getByRole("columnheader", { name: "Vuln score" });
     const sortButton = within(header).getByRole("button", { name: "Vuln score" });
-    fireEvent.mouseOver(sortButton);
+    fireEvent.mouseOver(within(header).getByText("Vuln score"));
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent(VULN_SCORE_FORMULA);
 
