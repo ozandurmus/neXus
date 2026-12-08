@@ -19,7 +19,7 @@ import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, ha
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
-import { PaginationFooter } from "../shell/DataTable";
+import { TableFooterBar } from "../shell/DataTable";
 
 /**
  * Usage presets over the existing hit filter and query grammar (frontend only): `unused90` and `inactive` are the server's
@@ -984,7 +984,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   title="Downloads every rule that matches the current query and filters (at most 20000) as a CSV file; read from the stored snapshot">Export CSV ({data.total} rules)</Button>
                 {ruleExport.note && <Typography role="status" variant="caption" sx={{ color: m3.onSurfaceVar }}>{ruleExport.note}</Typography>}
                 {/* The one pagination footer (post-release review 2026-10-20, N15): `1–200 of 870 rules`, the same buttons every table has. */}
-                <PaginationFooter offset={page * RULE_PAGE_SIZE} size={RULE_PAGE_SIZE} total={data.total} noun="rules" onPage={offset => setPage(Math.floor(offset / RULE_PAGE_SIZE))} />
+                <TableFooterBar page={{ offset: page * RULE_PAGE_SIZE, size: RULE_PAGE_SIZE, total: data.total, noun: "rules", onPage: offset => setPage(Math.floor(offset / RULE_PAGE_SIZE)) }} />
               </Stack>
               {/* Not a scroll container itself: sticky headers need the pane to be the nearest scrolling ancestor. */}
               <Box role="region" aria-label="Policy rulebase" ref={rulebase} sx={{ flexShrink: 0, minWidth: 0 }}>

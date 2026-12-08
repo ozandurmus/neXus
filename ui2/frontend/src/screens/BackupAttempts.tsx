@@ -5,7 +5,7 @@ import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { listJobs, listLatestJobsByDevice, type JobEventView, type JobPageView } from "../auth/adminApi";
-import { PaginationFooter } from "../shell/DataTable";
+import { TableFooterBar } from "../shell/DataTable";
 import { Stamp } from "../shell/PresentedText";
 import { m3 } from "../theme/m3Theme";
 import { attemptWords } from "./backupWords";
@@ -162,8 +162,8 @@ export function BackupAttempts({ deviceId, latestOnly = false, version = 0, coll
       <Box><Button size="small" onClick={() => { setExpanded(false); setPage(1); }}>Show only the latest {collapseTo}</Button></Box>
     )}
     {/* The one pagination footer (post-release review 2026-10-20, N15), as the Backups fleet table has it. */}
-    {!latestOnly && !collapsed && result.total > pageSize && <Box role="navigation" aria-label="Backup attempts pages" sx={{ display: "flex" }}>
-      <PaginationFooter offset={(page - 1) * pageSize} size={pageSize} total={result.total} noun="attempts" onPage={(offset) => setPage(Math.floor(offset / pageSize) + 1)} />
+    {!latestOnly && !collapsed && result.total > pageSize && <Box role="navigation" aria-label="Backup attempts pages">
+      <TableFooterBar page={{ offset: (page - 1) * pageSize, size: pageSize, total: result.total, noun: "attempts", onPage: (offset) => setPage(Math.floor(offset / pageSize) + 1) }} />
     </Box>}
   </Stack>;
 }

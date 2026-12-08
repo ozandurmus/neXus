@@ -85,3 +85,17 @@ it("never turns a missing status into an unlimited rule", () => {
   // An alternative whose end does not read gives no end line for the rule.
   expect(ruleTimeWords({ timeStatus: "active", schedules: [schedule({ end: "2026-12-12T17:45" }), schedule({ end: null })] }).endLine).toBeNull();
 });
+
+it("fitColumns pilot: a compact table keeps the Time column out of the row and lists it in the open rule's detail", () => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () { return { width: 900, height: 600, top: 0, left: 0, right: 900, bottom: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect; };
+  try {
+    mount();
+    const row = screen.getByRole("row", { name: /^Rule 1:/ });
+    expect(row.querySelector('[data-column="time"]')).toBeNull();
+    expect(row.querySelector('[data-column="name"]')).not.toBeNull();
+    fireEvent.click(row);
+    const extra = document.querySelector<HTMLElement>("[data-rule-extra-columns]")!;
+    expect(within(extra).getByText("Time")).toBeTruthy();
+  } finally { HTMLElement.prototype.getBoundingClientRect = original; }
+});

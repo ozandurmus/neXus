@@ -67,7 +67,7 @@ import { plural } from "../shell/plural";
 import { VendorBadge } from "../shell/States";
 import { Stamp } from "../shell/PresentedText";
 import { statusWord, vendorLabel } from "../shell/presenters";
-import { PaginationFooter } from "../shell/DataTable";
+import { TableFooterBar } from "../shell/DataTable";
 import { SortHeaderCell, sortRows, useTableSort, type SortColumn, type TableSort } from "../shell/tableSort";
 
 
@@ -1429,8 +1429,8 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
             </TableBody>
           </Table>
         </TableContainer>
-        <Box component="nav" aria-label="Backup fleet pages" sx={{ display: "flex", px: 1, py: 0.5 }}>
-          <PaginationFooter offset={safePage * BACKUP_PAGE_SIZE} size={BACKUP_PAGE_SIZE} total={shown.length} onPage={(offset) => setPage(Math.floor(offset / BACKUP_PAGE_SIZE))} />
+        <Box component="nav" aria-label="Backup fleet pages">
+          <TableFooterBar page={{ offset: safePage * BACKUP_PAGE_SIZE, size: BACKUP_PAGE_SIZE, total: shown.length, onPage: (offset) => setPage(Math.floor(offset / BACKUP_PAGE_SIZE)) }} />
         </Box>
         </>
       )}

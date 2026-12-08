@@ -18,7 +18,7 @@ import Typography from "@mui/material/Typography";
 
 import { EmptyPanel } from "../shell/ScreenLayout";
 import { describeApiError } from "../shell/apiErrorText";
-import { PaginationFooter } from "../shell/DataTable";
+import { TableFooterBar } from "../shell/DataTable";
 import { SortHeaderCell, useTableSort, type SortColumn } from "../shell/tableSort";
 import { CapabilityMenu, M3Button, StatusChip } from "../shell/M3Widgets";
 import { ChangeCredentialsDialog } from "../shell/ChangeCredentialsDialog";
@@ -523,10 +523,8 @@ function DeviceRegistryCard({
               )}
             </TableBody>
           </Table>
-          <Box sx={{ display: "flex", px: 1, py: 0.5, borderTop: "1px solid", borderColor: m3.outlineVar }}>
-            <PaginationFooter offset={shownPage * pageSize} size={pageSize} total={matching.length} onPage={(offset) => setPage(Math.floor(offset / pageSize))}
-              sizes={PAGE_SIZES} onSize={(size) => { setPageSize(size); setPage(0); }} />
-          </Box>
+          <TableFooterBar bordered page={{ offset: shownPage * pageSize, size: pageSize, total: matching.length, onPage: (offset) => setPage(Math.floor(offset / pageSize)),
+            sizes: PAGE_SIZES, onSize: (size) => { setPageSize(size); setPage(0); } }} />
         </TableContainer>
       )}
     </EmptyPanel>

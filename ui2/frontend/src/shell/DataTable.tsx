@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import Table from "@mui/material/Table";
@@ -12,6 +12,7 @@ import Typography from "@mui/material/Typography";
 import { m3 } from "../theme/m3Theme";
 import { DENSITY, LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { Icon } from "./Icon";
+import { fitColumns, useElementWidth, type ColumnPriority } from "./fitColumns";
 import { CapabilityMenu, type CapabilityMenuItem } from "./M3Widgets";
 import { SortHeaderCell, type SortColumn, type SortDirection, type SortKind, type SortValue, type TableSortState } from "./tableSort";
 
@@ -36,6 +37,11 @@ export interface DataColumn<T> {
   readonly title?: (row: T) => string | undefined;
   /** A column that may wrap onto a second line (a reason sentence); every other cell stays one line. */
   readonly wrap?: boolean;
+  /**
+   * Opt-in with the table's `fitColumns`: 1 always shown (the first priority-1 column is the sticky identity column),
+   * 2 hidden under a compact width, 3 never a row column. Hidden values are in the row's expandable detail.
+   */
+  readonly priority?: ColumnPriority;
   /** What the column orders by (the value the cell renders); with the table's `sort` state the header becomes sortable. */
   readonly sort?: {
     readonly value: (row: T) => SortValue;
@@ -95,21 +101,37 @@ export interface DataTableProps<T> {
   readonly testId?: string;
   /** The table's sort state (`useTableSort(sortColumnsOf(columns))`); headers of columns with a `sort` become sortable. */
   readonly sort?: TableSortState<T>;
+  /**
+   * Opt in to column priorities (`DataColumn.priority`): the table measures its own width, hides priority-2 columns when
+   * compact and keeps priority-3 ones in the row's detail, with the first column sticky. `width` fixes the width (px) in
+   * place of the measurement. Without it every column is drawn, as before.
+   */
+  readonly fitColumns?: boolean | { readonly width?: number };
 }
 
 const ONE_LINE = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 
-export function DataTable<T>({ ariaLabel, columns, rows, rowKey, actions, page, emptyText = "No rows.", onRowClick, selectedKey, stickyFirst = false, footer, maxHeight, testId, sort }: DataTableProps<T>) {
+export function DataTable<T>({ ariaLabel, columns: allColumns, rows, rowKey, actions, page, emptyText = "No rows.", onRowClick, selectedKey, stickyFirst: stickyFirstProp = false, footer, maxHeight, testId, sort, fitColumns: fit }: DataTableProps<T>) {
   const d = DENSITY.compact;
   const hasActions = Boolean(actions);
+  const root = useRef<HTMLDivElement>(null);
+  const fixedWidth = typeof fit === "object" ? fit.width : undefined;
+  const measured = useElementWidth(root, Boolean(fit) && fixedWidth === undefined);
+  const { shown: columns, detail: detailColumns } = fit ? fitColumns(allColumns, fixedWidth ?? measured) : { shown: allColumns, detail: [] as ReadonlyArray<DataColumn<T>> };
+  const stickyFirst = stickyFirstProp || Boolean(fit);
+  const hasDetail = detailColumns.length > 0;
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) => setOpen((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; });
+  const span = columns.length + (hasActions ? 1 : 0) + (hasDetail ? 1 : 0);
   return (
-    <Box data-testid={testId} data-density="compact" sx={{ display: "flex", flexDirection: "column", minWidth: 0, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest, overflow: "hidden" }}>
+    <Box ref={root} data-testid={testId} data-density="compact" data-fit-columns={fit ? "true" : undefined} data-detail-columns={hasDetail ? detailColumns.length : undefined} sx={{ display: "flex", flexDirection: "column", minWidth: 0, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest, overflow: "hidden" }}>
       <TableContainer sx={{ maxHeight, overflowX: "auto", ...(stickyFirst ? { "& th:first-of-type, & td:first-of-type": { position: "sticky", left: 0, zIndex: 1, bgcolor: m3.scLowest, boxShadow: `1px 0 0 ${m3.outlineVar}` } } : {}) }}>
         <Table size="small" aria-label={ariaLabel} stickyHeader={Boolean(maxHeight)}
           sx={{ tableLayout: "fixed", minWidth: 0, "& th, & td": { px: `${d.gutter}px`, py: `${d.cellY}px`, borderColor: m3.outlineVar },
                 "& tbody tr": { height: d.row }, "& thead th": { bgcolor: m3.scLow } }}>
           <colgroup>
             {columns.map((c) => <col key={c.key} style={c.width !== undefined ? { width: typeof c.width === "number" ? `${c.width}px` : c.width } : undefined} />)}
+            {hasDetail ? <col style={{ width: 36 }} /> : null}
             {hasActions ? <col style={{ width: 44 }} /> : null}
           </colgroup>
           <TableHead>
@@ -122,19 +144,22 @@ export function DataTable<T>({ ariaLabel, columns, rows, rowKey, actions, page, 
                   <TableCell key={c.key} align={c.align} sx={{ ...LABEL_UPPER, ...ONE_LINE, color: m3.onSurfaceVar, height: d.row }}>{c.header}</TableCell>
                 )
               ))}
+              {hasDetail ? <TableCell aria-label="Details" sx={{ height: d.row }} /> : null}
               {hasActions ? <TableCell aria-label="Actions" sx={{ height: d.row }} /> : null}
             </TableRow>
           </TableHead>
           <TableBody>
             {rows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={columns.length + (hasActions ? 1 : 0)} sx={{ color: m3.onSurfaceVar, fontSize: TYPE.body.fontSize, lineHeight: TYPE.body.lineHeight }}>{emptyText}</TableCell>
+                <TableCell colSpan={span} sx={{ color: m3.onSurfaceVar, fontSize: TYPE.body.fontSize, lineHeight: TYPE.body.lineHeight }}>{emptyText}</TableCell>
               </TableRow>
             ) : rows.map((row, index) => {
               const key = rowKey(row, index);
               const items = actions ? actions(row) : [];
+              const expanded = hasDetail && open.has(key);
               return (
-                <TableRow key={key} hover={Boolean(onRowClick)} selected={selectedKey === key} onClick={onRowClick ? () => onRowClick(row) : undefined}
+                <Fragment key={key}>
+                <TableRow hover={Boolean(onRowClick)} selected={selectedKey === key} onClick={onRowClick ? () => onRowClick(row) : undefined}
                   sx={{ cursor: onRowClick ? "pointer" : "default", "&.Mui-selected": { bgcolor: m3.primaryContainer } }}>
                   {columns.map((c) => {
                     const content = c.render(row, index);
@@ -147,23 +172,62 @@ export function DataTable<T>({ ariaLabel, columns, rows, rowKey, actions, page, 
                       </TableCell>
                     );
                   })}
+                  {hasDetail ? (
+                    <TableCell sx={{ p: 0 }} onClick={(e) => e.stopPropagation()}>
+                      <IconButton size="small" aria-label={`${expanded ? "Hide" : "Show"} more columns for row ${key}`} aria-expanded={expanded} onClick={() => toggle(key)} sx={{ color: m3.onSurfaceVar }}>
+                        <Icon name={expanded ? "collapse" : "expand"} size={16} />
+                      </IconButton>
+                    </TableCell>
+                  ) : null}
                   {hasActions ? (
                     <TableCell align="right" sx={{ p: 0, pr: 0.5 }} onClick={(e) => e.stopPropagation()}>
                       {items.length > 0 ? <CapabilityMenu ariaLabel={`Actions for row ${key}`} items={items} /> : null}
                     </TableCell>
                   ) : null}
                 </TableRow>
+                {expanded ? (
+                  <TableRow data-row-detail={key}>
+                    <TableCell colSpan={span} sx={{ bgcolor: m3.scLow, whiteSpace: "normal" }}>
+                      <ColumnDetail columns={detailColumns} row={row} index={index} />
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+                </Fragment>
               );
             })}
           </TableBody>
         </Table>
       </TableContainer>
-      {(page || footer) ? (
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2, px: `${d.gutter}px`, py: 0.5, borderTop: `1px solid ${m3.outlineVar}`, minHeight: d.row }}>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>{footer}</Box>
-          {page ? <PaginationFooter {...page} /> : null}
+      {(page || footer) ? <TableFooterBar page={page} footer={footer} bordered /> : null}
+    </Box>
+  );
+}
+
+/** The values of the columns a row does not draw (priority 3, and priority 2 under a compact width), label and value. */
+export function ColumnDetail<T>({ columns, row, index }: { readonly columns: ReadonlyArray<DataColumn<T>>; readonly row: T; readonly index: number }) {
+  return (
+    <Box component="dl" sx={{ m: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 1.5 }}>
+      {columns.map((c) => (
+        <Box key={c.key} sx={{ minWidth: 0 }}>
+          <Typography component="dt" sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>{c.header}</Typography>
+          <Box component="dd" sx={{ m: 0, fontSize: TYPE.mono.fontSize, fontFamily: c.mono ? TYPE.mono.fontFamily : "inherit", overflowWrap: "anywhere" }}>{c.render(row, index)}</Box>
         </Box>
-      ) : null}
+      ))}
+    </Box>
+  );
+}
+
+/**
+ * The one table footer: what belongs beside the count (an export action) on the left, the page footer on the right.
+ * `DataTable` draws it under its rows; a table that is not a `DataTable` yet draws the same bar, so every table's footer
+ * is this one. `bordered` adds the hairline above it (inside a card the table owns).
+ */
+export function TableFooterBar({ page, footer, bordered = false }: { readonly page?: DataPage; readonly footer?: ReactNode; readonly bordered?: boolean }) {
+  const d = DENSITY.compact;
+  return (
+    <Box data-testid="table-footer" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2, px: bordered ? `${d.gutter}px` : 1, py: 0.5, minHeight: d.row, ...(bordered ? { borderTop: `1px solid ${m3.outlineVar}` } : {}) }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>{footer}</Box>
+      {page ? <PaginationFooter {...page} /> : null}
     </Box>
   );
 }

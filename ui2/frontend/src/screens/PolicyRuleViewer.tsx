@@ -15,6 +15,8 @@ import { RuleLedgerObjectUsage } from "./RuleLedgerObjectUsage";
 import { ruleTimeWords, scheduleDate } from "./policyRuleTime";
 import { ZONE_UNKNOWN_STATUS_SENTENCE } from "./scheduleStateWords";
 import { ScheduleStateLine } from "./ScheduleStateLine";
+import { ColumnDetail } from "../shell/DataTable";
+import { fitColumns, useElementWidth, type ColumnPriority } from "../shell/fitColumns";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -564,7 +566,7 @@ function Badge({ badge, onOpen }: { badge: HygieneBadge; onOpen?: (findingClass:
 function StateTag({ label, title }: { label: string; title?: string }) {
   return <Box component="span" title={title} sx={{ display: "inline-flex", alignItems: "center", height: 16, px: 0.5, borderRadius: "4px", fontSize: 10, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", bgcolor: m3.scHigh, color: m3.onSurfaceVar, flex: "none" }}>{label}</Box>;
 }
-type Column = { key: string; label: string; /** False for a column the server cannot sort by (the ledger column); its header is plain text. */ sortable?: false; /** The header word when the full label cannot fit the column; the label stays the accessible name. */ short?: string; width: number | string; cell: (rule: PolicyRule, api: { open: () => void }) => React.ReactNode };
+type Column = { key: string; label: string; /** Column priority (shell/fitColumns): 1 always, 2 hidden when compact, 3 only in the open rule's detail. */ priority?: ColumnPriority; /** False for a column the server cannot sort by (the ledger column); its header is plain text. */ sortable?: false; /** The header word when the full label cannot fit the column; the label stays the accessible name. */ short?: string; width: number | string; cell: (rule: PolicyRule, api: { open: () => void }) => React.ReactNode };
 function MeasuredRow({ id, onHeight, children }: { id: string; onHeight: (id: string, height: number) => void; children: React.ReactNode }) {
   const ref = useRef<HTMLTableRowElement>(null);
   useLayoutEffect(() => {
@@ -591,7 +593,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
   // Widths at 1440 (N4): the object columns get the room, the action and the number give it up; a short header word where
   // the full one cannot fit (`Apps`, `Permissive`), the full word as the column's accessible name and on hover.
   return [
-    { key: "name", label: "Rule", width: showApplication ? "10%" : "11%", cell: rule => <Box sx={{ minWidth: 0 }}>
+    { key: "name", priority: 1, label: "Rule", width: showApplication ? "10%" : "11%", cell: rule => <Box sx={{ minWidth: 0 }}>
       <Box component="span" title={rule.name || undefined} sx={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block", textDecoration: rule.enabled === false ? "line-through" : undefined, textDecorationColor: m3.outline }}>{rule.name || rule.uuid.slice(0, 8) || "Unnamed rule"}</Box>
       <Box sx={{ ...line2, display: "flex", alignItems: "center", gap: 0.5 }}>
         {rule.enabled === false && <StateTag label="Disabled" title="Rule is disabled on the source" />}
@@ -602,12 +604,12 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
           : <Box component="span" title={rule.comment || undefined} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontStyle: rule.comment ? undefined : "italic" }}>{rule.comment || "No comment"}</Box>}
       </Box>
     </Box> },
-    { key: "source", label: "Source", width: showApplication ? "11%" : "13%", cell: cell("source") },
-    { key: "destination", label: "Destination", width: showApplication ? "11%" : "13%", cell: cell("destination") },
-    { key: "service", label: "Service", width: showApplication ? "8%" : "9%", cell: cell("service") },
-    ...(showApplication ? [{ key: "application", label: "Application", short: "Apps", width: "7%", cell: cell("application") } as Column] : []),
-    { key: "action", label: "Action", width: "5%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
-    { key: "usage", label: "Hits and last hit (counter)", short: COUNTER_HEADER, width: showApplication ? "9%" : "10%", cell: rule => {
+    { key: "source", priority: 1, label: "Source", width: showApplication ? "11%" : "13%", cell: cell("source") },
+    { key: "destination", priority: 1, label: "Destination", width: showApplication ? "11%" : "13%", cell: cell("destination") },
+    { key: "service", priority: 1, label: "Service", width: showApplication ? "8%" : "9%", cell: cell("service") },
+    ...(showApplication ? [{ key: "application", priority: 2, label: "Application", short: "Apps", width: "7%", cell: cell("application") } as Column] : []),
+    { key: "action", priority: 1, label: "Action", width: "5%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
+    { key: "usage", priority: 2, label: "Hits and last hit (counter)", short: COUNTER_HEADER, width: showApplication ? "9%" : "10%", cell: rule => {
       const usage = usageWords(rule, now, 90, vendor);
       const tone = usage.state === "stale" ? m3.warningInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
       return <Box title={usage.detail} data-usage-state={usage.state} sx={{ minWidth: 0 }}>
@@ -617,21 +619,21 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
           {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? "No hits recorded" : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
       </Box>;
     } },
-    { key: "seenInLogs", label: "Seen in logs (usage ledger)", short: SEEN_IN_LOGS_HEADER, sortable: false, width: showApplication ? "10%" : "11%", cell: rule => {
+    { key: "seenInLogs", priority: 3, label: "Seen in logs (usage ledger)", short: SEEN_IN_LOGS_HEADER, sortable: false, width: showApplication ? "10%" : "11%", cell: rule => {
       const words = ruleLedgerWords(ledger, rule.id);
       return <Box title={words.detail} data-ledger-state={words.kind} sx={{ minWidth: 0 }}>
         <Box component="span" data-field="ledgerHead" sx={{ display: "block", fontSize: 12.5, fontWeight: words.tone === "seen" ? 500 : 600, color: ledgerToneColor(words.tone), overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{words.head}</Box>
         {!!words.sub && <Box component="span" data-field="ledgerSub" sx={line2Wrap}>{words.sub}</Box>}
       </Box>;
     } },
-    { key: "permissiveness", label: "Permissiveness", short: "Permissive", width: showApplication ? "10%" : "10%", cell: rule => {
+    { key: "permissiveness", priority: 2, label: "Permissiveness", short: "Permissive", width: showApplication ? "10%" : "10%", cell: rule => {
       const words = permissivenessWords(rule);
       return <Box title={`${words.word}: ${words.reasons.join("; ")}`} data-permissiveness={words.level} sx={{ minWidth: 0 }}>
         <Box component="span" sx={{ display: "block", fontWeight: 700, fontSize: 12.5, color: permissivenessColor(words.level) }}>{words.word}</Box>
         <Box component="span" sx={line2Wrap}>{words.reasons.join(" · ")}</Box>
       </Box>;
     } },
-    { key: "hygiene", label: "Flags", width: "10%", cell: rule => {
+    { key: "hygiene", priority: 2, label: "Flags", width: "10%", cell: rule => {
       const badges = hygieneBadges(rule).filter(badge => badge.key !== "disabled" || rule.enabled !== false);
       const gap = unknownFlagWords(rule.hygiene);
       return <Box title={badges.map(badge => badge.label).join(", ") || undefined} sx={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center", alignContent: "flex-start", maxHeight: 44, overflow: "hidden" }}>
@@ -642,7 +644,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
           {badges.length ? gap!.text : gap ? `No findings · ${gap.text}` : "No findings"}</Box>}
       </Box>;
     } },
-    { key: "time", label: "Time", width: showApplication ? "9%" : "8%", cell: rule => {
+    { key: "time", priority: 3, label: "Time", width: showApplication ? "9%" : "8%", cell: rule => {
       const words = ruleTimeWords(rule, now);
       const color = words.tone === "bad" ? m3.error : words.tone === "warn" ? m3.warningInk : words.state === "unknown" ? m3.neutralInk : undefined;
       return <Box title={words.endLine && words.state !== "always" ? `${words.endLine}. ${words.title}` : words.title} data-time-state={words.state} sx={{ minWidth: 0 }}>
@@ -711,7 +713,12 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
     onSelect: (id: string) => latest.current.onSelect(id),
   }), [Boolean(openHygiene)]);
   const showApplication = metadata.vendor === "PAN" || sections.some(section => section.rules.some(rule => rule.application.refs.length > 0));
-  const columns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor, ledger }), [showApplication, objects, stable, now, metadata.vendor, ledger]);
+  const allColumns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor, ledger }), [showApplication, objects, stable, now, metadata.vendor, ledger]);
+  // fitColumns pilot (UI design language v2): priority-2 columns leave the row when the table is compact, priority-3 ones
+  // are never row columns; both are listed in the open rule's detail. Unmeasured (no layout) shows every priority 1-2 column.
+  const tableBox = useRef<HTMLDivElement>(null);
+  const tableWidth = useElementWidth(tableBox);
+  const { shown: columns, detail: detailColumns } = useMemo(() => { const fit = fitColumns(allColumns, tableWidth); return { shown: [...fit.shown], detail: fit.detail }; }, [allColumns, tableWidth]);
   const span = columns.length + 2;
   const viewport = viewportHeight > 0 ? viewportHeight : VIEWPORT_FALLBACK;
   const start = Math.max(0, scrollTop - OVERSCAN), end = scrollTop + viewport + OVERSCAN;
@@ -765,6 +772,9 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
       if (open) append(() => <MeasuredRow key={`${key}:detail`} id={key} onHeight={onHeight}>
         <TableCell colSpan={span} sx={{ p: 0, bgcolor: m3.scLow, borderBottom: `1px solid ${m3.outlineVar}` }}>
           <Box role="region" aria-label={`Rule ${rule.number} details`} sx={{ p: 2, borderLeft: `3px solid ${rule.timeStatus === "expired" ? m3.error : m3.primary}`, whiteSpace: "normal", overflowWrap: "anywhere" }}>
+            {detailColumns.length > 0 && <Box data-rule-extra-columns aria-label="Columns not shown in the row" role="group" sx={{ mb: 1.5, pb: 1.5, borderBottom: `1px solid ${m3.outlineVar}` }}>
+              <ColumnDetail columns={detailColumns.map(c => ({ key: c.key, header: c.label, render: () => c.cell(rule, { open: () => undefined }) }))} row={rule} index={0} />
+            </Box>}
             <RuleDetailPanel inline rule={rule} section={section} metadata={metadata} objects={objects} openObject={openObject} openRuleId={openRuleId} openHygiene={openHygiene} now={now} ledger={ledger} />
           </Box>
         </TableCell>
@@ -775,7 +785,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
   const activeSortLabel = activeSort.sort
     ? columns.find(c => c.key === activeSort.sort?.key)?.label ?? (activeSort.sort.key === "number" ? "#" : activeSort.sort.key)
     : null;
-  return <>
+  return <Box ref={tableBox} sx={{ minWidth: 0 }}>
     {activeSortLabel && (
       <Typography role="status" variant="caption" data-sort-notice sx={{ display: "block", px: 1, py: 0.5, color: m3.warningInk, fontWeight: 600 }}>
         {`sorted by ${activeSortLabel}, not evaluation order`}
@@ -793,7 +803,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
       </TableRow></TableHead>
       <TableBody>{top > 0 && spacer(top, "spacer-top")}{rows}{bottom > 0 && spacer(bottom, "spacer-bottom")}</TableBody>
     </Table>
-  </>;
+  </Box>;
 }
 function valueText(value: unknown): string {
   if (value == null) return "—";
