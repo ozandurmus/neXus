@@ -11,12 +11,25 @@ export interface TabCoverageRow {
   /** Legacy query where the tab list lives, when it is not on the screen's plain address (`screen=<id>`), and the heading shown there. */
   readonly query?: string;
   readonly heading?: string;
+  /** Other screen ids that render this same page (module structure step 8d: Support bundles and the Data sanitizer are tabs, not screens). */
+  readonly alsoScreens?: readonly ScreenId[];
+  /** Labels of this strip whose click leaves the screen for a page of its own; that page's own row covers them. */
+  readonly moved?: readonly string[];
 }
 export const TAB_COVERAGE: readonly TabCoverageRow[] = [
   { screen: "reports", tabList: "Reports sections", labels: ["Catalog", "Run & preview", "History"] },
   { screen: "inventory", tabList: "Lifecycle view", labels: ["Fleet", "Catalog", "Vulnerabilities", "Recent upgrades"],
     href: "/m/inventory/lifecycle", query: "screen=inventory&view=lifecycle", heading: "Lifecycle and security" },
-  { screen: "operations", tabList: "Operations sections", labels: ["HA and failover", "Jobs", "Device health", "Policy installation", "Static routes", "Script execution", "Event trigger"] },
+  { screen: "operations", tabList: "Operations sections", labels: ["HA and failover", "Jobs", "Device health", "Policy installation", "Static routes", "Script execution", "Event trigger"],
+    moved: ["Device health", "Static routes", "Script execution"] },
+  // Module structure step 8d: one page per Operations rail entry, its sections the tabs of one strip.
+  { screen: "operations", tabList: "Device health sections", labels: ["Health metrics", "Fleet log findings", "Rare log events"],
+    href: "/m/operations/health", query: "screen=operations&tab=health", heading: "Device health" },
+  { screen: "operations", tabList: "Automation and routes sections", labels: ["Static routes", "Script execution"],
+    href: "/m/operations/automation", query: "screen=operations&tab=routes", heading: "Automation and routes" },
+  { screen: "diagnostics", tabList: "Diagnostics and support sections", labels: ["Diagnostics", "Support bundles"], alsoScreens: ["support_bundles"] },
+  // The Data sanitizer tab follows the Sanitizer plane, which the aiview persona lacks, so the e2e does not click through this strip.
+  { screen: "packet_analysis", tabList: "Forensic tools sections", labels: ["Packet analysis", "Data sanitizer"], alsoScreens: ["sanitizer"] },
   { screen: "administration", tabList: "Device registry sections", labels: ["Device management", "Inventory exclusions", "Credentials", "SNMP polling", "SSH trust"],
     href: "/admin/registry", query: "screen=administration&tab=registry", heading: "Device registry" },
   { screen: "administration", tabList: "Access and identity sections", labels: ["Local identities", "Sessions", "Roles and permissions", "LDAP settings", "SAML sign-in", "Local sign-in"],
@@ -36,9 +49,9 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
 export const BACKUP_SECTIONS = ["Backup-capable", "Targets", "Targets without archive", "Failed", "Large backups"] as const;
 export const SCREEN_HEADINGS: Record<ScreenId, string> = {
   policy: "Policy", overview: "Home", reports: "Reports", inventory: "Devices", configuration: "Devices", compliance: "Compliance",
-  backups: "Backups", operations: "Operations", administration: "Device registry", packet_analysis: "Packet analysis",
-  sanitizer: "Data sanitizer", trace: "Trace", changes: "Changes", diagnostics: "Diagnostics", rule_usage: "Rule object usage", cutover: "Cutover impact",
-  zone_matrix: "Zone matrix", support_bundles: "Support bundles",
+  backups: "Backups", operations: "Operations", administration: "Device registry", packet_analysis: "Forensic tools",
+  sanitizer: "Forensic tools", trace: "Trace", changes: "Changes", diagnostics: "Diagnostics and support", rule_usage: "Rule object usage", cutover: "Cutover impact",
+  zone_matrix: "Zone matrix", support_bundles: "Diagnostics and support",
 };
 /** Administration's seven pages: the canonical path, legacy query, and heading of each (the same words as its navigation entry). */
 export const ADMIN_PAGES: readonly { readonly href: string; readonly query: string; readonly heading: string }[] = [

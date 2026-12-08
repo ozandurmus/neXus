@@ -28,20 +28,20 @@ it("visits every navigation entry at its address under the heading the entry nam
     if (heading === leaf.label) continue;
     // An entry that opens a tab of a screen (Operations' children) is named as that tab; the e2e reaches it through the
     // screen's tab list, which must list the entry's label.
-    const tabRow = TAB_COVERAGE.find((row) => row.screen === leaf.screen && !row.query && row.labels.includes(leaf.label));
+    const tabRow = TAB_COVERAGE.find((row) => (row.screen === leaf.screen || row.alsoScreens?.includes(leaf.screen)) && !row.query && row.labels.includes(leaf.label));
     expect(tabRow, `navigation entry "${leaf.label}" (${leaf.href}): the full e2e expects heading "${heading ?? "none"}"`).toBeDefined();
   }
 });
 
 const sources = import.meta.glob(["../src/product-modules/**/*.tsx", "../src/app-shell/{Home,reports,admin}/**/*.tsx"], { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
 
-/** Literal `title` props of every ScreenHeader / CompactScreenHeader in the screens. */
+/** Literal `title` props of every ScreenHeader / CompactScreenHeader (and `ModuleTabsPage`, which renders the header of a module page) in the screens. */
 function renderedTitles(): Set<string> {
   const titles = new Set<string>();
   for (const [path, source] of Object.entries(sources)) {
     const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const walk = (node: ts.Node) => {
-      if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && /^(Compact)?ScreenHeader$/.test(node.tagName.getText(file))) {
+      if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && /^((Compact)?ScreenHeader|ModuleTabsPage)$/.test(node.tagName.getText(file))) {
         const title = node.attributes.properties.filter(ts.isJsxAttribute).find((a) => a.name.getText(file) === "title")?.initializer;
         if (title && ts.isStringLiteral(title)) titles.add(title.text);
         if (title && ts.isJsxExpression(title) && title.expression && ts.isStringLiteral(title.expression)) titles.add(title.expression.text);

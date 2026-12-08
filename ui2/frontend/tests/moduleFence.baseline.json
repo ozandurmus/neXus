@@ -13,7 +13,7 @@
     "src/product-modules/inventory/InventoryScreen.tsx -> src/product-modules/inventory/ConfigurationDetail.tsx",
     "src/product-modules/inventory/manifest.ts -> src/product-modules/inventory/ComplianceScreen.tsx",
     "src/product-modules/inventory/manifest.ts -> src/product-modules/inventory/ConfigurationScreen.tsx",
-    "src/product-modules/operations/manifest.ts -> src/product-modules/operations/PacketAnalysisScreen.tsx",
-    "src/product-modules/operations/manifest.ts -> src/product-modules/operations/SanitizerScreen.tsx"
+    "src/product-modules/operations/ForensicToolsScreen.tsx -> src/product-modules/operations/PacketAnalysisScreen.tsx",
+    "src/product-modules/operations/ForensicToolsScreen.tsx -> src/product-modules/operations/SanitizerScreen.tsx"
   ]
 }

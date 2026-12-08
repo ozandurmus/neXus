@@ -454,7 +454,7 @@ export function rewriteToCanonicalUrl(
         if (tab === "health") params.delete("tab");
         if (tab === "log-fleet-findings" || tab === "log-rare-events") {
           return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/operations/health", params, {
-            screen: "administration",
+            screen: "operations",
             owner: "operations",
             leafId: "operations-health",
             railId: "operations-health",
@@ -901,7 +901,7 @@ export function rewriteToCanonicalUrl(
       params.delete("section");
       params.set("tab", section);
       return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/operations/health", params, {
-        screen: "administration",
+        screen: "operations",
         owner: "operations",
         leafId: "operations-health",
         railId: "operations-health",

@@ -5,12 +5,12 @@ import Typography from "@mui/material/Typography";
 
 import {
   getLogRareTemplate, getSystemLogText, type LogRareTemplateDetail, type LogTemplateExample, type LogTemplateExamplesState,
-} from "../../../auth/adminApi";
-import { M3Button } from "../../../ui-kit/M3Widgets";
-import { describeApiError } from "../../../ui-kit/apiErrorText";
-import { m3 } from "../../../theme/m3Theme";
-import { systemLogSourceLabel as sourceLabel } from "../../../ui-kit/presenters";
-import { PointerLineBox, shortChunk, usePointerReadsWith } from "../../../ui-kit/PointerLineBox";
+} from "../auth/adminApi";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { m3 } from "../theme/m3Theme";
+import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
+import { PointerLineBox, shortChunk, usePointerReadsWith } from "../ui-kit/PointerLineBox";
 
 /**
  * "Show an example" of a log template (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9; 8.3: up to three pointers per device, template

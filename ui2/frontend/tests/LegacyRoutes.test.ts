@@ -259,8 +259,8 @@ describe("legacy route rewrites", () => {
     ["?screen=support_bundles", "/m/operations/diagnostics?tab=support-bundles", "support_bundles", "operations", "support-bundles", "operations-diagnostics"],
     ["?screen=packet_analysis", "/m/operations/forensics", "packet_analysis", "operations", "packet-analysis", "operations-forensics"],
     ["?screen=sanitizer", "/m/operations/forensics?tab=sanitizer", "sanitizer", "operations", "sanitizer", "operations-forensics"],
-    ["?screen=administration&tab=platform&section=log-fleet-findings", "/m/operations/health?tab=log-fleet-findings", "administration", "operations", "operations-health", "operations-health"],
-    ["?screen=administration&tab=platform&section=log-rare-events", "/m/operations/health?tab=log-rare-events", "administration", "operations", "operations-health", "operations-health"],
+    ["?screen=administration&tab=platform&section=log-fleet-findings", "/m/operations/health?tab=log-fleet-findings", "operations", "operations", "operations-health", "operations-health"],
+    ["?screen=administration&tab=platform&section=log-rare-events", "/m/operations/health?tab=log-rare-events", "operations", "operations", "operations-health", "operations-health"],
     // All 12 former Administration single-panel tabs
     ...Object.entries(LEGACY_ADMIN_TABS).map(
       ([slug, home]): [string, string, ScreenId, ProductModuleId, string, string] => {

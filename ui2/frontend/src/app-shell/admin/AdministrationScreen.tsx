@@ -33,8 +33,8 @@ import { ChangeFeedSettingsPanel } from "./settings/ChangeFeedSettingsPanel";
 import { PolicyScheduleSettingsPanel } from "./settings/PolicyScheduleSettingsPanel";
 import { LogDetectionCatalogPanel } from "./settings/LogDetectionCatalogPanel";
 import { LogDetectionPipelinePanel } from "./settings/LogDetectionPipelinePanel";
-import { LogRareEventsPanel } from "./settings/LogRareEventsPanel";
-import { LogFleetFindingsPanel } from "./settings/LogFleetFindingsPanel";
+import { LogRareEventsPanel } from "../../shared-domain/LogRareEventsPanel";
+import { LogFleetFindingsPanel } from "../../shared-domain/LogFleetFindingsPanel";
 import { SnmpPollingPanel } from "./settings/SnmpPollingPanel";
 
 interface AdminSectionDef {

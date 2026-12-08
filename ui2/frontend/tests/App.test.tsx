@@ -227,22 +227,25 @@ describe("sign-in entry, last-used module, unentitled 403 shell fence, and &from
     expect(screen.queryByTestId("cross-module-return")).toBeNull();
   });
 
-  it("renders SubContextBar for consolidated flat rail items and omits Data sanitizer when Sanitizer is not granted (aiview)", async () => {
+  it("Forensic tools is one page with a tab per tool, and omits the Data sanitizer tab when Sanitizer is not granted (aiview)", async () => {
     const ops = render(
       <SessionContext.Provider value={makeSession({ permissions: ["PacketAnalysis", "Sanitizer"] })}>
         <App search="?screen=packet_analysis" />
       </SessionContext.Provider>,
     );
-    const subBar = await screen.findByTestId("sub-context-bar");
-    expect(within(subBar).getAllByRole("link").map((a) => a.textContent)).toEqual(["Packet analysis", "Data sanitizer"]);
+    const strip = await screen.findByRole("tablist", { name: "Forensic tools sections" });
+    expect(within(strip).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Packet analysis", "Data sanitizer"]);
+    expect(screen.queryByTestId("sub-context-bar")).toBeNull();
     ops.unmount();
 
-    // aiview lacks Sanitizer: no Data sanitizer sub-link is rendered
+    // aiview lacks Sanitizer: no Data sanitizer tab is rendered
     render(
       <SessionContext.Provider value={makeSession({ permissions: ["PacketAnalysis"] })}>
         <App search="?screen=packet_analysis" />
       </SessionContext.Provider>,
     );
+    const aiviewStrip = await screen.findByRole("tablist", { name: "Forensic tools sections" });
+    expect(within(aiviewStrip).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Packet analysis"]);
     expect(screen.queryByTestId("sub-context-bar")).toBeNull();
   });
 });

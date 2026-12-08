@@ -21,7 +21,9 @@ import { StaticRoutePreviewPanel } from "./StaticRoutePreviewPanel";
 import { ScriptExecutionPanel } from "./ScriptExecutionPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 import { EventTriggerStatusView } from "./eventtrigger/EventTriggerStatusView";
-import { URL_CHANGE_EVENT, navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { URL_CHANGE_EVENT, navigateTo, urlParam, useLocationPathname, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { AutomationScreen } from "./AutomationScreen";
+import { DeviceHealthScreen } from "./DeviceHealthScreen";
 import { useJobWindow } from "../../app-shell/JobWindow";
 import { getJobStats, getCpFailoverRun, listCpFailoverSummary, listTargetSummaries, listFailoverIncidents, newBusinessHoursAckScope, runCpFailoverReadiness, targetSummaryAsDevice, type BusinessHoursAckScope, type CpFailoverSummary, type DeviceSummary, type FailoverIncidents } from "../../auth/adminApi";
 import { deriveClusterTitle } from "../../shared-domain/clusterTitle";
@@ -120,8 +122,22 @@ export function operationsHeadline(input: {
   return parts.join(" · ");
 }
 
-/** Operations screen for observed HA state, on-demand readiness and jobs. */
+/**
+ * The Operations screen id serves several rail entries. Since module structure step 8d, Device health
+ * (`/m/operations/health`) and Automation and routes (`/m/operations/automation`) are pages of their own, each with only
+ * its sections as tabs; every other address (HA and failover, Jobs, Policy installation, Event trigger, and the
+ * `?screen=operations&tab=` addresses a unit test or an old bookmark opens before the address is rewritten) keeps the
+ * one strip of `OperationsTabsScreen`, unchanged.
+ */
 export function OperationsScreen() {
+  const pathname = useLocationPathname();
+  if (pathname === "/m/operations/health") return <DeviceHealthScreen />;
+  if (pathname === "/m/operations/automation") return <AutomationScreen />;
+  return <OperationsTabsScreen />;
+}
+
+/** Operations screen for observed HA state, on-demand readiness and jobs. */
+function OperationsTabsScreen() {
   // Counted from /api/v2/jobs (the same reads the Jobs screen makes); a failed read says so, never 0.
   const [jobStats, setJobStats] = useState<{ total24h: number; completed24h: number; failed24h: number; otherTerminal24h: number; otherLabel: string; running: number } | null>(null);
   const [jobStatsFailed, setJobStatsFailed] = useState(false);

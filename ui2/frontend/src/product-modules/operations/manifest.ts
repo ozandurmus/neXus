@@ -1,10 +1,10 @@
 import type { ModuleManifest } from "../../contracts/modules";
 
 export { OperationsScreen } from "./OperationsScreen";
-export { DiagnosticsScreen } from "./DiagnosticsScreen";
-export { SupportBundlesScreen } from "./SupportBundlesScreen";
-export { PacketAnalysisScreen } from "./PacketAnalysisScreen";
-export { SanitizerScreen } from "./SanitizerScreen";
+// Step 8d: one page per rail entry. The four tool screen ids (diagnostics, support_bundles, packet_analysis, sanitizer)
+// still resolve, and each opens the page of its rail entry with its own tab selected from the address.
+export { DiagnosticsScreen, DiagnosticsScreen as SupportBundlesScreen } from "./DiagnosticsScreen";
+export { ForensicToolsScreen, ForensicToolsScreen as PacketAnalysisScreen, ForensicToolsScreen as SanitizerScreen } from "./ForensicToolsScreen";
 export { CpFailoverPanel } from "./CpFailoverPanel";
 
 export const OPERATIONS_MANIFEST: ModuleManifest = {

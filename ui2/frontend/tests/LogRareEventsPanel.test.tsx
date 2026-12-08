@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogRareAnswer, LogRareDetailAnswer, LogRareTemplate } from "../src/auth/adminApi";
-import { LogRareEventsPanel } from "../src/app-shell/admin/settings/LogRareEventsPanel";
+import { LogRareEventsPanel } from "../src/shared-domain/LogRareEventsPanel";
 import { sourceLabel } from "../src/product-modules/inventory/DeviceLogsPanel";
 import { downloadText } from "../src/ui-kit/csv";
 import { m3Theme } from "../src/theme/m3Theme";

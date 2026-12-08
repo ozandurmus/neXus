@@ -28,7 +28,7 @@ import {
 import { PRODUCT_NAME } from "../../brand/product";
 import { m3, } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
-import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
+import { ToolFrame } from "./ToolFrame";
 import { PLANE_COLLECT, ROLE_LOCK_LABEL, useRoleAllows } from "../../app-shell/actionAccess";
 import { StatePanel } from "../../ui-kit/States";
 import { StatusPill } from "../../ui-kit/StatusPill";
@@ -162,7 +162,7 @@ interface PrefillDraft {
 
 const sizeText = (bytes: number | null) => (bytes === null ? "" : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`);
 
-export function SupportBundlesScreen() {
+export function SupportBundlesScreen({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const [rows, setRows] = useState<readonly SupportBundleRequest[] | null>(null);
   const [kinds, setKinds] = useState<readonly SupportBundleKindRow[]>([]);
   const [moduleDraining, setModuleDraining] = useState(false);
@@ -202,9 +202,8 @@ export function SupportBundlesScreen() {
   }, []);
   const canCollect = useRoleAllows(PLANE_COLLECT);
   return (
-    <ScreenRoot screenType="tool">
-      <ScreenHeader title="Support bundles"
-        subtitle={`Collect the files a vendor's support team usually asks for, then download them or send them to a vendor case. Nothing leaves ${PRODUCT_NAME} unless you start an upload.`} />
+    <ToolFrame embedded={embedded} title="Support bundles"
+      subtitle={`Collect the files a vendor's support team usually asks for, then download them or send them to a vendor case. Nothing leaves ${PRODUCT_NAME} unless you start an upload.`}>
       {error && <Alert severity="error" data-fact="bundle-error">{error}</Alert>}
       {canCollect
         ? <NewRequest kinds={kinds} devices={devices} prefill={prefill}
@@ -213,7 +212,7 @@ export function SupportBundlesScreen() {
         : <Typography variant="body2" role="status" data-fact="bundle-role-lock" sx={{ color: m3.onSurfaceVar, my: 2 }}>
           Your role can read support bundles but not request one. {ROLE_LOCK_LABEL}.</Typography>}
       <Requests rows={rows} onChange={reload} onRequestAgain={handleRequestAgain} />
-    </ScreenRoot>
+    </ToolFrame>
   );
 }
 

@@ -142,10 +142,11 @@ describe("Changes and install (C3, module step 8b): one entry for the timeline, 
 });
 
 describe("Diagnostics and Rule object usage are screens of their own", () => {
-  it("renders Diagnostics with its own panel", async () => {
+  it("renders Diagnostics with its own panel, as the first tab of Diagnostics and support", async () => {
     stub();
     render(themed(<DiagnosticsScreen />));
-    expect(screen.getAllByRole("heading", { name: "Diagnostics" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "Diagnostics and support" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Diagnostics" })).toHaveAttribute("aria-selected", "true");
     // The panel is the unchanged Diagnostics panel: with no readable target list it states that, in its own words.
     expect(await screen.findByText("Diagnostics could not be loaded or access is unavailable.")).toBeInTheDocument();
   });

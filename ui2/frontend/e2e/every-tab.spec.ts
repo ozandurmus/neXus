@@ -76,8 +76,8 @@ for (const label of lifecycle.labels) {
 }
 // Inventory detail tabs need a stored entity and Packet Analysis case views an opened case (opened by a row click, an
 // action this suite never takes): both are reached through nestedTabs from their own entry, not from the screen URL.
-for (const { screen, tabList, labels, query, heading } of TAB_COVERAGE.filter(row => row.screen !== "inventory" && row.screen !== "packet_analysis")) {
-  for (const label of labels) {
+for (const { screen, tabList, labels, query, heading, moved } of TAB_COVERAGE.filter(row => row.screen !== "inventory" && row.screen !== "packet_analysis")) {
+  for (const label of labels.filter(l => !(moved ?? []).includes(l))) {
     test(`full: ${screen} / ${label}`, { tag: [...SCREEN_TAGS[screen]] }, async ({ page, safety }) => {
       // A tab list that lives at its own address (an Administration page) is visited there, under that page's heading.
       await visit(page, query ?? `screen=${screen}`, heading ?? SCREEN_HEADINGS[screen]);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -27,6 +27,7 @@ import {
   type SanitizerState,
 } from "../../auth/adminApi";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
+import { urlParam, writeUrlParams } from "../../app-shell/urlParams";
 import { PRODUCT_NAME } from "../../brand/product";
 import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
 import type { Tone } from "../../ui-kit/tone";
@@ -88,9 +89,33 @@ interface Outcome {
   readonly failure: string | null; readonly outputState: string; readonly vaultExpires?: string; readonly vaultEntries?: number;
 }
 
-export function SanitizerScreen() {
+/**
+ * The page frame. On its own route: screen root and header. Embedded as a tab of Forensic tools (module structure step 8d)
+ * the page already carries the title, so only the contract sentence stays, as the one calm line above the tool.
+ * (A local copy of `ToolFrame`: this file is owned by another code module and may not import the operations one.)
+ */
+function ToolFrame({ embedded, title, subtitle, children }: { readonly embedded: boolean; readonly title: string; readonly subtitle: string; readonly children: ReactNode }) {
+  if (embedded) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+        <Typography variant="body2" data-testid="tool-contract" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{subtitle}</Typography>
+        {children}
+      </Box>
+    );
+  }
+  return (
+    <ScreenRoot screenType="tool">
+      <ScreenHeader title={title} subtitle={subtitle} />
+      {children}
+    </ScreenRoot>
+  );
+}
+
+export function SanitizerScreen({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const [info, setInfo] = useState<SanitizerInfo | null>(null);
-  const [mode, setMode] = useState<Mode>("sanitize");
+  // `?view=revert` opens the revert mode (module structure step 8d); the default mode leaves no `view` in the address.
+  const [mode, setModeState] = useState<Mode>(() => (urlParam("view") === "revert" ? "revert" : "sanitize"));
+  const setMode = (next: Mode) => { setModeState(next); writeUrlParams({ view: next === "revert" ? "revert" : null }); };
   const [sourceJob, setSourceJob] = useState("");
   const [allVaults, setAllVaults] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -166,9 +191,8 @@ export function SanitizerScreen() {
   const limits = info?.limits;
 
   return (
-    <ScreenRoot screenType="tool">
-      {/* Tool page (UI review 2026-10-18 §3, roadmap 3.3): the contract in two sentences -- what it does, what it never does. */}
-      <ScreenHeader title="Data sanitizer" subtitle={SANITIZER_CONTRACT} />
+    // Tool page (UI review 2026-10-18 §3, roadmap 3.3): the contract in two sentences -- what it does, what it never does.
+    <ToolFrame embedded={embedded} title="Data sanitizer" subtitle={SANITIZER_CONTRACT}>
       {error && <Alert severity="error">{error}</Alert>}
       {!info && !error && <Typography role="status">Loading…</Typography>}
       {limits && !limits.vault_available && <Alert severity="warning">
@@ -222,7 +246,7 @@ export function SanitizerScreen() {
       )}
 
       {outcome && <OutcomeView outcome={outcome} downloaded={downloaded} onDownload={() => setDownloaded(true)} />}
-    </ScreenRoot>
+    </ToolFrame>
   );
 }
 

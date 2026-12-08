@@ -1,7 +1,7 @@
-import type { LogRareAnswer } from "../../../auth/adminApi";
-import type { LogFleetFindingsAnswer } from "../../../auth/logFleetFindingsApi";
-import { systemLogSourceLabel as sourceLabel } from "../../../ui-kit/presenters";
-import { toCsv } from "../../../ui-kit/csv";
+import type { LogRareAnswer } from "../auth/adminApi";
+import type { LogFleetFindingsAnswer } from "../auth/logFleetFindingsApi";
+import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
+import { toCsv } from "../ui-kit/csv";
 import { scoreWord } from "./logRareEventsModel";
 
 /**
