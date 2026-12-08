@@ -50,6 +50,32 @@ if [ -n "$rco" ] && [ -z "$(ls "$SQ/inflight" 2>/dev/null)" ] && [ $(( now - $(f
   stale=$(git -C "$rco" diff --name-only HEAD origin/main -- tools/delivery 2>/dev/null | grep -c .)
   [ "${stale:-0}" -gt 0 ] && echo "ALERT RUNNER-STALE $stale files"
 fi
+# Failure class 43 (2026-12-08): a reserved migration number that main has since passed, whose lane has not shipped, is
+# overtaken: Flyway runs without out-of-order, so that lane's lineage cannot ship under its number (ship-runner.sh renumbers
+# it when it fails "not above main"). ALERT MIGRATION-OVERTAKEN <lane> V<n> for each reservation in
+# migration-reservations.txt that is below origin/main's highest V, has no V<n>__ file on origin/main and is older than 2 h
+# (NEXUS_WATCH_MIG_MIN_AGE_S) and younger than 14 days (NEXUS_WATCH_MIG_MAX_DAYS: an abandoned reservation must not alert
+# for ever); at most 10 lines, then "+N more". Non-blocking; a missing file, checkout or ref prints nothing. NEXUS_WATCH_FETCH=0
+# (no fetch) is for tests.
+MIGDIR=${NEXUS_MIGRATION_DIR:-ui2/service/src/main/resources/db/migration/}
+if [ -s "$J/migration-reservations.txt" ] && git -C "$OPS_REPO" rev-parse -q --verify origin/main >/dev/null 2>&1; then
+  [ "${NEXUS_WATCH_FETCH:-1}" = 0 ] || GIT_TERMINAL_PROMPT=0 git -C "$OPS_REPO" fetch -q origin main >/dev/null 2>&1
+  mig_files=$(git -C "$OPS_REPO" ls-tree --name-only origin/main "$MIGDIR" 2>/dev/null | grep -oE '/V[0-9]+__')
+  mig_top=$(printf '%s\n' "$mig_files" | tr -dc '0-9\n' | sort -n | tail -1)
+  mig_min=${NEXUS_WATCH_MIG_MIN_AGE_S:-7200}; mig_max=$(( ${NEXUS_WATCH_MIG_MAX_DAYS:-14} * 86400 )); mig_n=0
+  if [ -n "$mig_top" ]; then
+    while read -r mv ml md mt; do
+      case "$mv" in ''|*[!0-9]*) continue;; esac
+      [ "$mv" -lt "$mig_top" ] || continue
+      printf '%s\n' "$mig_files" | grep -qxF "/V${mv}__" && continue
+      ts=$(date -j -f '%Y-%m-%d %H:%M:%S' "$md $mt" +%s 2>/dev/null || date -d "$md $mt" +%s 2>/dev/null) || continue
+      [ -n "$ts" ] || continue
+      mig_age=$(( now - ts )); [ "$mig_age" -ge "$mig_min" ] && [ "$mig_age" -le "$mig_max" ] || continue
+      mig_n=$((mig_n + 1)); [ "$mig_n" -le 10 ] && echo "ALERT MIGRATION-OVERTAKEN $ml V$mv"
+    done < "$J/migration-reservations.txt"
+    [ "$mig_n" -gt 10 ] && echo "ALERT MIGRATION-OVERTAKEN +$((mig_n - 10)) more"
+  fi
+fi
 # Lanes running longer than 90 minutes.
 for m in $LQ/started/*.brief; do
   [ -e "$m" ] || continue; age=$(( now - $(file_mtime "$m") ))

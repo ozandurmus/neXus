@@ -927,3 +927,225 @@ def test_shipq3_classifies_before_it_queues_a_revert():
     classify, revert = text.index('env_blame.py" classify'), text.index("git revert --no-edit")
     assert classify < revert and 'if [ $env_failure = 1 ]; then' in text
     assert "ENV_FAILURE $BR: BLAME none: environment (old image fails the same tests)" in text
+
+
+# ---- failure class 43: a lane whose migrations fell below main is renumbered, not failed ---------------------------------
+# Temporary git repos only (a bare origin, a clone as the ops repo, one lane worktree); reservations and queues live in the
+# OpsEnv temp dirs; no pipeline process is started, stopped or signalled.
+
+MIG = "ui2/service/src/main/resources/db/migration"
+MIGTEST = "ui2/service/src/test/java/SampleMigrationTest.java"
+
+
+def mig_world(ops, lane_files=None, worktree=True):
+    """origin main holds V7, V9; the lane (branch lane/q-LANE) adds V10 and V11 (+ a test and a doc naming them); then main
+    gets V12 from another lane, so V10 and V11 are below main's top. Returns (clone, lane worktree, env)."""
+    origin = ops.tmp / "origin.git"
+    ops.git(ops.tmp, "init", "-q", "--bare", "-b", "main", str(origin))
+    seed = ops.git_repo(ops.tmp / "seed", {f"{MIG}/V7__a.sql": "a\n", f"{MIG}/V9__b.sql": "b\n"})
+    ops.git(seed, "remote", "add", "origin", str(origin)); ops.git(seed, "push", "-q", "origin", "main")
+    clone = ops.codo / "clone"
+    ops.git(ops.codo, "clone", "-q", str(origin), str(clone))
+    wt = ops.codo / f"nexus-q-{LANE}"
+    ops.git(clone, "worktree", "add", "-q", "-b", f"lane/q-{LANE}", str(wt), "origin/main")
+    files = lane_files if lane_files is not None else {
+        f"{MIG}/V10__first.sql": "-- V10 adds first\nCREATE TABLE first(id int);\n",
+        f"{MIG}/V11__second.sql": "-- follows V10; see V11__second\nCREATE TABLE second(id int);\n",
+        MIGTEST: 'class SampleMigrationTest { String a = "V10"; String b = "V11__second.sql"; String c = "V100"; String d = "V10x"; String e = "xV10"; }\n',
+        "docs/note.md": "Migrations V10__first and V11 ship together; V110 is unrelated.\n",
+    }
+    for rel, text in files.items():
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True); (wt / rel).write_text(text)
+    ops.git(wt, "add", "-A"); ops.git(wt, "commit", "-q", "-m", "lane work")
+    (seed / MIG / "V12__other.sql").write_text("o\n")
+    ops.git(seed, "add", "-A"); ops.git(seed, "commit", "-q", "-m", "other lane ships V12"); ops.git(seed, "push", "-q", "origin", "main")
+    ops.git(clone, "fetch", "-q", "origin")
+    if not worktree:
+        ops.git(clone, "worktree", "remove", "--force", str(wt))
+    return clone, wt, {"NEXUS_OPS_REPO": str(clone)}
+
+
+def run_renumber(ops, wt, env, lane=LANE):
+    return ops.bash(f'bash "{OPS}/renumber-migrations.sh" "{wt}" "{lane}"', extra_env=env)
+
+
+def test_renumber_script_moves_a_lane_below_main_above_it_and_rewrites_whole_word_references(ops):
+    clone, wt, env = mig_world(ops)
+    r = run_renumber(ops, wt, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "RENUMBER V10 -> V13 " in r.stdout and "RENUMBER V11 -> V14 " in r.stdout
+    assert (wt / MIG / "V13__first.sql").is_file() and (wt / MIG / "V14__second.sql").is_file()
+    assert not (wt / MIG / "V10__first.sql").exists() and not (wt / MIG / "V11__second.sql").exists()
+    assert (wt / MIG / "V13__first.sql").read_text().startswith("-- V13 adds first")
+    assert "follows V13; see V14__second" in (wt / MIG / "V14__second.sql").read_text()
+    t = (wt / MIGTEST).read_text()
+    assert 'a = "V13"' in t and 'b = "V14__second.sql"' in t
+    assert 'c = "V100"' in t and 'd = "V10x"' in t and 'e = "xV10"' in t     # only whole words move
+    assert (wt / "docs/note.md").read_text() == "Migrations V13__first and V14 ship together; V110 is unrelated.\n"
+    assert ops.git(wt, "status", "--porcelain").count("\n") >= 3 and not ops.git(wt, "diff", "--name-only")   # staged, uncommitted
+    # the number comes from the reservation file, once per lane migration, and is stable on a second request
+    assert [l.split()[:2] for l in (ops.state / "migration-reservations.txt").read_text().splitlines()] == [
+        ["13", f"{LANE}-r1"], ["14", f"{LANE}-r2"]]
+
+
+def test_renumber_script_is_a_no_op_when_every_migration_is_above_main(ops):
+    clone, wt, env = mig_world(ops, {f"{MIG}/V20__fresh.sql": "x\n"})
+    r = run_renumber(ops, wt, env)
+    assert r.returncode == 0 and "NOOP" in r.stdout and "RENUMBER" not in r.stdout
+    assert (wt / MIG / "V20__fresh.sql").is_file() and not (ops.state / "migration-reservations.txt").exists()
+
+
+def test_renumber_script_only_moves_the_migrations_that_fell_below(ops):
+    clone, wt, env = mig_world(ops, {f"{MIG}/V10__low.sql": "x\n", f"{MIG}/V20__high.sql": "y\n"})
+    r = run_renumber(ops, wt, env)
+    assert r.returncode == 0 and "RENUMBER V10 -> V21 " in r.stdout and "V20" not in r.stdout.replace("V20__high", "")
+    assert (wt / MIG / "V20__high.sql").is_file() and (wt / MIG / "V21__low.sql").is_file()
+
+
+def snapshot(ops, wt):
+    return ops.git(wt, "status", "--porcelain"), ops.git(wt, "rev-parse", "HEAD"), sorted(p.name for p in (wt / MIG).iterdir())
+
+
+def test_renumber_script_refuses_an_edited_migration_and_changes_nothing(ops):
+    clone, wt, env = mig_world(ops)
+    (wt / MIG / "V9__b.sql").write_text("edited\n"); ops.git(wt, "commit", "-qam", "edit V9")
+    before = snapshot(ops, wt)
+    r = run_renumber(ops, wt, env)
+    assert r.returncode == 2 and "REFUSED" in r.stdout and "edited or deleted" in r.stdout
+    assert snapshot(ops, wt) == before and not (ops.state / "migration-reservations.txt").exists()
+
+
+def test_renumber_script_refuses_a_deleted_migration(ops):
+    clone, wt, env = mig_world(ops)
+    ops.git(wt, "rm", "-q", f"{MIG}/V7__a.sql"); ops.git(wt, "commit", "-qm", "drop V7")
+    before = snapshot(ops, wt)
+    assert run_renumber(ops, wt, env).returncode == 2 and snapshot(ops, wt) == before
+
+
+def test_renumber_script_refuses_two_files_with_one_version(ops):
+    clone, wt, env = mig_world(ops, {f"{MIG}/V10__one.sql": "1\n", f"{MIG}/V10__two.sql": "2\n"})
+    before = snapshot(ops, wt)
+    r = run_renumber(ops, wt, env)
+    assert r.returncode == 2 and "share version" in r.stdout and snapshot(ops, wt) == before
+
+
+def test_renumber_script_refuses_a_dirty_worktree(ops):
+    clone, wt, env = mig_world(ops)
+    (wt / "docs/note.md").write_text("uncommitted\n")
+    r = run_renumber(ops, wt, env)
+    assert r.returncode == 2 and "uncommitted" in r.stdout and (wt / MIG / "V10__first.sql").exists()
+
+
+def test_renumber_script_refuses_when_the_reserved_number_is_not_above_main(ops):
+    clone, wt, env = mig_world(ops)
+    (ops.state / "migration-reservations.txt").write_text(f"5 {LANE}-r1 2026-12-08 10:00:00\n")   # an earlier reservation, stable
+    before = snapshot(ops, wt)
+    r = run_renumber(ops, wt, env)
+    assert r.returncode == 2 and "not above" in r.stdout and snapshot(ops, wt) == before
+
+
+def fail_line(batch="M1"):
+    return [f"FAILED batch/{batch}: new migration version(s) 10 11 not above main's V12 "]
+
+
+def requeue_world(ops, worktree=True, entry_extra="allow_paths=1\napproved=po\nprio=1\n"):
+    clone, wt, env = mig_world(ops, worktree=worktree)
+    inflight(ops, "M1", [LANE], fail_line(), extra=entry_extra)
+    return clone, wt, env
+
+
+def test_a_below_main_single_lane_is_renumbered_and_requeued_without_a_repair_lane(ops):
+    clone, wt, env = requeue_world(ops)
+    r = ops.source("ship-runner.sh", "finish_batch M1", extra_env=env)
+    assert r.returncode == 0, r.stderr
+    assert "RENUMBER" in r.stdout and "V10 -> V13" in r.stdout
+    entry = ops.sq / f"{LANE}.ship"
+    assert entry.exists() and not (ops.sq / "failed" / f"{LANE}.ship").exists() and list(ops.lq.glob("*.brief")) == []
+    text = entry.read_text()
+    assert "renumbered_at=" in text
+    # the dry-run duty stays: approvals are dropped so a changed migration is held for the orchestrator again
+    assert "allow_paths" not in text and "approved" not in text and f"branch=lane/q-{LANE}" in text
+    assert ops.git(clone, "log", "-1", "--format=%s", f"lane/q-{LANE}") == "Renumber migrations above main (failure class 43)"
+    body = ops.git(clone, "log", "-1", "--format=%B", f"lane/q-{LANE}")
+    assert body.rstrip().endswith("Co-Authored-By: Claude Sonnet 5.5 <noreply" + "@" + "anthropic.com>")
+    assert ops.git(clone, "ls-tree", "--name-only", f"lane/q-{LANE}", f"{MIG}/V13__first.sql") == f"{MIG}/V13__first.sql"
+    assert ops.git(wt, "status", "--porcelain") == ""
+    # the renumbered item is guarded (a db/migration path), so the ship loop holds it unless a person re-approves
+    guard = ops.source("ship-runner.sh", f'echo "{MIG}/V13__first.sql" | grep -qE "$GUARD" && echo GUARDED').stdout
+    assert "GUARDED" in guard
+
+
+def test_the_renumber_works_when_the_lane_worktree_is_gone(ops):
+    clone, wt, env = requeue_world(ops, worktree=False)
+    r = ops.source("ship-runner.sh", "finish_batch M1", extra_env=env)
+    assert r.returncode == 0 and "V10 -> V13" in r.stdout, r.stdout + r.stderr
+    assert (ops.sq / f"{LANE}.ship").exists() and list(ops.lq.glob("*.brief")) == []
+    assert ops.git(clone, "ls-tree", "--name-only", f"lane/q-{LANE}", f"{MIG}/V14__second.sql") == f"{MIG}/V14__second.sql"
+    assert not (ops.codo / f"nexus-renumber-{LANE}").exists()
+
+
+def test_a_second_below_main_failure_of_the_same_lane_takes_the_repair_lane(ops):
+    clone, wt, env = requeue_world(ops)
+    ops.source("ship-runner.sh", "finish_batch M1", extra_env=env)
+    # it comes back with the same failure after the renumber: no endless loop, the repair brief (with the migfix hint) follows
+    d = ops.sq / "inflight" / "M2"; d.mkdir()
+    (ops.sq / f"{LANE}.ship").rename(d / f"{LANE}.ship")
+    (ops.logs / "ship-M2.out").write_text("\n".join(fail_line("M2")) + "\nDONE\n")
+    ops.source("ship-runner.sh", "finish_batch M2", extra_env=env)
+    assert (ops.sq / "failed" / f"{LANE}.ship").exists()
+    assert "migration number clash" in next(ops.lq.glob("*-fix-*.brief")).read_text()
+
+
+def test_a_refused_renumber_falls_back_to_the_repair_lane(ops):
+    clone, wt, env = requeue_world(ops)
+    (wt / "docs/note.md").write_text("dirty\n")        # the script refuses a dirty tree
+    out = ops.source("ship-runner.sh", "finish_batch M1", extra_env=env).stdout
+    assert "RENUMBER" in out and "repair lane instead" in out
+    assert (ops.sq / "failed" / f"{LANE}.ship").exists() and len(list(ops.lq.glob("*-fix-*.brief"))) == 1
+
+
+def test_a_multi_lane_batch_and_other_failures_keep_the_repair_lane(ops):
+    clone, wt, env = mig_world(ops)
+    entry = ops.sq / f"{LANE}.ship"; entry.write_text(f"branch=lane/q-{LANE}\nname={LANE}\n")
+    body = f'ok=("{entry}" other); why="FAILED batch/M3: version(s) 10 not above main\'s V12"; fail_item "{entry}" "{LANE}" M3'
+    ops.source("ship-runner.sh", body, extra_env=env)
+    assert (ops.sq / "failed" / f"{LANE}.ship").exists() and len(list(ops.lq.glob("*-fix-*.brief"))) == 1
+    assert ops.git(clone, "ls-tree", "--name-only", f"lane/q-{LANE}", f"{MIG}/V10__first.sql")     # branch untouched
+
+
+def stamp_reservation(ops, lines):
+    now = time.time()
+    rows = [f"{n} {lane} {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now - age_h * 3600))}" for n, lane, age_h in lines]
+    (ops.state / "migration-reservations.txt").write_text("\n".join(rows) + "\n")
+
+
+def watch_migrations(ops, env):
+    ops.fake("launchctl", "exit 0")
+    (ops.logs / "ship-runner.log").write_text(""); (ops.logs / "lane-runner.log").write_text("")
+    return ops.bash(f'bash "{OPS}/watch-check.sh"', extra_env=dict(env, NEXUS_LAUNCHCTL=str(ops.bin / "launchctl"))).stdout
+
+
+def test_watch_check_alerts_on_a_reservation_main_has_passed_for_an_unshipped_lane(ops):
+    clone, wt, env = mig_world(ops)                      # main's top is V12; V7, V9, V12 are on main
+    stamp_reservation(ops, [(8, "laneA", 5), (9, "laneB", 5), (10, "laneY", 0.5), (13, "laneN", 5), (11, "laneZ", 24 * 30)])
+    out = watch_migrations(ops, env)
+    assert "ALERT MIGRATION-OVERTAKEN laneA V8" in out, out
+    assert "laneB" not in out          # V9 is on main: shipped
+    assert "laneY" not in out          # younger than 2 h
+    assert "laneN" not in out          # above main's top
+    assert "laneZ" not in out          # abandoned for more than 14 days
+
+
+def test_watch_check_migration_alert_is_quiet_without_reservations_or_a_checkout(ops):
+    clone, wt, env = mig_world(ops)
+    assert "MIGRATION-OVERTAKEN" not in watch_migrations(ops, env)                 # no reservation file
+    stamp_reservation(ops, [(8, "laneA", 5)])
+    assert "MIGRATION-OVERTAKEN" not in watch_migrations(ops, {"NEXUS_OPS_REPO": str(ops.tmp / "no-checkout")})
+
+
+def test_watch_check_migration_alert_lists_at_most_ten_lanes(ops):
+    clone, wt, env = mig_world(ops)                      # numbers 1..6, 8, 10, 11 are below V12 and not on main
+    nums = [1, 2, 3, 4, 5, 6, 8, 10, 11]
+    stamp_reservation(ops, [(n, f"p{n}", 5) for n in nums] + [(n, f"q{n}", 5) for n in (1, 2, 3)])
+    out = watch_migrations(ops, env)
+    assert out.count("ALERT MIGRATION-OVERTAKEN") == 11 and "ALERT MIGRATION-OVERTAKEN +2 more" in out
