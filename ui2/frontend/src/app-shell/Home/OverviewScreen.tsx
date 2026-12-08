@@ -26,6 +26,7 @@ import { AttentionList } from "./AttentionList";
 import { buildAttention, DEFAULT_ATTENTION_THRESHOLDS, sourceWanted, thresholdsOf, type AttentionThresholds, type SourceRead } from "./attentionRules";
 import { getOverviewAttentionSettings } from "../../auth/overviewAttentionSettingsApi";
 import { getZoneMatrixSummaryForOverview } from "./zoneMatrixAttention";
+import { readFailoverIncidentsForOverview, readHygieneSummaryForOverview } from "./incidentScheduleAttention";
 import { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary } from "../../shared-domain/EstateDetails";
 export { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary };
 import { vendorDisplayName } from "../../ui-kit/States";
@@ -364,6 +365,8 @@ export function OverviewScreen() {
   // The attention thresholds (Administration > Home attention): read once with the other sources. When the answer cannot be
   // read or used, the defaults apply and the list says so; a failed read never fails Home.
   const [thresholds, setThresholds] = useState<{ readonly value: AttentionThresholds; readonly fromSettings: boolean } | null>(null);
+  const [incidents, setIncidents] = useState<SourceRead<unknown> | null>(null);
+  const [schedules, setSchedules] = useState<SourceRead<unknown> | null>(null);
   useEffect(() => {
     let active = true;
     const settle = <T,>(p: Promise<T>): Promise<SourceRead<T>> => p.then(
@@ -420,6 +423,12 @@ export function OverviewScreen() {
     // The stored zone matrix summary (contract 7.2): read only for a session entitled to Policy Manager, so no refused request is made.
     if (sourceWanted("zonematrix", grants, entitled)) settle(getZoneMatrixSummaryForOverview()).then((r) => { if (active) setZoneMatrix(r); });
     else setZoneMatrix({ state: "skipped" });
+    // Open failover incidents (Operations) and the stored hygiene summary's ended-schedule count (Policy): each read only for a
+    // session entitled to its module, so no refused request is made.
+    if (sourceWanted("incidents", grants, entitled)) settle(readFailoverIncidentsForOverview()).then((r) => { if (active) setIncidents(r); });
+    else setIncidents({ state: "skipped" });
+    if (sourceWanted("schedules", grants, entitled)) settle(readHygieneSummaryForOverview()).then((r) => { if (active) setSchedules(r); });
+    else setSchedules({ state: "skipped" });
     return () => { active = false; };
   }, [planesKey, entitledKey]);
 
@@ -448,11 +457,11 @@ export function OverviewScreen() {
 
   // The cross-module attention list, once every source has answered; filtered to the session's entitled modules.
   const attention = useMemo(() => {
-    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !thresholds) return null;
+    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !incidents || !schedules || !thresholds) return null;
     const grants = planesKey ? planesKey.split(",") : undefined;
     const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
-    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, controls, thresholds: thresholds.value }, grants, entitled);
-  }, [data, failover, lifecycle, changes, zoneMatrix, controls, thresholds, planesKey, entitledKey]);
+    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, controls, thresholds: thresholds.value }, grants, entitled);
+  }, [data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, controls, thresholds, planesKey, entitledKey]);
 
   if (error) {
     return (

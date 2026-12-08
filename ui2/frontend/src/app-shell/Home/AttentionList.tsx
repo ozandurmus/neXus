@@ -105,6 +105,8 @@ export function AttentionList({ result, defaultThresholdsInUse = false }: { read
   const shown = visibleRows(rows, expanded);
   const hiddenSources = (result?.sources ?? []).filter((s) => s.state === "restricted" || s.state === "skipped").map((s) => s.label);
   const evaluated = result ? formatUtc(result.evaluatedAt, false).slice(11, 16) : null;
+  // What a source that was read could not say (the schedule split), in its own words; never a count.
+  const notes = (result?.sources ?? []).flatMap((s) => (s.note ? [`${s.label}: ${s.note}`] : []));
   return (
     <Card sx={CARD} data-testid="attention-list" component="section" aria-label="What to look at today">
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1, flexWrap: "wrap", mb: 1 }}>
@@ -126,6 +128,7 @@ export function AttentionList({ result, defaultThresholdsInUse = false }: { read
             Evaluated {evaluated} {DISPLAY_TZ_LABEL} from {result.sources.filter((s) => s.state === "ok").length} sources.
             {hiddenSources.length > 0 ? ` Not shown for your role: ${hiddenSources.join(", ")}.` : ""}
           </Typography>
+          {notes.length > 0 && <Typography data-testid="attention-source-notes" sx={{ fontSize: 12.5, color: m3.onSurfaceVar }}>{notes.join("; ")}.</Typography>}
         </Box>
       ) : (
         <>
@@ -142,6 +145,7 @@ export function AttentionList({ result, defaultThresholdsInUse = false }: { read
               Evaluated {evaluated} {DISPLAY_TZ_LABEL}{hiddenSources.length > 0 ? ` · not shown for your role: ${hiddenSources.join(", ")}` : ""}
             </Typography>
           </Box>
+          {notes.length > 0 && <Typography data-testid="attention-source-notes" sx={{ fontSize: 12, color: m3.onSurfaceVar, mt: 0.5 }}>{notes.join("; ")}.</Typography>}
         </>
       )}
       {result && defaultThresholdsInUse && (

@@ -67,6 +67,8 @@ count (descending), then newest evidence first.
 | 14 | `ha-unknown` | failover summary | cluster readiness `UNKNOWN` | Watch | newest evaluation | Operations › HA, `readiness=UNKNOWN` |
 | 15 | `change-unknown-actor` | change feed (user changes, 7 days) | change with no known actor | Watch | newest such change | Changes › Timeline |
 | 16 | `zone-matrix-violations` | stored zone matrix summary, `GET /api/v2/zone-matrix/summary` (plane Policy; skipped without it) | one row, never split: the server's headline sentence ("N rules violate the zone matrix (vK) ..." or "at least N"), the outside-the-headline split, NOT_EVALUABLE / UNKNOWN / STALE / INCOMPLETE / not-evaluated / older-version counts and findings resolved by a version change in the last 7 days; no active version: no row; no row when everything is evaluated, current, complete and clean | Act now (a critical rule violates); Review (rules violate, or a version change resolved findings); UNKNOWN (nothing proven, something undecided); never Watch, never "OK" | oldest policy snapshot | Zone matrix |
+| 17 | `failover-incident-open` | open failover incidents, `GET /api/v2/cp-failover/incidents` (Operations module; any reader; every vendor's runs; skipped without the module) | at least one listed incident: "N failover incidents open", plus "M block every failover in the estate" when some listed incident has `blocksEstate` (an unresolved send); names are the masked unit names the server sent (up to 3, then "and N more"), never an id; none listed: no row | Act now (some incident blocks every failover in the estate); Review (otherwise) | oldest `openedAt` | Operations › HA and failover (the incidents panel) |
+| 18 | `policy-schedule-ended` | stored fleet hygiene summary, `GET /api/v2/policy/hygiene-summary` (`expiredDetailTotals.ended`; no device contact; Policy module; skipped without it) | "N rules have a schedule that has ended (as of <asOf>)", counting rules whose stored schedule was evaluated; the row says that Cisco ASA and FortiGate rules whose schedule is not evaluated are not in the count; `ended = 0`: no row | Review | `asOf` (the oldest analysis instant behind the count) | Policy › Hygiene |
 
 Thresholds as settings (2026-12-08, backlog `overview_attention__thresholds_as_settings`, PO rule 2026-12-02 01:00 "configurable, not
 constant"): the numbers in rows 6, 10, 11 and 15 are the **defaults** of three whole-day operator settings, V362
@@ -81,6 +83,17 @@ interim (PO 2026-11-23, `PO_DECISION_RECORD_2026_11_23_P1_MIDDAY_ANSWERS.md` ans
 are an engineering default awaiting the Product Owner's word, not a Product Owner decision** (the Product Owner approved
 only the three points of section 7 below). An unreadable summary is the UNKNOWN row "The zone matrix summary could not be
 read" (source rank 24); a refused or skipped read gives nothing.
+
+Rules 17 and 18 (added 2026-12-08, backlog `overview_attention__failover_incident_and_ended_schedule`): **their severity and
+rank are an engineering default awaiting the Product Owner's word, not a Product Owner decision** (PO priorities: failover 5,
+time / schedule objects 3). Rule 18 counts what the server counts: `ended` is the number of rules whose stored schedule has
+ended, whether or not the rule is enabled (the hygiene finding is raised for disabled rules too), so the row does not say
+"enabled". When the hygiene summary does not claim the ended / ending split (some analysed container did not carry it, or none
+is analysed yet) the field is absent: that is UNKNOWN, not zero, so there is no row and the source status line says the
+schedule split is not available. An unreadable incident list is the UNKNOWN row "The failover incidents could not be read"
+(source rank 25); an unreadable hygiene summary is "The policy hygiene summary could not be read" (source rank 26); a refused
+or skipped read gives nothing. The hygiene tab cannot yet be opened on the expired class from an address, so the link opens
+Policy › Hygiene.
 
 Thresholds are constants beside the rules (`BACKUP_STALE_DAYS = 7`, `LICENSE_SOON_DAYS = 30`,
 `LICENSE_WATCH_DAYS = 60`, `CHANGE_WINDOW_DAYS = 7`); the read-age edges are the product's one freshness scale
