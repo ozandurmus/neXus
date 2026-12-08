@@ -55,6 +55,16 @@ public final class AuditedTransactionBoundary {
             if (correlationRunId != null && !correlationRunId.isBlank()) {
                 dsl.execute("SET LOCAL app.correlation_run_id = " + sqlLiteral(correlationRunId));
             }
+            // Module step 4: the module tag and hand-off UUID of the request on this thread, if it carries one. Both values are
+            // closed-vocabulary / UUID-typed (never request text), and trg_tag_audit_log_context ignores anything else.
+            AuditRequestContext.current().ifPresent(tag -> {
+                if (tag.productModule() != null) {
+                    dsl.execute("SET LOCAL app.product_module = " + sqlLiteral(tag.productModuleWire()));
+                }
+                if (tag.correlationId() != null) {
+                    dsl.execute("SET LOCAL app.correlation_id = " + sqlLiteral(tag.correlationId().toString()));
+                }
+            });
             return work.apply(dsl);
         });
     }

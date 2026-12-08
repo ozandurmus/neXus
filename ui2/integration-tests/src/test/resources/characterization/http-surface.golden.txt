@@ -685,7 +685,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
+body: {"authenticated":true,"can_read_administration":true,"can_read_reports":true,"can_view_engineering_surfaces":true,"csrf_token":"<token>","display_name":"nexusadmin","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### admin GET /healthz
 status: 200
@@ -998,7 +998,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
+body: {"authenticated":true,"can_read_administration":true,"can_read_reports":true,"can_view_engineering_surfaces":true,"csrf_token":"<token>","display_name":"nexusadmin","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### admin POST /session/logout
 status: 200
@@ -1064,7 +1064,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"can_read_reports":true,"can_view_engineering_surfaces":false,"csrf_token":"<token>","display_name":"claudeadmin","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
 
 ### viewer GET /devices
 status: 200
@@ -1180,7 +1180,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"can_read_reports":true,"can_view_engineering_surfaces":true,"csrf_token":"<token>","display_name":"aiview","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
 
 ### replay viewer GET /devices
 status: 200
@@ -1346,7 +1346,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
+body: {"authenticated":true,"can_read_administration":true,"can_read_reports":true,"can_view_engineering_surfaces":true,"csrf_token":"<token>","display_name":"nexusadmin","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### async admin GET changes.csv
 status: 200
@@ -1714,7 +1714,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"can_read_reports":true,"can_view_engineering_surfaces":false,"csrf_token":"<token>","display_name":"claudeadmin","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
 
 ### async viewer GET changes.csv
 status: 200
@@ -1819,7 +1819,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"can_read_reports":true,"can_view_engineering_surfaces":true,"csrf_token":"<token>","display_name":"aiview","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
 
 ### async replay viewer GET changes.csv
 status: 200
@@ -2030,7 +2030,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview-e2e","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"can_read_reports":true,"can_view_engineering_surfaces":true,"csrf_token":"<token>","display_name":"aiview-e2e","entitled_modules":["inventory","policy","operations","recovery"],"must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
 
 ### machine GET /devices
 status: 200
