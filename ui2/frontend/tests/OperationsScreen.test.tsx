@@ -5,6 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { OperationsScreen } from "../src/screens/OperationsScreen";
 import { HaReadinessList } from "../src/screens/HaReadinessList";
 import { setBusinessHoursConfirm, type CpFailoverSummary, type DeviceSummary } from "../src/auth/adminApi";
+import { targetSummariesOf } from "./targetSummaries";
 
 function withTheme(node: React.ReactElement) {
   return <ThemeProvider theme={m3Theme}>{node}</ThemeProvider>;
@@ -25,6 +26,7 @@ function stubFetch(devices: unknown[], summary: unknown | null) {
   vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = String(input);
     const json = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+    if (url === "/api/v2/targets/summary") return json(200, targetSummariesOf(devices as never));
     if (url === "/devices") return json(200, { devices });
     if (url === "/api/v2/cp-failover/summary") return json(200, summary ?? []);
     if (url.includes("/readiness")) return json(200, { runId: "run-ready" });
@@ -235,7 +237,8 @@ it("nests a VSX unit inside its cluster with a separate readiness action", async
   const from = new Date(Date.now() - 3600_000).toISOString();
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
-    const body = url === "/devices" ? { devices: MEMBERS }
+    const body = url === "/api/v2/targets/summary" ? targetSummariesOf(MEMBERS)
+      : url === "/devices" ? { devices: MEMBERS }
       : url.endsWith("/cp-failover/summary") ? [{ clusterId: "opaque-cluster", unitId: "opaque-vs", cluster_member_ref: "CLS-ROMEO-01", virtual_system: "VS-ROMEO-01-07", vendor: "check_point", members: MEMBERS, masked: false, activeWindow: true, lastRunState: "DONE", lastRunOutcome: "PASS", lastRunAt: from, canRunReadiness: true, readiness: null }]
       : url.includes("/units?") || url.includes("/approvals?") || url.includes("/runs?") ? [] : {};
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));

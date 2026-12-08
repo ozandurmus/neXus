@@ -34,11 +34,13 @@ class ScheduledJobsSecurityRouteTest {
     private static final String WRITE = "/api/v2/config/scheduled-jobs/nightly_inventory";
 
     @Test
-    void theWriteIsOperationAdminOrSecurityAdminAndTheReadNeedsNoRole() {
+    void theWriteIsOperationAdminOrSecurityAdminAndTheReadIsEveryBuiltInRole() {
         var registry = new ActionRegistry();
         assertEquals(Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN),
                 registry.find(ActionRegistry.SCHEDULED_JOBS_SET).orElseThrow().requiredRoleTokens());
-        assertTrue(registry.find(ActionRegistry.SCHEDULED_JOBS_READ).orElseThrow().requiredRoleTokens().isEmpty());
+        // Module structure step 2 (contract section 4.4 row 12): every built-in role reads, explicitly.
+        assertEquals(Set.of(RoleToken.values()),
+                registry.find(ActionRegistry.SCHEDULED_JOBS_READ).orElseThrow().requiredRoleTokens());
         assertTrue(registry.find(ActionRegistry.SCHEDULED_JOBS_SET).orElseThrow().consoleSubmittable());
     }
 

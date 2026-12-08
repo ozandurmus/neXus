@@ -25,14 +25,17 @@ class SystemLogMeasurementSecurityRouteTest {
     private static final String REVIEW = "/api/v2/diagnostics/system-log-measurements/spike-layout-review";
 
     @Test
-    void readIsPolicyReadAndStartIsARegisteredActionWithoutWildcards() {
-        assertEquals(ActionRegistry.POLICY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET " + LIST));
+    void readIsTheDiagnosticReadAndStartIsARegisteredActionWithoutWildcards() {
+        // Module structure step 2 (contract section 4.4 row 8): the summaries moved off policy_read onto the Operations
+        // diagnostic read.
+        assertEquals(ActionRegistry.FMG_DIAGNOSTIC_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET " + LIST));
         assertEquals(ActionRegistry.SYSTEM_LOG_MEASURE_START, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST " + START));
         var actions = new ActionRegistry();
         // A read-only diagnostic measurement: security_admin or aiview (PO 2026-10-04 diagnostic rule).
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER),
                 actions.find(ActionRegistry.SYSTEM_LOG_MEASURE_START).orElseThrow().requiredRoleTokens());
-        assertTrue(actions.find(ActionRegistry.POLICY_READ).orElseThrow().requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));
+        assertTrue(actions.find(ActionRegistry.FMG_DIAGNOSTIC_READ).orElseThrow().requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));
+        assertFalse(actions.find(ActionRegistry.FMG_DIAGNOSTIC_READ).orElseThrow().requiredRoleTokens().contains(RoleToken.ONBOARDING_ADMIN));
         var routes = SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.entrySet().stream()
                 .filter(e -> ActionRegistry.SYSTEM_LOG_MEASURE_START.equals(e.getValue())).map(java.util.Map.Entry::getKey).toList();
         assertEquals(java.util.Set.of("POST " + START, "POST " + REVIEW), java.util.Set.copyOf(routes));

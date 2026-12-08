@@ -893,10 +893,10 @@ class AiviewReportsAndComplianceSweepTest {
     }
 
     /**
-     * Global search requires {@code role:onboarding_admin} ({@code ActionRegistry.GLOBAL_SEARCH_READ}), so plain
-     * {@code aiview} is refused with 403. We also seed a dedicated replay-viewer identity holding
-     * {@code role:replay_viewer + role:onboarding_admin} so the HTTP search handler itself is exercised under the
-     * masked {@code isReplayViewer == true} projection.
+     * Global search ({@code ActionRegistry.GLOBAL_SEARCH_READ}) is held by every role since module structure step 2, so
+     * plain {@code aiview} searches under the masked projection. We also seed a dedicated replay-viewer identity holding
+     * {@code role:replay_viewer + role:onboarding_admin} so a replay viewer that holds a second role is proven to stay
+     * under the masked {@code isReplayViewer == true} projection.
      */
     private static void seedMaskedSearchAccount() {
         maskedSearchUsername = "aiview-search-" + tag();
@@ -1375,62 +1375,67 @@ class AiviewReportsAndComplianceSweepTest {
 
     // ------------------------------------------------------------------ Test 3: Global search RBAC + masked no-oracle search
 
+    /**
+     * Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4, PO 2026-12-07): {@code global_search_read}
+     * is held by all 9 roles, so plain {@code aiview} now searches; it gets only the masked projection
+     * ({@code X-Nexus-Masked: true}, 0 raw values) and a raw substring never oracle-matches. The dedicated
+     * {@code replay_viewer + onboarding_admin} identity proves a replay viewer holding a second role stays masked.
+     */
     @Test
     @Order(3)
-    void globalSearchRefusesPlainAiviewAndMasksWithoutOracleMatchWhenPermitted() throws Exception {
+    void globalSearchMasksAiviewWithoutOracleMatch() throws Exception {
         String rawHostPrefix = estate.cpMemberA().hostname().substring(0, 8);
         String rawPanPrefix = estate.panFirewall().hostname().substring(0, 8);
         String rawSerialPrefix = estate.cpMemberA().serial().substring(0, 7);
         String rawPrincipalPrefix = estate.principal().substring(0, 7);
 
-        // 1. Plain aiview (role:viewer + role:replay_viewer) is refused by GateChain on GLOBAL_SEARCH_READ (403, 0 raw values).
-        String aiviewCookie = loginAsAiview();
-        for (String q : List.of(rawHostPrefix, "FW-")) {
-            Resp refused = get("/api/v2/search?q=" + URLEncoder.encode(q, StandardCharsets.UTF_8), aiviewCookie);
-            assertEquals(403, refused.status(), "plain aiview refused on /api/v2/search");
-            assertEquals(Map.of(), count(refused.body(), estate.raw()), "plain aiview /api/v2/search refusal body leaks");
+        // 1. Plain aiview (role:viewer + role:replay_viewer) and 2. a replay viewer that also holds role:onboarding_admin:
+        // both exercise the live search handler under masked=true.
+        Map<String, String> cookies = new LinkedHashMap<>();
+        cookies.put("plain aiview", loginAsAiview());
+        cookies.put("masked search viewer", loginAsMaskedSearchViewer());
+        for (Map.Entry<String, String> session : cookies.entrySet()) {
+            String who = session.getKey();
+            String cookie = session.getValue();
+
+            // Searching by masked pseudonym prefix "FW-" returns HTTP 200 with masked devices and evidence, 0 raw values.
+            Resp maskedQuery = get("/api/v2/search?q=FW-", cookie);
+            assertEquals(200, maskedQuery.status(), who + " /api/v2/search?q=FW- status");
+            assertEquals("true", maskedQuery.maskedHeader(), who + " X-Nexus-Masked header");
+            JsonNode fwJson = JSON.readTree(maskedQuery.body());
+            assertTrue(fwJson.path("devices").size() >= 3, who + ": FW- query returns masked devices");
+            assertTrue(fwJson.path("evidence").size() >= 1, who + ": FW- query returns masked failed-job evidence");
+            assertTrue(maskedQuery.body().contains(estate.cpMemberA().id()), who + ": seeded device id in FW- results");
+            assertEquals(Map.of(), count(maskedQuery.body(), estate.raw()), who + " GET /api/v2/search?q=FW- raw survivors");
+
+            // Searching a configuration setting label returns masked setting excerpts and FW- sample hostnames, 0 raw values.
+            Resp ntpQuery = get("/api/v2/search?q=" + URLEncoder.encode("Primary NTP", StandardCharsets.UTF_8), cookie);
+            assertEquals(200, ntpQuery.status(), who + " setting search status");
+            assertTrue(JSON.readTree(ntpQuery.body()).path("settings").size() >= 1, who + ": Primary NTP setting hit");
+            assertEquals(Map.of(), count(ntpQuery.body(), estate.raw()), who + " GET /api/v2/search?q=Primary+NTP raw survivors");
+
+            // Searching by planted raw hostname, serial or principal substrings must NOT oracle-match devices/settings/evidence.
+            for (String rawProbe : List.of(rawHostPrefix, rawPanPrefix, rawSerialPrefix, rawPrincipalPrefix,
+                    estate.domainOrContext())) {
+                Resp probe = get("/api/v2/search?q=" + URLEncoder.encode(rawProbe, StandardCharsets.UTF_8), cookie);
+                assertEquals(200, probe.status(), who + " raw-substring probe status");
+                assertEquals("true", probe.maskedHeader(), who + " probe X-Nexus-Masked header");
+                JsonNode root = JSON.readTree(probe.body());
+                assertEquals(0, root.path("devices").size(), who + ": raw substring must not oracle-match devices");
+                assertEquals(0, root.path("settings").size(), who + ": raw substring must not oracle-match settings");
+                assertEquals(0, root.path("evidence").size(), who + ": raw substring must not oracle-match evidence");
+                assertEquals(Map.of(), count(probe.body(), estate.raw()), who + " GET /api/v2/search raw-probe survivors");
+            }
+
+            // IP search projects every matched interface/object row through visibleIdentity and leaks 0 raw values.
+            Resp ipQuery = get("/api/v2/search?q=" + URLEncoder.encode(estate.cpMemberA().interfaceAddress(), StandardCharsets.UTF_8),
+                    cookie);
+            assertEquals(200, ipQuery.status(), who + " IP search status");
+            assertEquals("true", ipQuery.maskedHeader(), who + " IP search X-Nexus-Masked header");
+            assertTrue(JSON.readTree(ipQuery.body()).path("interfaces").size() >= 1, who + ": IP search returns masked interface row");
+            assertTrue(ipQuery.body().contains("FW-"), who + ": IP search masks device hostname");
+            assertEquals(Map.of(), count(ipQuery.body(), estate.raw()), who + " GET /api/v2/search?q=<ip> raw survivors");
         }
-
-        // 2. Masked replay-viewer holding GLOBAL_SEARCH_READ exercises the live search handler under masked=true.
-        String searchCookie = loginAsMaskedSearchViewer();
-
-        // Searching by masked pseudonym prefix "FW-" returns HTTP 200 with masked devices and evidence, 0 raw values.
-        Resp maskedQuery = get("/api/v2/search?q=FW-", searchCookie);
-        assertEquals(200, maskedQuery.status(), "masked viewer /api/v2/search?q=FW- status");
-        assertEquals("true", maskedQuery.maskedHeader(), "masked viewer X-Nexus-Masked header");
-        JsonNode fwJson = JSON.readTree(maskedQuery.body());
-        assertTrue(fwJson.path("devices").size() >= 3, "FW- query returns masked devices");
-        assertTrue(fwJson.path("evidence").size() >= 1, "FW- query returns masked failed-job evidence");
-        assertTrue(maskedQuery.body().contains(estate.cpMemberA().id()), "seeded device id in FW- results");
-        assertEquals(Map.of(), count(maskedQuery.body(), estate.raw()), "GET /api/v2/search?q=FW- raw survivors");
-
-        // Searching a configuration setting label returns masked setting excerpts and FW- sample hostnames, 0 raw values.
-        Resp ntpQuery = get("/api/v2/search?q=" + URLEncoder.encode("Primary NTP", StandardCharsets.UTF_8), searchCookie);
-        assertEquals(200, ntpQuery.status(), "masked viewer setting search status");
-        assertTrue(JSON.readTree(ntpQuery.body()).path("settings").size() >= 1, "Primary NTP setting hit");
-        assertEquals(Map.of(), count(ntpQuery.body(), estate.raw()), "GET /api/v2/search?q=Primary+NTP raw survivors");
-
-        // Searching by planted raw hostname, serial or principal substrings must NOT oracle-match devices/settings/evidence.
-        for (String rawProbe : List.of(rawHostPrefix, rawPanPrefix, rawSerialPrefix, rawPrincipalPrefix,
-                estate.domainOrContext())) {
-            Resp probe = get("/api/v2/search?q=" + URLEncoder.encode(rawProbe, StandardCharsets.UTF_8), searchCookie);
-            assertEquals(200, probe.status(), "masked viewer raw-substring probe status");
-            assertEquals("true", probe.maskedHeader(), "masked viewer probe X-Nexus-Masked header");
-            JsonNode root = JSON.readTree(probe.body());
-            assertEquals(0, root.path("devices").size(), "raw substring must not oracle-match devices under replay_viewer");
-            assertEquals(0, root.path("settings").size(), "raw substring must not oracle-match settings under replay_viewer");
-            assertEquals(0, root.path("evidence").size(), "raw substring must not oracle-match evidence under replay_viewer");
-            assertEquals(Map.of(), count(probe.body(), estate.raw()), "GET /api/v2/search raw-probe survivors");
-        }
-
-        // IP search projects every matched interface/object row through visibleIdentity and leaks 0 raw values.
-        Resp ipQuery = get("/api/v2/search?q=" + URLEncoder.encode(estate.cpMemberA().interfaceAddress(), StandardCharsets.UTF_8),
-                searchCookie);
-        assertEquals(200, ipQuery.status(), "masked viewer IP search status");
-        assertEquals("true", ipQuery.maskedHeader(), "masked viewer IP search X-Nexus-Masked header");
-        assertTrue(JSON.readTree(ipQuery.body()).path("interfaces").size() >= 1, "IP search returns masked interface row");
-        assertTrue(ipQuery.body().contains("FW-"), "IP search masks device hostname");
-        assertEquals(Map.of(), count(ipQuery.body(), estate.raw()), "GET /api/v2/search?q=<ip> raw survivors");
     }
 
     // ------------------------------------------------------------------ Test 4: leak counter self-check

@@ -71,6 +71,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return search.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.api.TargetSummaryController.TargetSummaryResponse targets) {
+            // The target summary masks each row itself with the GET /devices record masking (module structure step 2);
+            // masking a pseudonym again would give a different one, and an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!targets.masked()) throw new IllegalStateException("target summary projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return targets.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.changes.ChangeFeedResponse changes) {
             // The change feed masks itself (pseudonyms, USR- tokens, log masking rules); masking a pseudonym again
             // would give a different pseudonym, so the body passes through -- and an unmasked body never reaches aiview.

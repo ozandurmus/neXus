@@ -61,17 +61,18 @@ class ServiceModuleVerticalFenceTest {
         edges.put("backup -> configuration", "BackupDeviationController reads the major-deviation services and the ASA config-relation view that live in service.device.configuration");
         edges.put("compliance -> configuration", "ComplianceService reads the configuration query service and its device list entries");
         edges.put("configuration -> devices", "ConfigurationController and ClusterMemberDiffController use the device workspace affordance evaluator and ClusterMemberDiffService (service.device)");
-        edges.put("configuration -> tools", "ConfigurationController renders its CSV export with the report CsvReportRenderer");
+        edges.put("configuration -> reporting", "ConfigurationController renders its CSV export with the report CsvReportRenderer");
         edges.put("devices -> configuration", "OnboardingFlowService starts the first configuration collection through ConfigurationCollectService");
         edges.put("operations -> backup", "ScriptScheduler uses the backup schedule-due calculation");
         edges.put("operations -> devices", "ScriptExecutionController uses the device workspace affordance evaluator");
         edges.put("operations -> policy", "PathValidationPlanner plans from the path analysis result shapes (service.pathanalysis, policy)");
         edges.put("policy -> operations", "PathValidationController (the validate route) uses the validation service (service.pathanalysis.validation)");
-        edges.put("policy -> tools", "the zone matrix evidence appendix builds report sections and tables (service.report)");
-        edges.put("tools -> configuration", "AdminAccountsReportBuilder reads the configuration query service");
-        edges.put("tools -> devices", "the lifecycle and licensing report reads the fleet snapshot and the lifecycle service");
-        edges.put("tools -> operations", "JooqReportData reads the failover units summary (CpFailoverService)");
-        edges.put("tools -> policy", "report builders read the cutover, zone matrix and policy summaries; reports are the cross-module consumer by design");
+        edges.put("policy -> reporting", "the zone matrix evidence appendix builds report sections and tables (service.report)");
+        edges.put("reporting -> configuration", "AdminAccountsReportBuilder reads the configuration query service");
+        edges.put("reporting -> devices", "the lifecycle and licensing report reads the fleet snapshot and the lifecycle service");
+        edges.put("reporting -> operations", "JooqReportData reads the failover units summary (CpFailoverService)");
+        edges.put("tools -> policy", "Packet Analysis correlates device events with the change feed and reads the policy query service (service.changes, service.policy)");
+        edges.put("reporting -> policy", "report builders read the cutover, zone matrix and policy summaries; reports are the cross-module consumer by design");
         return edges;
     }
 
@@ -111,6 +112,7 @@ class ServiceModuleVerticalFenceTest {
             "SessionLogoutController",
             "SessionStatusController",
             "SystemStatusController",
+            "TargetSummaryController",
             // A devices controller by route (credentials). It stays only because the path of its test is pinned by the
             // secret-scan baseline (security/baseline.yaml) and the gitleaks allowlist; moving the pair needs a
             // security-owned change. Delete this line when the pair moves to service.device.
@@ -155,7 +157,9 @@ class ServiceModuleVerticalFenceTest {
     @Test
     void theMapGivesEveryModuleItsServicePackagesAndTheyExist() {
         Set<String> modules = new TreeSet<>(packageToModule.values());
-        assertEquals(Set.of("policy", "backup", "devices", "configuration", "compliance", "operations", "tools"),
+        // Module structure step 2: sanitizer and reporting left tools (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 9 row 2).
+        assertEquals(Set.of("policy", "backup", "devices", "configuration", "compliance", "operations", "tools", "sanitizer",
+                "reporting"),
                 modules, "every module of the map owns at least one service package");
         for (String pkg : packageToModule.keySet()) {
             assertTrue(classes.stream().anyMatch(c -> c.getPackageName().equals(pkg)

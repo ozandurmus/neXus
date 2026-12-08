@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackupDeviations } from "../src/auth/adminApi";
 import { MajorDeviationList, groupSimultaneousDeviations, majorDeviationsByDevice } from "../src/screens/BackupDeviationCard";
 import { BackupScreen, SCHEDULE_STALE_HOURS, scheduledBackupStaleWords } from "../src/screens/BackupScreen";
+import { targetSummariesOf } from "./targetSummaries";
 
 // UI review 2026-11-05, B2 (PO approved). Masked pseudonyms only, as the replay viewer sees them.
 const same = (n: number) => ({ device_id: `s${n}`, hostname: `FW-HOTEL-0${n}-M2`, vendor: "check_point", category: "admin_access",
@@ -68,7 +69,8 @@ describe("the Backups screen layout (B2)", () => {
   it("keeps the deviation list out of the page until the card opens it in a drawer, and badges an overdue schedule", async () => {
     const policy = { schedule_enabled: true, daily_backup_cron: "0 2 * * *", backup_retention_days: 7, snapshot_retention_depth: 1, last_scheduled_run_at: "2026-11-01T23:00:00Z" };
     vi.stubGlobal("fetch", vi.fn((url: string) => {
-      const body = url.startsWith("/devices") ? { devices }
+      const body = url.startsWith("/api/v2/targets/summary") ? targetSummariesOf(devices)
+        : url.startsWith("/devices") ? { devices }
         : url.startsWith("/api/v2/backups/policies") ? policy
         : url.startsWith("/api/v2/backups/deviations") ? deviations
         : url.startsWith("/backups") ? { backups, baselines: {} } : {};

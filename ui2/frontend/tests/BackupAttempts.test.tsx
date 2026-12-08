@@ -4,6 +4,7 @@ import { BackupAttempts } from "../src/screens/BackupAttempts";
 import { BackupScreen } from "../src/screens/BackupScreen";
 import { BackupPanel } from "../src/screens/InventoryPanels";
 import type { JobEventView } from "../src/auth/adminApi";
+import { targetSummariesOf } from "./targetSummaries";
 
 const attempt = (state: string, hasTranscript: boolean): JobEventView => ({
   job_id: `job-synthetic-${state}`, job_type: "backup", target_device_id: "device-synthetic",
@@ -17,7 +18,7 @@ function stubJobs(items: JobEventView[], total = items.length) {
     const body = url.startsWith("/api/v2/jobs") ? { items, total, page: 1, page_size: 25 }
       : url.endsWith("/transcript") ? [{ seq: 1, at: "2026-10-02T08:00:00Z", elapsedMs: 1, channel: "ssh", kind: "response", text: "Synthetic transcript" }]
       : url.endsWith("/backups") || url === "/backups" ? { backups: [], baselines: {} }
-      : url === "/devices" ? { devices: [{ device_id: "device-synthetic", hostname: "FW-TANGO-04", role: "gateway", enrollment_state: "ENROLLED", backup_target: true }] }
+      : url === "/api/v2/targets/summary" ? targetSummariesOf([{ device_id: "device-synthetic", hostname: "FW-TANGO-04", role: "gateway", enrollment_state: "ENROLLED", backup_target: true }])
       : {};
     return Promise.resolve(new Response(JSON.stringify(body)));
   });
@@ -123,7 +124,7 @@ describe("backup attempt transcript entry points", () => {
       const url = String(input);
       const body = url.startsWith("/api/v2/jobs") ? { items, total: items.length, page: 1, page_size: 500 }
         : url.endsWith("/backups") || url === "/backups" ? { backups: [], baselines: {} }
-        : url === "/devices" ? { devices }
+        : url === "/api/v2/targets/summary" ? targetSummariesOf(devices)
         : {};
       return Promise.resolve(new Response(JSON.stringify(body)));
     });
@@ -153,7 +154,7 @@ describe("backup attempt transcript entry points", () => {
       const url = String(input);
       const body = url.startsWith("/api/v2/jobs") ? { items, total: 1, page: 1, page_size: 1 }
         : url.endsWith("/backups") || url === "/backups" ? { backups: [], baselines: {} }
-        : url === "/devices" ? { devices }
+        : url === "/api/v2/targets/summary" ? targetSummariesOf(devices)
         : {};
       return Promise.resolve(new Response(JSON.stringify(body)));
     }));
@@ -181,7 +182,7 @@ describe("backup attempt transcript entry points", () => {
       const url = String(input);
       const body = url.startsWith("/api/v2/jobs") ? { items, total: items.length, page: 1, page_size: 500 }
         : url.endsWith("/backups") || url === "/backups" ? { backups, baselines: {} }
-        : url === "/devices" ? { devices }
+        : url === "/api/v2/targets/summary" ? targetSummariesOf(devices)
         : {};
       return Promise.resolve(new Response(JSON.stringify(body)));
     }));

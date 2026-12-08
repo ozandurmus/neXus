@@ -208,3 +208,19 @@ it("reaches every menu page by its exact label, first among the screens", async 
     cleanup(); vi.unstubAllGlobals();
   }
 });
+
+it("a role refused the device list (403) still searches, without a device-list error (module structure step 2)", async () => {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input); calls.push(path);
+    if (path === "/devices") return new Response(JSON.stringify({ error: "ACTION_REFUSED" }), { status: 403 });
+    return new Response(JSON.stringify({ ...response, devices: [] }));
+  }));
+  render(<GlobalSearch />);
+  const input = screen.getByRole("textbox", { name: "Search devices, settings and evidence" });
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "FW" } });
+  await waitFor(() => expect(calls).toContain("/api/v2/search?q=FW&limit=20"));
+  await waitFor(() => expect(screen.getByText("Settings")).toBeInTheDocument());
+  expect(screen.queryByText("The device list could not be read")).toBeNull();
+});

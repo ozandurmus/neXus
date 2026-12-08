@@ -123,7 +123,9 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open || devices !== null || failed) return;
-    listDevices().then((r) => setDevices(r.devices ?? [])).catch(() => setFailed(true));
+    // A role without the inventory read (backup_admin, policy_engineer; module structure step 2) is refused the device
+    // list: it gets no local device hits, and the server search below is already filtered to its own modules.
+    listDevices().then((r) => setDevices(r.devices ?? [])).catch((e: unknown) => { if (isRestricted(e)) setDevices([]); else setFailed(true); });
   }, [open, devices, failed]);
   useEffect(() => {
     requestVersion.current++;

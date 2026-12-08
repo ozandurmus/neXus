@@ -51,9 +51,22 @@ public interface ReportRunStore {
      * {@code requested_at} newest first, ties broken by ascending {@code run_id}; {@code beforeRequestedAt} and
      * {@code beforeRunId} (both or neither) name the last row of the previous page and select the rows after it.
      */
-    record RunQuery(String templateId, String state, boolean maskedOnly, Instant beforeRequestedAt, UUID beforeRunId) {
+    record RunQuery(String templateId, String state, boolean maskedOnly, Instant beforeRequestedAt, UUID beforeRunId,
+            java.util.Set<String> visibleTemplateIds) {
+        /**
+         * {@code visibleTemplateIds}: null = every template; otherwise only runs of these templates (module structure
+         * step 2: the templates whose domain reads the caller holds). An empty set matches no run.
+         */
+        public RunQuery {
+            visibleTemplateIds = visibleTemplateIds == null ? null : java.util.Set.copyOf(visibleTemplateIds);
+        }
+
+        public RunQuery(String templateId, String state, boolean maskedOnly, Instant beforeRequestedAt, UUID beforeRunId) {
+            this(templateId, state, maskedOnly, beforeRequestedAt, beforeRunId, null);
+        }
+
         public RunQuery withoutCursor() {
-            return new RunQuery(templateId, state, maskedOnly, null, null);
+            return new RunQuery(templateId, state, maskedOnly, null, null, visibleTemplateIds);
         }
     }
 

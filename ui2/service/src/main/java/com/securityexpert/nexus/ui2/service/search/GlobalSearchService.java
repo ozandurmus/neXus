@@ -55,6 +55,26 @@ public final class GlobalSearchService {
     }
 
     public Map<String, Object> search(String term, int limit, boolean masked, String group, int offset) {
+        return search(term, limit, masked, group, offset,
+                java.util.Set.copyOf(com.securityexpert.nexus.ui2.service.security.ModuleEntitlements.BUSINESS_MODULES));
+    }
+
+    /**
+     * The search over the slices of {@code entitled} business modules only (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md
+     * section 4.4: every role searches, each its own modules). Devices, configuration settings, interfaces and routes are
+     * inventory; policy objects are policy; backup artefacts are recovery; job evidence is kept to the job families of
+     * the entitled modules. A slice that is not searched is absent from the answer (never an empty "no match" list), and
+     * {@code searched_modules} says which modules were searched.
+     */
+    public Map<String, Object> search(String term, int limit, boolean masked, String group, int offset,
+            java.util.Set<String> entitled) {
+        boolean inventory = entitled.contains(com.securityexpert.nexus.ui2.service.security.ModuleEntitlements.INVENTORY);
+        boolean policy = entitled.contains(com.securityexpert.nexus.ui2.service.security.ModuleEntitlements.POLICY);
+        boolean recovery = entitled.contains(com.securityexpert.nexus.ui2.service.security.ModuleEntitlements.RECOVERY);
+        List<String> searched = com.securityexpert.nexus.ui2.service.security.ModuleEntitlements.BUSINESS_MODULES.stream()
+                .filter(entitled::contains).toList();
+        var jobScope = com.securityexpert.nexus.ui2.service.audit.JobFamilies.filter(entitled,
+                entitled.containsAll(com.securityexpert.nexus.ui2.service.security.ModuleEntitlements.BUSINESS_MODULES));
         IpQuery ip = IpQuery.parse(term);
         List<DeviceSummaryRecord> deviceRows = devices.listAll();
         Map<String, DevicePlatformFacts> platformFacts = facts.findAll();
@@ -71,7 +91,7 @@ public final class GlobalSearchService {
             Map<String, Object> identity = identity(device, platformFacts.get(device.deviceId()));
             identity = visibleIdentity(identity, masking, masked);
             identityById.put(device.deviceId(), identity);
-            if (deviceHits.size() < limit && matches(term, identity, "device_id")) {
+            if (inventory && deviceHits.size() < limit && matches(term, identity, "device_id")) {
                 Map<String, Object> hit = new LinkedHashMap<>();
                 hit.put("device_id", device.deviceId());
                 hit.put("name", identity.get("hostname"));
@@ -91,6 +111,7 @@ public final class GlobalSearchService {
             Map<String, Long> counts = new LinkedHashMap<>();
             for (String key : List.of("interfaces", "routes", "policy_objects")) {
                 if (!group.isEmpty() && !group.equals(key)) continue;
+                if (key.equals("policy_objects") ? !policy : !inventory) continue;
                 if (key.equals("policy_objects")) {
                     var page = policies.searchAddresses(ip.value(), limit, offset, masked);
                     out.put(key, page.get("items"));
@@ -107,10 +128,11 @@ public final class GlobalSearchService {
             }
             out.put("counts", counts);
             out.put("devices", deviceHits); out.put("settings", List.of()); out.put("evidence", List.of());
+            out.put("searched_modules", searched);
             return out;
         }
 
-        List<RunRef> runs = transactions.inTransaction(dsl -> dsl.fetch(
+        List<RunRef> runs = !inventory ? List.of() : transactions.inTransaction(dsl -> dsl.fetch(
                 "select p.device_id, coalesce(case when p.sanitized_text is not null then p.run_id end, a.run_id) as run_id, p.vendor "
                 + "from (select distinct on (device_id) device_id, run_id, vendor, sanitized_text "
                 + "from device_configuration_run where is_primary order by device_id, collected_at desc) p "
@@ -159,8 +181,11 @@ public final class GlobalSearchService {
 
         List<Map<String, Object>> evidence = transactions.inTransaction(dsl -> {
             List<Map<String, Object>> out = new ArrayList<>();
-            for (Record r : dsl.fetch("select job_id, terminal_reason from jobs "
-                    + "where submitted_at >= now() - interval '7 days' order by submitted_at desc")) {
+            String familyClause = jobScope.map(w -> " and " + w.sql()).orElse("");
+            Object[] familyBindings = jobScope.map(w -> w.bindings().toArray()).orElse(new Object[0]);
+            for (Record r : dsl.fetch("select j.job_id, j.terminal_reason from jobs j "
+                    + "where j.submitted_at >= now() - interval '7 days'" + familyClause + " order by j.submitted_at desc",
+                    familyBindings)) {
                 String id = r.get("job_id", String.class);
                 String reason = display(r.get("terminal_reason", String.class), masked);
                 if (matches(term, Map.of("job_id", id, "terminal_reason", reason))) {
@@ -170,6 +195,7 @@ public final class GlobalSearchService {
                 }
             }
             // A pruned artefact keeps its manifest row; search offers only artefacts still on the volume.
+            if (!recovery) return out;
             for (Record r : dsl.fetch("select a.artefact_id from backup_artefact a where a.artefact_class = 'backup'"
                     + com.securityexpert.nexus.ui2.persistence.artefact.JooqRetentionQueries.andNotRemoved("a")
                     + " order by a.created_at desc")) {
@@ -180,7 +206,9 @@ public final class GlobalSearchService {
             }
             return out;
         });
-        return limited(deviceHits, settings, evidence, limit);
+        Map<String, Object> answer = new java.util.LinkedHashMap<>(limited(deviceHits, settings, evidence, limit));
+        answer.put("searched_modules", searched);
+        return answer;
     }
 
     static Map<String, Object> limited(List<Map<String, Object>> deviceHits,

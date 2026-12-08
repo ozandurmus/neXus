@@ -685,7 +685,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Policy","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### admin GET /healthz
 status: 200
@@ -779,7 +779,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: [{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:operation_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:security_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:compliance_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:backup_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:onboarding_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:operator"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"}]
+body: [{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:policy_engineer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:operation_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:security_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:compliance_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:backup_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:onboarding_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:operator"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"}]
 
 ### admin GET /api/v2/lifecycle
 status: 200
@@ -998,7 +998,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Policy","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### admin POST /session/logout
 status: 200
@@ -1064,7 +1064,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
 
 ### viewer GET /devices
 status: 200
@@ -1180,7 +1180,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Devices","Config","Compliance","Policy","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
 
 ### replay viewer GET /devices
 status: 200
@@ -1346,7 +1346,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Policy","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### async admin GET changes.csv
 status: 200
@@ -1714,31 +1714,35 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
 
 ### async viewer GET changes.csv
-status: 403
+status: 200
 header: cache-control: no-store
 header: connection: close
-header: content-length: <n>
-header: content-type: application/json;charset=ISO-8859-1
+header: content-disposition: attachment; filename=policy-changes.csv
+header: content-type: text/csv;charset=UTF-8
 header: date: <date>
+header: transfer-encoding: chunked
+header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
+header: x-nexus-masked: false
 header: x-request-id: <request-id>
-body: {"action_id":"policy_read","authority":"ui2_local","decision_id":"<n>","error":"ACTION_REFUSED","outcome":"DENIED","reason_code":"actor_not_in_required_group"}
+body: <text/csv, non-empty>
 
 ### async viewer GET reports run download
-status: 403
+status: 404
 header: cache-control: no-store
 header: connection: close
-header: content-length: <n>
-header: content-type: application/json;charset=ISO-8859-1
+header: content-type: application/json
 header: date: <date>
+header: transfer-encoding: chunked
+header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"action_id":"report_generate","authority":"ui2_local","decision_id":"<n>","error":"ACTION_REFUSED","outcome":"DENIED","reason_code":"actor_not_in_required_group"}
+body: {"error":"RUN_NOT_FOUND","reason":"No such report run"}
 
 ### async viewer POST backup download
 status: 403
@@ -1815,7 +1819,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Devices","Config","Compliance","Policy","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
 
 ### async replay viewer GET changes.csv
 status: 200
@@ -2026,7 +2030,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview-e2e","must_change_password":false,"permissions":["Devices","Config","Compliance","Policy","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview-e2e","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
 
 ### machine GET /devices
 status: 200

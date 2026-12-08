@@ -181,7 +181,7 @@ public final class OfflineAnalysisController {
     private boolean canManage(HttpServletRequest request) {
         String actor = actor(request);
         return actor != null && !PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)
-            && rbac.evaluateAny(actor, Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN), Instant.now()).outcome() == AuthzOutcome.PERMITTED;
+            && rbac.evaluateAny(actor, com.securityexpert.nexus.ui2.service.security.ActionRegistry.POLICY_OFFLINE_WRITE_ROLES, Instant.now()).outcome() == AuthzOutcome.PERMITTED;
     }
     private static String actor(HttpServletRequest request) { return (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE); }
     private static ResponseEntity<?> ok(Map<String, Object> body) { return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PolicyResponse(body)); }

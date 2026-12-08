@@ -131,7 +131,22 @@ class PathAnalysisRouteTest {
         }
 
         MockMvc as(Set<String> roles, boolean machine) {
+            return as(roles, machine, false);
+        }
+
+        /**
+         * A session the gate admits to the path query but whose policy_read decision the controller is denied. Since
+         * module structure step 2 (contract section 4.4) the path query and policy_read admit the same roles, so no
+         * built-in role is such a session any more; this keeps the rule-withholding path covered. The first role decision
+         * of the request is the gate's (E4), every later one is the controller's.
+         */
+        MockMvc asPathQueryWithoutPolicyRead() {
+            return as(Set.of(RoleToken.VIEWER), false, true);
+        }
+
+        private MockMvc as(Set<String> roles, boolean machine, boolean controllerDenied) {
             var sessions = mock(SessionRepository.class);
+            var decisions = new java.util.concurrent.atomic.AtomicInteger();
             var rbac = mock(RbacEvaluator.class);
             Instant now = Instant.now();
             var session = new SessionRecord(SessionHasher.hash(COOKIE), ACTOR, CSRF, SessionState.ACTIVE, now, now,
@@ -140,7 +155,9 @@ class PathAnalysisRouteTest {
             when(sessions.findBySessionId(eq(session.sessionId()), any(Instant.class))).thenReturn(Optional.of(session));
             when(rbac.evaluateAny(eq(ACTOR), anySet(), any(Instant.class))).thenAnswer(call -> {
                 Set<String> required = call.getArgument(1);
-                return new RbacEvaluator.Decision(required.stream().anyMatch(roles::contains)
+                boolean held = required.stream().anyMatch(roles::contains)
+                        && !(controllerDenied && decisions.getAndIncrement() > 0);
+                return new RbacEvaluator.Decision(held
                         ? AuthzOutcome.PERMITTED : AuthzOutcome.DENIED, Optional.of("test"), Optional.empty(), Optional.empty());
             });
             when(rbac.evaluate(eq(ACTOR), any(), any(Instant.class))).thenAnswer(call -> {
@@ -193,20 +210,25 @@ class PathAnalysisRouteTest {
     // ---- gate --------------------------------------------------------------------------------------------------------
 
     @Test
-    void theRouteAndActionFollowTheInventoryRead() {
+    void theRouteAndActionFollowThePolicyRead() {
         assertEquals(ActionRegistry.PATH_ANALYSIS_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST " + PATH));
         var registry = new ActionRegistry();
         var action = registry.find(ActionRegistry.PATH_ANALYSIS_READ).orElseThrow();
-        assertEquals(registry.find(ActionRegistry.DEVICE_READ).orElseThrow().requiredRoleTokens(), action.requiredRoleTokens(),
-                "D-8: roles that read inventory query paths");
+        // Module structure step 2 (contract section 4.4 row 5): the path query is a policy read (it was the inventory read, D-8).
+        assertEquals(ActionRegistry.POLICY_READ_ROLES, action.requiredRoleTokens(), "the policy read roles query paths");
         assertTrue(action.consoleSubmittable());
     }
 
     @Test
-    void d8EveryInventoryRoleQueriesRawAndAiviewOnlyMasked() throws Exception {
+    void everyPolicyReadRoleQueriesRawTheOthersAreRefusedAndAiviewOnlyMasked() throws Exception {
         var estate = new Estate("chain.json").built();
-        for (Set<String> roles : List.of(Set.of(RoleToken.VIEWER), Set.of(RoleToken.OPERATOR),
-                Set.of(RoleToken.OPERATION_ADMIN), Set.of(RoleToken.SECURITY_ADMIN), Set.of(RoleToken.ONBOARDING_ADMIN))) {
+        // Module structure step 2 (contract section 4.4 row 5): the Operations and onboarding roles no longer query paths.
+        for (Set<String> roles : List.of(Set.of(RoleToken.OPERATOR), Set.of(RoleToken.OPERATION_ADMIN),
+                Set.of(RoleToken.ONBOARDING_ADMIN), Set.of(RoleToken.BACKUP_ADMIN))) {
+            estate.as(roles).perform(query(HTTPS)).andExpect(status().isForbidden());
+        }
+        for (Set<String> roles : List.of(Set.of(RoleToken.VIEWER), Set.of(RoleToken.COMPLIANCE_ADMIN),
+                Set.of(RoleToken.POLICY_ENGINEER), Set.of(RoleToken.SECURITY_ADMIN))) {
             var result = ok(estate.as(roles), HTTPS);
             assertNull(result.getResponse().getHeader(PrivacyMaskingResponseBodyAdvice.MASKED_HEADER), roles.toString());
             JsonNode body = json(result);
@@ -237,10 +259,12 @@ class PathAnalysisRouteTest {
         JsonNode shown = json(ok(estate.as(Set.of(RoleToken.SECURITY_ADMIN)), denied));
         assertEquals("Traffic is DENIED at hop 2 by rule 2", shown.get("executive_summary").get("headline").asText());
         assertFalse(shown.findValuesAsText("rule_name").isEmpty());
-        assertEquals(shown.toString(), json(ok(estate.as(Set.of(RoleToken.ONBOARDING_ADMIN)), denied)).toString(),
-                "every policy_read role sees the rules");
-        for (Set<String> roles : List.of(Set.of(RoleToken.VIEWER), Set.of(RoleToken.OPERATOR), Set.of(RoleToken.OPERATION_ADMIN))) {
-            JsonNode withheld = json(ok(estate.as(roles), denied));
+        for (String role : List.of(RoleToken.POLICY_ENGINEER, RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER)) {
+            assertEquals(shown.toString(), json(ok(estate.as(Set.of(role)), denied)).toString(),
+                    "every policy_read role sees the rules: " + role);
+        }
+        for (Set<String> roles : List.of(Set.of("synthetic-path-query-without-policy-read"))) {
+            JsonNode withheld = json(ok(estate.asPathQueryWithoutPolicyRead(), denied));
             String text = withheld.toString();
             for (String key : List.of("\"rule_id\"", "\"rule_number\"", "\"rule_name\"", "\"section_id\"", "\"section_name\"")) {
                 assertFalse(text.contains(key), roles + " " + key);
@@ -434,7 +458,7 @@ class PathAnalysisRouteTest {
     @Test
     void d2OneMaskedAuditRowPerQueryWithTheVerdictAndNoResultStored() throws Exception {
         var estate = new Estate("chain.json").built();
-        var admin = estate.as(Set.of(RoleToken.OPERATOR));
+        var admin = estate.as(Set.of(RoleToken.VIEWER));
         ok(admin, HTTPS);
         ok(admin, body("198.51.100.20", "203.0.113.200", 22));
         ArgumentCaptor<Optional<String>> target = ArgumentCaptor.forClass(Optional.class);

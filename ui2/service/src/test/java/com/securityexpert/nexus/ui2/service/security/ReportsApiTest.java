@@ -54,18 +54,21 @@ class ReportsApiTest {
     private static final String BASE = "/api/v2/reports";
     private final SessionRepository sessions = mock(SessionRepository.class);
     private final RbacEvaluator rbac = mock(RbacEvaluator.class);
-    private final Map<String, Set<String>> roles = Map.of(
-            "synthetic-secadmin", Set.of(RoleToken.SECURITY_ADMIN),
-            "synthetic-viewer", Set.of(RoleToken.VIEWER),
-            "synthetic-aiview", Set.of(RoleToken.REPLAY_VIEWER),
-            "synthetic-aiview-and-secadmin", Set.of(RoleToken.REPLAY_VIEWER, RoleToken.SECURITY_ADMIN),
-            "synthetic-onboarding", Set.of(RoleToken.ONBOARDING_ADMIN),
-            "synthetic-operator", Set.of(RoleToken.OPERATOR),
-            "synthetic-opadmin", Set.of(RoleToken.OPERATION_ADMIN),
+    private final Map<String, Set<String>> roles = Map.ofEntries(
+            Map.entry("synthetic-secadmin", Set.of(RoleToken.SECURITY_ADMIN)),
+            Map.entry("synthetic-viewer", Set.of(RoleToken.VIEWER)),
+            Map.entry("synthetic-aiview", Set.of(RoleToken.REPLAY_VIEWER)),
+            Map.entry("synthetic-aiview-and-secadmin", Set.of(RoleToken.REPLAY_VIEWER, RoleToken.SECURITY_ADMIN)),
+            Map.entry("synthetic-onboarding", Set.of(RoleToken.ONBOARDING_ADMIN)),
+            Map.entry("synthetic-operator", Set.of(RoleToken.OPERATOR)),
+            Map.entry("synthetic-opadmin", Set.of(RoleToken.OPERATION_ADMIN)),
+            Map.entry("synthetic-backup", Set.of(RoleToken.BACKUP_ADMIN)),
+            Map.entry("synthetic-compliance", Set.of(RoleToken.COMPLIANCE_ADMIN)),
+            Map.entry("synthetic-policy", Set.of(RoleToken.POLICY_ENGINEER)),
             // Holds the report actions but, by the mock below, not cp_failover_read: no real role does that today
             // (amendment A1), so this actor proves the per-template domain-read check itself.
-            "synthetic-no-failover", Set.of(RoleToken.OPERATOR),
-            "synthetic-unbound", Set.of());
+            Map.entry("synthetic-no-failover", Set.of(RoleToken.OPERATOR)),
+            Map.entry("synthetic-unbound", Set.of()));
     @TempDir Path root;
     private MockMvc mvc;
     private final ObjectMapper json = new ObjectMapper();
@@ -161,12 +164,28 @@ class ReportsApiTest {
 
     @Test
     void theAmendedRolesReadTheCatalogueAndTheRestAreRefused() throws Exception {
-        // Amendment A1: operator, plus the PACKET_ANALYSIS_READ alternatives (operation_admin, security_admin, aiview).
-        for (String actor : List.of("synthetic-secadmin", "synthetic-operator", "synthetic-opadmin", "synthetic-aiview")) {
-            mvc.perform(read(BASE + "/catalogue", actor)).andExpect(status().isOk());
-        }
-        for (String actor : List.of("synthetic-viewer", "synthetic-onboarding")) {
-            mvc.perform(read(BASE + "/catalogue", actor)).andExpect(status().isForbidden());
+        // Module structure step 2 (contract section 4.4): every built-in role reads the catalogue; a session with no role
+        // is refused. Each role sees only the templates whose domain reads it holds (its entitled modules).
+        Map<String, List<String>> visible = new java.util.LinkedHashMap<>();
+        visible.put("synthetic-secadmin", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
+        visible.put("synthetic-viewer", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
+        visible.put("synthetic-aiview", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
+        visible.put("synthetic-operator", List.of("RPT-02", "RPT-05", "RPT-17", "ADM-01", "LIC-01"));
+        visible.put("synthetic-opadmin", List.of("RPT-02", "RPT-05", "RPT-17", "ADM-01", "LIC-01"));
+        visible.put("synthetic-onboarding", List.of("RPT-02", "RPT-17", "ADM-01", "LIC-01"));
+        visible.put("synthetic-compliance", List.of("RPT-02", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
+        visible.put("synthetic-backup", List.of("RPT-03"));
+        visible.put("synthetic-policy", List.of("ZM-01", "ACI-01"));
+        for (var entry : visible.entrySet()) {
+            JsonNode catalogue = jsonOf(mvc.perform(read(BASE + "/catalogue", entry.getKey())).andExpect(status().isOk()).andReturn());
+            List<String> ids = new java.util.ArrayList<>();
+            for (JsonNode t : catalogue.path("templates")) {
+                ids.add(t.path("template_id").asText());
+                assertEquals(0, t.path("missing_reads").size(), entry.getKey() + " " + t.path("template_id").asText());
+            }
+            assertEquals(entry.getValue(), ids, entry.getKey());
+            assertEquals(entry.getKey().equals("synthetic-secadmin"), catalogue.path("permissions").path("raw_view").asBoolean(),
+                    "report_raw_view stays security_admin only: " + entry.getKey());
         }
         mvc.perform(read(BASE + "/catalogue", "synthetic-unbound")).andExpect(status().isForbidden());
         JsonNode aiview = jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-aiview")).andReturn());
@@ -240,12 +259,10 @@ class ReportsApiTest {
         assertEquals(403, noRead.getResponse().getStatus());
         assertEquals("DOMAIN_READ_REQUIRED", jsonOf(noRead).path("error").asText());
         assertTrue(jsonOf(noRead).path("reason").asText().contains("cutover_assessment_read"));
-        JsonNode card = null;
+        // Module structure step 2: the template is outside the operator's modules, so its catalogue does not list it.
         for (JsonNode c : jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-operator")).andReturn()).path("templates")) {
-            if ("ACI-01".equals(c.path("template_id").asText())) card = c;
+            assertFalse("ACI-01".equals(c.path("template_id").asText()), "ACI-01 is listed for the operator");
         }
-        org.junit.jupiter.api.Assertions.assertNotNull(card);
-        assertEquals("[\"cutover_assessment_read\"]", card.path("missing_reads").toString());
 
         // A stored assessment is accepted for the security admin and for aiview (masked); aiview never gets RAW.
         assertEquals(202, mvc.perform(post(BASE + "/runs", "synthetic-secadmin", aciBody(STORED_ASSESSMENT, "RAW", "CSV"))).andReturn()
@@ -388,10 +405,17 @@ class ReportsApiTest {
         assertEquals("DOMAIN_READ_REQUIRED", jsonOf(preview).path("error").asText());
         assertTrue(jsonOf(preview).path("reason").asText().contains(ActionRegistry.CP_FAILOVER_READ));
         mvc.perform(post(BASE + "/runs", "synthetic-no-failover", body("RPT-01", "MASKED", "PDF"))).andExpect(status().isForbidden());
-        // RPT-03 needs only the backup read, open to every signed-in session
-        mvc.perform(post(BASE + "/preview", "synthetic-no-failover", body("RPT-03", "MASKED", null))).andExpect(status().isOk());
+        // RPT-02 needs only the compliance read, which the operator holds (Option N2).
+        mvc.perform(post(BASE + "/preview", "synthetic-no-failover", body("RPT-02", "MASKED", null))).andExpect(status().isOk());
+        // RPT-03 needs the backup read, which since module structure step 2 the operator no longer holds (recovery module).
+        var backup = mvc.perform(post(BASE + "/preview", "synthetic-no-failover", body("RPT-03", "MASKED", null))).andReturn();
+        assertEquals(403, backup.getResponse().getStatus());
+        assertTrue(jsonOf(backup).path("reason").asText().contains(ActionRegistry.DEVICE_BACKUP_READ));
+        // The catalogue lists neither: a template outside the caller's reads is not offered.
         JsonNode catalogue = jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-no-failover")).andReturn());
-        assertEquals(ActionRegistry.CP_FAILOVER_READ, catalogue.path("templates").get(3).path("missing_reads").get(0).asText());
+        for (JsonNode t : catalogue.path("templates")) {
+            assertFalse(List.of("RPT-01", "RPT-03", "RPT-05").contains(t.path("template_id").asText()), t.toString());
+        }
     }
 
     @Test

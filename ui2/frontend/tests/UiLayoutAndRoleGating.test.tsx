@@ -15,6 +15,7 @@ import { DeviceManagementPane } from "../src/screens/DeviceRegistryPanel";
 import { DeviceLifecycleLine } from "../src/screens/LifecycleScreen";
 import { SanitizerScreen } from "../src/screens/SanitizerScreen";
 import { PacketAnalysisScreen } from "../src/screens/PacketAnalysisScreen";
+import { targetSummariesOf } from "./targetSummaries";
 
 /**
  * UI layout and role-affordance review (2026-10-17, 1440 px): one disabled style, read-only roles see locked controls
@@ -127,7 +128,8 @@ describe("read-only roles see locked controls with a role reason", () => {
   describe("Backups screen", () => {
     const devices = [{ device_id: "d1", role: "gateway", vendor_hint: "check_point", enrollment_state: "ENROLLED", hostname: "FW-TANGO-04-M1", model: "29200", software_version: "R81.20", cluster_member_ref: "CLS-TANGO-04", backup_target: true }];
     const stub = () => vi.stubGlobal("fetch", vi.fn((url: string) => {
-      const body = url.startsWith("/devices") ? { devices }
+      const body = url.startsWith("/api/v2/targets/summary") ? targetSummariesOf(devices)
+        : url.startsWith("/devices") ? { devices }
         : url.startsWith("/api/v2/backups/policies") ? { schedule_enabled: false, daily_backup_cron: "0 2 * * *", backup_retention_days: 14, snapshot_retention_depth: 1 }
         : url.startsWith("/api/v2/backups/deviations") ? { active_major_deviations: [], total_deviations_checked: 0 }
         : url.startsWith("/backups") ? { backups: [], baselines: {} } : {};

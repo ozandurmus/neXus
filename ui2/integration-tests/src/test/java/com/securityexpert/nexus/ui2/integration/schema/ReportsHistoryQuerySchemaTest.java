@@ -60,6 +60,12 @@ class ReportsHistoryQuerySchemaTest {
             assertEquals(90, store.count(new RunQuery(null, null, false, null, null)));
             assertEquals(masked, store.count(new RunQuery(null, null, true, null, null)));
             assertEquals(30, store.count(new RunQuery("ZM-01", null, false, null, null)));
+            // Module structure step 2: the history is kept to the templates of the caller's modules (null = every template).
+            assertEquals(30, store.count(new RunQuery(null, null, false, null, null, Set.of("ZM-01"))));
+            assertEquals(0, store.count(new RunQuery(null, null, false, null, null, Set.of())));
+            assertEquals(0, store.count(new RunQuery("ZM-01", null, false, null, null, Set.of("RPT-03"))));
+            assertTrue(store.search(new RunQuery(null, null, false, null, null, Set.of("ZM-01")), 200).stream()
+                    .allMatch(r -> r.templateId().equals("ZM-01")));
             long failedZm = store.count(new RunQuery("ZM-01", "FAILED", false, null, null));
             assertTrue(failedZm > 0);
             assertTrue(store.search(new RunQuery("ZM-01", "FAILED", true, null, null), 200).stream()

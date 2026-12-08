@@ -137,8 +137,8 @@ class TopologySecurityRouteTest {
         assertEquals(ActionRegistry.TOPOLOGY_REBUILD, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/topology/rebuild"));
         var registry = new ActionRegistry();
         var readGate = registry.find(ActionRegistry.TOPOLOGY_READ).orElseThrow();
-        assertEquals(registry.find(ActionRegistry.DEVICE_READ).orElseThrow().requiredRoleTokens(),
-                readGate.requiredRoleTokens(), "topology read follows the inventory read");
+        // Module structure step 2 (contract section 4.4 row 4): the topology read is a policy read.
+        assertEquals(ActionRegistry.POLICY_READ_ROLES, readGate.requiredRoleTokens(), "topology read follows the policy read roles");
         for (String write : List.of(ActionRegistry.TOPOLOGY_OVERRIDE_WRITE, ActionRegistry.TOPOLOGY_REBUILD)) {
             var action = registry.find(write).orElseThrow();
             assertEquals(Set.of(RoleToken.SECURITY_ADMIN), action.requiredRoleTokens(), write);
@@ -211,13 +211,15 @@ class TopologySecurityRouteTest {
         var estate = new Estate();
         for (Set<String> roles : List.of(Set.of(RoleToken.OPERATION_ADMIN), Set.of(RoleToken.ONBOARDING_ADMIN),
                 Set.of(RoleToken.OPERATOR), Set.of(RoleToken.VIEWER), Set.of(RoleToken.REPLAY_VIEWER),
-                Set.of(RoleToken.VIEWER, RoleToken.REPLAY_VIEWER))) {
+                Set.of(RoleToken.VIEWER, RoleToken.REPLAY_VIEWER), Set.of(RoleToken.POLICY_ENGINEER),
+                Set.of(RoleToken.COMPLIANCE_ADMIN), Set.of(RoleToken.BACKUP_ADMIN))) {
             var mvc = estate.as(roles);
             mvc.perform(write("/api/v2/topology/rebuild", "")).andExpect(status().isForbidden());
             mvc.perform(write("/api/v2/topology/overrides", OVERRIDE_BODY)).andExpect(status().isForbidden());
             mvc.perform(write("/api/v2/topology/overrides/tlo-x/revoke", "")).andExpect(status().isForbidden());
-            // ...while the read stays open, like the inventory read.
-            mvc.perform(read("/api/v2/topology")).andExpect(status().isOk());
+            // ...while the read follows the policy read roles (module structure step 2, contract section 4.4 row 4).
+            boolean reads = roles.stream().anyMatch(ActionRegistry.POLICY_READ_ROLES::contains);
+            mvc.perform(read("/api/v2/topology")).andExpect(reads ? status().isOk() : status().isForbidden());
         }
         assertTrue(estate.repository.snapshots.isEmpty());
         assertTrue(estate.repository.overrides.isEmpty());

@@ -15,10 +15,6 @@ public final class BackupRoutes {
     public static final String MODULE = "backup";
 
     public static final Map<String, String> ACTION_ID_BY_ROUTE = Map.ofEntries(
-            // V64: a device's second secret (a credential-store reference, never a value)
-            // One wildcard per route: the interceptor matches a single "*" segment (V64 shipped "secrets/*" and every call was refused).
-            Map.entry("POST /devices/*/secrets/export_passphrase", ActionRegistry.DEVICE_REGISTER),
-            Map.entry("POST /devices/*/secrets/backup_receiver", ActionRegistry.DEVICE_REGISTER),
             // NXS-LOCAL-0175 "Service and screen": same wildcard shapes as
             // the inventory/configuration routes above. BK-14: no route
             // here ever returns an artefact byte, path or decrypt

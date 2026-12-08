@@ -25,8 +25,24 @@ public final class ActionRegistry {
     public static final String DEVICE_REGISTER = "device_register";
     /** NXS-LOCAL-0327: destructive device removal, {@code role:onboarding_admin} only. */
     public static final String DEVICE_DELETE = "device_delete";
-    /** WORKER.md "Routes": {@code GET /devices} and {@code GET /devices/{id}} -- any authenticated session. */
+    /**
+     * The inventory read ({@code GET /devices}, device and cluster workspaces, lifecycle, configuration reads). Module
+     * structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4 row 1): explicit roles, no longer open to
+     * every session; the compliance and shell reads that shared it are {@link #COMPLIANCE_READ},
+     * {@link #COMPLIANCE_EVALUATE} and {@link #ESTATE_SHELL_READ}.
+     */
     public static final String DEVICE_READ = "device_read";
+    /** Section 4.4 row 1: the six compliance GET routes (stored evaluation results, read-only). */
+    public static final String COMPLIANCE_READ = "compliance_read";
+    /** Section 4.4 row 1: {@code POST /compliance/evaluate}, a re-evaluation of stored evidence (no device contact). */
+    public static final String COMPLIANCE_EVALUATE = "compliance_evaluate";
+    /** Section 4.4 row 1: the shell's estate reads ({@code GET /api/v2/job-window}, {@code GET /api/v2/estate/as-of}). */
+    public static final String ESTATE_SHELL_READ = "estate_shell_read";
+    /**
+     * Section 4.5 item 1: {@code GET /api/v2/targets/summary}, the narrow target-picker projection (no hardware,
+     * interface, configuration or advisory payload) for every role entitled to inventory, operations or recovery.
+     */
+    public static final String TARGET_SUMMARY_READ = "target_summary_read";
     public static final String POLICY_OFFLINE_WRITE = "policy_offline_write";
     public static final String POLICY_COLLECT = "policy_collect";
     public static final String POLICY_READ = "policy_read";
@@ -370,9 +386,15 @@ public final class ActionRegistry {
     public static final String REPORT_READ = "report_read";
     public static final String REPORT_GENERATE = "report_generate";
     public static final String REPORT_RAW_VIEW = "report_raw_view";
-    /** Amendment A1: the alternatives to the required operator role, as {@link #PACKET_ANALYSIS_READ}. */
+    /**
+     * The alternatives to the required operator role. Module structure step 2 (contract section 4.4): every built-in role
+     * reads and generates reports; the catalogue, preview, generation and history are filtered to the templates whose
+     * domain reads the caller holds ({@code ReportTemplate#domainReadActions}), and {@link #REPORT_RAW_VIEW} stays
+     * security_admin only.
+     */
     public static final java.util.Set<String> REPORT_USER_ROLES = java.util.Set.of(RoleToken.OPERATION_ADMIN,
-            RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER);
+            RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER, RoleToken.VIEWER, RoleToken.ONBOARDING_ADMIN,
+            RoleToken.BACKUP_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER);
     public static final java.util.Set<String> REPORT_RAW_ROLES = java.util.Set.of(RoleToken.SECURITY_ADMIN);
 
     /**
@@ -422,6 +444,51 @@ public final class ActionRegistry {
     public static final java.util.Set<String> AIVIEW_READONLY_ADMIN_READS = java.util.Set.of(
             SYSTEM_LOG_SETTINGS_READ, LOCAL_PASSWORD_POLICY_READ, LOCAL_AUTH_MODE_READ, SNMP_POLLING_SETTINGS_READ);
 
+    /** Every built-in role (contract section 4.4: "all 9 authenticated roles"). */
+    public static final java.util.Set<String> ALL_ROLES = java.util.Set.of(RoleToken.values());
+
+    /**
+     * Section 4.4 row 1 (Option N2): the inventory read roles of {@link #DEVICE_READ} and {@link #COMPLIANCE_READ};
+     * operation_admin and operator read only, without any enrollment, collection or evaluation write.
+     */
+    public static final java.util.Set<String> INVENTORY_READ_ROLES = java.util.Set.of(RoleToken.SECURITY_ADMIN,
+            RoleToken.ONBOARDING_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR,
+            RoleToken.VIEWER, RoleToken.REPLAY_VIEWER);
+
+    /**
+     * Option P1 (contract section 4.4): the policy writes role:onboarding_admin held now belong to role:policy_engineer.
+     * The controllers that answer {@code canManage}/{@code canCollect} read these same sets, so the gate and the screen
+     * never disagree.
+     */
+    public static final java.util.Set<String> POLICY_OFFLINE_WRITE_ROLES = java.util.Set.of(RoleToken.SECURITY_ADMIN,
+            RoleToken.POLICY_ENGINEER);
+    public static final java.util.Set<String> POLICY_COLLECT_ROLES = java.util.Set.of(RoleToken.SECURITY_ADMIN,
+            RoleToken.POLICY_ENGINEER, RoleToken.REPLAY_VIEWER);
+    public static final java.util.Set<String> CUTOVER_ASSESSMENT_WRITE_ROLES = java.util.Set.of(RoleToken.SECURITY_ADMIN,
+            RoleToken.POLICY_ENGINEER);
+
+    /** Section 4.4 rows 4-6: topology, path query and policy-install status reads. */
+    public static final java.util.Set<String> POLICY_READ_ROLES = java.util.Set.of(RoleToken.SECURITY_ADMIN,
+            RoleToken.POLICY_ENGINEER, RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER);
+
+    /** Section 4.4 rows 8-9: the Operations diagnostic and script metadata reads. */
+    public static final java.util.Set<String> OPERATIONS_READ_ROLES = java.util.Set.of(RoleToken.SECURITY_ADMIN,
+            RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER);
+
+    private static ActionDescriptor explicit(String actionId, java.util.Set<String> roles) {
+        // security_admin is the required token of every widened read it holds; the rest are alternatives. A role set
+        // without security_admin (none today) would take its first token in RoleToken order.
+        String required = roles.contains(RoleToken.SECURITY_ADMIN) ? RoleToken.SECURITY_ADMIN
+                : java.util.Arrays.stream(RoleToken.values()).filter(roles::contains).findFirst().orElseThrow();
+        java.util.Set<String> alternatives = new java.util.HashSet<>(roles);
+        alternatives.remove(required);
+        return new ActionDescriptor(actionId, true, Optional.of(required), alternatives);
+    }
+
+    private static java.util.Set<String> roles(String... tokens) {
+        return java.util.Set.of(tokens);
+    }
+
     public ActionRegistry() {
         this("true".equalsIgnoreCase(OverwatchEnv.getOrDefault(AIVIEW_READONLY_ADMIN_ENV, "false").strip()));
     }
@@ -439,31 +506,29 @@ public final class ActionRegistry {
     }
 
     private void seedActions() {
-        register(new ActionDescriptor(POLICY_OFFLINE_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.ONBOARDING_ADMIN)));
+        // Option P1 (contract section 4.4): role:policy_engineer takes every policy grant role:onboarding_admin held.
+        register(explicit(POLICY_OFFLINE_WRITE, POLICY_OFFLINE_WRITE_ROLES));
         register(new ActionDescriptor(LIFECYCLE_CATALOG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ZONE_MATRIX_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
+                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(ZONE_MATRIX_ZONES_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN)));
+                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER)));
         register(new ActionDescriptor(ZONE_MATRIX_EDIT, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN)));
+                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER)));
         register(new ActionDescriptor(ZONE_MATRIX_PUBLISH, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.COMPLIANCE_ADMIN)));
         register(new ActionDescriptor(ZONE_MATRIX_REFERENCE_CONFIRM, true, Optional.of(RoleToken.COMPLIANCE_ADMIN)));
         register(new ActionDescriptor(ZONE_MATRIX_EVALUATE, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN)));
-        register(new ActionDescriptor(POLICY_COLLECT, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER)));
-        register(new ActionDescriptor(POLICY_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER)));
+                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER)));
+        register(explicit(POLICY_COLLECT, POLICY_COLLECT_ROLES));
+        // Section 4.4 matrix: compliance_admin and viewer read policy read-only.
+        register(explicit(POLICY_READ, POLICY_READ_ROLES));
         register(new ActionDescriptor(POLICY_PROPOSAL_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.ONBOARDING_ADMIN)));
         register(new ActionDescriptor(POLICY_PROPOSAL_APPROVE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(CUTOVER_ASSESSMENT_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
-        register(new ActionDescriptor(CUTOVER_ASSESSMENT_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.ONBOARDING_ADMIN)));
+                java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
+        register(explicit(CUTOVER_ASSESSMENT_WRITE, CUTOVER_ASSESSMENT_WRITE_ROLES));
         register(new ActionDescriptor(CUTOVER_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(DATA_SANITIZE_RUN, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)));
@@ -484,16 +549,22 @@ public final class ActionRegistry {
         // of duties).
         register(new ActionDescriptor(DEVICE_REGISTER, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
         register(new ActionDescriptor(DEVICE_DELETE, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
-        // WORKER.md "Routes": the two GET routes require only an authenticated
-        // session, like the other read controllers -- empty means
-        // NO_APPLICABLE_AUTHORITY at E4 (open to any authenticated session).
-        register(new ActionDescriptor(DEVICE_READ, true, Optional.empty()));
+        // Module structure step 2 (contract section 4.4 row 1, Option N2): the open device_read is split into explicit
+        // role-mapped actions; operation_admin and operator read inventory and compliance without any write.
+        register(explicit(DEVICE_READ, INVENTORY_READ_ROLES));
+        register(explicit(COMPLIANCE_READ, INVENTORY_READ_ROLES));
+        register(explicit(COMPLIANCE_EVALUATE, roles(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.REPLAY_VIEWER)));
+        register(explicit(ESTATE_SHELL_READ, ALL_ROLES));
+        // Section 4.5 item 1: every role entitled to inventory, operations or recovery (all but policy_engineer).
+        register(explicit(TARGET_SUMMARY_READ, roles(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN,
+                RoleToken.COMPLIANCE_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER,
+                RoleToken.BACKUP_ADMIN, RoleToken.REPLAY_VIEWER)));
         // PO 2026-11-05 evening (PO_DECISION_RECORD_2026_11_05_EVENING_BATCH.md item 5): aiview (replay_viewer) may start
         // the read-only inventory collection itself, as it may start a policy collection (POLICY_COLLECT above).
         register(new ActionDescriptor(DEVICE_INVENTORY_COLLECT, true, Optional.of(RoleToken.ONBOARDING_ADMIN),
                 java.util.Set.of(RoleToken.REPLAY_VIEWER)));
-        // Controller restricts reads to administrators or the masked AIView projection.
-        register(new ActionDescriptor(FMG_DIAGNOSTIC_READ, true, Optional.empty()));
+        // Section 4.4 row 8: the diagnostic reads; aiview gets the masked projection.
+        register(explicit(FMG_DIAGNOSTIC_READ, OPERATIONS_READ_ROLES));
         register(new ActionDescriptor(FMG_DIAGNOSTIC_RUN, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.REPLAY_VIEWER)));
         // A read-only diagnostic measurement: aiview may start it, like CLASS_0 diagnostic reads (PO 2026-10-04).
@@ -536,8 +607,9 @@ public final class ActionRegistry {
         register(new ActionDescriptor(LOCAL_AUTH_MODE_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // V203: reading the schedule switches is open to every signed-in session; changing one is for the two administrator
         // roles that already own the job windows' manual bypass (PO decision 2026-10-20). The controller refuses aiview.
-        register(new ActionDescriptor(SCHEDULED_JOBS_READ, true, Optional.empty()));
-        register(new ActionDescriptor(POLICY_INSTALL_READ, true, Optional.empty()));
+        // Section 4.4 row 12: every built-in role reads the schedule switches (read-only).
+        register(explicit(SCHEDULED_JOBS_READ, ALL_ROLES));
+        register(explicit(POLICY_INSTALL_READ, POLICY_READ_ROLES));
         register(new ActionDescriptor(STATIC_ROUTE_PREVIEW, true, Optional.of(RoleToken.OPERATION_ADMIN),
                 java.util.Set.of(RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(STATIC_ROUTE_READ, true, Optional.of(RoleToken.OPERATOR),
@@ -550,7 +622,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(DEVICE_CONFIGURATION_COLLECT, true, Optional.of(RoleToken.ONBOARDING_ADMIN),
                 java.util.Set.of(RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(DEVICE_CONFIGURATION_TEXT_READ, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
-        register(new ActionDescriptor(NOTIFICATIONS_READ, true, Optional.empty()));
+        register(explicit(NOTIFICATIONS_READ, ALL_ROLES));
         // 13G LIA-5: every local identity administration operation requires
         // role:security_admin, through this same E4 evaluation -- no second
         // authorization check exists.
@@ -578,13 +650,17 @@ public final class ActionRegistry {
         // (DiscoveryController). Import and every other discovery write stay onboarding_admin.
         register(new ActionDescriptor(DISCOVERY_RUN_START, true, Optional.of(RoleToken.ONBOARDING_ADMIN),
                 java.util.Set.of(RoleToken.REPLAY_VIEWER)));
-        register(new ActionDescriptor(DISCOVERY_RUN_READ, true, Optional.empty()));
+        // Section 4.4 row 2: aiview reads a run as status and counts only (DiscoveryController).
+        register(explicit(DISCOVERY_RUN_READ, roles(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN,
+                RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(DISCOVERY_RUN_IMPORT, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
         register(new ActionDescriptor(DISCOVERY_ACKNOWLEDGE, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
         // 14H BK-12: role:backup_admin plus a reason (length-checked in
         // BackupCollectService, not here -- E4 only evaluates the role).
         register(new ActionDescriptor(DEVICE_BACKUP_COLLECT, true, Optional.of(RoleToken.BACKUP_ADMIN)));
-        register(new ActionDescriptor(DEVICE_BACKUP_READ, true, Optional.empty()));
+        // Section 4.4 row 7: posture, entries and deviation metadata only, never archive bytes.
+        register(explicit(DEVICE_BACKUP_READ, roles(RoleToken.SECURITY_ADMIN, RoleToken.BACKUP_ADMIN, RoleToken.VIEWER,
+                RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(DEVICE_BACKUP_TARGET_SET, true, Optional.of(RoleToken.BACKUP_ADMIN)));
         register(new ActionDescriptor(DEVICE_BACKUP_RETRIEVE, true, Optional.of(RoleToken.BACKUP_ADMIN)));
         register(new ActionDescriptor(DEVICE_BACKUP_POLICY_SET, true, Optional.of(RoleToken.BACKUP_ADMIN)));
@@ -592,9 +668,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(DEVICE_BACKUP_ORPHAN_DELETE, true, Optional.of(RoleToken.BACKUP_ADMIN)));
         register(new ActionDescriptor(DEVICE_BACKUP_BASELINE_SET, true, Optional.of(RoleToken.BACKUP_ADMIN)));
         register(new ActionDescriptor(BACKUP_SIZE_ANOMALY_ACCEPT, true, Optional.of(RoleToken.SECURITY_ADMIN)));
-        // PO 2026-12-07 (UI review lane C): the Delivery plan is an engineering surface. Only the aiview persona
-        // (replay_viewer) reads it; every customer role is refused with 403. This is a PO-approved aiview grant; aiview
-        // stays read-only and nothing here writes.
+        // Section 4.4 row 14 (Option E1, UD-6): the delivery plan is an engineering surface, aiview only.
         register(new ActionDescriptor(PROJECT_PLAN_READ, true, Optional.of(RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(RBAC_ROLE_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(RBAC_ROLE_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
@@ -602,23 +676,26 @@ public final class ActionRegistry {
         register(new ActionDescriptor(LDAP_CONFIG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SAML_CONFIG_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SAML_CONFIG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
-        register(new ActionDescriptor(SSH_TRUST_READ, true, Optional.empty()));
+        // Section 4.4 row 3: the SSH trust list and host-key banner; aiview masked.
+        register(explicit(SSH_TRUST_READ, roles(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN,
+                RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(SSH_TRUST_MANAGE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(NOTIFICATION_CONFIG_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(NOTIFICATION_CONFIG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
-        register(new ActionDescriptor(SYSTEM_STATUS_READ, true, Optional.empty()));
-        // Latest daily scan: rule ids and paths of HIGH/MEDIUM findings, no device data. PO 2026-12-07 (UI review lane C):
-        // the product's own CI scan is an engineering surface, read only by aiview (replay_viewer, through the masking
-        // advice); every customer role, administrators included, is refused with 403. PO-approved aiview grant; read-only.
+        register(explicit(SYSTEM_STATUS_READ, ALL_ROLES));
+        // Latest daily scan: rule ids and paths of HIGH/MEDIUM findings, no device data. Section 4.4 (Option E1, UD-6):
+        // an engineering surface, aiview (replay_viewer) only, through the masking advice.
         register(new ActionDescriptor(SECURITY_SCAN_SUMMARY_READ, true, Optional.of(RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(AUDIT_LOG_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(JOB_CANCEL, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(JOB_RECONCILE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.BACKUP_ADMIN)));
-        register(new ActionDescriptor(JOB_LOG_READ, true, Optional.empty()));
+        // Section 4.4 row 10: every role; JobLogController filters the rows to the caller's entitled job families.
+        register(explicit(JOB_LOG_READ, ALL_ROLES));
         register(new ActionDescriptor(JOB_TRANSCRIPT_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.BACKUP_ADMIN)));
-        register(new ActionDescriptor(GLOBAL_SEARCH_READ, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
+        // Section 4.4: every role; GlobalSearchController drops the slices of modules the caller is not entitled to.
+        register(explicit(GLOBAL_SEARCH_READ, ALL_ROLES));
         register(new ActionDescriptor(CP_FAILOVER_APPROVE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(CP_FAILOVER_START, true, Optional.of(RoleToken.OPERATION_ADMIN),
@@ -641,14 +718,15 @@ public final class ActionRegistry {
         register(new ActionDescriptor(PACKET_ANALYSIS_READ, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER)));
         // D-8: the topology read follows the inventory read; override writes and rebuilds are security_admin only.
-        register(new ActionDescriptor(TOPOLOGY_READ, true, Optional.empty()));
+        register(explicit(TOPOLOGY_READ, POLICY_READ_ROLES));
         register(new ActionDescriptor(TOPOLOGY_OVERRIDE_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(TOPOLOGY_REBUILD, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // D-8 (A5a): the path query follows the inventory read, like the topology read.
-        register(new ActionDescriptor(PATH_ANALYSIS_READ, true, Optional.empty()));
+        register(explicit(PATH_ANALYSIS_READ, POLICY_READ_ROLES));
         // A6: CLASS_0 vendor matchers on PO-chosen samples; aiview per the 2026-10-04 CLASS_0 diagnostic allowance.
+        // Section 4.4 matrix: operation_admin holds no policy action (policy NONE), so the validate moves to policy_engineer.
         register(new ActionDescriptor(PATH_ANALYSIS_VALIDATE, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
+                java.util.Set.of(RoleToken.POLICY_ENGINEER, RoleToken.REPLAY_VIEWER)));
         // Reports R1: read and generate for every role (aiview masked); RAW is class 1, evaluated by the controller.
         register(new ActionDescriptor(REPORT_READ, true, Optional.of(RoleToken.OPERATOR), REPORT_USER_ROLES));
         register(new ActionDescriptor(REPORT_GENERATE, true, Optional.of(RoleToken.OPERATOR), REPORT_USER_ROLES));
@@ -663,7 +741,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(SUPPORT_BUNDLE_CLEANUP_WORKDIR, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SUPPORT_BUNDLE_UPLOAD, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // Script Execution slice 1 & 2 (SCRIPT_EXECUTION_CONTRACT.md section 3.6): read follows job_log_read; writes are security_admin; run is operator+.
-        register(new ActionDescriptor(SCRIPT_READ, true, Optional.empty()));
+        register(explicit(SCRIPT_READ, OPERATIONS_READ_ROLES));
         register(new ActionDescriptor(SCRIPT_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SCRIPT_RUN, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)));

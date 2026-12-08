@@ -122,14 +122,15 @@ class PathValidationRouteTest {
         assertEquals(ActionRegistry.PATH_ANALYSIS_VALIDATE, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET " + PATH + "/*"));
         var action = new ActionRegistry().find(ActionRegistry.PATH_ANALYSIS_VALIDATE).orElseThrow();
         assertTrue(action.consoleSubmittable());
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER),
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.REPLAY_VIEWER),
                 action.requiredRoleTokens());
     }
 
     @Test
     void anAdministratorSubmitsTheComputedPathAndGetsHopStatesOnly() throws Exception {
         var h = new Harness(IN_WINDOW);
-        for (Set<String> roles : List.of(Set.of(RoleToken.SECURITY_ADMIN), Set.of(RoleToken.OPERATION_ADMIN))) {
+        // Module structure step 2 (contract section 4.4): the validate moved from operation_admin to policy_engineer.
+        for (Set<String> roles : List.of(Set.of(RoleToken.SECURITY_ADMIN), Set.of(RoleToken.POLICY_ENGINEER))) {
             JsonNode body = json(h.as(roles, false).perform(submit(HTTPS)).andExpect(status().isAccepted()).andReturn());
             assertEquals("PENDING", body.get("result").asText());
             assertEquals(2, body.get("hops").size());

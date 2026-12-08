@@ -127,8 +127,10 @@ class OfflineAnalysisRawViewApiTest {
 
     @Test void everyRoleWithPolicyReadExceptTheReplayViewerSeesRealObservedValuesAndTheReplayViewerSeesMaskedOnes() throws Exception {
         setUp();
-        // Roles that hold policy_read, read from the registry: today security_admin and onboarding_admin plus the replay viewer.
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN), rawReadRoles());
+        // Roles that hold policy_read, read from the registry: since module structure step 2 (contract section 4.4)
+        // security_admin, policy_engineer, compliance_admin and viewer, plus the replay viewer (masked).
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER),
+                rawReadRoles());
         var rawActors = new ArrayList<String>();
         for (String role : rawReadRoles()) rawActors.add(actor("raw-" + role, false, role));
         rawActors.add(actor("root-identity", true, RoleToken.REPLAY_VIEWER, RoleToken.SECURITY_ADMIN));
@@ -167,7 +169,10 @@ class OfflineAnalysisRawViewApiTest {
             String body = response.getContentAsString();
             assertRealValues(body, true);
             assertNotEquals(masked, body, rawActor);
-            assertTrue(JSON.readTree(body).get("canManage").asBoolean(), rawActor);
+            // Managing an upload is policy_offline_write (security_admin, policy_engineer); the read-only policy roles read.
+            boolean manages = rawActor.equals("root-identity") || rawActor.endsWith(RoleToken.SECURITY_ADMIN)
+                    || rawActor.endsWith(RoleToken.POLICY_ENGINEER);
+            assertEquals(manages, JSON.readTree(body).get("canManage").asBoolean(), rawActor);
         }
     }
 
@@ -182,8 +187,9 @@ class OfflineAnalysisRawViewApiTest {
 
     @Test void aRoleWithoutPolicyReadAndAnAnonymousCallerGetNoAnswerAtAll() throws Exception {
         setUp();
-        assertFalse(new ActionRegistry().find(ActionRegistry.POLICY_READ).orElseThrow().requiredRoleTokens().contains(RoleToken.VIEWER));
-        actor("plain-viewer", false, RoleToken.VIEWER);
+        // Since module structure step 2 the viewer reads policy; onboarding_admin is the role that no longer does (Option P1).
+        assertFalse(new ActionRegistry().find(ActionRegistry.POLICY_READ).orElseThrow().requiredRoleTokens().contains(RoleToken.ONBOARDING_ADMIN));
+        actor("plain-viewer", false, RoleToken.ONBOARDING_ADMIN);
         for (String path : List.of(READ, LIST)) {
             var denied = fetch("plain-viewer", path).andReturn().getResponse();
             assertEquals(403, denied.getStatus(), path);

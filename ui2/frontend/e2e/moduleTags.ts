@@ -8,16 +8,16 @@ import type { ScreenId } from "../src/ui-kit/types";
 export type E2eTag =
   | "@smoke"
   | "@module-policy" | "@module-backup" | "@module-devices" | "@module-configuration" | "@module-compliance"
-  | "@module-operations" | "@module-tools" | "@module-platform-shared";
+  | "@module-operations" | "@module-tools" | "@module-sanitizer" | "@module-reporting" | "@module-platform-shared";
 
 /** The module(s) whose code a screen shows; a screen reading two pods carries both tags. */
 export const SCREEN_TAGS: Record<ScreenId, readonly E2eTag[]> = {
-  overview: ["@module-platform-shared"], reports: ["@module-tools"], inventory: ["@module-devices"],
+  overview: ["@module-platform-shared"], reports: ["@module-reporting"], inventory: ["@module-devices"],
   configuration: ["@module-devices", "@module-configuration"], policy: ["@module-policy"], trace: ["@module-policy"],
   changes: ["@module-policy"], compliance: ["@module-compliance"], backups: ["@module-backup"],
   operations: ["@module-operations"], administration: ["@module-platform-shared", "@module-devices"],
   diagnostics: ["@module-operations"], rule_usage: ["@module-policy"], zone_matrix: ["@module-policy"],
-  cutover: ["@module-policy"], packet_analysis: ["@module-tools"], sanitizer: ["@module-tools"],
+  cutover: ["@module-policy"], packet_analysis: ["@module-tools"], sanitizer: ["@module-sanitizer"],
   support_bundles: ["@module-operations"],
 };
 // The smoke set: login (the machine session every test starts from) and navigation through the shell, plus one read screen

@@ -23,7 +23,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
 
 ### bg viewer GET mode (refused)
 status: 403
@@ -88,7 +88,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Policy","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### bg admin GET mode
 status: 200
@@ -271,7 +271,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Devices","Config","Compliance","Policy","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"aiview","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Engineering"],"role_tokens":["role:viewer","role:replay_viewer"]}
 
 ### bg aiview GET mode (refused)
 status: 403
@@ -324,7 +324,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Policy","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer"]}
+body: {"authenticated":true,"can_read_administration":true,"csrf_token":"<token>","display_name":"nexusadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance","PacketAnalysis","Sanitizer","Operations","Admin","Engineering"],"role_tokens":["role:viewer","role:operator","role:onboarding_admin","role:backup_admin","role:compliance_admin","role:security_admin","role:operation_admin","role:replay_viewer","role:policy_engineer"]}
 
 ### bg nexusadmin PUT mode ALL_LOCAL
 status: 200
@@ -378,7 +378,7 @@ header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
 header: x-request-id: <request-id>
-body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
+body: {"authenticated":true,"can_read_administration":false,"csrf_token":"<token>","display_name":"claudeadmin","must_change_password":false,"permissions":["Policy","Devices","Config","Compliance"],"role_tokens":["role:viewer"]}
 
 ### bg claudeadmin POST /session/logout
 status: 200

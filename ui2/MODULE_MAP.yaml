@@ -70,7 +70,7 @@ modules:
     deploy_targets: [backup, worker]
     ui_bundle: true
     shared: false
-    title: "Backups and backup secrets"
+    title: "Backups"
     route_class: com.securityexpert.nexus.ui2.service.security.routes.BackupRoutes
     route_golden: ui2/service/src/test/resources/authorization/route-authorization-backup.golden.txt
     frontend_api: ui2/frontend/src/modules/backup/api.ts
@@ -81,25 +81,21 @@ modules:
       - "/devices/*/backups"
       - "/devices/*/backup-target"
       - "/devices/*/backup-baseline"
-      - "/devices/*/secrets"
   devices:
     gradle_tests: [":persistence-devices:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
-    title: "Devices: inventory, discovery, enrollment, lifecycle, credentials, SSH trust"
+    title: "Devices: inventory, management tree, enrollment confirmation, lifecycle"
     route_class: com.securityexpert.nexus.ui2.service.security.routes.DevicesRoutes
     route_golden: ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt
     frontend_api: ui2/frontend/src/modules/devices/api.ts
     route_prefixes:
       - "/devices"
       - "/api/v2/devices"
-      - "/discovery"
       - "/clusters/*/inventory"
       - "/api/v2/lifecycle"
       - "/api/v2/software-history"
-      - "/api/v2/ssh-trust"
-      - "/credentials"
   configuration:
     gradle_tests: [":persistence-configuration:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [configuration, worker]
@@ -133,7 +129,7 @@ modules:
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
-    title: "Operations: failover, diagnostics, script execution, static routes, support bundles, system logs, SNMP settings"
+    title: "Operations: failover, diagnostics, script execution, static routes, support bundles, system logs and log findings"
     route_class: com.securityexpert.nexus.ui2.service.security.routes.OperationsRoutes
     route_golden: ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt
     frontend_api: ui2/frontend/src/modules/operations/api.ts
@@ -150,24 +146,42 @@ modules:
       - "/api/v2/devices/*/support-bundles"
       - "/api/v2/system-logs"
       - "/api/v2/log-findings"
-      - "/api/v2/event-trigger"
       - "/api/v2/log-templates"
       - "/api/v2/log-suppressions"
-      - "/api/v2/config/log-detection"
-      - "/api/v2/config/system-logs"
-      - "/api/v2/config/snmp-polling"
   tools:
-    gradle_tests: [":persistence:test", ":persistence-policy:test", ":persistence-devices:test", ":persistence-configuration:test", ":persistence-failover:test", ":persistence-diagnostics:test", ":persistence-script:test", ":persistence-platform:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":packet-analysis:test"]
+    gradle_tests: [":persistence:test", ":persistence-policy:test", ":persistence-devices:test", ":persistence-configuration:test", ":persistence-failover:test", ":persistence-diagnostics:test", ":persistence-script:test", ":persistence-platform:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":packet-analysis:test"]
     deploy_targets: [packet-analysis]
     ui_bundle: true
     shared: false
-    title: "Tools: packet analysis, data sanitizer, reports"
+    title: "Tools: packet analysis"
     route_class: com.securityexpert.nexus.ui2.service.security.routes.ToolsRoutes
     route_golden: ui2/service/src/test/resources/authorization/route-authorization-tools.golden.txt
     frontend_api: ui2/frontend/src/modules/tools/api.ts
     route_prefixes:
       - "/api/v2/packet-analysis"
+  # Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 9 row 2): the data sanitizer and the reports
+  # leave tools; reports are a shell surface, the sanitizer an Operations forensic tool.
+  sanitizer:
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":persistence-configuration:test", ":persistence-devices:test", ":persistence-diagnostics:test", ":persistence-failover:test", ":persistence-platform:test", ":persistence-policy:test", ":persistence-script:test"]
+    deploy_targets: [service]
+    ui_bundle: true
+    shared: false
+    title: "Data sanitizer"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.SanitizerRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-sanitizer.golden.txt
+    frontend_api: ui2/frontend/src/modules/sanitizer/api.ts
+    route_prefixes:
       - "/api/v2/sanitize"
+  reporting:
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":persistence-configuration:test", ":persistence-devices:test", ":persistence-diagnostics:test", ":persistence-failover:test", ":persistence-platform:test", ":persistence-policy:test", ":persistence-script:test"]
+    deploy_targets: [service]
+    ui_bundle: true
+    shared: false
+    title: "Reports: catalogue, preview, generation and history"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.ReportingRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-reporting.golden.txt
+    frontend_api: ui2/frontend/src/modules/reporting/api.ts
+    route_prefixes:
       - "/api/v2/reports"
   platform-shared:
     # Cross-module contracts and the composition roots. Its rules are shared unless a rule says shared: false
@@ -176,12 +190,17 @@ modules:
     deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, packet-analysis]
     ui_bundle: true
     shared: true
-    title: "Shared platform: sessions, roles, identities, sign-in settings, notifications, jobs, system, search, audit, project plan"
+    title: "Shared platform: sessions, roles, identities, sign-in settings, notifications, jobs, system, search, audit, project plan, target summary, administration (device registry, credentials, SSH trust, discovery, collection and intake settings)"
     route_class: com.securityexpert.nexus.ui2.service.security.routes.PlatformRoutes
     route_golden: ui2/service/src/test/resources/authorization/route-authorization-platform-shared.golden.txt
     frontend_api: ui2/frontend/src/modules/platform-shared/api.ts
     route_prefixes:
       - "/"
+      # Module structure step 2: the Administration > Device registry routes under /devices (longer than devices' "/devices").
+      - "/devices/add-single"
+      - "/devices/*/delete"
+      - "/devices/*/credential"
+      - "/devices/*/secrets"
 
 paths:
   # ---- shared contracts (safeguard a): full suite, every target -----------------------------------------------------
@@ -318,6 +337,8 @@ paths:
   - {prefix: ui2/frontend/src/modules/compliance/, module: compliance}
   - {prefix: ui2/frontend/src/modules/operations/, module: operations}
   - {prefix: ui2/frontend/src/modules/tools/, module: tools}
+  - {prefix: ui2/frontend/src/modules/sanitizer/, module: sanitizer}
+  - {prefix: ui2/frontend/src/modules/reporting/, module: reporting}
 
   - {prefix: ui2/frontend/src/screens/Policy, module: policy}
   - {prefix: ui2/frontend/src/screens/policy, module: policy}
@@ -425,21 +446,25 @@ paths:
   - {prefix: ui2/frontend/src/screens/script, module: operations}
   - {prefix: ui2/frontend/src/screens/Script, module: operations}
 
-  # ---- tools (packet analysis, sanitizer, reports) -----------------------------------------------------------------
+  # ---- tools (packet analysis) -------------------------------------------------------------------------------------
   # The packet-analysis subproject is a compile dependency of the service and the worker.
   - {prefix: ui2/packet-analysis/, module: tools, deploy_targets: [packet-analysis, service, worker]}
-  - {prefix: ui2/sanitizer/, module: tools, deploy_targets: [service]}
   - {gradle: worker-operations, package: worker/packetanalysis/, module: tools}
   - {gradle: persistence, package: persistence/packetanalysis/, module: tools}
-  - {gradle: persistence, package: persistence/sanitizer/, module: tools}
-  - {gradle: persistence, package: persistence/report/, module: tools}
   - {gradle: service, package: service/packetanalysis/, module: tools}
-  - {gradle: service, package: service/sanitizer/, module: tools}
-  - {gradle: service, package: service/report/, module: tools}
   - {prefix: ui2/frontend/src/screens/packetanalysis/, module: tools}
   - {prefix: ui2/frontend/src/screens/PacketAnalysis, module: tools}
-  - {prefix: ui2/frontend/src/screens/Report, module: tools}
-  - {prefix: ui2/frontend/src/screens/Sanitizer, module: tools}
+
+  # ---- sanitizer ---------------------------------------------------------------------------------------------------
+  - {prefix: ui2/sanitizer/, module: sanitizer, deploy_targets: [service]}
+  - {gradle: persistence, package: persistence/sanitizer/, module: sanitizer}
+  - {gradle: service, package: service/sanitizer/, module: sanitizer}
+  - {prefix: ui2/frontend/src/screens/Sanitizer, module: sanitizer}
+
+  # ---- reporting ---------------------------------------------------------------------------------------------------
+  - {gradle: persistence, package: persistence/report/, module: reporting}
+  - {gradle: service, package: service/report/, module: reporting}
+  - {prefix: ui2/frontend/src/screens/Report, module: reporting}
 
 # Test scopes (module independence phase 2, step 1; PO decision D6, 2026-12-07): paths that are no Java module and no
 # deploy input, with what a change there needs. Read by pretest_scope.py only, checked BEFORE `paths` (so the Gradle build

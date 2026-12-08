@@ -29,8 +29,12 @@ class DiagnosticSecurityRouteTest {
                 "GET /api/v2/diagnostics/preview",
                 "POST /api/v2/diagnostics", "GET /api/v2/diagnostics/*" }) {
             String actionId = SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get(route);
-            assertEquals(route.startsWith("POST") ? Optional.of(RoleToken.SECURITY_ADMIN) : Optional.empty(),
-                    actions.find(actionId).orElseThrow().requiredRoleToken());
+            // Module structure step 2 (contract section 4.4 row 8): the reads are explicit, the Operations read roles.
+            if (route.startsWith("POST")) {
+                assertEquals(Optional.of(RoleToken.SECURITY_ADMIN), actions.find(actionId).orElseThrow().requiredRoleToken());
+            } else {
+                assertEquals(ActionRegistry.OPERATIONS_READ_ROLES, actions.find(actionId).orElseThrow().requiredRoleTokens(), route);
+            }
         }
         assertEquals(java.util.Set.of(RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER),
                 actions.find(ActionRegistry.FMG_DIAGNOSTIC_RUN).orElseThrow().requiredRoleTokens());

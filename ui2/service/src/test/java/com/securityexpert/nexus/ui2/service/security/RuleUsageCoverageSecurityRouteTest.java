@@ -41,16 +41,18 @@ class RuleUsageCoverageSecurityRouteTest {
         for (String verb : new String[] {"POST", "PUT", "PATCH", "DELETE"}) assertNull(method.invoke(interceptor, verb, ROUTE), verb);
         assertEquals(Set.of("GET /api/v2/policy/policies/*/rule-usage-coverage"), SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream()
                 .filter(k -> k.contains("rule-usage-coverage")).collect(java.util.stream.Collectors.toSet()), "the allowlisted routes");
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER),
+        // Module structure step 2 (contract section 4.4): the policy read roles.
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER),
             new ActionRegistry().find(ActionRegistry.POLICY_READ).orElseThrow().requiredRoleTokens());
     }
 
     @Test
     void thePolicyReadRolesMayReadAndEveryOtherRoleAndAnAnonymousCallerMayNot() throws Exception {
-        for (String role : new String[] {RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER}) {
+        for (String role : new String[] {RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.COMPLIANCE_ADMIN,
+                RoleToken.VIEWER, RoleToken.REPLAY_VIEWER}) {
             assertTrue(interceptor(role, role.equals(RoleToken.REPLAY_VIEWER)).preHandle(request(true), new MockHttpServletResponse(), new Object()), role);
         }
-        for (String role : new String[] {RoleToken.VIEWER, RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.BACKUP_ADMIN, RoleToken.COMPLIANCE_ADMIN}) {
+        for (String role : new String[] {RoleToken.ONBOARDING_ADMIN, RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.BACKUP_ADMIN}) {
             var response = new MockHttpServletResponse();
             assertFalse(interceptor(role, false).preHandle(request(true), response, new Object()), role);
             assertEquals(403, response.getStatus(), role);

@@ -71,7 +71,8 @@ const modules = readModuleMap();
 describe("ui2/MODULE_MAP.yaml and the frontend module API files", () => {
   it("lists the modules, each with its own api.ts", () => {
     expect(modules.map((module) => module.name)).toEqual(
-      ["policy", "backup", "devices", "configuration", "compliance", "operations", "tools", "platform-shared"]);
+      ["policy", "backup", "devices", "configuration", "compliance", "operations", "tools", "sanitizer", "reporting",
+        "platform-shared"]);
     for (const module of modules) {
       expect(module.frontendApi).toBe(`ui2/frontend/src/modules/${module.name}/api.ts`);
       expect(existsSync(module.frontendApi.replace("ui2/frontend/", ""))).toBe(true);
@@ -90,7 +91,8 @@ describe("ui2/MODULE_MAP.yaml and the frontend module API files", () => {
   it("still exports the names callers import from adminApi", () => {
     for (const name of ["call", "apiCall", "getSessionStatus", "resetSharedApiCache", "listDevices", "getPolicyHygiene",
       "listFleetBackups", "getComplianceOverview", "listCpFailoverUnits", "listPacketCases", "globalSearch",
-      "getDeviceConfiguration"]) {
+      "getDeviceConfiguration", "getSanitizerInfo", "getReportCatalogue", "listCredentials", "getEventTriggerStatus",
+      "listTargetSummaries", "targetSummaryAsDevice"]) {
       expect(typeof (adminApi as Record<string, unknown>)[name], name).toBe("function");
     }
   });
@@ -112,5 +114,16 @@ describe("ui2/MODULE_MAP.yaml and the frontend module API files", () => {
     expect(ownerOf("/devices/x/inventory", modules)).toBe("devices");
     expect(ownerOf("/api/v2/devices/x/support-bundles", modules)).toBe("operations");
     expect(ownerOf("/api/v2/search", modules)).toBe("platform-shared");
+  });
+
+  it("gives the sanitizer and the reports their own modules and the administration routes to platform-shared", () => {
+    expect(ownerOf("/api/v2/sanitize/jobs", modules)).toBe("sanitizer");
+    expect(ownerOf("/api/v2/reports/catalogue", modules)).toBe("reporting");
+    expect(ownerOf("/api/v2/packet-analysis/cases", modules)).toBe("tools");
+    expect(ownerOf("/api/v2/event-trigger/status", modules)).toBe("platform-shared");
+    expect(ownerOf("/credentials", modules)).toBe("platform-shared");
+    expect(ownerOf("/devices/x/delete", modules)).toBe("platform-shared");
+    expect(ownerOf("/devices/x/secrets/export_passphrase", modules)).toBe("platform-shared");
+    expect(ownerOf("/api/v2/targets/summary", modules)).toBe("platform-shared");
   });
 });

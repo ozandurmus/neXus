@@ -87,6 +87,7 @@ def test_an_unreadable_map_fails_closed_everywhere(tmp_path, monkeypatch):
 
 def test_the_modules_are_the_reviews_list():
     assert list(MAP.modules) == ["policy", "backup", "devices", "configuration", "compliance", "operations", "tools",
+                                 "sanitizer", "reporting",
                                  "platform-shared"]
     assert [name for name, attrs in MAP.modules.items() if attrs["shared"]] == ["platform-shared"]
     assert all(attrs["ui_bundle"] for attrs in MAP.modules.values())

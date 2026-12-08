@@ -20,7 +20,8 @@ class AiviewDiagnosticReadOnlyTest {
                 actions.find(ActionRegistry.FMG_DIAGNOSTIC_RUN).orElseThrow().requiredRoleTokens());
         assertEquals(Set.of(RoleToken.OPERATOR, RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER),
                 actions.find(ActionRegistry.CP_READINESS_START).orElseThrow().requiredRoleTokens());
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER),
+        // Module structure step 2 (Option P1): policy_engineer took onboarding_admin's policy collection.
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.REPLAY_VIEWER),
                 actions.find(ActionRegistry.POLICY_COLLECT).orElseThrow().requiredRoleTokens());
         assertFalse(actions.find(ActionRegistry.JOB_CANCEL).orElseThrow().requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));
         for (String action : new String[]{ActionRegistry.CP_FAILOVER_APPROVE, ActionRegistry.CP_FAILOVER_START}) {
@@ -85,14 +86,25 @@ class AiviewDiagnosticReadOnlyTest {
                 ActionRegistry.PROJECT_PLAN_READ,
                 // Operations static route phase R0 (OPERATIONS_STATIC_ROUTE_R0_READ_COMMANDS_2026_11_18.md, APPROVED 2026-11-18):
                 // CLASS_0 read-only preview and preview read, always masked; no write route or action exists
-                ActionRegistry.STATIC_ROUTE_PREVIEW, ActionRegistry.STATIC_ROUTE_READ)), held);
+                ActionRegistry.STATIC_ROUTE_PREVIEW, ActionRegistry.STATIC_ROUTE_READ,
+                // Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4, FROZEN; PO 2026-12-07): the
+                // reads that were open to every session (Optional.empty) now name their roles, aiview among them, masked.
+                // Not a new reach: aiview already passed each of these routes.
+                ActionRegistry.DEVICE_READ, ActionRegistry.COMPLIANCE_READ, ActionRegistry.COMPLIANCE_EVALUATE,
+                ActionRegistry.ESTATE_SHELL_READ, ActionRegistry.DISCOVERY_RUN_READ, ActionRegistry.SSH_TRUST_READ,
+                ActionRegistry.TOPOLOGY_READ, ActionRegistry.PATH_ANALYSIS_READ, ActionRegistry.POLICY_INSTALL_READ,
+                ActionRegistry.DEVICE_BACKUP_READ, ActionRegistry.FMG_DIAGNOSTIC_READ, ActionRegistry.SCRIPT_READ,
+                ActionRegistry.JOB_LOG_READ, ActionRegistry.NOTIFICATIONS_READ, ActionRegistry.SCHEDULED_JOBS_READ,
+                ActionRegistry.SYSTEM_STATUS_READ,
+                // ... and the two the matrix gives aiview: the global search (all modules, masked) and the masked target summary
+                ActionRegistry.GLOBAL_SEARCH_READ, ActionRegistry.TARGET_SUMMARY_READ)), held);
         // the sibling writes stay closed to the replay viewer
         for (String closed : new String[]{ActionRegistry.DISCOVERY_RUN_IMPORT, ActionRegistry.DISCOVERY_ACKNOWLEDGE,
                 ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ, ActionRegistry.DEVICE_REGISTER, ActionRegistry.DEVICE_DELETE,
                 ActionRegistry.DISCOVERY_SSH_TRUST_ENROLL, ActionRegistry.DISCOVERY_PAN_TRUST_ENROLL,
                 ActionRegistry.ZONE_MATRIX_ZONES_READ, ActionRegistry.ZONE_MATRIX_EDIT, ActionRegistry.ZONE_MATRIX_PUBLISH,
                 ActionRegistry.ZONE_MATRIX_EVALUATE,
-                ActionRegistry.CUTOVER_ASSESSMENT_WRITE,
+                ActionRegistry.CUTOVER_ASSESSMENT_WRITE, ActionRegistry.POLICY_OFFLINE_WRITE,
                 ActionRegistry.SUPPORT_BUNDLE_REQUEST, ActionRegistry.SUPPORT_BUNDLE_CANCEL, ActionRegistry.SUPPORT_BUNDLE_RETRIEVE,
                 ActionRegistry.SUPPORT_BUNDLE_DELETE, ActionRegistry.SUPPORT_BUNDLE_CLEANUP_WORKDIR, ActionRegistry.SUPPORT_BUNDLE_UPLOAD,
                 ActionRegistry.ZONE_MATRIX_REFERENCE_CONFIRM,

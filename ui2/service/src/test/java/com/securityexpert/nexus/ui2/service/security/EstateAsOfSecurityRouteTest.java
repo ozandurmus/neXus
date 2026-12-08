@@ -23,9 +23,10 @@ import com.securityexpert.nexus.ui2.service.api.EstateAsOfController;
 class EstateAsOfSecurityRouteTest {
 
     @Test
-    void estateAsOfRouteIsGetOnlyAndMappedToDeviceRead() {
+    void estateAsOfRouteIsGetOnlyAndMappedToTheShellEstateRead() {
+        // Module structure step 2 (contract section 4.4 row 1): the shell's estate read, every built-in role.
         assertEquals(
-                ActionRegistry.DEVICE_READ,
+                ActionRegistry.ESTATE_SHELL_READ,
                 SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/estate/as-of")
         );
 

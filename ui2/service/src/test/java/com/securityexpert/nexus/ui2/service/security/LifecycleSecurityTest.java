@@ -23,6 +23,7 @@ class LifecycleSecurityTest {
         var action = new ActionRegistry().find(ActionRegistry.LIFECYCLE_CATALOG_WRITE).orElseThrow();
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN), action.requiredRoleTokens());
         assertFalse(action.requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));
-        assertTrue(new ActionRegistry().find(ActionRegistry.DEVICE_READ).orElseThrow().requiredRoleTokens().isEmpty());
+        // Module structure step 2 (contract section 4.4 row 1): the inventory read is explicit.
+        assertEquals(ActionRegistry.INVENTORY_READ_ROLES, new ActionRegistry().find(ActionRegistry.DEVICE_READ).orElseThrow().requiredRoleTokens());
     }
 }

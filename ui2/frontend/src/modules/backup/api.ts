@@ -265,11 +265,6 @@ export async function downloadBackupArtefact(artefactId: string, reason: string)
   return { blob: await response.blob(), fileName: match ? match[1] : `nexus-backup-${artefactId.slice(0, 8)}.tgz` };
 }
 
-/** V64: bind a credential-store reference as a device's second secret (Radware's export passphrase); never a value. */
-export function setDeviceSecret(deviceId: string, purpose: "export_passphrase" | "backup_receiver", credentialReferenceId: string): Promise<{ ok: boolean }> {
-  return invalidateDevicesAfter(call(`/devices/${encodeURIComponent(deviceId)}/secrets/${purpose}`, "POST", { credential_reference_id: credentialReferenceId }));
-}
-
 export function setBackupTarget(deviceId: string, enabled: boolean): Promise<{ device_id: string; backup_target: boolean; changed: boolean }> {
   return invalidateDevicesAfter(call(`/devices/${encodeURIComponent(deviceId)}/backup-target`, "PUT", { enabled }));
 }

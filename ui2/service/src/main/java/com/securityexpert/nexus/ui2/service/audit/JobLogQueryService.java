@@ -214,8 +214,16 @@ public final class JobLogQueryService {
     }
 
     public Stats stats() {
+        return stats(Optional.empty());
+    }
+
+    /** {@link #stats()} over the job families of {@code scope} only. */
+    public Stats stats(Optional<Where> scope) {
+        String where = scope.map(w -> " where " + w.sql()).orElse("");
+        Object[] bindings = scope.map(w -> w.bindings().toArray()).orElse(new Object[0]);
         return transactionBoundary.inTransaction(dsl -> {
-            List<Map.Entry<String, Long>> byState = dsl.fetch("select state, count(*) as n from jobs group by state order by state")
+            List<Map.Entry<String, Long>> byState = dsl.fetch("select j.state, count(*) as n from jobs j" + where
+                    + " group by j.state order by j.state", bindings)
                     .map(row -> Map.entry(String.valueOf(row.get("state", String.class)), row.get("n", Long.class)));
             var r = dsl.fetchOne("select count(*) as total, "
                     + "count(*) filter (where state in ('COMPLETED','FAILED','OUTCOME_UNKNOWN','REJECTED','CANCELLED') "
@@ -226,7 +234,7 @@ public final class JobLogQueryService {
                     + "count(*) filter (where state = 'REJECTED' and finished_at >= now() - interval '24 hours') as rejected_24h, "
                     + "count(*) filter (where state = 'CANCELLED' and finished_at >= now() - interval '24 hours') as cancelled_24h, "
                     + "count(*) filter (where submitted_at >= now() - interval '24 hours') as submitted_24h, "
-                    + "count(*) filter (where state in ('REQUESTED', 'CLAIMED', 'EXECUTING')) as running from jobs");
+                    + "count(*) filter (where state in ('REQUESTED', 'CLAIMED', 'EXECUTING')) as running from jobs j" + where, bindings);
             return new Stats(r.get("total", Long.class), r.get("total_24h", Long.class), r.get("completed_24h", Long.class),
                     r.get("failed_24h", Long.class), r.get("outcome_unknown_24h", Long.class), r.get("rejected_24h", Long.class),
                     r.get("cancelled_24h", Long.class), r.get("submitted_24h", Long.class), r.get("running", Long.class),
@@ -238,7 +246,7 @@ public final class JobLogQueryService {
     }
 
     /** The SQL {@code where} fragment and its bindings for a query -- pure, so it is unit-tested without a database. */
-    record Where(String sql, List<Object> bindings) {
+    public record Where(String sql, List<Object> bindings) {
     }
 
     /** Jobs joined to their device for the name; the join is outer so a job whose device was removed still lists. */
@@ -450,7 +458,12 @@ public final class JobLogQueryService {
     }
 
     public JobPage query(JobQuery query) {
-        Where where = whereOf(query);
+        return query(query, Optional.empty());
+    }
+
+    /** {@link #query(JobQuery)} kept to the job families of {@code scope} ({@link JobFamilies#filter}); empty = all. */
+    public JobPage query(JobQuery query, Optional<Where> scope) {
+        Where where = whereOf(query, scope);
         String orderBy = orderByOf(query);
         Object[] bindings = where.bindings().toArray();
         return transactionBoundary.inTransaction(dsl -> {
@@ -471,7 +484,11 @@ public final class JobLogQueryService {
      * {@link #MAX_LATEST_PER_DEVICE_ROWS} rows.
      */
     public JobPage latestPerDevice(JobQuery query) {
-        Where where = whereOf(query);
+        return latestPerDevice(query, Optional.empty());
+    }
+
+    public JobPage latestPerDevice(JobQuery query, Optional<Where> scope) {
+        Where where = whereOf(query, scope);
         return transactionBoundary.inTransaction(dsl -> {
             List<Object> bindings = new ArrayList<>(where.bindings());
             bindings.add(MAX_LATEST_PER_DEVICE_ROWS);
@@ -482,15 +499,34 @@ public final class JobLogQueryService {
         });
     }
 
+    /** The business-module family of one job ({@link JobFamilies#SQL}), or empty when no such job exists. */
+    public Optional<String> familyOf(String jobId) {
+        return transactionBoundary.inTransaction(dsl -> {
+            var row = dsl.fetchOne("select " + JobFamilies.SQL + " from jobs j where j.job_id = ?", jobId);
+            return row == null ? Optional.<String>empty() : Optional.ofNullable(row.get(0, String.class));
+        });
+    }
+
     public Facets facets() {
+        return facets(Optional.empty());
+    }
+
+    /** The facets of the jobs in {@code scope} only: a family the caller may not see lists no state or type. */
+    public Facets facets(Optional<Where> scope) {
+        String where = scope.map(w -> " where " + w.sql()).orElse("");
+        Object[] bindings = scope.map(w -> w.bindings().toArray()).orElse(new Object[0]);
         return transactionBoundary.inTransaction(dsl -> new Facets(
-                dsl.fetch("select distinct state from jobs order by state").map(r -> r.get(0, String.class)),
-                dsl.fetch("select distinct job_type from jobs order by job_type").map(r -> r.get(0, String.class))));
+                dsl.fetch("select distinct j.state from jobs j" + where + " order by j.state", bindings).map(r -> r.get(0, String.class)),
+                dsl.fetch("select distinct j.job_type from jobs j" + where + " order by j.job_type", bindings).map(r -> r.get(0, String.class))));
     }
 
     /** The filtered history as CSV, newest first, at most {@link #MAX_EXPORT_ROWS} rows; the last line says so when cut. */
     public String exportCsv(JobQuery query) {
         return toCsv(exportRows(query));
+    }
+
+    public String exportCsv(JobQuery query, Optional<Where> scope) {
+        return toCsv(exportRows(query, scope));
     }
 
     /**
@@ -499,7 +535,11 @@ public final class JobLogQueryService {
      * container, policy source or packet case name that text masking alone does not know (security review 2026-11-05).
      */
     public List<JobEvent> exportRows(JobQuery query) {
-        Where where = whereOf(query);
+        return exportRows(query, Optional.empty());
+    }
+
+    public List<JobEvent> exportRows(JobQuery query, Optional<Where> scope) {
+        Where where = whereOf(query, scope);
         String orderBy = orderByOf(query);
         return transactionBoundary.inTransaction(dsl -> {
             List<Object> bindings = new ArrayList<>(where.bindings());
@@ -510,8 +550,16 @@ public final class JobLogQueryService {
     }
 
     static Where whereOf(JobQuery query) {
+        return whereOf(query, Optional.empty());
+    }
+
+    static Where whereOf(JobQuery query, Optional<Where> scope) {
         List<String> clauses = new ArrayList<>();
         List<Object> bindings = new ArrayList<>();
+        scope.ifPresent(w -> {
+            clauses.add(w.sql());
+            bindings.addAll(w.bindings());
+        });
         query.state().filter(s -> !s.isBlank()).ifPresent(s -> {
             // One state, or a comma-separated set (the Operations screen's Queue tab is REQUESTED,CLAIMED).
             List<String> states = java.util.Arrays.stream(s.split(",")).map(String::strip).filter(x -> !x.isEmpty())

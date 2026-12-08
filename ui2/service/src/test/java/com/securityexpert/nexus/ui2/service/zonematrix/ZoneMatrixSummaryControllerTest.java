@@ -153,13 +153,29 @@ class ZoneMatrixSummaryControllerTest {
         assertFalse(masked.contains("Z-PLANTED-BRANCH") || masked.contains(ZONE_NAME));
     }
 
+    /**
+     * No built-in role reads the zone matrix without policy_read since module structure step 2 (contract section 4.4:
+     * viewer and compliance_admin read policy read-only), so a synthetic token outside every policy read role keeps the
+     * masking path covered.
+     */
+    private static final String NO_POLICY_READ = "role:synthetic_zone_reader";
+
     @Test
-    void aViewerWithoutPolicyReadSeesZoneNamesButMaskedPolicyAndRuleNames() throws Exception {
-        String body = json(controller.summary(null, null, null, request(false, RoleToken.VIEWER)));
+    void aCallerWithoutPolicyReadSeesZoneNamesButMaskedPolicyAndRuleNames() throws Exception {
+        String body = json(controller.summary(null, null, null, request(false, NO_POLICY_READ)));
         assertTrue(body.contains(ZONE_NAME));
         assertFalse(body.contains(RULE_NAME));
         assertFalse(body.contains(POLICY_NAME));
         assertTrue(body.contains("\"policy_names_masked\":true"));
+    }
+
+    @Test
+    void theViewerNowHoldsPolicyReadAndSeesPolicyAndRuleNames() throws Exception {
+        // Module structure step 2 (contract section 4.4): the viewer reads policy read-only.
+        String body = json(controller.summary(null, null, null, request(false, RoleToken.VIEWER)));
+        assertTrue(body.contains(ZONE_NAME));
+        assertTrue(body.contains(POLICY_NAME));
+        assertTrue(body.contains("\"policy_names_masked\":false"));
     }
 
     @Test
@@ -249,21 +265,21 @@ class ZoneMatrixSummaryControllerTest {
         String secJson = json(secResp);
         for (String range : ranges) assertFalse(secJson.contains(range), "security_admin summary leaked a range");
 
-        // compliance_admin (zone_matrix_zones_read, without policy_read): sees range_count and masked names, never ranges.
+        // compliance_admin (zone_matrix_zones_read and, since module structure step 2, policy_read): sees range_count and
+        // raw names like security_admin, never ranges.
         var compResp = controller.summary(null, null, null, request(false, RoleToken.COMPLIANCE_ADMIN));
         assertEquals(200, compResp.getStatusCode().value());
         var compGap = (Map<?, ?>) ((List<?>) ((Map<?, ?>) compResp.getBody()).get("zone_definition_gaps")).get(0);
         assertEquals(2, compGap.get("range_count"));
         assertNull(compGap.get("unassigned_private_ranges"));
+        assertEquals(gapRule, compGap.get("rule_name"));
         String compJson = json(compResp);
-        for (String planted : List.of(gapRule, gapSection, POLICY_NAME, "192.0.2.", "2001:db8:")) {
-            assertFalse(compJson.contains(planted), "compliance_admin without policy_read leaked " + planted);
-        }
+        for (String range : ranges) assertFalse(compJson.contains(range), "compliance_admin summary leaked a range");
 
-        // viewer (no zone_matrix_zones_read, no policy_read) and replay_viewer (aiview, even with admin binding):
-        // unassigned_private_ranges == null, range_count present, masked names, zero raw values.
+        // a caller without policy_read (synthetic; no built-in role is one any more) and replay_viewer (aiview, even with
+        // admin binding): unassigned_private_ranges == null, range_count present, masked names, zero raw values.
         for (var reqSupplier : List.<java.util.function.Supplier<MockHttpServletRequest>>of(
-                () -> request(false, RoleToken.VIEWER),
+                () -> request(false, NO_POLICY_READ),
                 () -> request(true, RoleToken.REPLAY_VIEWER),
                 () -> request(true, RoleToken.REPLAY_VIEWER, RoleToken.SECURITY_ADMIN))) {
             var resp = controller.summary(null, null, null, reqSupplier.get());

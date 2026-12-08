@@ -14,7 +14,9 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md) and the standalone firewall licenses and expirations report LIC-01
  * (PO 2026-12-02; a {@code licenseScope} parameter, stored evidence only). Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
- * (contract "Masking and RBAC": generating a report also requires those reads).
+ * (contract "Masking and RBAC": generating a report also requires those reads). Module structure step 2
+ * (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4): those reads are also the template's source modules -- the
+ * catalogue, preview, generation, history and run detail show a caller only the templates whose reads it holds.
  */
 public enum ReportTemplate {
     RPT_01("RPT-01", "Executive weekly summary", "Executive",
@@ -24,7 +26,7 @@ public enum ReportTemplate {
     RPT_02("RPT-02", "Framework compliance and evidence coverage", "Auditor",
             "How do the firewalls comply with CIS and NIST (then PCI-DSS and Financial Baseline), which controls fail where, "
                     + "and how much has no evidence?",
-            List.of(ActionRegistry.DEVICE_READ), true),
+            List.of(ActionRegistry.COMPLIANCE_READ), true),
     RPT_03("RPT-03", "Backup coverage and anomalies", "Operations",
             "Which backup targets have an archive and how old is it, and which backups grew, are fleet-large or carry "
                     + "firewall logs?",

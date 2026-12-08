@@ -5,6 +5,7 @@ import type { BackupDeviations } from "../src/auth/adminApi";
 import { BackupDeviationCard, MajorDeviationList, configChangesHref, majorDeviationsByDevice } from "../src/screens/BackupDeviationCard";
 import { BackupScreen, withMajorDeviations, type BackupDeviceItem } from "../src/screens/BackupScreen";
 import { DeviceConfigurationPanels } from "../src/screens/ConfigurationPanels";
+import { targetSummariesOf } from "./targetSummaries";
 
 // docs/design/BACKUP_MAJOR_DEVIATIONS_2026_10_23.md -- masked pseudonyms only, as the replay viewer sees them.
 const deviations: BackupDeviations = {
@@ -70,7 +71,8 @@ describe("the Backups screen with comparisons (2026-10-23)", () => {
     ];
     const backups = [{ artefact_id: "a1", device_id: "d1", collected_at: "2026-10-22T02:00:00Z", size_bytes: 2048, digest_prefix: "x", validation_level: "V1", deviation_state: "changed", vendor: "check_point" }];
     vi.stubGlobal("fetch", vi.fn((url: string) => {
-      const body = url.startsWith("/devices") ? { devices }
+      const body = url.startsWith("/api/v2/targets/summary") ? targetSummariesOf(devices)
+        : url.startsWith("/devices") ? { devices }
         : url.startsWith("/api/v2/backups/policies") ? { schedule_enabled: true, daily_backup_cron: "0 2 * * *", backup_retention_days: 14, snapshot_retention_depth: 1 }
         : url.startsWith("/api/v2/backups/deviations") ? deviations
         : url.startsWith("/backups") ? { backups, baselines: {} } : {};

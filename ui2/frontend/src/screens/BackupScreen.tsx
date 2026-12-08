@@ -46,10 +46,11 @@ import {
   listDeviceBackups,
   requestOrphanBackupDelete,
   relistBackupContents,
-  listDevices,
+  listTargetSummaries,
   listFleetBackups,
   requestFleetBackup,
   setBackupTarget,
+  targetSummaryAsDevice,
   type DeviceSummary,
   type BackupArchiveListing,
   type BackupArtefact,
@@ -253,7 +254,7 @@ export function BackupScreen() {
     try {
       const [response, deviceList] = await Promise.all([
         listFleetBackups(),
-        listDevices().then((r) => r.devices).catch(() => null),
+        listTargetSummaries().then((r) => (r.targets ?? []).map(targetSummaryAsDevice)).catch(() => null),
       ]);
       const names = new Map((deviceList ?? []).map((d) => [d.device_id, d.hostname ?? d.device_id] as const));
       setFleetDevices(deviceList);
@@ -1271,11 +1272,11 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
 
   useEffect(() => {
     let cancelled = false;
-    listDevices()
+    listTargetSummaries()
       .then((r) => {
         if (!cancelled) {
           // every device: the counts need the enrolled targets of any role, the rows are isBackupFleetRow
-          setDevices(r.devices);
+          setDevices((r.targets ?? []).map(targetSummaryAsDevice));
           setError(null);
         }
       })

@@ -405,19 +405,22 @@ class CutoverImpactReportTest {
         assertTrue(rawFile.contains(CutoverImpactFixture.SEGMENT_NAME) && rawFile.contains(CutoverImpactFixture.RULE_NAME));
         assertTrue(rawFile.contains("\"Projection\",\"RAW"));
 
-        // The compliance admin reads assessments but holds neither policy_read nor report_raw_view.
+        // The compliance admin reads assessments and, since module structure step 2 (contract section 4.4), policy
+        // read-only, but holds no report_raw_view: RAW is refused, and its masked file keeps the rule identity (policy_read)
+        // while every raw name stays masked.
         var refused = assertThrows(ReportService.Refusal.class, () -> submit(COMPLIANCE, false, ProjectionMode.RAW));
         assertEquals("RAW_VIEW_REFUSED", refused.code());
         var masked = submit(COMPLIANCE, false, ProjectionMode.MASKED);
         String file = download(COMPLIANCE, false, masked.runId());
         for (String value : CutoverImpactFixture.RAW_VALUES) assertFalse(file.contains(value), "a masked role's file carries " + value);
-        assertFalse(file.contains(CutoverImpactFixture.RULE_UID));
-        assertTrue(file.contains(CutoverImpactWording.RULE_WITHHELD));
+        assertTrue(file.contains(CutoverImpactFixture.RULE_UID));
+        assertFalse(file.contains(CutoverImpactWording.RULE_WITHHELD));
         var hidden = assertThrows(ReportService.Refusal.class, () -> service.download(COMPLIANCE, false, raw.runId()));
         assertEquals("RAW_VIEW_REFUSED", hidden.code());
-        // The viewer holds cutover_assessment_read only; a masked file is available to it, without rule identity.
+        // The viewer holds cutover_assessment_read and policy_read (section 4.4): a masked file, with rule identity.
         String viewerFile = download(VIEWER, false, submit(VIEWER, false, ProjectionMode.MASKED).runId());
-        assertTrue(viewerFile.contains(CutoverImpactWording.RULE_WITHHELD));
+        for (String value : CutoverImpactFixture.RAW_VALUES) assertFalse(viewerFile.contains(value), "the viewer's file carries " + value);
+        assertFalse(viewerFile.contains(CutoverImpactWording.RULE_WITHHELD));
     }
 
     @Test
