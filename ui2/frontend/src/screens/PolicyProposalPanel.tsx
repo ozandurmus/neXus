@@ -43,13 +43,23 @@ function Result({
   policy,
   masked,
   canPropose = true,
+  mayApprove = false,
+  busy = false,
   onApplyAcceptedToBasket,
+  onSaveReorderDraft,
+  onSubmitReorderProposal,
+  onApproveReorderProposal,
 }: {
   resp: PolicyProposalResponse;
   policy: string;
   masked: boolean;
   canPropose?: boolean;
+  mayApprove?: boolean;
+  busy?: boolean;
   onApplyAcceptedToBasket?: (items: BasketItem[]) => void;
+  onSaveReorderDraft?: (items: BasketItem[], acrossSections: boolean, packageVerdict?: string | null) => void;
+  onSubmitReorderProposal?: (items: BasketItem[], acrossSections: boolean, packageVerdict?: string | null) => void;
+  onApproveReorderProposal?: (items: BasketItem[], acrossSections: boolean, packageVerdict?: string | null) => void;
 }) {
   const [added, setAdded] = useState(false);
   const [basketApplied, setBasketApplied] = useState(false);
@@ -129,13 +139,52 @@ function Result({
     </Box>}
     {order.slice(0, MAX_ROWS).map((o, i) => <OrderView key={o.sectionId} section={o} names={names} merged={mergedAwayIds(resp)} index={i} total={order.length} vendor={resp.vendor} />)}
     {order.length > MAX_ROWS && <Typography variant="caption">+{order.length - MAX_ROWS} more sections</Typography>}
-    {canPropose && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
-      {onApplyAcceptedToBasket && (
-        <Button variant="contained" size="small" data-apply-preview-to-basket disabled={basketItems.length === 0} onClick={applyBasket}>
+    {(canPropose || mayApprove) && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
+      {mayApprove && onApproveReorderProposal && (
+        <Button
+          variant="contained"
+          size="small"
+          data-approve-reorder-proposal
+          disabled={basketItems.length === 0 || busy}
+          onClick={() => onApproveReorderProposal(basketItems, across, resp.packageVerdict)}
+        >
+          Approve reorder proposal ({formatCount(basketItems.length)})
+        </Button>
+      )}
+      {canPropose && onSubmitReorderProposal && (
+        <Button
+          variant={mayApprove && onApproveReorderProposal ? "outlined" : "contained"}
+          size="small"
+          data-submit-reorder-proposal
+          disabled={basketItems.length === 0 || busy}
+          onClick={() => onSubmitReorderProposal(basketItems, across, resp.packageVerdict)}
+        >
+          Submit reorder proposal ({formatCount(basketItems.length)})
+        </Button>
+      )}
+      {canPropose && onSaveReorderDraft && (
+        <Button
+          variant="outlined"
+          size="small"
+          data-save-reorder-draft
+          disabled={basketItems.length === 0 || busy}
+          onClick={() => onSaveReorderDraft(basketItems, across, resp.packageVerdict)}
+        >
+          Save reorder draft ({formatCount(basketItems.length)})
+        </Button>
+      )}
+      {canPropose && onApplyAcceptedToBasket && (
+        <Button
+          variant={onSaveReorderDraft || onSubmitReorderProposal || (mayApprove && onApproveReorderProposal) ? "outlined" : "contained"}
+          size="small"
+          data-apply-preview-to-basket
+          disabled={basketItems.length === 0 || busy}
+          onClick={applyBasket}
+        >
           Add accepted preview to basket ({formatCount(basketItems.length)})
         </Button>
       )}
-      <Button variant="outlined" size="small" disabled={items.length === 0} onClick={addAll}>{ADD_LABEL}</Button>
+      {canPropose && <Button variant="outlined" size="small" disabled={items.length === 0 || busy} onClick={addAll}>{ADD_LABEL}</Button>}
     </Stack>}
     {basketApplied && <Typography role="status" variant="caption" display="block" data-preview-basket-applied sx={{ mt: 0.5 }}>
       Added {formatCount(basketItems.length)} accepted {basketItems.length === 1 ? "item" : "items"} to the proposal basket. {CHANGE_LIST_NOTICE}
@@ -191,13 +240,18 @@ export interface PolicySubsetProposalPreviewProps {
   readonly acrossSections: boolean;
   readonly onAcrossSectionsChange: (next: boolean) => void;
   readonly canPropose: boolean;
+  readonly mayApprove?: boolean;
+  readonly busy?: boolean;
   readonly onApplyAcceptedToBasket?: (items: BasketItem[]) => void;
+  readonly onSaveReorderDraft?: (items: BasketItem[], acrossSections: boolean, packageVerdict?: string | null) => void;
+  readonly onSubmitReorderProposal?: (items: BasketItem[], acrossSections: boolean, packageVerdict?: string | null) => void;
+  readonly onApproveReorderProposal?: (items: BasketItem[], acrossSections: boolean, packageVerdict?: string | null) => void;
   readonly safeReorderCounts?: PolicyInsightsPage["safeReorder"];
   readonly mergeCounts?: PolicyInsightsPage["merge"];
 }
 
 /**
- * Interactive subset reorder and merge preview (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.3 item 2, §4.1 row R-3):
+ * Interactive subset reorder and merge preview (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.3 item 2, §4.1 rows R-3/R-5):
  * stateless live `POST /api/v2/policy/policies/{id}/proposals/preview` recomputing `packageVerdict`, `label`, per-step proofs
  * and Before/After windows whenever the operator ticks or unticks moves, merges or Check Point `acrossSections`.
  */
@@ -210,7 +264,12 @@ export function PolicySubsetProposalPreview({
   acrossSections,
   onAcrossSectionsChange,
   canPropose,
+  mayApprove = false,
+  busy = false,
   onApplyAcceptedToBasket,
+  onSaveReorderDraft,
+  onSubmitReorderProposal,
+  onApproveReorderProposal,
   safeReorderCounts,
   mergeCounts,
 }: PolicySubsetProposalPreviewProps) {
@@ -300,7 +359,12 @@ export function PolicySubsetProposalPreview({
         policy={policy}
         masked={state.masked}
         canPropose={canPropose && !state.masked}
+        mayApprove={mayApprove && !state.masked}
+        busy={busy}
         onApplyAcceptedToBasket={onApplyAcceptedToBasket}
+        onSaveReorderDraft={onSaveReorderDraft}
+        onSubmitReorderProposal={onSubmitReorderProposal}
+        onApproveReorderProposal={onApproveReorderProposal}
       />
     )}
   </Box>;

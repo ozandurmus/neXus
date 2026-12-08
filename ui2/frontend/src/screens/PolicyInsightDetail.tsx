@@ -329,8 +329,8 @@ function ReorderEvidence({ insight, detail }: { insight: PolicyInsight; detail: 
 }
 
 /** The package's planned changes in plain words. The list lives in this browser only; export is a file the user carries into their change window. */
-export function ChangeListPanel({ items, remove, exportText, exportCsv, back, close }: { items: readonly ChangeItem[]; remove: (insightId: string) => void;
-  exportText: () => void; exportCsv: () => void; back?: () => void; close: () => void }) {
+export function ChangeListPanel({ items, remove, exportText, exportCsv, onImportAndClear, importBusy = false, back, close }: { items: readonly ChangeItem[]; remove: (insightId: string) => void;
+  exportText: () => void; exportCsv: () => void; onImportAndClear?: () => void; importBusy?: boolean; back?: () => void; close: () => void }) {
   return <>
     <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
       <Typography component="h2" variant="h6" sx={{ mr: "auto" }}>Change list · {items.length}</Typography>
@@ -343,6 +343,11 @@ export function ChangeListPanel({ items, remove, exportText, exportCsv, back, cl
     <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1.5 }}>
       <Button size="small" variant="contained" disabled={items.length === 0} onClick={exportText}>Export change list (text)</Button>
       <Button size="small" variant="outlined" disabled={items.length === 0} onClick={exportCsv}>Export change list (CSV)</Button>
+      {onImportAndClear && items.length > 0 && (
+        <Button size="small" variant="outlined" data-changelist-import-clear disabled={importBusy} onClick={onImportAndClear}>
+          {importBusy ? "Importing…" : "Import to server draft & clear"}
+        </Button>
+      )}
     </Stack>
     {items.length === 0 && <Typography role="status" sx={{ mt: 2 }}>No planned changes. Open an insight and choose a suggested action.</Typography>}
     <Box component="ol" aria-label="Planned changes" sx={{ m: 0, mt: 1.5, p: 0, listStyle: "none", display: "grid", gap: 1 }}>
@@ -361,36 +366,123 @@ export function ChangeListPanel({ items, remove, exportText, exportCsv, back, cl
   </>;
 }
 
-/** Part R (Lane R-2): Detailed drawer view of the multi-select, rule-key de-duplicated proposal basket. */
-export function BasketDrawerPanel({ items, onUpdateReason, onRemoveRule, onSaveDraft, onExportCsv, onClearAll, close }: {
+export interface BasketProposalMeta {
+  readonly title?: string;
+  readonly changeTicketRef?: string;
+  readonly summaryNote?: string;
+}
+
+/** Part R (Lanes R-2/R-5): Detailed drawer view of the multi-select, rule-key de-duplicated proposal basket connected to server proposals. */
+export function BasketDrawerPanel({
+  items,
+  mayWrite = true,
+  mayApprove = false,
+  editingProposalTitle = null,
+  onDetachEdit,
+  initialTitle = "",
+  initialTicketRef = "",
+  initialSummaryNote = "",
+  busy = false,
+  validationError = "",
+  onUpdateReason,
+  onRemoveRule,
+  onSaveDraft,
+  onSubmitProposal,
+  onApproveProposal,
+  onExportCsv,
+  onClearAll,
+  close,
+}: {
   readonly items: readonly BasketItem[];
+  readonly mayWrite?: boolean;
+  readonly mayApprove?: boolean;
+  readonly editingProposalTitle?: string | null;
+  readonly onDetachEdit?: () => void;
+  readonly initialTitle?: string;
+  readonly initialTicketRef?: string;
+  readonly initialSummaryNote?: string;
+  readonly busy?: boolean;
+  readonly validationError?: string;
   readonly onUpdateReason: (ruleKey: string, reason: string) => void;
   readonly onRemoveRule: (ruleKey: string) => void;
-  readonly onSaveDraft: (title?: string) => void;
+  readonly onSaveDraft: (title?: string, meta?: BasketProposalMeta) => void;
+  readonly onSubmitProposal?: (meta: BasketProposalMeta) => void;
+  readonly onApproveProposal?: (meta: BasketProposalMeta) => void;
   readonly onExportCsv: () => void;
   readonly onClearAll: () => void;
   readonly close: () => void;
 }) {
-  const [draftTitle, setDraftTitle] = useState("");
+  const [draftTitle, setDraftTitle] = useState(initialTitle);
+  const [ticketRef, setTicketRef] = useState(initialTicketRef);
+  const [summaryNote, setSummaryNote] = useState(initialSummaryNote);
+  useEffect(() => { setDraftTitle(initialTitle); }, [initialTitle]);
+  useEffect(() => { setTicketRef(initialTicketRef); }, [initialTicketRef]);
+  useEffect(() => { setSummaryNote(initialSummaryNote); }, [initialSummaryNote]);
+
   const summary = summarizeBasket(items);
+  const meta: BasketProposalMeta = { title: draftTitle, changeTicketRef: ticketRef, summaryNote };
+
   return <>
     <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
       <Typography component="h2" variant="h6" sx={{ mr: "auto" }}>Proposal basket · {formatCount(items.length)} {items.length === 1 ? "rule" : "rules"}</Typography>
       <Button size="small" onClick={close}>Close basket</Button>
     </Stack>
     <Typography variant="body2" sx={{ mt: 1, color: m3.onSurfaceVar }}>
-      De-duplicated by opaque rule key (1 entry per rule). Stored in this browser until server proposal persistence (R-4/R-5). {CHANGE_LIST_NOTICE}
+      De-duplicated by opaque rule key (1 entry per rule). Version-pinned to stored rule and object hashes when saved or approved. {CHANGE_LIST_NOTICE}
     </Typography>
+    {editingProposalTitle && (
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 0.75 }}>
+        <StatusPill dense tone="neutral" word={`Editing draft: ${editingProposalTitle}`} />
+        {onDetachEdit && <Button size="small" onClick={onDetachEdit}>Save as new draft instead</Button>}
+      </Stack>
+    )}
     <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>
       {formatCount(summary.byOption.DISABLE_RULE)} Disable · {formatCount(summary.byOption.DELETE_RULE)} Delete · {formatCount(summary.byOption.REORDER_RULE)} Reorder · {formatCount(summary.byOption.MERGE_RULES)} Merge · {formatCount(summary.byOption.KEEP_WITH_REASON)} Keep
       {" · "}{formatCount(summary.provenNoChange)} PROVEN no-change · {formatCount(summary.behaviourMayChange + summary.verdictSafeInspection)} Behaviour or inspection may change
     </Typography>
-    {items.length > 0 && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1.5 }}>
-      <TextField size="small" label="Draft proposal title (optional)" value={draftTitle} onChange={e => setDraftTitle(e.target.value)} sx={{ minWidth: 260 }} />
-      <Button size="small" variant="contained" onClick={() => { onSaveDraft(draftTitle); setDraftTitle(""); }}>Save draft proposal ({formatCount(items.length)})</Button>
-      <Button size="small" variant="outlined" onClick={onExportCsv}>Export basket (CSV)</Button>
-      <Button size="small" onClick={onClearAll}>Clear basket</Button>
-    </Stack>}
+    {validationError && (
+      <Typography role="alert" variant="body2" sx={{ mt: 1, color: m3.error }}>
+        {validationError}
+      </Typography>
+    )}
+    {items.length > 0 && <>
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1.5 }}>
+        <TextField size="small" label="Proposal title (optional)" value={draftTitle} onChange={e => setDraftTitle(e.target.value)} sx={{ minWidth: 240, flex: 1 }} />
+        <TextField size="small" label="Change ticket ref (optional)" value={ticketRef} onChange={e => setTicketRef(e.target.value)} sx={{ minWidth: 180 }} />
+      </Stack>
+      <TextField size="small" fullWidth label="Summary note (optional)" value={summaryNote} onChange={e => setSummaryNote(e.target.value)} sx={{ mt: 1 }} />
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1.25 }}>
+        {mayApprove && onApproveProposal && (
+          <Button size="small" variant="contained" data-drawer-approve-proposal disabled={busy} onClick={() => onApproveProposal(meta)}>
+            {busy ? "Working…" : `Approve proposal (${formatCount(items.length)})`}
+          </Button>
+        )}
+        {mayWrite && onSubmitProposal && (
+          <Button
+            size="small"
+            variant={mayApprove && onApproveProposal ? "outlined" : "contained"}
+            data-drawer-submit-proposal
+            disabled={busy}
+            onClick={() => onSubmitProposal(meta)}
+          >
+            Submit for approval ({formatCount(items.length)})
+          </Button>
+        )}
+        {mayWrite && (
+          <Button
+            size="small"
+            variant={(mayApprove && onApproveProposal) || onSubmitProposal ? "outlined" : "contained"}
+            data-drawer-save-draft
+            disabled={busy}
+            onClick={() => onSaveDraft(draftTitle, meta)}
+          >
+            {editingProposalTitle ? `Update draft (${formatCount(items.length)})` : `Save draft proposal (${formatCount(items.length)})`}
+          </Button>
+        )}
+        <Button size="small" variant="outlined" onClick={onExportCsv}>Export basket (CSV)</Button>
+        <Button size="small" disabled={busy} onClick={onClearAll}>Clear basket</Button>
+      </Stack>
+    </>}
     {items.length === 0 && <Typography role="status" sx={{ mt: 2 }}>Basket is empty. Select rules in an Action Queue to build a proposal.</Typography>}
     <Box component="ol" aria-label="Basket items" sx={{ m: 0, mt: 1.5, p: 0, listStyle: "none", display: "grid", gap: 1 }}>
       {items.map((item, idx) => <Box component="li" key={item.ruleKey} data-basket-item={item.ruleKey}

@@ -229,6 +229,194 @@ export interface PolicyProposalPreviewRequest {
 export const previewPolicyProposal = (id: string, body: PolicyProposalPreviewRequest) =>
   call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposals/preview`, "POST", body);
 
+// ---- Durable Policy Insights change proposals (Part R, lanes R-4/R-5; zero device contact) -----------------------
+export type ProposalState = "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED" | "WITHDRAWN" | "UNKNOWN";
+
+export type ProposalObservationState =
+  | "NOT_APPLICABLE"
+  | "WAITING_COLLECTION"
+  | "OBSERVED_PARTIAL"
+  | "OBSERVED_COMPLETE"
+  | "STALE_SNAPSHOT"
+  | "UNKNOWN";
+
+export type ProposalFindingQueue = "expired" | "disabled" | "shadowed" | "unused" | "broad" | "reorder";
+
+export type ProposalOptionKind = "DELETE_RULE" | "DISABLE_RULE" | "REORDER_RULE" | "MERGE_RULES" | "KEEP_WITH_REASON";
+
+export type ProposalChangeEffect =
+  | "NO_BEHAVIOUR_CHANGE"
+  | "VERDICT_SAFE_INSPECTION_CHANGES"
+  | "BEHAVIOUR_MAY_CHANGE"
+  | "RETENTION_NOTE";
+
+export type ProposalEquivalence = "EQUIVALENT" | "CHANGES" | "NOT_PROVEN" | "MIXED_NON_EQUIVALENT";
+
+export type ProposalItemObservation =
+  | "PENDING"
+  | "DISABLE_OBSERVED"
+  | "REMOVAL_OBSERVED"
+  | "REORDER_OBSERVED"
+  | "MERGE_OBSERVED"
+  | "DRIFTED"
+  | "KEPT_VALID"
+  | "KEPT_INVALIDATED"
+  | "UNKNOWN";
+
+export interface StoredProposalHeader {
+  readonly proposalId: string;
+  readonly correlationId: string;
+  readonly productModule: string;
+  readonly policyId: string;
+  readonly sourceId: string;
+  readonly containerId: string;
+  readonly vendor: string;
+  readonly proposalTitle: string;
+  readonly changeTicketRef: string | null;
+  readonly summaryNote: string | null;
+  readonly snapshotCollectedAt: string | null;
+  readonly snapshotComplete: boolean;
+  readonly snapshotSha256: string | null;
+  readonly acrossSections: boolean;
+  readonly packageEquivalence: ProposalEquivalence | string;
+  readonly proposalState: ProposalState;
+  readonly observationState: ProposalObservationState;
+  readonly proposalDigest: string | null;
+  readonly digestPinned: boolean;
+  readonly itemCount: number;
+  readonly createdBy: string | null;
+  readonly createdAt: string | null;
+  readonly submittedBy: string | null;
+  readonly submittedAt: string | null;
+  readonly approvedBy: string | null;
+  readonly approvedAt: string | null;
+  readonly rejectedBy: string | null;
+  readonly rejectedAt: string | null;
+  readonly rejectionReason: string | null;
+  readonly withdrawnBy: string | null;
+  readonly withdrawnAt: string | null;
+  readonly supersedesProposalId: string | null;
+  readonly may_write?: boolean;
+  readonly may_approve?: boolean;
+}
+
+export interface StoredProposalItem {
+  readonly itemId: string;
+  readonly stepOrder: number;
+  readonly ruleKey: string;
+  readonly ruleId: string;
+  readonly inlineParentPath: string;
+  readonly identityFallback: boolean;
+  readonly number: number;
+  readonly ruleName: string;
+  readonly sectionId: string;
+  readonly hashVersion: number;
+  readonly ruleHash: string;
+  readonly objectsHash: string | null;
+  readonly objectsHashUnknown: boolean;
+  readonly findingQueue: ProposalFindingQueue | string;
+  readonly insightType: InsightType | string;
+  readonly evidenceGrade: InsightGrade | string;
+  readonly evidenceCodes: string[];
+  readonly optionKind: ProposalOptionKind | string;
+  readonly targetRuleKey: string | null;
+  readonly targetRuleHash: string | null;
+  readonly differingCell: string | null;
+  readonly changeEffect: ProposalChangeEffect | string;
+  readonly policyWarnings: string[];
+  readonly decisionReason: string | null;
+  readonly itemObservation: ProposalItemObservation | string;
+  readonly observedAt: string | null;
+}
+
+export interface StoredProposalEvent {
+  readonly eventId: number;
+  readonly eventType: string;
+  readonly fromState: string | null;
+  readonly toState: string;
+  readonly actor: string;
+  readonly occurredAt: string | null;
+  readonly proposalDigest: string | null;
+  readonly snapshotCollectedAt: string | null;
+  readonly itemCount: number;
+  readonly correlationId: string;
+}
+
+export interface StoredProposalDetail extends StoredProposalHeader {
+  readonly items: StoredProposalItem[];
+  readonly events?: StoredProposalEvent[];
+  readonly droppedItems?: number;
+  readonly droppedStepOrders?: number[];
+}
+
+export interface StoredProposalListResponse {
+  readonly proposals: StoredProposalHeader[];
+  readonly proposalsNote?: string;
+  readonly may_write?: boolean;
+  readonly may_approve?: boolean;
+}
+
+export interface PolicyProposalWriteItem {
+  readonly ruleId: string;
+  readonly findingQueue: ProposalFindingQueue;
+  readonly insightType: Exclude<InsightType, "I11" | "I12">;
+  readonly evidenceGrade: InsightGrade;
+  readonly evidenceCodes?: string[];
+  readonly optionKind: ProposalOptionKind;
+  readonly targetRuleId?: string | null;
+  readonly differingCell?: "source" | "destination" | "service" | "application" | null;
+  readonly changeEffect: ProposalChangeEffect;
+  readonly policyWarnings?: string[];
+  readonly decisionReason?: string | null;
+  readonly expectedRuleHash?: string | null;
+  readonly expectedObjectsHash?: string | null;
+}
+
+export interface PolicyProposalWriteRequest {
+  readonly title: string;
+  readonly changeTicketRef?: string | null;
+  readonly summaryNote?: string | null;
+  readonly acrossSections?: boolean;
+  readonly packageEquivalence?: ProposalEquivalence;
+  readonly items: PolicyProposalWriteItem[];
+}
+
+export interface ProposalDriftedItem {
+  readonly stepOrder: number;
+  readonly itemId?: string;
+  readonly driftReason: string;
+}
+
+export const listPolicyProposals = (policyId: string) =>
+  call<StoredProposalListResponse>(`/api/v2/policy/policies/${encodeURIComponent(policyId)}/proposals`, "GET");
+
+export const createPolicyProposal = (policyId: string, body: PolicyProposalWriteRequest) =>
+  call<StoredProposalDetail>(`/api/v2/policy/policies/${encodeURIComponent(policyId)}/proposals`, "POST", body);
+
+export const proposeAndApprovePolicyProposal = (policyId: string, body: PolicyProposalWriteRequest) =>
+  call<StoredProposalDetail>(`/api/v2/policy/policies/${encodeURIComponent(policyId)}/proposals/propose-and-approve`, "POST", body);
+
+export const getStoredPolicyProposal = (proposalId: string) =>
+  call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}`, "GET");
+
+export const updatePolicyProposal = (proposalId: string, body: PolicyProposalWriteRequest) =>
+  call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}`, "PUT", body);
+
+export const submitPolicyProposal = (proposalId: string) =>
+  call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}/submit`, "POST");
+
+export const approvePolicyProposal = (proposalId: string, expectedProposalDigest: string) =>
+  call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}/approve`, "POST", { expectedProposalDigest });
+
+export const rejectPolicyProposal = (proposalId: string, reason: string) =>
+  call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}/reject`, "POST", { reason });
+
+export const withdrawPolicyProposal = (proposalId: string) =>
+  call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}/withdraw`, "POST");
+
+export const clonePolicyProposal = (proposalId: string) =>
+  call<StoredProposalDetail>(`/api/v2/policy/proposals/${encodeURIComponent(proposalId)}/clone`, "POST");
+
 export const getPolicyInsight = (id: string, insightId: string, days = 90) =>
   call<PolicyInsightDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/insight?${new URLSearchParams({ insightId, days: String(days) })}`, "GET");
 

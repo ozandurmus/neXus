@@ -1,4 +1,22 @@
-import type { InsightGrade, InsightNeeds, InsightOverlapDimensions, InsightType, PolicyInsight, PolicyInsightDetail, PolicyInsightsPage } from "../auth/adminApi";
+import type {
+  InsightGrade,
+  InsightNeeds,
+  InsightOverlapDimensions,
+  InsightType,
+  PolicyInsight,
+  PolicyInsightDetail,
+  PolicyInsightsPage,
+  PolicyProposalWriteItem,
+  PolicyProposalWriteRequest,
+  ProposalChangeEffect,
+  ProposalDriftedItem,
+  ProposalEquivalence,
+  ProposalFindingQueue,
+  ProposalState,
+  StoredProposalDetail,
+  StoredProposalHeader,
+  StoredProposalItem,
+} from "../auth/adminApi";
 import { formatCount, formatTimestamp } from "../ui-kit/format";
 import { readPreference, writePreference } from "../ui-kit/preference";
 import { toCsv } from "./DeviceShared";
@@ -1114,6 +1132,8 @@ export interface BasketItem {
   readonly alsoInsightIds: string[];
   readonly alsoInsightTypes: InsightType[];
   readonly replaceNotice: string | null;
+  readonly expectedRuleHash?: string | null;
+  readonly expectedObjectsHash?: string | null;
 }
 
 export interface BuildBasketItemOptions {
@@ -1266,6 +1286,11 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
             : (insight.insightType === "I6" || insight.insightType === "I13") ? "broad"
               : (insight.insightType === "I5" || insight.insightType === "I7") ? "reorder" : "all");
 
+  const rawRuleHash = typeof insight.counter?.ruleHash === "string" && /^[0-9a-f]{64}$/.test(insight.counter.ruleHash)
+    ? insight.counter.ruleHash : null;
+  const rawObjectsHash = typeof insight.counter?.objectsHash === "string" && /^[0-9a-f]{64}$/.test(insight.counter.objectsHash)
+    ? insight.counter.objectsHash : null;
+
   return {
     ruleKey: key,
     ruleId: subject?.id ?? key,
@@ -1291,6 +1316,8 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
     alsoInsightIds: [],
     alsoInsightTypes: [],
     replaceNotice: null,
+    expectedRuleHash: rawRuleHash,
+    expectedObjectsHash: rawObjectsHash,
   };
 }
 
@@ -1540,4 +1567,597 @@ export function basketCsv(items: readonly BasketItem[], masked: boolean): string
       item.snapshotAt ?? "UNKNOWN",
     ]),
   ]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Part R (Lane R-5): Server-ledgered proposal serialization, Kept-with-reason filter derivation,
+// 409 drift refresh presentation, masked free-text formatting, and one-time legacy localStorage import & clear.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type InsightsReviewFilter = "unreviewed" | "kept" | "all";
+
+const CLOSED_TOKEN_RE = /^[A-Za-z0-9_:.-]{1,64}$/;
+const IPV4_LIKE_RE = /[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/;
+const TICKET_REF_RE = /^[A-Za-z0-9._:/#-]{1,64}$/;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const VALID_CELLS: ReadonlySet<string> = new Set(["source", "destination", "service", "application"]);
+
+export function queueForInsightType(insightType: InsightType): ProposalFindingQueue {
+  switch (insightType) {
+    case "I9": return "expired";
+    case "I8": return "disabled";
+    case "I1":
+    case "I2":
+    case "I3":
+    case "I4": return "shadowed";
+    case "I10": return "unused";
+    case "I6":
+    case "I13": return "broad";
+    case "I5":
+    case "I7": return "reorder";
+    default: return "broad";
+  }
+}
+
+export function basketEffectToServer(effect: BasketEffect): ProposalChangeEffect {
+  switch (effect) {
+    case "No behaviour change": return "NO_BEHAVIOUR_CHANGE";
+    case "Verdict-safe, inspection changes": return "VERDICT_SAFE_INSPECTION_CHANGES";
+    case "Retention note": return "RETENTION_NOTE";
+    default: return "BEHAVIOUR_MAY_CHANGE";
+  }
+}
+
+export function serverEffectToBasket(effect: string | null | undefined): BasketEffect {
+  switch (effect) {
+    case "NO_BEHAVIOUR_CHANGE": return "No behaviour change";
+    case "VERDICT_SAFE_INSPECTION_CHANGES": return "Verdict-safe, inspection changes";
+    case "RETENTION_NOTE": return "Retention note";
+    default: return "Behaviour may change";
+  }
+}
+
+export function computePackageEquivalence(
+  items: readonly BasketItem[],
+  preferredVerdict?: string | null,
+): ProposalEquivalence {
+  if (preferredVerdict === "EQUIVALENT" || preferredVerdict === "CHANGES" || preferredVerdict === "NOT_PROVEN" || preferredVerdict === "MIXED_NON_EQUIVALENT") {
+    return preferredVerdict;
+  }
+  if (items.length === 0 || items.every(i => i.evidenceGrade === "NOT_EVALUABLE")) return "NOT_PROVEN";
+  if (items.every(i => i.effect === "No behaviour change")) return "EQUIVALENT";
+  if (items.every(i => i.effect === "No behaviour change" || i.effect === "Verdict-safe, inspection changes")) return "CHANGES";
+  return "MIXED_NON_EQUIVALENT";
+}
+
+function stripControls(text: string, allowNewline = false): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    const isCtrl = (code >= 0 && code < 32) || code === 127;
+    if (!isCtrl || (allowNewline && (code === 10 || code === 13 || code === 9))) out += text[i];
+  }
+  return out;
+}
+
+export function defaultProposalTitle(
+  items: readonly BasketItem[],
+  opts: { title?: string; queue?: ActionQueueSlug | "all" } = {},
+): string {
+  const custom = stripControls(opts.title ?? "", false).trim().slice(0, 120);
+  if (custom) return custom;
+  const summary = summarizeBasket(items);
+  const dominant = (Object.entries(summary.byOption) as [OptionKind, number][]).sort((a, b) => b[1] - a[1])[0];
+  const queueWord = opts.queue && opts.queue !== "all"
+    ? opts.queue.charAt(0).toUpperCase() + opts.queue.slice(1)
+    : "Policy Insights";
+  return `${queueWord} · ${dominant && dominant[1] > 0 ? OPTION_SHORT_LABEL[dominant[0]] : "Draft"} (${items.length} ${items.length === 1 ? "rule" : "rules"})`.slice(0, 120);
+}
+
+function safeClosedTokens(values: readonly string[]): string[] {
+  return values.filter(v => CLOSED_TOKEN_RE.test(v) && !IPV4_LIKE_RE.test(v)).slice(0, 20);
+}
+
+export interface BuildProposalRequestOptions {
+  readonly title?: string;
+  readonly changeTicketRef?: string | null;
+  readonly summaryNote?: string | null;
+  readonly acrossSections?: boolean;
+  readonly queue?: ActionQueueSlug | "all";
+  readonly preferredVerdict?: string | null;
+}
+
+/**
+ * Validates syntax bounds and builds a `PolicyProposalWriteRequest` for the R-4 server endpoints.
+ * Never refuses operator policy choices (PO 2026-11-18); checks only server-enforced schema invariants
+ * (1..1000 rule items, 10..2000-char reason for KEEP_WITH_REASON, valid ticket token, targetRuleId on moves/merges).
+ */
+export function buildProposalWriteRequest(
+  items: readonly BasketItem[],
+  opts: BuildProposalRequestOptions = {},
+): { readonly request?: PolicyProposalWriteRequest; readonly validationError?: string } {
+  const ruleItems = items.filter(i => i.insightType !== "I11" && i.insightType !== "I12");
+  if (ruleItems.length === 0) {
+    return { validationError: "Select at least one security rule finding to create a proposal." };
+  }
+  if (ruleItems.length > 1000) {
+    return { validationError: "A proposal holds at most 1,000 rules." };
+  }
+  const ticketClean = (opts.changeTicketRef ?? "").trim();
+  if (ticketClean && !TICKET_REF_RE.test(ticketClean)) {
+    return { validationError: "Change ticket reference must be 1 to 64 letters, digits, or . _ : / # -." };
+  }
+  const noteClean = stripControls(opts.summaryNote ?? "", true).trim();
+  if (noteClean.length > 2000) {
+    return { validationError: "Summary note must be at most 2,000 characters." };
+  }
+
+  const writeItems: PolicyProposalWriteItem[] = [];
+  for (const item of ruleItems) {
+    const ruleRef = `#${item.ruleNumber > 0 ? item.ruleNumber : "?"} ${item.ruleName}`;
+    const reasonClean = stripControls(item.decisionReason ?? "", true).trim();
+    if (item.optionKind === "KEEP_WITH_REASON") {
+      if (reasonClean.length < 10) {
+        return { validationError: `${ruleRef}: keeping a rule needs a retention reason of at least 10 characters.` };
+      }
+      if (reasonClean.length > 2000) {
+        return { validationError: `${ruleRef}: retention reason must be at most 2,000 characters.` };
+      }
+    } else if (reasonClean.length > 2000) {
+      return { validationError: `${ruleRef}: decision reason must be at most 2,000 characters.` };
+    }
+
+    const needsTarget = item.optionKind === "REORDER_RULE" || item.optionKind === "MERGE_RULES";
+    const targetRuleId = needsTarget ? (item.targetRuleKey ?? "").trim() : "";
+    if (needsTarget && (!targetRuleId || targetRuleId === item.ruleId)) {
+      return { validationError: `${ruleRef}: ${OPTION_SHORT_LABEL[item.optionKind]} requires a distinct target rule in the snapshot.` };
+    }
+
+    const findingQueue: ProposalFindingQueue = item.findingQueue !== "all"
+      ? item.findingQueue
+      : queueForInsightType(item.insightType);
+    const cell = item.optionKind === "MERGE_RULES" && item.differingCell && VALID_CELLS.has(item.differingCell)
+      ? (item.differingCell as "source" | "destination" | "service" | "application")
+      : undefined;
+
+    writeItems.push({
+      ruleId: item.ruleId,
+      findingQueue,
+      insightType: item.insightType as Exclude<InsightType, "I11" | "I12">,
+      evidenceGrade: item.evidenceGrade,
+      evidenceCodes: safeClosedTokens([item.insightType, item.evidenceGrade]),
+      optionKind: item.optionKind,
+      ...(needsTarget ? { targetRuleId } : {}),
+      ...(cell ? { differingCell: cell } : {}),
+      changeEffect: basketEffectToServer(item.effect),
+      policyWarnings: safeClosedTokens(item.policyWarnings),
+      ...(reasonClean ? { decisionReason: reasonClean } : {}),
+      ...(item.expectedRuleHash && HEX64_RE.test(item.expectedRuleHash) ? { expectedRuleHash: item.expectedRuleHash } : {}),
+      ...(item.expectedObjectsHash && HEX64_RE.test(item.expectedObjectsHash) ? { expectedObjectsHash: item.expectedObjectsHash } : {}),
+    });
+  }
+
+  return {
+    request: {
+      title: defaultProposalTitle(ruleItems, { title: opts.title, queue: opts.queue }),
+      ...(ticketClean ? { changeTicketRef: ticketClean } : {}),
+      ...(noteClean ? { summaryNote: noteClean } : {}),
+      acrossSections: Boolean(opts.acrossSections),
+      packageEquivalence: computePackageEquivalence(ruleItems, opts.preferredVerdict),
+      items: writeItems,
+    },
+  };
+}
+
+function resolveSnapshotRuleIdFromKey(
+  ruleKey: string | null | undefined,
+  allInsights: readonly PolicyInsight[],
+): { ruleId: string; label: string } | null {
+  if (!ruleKey) return null;
+  for (const i of allInsights) {
+    if (ruleKeyOf(i) === ruleKey) {
+      const sub = primaryRuleRef(i);
+      if (sub) return { ruleId: sub.ruleId, label: sub.number > 0 ? `#${sub.number} ${sub.name}` : sub.name };
+    }
+    for (const ref of i.rules) {
+      if (ref.ruleId === ruleKey || `uuid:${ref.ruleId}` === ruleKey) {
+        return { ruleId: ref.ruleId, label: ref.number > 0 ? `#${ref.number} ${ref.name}` : ref.name };
+      }
+    }
+  }
+  return null;
+}
+
+/** Converts a server `StoredProposalDetail` back into `BasketItem[]` so an author or approver can edit a `DRAFT` in the basket. */
+export function storedProposalToBasketItems(
+  detail: StoredProposalDetail,
+  allInsights: readonly PolicyInsight[],
+  vendor?: string,
+): BasketItem[] {
+  const out: BasketItem[] = [];
+  for (const item of detail.items ?? []) {
+    const validType = (["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I13"] as readonly string[]).includes(item.insightType)
+      ? (item.insightType as InsightType) : "I8";
+    const validGrade = (["PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"] as readonly string[]).includes(item.evidenceGrade)
+      ? (item.evidenceGrade as InsightGrade) : "NOT_EVALUABLE";
+    const validOption = VALID_OPTION_KINDS.has(item.optionKind) ? (item.optionKind as OptionKind) : "KEEP_WITH_REASON";
+    const validQueue: ActionQueueSlug = (ACTION_QUEUE_ORDER as readonly string[]).includes(item.findingQueue)
+      ? (item.findingQueue as ActionQueueSlug)
+      : queueForInsightType(validType);
+
+    const matchingInsight = allInsights.find(i => i.insightType === validType && primaryRuleRef(i)?.ruleId === item.ruleId)
+      ?? allInsights.find(i => primaryRuleRef(i)?.ruleId === item.ruleId);
+
+    const needsTarget = validOption === "REORDER_RULE" || validOption === "MERGE_RULES";
+    let targetRuleId: string | null = null;
+    let targetRuleLabel: string | null = null;
+    if (needsTarget) {
+      const resolved = resolveSnapshotRuleIdFromKey(item.targetRuleKey, allInsights);
+      if (resolved) {
+        targetRuleId = resolved.ruleId;
+        targetRuleLabel = resolved.label;
+      } else if (matchingInsight) {
+        const built = buildBasketItem(matchingInsight, validOption, { vendor: vendor ?? detail.vendor });
+        targetRuleId = built.targetRuleKey;
+        targetRuleLabel = built.targetRuleLabel;
+      } else {
+        targetRuleId = item.targetRuleKey;
+        targetRuleLabel = item.targetRuleKey;
+      }
+    }
+
+    const warnings = (item.policyWarnings ?? []).filter((w): w is PolicyWarningCode => w in POLICY_WARNING_WORDS);
+    const effect = serverEffectToBasket(item.changeEffect);
+    const ruleLabel = item.number > 0 ? `rule #${item.number} (${item.ruleName})` : item.ruleName;
+    const plan = matchingInsight
+      ? buildBasketItem(matchingInsight, validOption, { snapshotAt: detail.snapshotCollectedAt, vendor: vendor ?? detail.vendor }).plan
+      : `${OPTION_SHORT_LABEL[validOption]} ${ruleLabel}.`;
+
+    out.push({
+      ruleKey: matchingInsight ? ruleKeyOf(matchingInsight) : (item.ruleId || item.ruleKey),
+      ruleId: item.ruleId,
+      ruleNumber: item.number,
+      ruleName: item.ruleName,
+      sectionName: item.sectionId || null,
+      insightId: matchingInsight?.insightId ?? `stored:${detail.proposalId}:${item.itemId}`,
+      insightType: validType,
+      findingQueue: validQueue,
+      evidenceGrade: validGrade,
+      optionKind: validOption,
+      targetRuleKey: targetRuleId,
+      targetRuleLabel,
+      differingCell: item.differingCell,
+      effect,
+      policyWarnings: warnings,
+      warningText: warnings.map(w => POLICY_WARNING_WORDS[w]).join(" "),
+      caveat: "",
+      decisionReason: item.decisionReason === "reason present" ? "" : (item.decisionReason ?? ""),
+      plan,
+      snapshotAt: detail.snapshotCollectedAt,
+      addedAt: detail.createdAt ?? new Date().toISOString(),
+      alsoInsightIds: [],
+      alsoInsightTypes: [],
+      replaceNotice: null,
+      expectedRuleHash: HEX64_RE.test(item.ruleHash ?? "") ? item.ruleHash : null,
+      expectedObjectsHash: !item.objectsHashUnknown && item.objectsHash && HEX64_RE.test(item.objectsHash) ? item.objectsHash : null,
+    });
+  }
+  return upsertBasketItems([], out);
+}
+
+export interface KeptRuleRecord {
+  readonly proposalId: string;
+  readonly proposalTitle: string;
+  readonly proposalState: ProposalState;
+  readonly ruleId: string;
+  readonly ruleKey: string;
+  readonly decisionReason: string | null;
+  readonly itemObservation: string;
+  readonly recordedAt: string | null;
+}
+
+export interface KeptRulesIndex {
+  readonly byRuleId: ReadonlyMap<string, KeptRuleRecord>;
+  readonly byRuleKey: ReadonlyMap<string, KeptRuleRecord>;
+}
+
+const ACTIVE_KEPT_PROPOSAL_STATES: ReadonlySet<string> = new Set(["APPROVED", "SUBMITTED", "DRAFT"]);
+
+/**
+ * Derives the active `KEEP_WITH_REASON` rule index from the package's stored proposals (newest first).
+ * Rules whose newest active (`APPROVED`, `SUBMITTED`, or `DRAFT`) decision is `KEEP_WITH_REASON` and not
+ * `KEPT_INVALIDATED` / `DRIFTED` leave the default `Unreviewed` filter and remain accessible under `Kept with reason (M)`.
+ * Rejected or withdrawn proposals never mute a rule.
+ */
+export function deriveKeptRules(
+  proposals: readonly StoredProposalHeader[],
+  detailsById: ReadonlyMap<string, StoredProposalDetail>,
+): KeptRulesIndex {
+  const byRuleId = new Map<string, KeptRuleRecord>();
+  const byRuleKey = new Map<string, KeptRuleRecord>();
+  const decidedRuleIds = new Set<string>();
+  const decidedRuleKeys = new Set<string>();
+
+  for (const header of proposals) {
+    if (!ACTIVE_KEPT_PROPOSAL_STATES.has(header.proposalState)) continue;
+    const detail = detailsById.get(header.proposalId);
+    if (!detail || !Array.isArray(detail.items)) continue;
+    for (const item of detail.items) {
+      const alreadyDecided = (item.ruleId && decidedRuleIds.has(item.ruleId))
+        || (item.ruleKey && decidedRuleKeys.has(item.ruleKey));
+      if (alreadyDecided) continue;
+      if (item.ruleId) decidedRuleIds.add(item.ruleId);
+      if (item.ruleKey) decidedRuleKeys.add(item.ruleKey);
+
+      if (
+        item.optionKind === "KEEP_WITH_REASON"
+        && item.itemObservation !== "KEPT_INVALIDATED"
+        && item.itemObservation !== "DRIFTED"
+      ) {
+        const rec: KeptRuleRecord = {
+          proposalId: header.proposalId,
+          proposalTitle: header.proposalTitle,
+          proposalState: header.proposalState,
+          ruleId: item.ruleId,
+          ruleKey: item.ruleKey,
+          decisionReason: item.decisionReason,
+          itemObservation: item.itemObservation,
+          recordedAt: header.approvedAt ?? header.submittedAt ?? header.createdAt,
+        };
+        if (item.ruleId) byRuleId.set(item.ruleId, rec);
+        if (item.ruleKey) byRuleKey.set(item.ruleKey, rec);
+      }
+    }
+  }
+  return { byRuleId, byRuleKey };
+}
+
+export function keptRecordForInsight(insight: PolicyInsight, kept: KeptRulesIndex): KeptRuleRecord | null {
+  const sub = primaryRuleRef(insight);
+  if (sub?.ruleId) {
+    const byId = kept.byRuleId.get(sub.ruleId);
+    if (byId) return byId;
+  }
+  const key = ruleKeyOf(insight);
+  return kept.byRuleKey.get(key) ?? null;
+}
+
+export function matchesReviewFilter(
+  insight: PolicyInsight,
+  reviewFilter: InsightsReviewFilter,
+  kept: KeptRulesIndex,
+): boolean {
+  if (reviewFilter === "all") return true;
+  const isKept = keptRecordForInsight(insight, kept) !== null;
+  return reviewFilter === "kept" ? isKept : !isKept;
+}
+
+/**
+ * Formats free-text proposal fields according to UI Design Language v2 §14.2:
+ * fields redacted by `PolicyPrivacy` in `aiview` (`"reason present"` / `"reference present"`) render as
+ * `"Withheld in masked view"` — never raw token text, never `—`, and never `UNKNOWN`.
+ */
+export function formatProposalFreeText(
+  value: string | null | undefined,
+  masked: boolean,
+  emptyFallback = "—",
+): string {
+  if (value === null || value === undefined || value.trim() === "") return emptyFallback;
+  if (masked || value === "reason present" || value === "reference present") {
+    return "Withheld in masked view";
+  }
+  return value;
+}
+
+export function formatProposalTitle(
+  proposal: Pick<StoredProposalHeader, "proposalTitle" | "proposalId" | "itemCount">,
+  masked: boolean,
+): string {
+  const raw = (proposal.proposalTitle ?? "").trim();
+  if (masked || raw === "reason present" || raw === "") {
+    const shortId = (proposal.proposalId ?? "").slice(0, 8);
+    return shortId ? `Proposal ${shortId} · Withheld in masked view` : "Proposal · Withheld in masked view";
+  }
+  return raw;
+}
+
+export const DRIFT_REASON_WORDS: Readonly<Record<string, string>> = {
+  RULE_CHANGED: "Rule definition changed in a later snapshot",
+  OBJECTS_CHANGED: "Referenced object definitions changed in a later snapshot",
+  OBJECTS_HASH_UNKNOWN: "Referenced object hash could not be established",
+  RULE_NOT_FOUND: "Rule is no longer present in the latest snapshot",
+  RULE_AMBIGUOUS: "Rule identity is ambiguous in the latest snapshot",
+  TARGET_RULE_CHANGED: "Target rule changed in a later snapshot",
+  TARGET_RULE_NOT_FOUND: "Target rule is no longer present in the latest snapshot",
+  TARGET_RULE_AMBIGUOUS: "Target rule identity is ambiguous in the latest snapshot",
+  SNAPSHOT_IDENTITY_CHANGED: "Package container or vendor identity changed",
+};
+
+export function driftReasonLabel(code: string | null | undefined): string {
+  if (!code) return "UNKNOWN";
+  return DRIFT_REASON_WORDS[code] ?? "UNKNOWN";
+}
+
+export interface ParsedProposalDriftError {
+  readonly code: string;
+  readonly message: string;
+  readonly driftedItems: ProposalDriftedItem[];
+}
+
+const DRIFT_CODES: ReadonlySet<string> = new Set([
+  "RULE_CHANGED_WHILE_REVIEWING",
+  "PROPOSAL_CHANGED_DURING_APPROVAL",
+  "RULE_NOT_IN_SNAPSHOT",
+]);
+
+export function parseProposalDriftError(failure: unknown): ParsedProposalDriftError | null {
+  const err = failure as { status?: unknown; body?: Record<string, unknown> } | null;
+  if (!err || err.status !== 409 || !err.body || typeof err.body !== "object") return null;
+  const code = typeof err.body.code === "string" ? err.body.code
+    : typeof err.body.error === "string" ? err.body.error : "";
+  if (!DRIFT_CODES.has(code)) return null;
+  const message = typeof err.body.message === "string" && err.body.message.trim()
+    ? err.body.message
+    : "Underlying policy rules changed while reviewing; refresh against the latest snapshot.";
+  const rawItems = Array.isArray(err.body.driftedItems) ? err.body.driftedItems : [];
+  const driftedItems: ProposalDriftedItem[] = rawItems
+    .filter((d): d is Record<string, unknown> => !!d && typeof d === "object" && typeof (d as Record<string, unknown>).stepOrder === "number")
+    .map(d => ({
+      stepOrder: Number(d.stepOrder),
+      ...(typeof d.itemId === "string" ? { itemId: d.itemId } : {}),
+      driftReason: typeof d.driftReason === "string" ? d.driftReason : "UNKNOWN",
+    }));
+  return { code, message, driftedItems };
+}
+
+export const legacyMigratedKey = (policy: string, masked: boolean) =>
+  `nx.policyInsights.legacyMigrated.v1:${masked ? "masked" : "plain"}:${policy}`;
+
+export function isLegacyChangeListMigrated(policy: string, masked: boolean): boolean {
+  return readPreference(legacyMigratedKey(policy, masked)) === "1";
+}
+
+/** Clears the legacy browser-only change list and R-2 local draft store for `(policy, masked)` and marks the one-time clear done. */
+export function clearLegacyLocalProposals(policy: string, masked: boolean): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(changeListKey(policy, masked));
+      window.localStorage.removeItem(savedProposalsKey(policy, masked));
+    } else {
+      saveChangeList(policy, masked, []);
+      saveSavedProposals(policy, masked, []);
+    }
+  } catch {
+    saveChangeList(policy, masked, []);
+    saveSavedProposals(policy, masked, []);
+  }
+  writePreference(legacyMigratedKey(policy, masked), "1");
+}
+
+function legacyKindToOption(kind: ChangeKind): OptionKind | null {
+  switch (kind) {
+    case "REMOVE_RULE": return "DELETE_RULE";
+    case "DISABLE_RULE":
+    case "DISABLE_ONE_WINDOW": return "DISABLE_RULE";
+    case "MOVE_ABOVE_COVERING":
+    case "REORDER_RULE": return "REORDER_RULE";
+    case "MERGE_RULES": return "MERGE_RULES";
+    case "REVIEW_INTENT":
+    case "NARROW_RULE":
+    case "EXTEND_SCHEDULE": return "KEEP_WITH_REASON";
+    case "REMOVE_OBJECT":
+    case "MERGE_OBJECTS": return null;
+  }
+}
+
+/**
+ * Converts legacy browser `ChangeItem[]` (and any R-2 local `ClientSavedProposal[]` items) into de-duplicated `BasketItem[]`
+ * ready for one-time server `DRAFT` import. Object-only findings (`I11`/`I12`) or rules no longer present in the loaded
+ * snapshot insights are counted in `skippedCount` rather than failing the import.
+ */
+export function convertLegacyLocalToBasketItems(
+  changeItems: readonly ChangeItem[],
+  clientDrafts: readonly ClientSavedProposal[],
+  allInsights: readonly PolicyInsight[],
+  opts: { snapshotAt?: string | null; vendor?: string } = {},
+): { readonly items: BasketItem[]; readonly skippedCount: number } {
+  const byInsightId = new Map<string, PolicyInsight>();
+  const i7ByRuleId = new Map<string, PolicyInsight>();
+  const i5ByRuleId = new Map<string, PolicyInsight>();
+  for (const i of allInsights) {
+    byInsightId.set(i.insightId, i);
+    const sub = primaryRuleRef(i);
+    if (sub?.ruleId) {
+      if (i.insightType === "I7") i7ByRuleId.set(sub.ruleId, i);
+      if (i.insightType === "I5") i5ByRuleId.set(sub.ruleId, i);
+    }
+  }
+
+  const collected: BasketItem[] = [];
+  let skippedCount = 0;
+
+  for (const draft of clientDrafts) {
+    for (const b of draft.items) {
+      if (b.insightType === "I11" || b.insightType === "I12") {
+        skippedCount++;
+        continue;
+      }
+      const needsReason = b.optionKind === "KEEP_WITH_REASON" && b.decisionReason.trim().length < 10;
+      collected.push(needsReason
+        ? { ...b, decisionReason: `Imported from browser draft: ${b.plan}`.slice(0, 200) }
+        : b);
+    }
+  }
+
+  for (const change of changeItems) {
+    const opt = legacyKindToOption(change.kind);
+    if (!opt) {
+      skippedCount++;
+      continue;
+    }
+
+    // Handle synthetic reorder/merge change items created by PolicyProposalPanel ("proposal:move:<subId>:<aboveId>" / "proposal:merge:<survId>:<mrgId>")
+    if (change.insightId.startsWith("proposal:move:")) {
+      const parts = change.insightId.split(":");
+      const subId = parts[2] ?? "";
+      const aboveId = parts[3] ?? "";
+      const insight = i7ByRuleId.get(subId) ?? allInsights.find(i => primaryRuleRef(i)?.ruleId === subId);
+      if (!insight || !aboveId) {
+        skippedCount++;
+        continue;
+      }
+      const base = buildBasketItem(insight, "REORDER_RULE", {
+        snapshotAt: opts.snapshotAt ?? change.snapshotAt,
+        vendor: opts.vendor,
+        linkedI7: i7ByRuleId.get(subId) ?? null,
+        queue: "reorder",
+      });
+      collected.push({ ...base, targetRuleKey: aboveId });
+      continue;
+    }
+
+    if (change.insightId.startsWith("proposal:merge:")) {
+      const parts = change.insightId.split(":");
+      const survId = parts[2] ?? "";
+      const mrgId = parts[3] ?? "";
+      const insight = i5ByRuleId.get(survId);
+      if (!insight || !mrgId) {
+        skippedCount++;
+        continue;
+      }
+      const base = buildBasketItem(insight, "MERGE_RULES", {
+        snapshotAt: opts.snapshotAt ?? change.snapshotAt,
+        vendor: opts.vendor,
+        queue: "reorder",
+      });
+      collected.push({ ...base, targetRuleKey: mrgId });
+      continue;
+    }
+
+    const insight = byInsightId.get(change.insightId);
+    if (!insight || insight.rules.length === 0) {
+      skippedCount++;
+      continue;
+    }
+    const sub = primaryRuleRef(insight);
+    const defaultReason = opt === "KEEP_WITH_REASON"
+      ? `Imported from browser change list: ${change.label}`.slice(0, 200)
+      : "";
+    const built = buildBasketItem(insight, opt, {
+      snapshotAt: opts.snapshotAt ?? change.snapshotAt,
+      vendor: opts.vendor,
+      linkedI7: sub ? i7ByRuleId.get(sub.ruleId) ?? null : null,
+      decisionReason: defaultReason,
+    });
+    if ((opt === "REORDER_RULE" || opt === "MERGE_RULES") && !built.targetRuleKey) {
+      skippedCount++;
+      continue;
+    }
+    collected.push(built);
+  }
+
+  return {
+    items: upsertBasketItems([], collected),
+    skippedCount,
+  };
 }

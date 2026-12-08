@@ -9,7 +9,16 @@ import {
   DEFAULT_UNUSED_DAYS, UNUSED_DAY_PILLS, basketKey, buildBasketItem, disabledObservation,
   loadBasket, loadSavedProposals, queueNotEvaluable, ruleKeyOf, savedProposalsKey, upsertBasketItems,
 } from "../src/screens/policyInsightActions";
-import type { InsightGrade, InsightType, PolicyInsight, PolicyInsightCounts, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
+import type {
+  InsightGrade,
+  InsightType,
+  PolicyInsight,
+  PolicyInsightCounts,
+  PolicyInsightDetail,
+  PolicyInsightsPage,
+  PolicyProposalWriteRequest,
+  StoredProposalDetail,
+} from "../src/auth/adminApi";
 
 /**
  * Policy Insights Part R, Lane R-2 tests (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2, §2.3, §4.1 row R-2;
@@ -230,8 +239,100 @@ function mountTab(opts: {
   session?: SessionInfo | null;
 } = {}) {
   const headers = opts.masked ? { "X-Nexus-Masked": "true" } : undefined;
-  const fetchMock = vi.fn(async (rawUrl: string) => {
+  const serverProposals: StoredProposalDetail[] = [];
+  let seq = 0;
+
+  const fetchMock = vi.fn(async (rawUrl: string, init?: RequestInit) => {
     const u = new URL(String(rawUrl), "http://localhost");
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (u.pathname === "/session/status") {
+      return new Response(JSON.stringify({ csrf_token: "csrf-synth-r2" }), { status: 200, headers });
+    }
+    if (u.pathname.endsWith("/proposals") && method === "GET") {
+      return new Response(JSON.stringify({
+        proposals: serverProposals.map(({ items: _items, events: _events, ...header }) => header),
+        proposalsNote: "All stored proposals of this policy.",
+        may_write: !opts.masked,
+        may_approve: !opts.masked,
+      }), { status: 200, headers });
+    }
+    if (u.pathname.endsWith("/proposals") && method === "POST") {
+      const req = JSON.parse(String(init?.body ?? "{}")) as PolicyProposalWriteRequest;
+      seq += 1;
+      const pid = `00000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
+      const detail: StoredProposalDetail = {
+        proposalId: pid,
+        correlationId: `11111111-1111-4000-8000-${String(seq).padStart(12, "0")}`,
+        productModule: "policy",
+        policyId: "pol-1",
+        sourceId: "src-1",
+        containerId: "dom-1",
+        vendor: "CP",
+        proposalTitle: req.title,
+        changeTicketRef: req.changeTicketRef ?? null,
+        summaryNote: req.summaryNote ?? null,
+        snapshotCollectedAt: SNAPSHOT_AT,
+        snapshotComplete: true,
+        snapshotSha256: "a".repeat(64),
+        acrossSections: Boolean(req.acrossSections),
+        packageEquivalence: req.packageEquivalence ?? "MIXED_NON_EQUIVALENT",
+        proposalState: "DRAFT",
+        observationState: "NOT_APPLICABLE",
+        proposalDigest: "b".repeat(64),
+        digestPinned: false,
+        itemCount: req.items.length,
+        createdBy: "USR-ALPHA-01",
+        createdAt: SNAPSHOT_AT,
+        submittedBy: null,
+        submittedAt: null,
+        approvedBy: null,
+        approvedAt: null,
+        rejectedBy: null,
+        rejectedAt: null,
+        rejectionReason: null,
+        withdrawnBy: null,
+        withdrawnAt: null,
+        supersedesProposalId: null,
+        may_write: !opts.masked,
+        may_approve: !opts.masked,
+        items: req.items.map((it, idx) => ({
+          itemId: `item-${seq}-${idx + 1}`,
+          stepOrder: idx + 1,
+          ruleKey: `uuid:${it.ruleId}`,
+          ruleId: it.ruleId,
+          inlineParentPath: "",
+          identityFallback: false,
+          number: idx + 1,
+          ruleName: `RULE-ALPHA-${String(idx + 1).padStart(3, "0")}`,
+          sectionId: "sec-1",
+          hashVersion: 1,
+          ruleHash: "c".repeat(64),
+          objectsHash: "d".repeat(64),
+          objectsHashUnknown: false,
+          findingQueue: it.findingQueue,
+          insightType: it.insightType,
+          evidenceGrade: it.evidenceGrade,
+          evidenceCodes: it.evidenceCodes ?? [],
+          optionKind: it.optionKind,
+          targetRuleKey: it.targetRuleId ? `uuid:${it.targetRuleId}` : null,
+          targetRuleHash: it.targetRuleId ? "e".repeat(64) : null,
+          differingCell: it.differingCell ?? null,
+          changeEffect: it.changeEffect,
+          policyWarnings: it.policyWarnings ?? [],
+          decisionReason: it.decisionReason ?? null,
+          itemObservation: "PENDING",
+          observedAt: null,
+        })),
+        events: [],
+      };
+      serverProposals.unshift(detail);
+      return new Response(JSON.stringify(detail), { status: 200, headers });
+    }
+    if (u.pathname.includes("/api/v2/policy/proposals/") && method === "GET") {
+      const pid = u.pathname.split("/").pop() ?? "";
+      const foundProp = serverProposals.find(p => p.proposalId === pid);
+      return new Response(JSON.stringify(foundProp ?? { code: "PROPOSAL_NOT_FOUND" }), { status: foundProp ? 200 : 404, headers });
+    }
     if (u.pathname.endsWith("/insight")) {
       const id = u.searchParams.get("insightId");
       const found = allFixtureInsights.find(i => i.insightId === id) ?? i1Redundant;
@@ -255,7 +356,7 @@ function mountTab(opts: {
   vi.stubGlobal("fetch", fetchMock);
   const tree = <ThemeProvider theme={m3Theme}><PolicyInsightsTab policy="pol-1" policyName="PKG-ALPHA-01" openRule={vi.fn()} /></ThemeProvider>;
   render(opts.session ? <SessionContext.Provider value={opts.session}>{tree}</SessionContext.Provider> : tree);
-  return { fetchMock };
+  return { fetchMock, serverProposals };
 }
 
 afterEach(() => {
@@ -370,7 +471,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
   });
 
   it("completes the 3-click Expired flow (Expired -> Select all already expired -> Save draft proposal) and excludes expiring-14d by default", async () => {
-    mountTab();
+    const { serverProposals } = mountTab();
     await screen.findByRole("region", { name: "Action queues" });
 
     // Click 1: Expired queue card (defaults to "Already expired": 2 rules, leaving out i9Soon and i9Unknown)
@@ -387,19 +488,18 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(bar.querySelector("[data-basket-summary]")).toHaveTextContent(
       "2 rules in basket (2 Disable · 0 Delete · 0 Reorder · 0 Merge · 0 Keep) · 0 PROVEN no-change · 2 Behaviour may change",
     );
-    // Verify zero Report buttons in R-2 (reserved for R-6)
+    // Verify zero Report buttons in R-2/R-5 (reserved for R-6)
     expect(within(bar).queryByRole("button", { name: /Report/i })).toBeNull();
 
-    // Click 3: Save draft proposal
+    // Click 3: Save draft proposal (persisted via R-4 POST /proposals)
     fireEvent.click(bar.querySelector<HTMLElement>("[data-save-draft-proposal]")!);
-    expect(screen.queryByRole("region", { name: "Sticky basket bar" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Sticky basket bar" })).toBeNull());
     expect(document.querySelector("[data-saved-proposals-count]")).toHaveTextContent("1");
     expect(screen.getByText(/Saved draft proposal "Expired · Disable \(2 rules\)"/)).toBeInTheDocument();
 
-    const saved = loadSavedProposals("pol-1", false);
-    expect(saved).toHaveLength(1);
-    expect(saved[0].items.map(i => `${i.ruleId}:${i.optionKind}`)).toEqual(["r42:DISABLE_RULE", "r108:DISABLE_RULE"]);
-    expect(JSON.stringify(saved)).not.toMatch(COMMAND_TEXT);
+    expect(serverProposals).toHaveLength(1);
+    expect(serverProposals[0].items.map(i => `${i.ruleId}:${i.optionKind}`)).toEqual(["r42:DISABLE_RULE", "r108:DISABLE_RULE"]);
+    expect(JSON.stringify(serverProposals)).not.toMatch(COMMAND_TEXT);
   });
 
   it("completes the 3-click Disabled flow, respects >=90d sub-filter, and never invents duration for first-collection rules", async () => {
@@ -411,7 +511,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(obsFirst.days).toBeNull();
     expect(obsFirst.label).toContain("Disabled at first collection");
 
-    mountTab();
+    const { serverProposals } = mountTab();
     await screen.findByRole("region", { name: "Action queues" });
 
     // Click 1: Disabled queue card
@@ -431,10 +531,9 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(bar.querySelector("[data-basket-summary]")).toHaveTextContent("3 rules in basket (0 Disable · 3 Delete");
 
     fireEvent.click(bar.querySelector<HTMLElement>("[data-save-draft-proposal]")!);
-    const saved = loadSavedProposals("pol-1", false);
-    expect(saved).toHaveLength(1);
-    expect(saved[0].title).toBe("Disabled · Delete (3 rules)");
-    expect(saved[0].items.every(i => i.optionKind === "DELETE_RULE")).toBe(true);
+    await waitFor(() => expect(serverProposals).toHaveLength(1));
+    expect(serverProposals[0].proposalTitle).toBe("Disabled · Delete (3 rules)");
+    expect(serverProposals[0].items.every(i => i.optionKind === "DELETE_RULE")).toBe(true);
   });
 
   it("selects all N matching insights across multiple pages of the cached report, not just the 200 rendered rows", async () => {
@@ -460,8 +559,10 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     });
 
     await screen.findByRole("region", { name: "Action queues" });
-    // Wait for page 0 + page 1 of the cached report to settle
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    // Wait for page 0 + page 1 of the cached insights report to settle
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter(c => String(c[0]).includes("/insights"))).toHaveLength(2),
+    );
 
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
     const table = screen.getByRole("table", { name: "Policy insights" });
@@ -478,6 +579,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
 
     // Save all 245 into Saved proposals and verify "+N more" cap on the saved proposal card
     fireEvent.click(bar.querySelector<HTMLElement>("[data-save-draft-proposal]")!);
+    await waitFor(() => expect(document.querySelector("[data-saved-proposals-count]")).toHaveTextContent("1"));
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="proposals"]')!);
     const proposalsRegion = screen.getByRole("region", { name: "Saved proposals" });
     expect(proposalsRegion.querySelector("[data-proposal-more]")).toHaveTextContent("+235 more");
