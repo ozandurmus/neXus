@@ -440,6 +440,16 @@ class AuditRedactionPolicyTest {
             "log_review_sample.item_count", "log_review_sample.shortfall_note",
             "log_review_label.label_id", "log_review_label.sample_id", "log_review_label.finding_id", "log_review_label.label",
             "log_review_label.labelled_at",
+            // policy_change_proposal (V344): ids, the closed vendor, state and equivalence words, the snapshot pin, the digest and times;
+            // the actors, the title, the note, the ticket reference and the rejection reason are tier-2 redacted
+            "policy_change_proposal.proposal_id", "policy_change_proposal.correlation_id", "policy_change_proposal.product_module",
+            "policy_change_proposal.policy_id", "policy_change_proposal.source_id", "policy_change_proposal.container_id",
+            "policy_change_proposal.vendor", "policy_change_proposal.snapshot_collected_at", "policy_change_proposal.snapshot_complete",
+            "policy_change_proposal.snapshot_sha256", "policy_change_proposal.vendor_revision_ref", "policy_change_proposal.across_sections",
+            "policy_change_proposal.package_equivalence", "policy_change_proposal.state", "policy_change_proposal.observation_state",
+            "policy_change_proposal.proposal_digest", "policy_change_proposal.created_at", "policy_change_proposal.submitted_at",
+            "policy_change_proposal.approved_at", "policy_change_proposal.rejected_at", "policy_change_proposal.withdrawn_at",
+            "policy_change_proposal.supersedes_proposal_id",
             // rou_ledger_upload and rou_ledger_gateway_alias (V286): ids, scope, dates, closed words, counts and opaque device ids;
             // the query label, digest, actors and the gateway log value are tier-2 redacted
             "rou_ledger_upload.upload_id", "rou_ledger_upload.scope", "rou_ledger_upload.day", "rou_ledger_upload.gateway_set",
@@ -964,6 +974,10 @@ class AuditRedactionPolicyTest {
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
             "log_review_sample.created_by", 2, "log_review_label.labeller", 2,
+            "policy_change_proposal.created_by", 2, "policy_change_proposal.submitted_by", 2, "policy_change_proposal.approved_by", 2,
+            "policy_change_proposal.rejected_by", 2, "policy_change_proposal.withdrawn_by", 2, "policy_change_proposal.title", 2,
+            "policy_change_proposal.summary_note", 2, "policy_change_proposal.change_ticket_ref", 2,
+            "policy_change_proposal.rejection_reason", 2,
             // V304: the cohort scope's closed words, classified in the policy (tier 2) rather than in the presentation register
             "log_finding_suppression.scope", 2, "log_finding_suppression.cohort_vendor", 2, "log_finding_suppression.cohort_source_key", 2,
             "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,

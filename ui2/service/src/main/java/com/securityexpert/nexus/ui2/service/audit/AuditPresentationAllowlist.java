@@ -400,6 +400,12 @@ public final class AuditPresentationAllowlist {
             // V282: a suppression's rule key, opaque device ids and dates; reason, revoke_reason and the actors are tier-2 redacted.
             Map.entry("log_finding_suppression", Set.of("created_at", "device_ids", "expires_at", "revoked_at", "rule_key", "rule_kind",
                     "suppression_id")),
+            // V344: a proposal's ids, closed vendor/state/equivalence words, snapshot pin, digest and times; the actors, the title, the note, the
+            // ticket reference and the rejection reason are tier-2 redacted.
+            Map.entry("policy_change_proposal", Set.of("across_sections", "approved_at", "container_id", "correlation_id", "created_at",
+                    "observation_state", "package_equivalence", "policy_id", "product_module", "proposal_digest", "proposal_id",
+                    "rejected_at", "snapshot_collected_at", "snapshot_complete", "snapshot_sha256", "source_id", "state",
+                    "submitted_at", "supersedes_proposal_id", "vendor", "vendor_revision_ref", "withdrawn_at")),
             // V331: a review sample's period, seed, counts, closed ordering key and the system-written shortfall sentence; the drawing
             // administrator is tier-2 redacted. A label is the sample and finding ids, one of four words and its time; the labeller is
             // tier-2 redacted.

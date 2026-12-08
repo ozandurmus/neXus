@@ -582,7 +582,9 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 // Path analysis A3 (PO record 2026-11-03 D-8): an override's free-text note is never shown to aiview. The
                 // topology controller already leaves it out of a masked body; this is the second, independent barrier.
                 case "override_note" -> result.put(key, null);
-                case "created_by_actor_fingerprint", "updated_by", "decided_by", "initiatedBy", "approvedBy" ->
+                case "created_by_actor_fingerprint", "updated_by", "decided_by", "initiatedBy", "approvedBy",
+                        // Policy Insights proposals (lane R-4): the principals of the lifecycle steps
+                        "createdBy", "submittedBy", "rejectedBy", "withdrawnBy" ->
                     // A system actor such as V236's "local-auth-mode-migration" is not a person and stays readable.
                     result.put(key, maskKind(value, clusterRef, s -> !s.isBlank() && !s.startsWith("system:")
                             && !s.startsWith("migration:") && !s.endsWith("-migration") && !s.startsWith("USR-")

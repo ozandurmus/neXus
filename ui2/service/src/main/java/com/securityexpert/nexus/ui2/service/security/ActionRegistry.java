@@ -31,6 +31,17 @@ public final class ActionRegistry {
     public static final String POLICY_COLLECT = "policy_collect";
     public static final String POLICY_READ = "policy_read";
     /**
+     * Policy Insights Part R (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.7, PO 2026-12-07): save, edit, submit, withdraw
+     * and clone a durable change proposal; security_admin and onboarding_admin, never aiview, never the break-glass root identity. A
+     * proposal is a ledgered record, never a device command.
+     */
+    public static final String POLICY_PROPOSAL_WRITE = "policy_proposal_write";
+    /**
+     * Policy Insights Part R: approve or reject a proposal and the one-click Propose &amp; Approve, pinned to the proposal digest and
+     * the rule hashes; security_admin alone (no two-person rule, PO 2026-12-07), never aiview, never the break-glass root identity.
+     */
+    public static final String POLICY_PROPOSAL_APPROVE = "policy_proposal_approve";
+    /**
      * ACI segmentation support step 1 (docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md section 4.8, PO decision
      * record 2026-11-14): read cutover segments and pre-cutover impact assessments; replay_viewer always masked.
      */
@@ -446,6 +457,9 @@ public final class ActionRegistry {
                 java.util.Set.of(RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(POLICY_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(POLICY_PROPOSAL_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.ONBOARDING_ADMIN)));
+        register(new ActionDescriptor(POLICY_PROPOSAL_APPROVE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(CUTOVER_ASSESSMENT_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(CUTOVER_ASSESSMENT_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),

@@ -7,7 +7,9 @@ import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 /** Fail-closed policy projection: unfamiliar fields and free-form extensions never pass through AIView. */
 public final class PolicyPrivacy {
     private PolicyPrivacy() {}
-    private static final Set<String> OPAQUE = Set.of("id", "sourceId", "containerId", "deviceId", "artefactRef", "parentRuleId", "layerRef", "jobId", "ruleId", "policyId", "uid", "duplicateId", "sectionId", "scopeRef", "coveringRuleId", "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds");
+    private static final Set<String> OPAQUE = Set.of("id", "sourceId", "containerId", "deviceId", "artefactRef", "parentRuleId", "layerRef", "jobId", "ruleId", "policyId", "uid", "duplicateId", "sectionId", "scopeRef", "coveringRuleId", "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds",
+            // Durable proposals (PolicyProposalService): opaque ids only; the inline parent path is a path of opaque rule ids.
+            "proposalId", "correlationId", "itemId", "supersedesProposalId", "inlineParentPath");
     private static final Set<String> ENUMS = Set.of("CP", "PAN", "ASA", "FGT", "permit", "accept", "log", "asa-interfaces", "fgt-interfaces", "zone", "sdwan-zone", "static", "hide", "any", "address", "group", "service", "service-group", "address-group",
             "simple-gateway", "simple-cluster", "cluster", "gateway", "checkpoint-host", "vsx-cluster", "vsx-gateway", "vsx-cluster-member", "CpmiGatewayCluster", "CpmiVsClusterNetobj", "CpmiVsxClusterNetobj", "CpmiVsxNetobj", "CpmiVsxClusterMember",
             "COLLECTION_FAILED", "host", "network", "address-range", "group-with-exclusion", "service-tcp", "service-udp", "service-icmp", "service-icmp6", "service-other", "service-sctp", "service-dce-rpc", "service-rpc", "access-role", "dynamic-object", "dns-domain", "security-zone",
@@ -21,6 +23,21 @@ public final class PolicyPrivacy {
             "Pre NAT rules", "Post NAT rules", "Pre default rules", "Post default rules", "Local NAT rules", "Local default rules",
             "global", "ASA security-level default", "ASA NAT section 1", "ASA NAT section 2", "ASA NAT section 3", "ASA not evaluated",
             "FGT implicit deny", "FGT VIP", "FGT central SNAT", "FGT not evaluated");
+    private static final Set<String> PROPOSAL_STATE_WORDS = Set.of("DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "WITHDRAWN");
+    private static final Map<String, Set<String>> PROPOSAL_STATES = Map.ofEntries(
+            Map.entry("proposalState", PROPOSAL_STATE_WORDS), Map.entry("fromState", PROPOSAL_STATE_WORDS), Map.entry("toState", PROPOSAL_STATE_WORDS),
+            Map.entry("observationState", Set.of("NOT_APPLICABLE", "WAITING_COLLECTION", "OBSERVED_PARTIAL", "OBSERVED_COMPLETE", "STALE_SNAPSHOT")),
+            Map.entry("itemObservation", Set.of("PENDING", "DISABLE_OBSERVED", "REMOVAL_OBSERVED", "REORDER_OBSERVED", "MERGE_OBSERVED", "DRIFTED", "KEPT_VALID", "KEPT_INVALIDATED")),
+            Map.entry("optionKind", Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON")),
+            Map.entry("changeEffect", Set.of("NO_BEHAVIOUR_CHANGE", "VERDICT_SAFE_INSPECTION_CHANGES", "BEHAVIOUR_MAY_CHANGE", "RETENTION_NOTE")),
+            Map.entry("findingQueue", Set.of("expired", "disabled", "shadowed", "unused", "broad", "reorder")),
+            Map.entry("packageEquivalence", Set.of("EQUIVALENT", "CHANGES", "NOT_PROVEN", "MIXED_NON_EQUIVALENT")),
+            Map.entry("eventType", Set.of("CREATED", "UPDATED", "SUBMITTED", "APPROVED", "REJECTED", "WITHDRAWN", "REPORT_GENERATED", "OBSERVATION_RECORDED")));
+    private static final Set<String> PROPOSAL_FREE_TEXT = Set.of("proposalTitle", "summaryNote", "decisionReason", "rejectionReason", "changeTicketRef");
+    private static final Set<String> PROPOSAL_PRINCIPALS = Set.of("createdBy", "submittedBy", "approvedBy", "rejectedBy", "withdrawnBy", "actor");
+    private static final Set<String> PROPOSAL_HASHES = Set.of("proposalDigest", "ruleHash", "objectsHash", "targetRuleHash", "snapshotSha256");
+    private static final Set<String> PROPOSAL_DRIFT_REASONS = Set.of("RULE_NOT_FOUND", "RULE_AMBIGUOUS", "RULE_CHANGED", "OBJECTS_CHANGED",
+            "OBJECTS_HASH_UNKNOWN", "SNAPSHOT_IDENTITY_CHANGED", "TARGET_RULE_NOT_FOUND", "TARGET_RULE_AMBIGUOUS", "TARGET_RULE_CHANGED");
     private static final Set<String> HYGIENE_REASONS = PolicyHygiene.REASONS;
     /** One closed reason word of a stored permissiveness verdict (also the evidence of an I6 insight): no name or address. */
     static boolean permissivenessReason(String s) {
@@ -206,6 +223,19 @@ public final class PolicyPrivacy {
         if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";
 
+        // Durable change proposals (PolicyProposalService, lane R-4): closed words and lifecycle times pass; every operator free text
+        // (title, note, reasons, ticket) reads as "present"; principals are pseudonyms; hashes pass only as 64 lowercase hex.
+        if (PROPOSAL_STATES.containsKey(key)) return PROPOSAL_STATES.get(key).contains(text) ? text : "UNKNOWN";
+        if (PROPOSAL_FREE_TEXT.contains(key)) return key.equals("changeTicketRef") ? "reference present" : "reason present";
+        if (PROPOSAL_PRINCIPALS.contains(key)) return text.startsWith("USR-") || text.startsWith("system:") || text.startsWith("migration:") ? text : names.identityTokens().user(text.strip());
+        if (PROPOSAL_HASHES.contains(key)) return text.matches("[0-9a-f]{64}") ? text : "UNKNOWN";
+        if (key.equals("ruleKey") || key.equals("targetRuleKey")) return text.matches("uuid:[0-9A-Za-z-]{1,64}") ? text : names.maskPolicyName("rule-key", text);
+        if (key.equals("evidenceCodes") || key.equals("policyWarnings") || key.equals("droppedStepOrders")) return text.matches("[A-Za-z0-9_:.-]{1,64}") ? text : "UNKNOWN";
+        if (key.equals("productModule")) return text.equals("policy") ? text : "UNKNOWN";
+        if (key.equals("driftReason")) return PROPOSAL_DRIFT_REASONS.contains(text) ? text : "UNKNOWN";
+        if (Set.of("snapshotCollectedAt", "submittedAt", "approvedAt", "rejectedAt", "withdrawnAt", "occurredAt").contains(key)) {
+            try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+        }
         if (OPAQUE.contains(key) || key.equals("refs") || key.equals("members") || key.equals("collectedAt")
                 || key.equals("attemptedAt") || key.equals("oldestCollectedAt")) return text;
         if (key.equals("status") && Set.of("COLLECTING", "COLLECTED", "REUSED").contains(text)) return text;
