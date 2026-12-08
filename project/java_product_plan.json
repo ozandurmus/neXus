@@ -459,6 +459,7 @@
     "policy_insights_p2__proposal_vendor_words": "java_feature",
     "policy_insights_p2__section_crossing_choice": "java_feature",
     "policy_insights_p2__rules_csv_export": "java_feature",
+    "policy_insights_p2__cli_stored_proposals": "java_feature",
     "zone_matrix_attention_severity_po": "java_feature",
     "zone_matrix_asa_fortigate_amendment_decision": "java_feature",
     "asa_mask_token_real_unit_check": "java_debt",
