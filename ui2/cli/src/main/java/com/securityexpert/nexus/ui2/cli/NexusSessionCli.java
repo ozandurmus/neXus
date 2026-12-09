@@ -220,6 +220,7 @@ final class NexusSessionCli {
         DeviceDeleteCli.printUsage();
         OrphanBackupDeleteCli.printUsage();
         DeviceCredentialCli.printUsage();
+        AuditRolesCli.printUsage();
         PlatformReadCli.printUsage();
         JobsCli.printUsage();
         LifecycleCli.printUsage();
@@ -597,6 +598,8 @@ final class NexusSessionCli {
                     if (orphanBackupDelete != -1) yield orphanBackupDelete;
                     int deviceCredential = new DeviceCredentialCli(this).run(args);
                     if (deviceCredential != -1) yield deviceCredential;
+                    int auditRoles = new AuditRolesCli(this).run(args);
+                    if (auditRoles != -1) yield auditRoles;
                     int platformReads = new PlatformReadCli(this).run(args);
                     if (platformReads != -1) yield platformReads;
                     int jobsCommands = new JobsCli(this).run(args);
