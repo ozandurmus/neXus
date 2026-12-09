@@ -67,6 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orchestrator as orch  # noqa: E402  (reuse: git roots, frontend link, toolchains, pid liveness)
 from orchestrator_providers import CodexAdapter  # noqa: E402
 import pretest_scope  # noqa: E402  (ui2/MODULE_MAP.yaml loader: the deploy targets of a ship)
+import hosta_ssh  # noqa: E402  (shared HOST-A SSH keepalive/timeout options; ship failure class 47)
 import module_affinity  # noqa: E402  (module independence phase 2 step 2: the e2e tests of the touched modules)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -619,7 +620,7 @@ def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = 
             'C=$(kubectl -n ui2 get deploy ui2-configuration -o jsonpath="{.spec.template.spec.containers[0].name}"); '
             'kubectl -n ui2 set image deploy/ui2-configuration $C=$IMG >/dev/null && '
             'kubectl -n ui2 rollout status deploy/ui2-configuration --timeout=240s | tail -1')
-    r = subprocess.run(["ssh", host, sync], capture_output=True, text=True, timeout=300)
+    r = subprocess.run(["ssh", *hosta_ssh.HOSTA_SSH_OPTIONS, host, sync], capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
         raise SystemExit("ui2-configuration image sync failed")
     print(json.dumps({"deploy": "ok", "summary": [t[:160] for t in tail], "configuration": r.stdout.strip()}))
@@ -910,7 +911,7 @@ def _refresh_host_tree(commit: str) -> bool:
     if host is None or not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
         return False
     try:
-        probe = subprocess.run(["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, "bash", "-s"],
+        probe = subprocess.run(["ssh", *hosta_ssh.HOSTA_SSH_OPTIONS, "-o", "BatchMode=yes", host, "bash", "-s"],
                                input=HOST_TREE_REFRESH, capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
         return False
@@ -924,7 +925,7 @@ def _deployed_state_check(branch: str) -> tuple[bool, str]:
     if host is None:
         return False, "no host configured (NEXUS_HOST or ~/.config/nexus/hosta)"
     try:
-        probe = subprocess.run(["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, "bash", "-s"],
+        probe = subprocess.run(["ssh", *hosta_ssh.HOSTA_SSH_OPTIONS, "-o", "BatchMode=yes", host, "bash", "-s"],
                                input=DEPLOYED_PROBE, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return False, "host probe unavailable"
@@ -1085,7 +1086,7 @@ def _module_state() -> tuple[str | None, str]:
     if host is None:
         return None, "no host configured (NEXUS_HOST or ~/.config/nexus/hosta)"
     try:
-        probe = subprocess.run(["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, "bash", "-s"],
+        probe = subprocess.run(["ssh", *hosta_ssh.HOSTA_SSH_OPTIONS, "-o", "BatchMode=yes", host, "bash", "-s"],
                                input=MODULE_STATE_PROBE, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None, "host probe failed"
@@ -2314,7 +2315,12 @@ def _ship(args: argparse.Namespace) -> int:
                          cwd=str(REPO_ROOT), capture_output=True, text=True, env=_e2e_env(e2e_selection))
     print(f"TIMING ship_e2e {time.monotonic() - e2e_started:.0f}", flush=True)
     lines = [l for l in e2e.stdout.splitlines() if l.strip()]
-    verdict = "pass" if e2e.returncode == 0 and "E2E: PASS" in e2e.stdout else "FAIL"
+    if e2e.returncode == 0 and "E2E: PASS" in e2e.stdout:
+        verdict = "pass"
+    elif any(l.strip().startswith("E2E: INFRA") for l in lines):
+        verdict = "INFRA"
+    else:
+        verdict = "FAIL"
     print(json.dumps({"e2e": verdict, "summary": lines[-6:]}))
     if verdict == "FAIL":
         # Spec file:line of each failed test (no titles, no page text): shipq3.sh compares them with the rollback's e2e to

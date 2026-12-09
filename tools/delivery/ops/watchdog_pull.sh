@@ -3,10 +3,11 @@
 # supervising waiter (ayyas-waiter.sh) treats them as an EVENT. Quiet and exit 0 when no host is configured, the host is
 # unreachable (bounded 15 s) or nothing is new. Cursor: $OPS_STATE/.watchdog-cursor (the `at` of the newest alert seen).
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/hosta_ssh.sh"
 HOST="${NEXUS_HOST:-$(head -1 "$HOME/.config/nexus/hosta" 2>/dev/null)}"
 [ -n "$HOST" ] || exit 0
 CUR=$OPS_STATE/.watchdog-cursor
-raw=$(ssh -o ConnectTimeout=5 -o BatchMode=yes "$HOST" 'tail -n 100 ~/pipeline-state/alerts.jsonl 2>/dev/null' 2>/dev/null & p=$!; \
+raw=$(ssh "${HOSTA_SSH_OPTS[@]}" -o BatchMode=yes "$HOST" 'tail -n 100 ~/pipeline-state/alerts.jsonl 2>/dev/null' 2>/dev/null & p=$!; \
       ( sleep 15; kill $p 2>/dev/null ) >/dev/null 2>&1 & wait $p 2>/dev/null) || exit 0
 [ -n "$raw" ] || exit 0
 printf '%s\n' "$raw" | python3 -c '

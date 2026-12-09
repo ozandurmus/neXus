@@ -10,11 +10,17 @@
 # A host that cannot be queried counts as "not running": the deploy's own ssh steps report an unreachable host.
 # NEXUS_PLATFORM_BACKUP_SSH overrides the ssh command (test seam).
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/hosta_ssh.sh"
+
 platform_backup_running() {
   local host=$1 state
   # A Type=oneshot unit reports "activating" while its ExecStart runs; "active" is the other running form.
-  state=$(${NEXUS_PLATFORM_BACKUP_SSH:-ssh -o ConnectTimeout=10 -o BatchMode=yes} "$host" \
-    'systemctl is-active nexus-platform-backup.service' 2>/dev/null | head -1)
+  if [ -n "${NEXUS_PLATFORM_BACKUP_SSH:-}" ]; then
+    state=$($NEXUS_PLATFORM_BACKUP_SSH "$host" 'systemctl is-active nexus-platform-backup.service' 2>/dev/null | head -1)
+  else
+    state=$(ssh "${HOSTA_SSH_OPTS[@]}" -o BatchMode=yes "$host" \
+      'systemctl is-active nexus-platform-backup.service' 2>/dev/null | head -1)
+  fi
   [ "$state" = "active" ] || [ "$state" = "activating" ]
 }
 

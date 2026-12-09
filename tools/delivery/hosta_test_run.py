@@ -51,14 +51,14 @@ import uuid
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+import hosta_ssh  # noqa: E402
 import hosta_test_run_remote as remote  # noqa: E402
 import pretest_scope  # noqa: E402
 import test_shards  # noqa: E402
 
 JOB_TEMPLATE = REPO / "deploy" / "ui2-test" / "40-test-run-job.yaml"
 EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
-SSH_OPTIONS = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
-               "-o", "ServerAliveCountMax=8"]
+SSH_OPTIONS = ["-T", "-o", "BatchMode=yes", *hosta_ssh.HOSTA_SSH_OPTIONS]
 MIN_TIMEOUT_S, MAX_TIMEOUT_S, HOST_MARGIN_S = 300, 3600, 60
 CLEANUP_TIMEOUT_S = 45
 

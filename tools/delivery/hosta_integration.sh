@@ -37,7 +37,8 @@ trap 'echo "INTEGRATION: ERROR (interrupted; raw output withheld)"; exit 2' INT 
 trap 'echo "INTEGRATION: ERROR (runner/setup failed; raw output withheld)"; exit 2' ERR
 # Keep diagnostics private, including local Python and SSH failures.
 exec 2>"$work/runner.log"
-ssh_options=(-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+. tools/delivery/hosta_ssh.sh
+ssh_options=(-T -o BatchMode=yes "${HOSTA_SSH_OPTS[@]}")
 run="ui2-integration-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
 HOST=$(head -1 ~/.config/nexus/hosta)
 [[ -n "$HOST" ]]
