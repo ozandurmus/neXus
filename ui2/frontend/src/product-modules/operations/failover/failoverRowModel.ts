@@ -4,8 +4,8 @@
  * start, approve or run anything (the server's `canStart`, `canApprove`, `refusalReason` ... are rendered as sent).
  */
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck, ReadinessMember } from "../../../auth/adminApi";
-import { readinessReasonLabel } from "../../../ui-kit/presenters";
-import { formatStamp } from "../../../ui-kit/time";
+import { jobOutcomeWord, readinessReasonLabel, statusWord } from "../../../ui-kit/presenters";
+import { formatStamp, relativeAge } from "../../../ui-kit/time";
 import { configSyncSettlingText, panConfigSyncPhase } from "../PanConfigSyncAction";
 import { SECONDARY_NOT_ACTIVE, TRAFFIC_ARP_CHECK, checkRows, isActiveRole, isStandbyRole, observedRoles, primaryReportsPeer,
   primaryRolesConfirmed, readinessStopReason } from "../ReadinessChecksTable";
@@ -310,4 +310,45 @@ export function groupChecks(checks: ReadinessCheck[], members: ReadinessMember[]
     else groups.info.push(entry);
   }
   return groups;
+}
+
+/** The approval-window word of one unit's summary row; a row without the flag is "not read", never "no window". */
+export function vsWindowWord(row: CpFailoverSummary | undefined): string {
+  if (!row || typeof row.activeWindow !== "boolean") return "Window not read";
+  return row.activeWindow ? "Approval window open" : "No approval window";
+}
+
+/**
+ * The last-run word of one unit's summary row, from that row's own `lastRun*` fields. The server's last run is the unit's newest
+ * run of any kind (a readiness check or a failover: the summary read has no kind), so the words never call it a failover run.
+ * A row the server returned with no run state means the unit has no run on record (the summary read succeeded: a failed read
+ * returns no rows); a unit without a row is "not read". The age is the age of the run's own time, never of the screen load.
+ */
+export function vsLastRunWord(row: CpFailoverSummary | undefined, now: Date): string {
+  if (!row) return "last run not read";
+  const { lastRunState: state, lastRunOutcome: outcome, lastRunAt: at } = row;
+  if (!state && !outcome && !at) return "No failover run on record";
+  const stateWord = statusWord(state);
+  const parts = [stateWord];
+  let outcomeWord = jobOutcomeWord(outcome);
+  if (outcomeWord && outcomeWord === outcome?.trim()) {
+    // A code with no outcome word: its reason label when it has one, else its words.
+    const label = readinessReasonLabel(outcomeWord);
+    outcomeWord = label !== outcomeWord ? label : statusWord(outcomeWord);
+  }
+  if (outcomeWord && outcomeWord !== stateWord) parts.push(outcomeWord);
+  parts.push(at ? relativeAge(at, now) : "time not read");
+  return `Last run (check or failover): ${parts.join(" · ")}`;
+}
+
+/**
+ * FortiGate only (FAILOVER_EXECUTION_FORTIGATE_CONTRACT section 8): the Fail over button waits for a READY readiness (READY with
+ * warnings is READY). Returns null when the button may be used, else the one sentence that says why.
+ */
+export function fortigateFailoverGate(outcome: string | null | undefined, checkedAt: string | null | undefined, now: Date): string | null {
+  if (outcome === "READY") return null;
+  const lead = "Fail over needs a READY readiness: ";
+  if (outcome === "RUNNING") return `${lead}the pre-checks are running now. Wait for them to finish.`;
+  if (!outcome) return `${lead}no readiness result is on record. Re-check first.`;
+  return `${lead}latest result is ${outcome === "NOT_READY" ? "Not ready" : "UNKNOWN"}, ${checkedAt ? `checked ${relativeAge(checkedAt, now)}` : "check time not read"}. Re-check first.`;
 }

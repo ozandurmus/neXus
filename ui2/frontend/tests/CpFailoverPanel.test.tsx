@@ -470,6 +470,8 @@ it("a FortiGate unit the server offers execution for gets the Fail over button a
   const fgt = { ...unit, vendor: "fortinet" as const, cluster_member_ref: "CLS-TANGO-04", executionOffered: true,
     members: [{ device_id: "opaque-1", hostname: "FW-TANGO-04", ha_role: "PRIMARY" }] };
   api.units.mockResolvedValue([fgt]);
+  // The button waits for a READY readiness on record (contract section 8).
+  api.runs.mockResolvedValue([readinessSummary]); api.detail.mockResolvedValue(finishedReadiness("2026-10-06T09:00:00Z"));
   api.fgtSwitch.mockResolvedValue({ state: "ON", updatedAt: "2026-12-02T16:00:00Z", executionOffered: true, canChange: true });
   asAdmin();
   render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" vendor="fortinet" /></ThemeProvider>);

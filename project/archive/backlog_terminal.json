@@ -648,6 +648,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__vs_rows_window_and_last_run",
+      "category": "engineering",
+      "title": "Failover detail: VSX chassis rows show window state and last run; FortiGate Fail over button needs a READY readiness - done when both are on the screen with tests",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

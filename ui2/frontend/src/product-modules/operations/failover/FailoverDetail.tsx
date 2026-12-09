@@ -28,7 +28,7 @@ import { FailoverHistory } from "./FailoverHistory";
 import { FailoverRunView } from "./FailoverRunView";
 import { FgtExecutionSwitchControl } from "./FgtExecutionSwitchControl";
 import { HaPairVerdict } from "../HaPairLine";
-import { ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisRollup, failoverButtonLabel, failoverVendorLabel, fortigatePairUnit, reasonLine } from "./failoverRowModel";
+import { ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisRollup, failoverButtonLabel, failoverVendorLabel, fortigateFailoverGate, fortigatePairUnit, reasonLine, vsLastRunWord, vsWindowWord } from "./failoverRowModel";
 import { DEFAULT_VALIDITY_MINUTES, VALIDITY_MINUTES, WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX, recoveryLabel } from "./failoverShared";
 import { useFailoverUnit } from "./useFailoverUnit";
 
@@ -81,6 +81,10 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
     .filter(m => match(roles.get(m.device_id)?.role ?? m.ha_role)).map(m => m.hostname ?? "Unknown member").join(", ");
   const active = roleName(isActiveRole), standby = roleName(isStandbyRole);
   const stop = readinessStopReason(uf.readinessRun?.message);
+  // FortiGate: the button waits for a READY readiness (contract section 8); the server and the worker's pre-check still refuse on their own.
+  // A readiness run that recorded no verdict is UNKNOWN here, never the older summary's READY (the dialog says the same).
+  const gateOutcome = uf.readinessActive ? "RUNNING" : uf.readinessRun ? uf.readinessRun.outcome ?? "UNKNOWN" : summary?.readiness?.status ?? null;
+  const fgtGate = unit.vendor === "fortinet" && uf.failoverOffered ? fortigateFailoverGate(gateOutcome, checkedAt, new Date()) : null;
   const vsRows = virtualSystems.map(vs => summaryRows.find(row => row.unitId === vs.unitId)).filter((row): row is CpFailoverSummary => Boolean(row));
   const dialogOpen = uf.dialog;
   return <Stack spacing={2.5} aria-label={`Failover detail ${label}`} data-unit-kind={unit.unitKind ?? (unit.unitId === unit.clusterId ? "CLUSTER" : "VIRTUAL_SYSTEM")}>
@@ -100,12 +104,13 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
         <Box sx={{ ml: "auto", display: "flex", gap: 1 }}>
           {uf.canRunChecks && <M3Button deviceJob emphasis="outlined" disabled={uf.readinessActive || !uf.idle} onClick={uf.runChecks}>Re-check</M3Button>}
           {uf.failoverOffered && <M3Button deviceJob emphasis="filled" disabled={uf.busy || uf.armed || uf.vs0Refused
-            || !uf.idle || Boolean(uf.pending)} onClick={() => uf.requestFailover("FAILOVER")}>{failoverLabel}</M3Button>}
+            || !uf.idle || Boolean(uf.pending) || fgtGate !== null} onClick={() => uf.requestFailover("FAILOVER")}>{failoverLabel}</M3Button>}
           {uf.sequenceOffered && <Box component="span" data-failover-action="FAILOVER_ALL_VIRTUAL_SYSTEMS" title={ALL_VIRTUAL_SYSTEMS_TOOLTIP}>
             <M3Button deviceJob emphasis="outlined" disabled={uf.busy || uf.armed || uf.sequenceRefused || !uf.idle || Boolean(uf.pending)}
               onClick={() => uf.requestFailover("FAILOVER_ALL_VIRTUAL_SYSTEMS")}>{allVirtualSystemsLabel(virtualSystems.length)}</M3Button></Box>}
         </Box>
       </Box>
+      {fgtGate && <Typography variant="caption" data-fgt-failover-gate sx={{ color: m3.onSurfaceVar }}>{fgtGate}</Typography>}
       {unit.refusalReason && <Typography color="error" data-unit-refusal title={unit.refusalReason}>{refusalWords(unit)}</Typography>}
       {unit.vendor === "fortinet" && <FgtExecutionSwitchControl onChanged={onRefreshUnits} />}
       {uf.executionDisabled
@@ -149,6 +154,7 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
     {!isVirtualSystem(unit) && virtualSystems.length > 0 && <Box component="section" aria-label="Virtual systems">
       <Typography variant="subtitle2">Virtual systems · {vsRows.length === virtualSystems.length ? chassisRollup(vsRows) : `${virtualSystems.length} virtual systems`}</Typography>
       {virtualSystems.map(vs => {
+        const now = new Date();
         const row = summaryRows.find(r => r.unitId === vs.unitId);
         const status = row?.readiness?.status ?? "UNKNOWN";
         const reason = reasonLine(row, vs.members ?? []);
@@ -157,7 +163,9 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
           <Typography variant="body2"><Chip size="small" label={status === "READY" ? "Ready" : status === "NOT_READY" ? "Not ready" : statusWord("UNKNOWN")}
             sx={{ mr: 1, bgcolor: status === "READY" ? m3.successContainer : status === "NOT_READY" ? m3.errorContainer : m3.scHigh,
               color: status === "READY" ? m3.onSuccessContainer : status === "NOT_READY" ? m3.onErrorContainer : m3.onSurfaceVar }} />
-            {row ? <>{reason.title ? `${reason.title} – ` : ""}{reason.headline}{reason.where ? ` – ${reason.where.text}` : ""}</> : "Readiness not read"}</Typography>
+            {row ? <>{reason.title ? `${reason.title} – ` : ""}{reason.headline}{reason.where ? ` – ${reason.where.text}` : ""}</> : "Readiness not read"}
+            <Typography component="span" variant="caption" data-vs-window-run sx={{ display: "block", color: m3.onSurfaceVar }}>
+              {row ? `${vsWindowWord(row)} · ${vsLastRunWord(row, now)}` : "Window not read; last run not read"}</Typography></Typography>
           <Button size="small" aria-label={`Open Virtual System · ${unitLabel(vs)}`} onClick={() => onSelectUnit(vs.unitId)} sx={{ textTransform: "none" }}>Open</Button>
         </Box>;
       })}
