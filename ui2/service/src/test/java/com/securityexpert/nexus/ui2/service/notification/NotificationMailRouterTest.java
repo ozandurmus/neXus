@@ -421,6 +421,14 @@ class NotificationMailRouterTest {
     }
 
     @Test
+    void combinedSectionOrderNamesEveryNotificationTypeExactlyOnce() {
+        assertEquals(new java.util.HashSet<>(NotificationRoute.TYPES), new java.util.HashSet<>(NotificationMailRouter.COMBINED_ORDER));
+        assertEquals(NotificationRoute.TYPES.size(), NotificationMailRouter.COMBINED_ORDER.size());
+        assertTrue(NotificationMailRouter.COMBINED_ORDER.indexOf("backup_failure")
+                < NotificationMailRouter.COMBINED_ORDER.indexOf("admin_event"), "most severe first");
+    }
+
+    @Test
     void mailModeDefaultsToCombinedAndRefusesUnknownValues() {
         assertFalse(settings(25).perTypeMail());
         assertEquals("combined", settings(25).mailMode());

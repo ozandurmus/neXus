@@ -80,6 +80,13 @@ describe("NotificationSettingsPanel", () => {
     await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ mail_mode: "per_type" })));
   });
 
+  it("shows the stored per_type mode as the current choice", async () => {
+    api.get.mockResolvedValue({ ...settings, mail_mode: "per_type" });
+    render(<NotificationSettingsPanel />);
+    expect(await screen.findByRole("radio", { name: "One mail per notification type" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "One combined mail per cycle (recommended)" })).not.toBeChecked();
+  });
+
   describe("relay credential", () => {
     // Built at runtime: a secret-shaped value must never be a literal in the tree.
     const planted = ["pw", Math.random().toString(36).slice(2), Date.now().toString(36)].join("-");

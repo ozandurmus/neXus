@@ -21,3 +21,5 @@ I5 merges now run in the cached Check Point proposal after the move pass; the ro
 2026-11-29 (G1044 D34): the Insights tab now answers a Palo Alto package in its own words: the service's `notEvaluable` list is drawn as a "Not evaluated for this package" block and a type not evaluated for the whole package shows "not evaluated" on its chip instead of a zero (design 3.1); the unsupported text is true for ASA and FortiGate; the client-composed I5/I7 caveats say the profile group and the log setting are compared for a Palo Alto package. Frontend only; the proposal panel is untouched. Automated validation only; nothing is REAL_ENV_VALIDATED.
 2026-11-29: insight list CSV export: route, CLI, button; automated validation only
 2026-11-29: insight I6 Overly broad from the stored permissiveness level; automated validation only
+
+2026-12-09: next phase design FROZEN (docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md, PO D1-D10); independent review POLICY_INSIGHTS_REVIEW_FABLE_2026_12_09.md. Next: S1 state/document repair, S2 real-environment run (PO present).
