@@ -125,7 +125,17 @@ public class RouLedgerAdmin {
         out.put("daysHeld", byDay.size());
         out.put("moreDays", Math.max(0, byDay.size() - days.size()));
         out.put("coverage", "UNKNOWN");
+        // The number of observed value sets held: a count only (no value is opened); null when it could not be read, which the screen prints as UNKNOWN.
+        Long valueSets = null;
+        try { valueSets = repository.countValueSets(scope); }
+        catch (RuntimeException failure) { LOG.log(System.Logger.Level.WARNING, "[ROU_LEDGER_SUMMARY] value set count unreadable (" + failure.getClass().getSimpleName() + ")"); }
+        out.put("valueSetsHeld", valueSets);
         return out;
+    }
+
+    /** Deletes the observed value sets of one scope on demand (PO Q6); returns the rows deleted. Nothing is decrypted or read. */
+    public long deleteValueSets(String actor, String scope) {
+        return repository.deleteValueSets(actor, scope);
     }
 
     /** What {@link #deleteUpload} did: the repository's closed word, and whether the day's coverage words were recomputed from the uploads that remain. */

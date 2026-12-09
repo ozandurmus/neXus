@@ -49,6 +49,9 @@ public final class PolicyPrivacy {
     private static final Set<String> MERGE_EQUIVALENCE = Set.of(PolicyReorder.EQUIVALENT, PolicyMerge.NOT_PROVEN);
 
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
+        // I14 (observed narrower): the proposal's own entries are plain observed values (prefixes, port ranges, reused object ids); a masked role
+        // gets only the counts that sit beside it (narrowToEntries, reuseObjects), never an entry (ROU-L11).
+        if (key.equals("narrowTo")) return Map.of();
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
         if (key.equals("recertification")) return maskRecertificationSeam(value);
@@ -223,7 +226,8 @@ public final class PolicyPrivacy {
         if (key.equals("hitSource")) return Set.of("device", "mds").contains(text) ? text : "UNKNOWN";
         if (key.equals("counterWindow")) return text.equals("Counter window unknown; first hit is not a counter start.")
             || text.matches("Counter window unknown; bounded above by rule age: [0-9]+ days\\.") ? text : "Counter window unknown.";
-        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
+        if (key.equals("narrowState")) return java.util.Arrays.stream(PolicyInsightsObservedNarrower.CellState.values()).anyMatch(w -> w.name().equals(text)) ? text : "UNKNOWN";
+        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";
 
         // Durable change proposals (PolicyProposalService, lane R-4): closed words and lifecycle times pass; every operator free text

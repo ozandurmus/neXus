@@ -233,6 +233,8 @@ class PolicyInsightsUnusedMemberWiringTest {
             (proxy, method, args) -> switch (method.getName()) {
                 case "usage" -> fake.usage((String) args[0]);
                 case "coverage" -> fake.coverage((String) args[0], (String) args[1]);
+                // The Insights read path reads the observed value sets for I14 as well; this fixture stores none.
+                case "uploadsSince", "valueSets" -> List.of();
                 default -> throw new AssertionError("the Insights read path called " + method.getName());
             });
     }
@@ -303,7 +305,7 @@ class PolicyInsightsUnusedMemberWiringTest {
 
     @Test void withoutALedgerNoI13AppearsAndTheTypeIsKnown() {
         assertTrue(PolicyInsights.TYPES.contains("I13"));
-        assertFalse(PolicyInsights.TYPES.contains("I14"));
+        assertTrue(PolicyInsights.TYPES.contains("I14"));
         var body = json(new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips).insights(SNAPSHOT, 0, "", "", 90).body());
         assertEquals(0, body.path("byType").path("I13").asInt());
         assertTrue(body.path("byType").has("I13"));

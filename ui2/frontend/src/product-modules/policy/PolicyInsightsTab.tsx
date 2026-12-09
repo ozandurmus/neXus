@@ -50,7 +50,7 @@ import {
   expiringChipLabel, formatProposalTitle, i9HorizonDays, i9SubKind, pageHorizonDays, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
-  matchesReviewFilter, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
+  matchesReviewFilter, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
   queueNotEvaluable, queueSubFilters, raiseText, recertificationBadgeMeta, recertificationOwnerHintLabel,
   removeBasketByRuleKeys, ruleKeyOf, saveBasket, saveChangeList,
   shadowSubKind, storedProposalToBasketItems, summarizeBasket, updateBasketItemReason, upsertBasketItems,
@@ -70,7 +70,7 @@ export { COVER_ACTION_WORDS, INSTALL_CAVEAT, TYPE_LABEL, TYPE_SUGGESTION, raiseT
 
 /** Policy Insights phases P1, P2 and Part R Lane R-2 (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2–§2.3): Action Queues, rule-key de-duplicated multi-select basket, warn-do-not-refuse options, and client draft proposal store. Read-only, stored evidence only; zero device contact. */
 const n = (value: number) => value.toLocaleString("en-US");
-export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13"];
+export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14"];
 export const INSIGHT_GRADES: readonly InsightGrade[] = ["PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"];
 const reasonClassWords = { LOGS: "traffic logs could decide", COLLECTION: "a new collection could decide", NOT_RESOLVABLE: "nothing in this design can decide" } as const;
 
@@ -1623,6 +1623,16 @@ export function PolicyInsightsTab({
                 Score {typeof c.permissivenessScore === "number" ? formatCount(c.permissivenessScore) : "UNKNOWN"} ({String(c.permissivenessLevel ?? "High")}): {reasonsCapped.shown.join(", ")}
                 {reasonsCapped.moreLabel && <Box component="span" data-more-count sx={{ ml: 0.5, color: m3.onSurfaceVar }}>{reasonsCapped.moreLabel}</Box>}
               </Typography>
+            ) : insight.insightType === "I14" ? (
+              <Box data-observed-narrower>
+                <Typography variant="body2">Observed narrower (I14) · {observedNarrowerSummary(insight)}</Typography>
+                {observedNarrowerEntries(insight).map(group => {
+                  const capped = formatCappedItems(group.items, 5);
+                  return <Typography key={group.dimension} variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
+                    {group.dimension}: {capped.shown.join(", ")}{capped.moreLabel && <Box component="span" data-more-count sx={{ ml: 0.5 }}>{capped.moreLabel}</Box>}
+                  </Typography>;
+                })}
+              </Box>
             ) : (
               <Typography variant="body2">
                 Unused cell member (I13){typeof c.notSeenCoveredDays === "number" && typeof c.coveredDays === "number"

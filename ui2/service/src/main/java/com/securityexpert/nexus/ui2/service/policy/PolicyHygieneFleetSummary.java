@@ -28,6 +28,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class PolicyHygieneFleetSummary {
     private static final System.Logger LOG = System.getLogger(PolicyHygieneFleetSummary.class.getName());
+    /** The default "unused for N days" threshold; the summary itself uses the stored operator setting ({@code PolicyQueryService#unusedDays}). */
     public static final int DAYS = 90;
     /** Counted classes in display order; {@code unknown} is reported beside them, not among them. */
     public static final List<String> COUNTED = List.of("shadowed", "conflict", "disabled", "unused", "expired", "broad");
@@ -152,11 +153,11 @@ public class PolicyHygieneFleetSummary {
     }
 
     /**
-     * What a stored count was computed from: the snapshots, the HA pairing and the expiring horizon (a changed setting is a
-     * different analysis, so every count is recomputed and shown as PENDING until it is).
+     * What a stored count was computed from: the snapshots, the HA pairing, the expiring horizon and the unused-days threshold (a
+     * changed setting is a different analysis, so every count is recomputed and shown as PENDING until it is).
      */
-    private static String fingerprint(Container container, HaPolicyPairing.Result match, int horizonDays) {
-        String base = container.fingerprint() + "horizon=" + horizonDays + ";";
+    private static String fingerprint(Container container, HaPolicyPairing.Result match, int horizonDays, int unusedDays) {
+        String base = container.fingerprint() + "horizon=" + horizonDays + ";unused=" + unusedDays + ";";
         if (match == null) return base;
         return base + "ha=" + match.pairRef() + "|" + match.outcome() + "|" + match.reason();
     }
@@ -199,10 +200,10 @@ public class PolicyHygieneFleetSummary {
         Set<String> activeKeys = new HashSet<>();
         for (var c : all) activeKeys.add(c.key());
         entries.keySet().retainAll(activeKeys);
-        int horizonDays = policies.expiringHorizonDays();
+        int horizonDays = policies.expiringHorizonDays(), unusedDays = policies.unusedDays();
         // The omitted peer member is still analysed: its hit counters are member-specific evidence the summary must not drop.
         for (var container : all) {
-            String fp = fingerprint(container, pairs.match(container), horizonDays);
+            String fp = fingerprint(container, pairs.match(container), horizonDays, unusedDays);
             var known = entries.get(container.key());
             if (known != null && known.fingerprint().equals(fp)) continue;
             try {
@@ -214,7 +215,7 @@ public class PolicyHygieneFleetSummary {
                 for (var meta : container.snapshots()) {
                     var snapshot = policies.find(meta.id());
                     if (snapshot.isEmpty()) throw new IllegalStateException("Snapshot is no longer stored");
-                    var report = policies.hygieneReport(snapshot.get(), DAYS);
+                    var report = policies.hygieneReport(snapshot.get(), unusedDays);
                     // The setting changed while this container was analysed: drop the pass, the next tick runs under one horizon.
                     if (report.expiringHorizonDays() != horizonDays) throw new IllegalStateException("Expiring horizon changed during the analysis");
                     report.classes().forEach((c, n) -> total.merge(c, n, Integer::sum));
@@ -245,7 +246,7 @@ public class PolicyHygieneFleetSummary {
         Map<String, Integer> totals = new LinkedHashMap<>();
         COUNTED.forEach(c -> totals.put(c, 0)); totals.put("unknown", 0);
         Map<String, Integer> totalUnknownReasons = new HashMap<>(), totalBlockerReasons = new HashMap<>();
-        int horizonDays = policies.expiringHorizonDays();
+        int horizonDays = policies.expiringHorizonDays(), unusedDays = policies.unusedDays();
         Map<String, Integer> peerTotals = new LinkedHashMap<>(); peerTotals.put("unused", 0); peerTotals.put("unknown", 0);
         int rules = 0, pending = 0;
         // "Expired" splits into ended and ending soon; the split is claimed only when every READY row carries it (never zeros for a missing one).
@@ -260,7 +261,7 @@ public class PolicyHygieneFleetSummary {
         for (var container : all) {
             if (pairs.isOmittedDuplicate(container)) continue;
             var match = pairs.match(container);
-            String fp = fingerprint(container, match, horizonDays);
+            String fp = fingerprint(container, match, horizonDays, unusedDays);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("sourceId", container.sourceId()); row.put("sourceName", container.sourceName()); row.put("vendor", container.vendor());
             row.put("containerId", container.containerId()); row.put("containerName", container.containerName());
@@ -276,7 +277,7 @@ public class PolicyHygieneFleetSummary {
             Container peer = peerSlot == null ? null : bySlot.get(peerSlot);
             Entry peerEntry = peer == null ? null : entries.get(peer.key());
             boolean peerCurrent = peerSlot == null
-                || (peer != null && peerEntry != null && peerEntry.fingerprint().equals(fingerprint(peer, pairs.match(peer), horizonDays)));
+                || (peer != null && peerEntry != null && peerEntry.fingerprint().equals(fingerprint(peer, pairs.match(peer), horizonDays, unusedDays)));
             if (entry == null || !entry.fingerprint().equals(fp) || !peerCurrent) {
                 row.put("state", "PENDING"); pending++;
             } else {
@@ -324,7 +325,7 @@ public class PolicyHygieneFleetSummary {
         }
         // totals = sum of the row counts + these peer-member hit-counter findings (listed per row as peerMemberSpecific).
         body.put("peerMemberSpecificTotals", peerTotals); body.put("rules", rules); body.put("pending", pending);
-        body.put("days", DAYS); body.put("expiringHorizonDays", horizonDays);
+        body.put("days", unusedDays); body.put("expiringHorizonDays", horizonDays);
         body.put("unknownReasons", ranked(totalUnknownReasons)); body.put("blockerReasons", ranked(totalBlockerReasons));
         if (pairs.available()) {
             body.put("haPairsCountedOnce", pairs.countedOnce());

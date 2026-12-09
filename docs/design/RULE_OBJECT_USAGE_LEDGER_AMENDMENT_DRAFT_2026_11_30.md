@@ -452,7 +452,7 @@ the contract wording: "Not seen in the covered period. This is not proof that th
 | L6 | Coverage engine: rule-day words, enforcing gateways, vendor log tables | Tests for ROU-L4, ROU-L5, ROU-L8, ROU-L9 | Opus |
 | L7 | Whole-policy object-level mode (section 8) | Amended ROU-8 fixture green (ROU-L10) | Fable |
 | L8 | UI: two labelled columns, rule detail per object, ledger screen, aiview allowlist | Render harness + privacy gate + ROU-L11 tests | Fable |
-| L9 | Insights I13 and I14 from the ledger | `PolicyInsights` TYPES extended; tests for D1 gating | Fable |
+| L9 | Insights I13 and I14 from the ledger. **I13 and I14 delivered** (automated tests only, not real-environment validated): the day intake keeps the observed value sets sealed per rule and cell (cap `VALUE_SET_MAX_ENTRIES` = 200 ranges, provisional); I14 needs `MIN_VALUE_SET_DAYS` = 30 covered days of them (provisional) and proposes at most 10 replacement entries; both limits become runtime settings in a follow-up (guarded allowlist) | `PolicyInsights` TYPES extended; tests for D1 gating | Fable |
 | L10 | Real environment: one-month backfill plus 14 daily uploads by an operator; aiview review | MATCH / MISMATCH counts for 20 objects checked by the firewall team; status REAL_ENV_VALIDATED | operator |
 | L11 | Counter coverage (section 5 items 2-3), after the counter-samples contract freezes | Tests for ROU-L13 | Fable |
 

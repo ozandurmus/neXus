@@ -123,6 +123,7 @@ public final class PolicyRoutes {
             // the gateway day calendar (section 13) and the gateway alias table (writes are security_admin only, checked again in the controller).
             Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/uploads", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/uploads/remove", ActionRegistry.POLICY_OFFLINE_WRITE),
+        Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/value-sets/remove", ActionRegistry.POLICY_OFFLINE_WRITE),
             // The ledger's upload limits (rows and decompressed bytes per file; PO 2026-12-02 "configurable, not constant"): a literal
             // global path, never a policy wildcard. The read is the summary's right; the write is the ledger's upload role set and the
             // controller checks security_admin again (the way a gateway alias is confirmed).

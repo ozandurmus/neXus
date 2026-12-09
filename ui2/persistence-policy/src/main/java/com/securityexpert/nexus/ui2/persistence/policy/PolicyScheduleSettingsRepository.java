@@ -8,17 +8,19 @@ import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /**
- * The policy schedule settings row (V360): how many days ahead a schedule end counts as "expiring". One row, default 14,
- * allowed 1 to 90 (the table's CHECK is the last guard; the service validates first). A write goes through
+ * The policy schedule and hygiene settings row (V360, V364): how many days ahead a schedule end counts as "expiring" (default
+ * 14, allowed 1 to 90) and after how many days without a hit a rule counts as "unused" (default 90, allowed 1 to 3650). One
+ * row (the table's CHECKs are the last guard; the service validates first). A write goes through
  * {@link AuditedTransactionBoundary}, so the V360 audit trigger records the actor and the old and new value.
  */
 public final class PolicyScheduleSettingsRepository {
     /** The audit action id of every write ({@code app.action_id}); the same id the action registry carries. */
     public static final String WRITE_ACTION = "policy_schedule_settings_write";
     public static final int DEFAULT_EXPIRING_HORIZON_DAYS = 14, MIN_EXPIRING_HORIZON_DAYS = 1, MAX_EXPIRING_HORIZON_DAYS = 90;
+    public static final int DEFAULT_UNUSED_DAYS = 90, MIN_UNUSED_DAYS = 1, MAX_UNUSED_DAYS = 3650;
 
-    /** {@code updatedAt} and {@code updatedBy} are null for a database that holds no row (the default then applies). */
-    public record Settings(int expiringHorizonDays, Instant updatedAt, String updatedBy) {}
+    /** {@code updatedAt} and {@code updatedBy} are null for a database that holds no row (the defaults then apply). */
+    public record Settings(int expiringHorizonDays, int unusedDays, Instant updatedAt, String updatedBy) {}
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
@@ -32,28 +34,37 @@ public final class PolicyScheduleSettingsRepository {
         return transactions.inTransaction(PolicyScheduleSettingsRepository::select);
     }
 
-    /** Stores the horizon (one statement; the caller has validated the range) and returns the stored row. */
-    public Settings write(String actorFingerprint, int expiringHorizonDays) {
-        if (expiringHorizonDays < MIN_EXPIRING_HORIZON_DAYS || expiringHorizonDays > MAX_EXPIRING_HORIZON_DAYS) {
+    /**
+     * Stores the given values in one statement (the caller has validated the ranges); a null value keeps what the row holds (the
+     * default on a database without a row) and returns the stored row.
+     */
+    public Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays) {
+        if (expiringHorizonDays == null && unusedDays == null) throw new IllegalArgumentException("no setting to write");
+        if (expiringHorizonDays != null && (expiringHorizonDays < MIN_EXPIRING_HORIZON_DAYS || expiringHorizonDays > MAX_EXPIRING_HORIZON_DAYS)) {
             throw new IllegalArgumentException("expiring_horizon_days out of range");
         }
+        if (unusedDays != null && (unusedDays < MIN_UNUSED_DAYS || unusedDays > MAX_UNUSED_DAYS)) {
+            throw new IllegalArgumentException("unused_days out of range");
+        }
         return audited.inTransaction(actorFingerprint, WRITE_ACTION, dsl -> {
-            dsl.execute("insert into policy_schedule_settings(settings_id, expiring_horizon_days, updated_at, updated_by) "
-                    + "values ('default', {0}, now(), {1}) on conflict (settings_id) do update set "
-                    + "expiring_horizon_days = excluded.expiring_horizon_days, updated_at = now(), "
-                    + "updated_by = excluded.updated_by", expiringHorizonDays, actorFingerprint);
+            dsl.execute("insert into policy_schedule_settings(settings_id, expiring_horizon_days, unused_days, updated_at, updated_by) "
+                    + "values ('default', coalesce(cast({0} as integer), " + DEFAULT_EXPIRING_HORIZON_DAYS + "), "
+                    + "coalesce(cast({1} as integer), " + DEFAULT_UNUSED_DAYS + "), now(), {2}) on conflict (settings_id) do update set "
+                    + "expiring_horizon_days = coalesce(cast({0} as integer), policy_schedule_settings.expiring_horizon_days), "
+                    + "unused_days = coalesce(cast({1} as integer), policy_schedule_settings.unused_days), "
+                    + "updated_at = now(), updated_by = excluded.updated_by", expiringHorizonDays, unusedDays, actorFingerprint);
             return select(dsl);
         });
     }
 
     private static Settings select(org.jooq.DSLContext dsl) {
-        return dsl.fetchOptional("select expiring_horizon_days, updated_at, updated_by from policy_schedule_settings "
+        return dsl.fetchOptional("select expiring_horizon_days, unused_days, updated_at, updated_by from policy_schedule_settings "
                 + "where settings_id = 'default'")
                 .map(r -> {
                     OffsetDateTime at = r.get("updated_at", OffsetDateTime.class);
-                    return new Settings(r.get("expiring_horizon_days", Integer.class), at == null ? null : at.toInstant(),
+                    return new Settings(r.get("expiring_horizon_days", Integer.class), r.get("unused_days", Integer.class), at == null ? null : at.toInstant(),
                             r.get("updated_by", String.class));
                 })
-                .orElse(new Settings(DEFAULT_EXPIRING_HORIZON_DAYS, null, null));
+                .orElse(new Settings(DEFAULT_EXPIRING_HORIZON_DAYS, DEFAULT_UNUSED_DAYS, null, null));
     }
 }

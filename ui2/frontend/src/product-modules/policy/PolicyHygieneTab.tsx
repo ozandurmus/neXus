@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { DEFAULT_THRESHOLD_NOTE, useUnusedDays } from "./unusedDaysSetting";
 import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays, horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
 import { Box, Button, Chip, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { downloadPolicyHygiene, getPolicyHygiene, getPolicyRule, type PolicyHygieneCoverage, type PolicyHygienePage, type PolicyRuleDetail } from "../../auth/adminApi";
@@ -79,19 +80,23 @@ export function hygieneReasonBreakdown(rows: PolicyHygienePage["rows"], policyWi
 export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = "", vendor }: { policy: string; openRule: (id: string, days: number) => void; openObject: (id: string) => void; initialClass?: string; vendor?: string }) {
   const hitsNotReadName = hitsNotReadVendorName(vendor);
   const [data, setData] = useState<PolicyHygienePage | null>(null), [error, setError] = useState("");
-  const [findingClass, setClass] = useState(classes.includes(initialClass) ? initialClass : ""), [severity, setSeverity] = useState(""), [days, setDays] = useState(90), [page, setPage] = useState(0);
+  const [findingClass, setClass] = useState(classes.includes(initialClass) ? initialClass : ""), [severity, setSeverity] = useState(""), [page, setPage] = useState(0);
+  // The threshold starts from the stored setting (read once by the Policy screen); typing in the field overrides it for this tab.
+  const setting = useUnusedDays();
+  const [daysOverride, setDays] = useState<number | null>(null);
+  const days = daysOverride ?? setting.days;
   const [revision, setRevision] = useState(0), [exporting, setExporting] = useState(false);
   const [pair, setPair] = useState<{ covered: string; covering: string } | null>(null);
   const validDays = Number.isInteger(days) && days >= 1 && days <= 36500;
   useEffect(() => {
     let active = true; setData(null); setError(""); setPair(null);
-    if (!policy || !validDays) return;
+    if (!policy || !validDays || !setting.loaded) return;
     getPolicyHygiene(policy, page, findingClass, severity, days).then(result => {
       if (!Array.isArray(result.rows) || !result.counts) throw new Error("Invalid hygiene response");
       if (active) setData(result);
     }).catch(failure => { if (active) setError(policyFailureText(failure, "Hygiene could not be loaded.")); });
     return () => { active = false; };
-  }, [policy, page, findingClass, severity, days, revision, validDays]);
+  }, [policy, page, findingClass, severity, days, revision, validDays, setting.loaded]);
   const exportCsv = async () => {
     setExporting(true); setError("");
     try {
@@ -160,6 +165,7 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
         onChange={e => { setDays(Number(e.target.value)); setPage(0); }} inputProps={{ min: 1, max: 36500 }} />
       <Button disabled={!data || exporting || !validDays} onClick={() => void exportCsv()}>{exporting ? "Exporting…" : "Export hygiene CSV"}</Button>
     </Stack>
+    {setting.isDefault && daysOverride === null && !hitsNotReadName && <Typography role="status" variant="caption" display="block" sx={{ mb: 1 }} data-testid="unused-days-default-note">{DEFAULT_THRESHOLD_NOTE}</Typography>}
     {hitsNotReadName && findingClass === "unused" && <Typography role="status" variant="caption" display="block" sx={{ mb: 1, color: m3.warningInk }}>
       The unused class needs hit counters; none are read for {hitsNotReadName} in this phase, so its rules are UNKNOWN, not unused.</Typography>}
     {error && <Box role="alert">{error}<Button onClick={() => setRevision(n => n + 1)}>Retry hygiene</Button></Box>}

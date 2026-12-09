@@ -57,11 +57,11 @@ class PolicyScheduleSettingsRepositoryTest {
             fixture.runFlyway();
             var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
             for (int days : new int[] {1, 30, 90}) {
-                assertEquals(days, repository.write("actor-synthetic", days).expiringHorizonDays());
+                assertEquals(days, repository.write("actor-synthetic", days, null).expiringHorizonDays());
                 assertEquals(days, repository.read().expiringHorizonDays());
             }
-            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 0));
-            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 91));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 0, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 91, null));
             try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
                 try (ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'policy_schedule_settings' "
                         + "and actor_fingerprint = 'actor-synthetic' and action_id = 'policy_schedule_settings_write'")) {
@@ -84,18 +84,56 @@ class PolicyScheduleSettingsRepositoryTest {
         try (var fixture = Ui2PostgresFixture.create("policy_schedule_settings_rerun")) {
             fixture.runFlyway();
             var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-            repository.write("actor-synthetic", 45);
-            String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V360__policy_schedule_settings.sql"));
-            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
-                db.setAutoCommit(false);
-                st.execute(script);
-                st.execute(script);   // the dry run runs the file twice inside one rolled-back transaction
-                db.rollback();
-                st.execute(script);
-                db.commit();
+            repository.write("actor-synthetic", 45, 200);
+            for (String file : new String[] {"V360__policy_schedule_settings.sql", "V364__policy_unused_days_setting.sql"}) {
+                String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve(file));
+                try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                    db.setAutoCommit(false);
+                    st.execute(script);
+                    st.execute(script);   // the dry run runs the file twice inside one rolled-back transaction
+                    db.rollback();
+                    st.execute(script);
+                    db.commit();
+                }
             }
             assertEquals(45, repository.read().expiringHorizonDays(), "ON CONFLICT DO NOTHING keeps the operator's value");
+            assertEquals(200, repository.read().unusedDays(), "the V364 file keeps the operator's value too");
             assertEquals("actor-synthetic", repository.read().updatedBy());
+        }
+    }
+
+    @Test
+    void theUnusedDaysThresholdIsSeededAtNinetyRangedOneToThirtySixFiftyAndWrittenAuditedWithoutTouchingTheHorizon() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_unused_days_setting")) {
+            fixture.runFlyway();
+            var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(90, repository.read().unusedDays(), "the default is today's 90, so nothing changes until an operator edits it");
+            assertEquals(14, repository.read().expiringHorizonDays());
+            for (int days : new int[] {1, 365, 3650}) {
+                var written = repository.write("actor-synthetic", null, days);
+                assertEquals(days, written.unusedDays());
+                assertEquals(14, written.expiringHorizonDays(), "a one-key write keeps the other value");
+            }
+            var both = repository.write("actor-synthetic", 30, 120);
+            assertEquals(30, both.expiringHorizonDays());
+            assertEquals(120, both.unusedDays());
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, 0));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, 3651));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null));
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                for (String bad : new String[] {
+                        "update policy_schedule_settings set unused_days = 0",
+                        "update policy_schedule_settings set unused_days = 3651",
+                        "update policy_schedule_settings set unused_days = null"}) {
+                    assertThrows(SQLException.class, () -> st.execute(bad), bad);
+                }
+                try (ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'policy_schedule_settings' "
+                        + "and actor_fingerprint = 'actor-synthetic' and action_id = 'policy_schedule_settings_write'")) {
+                    rs.next();
+                    assertEquals(4, rs.getInt(1), "one audit row per write");
+                }
+            }
+            assertEquals(120, repository.read().unusedDays(), "a refused change leaves the stored value");
         }
     }
 
@@ -111,8 +149,13 @@ class PolicyScheduleSettingsRepositoryTest {
             assertEquals(Duration.ofDays(21), service.expiringHorizon());
             assertTrue(service.update("actor-synthetic", Map.of("expiring_horizon_days", 21)).isOk());
             assertEquals(400, service.update("actor-synthetic", Map.of("expiring_horizon_days", 91)).refusal().status());
+            assertEquals(90, service.unusedDays());
+            assertTrue(service.update("actor-synthetic", Map.of("unused_days", 180)).isOk());
+            assertEquals(180, service.unusedDays());
+            assertEquals(21, service.expiringHorizon().toDays(), "the horizon is kept");
+            assertEquals(400, service.update("actor-synthetic", Map.of("unused_days", 3651)).refusal().status());
             try (var db = fixture.migrateConnection()) {
-                assertEquals(1, auditRows(db, "policy_schedule_settings_write"), "the repeated value wrote nothing");
+                assertEquals(2, auditRows(db, "policy_schedule_settings_write"), "the repeated value wrote nothing: one horizon write and one threshold write");
             }
         }
     }

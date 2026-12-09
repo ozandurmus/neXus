@@ -17,6 +17,7 @@ import { ruleTimeWords, scheduleDate } from "./policyRuleTime";
 import { ZONE_UNKNOWN_STATUS_SENTENCE } from "./scheduleStateWords";
 import { ScheduleStateLine } from "./ScheduleStateLine";
 import { ColumnDetail } from "../../ui-kit/DataTable";
+import { useUnusedDays } from "./unusedDaysSetting";
 import { fitColumns, useElementWidth, type ColumnPriority } from "../../ui-kit/fitColumns";
 
 /**
@@ -455,7 +456,7 @@ function LedgerCard({ rule, ledger, cardSx, cardTitle, big }: { rule: PolicyRule
 }
 /** The evidence cards: usage, permissiveness, hygiene, schedule. Each UNKNOWN says why. */
 export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), vendor, ledger = LEDGER_UNAVAILABLE }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date; vendor?: string; ledger?: RuleLedgerLoad }) {
-  const usage = usageWords(rule, now, 90, vendor), permissive = permissivenessWords(rule);
+  const usage = usageWords(rule, now, useUnusedDays().days, vendor), permissive = permissivenessWords(rule);
   const status = rule.timeStatus ?? "unknown";
   const zoneUnknown = status === "unknown" && rule.timeStatusReason === "TIMEZONE_UNKNOWN";
   const findings = rule.hygiene?.findings ?? [];
@@ -587,8 +588,8 @@ const line2Wrap = { ...line2, whiteSpace: "normal", display: "-webkit-box", Webk
 /** The token the masked view (AIView) writes in place of a value it withholds (`PolicyPrivacy`); never a real comment. */
 const WITHHELD = "Withheld in AIView";
 /** The rule table's columns for one render context. Built once per change of its inputs (see {@link PolicyRuleTable}), so the memoised rows share them. */
-function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor, ledger }: {
-  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string; ledger: RuleLedgerLoad;
+function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor, ledger, staleDays }: {
+  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string; ledger: RuleLedgerLoad; staleDays: number;
 }): Column[] {
   const cell = (key: "source" | "destination" | "service" | "application") => (rule: PolicyRule, api: { open: () => void }) => <CompactCell cell={rule[key]} objects={objects} openObject={openObject} onMore={api.open} />;
   // Widths at 1440 (N4): the object columns get the room, the action and the number give it up; a short header word where
@@ -611,7 +612,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
     ...(showApplication ? [{ key: "application", priority: 2, label: "Application", short: "Apps", width: "7%", cell: cell("application") } as Column] : []),
     { key: "action", priority: 1, label: "Action", width: "5%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
     { key: "usage", priority: 2, label: "Hits and last hit (counter)", short: COUNTER_HEADER, width: showApplication ? "9%" : "10%", cell: rule => {
-      const usage = usageWords(rule, now, 90, vendor);
+      const usage = usageWords(rule, now, staleDays, vendor);
       const tone = usage.state === "stale" ? m3.warningInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
       return <Box title={usage.detail} data-usage-state={usage.state} sx={{ minWidth: 0 }}>
         <Box component="span" data-field="hits" sx={{ display: "block", fontSize: 12.5, fontWeight: usage.state === "unknown" || usage.state === "not-collected" ? 600 : 500, fontVariantNumeric: "tabular-nums", color: usage.state === "unknown" || usage.state === "not-collected" ? m3.neutralInk : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -714,7 +715,8 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
     onSelect: (id: string) => latest.current.onSelect(id),
   }), [Boolean(openHygiene)]);
   const showApplication = metadata.vendor === "PAN" || sections.some(section => section.rules.some(rule => rule.application.refs.length > 0));
-  const allColumns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor, ledger }), [showApplication, objects, stable, now, metadata.vendor, ledger]);
+  const staleDays = useUnusedDays().days;
+  const allColumns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor, ledger, staleDays }), [showApplication, objects, stable, now, metadata.vendor, ledger, staleDays]);
   // fitColumns pilot (UI design language v2): priority-2 columns leave the row when the table is compact, priority-3 ones
   // are never row columns; both are listed in the open rule's detail. Unmeasured (no layout) shows every priority 1-2 column.
   const tableBox = useRef<HTMLDivElement>(null);

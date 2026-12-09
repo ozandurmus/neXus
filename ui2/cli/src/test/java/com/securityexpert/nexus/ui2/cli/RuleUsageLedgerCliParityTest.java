@@ -47,6 +47,7 @@ class RuleUsageLedgerCliParityTest {
         table.put("POST " + BASE + "/gateway-aliases/remove", new String[] {"rou-ledger-alias-remove", POLICY, ALIAS});
         table.put("POST " + BASE + "/uploads", new String[] {"rou-ledger-upload", POLICY, csv.toString(), "rule=rule", "device=gw", "time=first"});
         table.put("POST " + BASE + "/uploads/remove", new String[] {"rou-ledger-upload-delete", POLICY, UPLOAD});
+        table.put("POST " + BASE + "/value-sets/remove", new String[] {"rou-ledger-value-sets-delete", POLICY});
         return table;
     }
 
@@ -120,7 +121,7 @@ class RuleUsageLedgerCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands(csv(home));
         List<String> routes = controllerRoutes();
-        assertEquals(6, routes.size(), "the controller's mapping count changed; extend RuleUsageLedgerCli and this table: " + routes);
+        assertEquals(7, routes.size(), "the controller's mapping count changed; extend RuleUsageLedgerCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) assertTrue(table.containsKey(route), "the controller route " + route + " has no command in this test's mapping table");
         for (String row : table.keySet()) assertTrue(routes.contains(row), "the mapping table names " + row + " but the controller has no such route");
@@ -173,6 +174,7 @@ class RuleUsageLedgerCliParityTest {
                     one(cli, seen, "rou-ledger-alias-confirm", POLICY, "GW-LOG-1", "device-synthetic-1").body());
             assertEquals("{\"aliasId\":\"" + ALIAS + "\"}", one(cli, seen, "rou-ledger-alias-remove", POLICY, ALIAS).body());
             assertEquals("{\"uploadId\":\"" + UPLOAD + "\"}", one(cli, seen, "rou-ledger-upload-delete", POLICY, UPLOAD).body());
+            assertEquals("", one(cli, seen, "rou-ledger-value-sets-delete", POLICY).body());
             Seen upload = one(cli, seen, "rou-ledger-upload", POLICY, csv.toString(), "rule=rule", "device=gw", "time=first");
             assertTrue(upload.contentType().startsWith("multipart/form-data; boundary="));
             int mapping = upload.body().indexOf("name=\"mapping\""), file = upload.body().indexOf("name=\"file\"");
@@ -226,6 +228,8 @@ class RuleUsageLedgerCliParityTest {
                 new String[] {"rou-ledger-upload-delete", POLICY},
                 new String[] {"rou-ledger-upload-delete", POLICY, "not-an-id"},
                 new String[] {"rou-ledger-upload-delete", POLICY, UPLOAD, "extra"},
+                new String[] {"rou-ledger-value-sets-delete"},
+                new String[] {"rou-ledger-value-sets-delete", POLICY, "extra"},
                 new String[] {"rou-ledger-upload", POLICY},
                 new String[] {"rou-ledger-upload", POLICY, csv.toString()},
                 new String[] {"rou-ledger-upload", POLICY, csv.toString(), "norule"},

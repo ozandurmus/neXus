@@ -15,6 +15,7 @@ import {
 import { policyFailureText } from "./PolicyRuleViewer";
 import { RuleUsageLedgerLimitsControl } from "./RuleUsageLedgerLimitsControl";
 import { RuleUsageLedgerRetentionControl } from "./RuleUsageLedgerRetentionControl";
+import { RuleUsageLedgerValueSets } from "./RuleUsageLedgerValueSets";
 
 type Mapping = Partial<Record<LedgerField, string>>;
 const reasons = (counts: Record<string, number>) => Object.entries(counts).filter(([, n]) => n > 0).map(([word, n]) => `${n} ${ledgerRowReason(word)}`);
@@ -238,6 +239,7 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
     {!summary && !failure && <Typography role="status" sx={{ mt: 1 }}>Reading the daily uploads…</Typography>}
     {summary && <>
       <Typography sx={{ mt: 1 }} data-ledger-days-held>{summary.daysHeld === 0 ? "No day is held for this policy yet." : `${plural(summary.daysHeld, "day", "days")} held for this policy`} · rule coverage of the held days: <strong data-ledger-coverage>{summary.coverage}</strong></Typography>
+      <RuleUsageLedgerValueSets policy={policy} held={summary.valueSetsHeld} canManage={summary.canManage} onChanged={reread} />
       {summary.days.length > 0 && <Box sx={{ overflow: "auto" }}>
         <Table size="small" aria-label="Days held by the ledger">
           <TableHead><TableRow>

@@ -168,8 +168,8 @@ final class NexusSessionCli {
         System.out.println("  change-feed-settings                           Changes screen settings: stale-read window, default range, longest range, failed-read look-back");
         System.out.println("  change-feed-settings-set <key>=N|default ...   security_admin (audited), any subset: stale_after_hours 6-720 (default 48), default_range_hours 1-168 (24),");
         System.out.println("                                                 max_range_days 1-31 (31), failure_lookback_days 1-31 (7); the default range may not exceed the longest range");
-        System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14)");
-        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default   security_admin (audited); default sets 14 days");
+        System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14) and after how many days without a hit a rule counts as unused (1 to 3650, default 90)");
+        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default   security_admin (audited); either key or both; default sets 14 and 90 days");
         OverviewAttentionSettingsCli.printUsage();
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
@@ -473,7 +473,7 @@ final class NexusSessionCli {
                 case "overview-attention-settings", "overview-attention-settings-set" -> new OverviewAttentionSettingsCli(this).run(args);
                 case "policy-schedule-settings" -> print(call("GET", POLICY_SCHEDULE_SETTINGS, null));
                 case "policy-schedule-settings-set" -> {
-                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default");
+                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default");
                     yield print(call("PUT", POLICY_SCHEDULE_SETTINGS, policyScheduleSettingsBody(args)));
                 }
                 case "snmp-polling" -> print(call("GET", SNMP_POLLING, null));
@@ -1254,20 +1254,31 @@ final class NexusSessionCli {
     static final String POLICY_SCHEDULE_SETTINGS = "/api/v2/policy/schedule-settings";
     /** The default expiring horizon the service declares ({@code default_days}); {@code default} on the command line sends it. */
     static final int POLICY_SCHEDULE_DEFAULT_DAYS = 14;
+    /** The default "unused for N days" threshold the service declares ({@code unused_default_days}). */
+    static final int POLICY_UNUSED_DEFAULT_DAYS = 90;
 
     /**
-     * {@code policy-schedule-settings-set expiring_horizon_days=N|default}: the one documented key; a run of digits is a JSON
-     * number, {@code default} sends 14, any other value is sent as a string and refused by the service with the allowed range
-     * in its words (1 to 90). Any other key is usage, never a call.
+     * {@code policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default}: either key or both, each once;
+     * a run of digits is a JSON number, {@code default} sends the default (14 and 90 days), any other value is sent as a string
+     * and refused by the service with the allowed range in its words (1 to 90 and 1 to 3650). Any other key, a repeated key or
+     * no key is usage, never a call.
      */
     static String policyScheduleSettingsBody(String[] args) {
-        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default";
-        if (args.length != 2) throw new UsageException(usage);
-        int eq = args[1].indexOf('=');
-        if (eq <= 0 || !args[1].substring(0, eq).equals("expiring_horizon_days")) throw new UsageException(usage + ", got: " + args[1]);
-        String value = args[1].substring(eq + 1).strip();
-        if (value.equals("default")) return "{\"expiring_horizon_days\":" + POLICY_SCHEDULE_DEFAULT_DAYS + "}";
-        return "{\"expiring_horizon_days\":" + (value.matches("[0-9]{1,9}") ? value : "\"" + escape(value) + "\"") + "}";
+        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default and/or unused_days=N|default";
+        if (args.length < 2 || args.length > 3) throw new UsageException(usage);
+        java.util.LinkedHashMap<String, String> typed = new java.util.LinkedHashMap<>();
+        for (int i = 1; i < args.length; i++) {
+            int eq = args[i].indexOf('=');
+            String key = eq > 0 ? args[i].substring(0, eq) : "";
+            if (!key.equals("expiring_horizon_days") && !key.equals("unused_days")) throw new UsageException(usage + ", got: " + args[i]);
+            if (typed.containsKey(key)) throw new UsageException(usage + ", " + key + " given twice");
+            String value = args[i].substring(eq + 1).strip();
+            int fallback = key.equals("unused_days") ? POLICY_UNUSED_DEFAULT_DAYS : POLICY_SCHEDULE_DEFAULT_DAYS;
+            typed.put(key, value.equals("default") ? String.valueOf(fallback) : value.matches("[0-9]{1,9}") ? value : "\"" + escape(value) + "\"");
+        }
+        StringBuilder body = new StringBuilder("{");
+        typed.forEach((key, value) -> body.append(body.length() > 1 ? "," : "").append('"').append(key).append("\":").append(value));
+        return body.append('}').toString();
     }
 
     /** Administration > SNMP polling ({@code snmp-polling} / {@code snmp-polling-set}; security_admin). */

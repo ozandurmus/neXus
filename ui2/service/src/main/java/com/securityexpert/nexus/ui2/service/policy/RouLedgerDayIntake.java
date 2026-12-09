@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository;
+import com.securityexpert.nexus.ui2.persistence.rouledger.ObservedValueSetSealer;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.DailyRow;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Dimension;
@@ -39,6 +40,7 @@ import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Up
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.UploadOutcome;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.UploadResult;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.UsageRow;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.ValueSetRow;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
@@ -66,8 +68,12 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * in one transaction (D2, ROU-L2).</li>
  * </ul>
  *
- * <p>Out of this step: the S2 marginals variant and the source collapse prefix (the PO is still designing the volume method) and the
- * observed value sets (no narrowing insight reads them yet), so an upload stores no value set.</p>
+ * <p><b>Observed value sets</b> (section 10, D15; step L9): for every attributed rule and each of the source, destination and service cells
+ * the day's observed values are compressed to ranges ({@link RouObservedValueSets}) and stored sealed with the artefact cipher, next to the
+ * daily rows and in the same transaction, so a superseding upload replaces them. Without the artefact key the upload keeps everything else and
+ * stores no value set (never a plain one); {@link Result#valueSetsStored()} says which.</p>
+ *
+ * <p>Out of this step: the S2 marginals variant and the source collapse prefix (the PO is still designing the volume method).</p>
  */
 @Service
 public class RouLedgerDayIntake {
@@ -100,7 +106,14 @@ public class RouLedgerDayIntake {
      */
     public record Result(Outcome outcome, String uploadId, LocalDate day, long rows, long attributedRows, long unattributableRows,
             long notInSnapshotRows, long dayMismatchRows, Map<String, Long> invalidByReason, int coveredGateways, int unresolvedGatewayValues,
-            int notEnrolledGatewayValues, boolean identityFactsRecorded, boolean coverageRecomputed, String reason) {
+            int notEnrolledGatewayValues, boolean identityFactsRecorded, boolean coverageRecomputed, String reason, boolean valueSetsStored) {
+        /** A result that stored no value set (every refusal; an upload whose value sets the caller does not report). */
+        public Result(Outcome outcome, String uploadId, LocalDate day, long rows, long attributedRows, long unattributableRows,
+                long notInSnapshotRows, long dayMismatchRows, Map<String, Long> invalidByReason, int coveredGateways, int unresolvedGatewayValues,
+                int notEnrolledGatewayValues, boolean identityFactsRecorded, boolean coverageRecomputed, String reason) {
+            this(outcome, uploadId, day, rows, attributedRows, unattributableRows, notInSnapshotRows, dayMismatchRows, invalidByReason, coveredGateways,
+                unresolvedGatewayValues, notEnrolledGatewayValues, identityFactsRecorded, coverageRecomputed, reason, false);
+        }
         static Result refused(Outcome outcome, String reason) {
             return new Result(outcome, null, null, 0, 0, 0, 0, 0, Map.of(), 0, 0, 0, false, false, reason);
         }
@@ -113,6 +126,8 @@ public class RouLedgerDayIntake {
     /** The limits are read once at the start of each upload and kept for all of it: a setting changed mid-stream applies to the next upload. */
     private volatile Supplier<LedgerUploadLimits.Current> limits;
     private volatile CoverageRecompute coverage;
+    /** The sealer of the observed value sets; empty (the default) means the artefact key is not available and no value set is stored. */
+    private volatile Supplier<Optional<ObservedValueSetSealer>> sealers = Optional::empty;
 
     @Autowired
     public RouLedgerDayIntake(PolicyQueryService policies, TransactionBoundary transactions,
@@ -146,6 +161,17 @@ public class RouLedgerDayIntake {
         this.limits = settings;
     }
 
+    /** The artefact-cipher sealer of the observed value sets (D15); without the bean no value set is stored. */
+    @Autowired(required = false)
+    public void setValueSetSealer(ObservedValueSetSealerSource source) {
+        this.sealers = source::sealer;
+    }
+
+    /** Test seam: a sealer (or none) for the observed value sets. */
+    void useValueSetSealer(Supplier<Optional<ObservedValueSetSealer>> sealers) {
+        this.sealers = Objects.requireNonNull(sealers, "sealers");
+    }
+
     @Autowired(required = false)
     public void setCoverageRecompute(CoverageRecompute coverage) {
         this.coverage = coverage;
@@ -155,6 +181,8 @@ public class RouLedgerDayIntake {
     private static final class RuleDay {
         final RouLedgerRuleKeys.KeyedRule rule; final OfflineAnalysis.Traffic traffic;
         long flows; Instant first, last;
+        /** True when a row of the rule could not be fed to the object intervals (IPv6, another protocol): its observed value sets would miss it. */
+        boolean unmatchable;
         RuleDay(RouLedgerRuleKeys.KeyedRule rule) { this.rule = rule; this.traffic = new OfflineAnalysis.Traffic(rule.section(), rule.rule()); }
     }
 
@@ -258,6 +286,7 @@ public class RouLedgerDayIntake {
                 if (source.contains(":") || destination.contains(":") || !TCP_UDP.contains(protocol)) {
                     // Counted for the rule, but no object interval can take it: the day cannot call an object of this rule unused on this evidence.
                     invalid.merge("OBJECT_NOT_MATCHABLE", 1L, Long::sum);
+                    ruleDay.unmatchable = true;
                     continue;
                 }
                 aggregates += OfflineAnalysis.feedSpan(ruleDay.traffic, count, first, last, source, destination, protocol, port);
@@ -293,7 +322,8 @@ public class RouLedgerDayIntake {
         Upload upload = new Upload(uploadId, policyId, day, gateways, "S1", null, null, zone.getId(), digestHex, null, rows, attributed,
             unattributable, notInSnapshot, invalid);
         LocalDate today = clock.instant().atZone(zone).toLocalDate();
-        UploadResult stored = repository.putUpload(uploader, upload, gateways, daily, List.of(), today);
+        List<ValueSetRow> valueSets = observedValueSets(perRule);
+        UploadResult stored = repository.putUpload(uploader, upload, gateways, daily, valueSets == null ? List.of() : valueSets, today);
         UploadOutcome outcome = stored.outcome();
         boolean facts = false, recomputed = false;
         if (outcome == UploadOutcome.ACCEPTED || outcome == UploadOutcome.SUPERSEDED) {
@@ -308,7 +338,22 @@ public class RouLedgerDayIntake {
         }
         boolean keepsId = outcome == UploadOutcome.ACCEPTED || outcome == UploadOutcome.SUPERSEDED || outcome == UploadOutcome.ALREADY_INGESTED;
         return new Result(Outcome.valueOf(outcome.name()), keepsId ? stored.uploadId() : null, day, rows, attributed, unattributable, notInSnapshot, 0,
-            Map.copyOf(invalid), gateways.size(), covered.unresolvedValues(), covered.notEnrolledValues(), facts, recomputed, outcome.name());
+            Map.copyOf(invalid), gateways.size(), covered.unresolvedValues(), covered.notEnrolledValues(), facts, recomputed, outcome.name(),
+            valueSets != null && (outcome == UploadOutcome.ACCEPTED || outcome == UploadOutcome.SUPERSEDED));
+    }
+
+    /**
+     * The sealed value set rows of the day, or null when none can be stored (no artefact key, or a set could not be sealed): the rest of
+     * the upload is stored all the same, and a plain value set is never the fallback.
+     */
+    private List<ValueSetRow> observedValueSets(Map<String, RuleDay> perRule) {
+        Optional<ObservedValueSetSealer> sealer;
+        try { sealer = sealers.get(); } catch (RuntimeException unavailable) { return null; }
+        if (sealer.isEmpty()) return null;
+        Map<String, OfflineAnalysis.Traffic> traffic = new LinkedHashMap<>();
+        Set<String> incomplete = new HashSet<>();
+        perRule.forEach((key, day) -> { traffic.put(key, day.traffic); if (day.unmatchable) incomplete.add(key); });
+        return RouObservedValueSets.build(traffic, incomplete, sealer.get()).orElse(null);
     }
 
     /** The daily rows: one RULE row per rule that carried a row, and one row per USED object of it (7.2; a group is one row, reached twice or not). */

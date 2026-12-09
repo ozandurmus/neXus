@@ -45,7 +45,7 @@ function coverFields(insight: PolicyInsight): Readonly<Record<string, Cover>> {
 }
 const ROLE_TAG: Readonly<Record<InsightType, string>> = {
   I1: "Never reached", I2: "Never reached", I3: "Never reached", I4: "Partly shadowed", I5: "Keeps identity", I6: "Broad rule", I7: "Promoted",
-  I8: "Disabled", I9: "Time-limited", I10: "No recent hits", I11: "", I12: "", I13: "Used rule",
+  I8: "Disabled", I9: "Time-limited", I10: "No recent hits", I11: "", I12: "", I13: "Used rule", I14: "Broad rule",
 };
 const sectionTitle = { fontSize: 10.5, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: m3.onSurfaceVar, display: "block", mt: 2.5, mb: 0.75 } as const;
 const plain = (text: string) => <Typography variant="body2" component="span">{text}</Typography>;

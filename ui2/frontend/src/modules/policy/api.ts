@@ -73,7 +73,7 @@ export interface PolicyHygienePage {
 }
 
 /** Policy Insights phase P1 (POLICY_INSIGHTS_DESIGN_2026_11_24.md): the closed vocabularies the service sends. */
-export type InsightType = "I1" | "I2" | "I3" | "I4" | "I5" | "I6" | "I7" | "I8" | "I9" | "I10" | "I11" | "I12" | "I13";
+export type InsightType = "I1" | "I2" | "I3" | "I4" | "I5" | "I6" | "I7" | "I8" | "I9" | "I10" | "I11" | "I12" | "I13" | "I14";
 
 export type InsightGrade = "PROVEN" | "SUPPORTED" | "INDICATED" | "NOT_ESTABLISHED" | "NOT_EVALUABLE";
 
@@ -119,6 +119,7 @@ export interface PolicyInsight {
    * moreCrossed, decidingRules, changedRules, changedBoxes and crossedProof (per rule: ruleId, crossedReason, inspectionChanges),
    * or reorderReason when the work budget ran out.
    */
+  /** Scalars and string lists. An I14 also carries per-cell objects (`cells`) and the proposal map (`narrowTo`); read them only through `observedNarrowerCells` / `observedNarrowerEntries`. */
   counter: Record<string, string | number | boolean | string[] | null>;
 }
 /** I4: how one listed overlapping earlier rule lies against the rule, per cell (source, destination, service, application): the three lists are closed words. */
@@ -1230,6 +1231,8 @@ export interface RuleUsageLedgerDay {
 }
 export interface RuleUsageLedgerSummary {
   days: RuleUsageLedgerDay[]; daysHeld: number; moreDays: number; coverage: string; canManage: boolean; canConfirmAliases: boolean; aliasCount: number;
+  /** How many observed value sets the policy holds; absent or null when the count could not be read (printed UNKNOWN, never 0). */
+  valueSetsHeld?: number | null;
   limits: { maxRows: number; maxBytes: number; maxCompressedBytes: number; source?: "DEFAULT" | "SETTING" };
 }
 /** The word an upload answered with: ACCEPTED, SUPERSEDED, ALREADY_INGESTED, DAY_OVERLAP, DAY_SEALED or a named refusal. */
@@ -1238,7 +1241,7 @@ export type RuleUsageLedgerOutcomeWord = "ACCEPTED" | "SUPERSEDED" | "ALREADY_IN
 export interface RuleUsageLedgerOutcome {
   outcome: RuleUsageLedgerOutcomeWord; uploadId?: string; day?: string; rows: number; attributedRows: number; unattributableRows: number;
   notInSnapshotRows: number; dayMismatchRows: number; invalidByReason: Record<string, number>; coveredGateways: number;
-  unresolvedGatewayValues: number; notEnrolledGatewayValues: number; identityFactsRecorded: boolean; coverageRecomputed: boolean; error?: string;
+  unresolvedGatewayValues: number; notEnrolledGatewayValues: number; identityFactsRecorded: boolean; coverageRecomputed: boolean; /** False when the pod has no artefact key: the day was stored without its observed value sets. Absent from an older service. */ valueSetsStored?: boolean; error?: string;
 }
 export interface RuleUsageLedgerAlias { aliasId: string; logValue: string; deviceId: string; confirmedAt: string }
 export function getRuleUsageLedger(policy: string): Promise<RuleUsageLedgerSummary> {
@@ -1267,6 +1270,10 @@ export function confirmRuleUsageLedgerAlias(policy: string, logValue: string, de
 /** Deletes one uploaded day (resolves a DAY_OVERLAP). 409 DAY_SEALED and 404 UPLOAD_NOT_FOUND / POLICY_NOT_FOUND throw with the status. */
 export function deleteRuleUsageLedgerUpload(policy: string, uploadId: string): Promise<{ deleted: boolean; coverageRecomputed?: boolean }> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/uploads/remove`, "POST", { uploadId });
+}
+/** Deletes the observed value sets of one policy on demand (security_admin or policy_engineer); 0 is a normal answer. 403 ADMIN_REQUIRED and 404 POLICY_NOT_FOUND throw with the status. */
+export function deleteRuleUsageLedgerValueSets(policy: string): Promise<{ deleted: boolean; valueSetsDeleted: number }> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/value-sets/remove`, "POST");
 }
 export function removeRuleUsageLedgerAlias(policy: string, aliasId: string): Promise<{ deleted: boolean }> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/gateway-aliases/remove`, "POST", { aliasId });

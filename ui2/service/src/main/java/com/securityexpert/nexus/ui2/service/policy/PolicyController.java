@@ -56,7 +56,8 @@ public final class PolicyController {
     @GetMapping("/api/v2/policy/policies/{id}/hygiene")
     public ResponseEntity<?> hygiene(@PathVariable String id, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "") String findingClass, @RequestParam(defaultValue = "") String severity,
-            @RequestParam(defaultValue = "90") int days) {
+            @RequestParam(name = "days", required = false) Integer requestedDays) {
+        int days = unusedDays(requestedDays);
         if (page < 0 || !validHygiene(findingClass, severity, days)) return error(HttpStatus.BAD_REQUEST);
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.hygiene(s, page, findingClass, severity, days)))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
@@ -65,7 +66,8 @@ public final class PolicyController {
     @GetMapping("/api/v2/policy/policies/{id}/insights")
     public ResponseEntity<?> insights(@PathVariable String id, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "") String type, @RequestParam(defaultValue = "") String grade,
-            @RequestParam(defaultValue = "90") int days) {
+            @RequestParam(name = "days", required = false) Integer requestedDays) {
+        int days = unusedDays(requestedDays);
         if (page < 0 || !validInsight(type, grade, days)) return error(HttpStatus.BAD_REQUEST);
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(withHorizon(policies.insights(s, page, type, grade, days))))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
@@ -73,7 +75,8 @@ public final class PolicyController {
     /** Policy Insights: the insight list as a CSV file for the same filters (no paging); the same validation, 400 and 404 as the list. */
     @GetMapping("/api/v2/policy/policies/{id}/insights.csv")
     public ResponseEntity<?> insightsCsv(@PathVariable String id, @RequestParam(defaultValue = "") String type,
-            @RequestParam(defaultValue = "") String grade, @RequestParam(defaultValue = "90") int days, HttpServletRequest request) {
+            @RequestParam(defaultValue = "") String grade, @RequestParam(name = "days", required = false) Integer requestedDays, HttpServletRequest request) {
+        int days = unusedDays(requestedDays);
         if (!validInsight(type, grade, days)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -82,15 +85,17 @@ public final class PolicyController {
             .body(policies.insightsCsv(s, type, grade, days, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     @GetMapping("/api/v2/policy/policies/{id}/insight")
-    public ResponseEntity<?> insight(@PathVariable String id, @RequestParam String insightId, @RequestParam(defaultValue = "90") int days) {
+    public ResponseEntity<?> insight(@PathVariable String id, @RequestParam String insightId, @RequestParam(name = "days", required = false) Integer requestedDays) {
+        int days = unusedDays(requestedDays);
         if (!validInsight("", "", days) || !insightId.matches("[0-9a-f-]{36}")) return error(HttpStatus.BAD_REQUEST);
         return heavy.run(() -> policies.find(id).flatMap(s -> policies.insightDetail(s, insightId, days)).<ResponseEntity<?>>map(PolicyController::ok)
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     /** Policy Insights phase P2 step c-2c: the read-only reorder-only proposal over stored Check Point management intent. */
     @GetMapping("/api/v2/policy/policies/{id}/proposal")
-    public ResponseEntity<?> proposal(@PathVariable String id, @RequestParam(defaultValue = "90") int days,
+    public ResponseEntity<?> proposal(@PathVariable String id, @RequestParam(name = "days", required = false) Integer requestedDays,
             @RequestParam(defaultValue = "false") String acrossSections) {
+        int days = unusedDays(requestedDays);
         // The operator's explicit choice to include Check Point moves across a section (decision record Q9): closed words only.
         if (!validInsight("", "", days) || !acrossSections.equals("true") && !acrossSections.equals("false")) return error(HttpStatus.BAD_REQUEST);
         boolean across = acrossSections.equals("true");
@@ -115,7 +120,7 @@ public final class PolicyController {
         List<String> moveRuleIds = parsePreviewIdList(body.get("moveRuleIds"));
         List<String> mergeSurvivingRuleIds = parsePreviewIdList(body.get("mergeSurvivingRuleIds"));
         Boolean acrossSections = parsePreviewBoolean(body.get("acrossSections"), false);
-        Integer days = parsePreviewDays(body.get("days"), 90);
+        Integer days = parsePreviewDays(body.get("days"), unusedDays(null));
         if (moveRuleIds == null || mergeSurvivingRuleIds == null || acrossSections == null || days == null
                 || !validInsight("", "", days)) return error(HttpStatus.BAD_REQUEST);
         return heavy.run(() -> policies.find(id)
@@ -157,18 +162,29 @@ public final class PolicyController {
         body.put("expiringHorizonDays", days);
         return new PolicyResponse(body);
     }
+    /**
+     * The days of one read: the request's own value when it names one (it keeps its validation), else the stored "unused for N
+     * days" setting (default 90; never fails the read).
+     */
+    private int unusedDays(Integer requested) {
+        if (requested != null) return requested;
+        int stored = policies.unusedDays();
+        return stored >= 1 && stored <= 3650 ? stored : 90;
+    }
     private static boolean validInsight(String type, String grade, int days) {
         return (type.isEmpty() || PolicyInsights.TYPES.contains(type)) && (grade.isEmpty() || PolicyInsights.GRADES.contains(grade)) && days >= 1 && days <= 36500;
     }
     @GetMapping("/api/v2/policy/policies/{id}/rules")
-    public ResponseEntity<?> rule(@PathVariable String id, @RequestParam String ruleId, @RequestParam(defaultValue = "90") int days) {
+    public ResponseEntity<?> rule(@PathVariable String id, @RequestParam String ruleId, @RequestParam(name = "days", required = false) Integer requestedDays) {
+        int days = unusedDays(requestedDays);
         if (!validHygiene("", "", days)) return error(HttpStatus.BAD_REQUEST);
         return heavy.run(() -> policies.find(id).flatMap(s -> policies.rule(s, ruleId, days)).<ResponseEntity<?>>map(PolicyController::ok)
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     @GetMapping("/api/v2/policy/policies/{id}/hygiene.csv")
     public ResponseEntity<?> hygieneCsv(@PathVariable String id, @RequestParam(defaultValue = "") String findingClass,
-            @RequestParam(defaultValue = "") String severity, @RequestParam(defaultValue = "90") int days, HttpServletRequest request) {
+            @RequestParam(defaultValue = "") String severity, @RequestParam(name = "days", required = false) Integer requestedDays, HttpServletRequest request) {
+        int days = unusedDays(requestedDays);
         if (!validHygiene(findingClass, severity, days)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -187,9 +203,10 @@ public final class PolicyController {
     /** The optional {@code logState} narrows the file to the rules the usage ledger gives that state (400 for any other word). */
     @GetMapping("/api/v2/policy/policies/{id}/rules.csv")
     public ResponseEntity<?> rulesCsv(@PathVariable String id, @RequestParam(defaultValue = "") String q,
-            @RequestParam(defaultValue = "") String hitFilter, @RequestParam(defaultValue = "90") int days,
+            @RequestParam(defaultValue = "") String hitFilter, @RequestParam(name = "days", required = false) Integer requestedDays,
             @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
             @RequestParam(defaultValue = "") String logState, HttpServletRequest request) {
+        int days = unusedDays(requestedDays);
         if (!Set.of("", "never", "inactive").contains(hitFilter) || days < 1 || days > 36500 || q.length() > 1000
                 || !PolicyQueryService.validRuleSort(sort, order) || !PolicyQueryService.validLogState(logState)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
@@ -252,13 +269,14 @@ public final class PolicyController {
     @GetMapping("/api/v2/policy/policies/{id}")
     public ResponseEntity<?> filteredPage(@PathVariable String id, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "") String hitFilter,
-            @RequestParam(defaultValue = "90") int days, @RequestParam(defaultValue = "") String sort,
+            @RequestParam(name = "days", required = false) Integer requestedDays, @RequestParam(defaultValue = "") String sort,
             @RequestParam(defaultValue = "") String order, @RequestParam(defaultValue = "") String logState, HttpServletRequest request) {
+        int days = unusedDays(requestedDays);
         if (!Set.of("", "never", "inactive").contains(hitFilter) || days < 1 || days > 36500
                 || !PolicyQueryService.validRuleSort(sort, order) || !PolicyQueryService.validLogState(logState)) return error(HttpStatus.BAD_REQUEST);
         return heavy.run(() -> page(id, page, q, request, hitFilter, days, sort, order, logState));
     }
-    public ResponseEntity<?> page(String id, int page, String q, HttpServletRequest request) { return page(id, page, q, request, "", 90, "", "", ""); }
+    public ResponseEntity<?> page(String id, int page, String q, HttpServletRequest request) { return page(id, page, q, request, "", unusedDays(null), "", "", ""); }
     private ResponseEntity<?> page(String id, int page, String q, HttpServletRequest request, String hitFilter, int days, String sort, String order,
             String logState) {
         if (page < 0 || q.length() > 1000 || !PolicyQueryService.validRuleSort(sort, order)) return error(HttpStatus.BAD_REQUEST);

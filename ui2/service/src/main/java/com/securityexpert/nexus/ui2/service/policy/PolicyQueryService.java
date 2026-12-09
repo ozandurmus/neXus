@@ -19,6 +19,8 @@ public final class PolicyQueryService {
     private final java.time.Clock scheduleClock;
     /** How far ahead a schedule end counts as "expiring"; read once per request through {@link #horizon()}, default 14 days. */
     private volatile java.util.function.Supplier<java.time.Duration> expiringHorizon = () -> PolicySchedule.DEFAULT_EXPIRING_HORIZON;
+    /** The "unused for N days" threshold of a read that names none; read through {@link #unusedDays()}, default 90 days. */
+    private volatile java.util.function.IntSupplier unusedDaysSource = () -> com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository.DEFAULT_UNUSED_DAYS;
     private final PolicySnapshotRepository repository;
     private final com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository panInventory;
     private final PanSnapshotHydrator hydrator;
@@ -62,7 +64,23 @@ public final class PolicyQueryService {
     /** The stored expiring-horizon setting (production wiring); absent in unit tests, which keep the 14-day default. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setScheduleSettings(PolicyScheduleSettingsService settings) {
-        if (settings != null) this.expiringHorizon = settings::expiringHorizon;
+        if (settings != null) { this.expiringHorizon = settings::expiringHorizon; this.unusedDaysSource = settings::unusedDays; }
+    }
+    /** Tests and other wiring: the "unused for N days" threshold a read uses when the request names none (see {@link #unusedDays()}). */
+    void setUnusedDays(java.util.function.IntSupplier supplier) {
+        this.unusedDaysSource = Objects.requireNonNull(supplier);
+    }
+    /**
+     * The "unused for N days" threshold a policy read starts from when the request names none: the stored operator setting when it is
+     * a whole number from 1 to 3650, else the default 90. A failing or implausible read never fails a policy read.
+     */
+    int unusedDays() {
+        try {
+            int value = unusedDaysSource.getAsInt();
+            if (value >= com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository.MIN_UNUSED_DAYS
+                    && value <= com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository.MAX_UNUSED_DAYS) return value;
+        } catch (RuntimeException unreadable) { /* the default below */ }
+        return com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository.DEFAULT_UNUSED_DAYS;
     }
     /** Tests and other wiring: the supplier is read once per request and never fails a read (see {@link #horizon()}). */
     void setExpiringHorizon(java.util.function.Supplier<java.time.Duration> supplier) {
@@ -1330,7 +1348,7 @@ public final class PolicyQueryService {
         var union = unionCover(snapshot, hygiene);
         var partial = partialShadow(snapshot, hygiene, union);
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
-            unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot));
+            unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene));
     }
     /** Test seam: the read of V120 disabled-since evidence and V208 actor attribution for I8 rules. */
     volatile java.util.function.Function<PolicySnapshot, Map<String, PolicyInsights.DisabledFact>> disabledRulesReader = this::disabledRules;
@@ -1345,6 +1363,35 @@ public final class PolicyQueryService {
         var reads = ledger;
         if (reads == null) return PolicyInsightsUnusedMemberFacts.Result.NONE;
         return PolicyInsightsUnusedMemberFacts.build(snapshot, PolicyInsightsUnusedMemberFacts.Ledger.of(reads), ledgerRuleKeys, java.time.LocalDate.now(ledgerClock));
+    }
+    /**
+     * The I14 inputs of one snapshot from the usage ledger's observed value sets (read only; {@link PolicyInsightsObservedNarrowerFacts}):
+     * only the enabled rules whose stored permissiveness verdict is High (I6) are judged. Without a ledger (unit tests that set none)
+     * there are none; an unreadable ledger is reported by the Insights package, not hidden. The day is the ledger day clock.
+     */
+    private PolicyInsightsObservedNarrowerFacts.Result observedNarrower(PolicySnapshot snapshot, PolicyHygiene.Result hygiene) {
+        var reads = ledger;
+        if (reads == null) return PolicyInsightsObservedNarrowerFacts.Result.NONE;
+        Set<String> high = new HashSet<>();
+        for (var section : snapshot.sections()) {
+            for (var rule : section.rules()) {
+                var assessment = hygiene.rules().get(rule.id());
+                if (assessment != null && !Boolean.FALSE.equals(rule.enabled())
+                        && "High".equals(PolicyInsights.permissivenessLevel(assessment.permissiveness()))) high.add(rule.id());
+            }
+        }
+        return PolicyInsightsObservedNarrowerFacts.build(snapshot, high, PolicyInsightsObservedNarrowerFacts.Ledger.of(reads), valueSetSealers,
+            ledgerRuleKeys, java.time.LocalDate.now(ledgerClock));
+    }
+    /** The artefact-cipher sealer that opens the stored observed value sets; empty (the default) when the pod has no artefact key. */
+    private volatile java.util.function.Supplier<Optional<com.securityexpert.nexus.ui2.persistence.rouledger.ObservedValueSetSealer>> valueSetSealers = Optional::empty;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setValueSetSealerSource(ObservedValueSetSealerSource source) {
+        if (source != null) this.valueSetSealers = source::sealer;
+    }
+    /** Test seam: the sealer that opens the observed value sets. */
+    void useValueSetSealer(java.util.function.Supplier<Optional<com.securityexpert.nexus.ui2.persistence.rouledger.ObservedValueSetSealer>> sealers) {
+        this.valueSetSealers = Objects.requireNonNull(sealers);
     }
     /** The usage ledger the Insights read path reads I13 from; test seam for a ledger and a day clock (the ledger day is UTC, D8). */
     void useLedger(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository repository, PolicyInsightsUnusedMemberFacts.RuleKeys keys, java.time.Clock clock) {
@@ -1777,7 +1824,7 @@ public final class PolicyQueryService {
     }
 
     public PolicyResponse page(PolicySnapshot snapshot, int page, String query, boolean masked) {
-        return page(snapshot, page, query, masked, "", 90, "", "");
+        return page(snapshot, page, query, masked, "", unusedDays(), "", "");
     }
     public PolicyResponse page(PolicySnapshot snapshot, int page, String query, boolean masked, String hitFilter, int days) {
         return page(snapshot, page, query, masked, hitFilter, days, "", "");

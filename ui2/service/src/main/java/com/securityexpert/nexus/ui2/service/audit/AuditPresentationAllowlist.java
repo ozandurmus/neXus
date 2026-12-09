@@ -398,8 +398,8 @@ public final class AuditPresentationAllowlist {
             Map.entry("backup_deviation_settings", Set.of("settings_id", "updated_at", "updated_by", "window_days")),
             // Reports: the one settings row (retention days of newly generated report files); a number, a time and the actor fingerprint.
             Map.entry("report_settings", Set.of("retention_days", "settings_id", "updated_at", "updated_by")),
-            // V360 (policy schedule settings): the singleton row holds the horizon in days, a timestamp and the writer's opaque fingerprint.
-            Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "updated_at", "updated_by")),
+            // V360 / V364 (policy schedule settings): the singleton row holds the horizon and the unused threshold in days, a timestamp and the writer's opaque fingerprint.
+            Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "unused_days", "updated_at", "updated_by")),
             Map.entry("overview_attention_settings", Set.of("backup_stale_days", "license_soon_days", "change_window_days", "settings_id",
                     "updated_at", "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",

@@ -21,20 +21,21 @@ export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
 import { TableFooterBar } from "../../ui-kit/DataTable";
 
 /**
- * Usage presets over the existing hit filter and query grammar (frontend only): `unused90` and `inactive` are the server's
+ * Usage presets over the existing hit filter and query grammar (frontend only): `unused90` (the id stays; it means "unused for the
+ * operator's unused-days setting", default 90) and `inactive` are the server's
  * `hitFilter=inactive`, `never` is `hitFilter=never`, `recent30` is the query clause `lasthit.days<30` ANDed to the typed
  * query. Rules without hit evidence never match a preset (the server answers UNKNOWN, not a guess).
  */
 export type UsagePreset = "" | "unused90" | "inactive" | "never" | "recent30";
-export function usageRequest(preset: UsagePreset, days: number, query: string): { hitFilter: string; days: number; q: string } {
-  if (preset === "unused90") return { hitFilter: "inactive", days: 90, q: query };
+export function usageRequest(preset: UsagePreset, days: number, query: string, unusedDays = 90): { hitFilter: string; days: number; q: string } {
+  if (preset === "unused90") return { hitFilter: "inactive", days: unusedDays, q: query };
   if (preset === "inactive" || preset === "never") return { hitFilter: preset, days, q: query };
   if (preset === "recent30") return { hitFilter: "", days, q: query.trim() ? `(${query.trim()}) AND lasthit.days<30` : "lasthit.days<30" };
   return { hitFilter: "", days, q: query };
 }
 /** The usage request with the Time objects preset ANDed to its query; with "All rules" it is exactly `usageRequest`. */
-const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule: SchedulePreset) => {
-  const request = usageRequest(usage, days, query);
+const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule: SchedulePreset, unusedDays: number) => {
+  const request = usageRequest(usage, days, query, unusedDays);
   return schedule ? { ...request, q: withScheduleClause(request.q, schedule) } : request;
 };
 
@@ -50,6 +51,7 @@ import { policyRevisionsHref, lookupInPolicyHref } from "../../app-shell/legacyR
 import { useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { statusWord } from "../../ui-kit/presenters";
 import { csvCell } from "./offlineCsv";
+import { DEFAULT_THRESHOLD_NOTE, UnusedDaysContext, unusedDaysShort, useUnusedDaysSetting } from "./unusedDaysSetting";
 import { plural } from "../../ui-kit/plural";
 import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailure } from "./policyCollectionFailureWords";
 
@@ -387,7 +389,10 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [pickerOpen, setPickerOpen] = useState(false), [gatewaysOpen, setGatewaysOpen] = useState(false);
   const pickerAnchor = useRef<HTMLButtonElement>(null), gatewayAnchor = useRef<HTMLButtonElement>(null);
   const [usageChoice, setUsage] = useState<UsagePreset>("");
-  const [hitDays, setHitDays] = useState(90);
+  // The unused threshold: the stored setting, read once per Policy screen; the "Days without hits" field overrides it for the custom preset.
+  const unusedSetting = useUnusedDaysSetting(!!selected), unusedDays = unusedSetting.days;
+  const [hitDaysOverride, setHitDays] = useState<number | null>(null);
+  const hitDays = hitDaysOverride ?? unusedDays;
   const [hygieneClass, setHygieneClass] = useState("");
   const [page, setPage] = useState(0);
   const resetPage = useCallback(() => setPage(0), []);
@@ -481,21 +486,21 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     let active = true;
     policyRequest.current++;
     setScrollTop(0); if (content.current) content.current.scrollTop = 0; setData(null); setDrawer(null); drawerRequest.current++; setError(""); setErrorCode("");
-    const request = rulesRequest(usage, hitDays, query, schedule);
+    const request = rulesRequest(usage, hitDays, query, schedule, unusedDays);
     if (selected) fetchPolicy(page, request.q, request.hitFilter, request.days).then(result => {
       if (!result?.metadata || !Array.isArray(result.sections)) throw new Error("Empty policy response");
       if (active) setData(result);
     })
       .catch(error => { if (active) { setErrorCode(reportPolicyLoadError("rules", error)); setError(policyFailureText(error, "Policy rules could not be loaded.")); } });
     return () => { active = false; };
-  }, [selected, page, query, revision, usage, schedule, hitDays, ruleSortKey, ruleSortOrder, logState]);
+  }, [selected, page, query, revision, usage, schedule, hitDays, unusedDays, ruleSortKey, ruleSortOrder, logState]);
   useEffect(() => () => { drawerRequest.current++; }, []);
   const scheduleMinute = Math.floor(now.getTime() / 60000);
   // Refresh derived schedule status from stored evidence; never triggers collection.
   useEffect(() => {
     if (!selected || !data) return;
     const request = policyRequest.current; let active = true;
-    const usageQuery = rulesRequest(usage, hitDays, query, schedule);
+    const usageQuery = rulesRequest(usage, hitDays, query, schedule, unusedDays);
     fetchPolicy(page, usageQuery.q, usageQuery.hitFilter, usageQuery.days).then(result => {
       if (active && request === policyRequest.current) setData(result);
     }).catch(() => { /* Retain the last stored projection on a transient read failure. */ });
@@ -521,7 +526,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   }, [hasData, tab]);
 
   const ruleSelectionRequest = useRef(0);
-  useEffect(() => { ruleSelectionRequest.current++; setSelectedRules(new Set()); }, [selected, query, revision, usage, schedule, hitDays, logState]);
+  useEffect(() => { ruleSelectionRequest.current++; setSelectedRules(new Set()); }, [selected, query, revision, usage, schedule, hitDays, unusedDays, logState]);
   const selectAllRules = async (value: boolean) => {
     const request = ++ruleSelectionRequest.current;
     if (!value || !data) { setSelectedRules(new Set()); return; }
@@ -529,7 +534,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     try {
       const ids = new Set<string>();
       for (let index = 0; index * data.pageSize < data.total; index++) {
-        const usageQuery = rulesRequest(usage, hitDays, query, schedule);
+        const usageQuery = rulesRequest(usage, hitDays, query, schedule, unusedDays);
         const result = index === page ? data : await fetchPolicy(index, usageQuery.q, usageQuery.hitFilter, usageQuery.days);
         if (request !== ruleSelectionRequest.current) return;
         result.sections.forEach(section => section.rules.forEach(rule => ids.add(rule.id)));
@@ -554,7 +559,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     const policy = params.get("policy_id"), rule = params.get("rule");
     return policy && rule ? { policy, rule } : null;
   });
-  const openRuleId = async (id: string, days = 90, policy = selected) => {
+  const openRuleId = async (id: string, days = unusedDays, policy = selected) => {
     const request = ++drawerRequest.current; setDrawer({ loading: true });
     try {
       const detail = await getPolicyRule(policy, id, days);
@@ -562,10 +567,10 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     } catch (error) { if (request === drawerRequest.current) setDrawer({ error: policyFailureText(error, "Rule details could not be loaded.") }); }
   };
   useEffect(() => {
-    if (lookupRule && selected === lookupRule.policy) {
-      void openRuleId(lookupRule.rule, 90, lookupRule.policy); setLookupRule(null);
+    if (lookupRule && selected === lookupRule.policy && unusedSetting.loaded) {
+      void openRuleId(lookupRule.rule, unusedDays, lookupRule.policy); setLookupRule(null);
     }
-  }, [lookupRule, selected]);
+  }, [lookupRule, selected, unusedSetting.loaded]);
   const toggle = (set: Set<string>, id: string) => {
     const next = new Set(set); next.has(id) ? next.delete(id) : next.add(id); return next;
   };
@@ -640,7 +645,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     if (!selected || ruleExport.busy) return;
     setRuleExport({ busy: true, note: "" });
     try {
-      const request = rulesRequest(usage, hitDays, query, schedule);
+      const request = rulesRequest(usage, hitDays, query, schedule, unusedDays);
       const { blob, capped } = logState
         ? await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder, logState)
         : await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder);
@@ -649,7 +654,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
       setRuleExport({ busy: false, note: capped ? "The file holds the first 20000 rules; narrow the query" : "" });
     } catch (failure) { setRuleExport({ busy: false, note: policyFailureText(failure, "Rules CSV could not be exported.") }); }
   };
-  useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays, logState]);
+  useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays, unusedDays, logState]);
   const activeJobs = jobs.filter(isRunning);
   const activeJobIds = activeJobs.map(job => job.jobId).join(",");
   useEffect(() => {
@@ -734,7 +739,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         <Box component="span" aria-label={sync.word} sx={{ width: 6, height: 6, borderRadius: "50%", boxSizing: "border-box",
           bgcolor: !sync.reported ? "transparent" : sync.tone === "good" ? m3.success : sync.tone === "warn" ? m3.warning : m3.outline, border: sync.reported ? undefined : `1px solid ${m3.outline}` }} /></Stack>} /></Tooltip>;
   };
-  return <ScreenRoot screenType="list">
+  return <UnusedDaysContext.Provider value={unusedSetting}><ScreenRoot screenType="list">
     <Box sx={{ width: "100%", height: "calc(100dvh - 116px)", minHeight: 0, display: "flex", flexDirection: "column" }}>
     <ScopeBar label="Policy scope"
       scope={<>
@@ -944,10 +949,11 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   : <Box key={f.layerRef} role="alert"><Typography variant="body2">{f.layerName || f.layerRef}{f.offset !== undefined ? ` · offset ${f.offset}` : ""}: {isMapperFailure(f.reason) ? `${failureText(f.reason)} (${f.reason})` : failureSentence(f.reason)}</Typography><FailureDetails reason={f.reason} allowed={canCollect} /></Box>)}</Box>}
             {selected && <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start">
               <SelectField label="Usage filter" value={usage} disabled={!!hitsNotReadName}
-                helperText={hitsNotReadName ? `Hit counters are not read for ${hitsNotReadName} in this phase, so usage filters cannot match` : undefined}
+                helperText={hitsNotReadName ? `Hit counters are not read for ${hitsNotReadName} in this phase, so usage filters cannot match`
+                  : unusedSetting.isDefault && usage === "unused90" ? DEFAULT_THRESHOLD_NOTE : undefined}
                 onChange={value => { setUsage(value as UsagePreset); setPage(0); }}
                 options={[
-                  { value: "", label: "All usage evidence" }, { value: "unused90", label: "Unused 90 d" }, { value: "inactive", label: "Unused N days" },
+                  { value: "", label: "All usage evidence" }, { value: "unused90", label: `Unused ${unusedDaysShort(unusedDays)}` }, { value: "inactive", label: "Unused N days" },
                   // The same words as the table cell: zero counted hits say nothing about before the counters' window, so never "never".
                   { value: "never", label: "No hits recorded (0 hits)" }, { value: "recent30", label: "Hit in last 30 d" },
                 ]} />
@@ -1017,7 +1023,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           ledger={(drawer.detail?.metadata.id ?? data?.metadata.id) === data?.metadata.id ? ruleLedger : undefined} />}
       </Box>
     </Drawer>
-  </ScreenRoot>;
+  </ScreenRoot></UnusedDaysContext.Provider>;
 }
 
 function ObjectDetail({ object }: { object: PolicyObject }) {

@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -236,6 +237,41 @@ class RuleUsageLedgerControllerTest {
         when(rbac.evaluateAny(anyString(), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
         assertEquals(403, controller.deleteUpload(POLICY, Map.of("uploadId", UPLOAD_ID), request("POST", "/x", false)).getStatusCode().value());
         verify(admin, never()).deleteUpload(anyString(), anyString(), anyString());
+    }
+
+    @Test void aManagerDeletesTheObservedValueSetsInTheirOwnNameAndTheAnswerCarriesTheNumber() {
+        when(admin.deleteValueSets(anyString(), anyString())).thenReturn(3L);
+        var response = controller.deleteValueSets(POLICY, request("POST", "/x/value-sets/remove", false));
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(true, body(response).get("deleted")); assertEquals(3L, body(response).get("valueSetsDeleted"));
+        assertEquals("no-store", response.getHeaders().getCacheControl());
+        verify(admin, times(1)).deleteValueSets("synthetic-actor", POLICY);
+    }
+
+    @Test void nothingHeldIsANormalAnswerOfZero() {
+        when(admin.deleteValueSets(anyString(), anyString())).thenReturn(0L);
+        var response = controller.deleteValueSets(POLICY, request("POST", "/x", false));
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(0L, body(response).get("valueSetsDeleted"));
+    }
+
+    @Test void aMaskedViewerAndARoleWithoutTheManageRightCannotDeleteValueSetsAndAnUnknownPolicyIs404() {
+        assertEquals(403, controller.deleteValueSets(POLICY, request("POST", "/x", true)).getStatusCode().value());
+        when(rbac.evaluateAny(anyString(), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
+        var denied = controller.deleteValueSets(POLICY, request("POST", "/x", false));
+        assertEquals(403, denied.getStatusCode().value()); assertEquals("ADMIN_REQUIRED", body(denied).get("error"));
+        verify(admin, never()).deleteValueSets(anyString(), anyString());
+        when(rbac.evaluateAny(anyString(), any(), any())).thenReturn(decision(AuthzOutcome.PERMITTED));
+        var missing = controller.deleteValueSets("no-such-policy", request("POST", "/x", false));
+        assertEquals(404, missing.getStatusCode().value()); assertEquals("POLICY_NOT_FOUND", body(missing).get("error"));
+        verify(admin, never()).deleteValueSets(anyString(), anyString());
+    }
+
+    @Test void theSummaryPassesTheValueSetCountThrough() {
+        var summary = new LinkedHashMap<String, Object>(Map.of("days", List.of(), "daysHeld", 0, "moreDays", 0, "coverage", "UNKNOWN"));
+        summary.put("valueSetsHeld", 5L);
+        when(admin.summary(POLICY)).thenReturn(summary);
+        assertEquals(5L, body(controller.summary(POLICY, request("GET", "/x", false))).get("valueSetsHeld"));
     }
 
     @Test void theClosedRefusalsOfADelete() {
