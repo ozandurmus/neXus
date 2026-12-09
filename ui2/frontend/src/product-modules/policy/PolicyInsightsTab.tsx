@@ -58,6 +58,7 @@ import {
   type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsReviewFilter,
   type InsightsViewSlug, type OptionKind, type SuggestedAction,
 } from "./policyInsightActions";
+import { filterInsightsByRule, ruleFilterEmptyWords } from "./policyInsightsDeepLink";
 import { PLANE_ADMIN, useRoleAllows } from "../../app-shell/actionAccess";
 import { SelectField } from "../../ui-kit/SelectField";
 import { StatusPill } from "../../ui-kit/StatusPill";
@@ -258,6 +259,10 @@ export function PolicyInsightsTab({
   policyName,
   openRule,
   openObject = () => {},
+  initialQueue = "all",
+  initialRuleKey = "",
+  onQueueChange,
+  onRuleKeyChange,
   onEnrollCleanupCampaign,
   onOpenRecertificationHistory,
 }: {
@@ -265,6 +270,11 @@ export function PolicyInsightsTab({
   policyName?: string;
   openRule: (id: string, days: number) => void;
   openObject?: (id: string) => void;
+  /** Deep links (design 2026-11-24 section 8): the queue and the one rule the tab opens on, from the address; the tab reports changes back so the address follows. */
+  initialQueue?: InsightsViewSlug;
+  initialRuleKey?: string;
+  onQueueChange?: (queue: InsightsViewSlug) => void;
+  onRuleKeyChange?: (ruleKey: string) => void;
   /** Lane R-7 seam: invoked when Rule Recertification cleanup campaign enrollment is triggered from an undecided finding. */
   onEnrollCleanupCampaign?: (args: { policyId: string; ruleId: string; findingQueue: string; insightId: string }) => void;
   /** Lane R-7 seam: invoked when an operator follows a rule's Recertification history link. */
@@ -276,7 +286,10 @@ export function PolicyInsightsTab({
   const [allReportInsights, setAllReportInsights] = useState<PolicyInsight[]>([]);
   const [loadingRemainingPages, setLoadingRemainingPages] = useState(false);
 
-  const [activeView, setActiveView] = useState<InsightsViewSlug>("all");
+  const [activeView, setActiveViewState] = useState<InsightsViewSlug>(initialQueue);
+  const setActiveView = useCallback((next: InsightsViewSlug) => { setActiveViewState(next); onQueueChange?.(next); }, [onQueueChange]);
+  const [ruleFilter, setRuleFilterState] = useState(initialRuleKey);
+  const setRuleFilter = useCallback((next: string) => { setRuleFilterState(next); onRuleKeyChange?.(next); }, [onRuleKeyChange]);
   const [reviewFilter, setReviewFilter] = useState<InsightsReviewFilter>("unreviewed");
   const [subFilters, setSubFilters] = useState<Record<ActionQueueSlug, string>>({
     expired: defaultSubFilter("expired"),
@@ -377,7 +390,7 @@ export function PolicyInsightsTab({
     setEditingDraft(null);
     setProposalsDrawerOpen(false);
     setDrawerProposalId(null);
-    setActiveView("all");
+    setActiveViewState(initialQueue);
     setReviewFilter("unreviewed");
     setQueuePage(0);
     setPage(0);
@@ -1148,6 +1161,15 @@ export function PolicyInsightsTab({
   const cards = useMemo(() => queueCardSummaries(fullInsights, baseData, days), [fullInsights, baseData, days]);
   const allNeSummary = useMemo(() => queueNotEvaluable("all", fullInsights, baseData), [fullInsights, baseData]);
 
+  // The chip names the rule as the loaded rows name it (already masked); a rule with no insight has no row to name it.
+  const ruleFilterName = useMemo(() => {
+    if (ruleFilter === "") return "";
+    for (const insight of fullInsights) {
+      const found = insight.rules.find(rule => rule.ruleId === ruleFilter) ?? (ruleKeyOf(insight) === ruleFilter ? primaryRuleRef(insight) : null);
+      if (found) return found.name ? `${found.number} · ${found.name}` : `${found.number}`;
+    }
+    return "(selected from a link)";
+  }, [ruleFilter, fullInsights]);
   const activeQueueSlug: ActionQueueSlug | null = activeView !== "all" && activeView !== "proposals" ? activeView : null;
   const activeQueueCard = activeQueueSlug ? cards.find(c => c.slug === activeQueueSlug) ?? null : null;
   const activeSubFilter = activeQueueSlug ? subFilters[activeQueueSlug] : "";
@@ -1176,8 +1198,8 @@ export function PolicyInsightsTab({
   // Cross-page matching insights for the active queue + sub-filter across the FULL cached report (not just page 0).
   const baseMatchingQueueInsights = useMemo(() => {
     if (!activeQueueSlug) return [];
-    return fullInsights.filter(i => matchesQueueSubFilter(i, activeQueueSlug, activeSubFilter, baseData?.collectedAt ?? null));
-  }, [activeQueueSlug, fullInsights, activeSubFilter, baseData?.collectedAt]);
+    return filterInsightsByRule(fullInsights.filter(i => matchesQueueSubFilter(i, activeQueueSlug, activeSubFilter, baseData?.collectedAt ?? null)), ruleFilter);
+  }, [activeQueueSlug, fullInsights, activeSubFilter, baseData?.collectedAt, ruleFilter]);
 
   const unreviewedQueueCount = useMemo(
     () => baseMatchingQueueInsights.filter(i => matchesReviewFilter(i, "unreviewed", keptIndex)).length,
@@ -1204,11 +1226,13 @@ export function PolicyInsightsTab({
   const totalMatchingAllFilter = data?.total ?? fullInsights.length;
   const unreviewedAllCount = Math.max(0, totalMatchingAllFilter - keptAllInsights.length);
   const displayedAllInsights = useMemo(() => {
+    // One rule: the rows of the whole loaded report that are about it (the page is not a rule's boundary), by the review filter.
+    if (ruleFilter !== "") return filterInsightsByRule(fullInsights, ruleFilter).filter(i => type === "" || i.insightType === type).filter(i => grade === "" || i.evidenceGrade === grade).filter(i => matchesReviewFilter(i, reviewFilter, keptIndex));
     if (reviewFilter === "kept") return keptAllInsights;
     const pageRows = data?.insights ?? [];
     if (reviewFilter === "all" || keptIndex.byRuleId.size === 0 && keptIndex.byRuleKey.size === 0) return pageRows;
     return pageRows.filter(i => matchesReviewFilter(i, "unreviewed", keptIndex));
-  }, [reviewFilter, keptAllInsights, data?.insights, keptIndex]);
+  }, [reviewFilter, keptAllInsights, data?.insights, keptIndex, ruleFilter, fullInsights, type, grade]);
 
   const proposalCallbacks: ProposalActionCallbacks = useMemo(() => ({
     mayWrite,
@@ -1741,6 +1765,11 @@ export function PolicyInsightsTab({
       <NotEvaluableBlock rows={notEvaluable} />
       {data.panObjects && <PanObjectsBlock panObjects={data.panObjects} />}
 
+      {ruleFilter !== "" && <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 1 }} data-rule-filter>
+        <Chip size="small" color="primary" label={`Rule ${ruleFilterName}`} title="The insights below are only the ones about this rule. Remove the filter to see the whole package."
+          onDelete={() => { setRuleFilter(""); setQueuePage(0); setPage(0); }} />
+      </Stack>}
+
       {/* Part R (§2.2): Six one-click Action Queue cards + All insights + Saved proposals */}
       <Box role="region" aria-label="Action queues" data-action-queues
         sx={{ my: 2, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(168px, 1fr))", gap: 1 }}>
@@ -1976,7 +2005,7 @@ export function PolicyInsightsTab({
         )}
 
         {matchingQueueInsights.length === 0 && !(activeQueueSlug === "unused" && activeSubFilter === "hits_missing") && (
-          <Typography role="status" sx={{ my: 2 }}>No insight matches this queue and sub-filter.</Typography>
+          <Typography role="status" data-rule-filter-empty={ruleFilter !== "" ? "true" : undefined} sx={{ my: 2 }}>{ruleFilter !== "" ? ruleFilterEmptyWords(data.complete) : "No insight matches this queue and sub-filter."}</Typography>
         )}
 
         {pagedQueueRows.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">
@@ -2114,7 +2143,7 @@ export function PolicyInsightsTab({
             {exporting ? "Exporting…" : "Export CSV"}</Button>
           {exportError && <Typography role="alert" variant="body2" data-export-error sx={{ color: m3.error }}>{exportError}</Typography>}
         </Stack>
-        {displayedAllInsights.length === 0 && <Typography role="status">No insight matches these filters.</Typography>}
+        {displayedAllInsights.length === 0 && <Typography role="status" data-rule-filter-empty={ruleFilter !== "" ? "true" : undefined}>{ruleFilter !== "" ? ruleFilterEmptyWords(data.complete) : "No insight matches these filters."}</Typography>}
         {displayedAllInsights.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">
           <TableHead><TableRow>{[
             ...(canPropose ? ["Select"] : []),

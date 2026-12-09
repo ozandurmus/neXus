@@ -909,6 +909,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__deep_links",
+      "category": "policy",
+      "title": "Policy Insights: fleet hygiene counts and the Rule object usage rule view deep-link into the Insights queue or rule - done when both links and the URL state are on main",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }
