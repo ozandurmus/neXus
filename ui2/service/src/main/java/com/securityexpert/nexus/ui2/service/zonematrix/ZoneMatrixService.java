@@ -238,11 +238,33 @@ public final class ZoneMatrixService {
         });
     }
 
+    /**
+     * Replaces one zone. A change of the zone's role (a missing role counts as a value; none to none is no change) sets
+     * every CONFIRMED reference of a cell that has this zone as source or destination back to PROPOSED and clears who
+     * confirmed it: a confirmation given for one pair of roles is not evidence for another (section 3.4 "References").
+     * The change is accepted, not refused (warn, do not refuse); the answer carries {@code references_reset}. A rename,
+     * a description or a block change alone resets nothing.
+     */
     public Map<String, Object> updateZone(String actor, Long expectedRevision, String zoneId, ZoneInput input) {
-        return edit(actor, expectedRevision, "ZONE_UPDATE", zoneId, content -> {
-            if (content.zone(zoneId).isEmpty()) throw new Refused(404, "ZONE_NOT_FOUND", "no such zone in the draft");
-            return content.withZones(content.zones().stream().map(z -> z.id().equals(zoneId) ? zone(zoneId, input) : z).toList());
+        int[] reset = {0};
+        Map<String, Object> out = edit(actor, expectedRevision, "ZONE_UPDATE", zoneId, content -> {
+            var stored = content.zone(zoneId).orElseThrow(() -> new Refused(404, "ZONE_NOT_FOUND", "no such zone in the draft"));
+            var replacement = zone(zoneId, input);
+            reset[0] = 0;
+            var next = content.withZones(content.zones().stream().map(z -> z.id().equals(zoneId) ? replacement : z).toList());
+            if (Objects.equals(stored.role(), replacement.role())) return next;
+            var m = next.matrix();
+            List<ZoneMatrixContent.Cell> cells = m.cells().stream().map(c -> {
+                if ((c.source().equals(zoneId) || c.destination().equals(zoneId)) && "CONFIRMED".equals(c.referenceStatus())) {
+                    reset[0]++;
+                    return unconfirmed(c);
+                }
+                return c;
+            }).toList();
+            return next.withMatrix(m.withCells(cells));
         });
+        out.put("references_reset", reset[0]);
+        return out;
     }
 
     public Map<String, Object> deleteZone(String actor, Long expectedRevision, String zoneId) {
@@ -476,6 +498,8 @@ public final class ZoneMatrixService {
             catch (IllegalArgumentException e) { errors.add(Map.of("index", i, "reason", e.getMessage())); }
         }
         if (!errors.isEmpty()) throw new Refused(400, "INVALID_BLOCKS", "some blocks are not canonical CIDR blocks", Map.of("errors", errors));
+        try { ZoneMatrixContent.requireFaithfulName(input.name()); }
+        catch (ZoneMatrixContent.Invalid e) { throw new Refused(400, e.code, e.getMessage()); }
         String role = input.role() == null || input.role().isBlank() ? null : input.role();
         return new ZoneMatrixContent.Zone(zoneId, input.name(), input.description(), role, blocks);
     }
@@ -584,16 +608,39 @@ public final class ZoneMatrixService {
         };
     }
 
-    static String canonical(String principal) { return principal == null ? "" : principal.strip().toLowerCase(Locale.ROOT); }
+    /**
+     * The comparison form of a principal: leading and trailing whitespace and Unicode separator characters (a no-break
+     * space, a narrow no-break space, a figure space) removed, then lower case; internal characters are untouched. At
+     * least as strict as the failover approval's canonicalization (section 3.4).
+     */
+    static String canonical(String principal) {
+        if (principal == null) return "";
+        int start = 0, end = principal.length();
+        while (start < end && strippable(principal.codePointAt(start))) start += Character.charCount(principal.codePointAt(start));
+        while (end > start && strippable(principal.codePointBefore(end))) end -= Character.charCount(principal.codePointBefore(end));
+        return principal.substring(start, end).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean strippable(int cp) { return Character.isWhitespace(cp) || separator(cp); }
+
+    /** A separator other than the plain space: a no-break, narrow no-break or figure space, a line or paragraph separator. */
+    private static boolean oddSeparator(int cp) { return cp != ' ' && separator(cp); }
+
+    private static boolean separator(int cp) {
+        int type = Character.getType(cp);
+        return type == Character.SPACE_SEPARATOR || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
+    }
 
     /**
-     * True for a principal the failover approval's canonicalization refuses (section 3.4: "the same canonicalization the
-     * failover approval uses"): null or empty, a control character or tab anywhere, or trailing whitespace. Such a name
+     * True for a principal the failover approval's canonicalization refuses (section 3.4): null or empty, a control
+     * character or tab anywhere, or trailing whitespace; and, stricter than the failover approval, a name whose first or
+     * last character is a Unicode separator other than the plain space (a no-break space spelling cannot be proven a second person). Such a name
      * is never compared, so it never publishes and a draft it changed is not publishable (see {@link #fourEyes}).
      */
     static boolean notComparable(String principal) {
         if (principal == null || principal.isEmpty()) return true;
         if (principal.chars().anyMatch(Character::isISOControl)) return true;
+        if (oddSeparator(principal.codePointAt(0)) || oddSeparator(principal.codePointBefore(principal.length()))) return true;
         return !principal.equals(principal.stripTrailing());
     }
 
@@ -808,7 +855,7 @@ public final class ZoneMatrixService {
      *       default, covered by {@code DEFAULT_CHANGED}); services compare with sets expanded;</li>
      *   <li>{@code ADDRESSES_MOVED}: addresses leave a zone (section 3.2);</li>
      *   <li>{@code UNASSIGNED_SHRUNK}: addresses move from UNASSIGNED into a zone whose statements towards some endpoint,
-     *       in either direction, are less strict than UNASSIGNED's were (section 3.3).</li>
+     *       in either direction, are less strict than UNASSIGNED's were, or carry a lower severity (sections 3.3, 3.5).</li>
      * </ul>
      */
     List<Loosening> loosening(Optional<ZoneMatrixContent> base, ZoneMatrixContent after) {
@@ -867,9 +914,14 @@ public final class ZoneMatrixService {
             if (x.equals(u) || x.equals(zone) || fromUnassigned.contains(x)) origins.add(u);
             if (!x.equals(u) && before.zone(x).isPresent()) origins.add(x);
             for (String xb : origins)
-                if (ZoneMatrixContent.looser(sb.of(u, xb), sa.of(zone, x)) || ZoneMatrixContent.looser(sb.of(xb, u), sa.of(x, zone))) return true;
+                if (looserOrLowerSeverity(sb.of(u, xb), sa.of(zone, x)) || looserOrLowerSeverity(sb.of(xb, u), sa.of(x, zone))) return true;
         }
         return false;
+    }
+
+    /** A statement that is looser than the one it replaces, or carries a lower severity (reading sheet Z-14). */
+    private static boolean looserOrLowerSeverity(ZoneMatrixContent.Effective before, ZoneMatrixContent.Effective after) {
+        return ZoneMatrixContent.looser(before, after) || severity(after.severity()) < severity(before.severity());
     }
 
     private static int severity(String severity) { return ZoneMatrixContent.SEVERITIES.indexOf(severity); }

@@ -27,6 +27,7 @@ import { buildAttention, DEFAULT_ATTENTION_THRESHOLDS, sourceWanted, thresholdsO
 import { getOverviewAttentionSettings } from "../../auth/overviewAttentionSettingsApi";
 import { getZoneMatrixSummaryForOverview } from "./zoneMatrixAttention";
 import { readFailoverIncidentsForOverview, readHygieneSummaryForOverview } from "./incidentScheduleAttention";
+import { readLogFindingChipsForOverview } from "./logFindingsAttention";
 import { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary } from "../../shared-domain/EstateDetails";
 export { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary };
 import { vendorDisplayName } from "../../ui-kit/States";
@@ -367,6 +368,7 @@ export function OverviewScreen() {
   const [thresholds, setThresholds] = useState<{ readonly value: AttentionThresholds; readonly fromSettings: boolean } | null>(null);
   const [incidents, setIncidents] = useState<SourceRead<unknown> | null>(null);
   const [schedules, setSchedules] = useState<SourceRead<unknown> | null>(null);
+  const [logFindings, setLogFindings] = useState<SourceRead<unknown> | null>(null);
   useEffect(() => {
     let active = true;
     const settle = <T,>(p: Promise<T>): Promise<SourceRead<T>> => p.then(
@@ -429,6 +431,9 @@ export function OverviewScreen() {
     else setIncidents({ state: "skipped" });
     if (sourceWanted("schedules", grants, entitled)) settle(readHygieneSummaryForOverview()).then((r) => { if (active) setSchedules(r); });
     else setSchedules({ state: "skipped" });
+    // The per-device log chips (rule 20): read only for a session entitled to Operations and Inventory, so no refused request is made.
+    if (sourceWanted("logfindings", grants, entitled)) settle(readLogFindingChipsForOverview()).then((r) => { if (active) setLogFindings(r); });
+    else setLogFindings({ state: "skipped" });
     return () => { active = false; };
   }, [planesKey, entitledKey]);
 
@@ -457,11 +462,11 @@ export function OverviewScreen() {
 
   // The cross-module attention list, once every source has answered; filtered to the session's entitled modules.
   const attention = useMemo(() => {
-    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !incidents || !schedules || !thresholds) return null;
+    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !incidents || !schedules || !logFindings || !thresholds) return null;
     const grants = planesKey ? planesKey.split(",") : undefined;
     const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
-    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, controls, thresholds: thresholds.value }, grants, entitled);
-  }, [data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, controls, thresholds, planesKey, entitledKey]);
+    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, controls, thresholds: thresholds.value }, grants, entitled);
+  }, [data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, controls, thresholds, planesKey, entitledKey]);
 
   if (error) {
     return (

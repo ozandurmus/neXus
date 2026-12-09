@@ -563,6 +563,7 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
         StoredHeadline h = s.headline();
         if (h == null || !h.exact()) return false;
         if (s.policies().isEmpty()) return false;
+        if (!s.notEvaluated().isEmpty()) return false;
         for (PolicyCoverage p : s.policies()) {
             if (p.staleness().verdict() != Verdict.CURRENT || !"COMPLETE".equals(p.coverage())) return false;
         }
@@ -1368,9 +1369,11 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
         assertEquals(a.get(0).get("policy_id"), b.get(b.size() - 1).get("policy_id"));
     }
 
-    @Test void OBSERVED_notEvaluatedPoliciesDoNotMakeTheHeadlineALowerBound() {
-        // PO question: 7.2 lists "not evaluated" in the row but ZM-35 speaks only of covered policies; a summary whose covered
-        // policies are all CURRENT and COMPLETE and that has not-evaluated vendors keeps an exact count (the row shows both).
+    /**
+     * One covered policy that is CURRENT and COMPLETE, with {@code distinctViolatingRules} stored as {@code n} and a stored
+     * {@code exact = true}; {@code notEvaluated} policies are listed beside it.
+     */
+    private static StoredSummary coveredCleanSummary(int n, List<NotEvaluatedPolicy> notEvaluated) {
         Version v = new Version("V-1", 1, "ACTIVE", 1L, "{}", "sha", null, "a", NOW, "a", NOW, "p", NOW);
         Run run = new Run("RUN-1", "V-1", 1, "sha", "P-1", "e", "COMPLETE", null, NOW, NOW, NOW, 1, "CP", true, "COMPLETE",
                 List.of(), 0, new Counts(0, 1, 0, 0, 0, 0), 1L, List.of());
@@ -1378,16 +1381,47 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
                 ZoneMatrixStaleness.INTERIM_PO_2026_11_23);
         PolicyCoverage p = new PolicyCoverage("P-1", "n", "CP", "S", "s", "C", "c", NOW.toString(), 1, st, "COMPLETE",
                 List.of(), 0, run, run);
-        StoredHeadline h = new StoredHeadline("V-1", 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-                new CountHeadline(0, true, "0"), true, "0", "0 rules violate the zone matrix (v1)", null);
-        StoredSummary s = new StoredSummary(NOW, ZoneMatrixStaleness.INTERIM_PO_2026_11_23, v, List.of(p),
-                List.of(new NotEvaluatedPolicy("N-1", "x", "ASA", "NS", "ns", "not evaluated: policy not collected")),
+        String bare = Integer.toString(n);
+        StoredHeadline h = new StoredHeadline("V-1", 1, n, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, notEvaluated.size(),
+                new CountHeadline(0, true, "0"), true, bare, bare + " rules violate the zone matrix (v1)", null);
+        return new StoredSummary(NOW, ZoneMatrixStaleness.INTERIM_PO_2026_11_23, v, List.of(p), notEvaluated,
                 List.of(), h, List.of(), Map.of(), List.of());
-        JsonNode body = tree(ZoneMatrixSummaryView.project(s, new FakeLabels(true, true, new HashMap<>()),
-                ZoneMatrixSummaryView.Query.defaults()));
-        assertTrue(body.get("headline").get("exact").asBoolean());
-        assertEquals("0", body.get("headline").get("count_text").asText());
-        assertEquals(1, body.get("headline").get("not_evaluated_policies").asInt());
+    }
+
+    private static final NotEvaluatedPolicy NOT_EVALUATED_ASA =
+            new NotEvaluatedPolicy("N-1", "x", "ASA", "NS", "ns", "not evaluated: policy not collected");
+
+    @Test void notEvaluatedPolicyMakesTheHeadlineALowerBound() {
+        // Contract 7.2 (reading sheet Z-16, Q13 option A, orchestrator decision 2026-11-30 22:10): an in-scope policy that is not
+        // evaluated is a gap, so a stored exact count is never read as exact while one is listed. Fail closed on read.
+        JsonNode body = tree(ZoneMatrixSummaryView.project(coveredCleanSummary(0, List.of(NOT_EVALUATED_ASA)),
+                new FakeLabels(true, true, new HashMap<>()), ZoneMatrixSummaryView.Query.defaults()));
+        JsonNode hl = body.get("headline");
+        assertFalse(hl.get("exact").asBoolean());
+        assertEquals("at least 0", hl.get("count_text").asText());
+        assertEquals("no proven violations in evaluated rules", hl.get("text").asText());
+        assertEquals(1, hl.get("not_evaluated_policies").asInt());
+        assertFalse(body.get("cell_counts_exact").asBoolean());
+    }
+
+    @Test void notEvaluatedPolicyWithViolationsReadsAtLeastN() {
+        JsonNode hl = tree(ZoneMatrixSummaryView.project(coveredCleanSummary(3, List.of(NOT_EVALUATED_ASA)),
+                new FakeLabels(true, true, new HashMap<>()), ZoneMatrixSummaryView.Query.defaults())).get("headline");
+        assertFalse(hl.get("exact").asBoolean());
+        assertEquals("at least 3", hl.get("count_text").asText());
+        assertTrue(hl.get("text").asText().startsWith("at least 3 "), hl.get("text").asText());
+        assertEquals(1, hl.get("not_evaluated_policies").asInt());
+    }
+
+    @Test void nothingNotEvaluatedKeepsTheExactCount() {
+        // The opposite pin: the same summary with no not-evaluated policy and every covered policy CURRENT and COMPLETE stays exact.
+        JsonNode body = tree(ZoneMatrixSummaryView.project(coveredCleanSummary(0, List.of()),
+                new FakeLabels(true, true, new HashMap<>()), ZoneMatrixSummaryView.Query.defaults()));
+        JsonNode hl = body.get("headline");
+        assertTrue(hl.get("exact").asBoolean());
+        assertEquals("0", hl.get("count_text").asText());
+        assertEquals(0, hl.get("not_evaluated_policies").asInt());
+        assertTrue(body.get("cell_counts_exact").asBoolean());
     }
 
     @Test void regression_aStoredExactHeadlineAgainstAnIncompletePolicyIsProjectedAsALowerBound() {

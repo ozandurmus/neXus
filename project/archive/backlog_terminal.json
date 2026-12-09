@@ -801,6 +801,42 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "overview_attention__log_findings_row",
+      "category": "overview",
+      "title": "Home attention list: a row for devices with open log findings - done when the row shows on Home and the design note lists rule 20",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__headline_lower_bound_unevaluated",
+      "category": "policy",
+      "title": "Zone matrix headline reads at least N while any in-scope policy is not evaluated - done when the oracle pin is replaced by the fail-closed test and the contract 7.2 sentence is in",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__publish_gate_fail_closed",
+      "category": "policy",
+      "title": "Zone matrix publish gate: a severity drop reached through UNASSIGNED address moves needs a rationale, a no-break-space spelling is the same person - done when both oracle observations are replaced and 3.4 / 3.5 carry the sentences",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__role_change_resets_confirmed",
+      "category": "policy",
+      "title": "Zone matrix: a role change resets the zone's confirmed references; a lone surrogate in a name is refused - done when the two oracle pins are replaced and 3.4 carries the sentence",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

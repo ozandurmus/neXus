@@ -20,7 +20,7 @@ import type { ZoneSummaryHandle } from "./zoneMatrixSummaryUi";
 import { decomposeIpRange } from "./cidrDecomposition";
 import { Hash, Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
 import {
-  ZONE_ROLES, addressCount, createZone, deleteZone, getZoneVersion, lookupZoneAddress, updateZone, zoneErrorCode, zoneErrorLines,
+  ZONE_ROLES, addressCount, createZone, deleteZone, getZoneVersion, lookupZoneAddress, referencesResetLine, updateZone, zoneErrorCode, zoneErrorLines,
   zoneRoleLabel, type ZoneDiffRow, type ZoneLookupResult, type ZoneVersionDetail, type ZoneView,
 } from "./zoneMatrixApi";
 
@@ -185,7 +185,11 @@ export function ZonesTab({ data, onShowBlocks, refresh, notify, reading, summary
       {editing !== null ? (
         <ZoneDialog key={editing === "new" ? "new" : editing.zone_id} zone={editing === "new" ? null : editing} revision={revision}
           onClose={() => setEditing(null)} onChanged={refresh}
-          onSaved={(name) => { setEditing(null); notify({ kind: "done", lines: [`Zone ${name} was saved to the draft. The draft is not published.`] }); refresh(); }} />
+          onSaved={(name, resetLine) => {
+            setEditing(null);
+            notify({ kind: "done", lines: [`Zone ${name} was saved to the draft. The draft is not published.`, ...(resetLine === null ? [] : [resetLine])] });
+            refresh();
+          }} />
       ) : null}
       {deleting !== null ? (
         <Dialog open onClose={busy ? undefined : () => setDeleting(null)} aria-label={`Delete zone ${deleting.name}`} PaperProps={{ sx: { borderRadius: "28px", width: 480, maxWidth: "95vw" } }}>
@@ -329,7 +333,7 @@ function ZoneDialog({ zone, revision, onClose, onSaved, onChanged }: {
   readonly zone: ZoneView | null;
   readonly revision: number | null;
   readonly onClose: () => void;
-  readonly onSaved: (name: string) => void;
+  readonly onSaved: (name: string, resetLine: string | null) => void;
   /** The draft changed under the editor: reload, keep what was typed. */
   readonly onChanged: () => void;
 }) {
@@ -358,9 +362,13 @@ function ZoneDialog({ zone, revision, onClose, onSaved, onChanged }: {
     const input = { name: name.trim(), description: description.trim() === "" ? null : description.trim(), role: role === "" ? null : role, blocks: lines };
     setBusy(true); setErrors([]);
     try {
-      if (zone) await updateZone(revision, zone.zone_id, input);
-      else await createZone(revision, input);
-      onSaved(input.name);
+      if (zone) {
+        const result = await updateZone(revision, zone.zone_id, input);
+        onSaved(input.name, referencesResetLine(result));
+      } else {
+        await createZone(revision, input);
+        onSaved(input.name, null);
+      }
     } catch (err) {
       setErrors(zoneErrorLines(err, lines));
       if (zoneErrorCode(err) === "REQUEST_CHANGED") onChanged();
