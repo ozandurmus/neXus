@@ -238,7 +238,10 @@ wait $PRETEST_PID; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
 # Automatic rollback (PO 2026-11-22: "sorun varsa 5 dk da geri alabilmek"): the change reached production (merged and
 # modules replaced) but the deploy failed or the production e2e did not pass -> restore the previous release, queue a
 # revert of the merged commit as the next ship, and resume the runner. A failure before any module changed rolls nothing.
+# Ship failure class 47: an unresolved e2e transport/infra failure ("e2e": "INFRA") does NOT roll back a good deploy
+# unless the deploy itself failed; ship-runner.sh treats it as INFRA (re-queue, no blame, no fix lane).
 if grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log && ! grep -q '"deployed": false' $S/$LOG.log \
+   && { ! grep -q '"e2e": "INFRA"' $S/$LOG.log || grep -q 'deploy failed' $S/$LOG.log; } \
    && grep -qE '"e2e": "FAIL"|"module": "|deploy failed' $S/$LOG.log; then
   why=$(grep -E '"e2e": "FAIL"|deploy failed' $S/$LOG.log | tail -1 | cut -c1-160)
   RBMARK=$S/$LOG.rollback-mark; touch "$RBMARK"

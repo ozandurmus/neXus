@@ -21,6 +21,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import hosta_ssh  # noqa: E402
+
 SCHEMA = 1
 PUSH_TIMEOUT_S = 15
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
@@ -105,7 +108,7 @@ def classify_failure(why: str) -> str:
         return "preview_e2e"
     if re.search(r"api\.github\.com|graphql|http (429|5\d\d)|too many requests|bad gateway|pull request", w):
         return "github"
-    if re.search(r"connection|timed out|\bssh\b|could not resolve", w):
+    if re.search(r"connection|timed out|\bssh\b|could not resolve|e2e.*infra", w):
         return "network"
     if re.search(r"not merged|rebase|conflict", w):
         return "merge"
@@ -244,7 +247,7 @@ def push(path: Path) -> bool:
     remote = "mkdir -p ~/pipeline-state && cat > ~/pipeline-state/.state.$$ && mv ~/pipeline-state/.state.$$ ~/pipeline-state/state.json"
     try:
         with path.open("rb") as f:
-            r = subprocess.run(["ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", host, remote], stdin=f,
+            r = subprocess.run(["ssh", *hosta_ssh.HOSTA_SSH_OPTIONS, "-o", "BatchMode=yes", host, remote], stdin=f,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PUSH_TIMEOUT_S)
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError):

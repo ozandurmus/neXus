@@ -8,9 +8,10 @@ set -uo pipefail
 HOST="${NEXUS_HOST:-$(head -1 "$HOME/.config/nexus/hosta" 2>/dev/null)}"
 if [ -z "$HOST" ]; then echo "set NEXUS_HOST or write user@host to ~/.config/nexus/hosta" >&2; exit 64; fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ssh -o ConnectTimeout=10 "$HOST" 'mkdir -p ~/pipeline-state/bin' || exit 1
-scp -q "$HERE/hosta_pipeline_watchdog.py" "$HOST:pipeline-state/bin/hosta_pipeline_watchdog.py" || exit 1
-ssh -o ConnectTimeout=10 "$HOST" 'bash -s' <<'REMOTE'
+. "$HERE/hosta_ssh.sh"
+ssh "${HOSTA_SSH_OPTS[@]}" "$HOST" 'mkdir -p ~/pipeline-state/bin' || exit 1
+scp "${HOSTA_SSH_OPTS[@]}" -q "$HERE/hosta_pipeline_watchdog.py" "$HOST:pipeline-state/bin/hosta_pipeline_watchdog.py" || exit 1
+ssh "${HOSTA_SSH_OPTS[@]}" "$HOST" 'bash -s' <<'REMOTE'
 set -u
 BIN=$HOME/pipeline-state/bin/hosta_pipeline_watchdog.py
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1 \

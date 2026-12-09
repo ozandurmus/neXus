@@ -16,6 +16,18 @@ if [ "$#" = 6 ]; then
   tree=$6
 fi
 host=$(head -1 "$HOME/.config/nexus/hosta")
+# Invoked either directly (bash tools/e2e/hosta_preview_e2e.sh) or via stdin (bash -s -- --repo ... --commit ...,
+# as standalone_orchestrate._preview_e2e does, where $0 is "bash" and $repo may still be on main before this commit
+# merges). Resolve tools/delivery/hosta_ssh.sh from disk when present, otherwise from $commit in $repo.
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/../delivery/hosta_ssh.sh" ]; then
+  . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/delivery/hosta_ssh.sh"
+elif [ -f "$repo/tools/delivery/hosta_ssh.sh" ]; then
+  . "$repo/tools/delivery/hosta_ssh.sh"
+elif ssh_opts_src=$(git -C "$repo" show "$commit:tools/delivery/hosta_ssh.sh" 2>/dev/null); then
+  eval "$ssh_opts_src"
+else
+  echo 'hosta_preview_e2e.sh: cannot locate tools/delivery/hosta_ssh.sh' >&2; exit 2
+fi
 remote='set -euo pipefail
 export KUBECONFIG=$HOME/.kube/config
 work=$(mktemp -d)
@@ -37,6 +49,6 @@ exit "$result"'
 # Only masked API diagnostics, timings and verdicts cross the boundary.
 # pipefail preserves either streaming failure.
 git -C "$repo" archive --format=tar "$commit" | \
-  ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+  ssh "${HOSTA_SSH_OPTS[@]}" \
     "$host" "bash -c $(printf '%q' "$remote") -- $commit $tree" 2>/dev/null | \
   awk '/^TIMING preview_[a-z_]+ [0-9.]+$/ || /^PREVIEW E2E: (PASS|FAIL)/ || /^PREVIEW STEP: / || /^PREVIEW E2E FAILED TEST: e2e\/[A-Za-z0-9_.-]+\.spec\.ts:[0-9]+ / || /^PREVIEW E2E COUNTS: failed=([0-9]+|\?) passed=([0-9]+|\?) flaky=([0-9]+|\?)$/ || /^PREVIEW DB SOURCE: (golden|live) reason=[A-Z_]+$/ || /^PREVIEW IMAGES: tree=[0-9a-f]+ service=sha256:[0-9a-f]+ e2e=sha256:[0-9a-f]+$/'

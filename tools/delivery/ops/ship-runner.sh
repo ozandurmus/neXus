@@ -220,7 +220,7 @@ finish_batch() {
   fi
   if ! echo "$why" | grep -q 'unit tests did not pass' && ! grep -q '^PREVIEW E2E FAILED TEST:' "$L/ship-$ID.log" 2>/dev/null \
      && [ "$sec_pregate_blocked" -eq 0 ] \
-     && echo "$why" | grep -qiE 'preview e2e failed|security gate|still running|rebase|could not resolve|Connection|timed out|ssh|previous ship rolled back|GraphQL|api.github.com|pull request not merged|still pending|cancelled|could not open the pull request|HTTP (408|429|5[0-9][0-9])|Too Many Requests|Bad Gateway|RPC failed|remote end hung up|unexpected disconnect'; then
+     && echo "$why" | grep -qiE 'preview e2e failed|"e2e": "INFRA"|E2E: INFRA|security gate|still running|rebase|could not resolve|Connection|timed out|ssh|previous ship rolled back|GraphQL|api.github.com|pull request not merged|still pending|cancelled|could not open the pull request|HTTP (408|429|5[0-9][0-9])|Too Many Requests|Bad Gateway|RPC failed|remote end hung up|unexpected disconnect'; then
     infra=$((infra + 1))
     if [ "$infra" -ge 2 ]; then touch "$SQ/PAUSED"; log "PAUSED: two infrastructure failures in a row; items stay queued (rm $SQ/PAUSED to resume)"; fi
     return 0
