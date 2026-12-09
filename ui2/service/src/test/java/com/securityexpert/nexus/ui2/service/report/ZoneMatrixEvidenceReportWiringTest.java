@@ -15,11 +15,13 @@ import static org.mockito.Mockito.when;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -47,6 +49,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunReposito
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixContent;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceBlocksAppendix;
@@ -654,5 +657,68 @@ class ZoneMatrixEvidenceReportWiringTest {
         ReportDocument later2 = service.preview(SECADMIN, false, ReportTemplate.ZM_01, after, ProjectionMode.RAW);
         assertNull(findingRow(later2, ZoneMatrixEvidenceFixture.RESOLVED_BEFORE_PERIOD_RULE),
                 "a finding resolved before the period start is not listed");
+    }
+
+    @Test
+    void z17_reversedPeriodIsRefusedAtTheRouteBeforeAnyFileIsStoredOrAuditedAndEqualPeriodIsAccepted() throws Exception {
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .standaloneSetup(new ReportsController(service))
+                .setControllerAdvice(new com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice(
+                        new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(new byte[32]),
+                        new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(new byte[32])))
+                .build();
+        String reversedGenerate = "{\"template_id\":\"ZM-01\",\"from\":\"2026-11-20\",\"to\":\"2026-11-10\","
+                + "\"projection\":\"RAW\",\"format\":\"CSV\"}";
+        var genRes = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v2/reports/runs")
+                        .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, SECADMIN)
+                        .contentType("application/json")
+                        .content(reversedGenerate))
+                .andReturn();
+        assertEquals(400, genRes.getResponse().getStatus());
+        var genJson = JSON.readTree(genRes.getResponse().getContentAsString());
+        assertEquals("INVALID_DATE_RANGE", genJson.path("error").asText());
+        assertFalse(genJson.path("reason").asText().isBlank());
+
+        String reversedPreview = "{\"template_id\":\"ZM-01\",\"from\":\"2026-11-20\",\"to\":\"2026-11-10\","
+                + "\"projection\":\"RAW\"}";
+        var prevRes = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v2/reports/preview")
+                        .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, SECADMIN)
+                        .contentType("application/json")
+                        .content(reversedPreview))
+                .andReturn();
+        assertEquals(400, prevRes.getResponse().getStatus());
+        assertEquals("INVALID_DATE_RANGE", JSON.readTree(prevRes.getResponse().getContentAsString()).path("error").asText());
+
+        // Direct service submit with a reversed ReportParameters also refuses before storing or auditing anything.
+        var directReversed = new ReportParameters(LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 10), null);
+        var directRefused = refusal(() -> service.submit(SECADMIN, false, ReportTemplate.ZM_01, directReversed,
+                ProjectionMode.RAW, ReportFormat.CSV));
+        assertEquals(400, directRefused.status());
+        assertEquals("INVALID_DATE_RANGE", directRefused.code());
+
+        assertTrue(runs.rows.isEmpty(), "no run row exists for a refused reversed-period request");
+        assertTrue(runs.artefacts.isEmpty(), "no stored file manifest exists for a refused reversed-period request");
+        assertTrue(runs.audit.isEmpty(), "no audit row exists for a refused reversed-period request");
+        assertTrue(source.periods.isEmpty(), "no evidence was read for a refused reversed-period request");
+        assertTrue(zm.accessKinds().isEmpty(), "no zone matrix access was audited");
+        try (var files = Files.walk(root)) {
+            assertEquals(0, files.filter(Files::isRegularFile).count(), "no file was written to the artefact store");
+        }
+
+        // Equal period (from == to) is accepted.
+        String equalGenerate = "{\"template_id\":\"ZM-01\",\"from\":\"2026-11-20\",\"to\":\"2026-11-20\","
+                + "\"projection\":\"RAW\",\"format\":\"CSV\"}";
+        var okRes = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v2/reports/runs")
+                        .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, SECADMIN)
+                        .contentType("application/json")
+                        .content(equalGenerate))
+                .andReturn();
+        assertEquals(202, okRes.getResponse().getStatus());
+        assertEquals("SUCCEEDED", JSON.readTree(okRes.getResponse().getContentAsString()).path("state").asText());
+        assertEquals(1, runs.rows.size());
+        assertEquals(1, runs.audit.size());
     }
 }

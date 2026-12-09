@@ -109,6 +109,20 @@ class ScriptRunEgressProtectionOracleTest {
             return new Addr(6, MAPPED_PREFIX.shiftLeft(32).or(v4.value));
         }
 
+        static Addr ipv4CompatibleOf(Addr v4) {
+            return new Addr(6, v4.value);
+        }
+
+        static Addr nat64WellKnownOf(Addr v4) {
+            return new Addr(6, BigInteger.valueOf(0x0064ff9bL).shiftLeft(96).or(v4.value));
+        }
+
+        static Addr sixToFourOf(Addr v4, long hostId) {
+            return new Addr(6, BigInteger.valueOf(0x2002L).shiftLeft(112)
+                    .or(v4.value.shiftLeft(80))
+                    .or(BigInteger.valueOf(hostId)));
+        }
+
         boolean isMapped() {
             return family == 6 && value.shiftRight(32).equals(MAPPED_PREFIX);
         }
@@ -477,7 +491,8 @@ class ScriptRunEgressProtectionOracleTest {
     /**
      * Random IPv6 drawn only where the contract decides the answer: documentation space, inside and below
      * {@code fe80::/10}, inside {@code ff00::/8}, around the two cluster /32s, IPv4-mapped forms and the two specials.
-     * Site-local ({@code fec0::/10}), IPv4-compatible, NAT64 and 6to4 forms are never drawn (see the OBSERVED tests).
+     * Site-local ({@code fec0::/10}) is never drawn (see {@link #OBSERVED_siteLocal_is_allowed}); IPv4-compatible,
+     * NAT64 and 6to4 are covered explicitly by the DEFECT_S17 tests and table test below.
      */
     private static Addr randomV6(Mulberry32 r) {
         Cidr linkLocal = PROTECTED_V6.get(2);
@@ -847,28 +862,102 @@ class ScriptRunEgressProtectionOracleTest {
         assertTrue(mappedCount * 10 >= total, "mapped floor: " + mappedCount + "/" + total);
     }
 
+    // S-17 / Q14 option A: IPv6 forms that embed an IPv4 address are unwrapped and judged by the IPv4 rules.
+
+    /** IPv4-compatible {@code ::a.b.c.d} (RFC 4291) unwraps the embedded IPv4 and applies the IPv4 rules (Q14 A, S-17). */
+    @Test
+    void DEFECT_S17_ipv4Compatible_unwrapsEmbeddedIpv4() {
+        Addr protectedAddr = Addr.ipv4CompatibleOf(Addr.v4("10.43.0.1"));
+        assertInstanceOf(Inet6Address.class, protectedAddr.inet());
+        assertTrue(code(protectedAddr, Map.of(), Set.of()),
+                "embedded protected IPv4 must be refused: " + protectedAddr);
+
+        Addr publicAddr = Addr.ipv4CompatibleOf(Addr.v4("192.0.2.1"));
+        assertInstanceOf(Inet6Address.class, publicAddr.inet());
+        assertFalse(code(publicAddr, Map.of(), Set.of()),
+                "embedded public IPv4 must stay allowed: " + publicAddr);
+    }
+
+    /** NAT64 well-known prefix {@code 64:ff9b::/96} (RFC 6052) unwraps the embedded IPv4 (Q14 A, S-17); RFC 8215 local-use fails closed. */
+    @Test
+    void DEFECT_S17_nat64WellKnownPrefix_unwrapsEmbeddedIpv4() {
+        assertTrue(code(Addr.v6("64:ff9b::a2b:1"), Map.of(), Set.of()),
+                "NAT64 WKP embedding protected 10.43.0.1 must be refused");
+        assertFalse(code(Addr.v6("64:ff9b::c000:201"), Map.of(), Set.of()),
+                "NAT64 WKP embedding public 192.0.2.1 must stay allowed");
+        assertTrue(code(Addr.v6("64:ff9b:1::c000:201"), Map.of(), Set.of()),
+                "RFC 8215 local-use NAT64 has ambiguous IPv4 offset and must fail closed");
+    }
+
+    /** 6to4 {@code 2002::/16} (RFC 3056) unwraps the embedded IPv4 in bytes 2..5 (Q14 A, S-17). */
+    @Test
+    void DEFECT_S17_sixToFour_unwrapsEmbeddedIpv4() {
+        assertTrue(code(Addr.v6("2002:a2b:1::"), Map.of(), Set.of()),
+                "6to4 embedding protected 10.43.0.1 must be refused");
+        assertTrue(code(Addr.v6("2002:a2b:1:1234::5678"), Map.of(), Set.of()),
+                "6to4 with non-zero SLA/interface ID embedding protected 10.43.0.1 must be refused");
+        assertFalse(code(Addr.v6("2002:c000:201::"), Map.of(), Set.of()),
+                "6to4 embedding public 192.0.2.1 must stay allowed");
+        assertFalse(code(Addr.v6("2002:c633:6401::1"), Map.of(), Set.of()),
+                "6to4 embedding public 198.51.100.1 must stay allowed");
+    }
+
+    /** Table test over the three IPv4-embedding IPv6 forms x (protected ranges, explicit protected IPs, public IPs). */
+    @Test
+    void embeddedIpv4FormsTableMatchesPlainIpv4Decision() throws Exception {
+        record EmbeddedForm(String name, java.util.function.Function<Addr, Addr> wrap) {
+        }
+        List<EmbeddedForm> forms = List.of(
+                new EmbeddedForm("ipv4-compatible", Addr::ipv4CompatibleOf),
+                new EmbeddedForm("nat64-wkp", Addr::nat64WellKnownOf),
+                new EmbeddedForm("6to4", v4 -> Addr.sixToFourOf(v4, 1L)));
+        List<String> protectedV4s = List.of(
+                "0.0.0.1", "127.0.0.1", "169.254.169.254", "224.0.0.1", "240.0.0.1",
+                "10.42.0.5", "10.43.0.1", "10.96.0.1", "10.244.0.1", "100.64.0.1");
+        List<String> publicV4s = List.of("192.0.2.1", "198.51.100.10", "10.44.0.1");
+        Map<String, String> explicitEnv = Map.of("UI2_NODE_IPS", "192.0.2.80");
+        Set<String> explicitNodes = Set.of("198.51.100.81");
+
+        for (EmbeddedForm form : forms) {
+            for (String ip : protectedV4s) {
+                Addr v4 = Addr.v4(ip);
+                Addr wrapped = form.wrap().apply(v4);
+                assertTrue(code(v4, Map.of(), Set.of()), "plain IPv4 self-check " + ip);
+                assertTrue(code(wrapped, Map.of(), Set.of()),
+                        form.name() + " embedding protected " + ip + " (" + wrapped + ") must be refused");
+            }
+            for (String ip : publicV4s) {
+                Addr v4 = Addr.v4(ip);
+                Addr wrapped = form.wrap().apply(v4);
+                assertFalse(code(v4, Map.of(), Set.of()), "plain IPv4 self-check " + ip);
+                assertFalse(code(wrapped, Map.of(), Set.of()),
+                        form.name() + " embedding public " + ip + " (" + wrapped + ") must stay allowed");
+            }
+            // Explicit protected IPv4 from env and nodeIps is also refused when embedded in each IPv6 form.
+            assertTrue(code(form.wrap().apply(Addr.v4("192.0.2.80")), explicitEnv, Set.of()),
+                    form.name() + " embedding UI2_NODE_IPS 192.0.2.80 must be refused");
+            assertTrue(code(form.wrap().apply(Addr.v4("198.51.100.81")), Map.of(), explicitNodes),
+                    form.name() + " embedding nodeIps 198.51.100.81 must be refused");
+            assertFalse(code(form.wrap().apply(Addr.v4("192.0.2.81")), explicitEnv, explicitNodes),
+                    form.name() + " embedding unprotected neighbour 192.0.2.81 must stay allowed");
+
+            // End-to-end through resolveEgress: embedded protected IPv4 is blocked identically to plain IPv4.
+            Addr protWrapped = form.wrap().apply(Addr.v4("10.43.0.1"));
+            Addr pubWrapped = form.wrap().apply(Addr.v4("192.0.2.1"));
+            FakeResolver resolver = new FakeResolver(Map.of(
+                    "prot.example.test", List.of(protWrapped),
+                    "pub.example.test", List.of(pubWrapped)));
+            List<ScriptRunPodSpec.ResolvedEgress> resolved = ScriptRunPodSpec.resolveEgress(
+                    List.of("prot.example.test:443", "pub.example.test:443"), resolver, Map.of(), Set.of());
+            assertEquals(List.of(
+                    entry("prot.example.test", 443, true),
+                    entry("pub.example.test", 443, false, pubWrapped.text() + "/128")),
+                    resolved, form.name() + " resolveEgress");
+        }
+    }
+
     // Observations: forms the contract sentence does not decide. Each pins today's answer so that a later change is
     // visible; none is a verdict. They are listed as questions for the Product Owner.
-
-    /** IPv4-compatible {@code ::10.43.0.1} (deprecated by RFC 4291) is an IPv6 address the code does not unwrap. */
-    @Test
-    void OBSERVED_ipv4Compatible_is_allowed() {
-        Addr a = new Addr(6, Addr.v4("10.43.0.1").value);
-        assertInstanceOf(Inet6Address.class, a.inet());
-        assertFalse(code(a, Map.of(), Set.of()), "observed answer changed for " + a);
-    }
-
-    /** NAT64 well-known prefix {@code 64:ff9b::a2b:1} reaches 10.43.0.1 only through a NAT64 gateway. */
-    @Test
-    void OBSERVED_nat64WellKnownPrefix_is_allowed() {
-        assertFalse(code(Addr.v6("64:ff9b::a2b:1"), Map.of(), Set.of()), "observed answer changed");
-    }
-
-    /** 6to4 {@code 2002:a2b:1::} embeds 10.43.0.1 and needs a 6to4 relay to reach it. */
-    @Test
-    void OBSERVED_sixToFour_is_allowed() {
-        assertFalse(code(Addr.v6("2002:a2b:1::"), Map.of(), Set.of()), "observed answer changed");
-    }
 
     /** Site-local {@code fec0::/10} (deprecated by RFC 3879), including the neighbours of fe80::/10 and ff00::/8. */
     @Test

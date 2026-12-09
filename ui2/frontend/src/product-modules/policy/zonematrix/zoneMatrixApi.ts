@@ -270,6 +270,11 @@ export function referencesResetLine(result: Pick<ZoneEditResult, "references_res
   return `${n} confirmed ${n === 1 ? "reference was" : "references were"} set back to PROPOSED; a compliance administrator confirms ${n === 1 ? "it" : "them"} again.`;
 }
 
+export interface ZoneDeleteResult extends ZoneEditResult {
+  readonly dropped_cells?: number;
+  readonly dropped_confirmed_cells?: number;
+}
+
 export type EvaluationOutcome = "VIOLATION" | "COMPLIANT" | "NOT_EVALUABLE" | "UNKNOWN";
 
 export interface ZoneMatrixPolicyItem {
@@ -466,7 +471,7 @@ export const updateZone = (revision: number | null, zoneId: string, zone: ZoneIn
   apiCall<ZoneEditResult>(`${BASE}/draft/zones/${encodeURIComponent(zoneId)}`, "PUT", { revision, ...zone });
 
 export const deleteZone = (revision: number | null, zoneId: string) =>
-  apiCall<ZoneEditResult>(`${BASE}/draft/zones/${encodeURIComponent(zoneId)}/delete`, "POST", { revision });
+  apiCall<ZoneDeleteResult>(`${BASE}/draft/zones/${encodeURIComponent(zoneId)}/delete`, "POST", { revision });
 
 export const discardZoneDraft = (revision: number) => apiCall<{ discarded: string }>(`${BASE}/draft/discard`, "POST", { revision });
 

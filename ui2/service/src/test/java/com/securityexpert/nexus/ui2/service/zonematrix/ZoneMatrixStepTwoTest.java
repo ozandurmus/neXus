@@ -312,4 +312,43 @@ class ZoneMatrixStepTwoTest {
         assertEquals(1, names.get("cells_with_reference"));
         assertEquals("Synthetic standard 1", ((List<Map<String, Object>>) names.get("cells")).get(0).get("regulation_reference"));
     }
+
+    @Test void deletingAZoneReportsDroppedAndConfirmedCellCountsAndCountsSelfCellsOnce() {
+        String empty = zone("security-1", "Z-EMPTY", null, "192.0.2.0/28");
+        String app = zone("security-1", "Z-APP", "APPLICATION", "198.51.100.0/26");
+        String db = zone("security-1", "Z-DB", "DATABASE", "203.0.113.0/26");
+        String mgmt = zone("security-1", "Z-MGMT", "MANAGEMENT", "192.0.2.16/28");
+
+        // 1) Zone with no explicit cells -> 0 / 0.
+        var none = service.deleteZone("security-1", revision(), empty);
+        assertEquals(0, none.get("dropped_cells"));
+        assertEquals(0, none.get("dropped_confirmed_cells"));
+
+        // 2) Zone with some confirmed cells, some unconfirmed, plus a self-cell (source == destination) counted once,
+        //    plus an unrelated cell (db -> mgmt) not counted.
+        cell("security-1", app, db, "ALLOW_LISTED", List.of("tcp/5432"), "HIGH", "REF-SYN-1");
+        var cAppDb = draftContent().matrix().cell(app, db).orElseThrow();
+        service.confirmReference("compliance-1", false, revision(), app, db, draftContent().cellSha256(cAppDb));
+
+        cell("security-1", app, app, "ALLOW_ANY", List.of(), "LOW", "REF-SYN-SELF");
+        var cSelf = draftContent().matrix().cell(app, app).orElseThrow();
+        service.confirmReference("compliance-1", false, revision(), app, app, draftContent().cellSha256(cSelf));
+
+        cell("security-1", db, app, "DENY_ALL", List.of(), "HIGH", "REF-SYN-PROPOSED"); // PROPOSED, not confirmed
+        cell("security-1", app, U, "DENY_ALL", List.of(), "MEDIUM", "");               // EMPTY, not confirmed
+        cell("security-1", db, mgmt, "DENY_ALL", List.of(), "HIGH", "REF-SYN-OTHER");
+        var cDbMgmt = draftContent().matrix().cell(db, mgmt).orElseThrow();
+        service.confirmReference("compliance-1", false, revision(), db, mgmt, draftContent().cellSha256(cDbMgmt));
+
+        var some = service.deleteZone("security-1", revision(), app);
+        assertEquals(4, some.get("dropped_cells"), "app->db, app->app (once), db->app, app->UNASSIGNED");
+        assertEquals(2, some.get("dropped_confirmed_cells"), "app->db and app->app (once)");
+        assertEquals(1, draftContent().matrix().cells().size(), "db->mgmt remains");
+
+        // 3) Zone with all its remaining cells confirmed -> 1 / 1.
+        var all = service.deleteZone("security-1", revision(), db);
+        assertEquals(1, all.get("dropped_cells"));
+        assertEquals(1, all.get("dropped_confirmed_cells"));
+        assertTrue(draftContent().matrix().cells().isEmpty());
+    }
 }

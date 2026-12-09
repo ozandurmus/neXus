@@ -616,6 +616,32 @@ class ZoneMatrixEvidenceReportInputsTest {
         assertEquals("INVALID_OUTCOME", outcome.code);
     }
 
+    @Test
+    void z17_reversedPeriodIsRefusedBeforeAuditingAndEqualOrOneSidedPeriodsAreAccepted() {
+        defaultVersion();
+        policy("P-CUR", "CP", hoursAgo(1));
+        completeRun("P-CUR", "COMPLETE", 0, List.of(),
+                List.of(new ZoneDefinitionGap("u-gap", 1, "gap-rule", "sec-1", List.of("192.0.2.0/24"))));
+        StoredSummary summary = runService().storedSummary();
+
+        var refused = assertThrows(ZoneMatrixService.Refused.class, () -> ZoneMatrixEvidenceReportInputs.assemble(
+                summary, null, zoneMatrix.summaryLabels(View.NAMES, true, true), MAPPER,
+                new Request("9.9.9-test", CALLER, NOW, NOW.minus(Duration.ofDays(1)), null, null, null, null),
+                NOW, true, zoneMatrix, CALLER));
+        assertEquals(400, refused.status);
+        assertEquals(ZoneMatrixEvidenceReport.INVALID_PERIOD, refused.code);
+        assertTrue(versions.access.isEmpty(), "a reversed period is refused before any gap-range access is audited");
+
+        // Equal period (instant query) and one-sided periods keep today's behaviour.
+        Input equal = assemble(summary, masked(), new Request("9.9.9-test", CALLER, NOW, NOW, null, null, null, null));
+        assertEquals(NOW, equal.periodFrom());
+        assertEquals(NOW, equal.periodTo());
+        Input fromOnly = assemble(summary, masked(), new Request("9.9.9-test", CALLER, NOW.minus(Duration.ofDays(1)), null, null, null, null, null));
+        assertNull(fromOnly.periodTo());
+        Input toOnly = assemble(summary, masked(), new Request("9.9.9-test", CALLER, null, NOW, null, null, null, null));
+        assertNull(toOnly.periodFrom());
+    }
+
     // ------------------------------------------------------------------ staleness
 
     @Test

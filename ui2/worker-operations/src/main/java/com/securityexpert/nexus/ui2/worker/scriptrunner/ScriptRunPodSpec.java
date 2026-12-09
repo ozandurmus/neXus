@@ -163,6 +163,9 @@ public final class ScriptRunPodSpec {
     /**
      * Returns {@code true} when {@code address} is in a cluster pod/service CIDR, loopback, link-local, multicast,
      * unspecified, node IP, Kubernetes API or database address that must never be allowed in a per-run NetworkPolicy.
+     * IPv6 forms that embed an IPv4 address (IPv4-mapped {@code ::ffff:0:0/96}, IPv4-compatible {@code ::/96},
+     * NAT64 well-known prefix {@code 64:ff9b::/96}, and 6to4 {@code 2002::/16}) are unwrapped and evaluated against
+     * the same IPv4 rules; ambiguous local-use NAT64 ({@code 64:ff9b:1::/48}) fails closed.
      */
     public static boolean isProtectedEgressAddress(InetAddress address) {
         return isProtectedEgressAddress(address, System.getenv(), localInterfaceAddresses());
@@ -206,6 +209,9 @@ public final class ScriptRunPodSpec {
             }
         }
         byte[] b = norm.getAddress();
+        if (b == null) {
+            return true;
+        }
         if (b.length == 4) {
             int b0 = b[0] & 0xff;
             int b1 = b[1] & 0xff;
@@ -232,8 +238,62 @@ public final class ScriptRunPodSpec {
             if (b0 == 0xfd && b1 == 0x00 && b2 == 0x00 && (b3 == 0x42 || b3 == 0x43)) {
                 return true;
             }
+            // RFC 8215 local-use NAT64 (64:ff9b:1::/48): embedded IPv4 offset depends on local prefix length (ambiguous).
+            if (b0 == 0x00 && b1 == 0x64 && b2 == 0xff && b3 == 0x9b && b[4] == 0x00 && b[5] == 0x01) {
+                return true;
+            }
+            byte[] embeddedIpv4 = extractEmbeddedIpv4(b);
+            if (embeddedIpv4 != null) {
+                try {
+                    return isProtectedEgressAddress(InetAddress.getByAddress(embeddedIpv4), env, nodeIps);
+                } catch (java.io.IOException e) {
+                    return true; // fail closed if embedded IPv4 cannot be reconstructed
+                }
+            }
+        } else {
+            return true; // fail closed on unexpected address length
         }
         return false;
+    }
+
+    /**
+     * Extracts the 4-byte embedded IPv4 address from IPv6 forms with a fixed IPv4 embedding:
+     * IPv4-compatible ({@code ::/96}), IPv4-mapped ({@code ::ffff:0:0/96}),
+     * NAT64 well-known prefix ({@code 64:ff9b::/96}), and 6to4 ({@code 2002::/16}).
+     * Returns {@code null} for all other 16-byte IPv6 addresses.
+     */
+    private static byte[] extractEmbeddedIpv4(byte[] b) {
+        if (b == null || b.length != 16) {
+            return null;
+        }
+        // 6to4: 2002::/16 -> embedded IPv4 is bytes 2..5
+        if ((b[0] & 0xff) == 0x20 && (b[1] & 0xff) == 0x02) {
+            return new byte[] {b[2], b[3], b[4], b[5]};
+        }
+        // NAT64 well-known prefix: 64:ff9b::/96 -> embedded IPv4 is bytes 12..15
+        if ((b[0] & 0xff) == 0x00 && (b[1] & 0xff) == 0x64
+                && (b[2] & 0xff) == 0xff && (b[3] & 0xff) == 0x9b
+                && isAllZero(b, 4, 12)) {
+            return new byte[] {b[12], b[13], b[14], b[15]};
+        }
+        // IPv4-compatible (::/96) and IPv4-mapped (::ffff:0:0/96) -> embedded IPv4 is bytes 12..15
+        if (isAllZero(b, 0, 10)) {
+            int b10 = b[10] & 0xff;
+            int b11 = b[11] & 0xff;
+            if ((b10 == 0x00 && b11 == 0x00) || (b10 == 0xff && b11 == 0xff)) {
+                return new byte[] {b[12], b[13], b[14], b[15]};
+            }
+        }
+        return null;
+    }
+
+    private static boolean isAllZero(byte[] b, int fromInclusive, int toExclusive) {
+        for (int i = fromInclusive; i < toExclusive; i++) {
+            if (b[i] != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static InetAddress normalizeInetAddress(InetAddress address) {

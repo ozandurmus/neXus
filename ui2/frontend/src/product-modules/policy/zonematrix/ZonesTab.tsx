@@ -41,6 +41,26 @@ export function versionLabel(version: { readonly state: string; readonly number:
 
 const CHANGE_WORD: Record<string, string> = { ADDED: "Added in draft", CHANGED: "Changed in draft" };
 
+interface ZoneCellCounts {
+  readonly total: number;
+  readonly confirmed: number;
+}
+
+/** Explicit cells referencing `zoneId` as source or destination (a self-cell counts once); `null` when unavailable. */
+function zoneCellCounts(version: ZoneVersionDetail | null, zoneId: string): ZoneCellCounts | null {
+  const cells = version?.matrix?.cells;
+  if (!Array.isArray(cells)) return null;
+  let total = 0;
+  let confirmed = 0;
+  for (const cell of cells) {
+    if (cell.source === zoneId || cell.destination === zoneId) {
+      total += 1;
+      if (cell.reference_status === "CONFIRMED") confirmed += 1;
+    }
+  }
+  return { total, confirmed };
+}
+
 /**
  * The Zones tab: the zones of the active version (or, for an editor, of the draft being worked on), their effective
  * sizes, the unassigned space, the blocks when asked for, the address lookup and the zone editor.
@@ -87,8 +107,15 @@ export function ZonesTab({ data, onShowBlocks, refresh, notify, reading, summary
   const remove = async (zone: ZoneView) => {
     setBusy(true);
     try {
-      await deleteZone(revision, zone.zone_id);
-      notify({ kind: "done", lines: [`Zone ${zone.name} was removed from the draft. The draft is not published.`] });
+      const result = await deleteZone(revision, zone.zone_id);
+      const dropped = result?.dropped_cells;
+      const confirmed = result?.dropped_confirmed_cells;
+      const hasCounts = typeof dropped === "number" && Number.isFinite(dropped) && dropped >= 0
+        && typeof confirmed === "number" && Number.isFinite(confirmed) && confirmed >= 0;
+      const droppedLine = hasCounts
+        ? `Dropped ${dropped} cells (${confirmed} confirmed). The draft revision history keeps them.`
+        : "Dropped cells: number of confirmed cells not available. The draft revision history keeps them.";
+      notify({ kind: "done", lines: [`Zone ${zone.name} was removed from the draft. The draft is not published.`, droppedLine] });
     } catch (err) {
       notify({ kind: "refused", lines: zoneErrorLines(err) });
     } finally {
@@ -97,6 +124,7 @@ export function ZonesTab({ data, onShowBlocks, refresh, notify, reading, summary
       refresh();
     }
   };
+  const deletingCounts = deleting !== null ? zoneCellCounts(viewed, deleting.zone_id) : null;
 
   const columns: DataColumn<ZoneView>[] = [
     { key: "zone", header: "Zone", wrap: true, title: (z) => z.name, render: (z) => (
@@ -197,6 +225,11 @@ export function ZonesTab({ data, onShowBlocks, refresh, notify, reading, summary
             <Typography component="h2" sx={{ ...TYPE.section, m: 0 }}>Delete zone {deleting.name}?</Typography>
             <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
               The zone is removed from the draft only. Its addresses become unassigned unless another zone holds them. Nothing is published by deleting.
+            </Typography>
+            <Typography variant="body2" data-testid="delete-zone-cell-counts">
+              {deletingCounts !== null
+                ? `This zone has ${deletingCounts.total} cells; ${deletingCounts.confirmed} of them are confirmed and will be dropped with it. The draft revision history keeps them.`
+                : "Dropped cells: number of confirmed cells not available. Deleting this zone drops its cells; the draft revision history keeps them."}
             </Typography>
             <Stack direction="row" gap={1} justifyContent="flex-end">
               <M3Button emphasis="text" disabled={busy} onClick={() => setDeleting(null)}>Keep zone</M3Button>

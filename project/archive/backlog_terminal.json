@@ -855,6 +855,33 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__zone_delete_confirmed_count",
+      "category": "policy",
+      "title": "Zone matrix: deleting a zone shows the number of confirmed cells it drops before the edit - done when the dialog and the answer carry the count and 3.1 states it",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__egress_embedded_ipv4",
+      "category": "security",
+      "title": "Script egress protection unwraps embedded IPv4 in IPv6 forms (Q14 A, S-17)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__evidence_period_reversed",
+      "category": "policy",
+      "title": "Zone matrix evidence report refuses a reversed period (sheet Z-17, Q15 A)",
+      "status": "done",
+      "priority": "P1",
+      "target": "Contract 7.3, ZoneMatrixEvidenceReport/Inputs/Builder, ReportService, ReportsScreen; tests green",
+      "note": ""
     }
   ]
 }

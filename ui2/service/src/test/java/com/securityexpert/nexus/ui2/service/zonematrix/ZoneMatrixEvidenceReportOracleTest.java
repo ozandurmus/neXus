@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.zonematrix;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Cell;
@@ -64,12 +65,9 @@ import org.junit.jupiter.api.Test;
  * <p><b>How a period is read.</b> The contract (7.3) says "a from-to period" and the builder documents {@code from}
  * inclusive, {@code to} exclusive, a {@code null} bound as no bound. A finding belongs to {@code [from, to)} when it was
  * open at any time in it or was resolved within it; open means {@code [firstObservedAt, resolvedAt)} for a resolved
- * finding and {@code [firstObservedAt, infinity)} otherwise. A <em>reversed</em> period ({@code from} after {@code to})
- * and an <em>equal</em> one ({@code from == to}) are an empty half-open interval; the contract does not say whether
- * they are an error, an empty report or an instant query, so the oracle does not decide them. For such periods it
- * asserts only what holds on any reading (a missing lifecycle, a resolved finding without {@code resolvedAt}, or a
- * {@code resolvedAt} before {@code firstObservedAt} is never {@code OUTSIDE_PERIOD}) and pins today's answer in the
- * {@code OBSERVED_} tests at the end.</p>
+ * finding and {@code [firstObservedAt, infinity)} otherwise. Per Z-17 / Q15 A (contract 7.3), a <em>reversed</em> period
+ * ({@code from} after {@code to}) is refused with {@link ZoneMatrixEvidenceReport#INVALID_PERIOD}, while an
+ * <em>equal</em> period ({@code from == to}) is evaluated as an instant query.</p>
  *
  * <p>Nothing here touches a device, a database, a clock or a network; the build timestamp is a fixed constant.</p>
  */
@@ -222,21 +220,10 @@ class ZoneMatrixEvidenceReportOracleTest {
         } else if (pm < 32) {
             to = pickInstant(r, dates);
             periodKind = "toOnly";
-        } else if (pm < 42) {
+        } else if (pm < 52) {
             from = pickInstant(r, dates);
             to = from;
             periodKind = "equal";
-        } else if (pm < 57) {
-            Instant a = pickInstant(r, dates);
-            Instant b = pickInstant(r, dates);
-            Instant hi = a.isAfter(b) ? a : b;
-            Instant lo = a.isAfter(b) ? b : a;
-            if (hi.equals(lo)) {
-                hi = lo.plus(TICK);
-            }
-            from = hi;
-            to = lo;
-            periodKind = "reversed";
         } else {
             Instant a = pickInstant(r, dates);
             Instant b = pickInstant(r, dates);
@@ -444,8 +431,8 @@ class ZoneMatrixEvidenceReportOracleTest {
         };
     }
 
-    private static boolean degenerate(Instant from, Instant to) {
-        return from != null && to != null && !from.isBefore(to);
+    private static boolean reversed(Instant from, Instant to) {
+        return from != null && to != null && from.isAfter(to);
     }
 
     /**
@@ -505,14 +492,9 @@ class ZoneMatrixEvidenceReportOracleTest {
                 || (lc.first() != null && lc.resolvedAt().isBefore(lc.first())));
     }
 
-    /** Inclusion used to predict the report rows: the model, or today's answer where the period is degenerate. */
+    /** Inclusion used to predict the report rows (equal periods follow the same instant-query model). */
     private static Inc expectedInc(Gen g, Item it) {
-        Instant from = g.input().periodFrom();
-        Instant to = g.input().periodTo();
-        if (degenerate(from, to)) {
-            return map(ZoneMatrixEvidenceReport.inclusion(it.row().lifecycle(), from, to));
-        }
-        return model(it.lc(), from, to);
+        return model(it.lc(), g.input().periodFrom(), g.input().periodTo());
     }
 
     private static boolean carriesReference(MatrixCell c) {
@@ -727,12 +709,24 @@ class ZoneMatrixEvidenceReportOracleTest {
                 }
                 for (Instant from : bounds) {
                     for (Instant to : bounds) {
+                        if (reversed(from, to)) {
+                            var refused = assertThrows(ZoneMatrixService.Refused.class,
+                                    () -> ZoneMatrixEvidenceReport.inclusion(f, from, to));
+                            check(g, "P3", refused.status == 400 && ZoneMatrixEvidenceReport.INVALID_PERIOD.equals(refused.code),
+                                    () -> "reversed period [" + from + "," + to + ") must be refused with 400 INVALID_PERIOD, got "
+                                            + refused.status + " " + refused.code);
+                            var refusedIn = assertThrows(ZoneMatrixService.Refused.class,
+                                    () -> ZoneMatrixEvidenceReport.inPeriod(f, from, to));
+                            check(g, "P3", refusedIn.status == 400 && ZoneMatrixEvidenceReport.INVALID_PERIOD.equals(refusedIn.code),
+                                    () -> "inPeriod on reversed period must be refused with 400 INVALID_PERIOD");
+                            cases++;
+                            continue;
+                        }
                         Inc code = map(ZoneMatrixEvidenceReport.inclusion(f, from, to));
-                        boolean degenerate = degenerate(from, to);
                         if (dataUndecidable(it.lc(), from, to)) {
                             check(g, "P3", code == Inc.UNDEC, () -> "row " + it.idx() + " " + lcText(it.lc()) + " period [" + from + "," + to
                                     + ") cannot be decided from its dates but the builder answers " + code);
-                        } else if (!degenerate) {
+                        } else {
                             Inc expected = model(it.lc(), from, to);
                             check(g, "P3", code == expected, () -> "row " + it.idx() + " " + lcText(it.lc()) + " period [" + from + "," + to
                                     + ") model " + expected + " builder " + code);
@@ -1205,8 +1199,8 @@ class ZoneMatrixEvidenceReportOracleTest {
             n.merge(bddkEarnedModel(in) ? "inputs earning BDDK" : "inputs not earning BDDK", 1, Integer::sum);
             Instant from = in.periodFrom();
             Instant to = in.periodTo();
-            if (degenerate(from, to)) {
-                n.merge("inputs with a reversed or equal period", 1, Integer::sum);
+            if (from != null && from.equals(to)) {
+                n.merge("inputs with an equal period", 1, Integer::sum);
             }
             if (from != null || to != null) {
                 n.merge("inputs with a period", 1, Integer::sum);
@@ -1257,7 +1251,7 @@ class ZoneMatrixEvidenceReportOracleTest {
         assertEquals(600, ALL.size());
         assertTrue(n.get("inputs earning BDDK") >= 200, n.toString());
         assertTrue(n.get("inputs not earning BDDK") >= 200, n.toString());
-        assertTrue(n.get("inputs with a reversed or equal period") >= 100, n.toString());
+        assertTrue(n.get("inputs with an equal period") >= 100, n.toString());
         for (String k : List.of("inclusion IN", "inclusion OUT", "inclusion UNDEC", "outcome VIOLATION", "outcome NOT_EVALUABLE",
                 "outcome UNKNOWN", "outcome violation", "outcome MAYBE", "outcome null", "flag " + LOWER_FLAG)) {
             assertTrue(n.getOrDefault(k, 0) >= 50, k + " " + n);
@@ -1348,30 +1342,62 @@ class ZoneMatrixEvidenceReportOracleTest {
     // ------------------------------------------------------------------ observations (today's answer, not a requirement)
 
     /**
-     * The contract names "a from-to period" and does not say what a reversed ({@code from} after {@code to}) or an
-     * equal ({@code from == to}) period is. Read as a half-open interval both are empty, which would make every decided
-     * finding outside it; today's code instead keeps a finding whose first observation is before {@code to} and whose
-     * resolution is not before {@code from}, as if the period were an instant. Pinned, not endorsed: PO question
-     * "what is a reversed or equal period (reject, empty report, instant query)?". Data-undecidable rows stay
-     * {@code UNDECIDABLE} under every reading (checked for every generated period by P3).
+     * Z-17 / Q15 A (contract 7.3): a reversed period ({@code from} after {@code to}) is refused with
+     * {@link ZoneMatrixEvidenceReport#INVALID_PERIOD} (400) before building a report; an equal period
+     * ({@code from == to}) is accepted as an instant query, one-sided periods keep today's behaviour, and
+     * data-undecidable rows stay {@code UNDECIDABLE}.
      */
     @Test
-    void OBSERVED_reversedAndEqualPeriodsAreJudgedLikeAnInstantTodayAndNotAsAnEmptyInterval() {
+    void reversedPeriodIsRefusedAndEqualPeriodStaysAnInstantQuery() {
         Instant reversedFrom = tick(10);
         Instant reversedTo = tick(5);
-        assertEquals(Inclusion.IN_PERIOD, inclusionOf(lc(false, tick(1), null), reversedFrom, reversedTo));
-        assertEquals(Inclusion.OUTSIDE_PERIOD, inclusionOf(lc(false, tick(7), null), reversedFrom, reversedTo));
-        assertEquals(Inclusion.OUTSIDE_PERIOD, inclusionOf(lc(true, tick(1), tick(3)), reversedFrom, reversedTo));
-        assertEquals(Inclusion.OUTSIDE_PERIOD, inclusionOf(lc(true, tick(1), tick(7)), reversedFrom, reversedTo));
-        assertEquals(Inclusion.IN_PERIOD, inclusionOf(lc(true, tick(1), tick(12)), reversedFrom, reversedTo));
+        for (Lc candidate : List.of(lc(false, tick(1), null), lc(false, tick(7), null), lc(true, tick(1), tick(3)),
+                lc(true, tick(1), tick(7)), lc(true, tick(1), tick(12)), lc(true, tick(6), tick(2)))) {
+            var refused = assertThrows(ZoneMatrixService.Refused.class,
+                    () -> inclusionOf(candidate, reversedFrom, reversedTo));
+            assertEquals(400, refused.status);
+            assertEquals(ZoneMatrixEvidenceReport.INVALID_PERIOD, refused.code);
+            var refusedInPeriod = assertThrows(ZoneMatrixService.Refused.class,
+                    () -> ZoneMatrixEvidenceReport.inPeriod(lifecycle(candidate), reversedFrom, reversedTo));
+            assertEquals(400, refusedInPeriod.status);
+            assertEquals(ZoneMatrixEvidenceReport.INVALID_PERIOD, refusedInPeriod.code);
+        }
+        var refusedNull = assertThrows(ZoneMatrixService.Refused.class,
+                () -> ZoneMatrixEvidenceReport.inclusion(null, reversedFrom, reversedTo));
+        assertEquals(400, refusedNull.status);
+        assertEquals(ZoneMatrixEvidenceReport.INVALID_PERIOD, refusedNull.code);
 
+        var refusedBuildEmpty = assertThrows(ZoneMatrixService.Refused.class,
+                () -> ZoneMatrixEvidenceReport.build(emptyInput(reversedFrom, reversedTo, null, List.of()), NOW));
+        assertEquals(400, refusedBuildEmpty.status);
+        assertEquals(ZoneMatrixEvidenceReport.INVALID_PERIOD, refusedBuildEmpty.code);
+        var refusedBuildWithRow = assertThrows(ZoneMatrixService.Refused.class,
+                () -> ZoneMatrixEvidenceReport.build(emptyInput(reversedFrom, reversedTo, null,
+                        List.of(rowOf("R-rev", "VIOLATION", lifecycle(lc(false, tick(1), null))))), NOW));
+        assertEquals(400, refusedBuildWithRow.status);
+        assertEquals(ZoneMatrixEvidenceReport.INVALID_PERIOD, refusedBuildWithRow.code);
+
+        // Equal period (from == to): stays an instant query; UNDECIDABLE rows stay UNDECIDABLE.
         Instant at = tick(5);
         assertEquals(Inclusion.IN_PERIOD, inclusionOf(lc(false, tick(1), null), at, at));
         assertEquals(Inclusion.OUTSIDE_PERIOD, inclusionOf(lc(false, at, null), at, at));
         assertEquals(Inclusion.IN_PERIOD, inclusionOf(lc(true, tick(1), at), at, at), "resolved exactly at from == to");
         assertEquals(Inclusion.OUTSIDE_PERIOD, inclusionOf(lc(true, tick(1), tick(3)), at, at));
         assertEquals(Inclusion.UNDECIDABLE, inclusionOf(lc(true, tick(6), tick(2)), at, at));
-        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(null, reversedFrom, reversedTo));
+        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(null, at, at));
+        Built equalBuilt = ZoneMatrixEvidenceReport.build(emptyInput(at, at, null,
+                List.of(rowOf("R-open", "VIOLATION", lifecycle(lc(false, tick(1), null))),
+                        rowOf("R-after", "VIOLATION", lifecycle(lc(false, at, null))),
+                        rowOf("R-undec", "NOT_EVALUABLE", null))), NOW);
+        assertEquals(List.of("R-open", "R-undec"), column(table(equalBuilt, "findings"), "rule"));
+
+        // One-sided periods keep today's behaviour.
+        assertEquals(Inclusion.IN_PERIOD, inclusionOf(lc(false, tick(1), null), at, null));
+        assertEquals(Inclusion.OUTSIDE_PERIOD, inclusionOf(lc(true, tick(1), tick(3)), at, null));
+        assertEquals(Inclusion.IN_PERIOD, inclusionOf(lc(false, tick(1), null), null, at));
+        assertEquals(Inclusion.OUTSIDE_PERIOD, inclusionOf(lc(false, at, null), null, at));
+        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(null, at, null));
+        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(null, null, at));
     }
 
     /**

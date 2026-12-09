@@ -219,6 +219,49 @@ describe("Reports screen (Reports R1)", () => {
     expect(screen.queryByRole("button", { name: "Generate XLSX" })).toBeNull();
   });
 
+  it("refuses a reversed period on ZM-01 in words and disables preview and generate, while equal and one-sided periods stay enabled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-25T12:00:00Z"));
+    try {
+      const calls = server();
+      render(<ReportsScreen />);
+      await screen.findByText("Zone matrix segmentation evidence");
+      const zmCard = document.querySelector("[data-report-card='ZM-01']") as HTMLElement;
+      await waitFor(() => expect(within(zmCard).getByRole("button", { name: "Open report" })).toBeEnabled());
+      fireEvent.click(within(zmCard).getByRole("button", { name: "Open report" }));
+
+      const fromInput = screen.getByLabelText("From") as HTMLInputElement;
+      const toInput = screen.getByLabelText("To") as HTMLInputElement;
+      expect(fromInput.value).toBe("2026-11-19");
+      expect(toInput.value).toBe("2026-11-25");
+
+      // Reversed period: From after To -> refusal message in words, Preview and Generate buttons disabled.
+      fireEvent.change(fromInput, { target: { value: "2026-11-24" } });
+      fireEvent.change(toInput, { target: { value: "2026-11-20" } });
+      expect(screen.getByText(/The report period start \(From\) is after its end \(To\)/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Generate PDF" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Generate CSV" })).toBeDisabled();
+      expect(calls.some(c => c.url === "/api/v2/reports/runs" || c.url === "/api/v2/reports/preview")).toBe(false);
+
+      // Equal period: From == To -> accepted as an instant query, buttons enabled.
+      fireEvent.change(fromInput, { target: { value: "2026-11-20" } });
+      expect(screen.queryByText(/The report period start \(From\) is after its end \(To\)/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Generate PDF" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Generate CSV" })).toBeEnabled();
+
+      // One-sided period (only From set): keeps today's behaviour, buttons enabled.
+      fireEvent.change(toInput, { target: { value: "" } });
+      expect(screen.queryByText(/The report period start \(From\) is after its end \(To\)/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Generate PDF" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Generate CSV" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("asks for a framework only on RPT-02 and sends it with the request", async () => {
     const calls = server();
     render(<ReportsScreen />);

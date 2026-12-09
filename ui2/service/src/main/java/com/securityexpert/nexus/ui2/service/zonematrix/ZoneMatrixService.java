@@ -268,10 +268,24 @@ public final class ZoneMatrixService {
     }
 
     public Map<String, Object> deleteZone(String actor, Long expectedRevision, String zoneId) {
-        return edit(actor, expectedRevision, "ZONE_DELETE", zoneId, content -> {
+        int[] counts = new int[2];
+        Map<String, Object> out = edit(actor, expectedRevision, "ZONE_DELETE", zoneId, content -> {
             if (content.zone(zoneId).isEmpty()) throw new Refused(404, "ZONE_NOT_FOUND", "no such zone in the draft");
+            int dropped = 0;
+            int droppedConfirmed = 0;
+            for (ZoneMatrixContent.Cell c : content.matrix().cells()) {
+                if (zoneId.equals(c.source()) || zoneId.equals(c.destination())) {
+                    dropped++;
+                    if ("CONFIRMED".equals(c.referenceStatus())) droppedConfirmed++;
+                }
+            }
+            counts[0] = dropped;
+            counts[1] = droppedConfirmed;
             return content.withZones(content.zones().stream().filter(z -> !z.id().equals(zoneId)).toList());
         });
+        out.put("dropped_cells", counts[0]);
+        out.put("dropped_confirmed_cells", counts[1]);
+        return out;
     }
 
     // ---------------------------------------------------------------- matrix edits (step 2)
