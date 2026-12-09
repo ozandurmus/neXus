@@ -17,6 +17,7 @@ import { useFetchOnMount } from "../../../ui-kit/useFetchOnMount";
 import { m3 } from "../../../theme/m3Theme";
 import { RADIUS } from "../../../theme/tokens";
 import type { ZoneTabProps } from "./ZoneMatrixScreen";
+import { EndedScheduleRules } from "./EndedScheduleRules";
 import { FlagChips } from "./zoneMatrixFlagChips";
 import { Hash, Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
 import {
@@ -398,6 +399,8 @@ export function EvaluateTab({ data, notify }: ZoneTabProps) {
               <StatusChip tone="neutral"
                 label={`Not applicable: ${result.not_applicable.total} (disabled ${result.not_applicable.disabled}, deny ${result.not_applicable.deny_type}, non-security ${result.not_applicable.outside_security_rulebase}, inline-decided ${result.not_applicable.apply_layer_decided_by_inline}, schedule ended ${result.not_applicable.schedule_ended})`} />
             </Stack>
+
+            <EndedScheduleRules notApplicable={result.not_applicable} stamp={result.collected_at} />
 
             {result.coverage_items.length > 0 ? (
               <Box data-testid="coverage-items" sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>

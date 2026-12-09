@@ -497,3 +497,20 @@ describe("EvaluateTab contract 7.1: Open in Policy, fail-closed Open in Trace, a
     expect(detail.textContent).not.toContain("192.0.2.10");
   });
 });
+
+describe("EvaluateTab ZM-24: ended-schedule rules are listed (wiring)", () => {
+  it("shows the ended-schedule section with the server's rows after an evaluation", async () => {
+    const base = makeEval();
+    await openAndEvaluate(makeEval({
+      not_applicable: {
+        ...base.not_applicable,
+        schedule_ended: 1,
+        total: 1,
+        ended_schedules: [{ rule_id: "r-9", rule_number: 9, rule_name: "RULE-ROMEO-09", detail: "schedule ended 2026-10-02" }],
+      },
+    }));
+    const section = await screen.findByTestId("ended-schedule-rules");
+    expect(section).toHaveTextContent("Rules left out: schedule ended (1)");
+    expect(section).toHaveTextContent("#9 RULE-ROMEO-09 · schedule ended 2026-10-02");
+  });
+});
