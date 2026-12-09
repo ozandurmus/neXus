@@ -675,6 +675,42 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "notification__routes_cli",
+      "category": "notification",
+      "title": "Notification types CLI: list, set enabled and recipients, per-type test mail - done when notifications-routes / notifications-route / notifications-test <mail> [type] match the screen",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__status_traffic_counters",
+      "category": "policy",
+      "title": "Event trigger status: unenrolled traffic by address class and refused frames shown on the status card - done when the direct receiver publishes TrafficCounters",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "lifecycle__catalog_and_fix_rule_cli",
+      "category": "vendor",
+      "title": "Lifecycle CLI: catalog list/add/set/delete/import and advisory fix-rule decision - done when the five Lifecycle write buttons have a named command",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__rules_csv_schedule_evaluated_at",
+      "category": "policy",
+      "title": "Policy rules CSV: schedule status carries its evaluation instant, days left and time-zone-known columns - done when the columns are in the file with tests",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

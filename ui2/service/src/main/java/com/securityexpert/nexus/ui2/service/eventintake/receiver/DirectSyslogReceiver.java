@@ -6,6 +6,8 @@ import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseR
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
+import com.securityexpert.nexus.ui2.service.eventtrigger.binding.UnenrolledTrafficCounter;
+import com.securityexpert.nexus.ui2.service.eventtrigger.binding.UnenrolledTrafficCounter.AddressClass;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.WireSpeedShedder;
 
 import java.net.InetAddress;
@@ -38,6 +40,10 @@ import java.util.logging.Logger;
  * <p>No raw frame, sender address, host name or free text leaves this class: the record and every
  * counter hold closed words, counts, times and opaque ids only. This class never submits a job and
  * never reads the event-trigger kill switch; recording an event is not triggering a collection.</p>
+ *
+ * <p>A frame from a sender that is not enrolled ({@link ReceiveOutcome#UNKNOWN_SOURCE}) is also counted by the closed
+ * {@link AddressClass} of its sender, classified at the moment of counting; the address itself is discarded. The class
+ * totals are plain per-class sums since the receiver started, so they stay small and consistent with the outcome count.</p>
  */
 public final class DirectSyslogReceiver {
 
@@ -106,6 +112,24 @@ public final class DirectSyslogReceiver {
         }
     }
 
+    /**
+     * What the receiver refused or dropped since it started, one consistent read: frames of senders that are not enrolled by
+     * address class (their sum is the unenrolled {@code UNKNOWN_SOURCE} count) and the frames its rate caps, queue bound and
+     * flood fuse refused. Counts only; no address is carried.
+     */
+    public record TrafficTotals(
+            Instant countedSince,
+            long unenrolledRfc1918,
+            long unenrolledOtherIpv4,
+            long unenrolledIpv6,
+            long refusedRateLimited,
+            long refusedQueueFull,
+            long refusedFloodFuse) {
+        public TrafficTotals {
+            Objects.requireNonNull(countedSince, "countedSince");
+        }
+    }
+
     private final Clock clock;
     private final SourceDirectory directory;
     private final SyslogEventAllowlistParser parser;
@@ -113,6 +137,8 @@ public final class DirectSyslogReceiver {
     private final WireSpeedShedder shedder;
     private final IntakeSink sink;
 
+    private final Instant startedAt;
+    private final EnumMap<AddressClass, Long> unenrolledByClass = new EnumMap<>(AddressClass.class);
     private final Map<String, MutableCounters> countersBySource = new HashMap<>();
     private final EnumMap<ReceiveOutcome, Long> unenrolledCounts = new EnumMap<>(ReceiveOutcome.class);
     private final LinkedHashMap<String, Instant> recentDedupeKeys = new LinkedHashMap<>();
@@ -130,6 +156,7 @@ public final class DirectSyslogReceiver {
         this.dedupeHasher = Objects.requireNonNull(dedupeHasher, "dedupeHasher");
         this.shedder = Objects.requireNonNull(shedder, "shedder");
         this.sink = Objects.requireNonNull(sink, "sink");
+        this.startedAt = clock.instant();
     }
 
     /**
@@ -158,7 +185,7 @@ public final class DirectSyslogReceiver {
                         : count(source, ReceiveOutcome.OVERSIZE, now);
             }
             if (source.isEmpty()) {
-                return count(source, ReceiveOutcome.UNKNOWN_SOURCE, now);
+                return count(source, ReceiveOutcome.UNKNOWN_SOURCE, now, senderAddress);
             }
             String sourceId = source.get().sourceId();
 
@@ -211,7 +238,7 @@ public final class DirectSyslogReceiver {
             throw new IllegalArgumentException("not a transport refusal: " + outcome);
         }
         Optional<EnrolledSyslogSource> source = lookup(senderAddress);
-        return count(source, source.isEmpty() ? ReceiveOutcome.UNKNOWN_SOURCE : outcome, clock.instant());
+        return count(source, source.isEmpty() ? ReceiveOutcome.UNKNOWN_SOURCE : outcome, clock.instant(), senderAddress);
     }
 
     /**
@@ -229,7 +256,7 @@ public final class DirectSyslogReceiver {
         Optional<EnrolledSyslogSource> source = lookup(senderAddress);
         Instant now = clock.instant();
         if (source.isEmpty()) {
-            return count(source, ReceiveOutcome.UNKNOWN_SOURCE, now);
+            return count(source, ReceiveOutcome.UNKNOWN_SOURCE, now, senderAddress);
         }
         return admitRefusal(source.get(), outcome, connectionKey, wireBytes, now);
     }
@@ -279,6 +306,28 @@ public final class DirectSyslogReceiver {
             all.put(entry.getKey(), new SourceCounters(entry.getKey(), counters.counts, counters.lastFrameAt, counters.lastAcceptedAt));
         }
         return Collections.unmodifiableMap(all);
+    }
+
+    /** The refused and unenrolled traffic since this receiver started, read under one lock (no address is kept). */
+    public synchronized TrafficTotals trafficTotals() {
+        long rateLimited = 0;
+        long queueFull = 0;
+        long floodFuse = 0;
+        for (MutableCounters counters : countersBySource.values()) {
+            rateLimited += counters.counts.getOrDefault(ReceiveOutcome.RATE_LIMITED_SOURCE, 0L)
+                    + counters.counts.getOrDefault(ReceiveOutcome.RATE_LIMITED_GLOBAL, 0L);
+            queueFull += counters.counts.getOrDefault(ReceiveOutcome.QUEUE_FULL, 0L);
+            floodFuse += counters.counts.getOrDefault(ReceiveOutcome.FLOOD_FUSE, 0L);
+        }
+        rateLimited += unenrolledCounts.getOrDefault(ReceiveOutcome.RATE_LIMITED_SOURCE, 0L)
+                + unenrolledCounts.getOrDefault(ReceiveOutcome.RATE_LIMITED_GLOBAL, 0L);
+        queueFull += unenrolledCounts.getOrDefault(ReceiveOutcome.QUEUE_FULL, 0L);
+        floodFuse += unenrolledCounts.getOrDefault(ReceiveOutcome.FLOOD_FUSE, 0L);
+        return new TrafficTotals(startedAt,
+                unenrolledByClass.getOrDefault(AddressClass.RFC1918, 0L),
+                unenrolledByClass.getOrDefault(AddressClass.OTHER_IPV4, 0L),
+                unenrolledByClass.getOrDefault(AddressClass.IPV6, 0L),
+                rateLimited, queueFull, floodFuse);
     }
 
     /** Counts of frames from senders that are not enrolled (no address is kept). */
@@ -385,8 +434,16 @@ public final class DirectSyslogReceiver {
     }
 
     private ReceiveOutcome count(Optional<EnrolledSyslogSource> source, ReceiveOutcome outcome, Instant now) {
+        return count(source, outcome, now, null);
+    }
+
+    /** @param senderAddress classified into its address class when it is an unenrolled sender's {@code UNKNOWN_SOURCE} frame, then dropped */
+    private ReceiveOutcome count(Optional<EnrolledSyslogSource> source, ReceiveOutcome outcome, Instant now, InetAddress senderAddress) {
         if (source.isEmpty()) {
             unenrolledCounts.merge(outcome, 1L, Long::sum);
+            if (outcome == ReceiveOutcome.UNKNOWN_SOURCE && senderAddress != null) {
+                unenrolledByClass.merge(UnenrolledTrafficCounter.classify(senderAddress), 1L, Long::sum);
+            }
             return outcome;
         }
         MutableCounters counters = countersBySource.computeIfAbsent(source.get().sourceId(), k -> new MutableCounters());

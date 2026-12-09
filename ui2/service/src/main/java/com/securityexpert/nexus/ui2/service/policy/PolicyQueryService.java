@@ -1731,6 +1731,7 @@ public final class PolicyQueryService {
             view.put("expiringHorizonDays", hygiene.expiringHorizonDays());
             if ("unknown".equals(time.status()) && time.zoneUnknown()) view.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
             view.put("schedules", time.schedules().stream().map(this::map).toList());
+            view.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now)).toList());
             var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(rule.extras());
             if (!selectors.isEmpty()) view.put("targetDevices", selectors);
             currentRules.add(view);

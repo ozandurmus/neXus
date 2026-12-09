@@ -251,6 +251,127 @@ class DirectSyslogReceiverTest {
                 () -> receiver.recordTransportRefusal(enrolledAddress, ReceiveOutcome.ACCEPTED));
     }
 
+    private static InetAddress ip(int... octets) throws UnknownHostException {
+        byte[] raw = new byte[octets.length];
+        for (int i = 0; i < octets.length; i++) {
+            raw[i] = (byte) octets[i];
+        }
+        return InetAddress.getByAddress(raw);
+    }
+
+    @Test
+    void unenrolledFramesAreCountedByAddressClassAndAgreeWithTheOutcomeCount() throws UnknownHostException {
+        byte[] frame = cpFrame("7", "Install Security policy", "session_name:\"s-c1\";");
+        InetAddress privateSender = ip(10, 1, 2, 3);
+        InetAddress documentationSender = ip(198, 51, 100, 9);
+        InetAddress ipv6Sender = InetAddress.getByName("2001:db8::7");
+
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE, send(privateSender, frame));
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE, send(privateSender, frame));
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE, send(documentationSender, frame));
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE, send(ipv6Sender, frame));
+
+        DirectSyslogReceiver.TrafficTotals totals = receiver.trafficTotals();
+        assertEquals(2, totals.unenrolledRfc1918());
+        assertEquals(1, totals.unenrolledOtherIpv4());
+        assertEquals(1, totals.unenrolledIpv6());
+        assertEquals(receiver.unenrolledCounts().get(ReceiveOutcome.UNKNOWN_SOURCE),
+                totals.unenrolledRfc1918() + totals.unenrolledOtherIpv4() + totals.unenrolledIpv6());
+        assertEquals(T0, totals.countedSince());
+        assertEquals(0, totals.refusedRateLimited());
+        assertEquals(0, totals.refusedQueueFull());
+        assertEquals(0, totals.refusedFloodFuse());
+    }
+
+    @Test
+    void transportRefusalsFromUnenrolledAddressesAreCountedInTheirClass() throws UnknownHostException {
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE,
+                receiver.recordTransportRefusal(ip(172, 16, 5, 5), ReceiveOutcome.UNKNOWN_SOURCE));
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE,
+                receiver.recordTransportRefusal(unknownAddress, ReceiveOutcome.OVERSIZE));
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE,
+                receiver.recordTransportRefusal(InetAddress.getByName("2001:db8::9"), ReceiveOutcome.OVERSIZE, "tcp:x", 10));
+        // An enrolled sender's framing error is not unenrolled traffic.
+        assertEquals(ReceiveOutcome.FRAMING_ERROR, receiver.recordTransportRefusal(enrolledAddress, ReceiveOutcome.FRAMING_ERROR));
+
+        DirectSyslogReceiver.TrafficTotals totals = receiver.trafficTotals();
+        assertEquals(1, totals.unenrolledRfc1918());
+        assertEquals(1, totals.unenrolledOtherIpv4());
+        assertEquals(1, totals.unenrolledIpv6());
+    }
+
+    @Test
+    void oversizeFromAnUnenrolledSenderIsOversizeNotAnUnenrolledClassCount() {
+        byte[] huge = new byte[DirectSyslogReceiver.MAX_FRAME_BYTES + 1];
+        assertEquals(ReceiveOutcome.OVERSIZE, receiver.receive(unknownAddress, huge, huge.length, null));
+
+        DirectSyslogReceiver.TrafficTotals totals = receiver.trafficTotals();
+        assertEquals(0, totals.unenrolledOtherIpv4());
+        assertEquals(Map.of(ReceiveOutcome.OVERSIZE, 1L), receiver.unenrolledCounts());
+    }
+
+    @Test
+    void rateCapQueueAndFloodRefusalsOfEnrolledSourcesAreSummed() {
+        WireSpeedShedder.Config tightRate = new WireSpeedShedder.Config(1.0, 1, 1.0, 1_000, 100,
+                5_000L, 10L * 1024 * 1024, 10, Duration.ofSeconds(60), 64, 4);
+        DirectSyslogReceiver capped = receiver(tightRate, intake -> IntakeSink.RecordResult.RECORDED);
+        for (int i = 0; i < 3; i++) {
+            byte[] frame = cpFrame("7", "Install Security policy", "session_name:\"s-t" + i + "\";");
+            capped.receive(enrolledAddress, frame, frame.length, null);
+        }
+        assertEquals(2, capped.trafficTotals().refusedRateLimited());
+
+        WireSpeedShedder.Config globalCap = new WireSpeedShedder.Config(1_000.0, 1_000, 1.0, 1, 100,
+                5_000L, 10L * 1024 * 1024, 10, Duration.ofSeconds(60), 64, 4);
+        DirectSyslogReceiver globalCapped = receiver(globalCap, intake -> IntakeSink.RecordResult.RECORDED);
+        for (int i = 0; i < 2; i++) {
+            byte[] frame = cpFrame("7", "Install Security policy", "session_name:\"s-g" + i + "\";");
+            globalCapped.receive(enrolledAddress, frame, frame.length, null);
+        }
+        assertEquals(1, globalCapped.trafficTotals().refusedRateLimited());
+
+        // One queue slot, held while the sink stores the first frame: the second frame finds the queue full.
+        WireSpeedShedder.Config oneSlot = new WireSpeedShedder.Config(1_000.0, 1_000, 1_000.0, 1_000, 1,
+                5_000L, 10L * 1024 * 1024, 10, Duration.ofSeconds(60), 64, 4);
+        DirectSyslogReceiver[] holder = new DirectSyslogReceiver[1];
+        holder[0] = receiver(oneSlot, intake -> {
+            byte[] inner = cpFrame("7", "Install Security policy", "session_name:\"s-inner\";");
+            holder[0].receive(enrolledAddress, inner, inner.length, null);
+            return IntakeSink.RecordResult.RECORDED;
+        });
+        byte[] outer = cpFrame("7", "Install Security policy", "session_name:\"s-outer\";");
+        holder[0].receive(enrolledAddress, outer, outer.length, null);
+        assertEquals(1, holder[0].trafficTotals().refusedQueueFull());
+
+        // A flood of more than one frame a second, sustained for one second, trips the fuse.
+        WireSpeedShedder.Config flood = new WireSpeedShedder.Config(1_000.0, 1_000, 1_000.0, 1_000, 100,
+                1L, 10L * 1024 * 1024, 1, Duration.ofSeconds(60), 64, 4);
+        DirectSyslogReceiver flooded = receiver(flood, intake -> IntakeSink.RecordResult.RECORDED);
+        for (int second = 0; second < 3; second++) {
+            for (int i = 0; i < 3; i++) {
+                byte[] frame = cpFrame("7", "Install Security policy", "session_name:\"s-f" + second + "-" + i + "\";");
+                flooded.receive(enrolledAddress, frame, frame.length, null);
+            }
+            clock.advance(Duration.ofSeconds(1));
+        }
+        DirectSyslogReceiver.TrafficTotals floodTotals = flooded.trafficTotals();
+        assertTrue(floodTotals.refusedFloodFuse() > 0, "flood fuse refusals are counted");
+        assertEquals(flooded.countersFor("cp-src-alpha").count(ReceiveOutcome.FLOOD_FUSE), floodTotals.refusedFloodFuse());
+    }
+
+    @Test
+    void trafficTotalsCarryNoAddress() throws UnknownHostException {
+        byte[] frame = cpFrame("7", "Install Security policy", "session_name:\"s-p1\";");
+        send(ip(10, 9, 8, 7), frame);
+        send(unknownAddress, frame);
+        send(InetAddress.getByName("2001:db8::77"), frame);
+
+        String text = receiver.trafficTotals().toString() + receiver.unenrolledCounts();
+        for (String planted : List.of("10.9.8.7", "198.51.100", "2001:db8", "2001:0db8")) {
+            assertFalse(text.contains(planted), "totals leak " + planted);
+        }
+    }
+
     @Test
     void aiviewRowMasksTheSourceAddressAndDomainLabel() {
         send(enrolledAddress, cpFrame("7", "Install Security policy", "session_name:\"s-3\";"));
