@@ -204,6 +204,8 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const assessmentValid = ASSESSMENT_ID.test(assessmentId.trim());
   // POL-01 only: one proposal, or a policy queue; no date range (the server refuses every other combination).
   const byPolicy = card.policy_proposal_parameters === true;
+  // Date-range reports (including ZM-01, contract 7.3 / Q15 A): refuse From after To; equal or one-sided stays allowed.
+  const periodReversed = !byAssessment && !byPolicy && from !== "" && to !== "" && from > to;
   const proposalValid = PROPOSAL_ID.test(proposalId.trim());
   const policyValid = policyId.trim() !== "" && POLICY_QUEUES.some(q => q.id === findingQueue)
     && Number.isInteger(Number(unusedDays)) && Number(unusedDays) >= 1 && Number(unusedDays) <= 36500;
@@ -272,8 +274,8 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
                 </>}
               </>
             : <>
-              <TextField label="From" type="date" size="small" value={from} onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-              <TextField label="To" type="date" size="small" value={to} onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+              <TextField label="From" type="date" size="small" value={from} error={periodReversed} onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+              <TextField label="To" type="date" size="small" value={to} error={periodReversed} onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
             </>}
         {card.framework_parameter && <TextField label="Framework" select size="small" value={framework} onChange={e => setFramework(e.target.value)}>
           {["ALL", ...catalogue.frameworks].map(f => <MenuItem key={f} value={f}>{FRAMEWORK_LABELS[f] ?? f}</MenuItem>)}
@@ -293,11 +295,12 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
         outcome={outcome} onOutcome={setOutcome} appendix={appendix && appendixAllowed} onAppendix={setAppendix}
         appendixAllowed={appendixAllowed} rawAllowed={rawAllowed} />}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-        <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid)}
+        <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid) || periodReversed}
           onClick={runPreview}>Preview</M3Button>
-        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid)}
+        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid) || periodReversed}
           onClick={() => runGenerate(f)}>Generate {f}</M3Button>)}
       </Stack>
+      {periodReversed && <Alert severity="error" data-period-reversed>The report period start (From) is after its end (To). Choose a From date on or before To.</Alert>}
       {card.missing_reads.length > 0 && <Alert severity="warning">This report needs read access to: {card.missing_reads.join(", ")}</Alert>}
       {failure && <Alert severity="error">{failure}</Alert>}
       {message && <Alert severity="info">{message}</Alert>}

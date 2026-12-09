@@ -495,10 +495,21 @@ class ZoneMatrixDraftEditSequenceOracleTest {
                     result -> {
                         assertEquals(zoneId, result.get("zone_id"), ctx);
                         model.zones.remove(target.alias());
-                        // contract silent: the cells of a deleted zone go with it (OBSERVED_)
-                        int before = model.cells.size();
-                        model.cells.keySet().removeIf(k -> k.startsWith(target.alias() + "->") || k.endsWith("->" + target.alias()));
-                        tally.cascadedCells += before - model.cells.size();
+                        // Contract 3.1: deleting a zone drops its explicit cells without refusal and reports the counts.
+                        int dropped = 0, droppedConfirmed = 0;
+                        var it = model.cells.entrySet().iterator();
+                        while (it.hasNext()) {
+                            var e = it.next();
+                            String k = e.getKey();
+                            if (k.startsWith(target.alias() + "->") || k.endsWith("->" + target.alias())) {
+                                dropped++;
+                                if ("CONFIRMED".equals(e.getValue().status())) droppedConfirmed++;
+                                it.remove();
+                            }
+                        }
+                        assertEquals(dropped, result.get("dropped_cells"), ctx);
+                        assertEquals(droppedConfirmed, result.get("dropped_confirmed_cells"), ctx);
+                        tally.cascadedCells += dropped;
                     });
         }
 
@@ -1124,11 +1135,14 @@ class ZoneMatrixDraftEditSequenceOracleTest {
 
     // ---- OBSERVED_: the contract is silent, these pin what the code does (each is a question for the Product Owner)
 
-    /** PO question: should deleting a zone that carries a CONFIRMED cell be refused (as deleting a used service set is), instead of silently dropping the confirmed compliance statement? */
-    @Test void OBSERVED_deletingAZoneDropsItsCellsEvenConfirmedOnes() {
+    /** Contract 3.1: deleting a zone drops its explicit cells without refusal (revision history 3.5 keeps the prior content) and reports dropped_cells and dropped_confirmed_cells. */
+    @Test void deletingAZoneDropsItsCellsWithoutRefusalAndReportsConfirmedCounts() {
         String[] z = new String[2];
         confirmedCellInTwoZones(z);
-        revision = ((Number) service.deleteZone("security-1", revision, z[0]).get("revision")).longValue();
+        Map<String, Object> answer = service.deleteZone("security-1", revision, z[0]);
+        revision = ((Number) answer.get("revision")).longValue();
+        assertEquals(1, answer.get("dropped_cells"));
+        assertEquals(1, answer.get("dropped_confirmed_cells"));
         assertTrue(content().matrix().cells().isEmpty());
         assertEquals(1, content().zones().size());
     }

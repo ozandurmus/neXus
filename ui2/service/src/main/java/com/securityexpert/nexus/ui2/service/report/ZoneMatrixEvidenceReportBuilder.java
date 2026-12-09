@@ -120,11 +120,13 @@ public final class ZoneMatrixEvidenceReportBuilder implements ReportBuilder {
                 !masked && caller.rawRight(), caller.replayViewer());
         if (rights.appendixRequested() && !rights.permitted()) throw blocksNotPermitted();
 
+        Instant from = p.windowStart();
+        Instant to = p.windowEnd();
+        ZoneMatrixEvidenceReport.requireValidPeriod(from, to);
+
         Source source = Objects.requireNonNull(data.zoneMatrixEvidence(), "zone matrix evidence source");
         ZoneMatrixSummaryView.Labels labels = source.labels(masked, !masked && caller.policyRead());
         StoredSummary summary = source.storedSummary();
-        Instant from = p.windowStart();
-        Instant to = p.windowEnd();
         // No upper bound: a finding open in the period but resolved after it ends is kept (contract 7.3); inclusion filters.
         List<ResolvedFinding> resolved = source.resolvedInPeriod(from, null);
         Version active = summary.activeVersion();

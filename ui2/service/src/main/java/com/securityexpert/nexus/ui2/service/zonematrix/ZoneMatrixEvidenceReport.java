@@ -50,6 +50,9 @@ public final class ZoneMatrixEvidenceReport {
     /** The title when the BDDK labelling rule is not met (6.1). */
     public static final String GENERIC_TITLE = "Segmentation policy evidence report";
 
+    /** Closed refusal code when a report period has {@code from} after {@code to} (contract 7.3, Z-17 / Q15 A). */
+    public static final String INVALID_PERIOD = "INVALID_PERIOD";
+
     /** Fixed sentence of 7.3, verbatim. */
     public static final String ACCEPTED_DEVIATIONS_SENTENCE =
             "Accepted deviations are not recorded in neXus; every rule that conflicts with the matrix is listed.";
@@ -239,14 +242,28 @@ public final class ZoneMatrixEvidenceReport {
     public enum Inclusion { IN_PERIOD, OUTSIDE_PERIOD, UNDECIDABLE }
 
     /**
+     * Refuses a reversed period ({@code from} after {@code to}) with {@link #INVALID_PERIOD} (contract 7.3, Z-17 /
+     * Q15 A). Equal bounds ({@code from == to}, evaluated as an instant query) and one-sided or absent bounds are
+     * accepted.
+     */
+    public static void requireValidPeriod(Instant from, Instant to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ZoneMatrixService.Refused(400, INVALID_PERIOD,
+                    "the report period start (from) is after its end (to)");
+        }
+    }
+
+    /**
      * Whether a finding belongs to the period {@code [from, to)} (7.3 "Period-based"): it was open at any time in the
      * period, or it was resolved within it. Open means from {@code firstObservedAt} until {@code resolvedAt}, or
-     * without end while unresolved. A {@code null} bound is no bound. A {@code null} lifecycle, a missing date that
-     * the decision needs, a resolved finding without a resolution time, an open finding that carries a resolution
-     * time, or dates that contradict each other give
+     * without end while unresolved. A reversed period ({@code from} after {@code to}) is refused with
+     * {@link #INVALID_PERIOD}; an equal period ({@code from == to}) is evaluated as an instant query; a {@code null}
+     * bound is no bound. A {@code null} lifecycle, a missing date that the decision needs, a resolved finding without a
+     * resolution time, an open finding that carries a resolution time, or dates that contradict each other give
      * {@link Inclusion#UNDECIDABLE}: the finding is kept and labelled, never silently excluded.
      */
     public static Inclusion inclusion(Finding finding, Instant from, Instant to) {
+        requireValidPeriod(from, to);
         if (from == null && to == null) {
             return Inclusion.IN_PERIOD;
         }
@@ -296,6 +313,7 @@ public final class ZoneMatrixEvidenceReport {
     public static Built build(Input in, Instant now) {
         Objects.requireNonNull(in, "in");
         Objects.requireNonNull(now, "now");
+        requireValidPeriod(in.periodFrom(), in.periodTo());
         String title = title(in.regulation(), in.cells());
 
         List<Row> kept = new ArrayList<>();

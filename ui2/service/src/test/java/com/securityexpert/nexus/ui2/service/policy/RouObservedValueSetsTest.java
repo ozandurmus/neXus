@@ -149,9 +149,12 @@ class RouObservedValueSetsTest {
         traffic.service.put(443L, 1L);
         var rows = RouObservedValueSets.build(Map.of("k", traffic), Set.of(), sealer()).orElseThrow();
         for (ValueSetRow row : rows) {
+            assertTrue(ArtefactStoreCipher.isStreamable(row.sealed().payload()));
             String payload = new String(row.sealed().payload(), StandardCharsets.ISO_8859_1);
             String wrapped = new String(row.sealed().wrappedDataKey(), StandardCharsets.ISO_8859_1);
-            for (String plain : List.of("192.0.2.8", "192.0.2", "tcp/443", "v1")) {
+            // Check multi-byte plaintext sequences rather than the 2-byte "v1" alone, which collides with
+            // ~190 bytes of random AES-GCM ciphertext/nonce/tag about 1 in 345 runs.
+            for (String plain : List.of("192.0.2.8", "192.0.2", "tcp/443", "v1\n192.0.2.8/32", "v1\ntcp/443")) {
                 assertFalse(payload.contains(plain), plain);
                 assertFalse(wrapped.contains(plain), plain);
             }

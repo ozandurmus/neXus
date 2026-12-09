@@ -186,6 +186,9 @@ public final class ReportService {
             throw new Refusal(400, "INVALID_FORMAT", "This report is generated as "
                     + String.join(" or ", template.fileFormatsOrdered().stream().map(Enum::name).toList()));
         }
+        if (parameters.from() != null && parameters.to() != null && parameters.from().isAfter(parameters.to())) {
+            throw new Refusal(400, "INVALID_DATE_RANGE", "The range starts after it ends");
+        }
         ProjectionMode mode = authorize(actor, replayViewer, template, parameters, requested);
         ReportBuilder.Caller caller = caller(actor, replayViewer, template, mode);
         requireStoredAssessment(template, parameters);
