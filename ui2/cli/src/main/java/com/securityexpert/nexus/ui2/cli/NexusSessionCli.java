@@ -239,6 +239,7 @@ final class NexusSessionCli {
         ComplianceCli.printUsage();
         ManagementTreeCli.printUsage();
         ScreenReadsCli.printUsage();
+        DeviceReadsCli.printUsage();
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not one of this class's commands */
@@ -629,6 +630,8 @@ final class NexusSessionCli {
                     if (managementTree != -1) yield managementTree;
                     int screenReads = new ScreenReadsCli(this).run(args);
                     if (screenReads != -1) yield screenReads;
+                    int deviceReads = new DeviceReadsCli(this).run(args);
+                    if (deviceReads != -1) yield deviceReads;
                     int policyOps = new PolicyOpsCli(this).run(args);
                     yield policyOps != -1 ? policyOps : new SanitizerCli(this).run(args);
                 }
