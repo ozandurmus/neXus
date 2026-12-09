@@ -79,6 +79,36 @@ class PolicyProposalServiceTest {
     }
 
     @Test
+    void aStoredMergeItemCarriesTheSharedShapeComputedOnReadAndNothingIsStoredForIt() {
+        Map<String, Object> body = PolicyProposalFixtures.body();
+        Map<String, Object> merge = PolicyProposalFixtures.item("rule-4", "reorder", "I5", "PROVEN", "MERGE_RULES", "NO_BEHAVIOUR_CHANGE", "rule-3", null);
+        merge.put("differingCell", "source");
+        body.put("items", List.of(merge));
+        Answer answer = service.create(ALICE, PolicyProposalFixtures.POLICY_ID, body);
+        assertTrue(answer.isOk(), () -> String.valueOf(answer.refusal()));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> shape = (Map<String, Object>) items(answer.body()).get(0).get("mergeShape");
+        assertEquals("PROPOSED", shape.get("shapeStatus"));
+        assertEquals("RULE-ALPHA-03 RULE-ALPHA-04", shape.get("carriedName"));
+        assertEquals("", shape.get("carriedComment"), "empty comments are skipped");
+        assertEquals("Merged from rules rule-3 rule-4", shape.get("carriedDescription"));
+        @SuppressWarnings("unchecked") List<String> steps = (List<String>) shape.get("mergeSteps");
+        assertTrue(steps.get(0).startsWith("Add new rule at the position of rule #3 (top-most member)"));
+        assertEquals("Disable rule #3 (never delete).", steps.get(1));
+        assertEquals("Disable rule #4 (never delete).", steps.get(2));
+        assertFalse(steps.stream().anyMatch(t -> t.contains("RULE-ALPHA")), "operator text is only in the carried fields");
+        var read = service.reportDetail(text(answer.body(), "proposalId")).orElseThrow();
+        assertEquals(shape.get("carriedName"), ((Map<?, ?>) items(read).get(0).get("mergeShape")).get("carriedName"));
+        assertFalse(items(read).get(0).containsKey("mergeShape") && !items(read).get(0).get("mergeShape").equals(shape), "one builder, one answer");
+
+        // The rule changed since the pin: when the target is no longer in the stored snapshot the shape says so, never a guess.
+        stored.set(null);
+        var gone = service.get(text(answer.body(), "proposalId")).body();
+        assertEquals("NOT_EVALUABLE", ((Map<?, ?>) items(gone).get(0).get("mergeShape")).get("shapeStatus"));
+        assertEquals("RULE_NOT_IN_SNAPSHOT", ((Map<?, ?>) items(gone).get(0).get("mergeShape")).get("shapeReason"));
+    }
+
+    @Test
     void operatorInputIsValidatedAgainstClosedWordsAndNothingIsStoredByARefusal() {
         Map<String, Object> noReason = PolicyProposalFixtures.body();
         noReason.put("items", List.of(PolicyProposalFixtures.item("rule-2", "unused", "I10", "INDICATED", "KEEP_WITH_REASON", "RETENTION_NOTE", null, "short")));

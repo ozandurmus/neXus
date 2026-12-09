@@ -1,4 +1,4 @@
-import type { PolicyInsight, PolicyProposalResponse, ProposalCrossedProof, ProposalMerge, ProposalRuleRef, ProposalSectionOrder, ProposalSectionRef, ProposalStep } from "../../auth/adminApi";
+import type { MergeShape, PolicyInsight, PolicyProposalResponse, ProposalCrossedProof, ProposalMerge, ProposalRuleRef, ProposalSectionOrder, ProposalSectionRef, ProposalStep } from "../../auth/adminApi";
 import {
   CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, POLICY_WARNING_WORDS, REORDER_CAVEAT, REORDER_RESULT_WORDS, mergeCaveat, primaryRuleRef,
   type BasketEffect, type BasketItem, type ChangeEffect, type ChangeItem, type PolicyWarningCode,
@@ -195,7 +195,35 @@ export function stepSentence(step: ProposalStep): string {
 }
 export function mergeSentence(merge: ProposalMerge): string {
   const cell = merge.differingCell ? DIFFERING_CELL_WORDS[merge.differingCell] ?? "UNKNOWN" : "UNKNOWN";
-  return `Merge ${refText(merge.merged)} into ${refText(merge.surviving)} (differs only in ${cell})`;
+  return `Add one new rule for ${refText(merge.surviving)} and ${refText(merge.merged)} (differs only in ${cell}), then disable both`;
+}
+
+/** Why a pair is not proposed as a merge (closed: PolicyMergeShape.REASONS); a word outside the list reads UNKNOWN. */
+export const MERGE_SHAPE_REASON_WORDS: Readonly<Record<string, string>> = {
+  RULE_NOT_IN_SNAPSHOT: "a member rule is not (or not unambiguously) in the latest stored snapshot",
+  NOT_AN_I5_PAIR: "the two rules are not an adjacent pair differing in one cell",
+  MEMBER_NOT_ENABLED: "a member rule is not enabled",
+  NEGATED_CELL: "the differing cell is negated",
+  OTHER_CELL_DIFFERS: "another cell than the differing one is not equal",
+  ACTION_DIFFERS: "the action differs",
+  SETTING_NOT_COLLECTED: "a setting beyond the differing cell is not collected for a member",
+  SETTING_DIFFERS: "a setting beyond the differing cell is not identical",
+  CHAINED_MERGE: "a member is already part of an earlier merge of this proposal; propose it again after that merge",
+};
+export const mergeShapeReasonWord = (reason: string | null | undefined) => (reason && MERGE_SHAPE_REASON_WORDS[reason]) || "UNKNOWN";
+/** The one sentence for a merge that is not proposed; null when the shape is proposed. A missing shape reads UNKNOWN, never OK. */
+export function mergeShapeRefusal(shape: MergeShape | null | undefined): string | null {
+  if (!shape) return "Merge shape UNKNOWN";
+  if (shape.shapeStatus === "PROPOSED") return null;
+  return `NOT_EVALUABLE: ${mergeShapeReasonWord(shape.shapeReason)}; no merge is proposed for this pair`;
+}
+/** The carried text fields of a proposed shape, full values (never truncated), in display order. */
+export function carriedRows(shape: MergeShape): { key: "name" | "comment" | "description"; label: string; value: string }[] {
+  return [
+    { key: "name", label: "New rule name", value: shape.carriedName ?? "" },
+    { key: "comment", label: "New rule comment", value: shape.carriedComment ?? "" },
+    { key: "description", label: "New rule description", value: shape.carriedDescription ?? "" },
+  ];
 }
 
 export interface OrderRow { position: number; ruleId: string; label: string; moved: boolean; struck: boolean; outOfWindow: boolean; enteredWindow: boolean; }

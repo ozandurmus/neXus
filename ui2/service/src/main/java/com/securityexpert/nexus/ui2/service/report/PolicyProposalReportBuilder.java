@@ -220,6 +220,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         if (proposal != null) {
             Section order = orderSection(rows);
             if (order != null) sections.add(order);
+            Section shape = mergeShapeSection(rows);
+            if (shape != null) sections.add(shape);
         }
         return ReportBuilder.document(ctx, List.of(plane), notices, sections);
     }
@@ -411,6 +413,40 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         return new Section("change_board", "Ordered change-board table", List.of(), List.of(), List.of(table), notes);
     }
 
+    /** S12 (design section 8): the merge steps of one item as one cell, the same sentences the screen and the CLI answer carry. */
+    private static String mergeAfter(Map<String, Object> shape) {
+        if (shape == null) return "Merge shape " + UNKNOWN;
+        if (!"PROPOSED".equals(str(shape, "shapeStatus"))) {
+            return "Merge NOT_EVALUABLE (" + orUnknown(str(shape, "shapeReason")) + "): no merge is proposed for this pair";
+        }
+        return String.join(" ", shape.get("mergeSteps") instanceof List<?> steps ? steps.stream().map(String::valueOf).toList() : List.of(UNKNOWN));
+    }
+
+    private static Section mergeShapeSection(List<Row> rows) {
+        List<Row> merges = rows.stream().filter(r -> "MERGE_RULES".equals(r.optionCode)).toList();
+        if (merges.isEmpty()) return null;
+        List<List<Cell>> cells = new ArrayList<>();
+        for (Row r : merges.stream().limit(MAX_ORDER_ROWS).toList()) {
+            Map<String, Object> shape = r.shape;
+            boolean proposed = shape != null && "PROPOSED".equals(str(shape, "shapeStatus"));
+            cells.add(List.of(Cell.number(r.step), Cell.text(shape == null ? UNKNOWN : orUnknown(str(shape, "shapeStatus"))),
+                    Cell.text(shape == null ? UNKNOWN : str(shape, "shapeReason") == null ? "-" : str(shape, "shapeReason")),
+                    Cell.text(proposed ? str(shape, "carriedName") : "-"), Cell.text(proposed ? str(shape, "carriedComment") : "-"),
+                    Cell.text(proposed ? str(shape, "carriedDescription") : "-"),
+                    Cell.text(proposed ? joined(java.util.stream.Stream.of(str(shape, "carriedNote"), str(shape, "descriptionNote"),
+                            str(shape, "profileNote")).filter(Objects::nonNull).toList()) : "-")));
+        }
+        Table table = new Table("merge_shape", "Merge shape and carried text", ReportBuilder.columns("step", "Step", "status", "Shape",
+                "reason", "Reason", "name", "New rule name", "comment", "New rule comment", "description", "New rule description",
+                "note", "Notes"), cells, "No merge item.");
+        List<String> notes = new ArrayList<>();
+        notes.add("Each merge adds one new rule at the position of its top-most member and disables (never deletes) the members; "
+                + "rollback re-enables the members and disables the new rule. A person applies these steps; nothing is executed from here.");
+        notes.add("Carried text is the members' values in rule order joined by one space, empty values skipped, never truncated.");
+        if (merges.size() > MAX_ORDER_ROWS) notes.add("+" + (merges.size() - MAX_ORDER_ROWS) + " more not listed.");
+        return new Section("merge_shape", "Merge shape", List.of(), List.of(), List.of(table), notes);
+    }
+
     private static Section orderSection(List<Row> rows) {
         List<Row> moves = rows.stream().filter(r -> "REORDER_RULE".equals(r.optionCode) || "MERGE_RULES".equals(r.optionCode)).toList();
         if (moves.isEmpty()) return null;
@@ -438,6 +474,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 evidence = "", option = NOT_DECIDED, effect = "Not assessed", warnings = "", ruleHash = "Not pinned",
                 objectsHash = "Not pinned", reason = "-", observation = "Not applicable", after = "";
         String optionCode = "", effectCode = "", type = "";
+        Map<String, Object> shape;
     }
 
     @SuppressWarnings("unchecked")
@@ -471,10 +508,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 r.after = target == null ? "Placed above its target rule (the target rule is UNKNOWN in the latest stored snapshot)"
                         : "Placed directly above rule #" + numberText(target.get("number")) + " " + orUnknown(str(target, "name"));
             } else if ("MERGE_RULES".equals(r.optionCode)) {
-                String cell = str(item, "differingCell");
-                r.after = (target == null ? "Merged into its surviving rule (UNKNOWN in the latest stored snapshot)"
-                        : "Removed; its " + (cell == null ? "differing cell" : cell) + " values are added to rule #"
-                                + numberText(target.get("number")) + " " + orUnknown(str(target, "name")));
+                r.shape = item.get("mergeShape") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
+                r.after = mergeAfter(r.shape);
             }
             out.add(r);
         }

@@ -33,6 +33,7 @@ import {
   type ParsedProposalDriftError,
 } from "./policyInsightActions";
 import { PolicyReportButtons } from "./PolicyReportButtons";
+import { MergeShapeView } from "./MergeShapeView";
 
 const MAX_INLINE_PROPOSAL_ITEMS = 10;
 const MAX_INLINE_DRIFT_ITEMS = 5;
@@ -687,6 +688,9 @@ export function PolicySavedProposalsList({
                             )}
                             {item.decisionReason && (
                               <span>· Reason: {formatProposalFreeText(item.decisionReason, masked)}</span>
+                            )}
+                            {item.optionKind === "MERGE_RULES" && (
+                              <Box sx={{ flexBasis: "100%" }}><MergeShapeView shape={item.mergeShape} /></Box>
                             )}
                             {item.optionKind === "KEEP_WITH_REASON" && recertActive && item.ruleId && (
                               <Box

@@ -310,7 +310,16 @@ public final class PolicyProposalView {
             }
         }
         List<Map<String, Object>> steps = result.steps().stream().map(step -> stepView(step, byId, sectionsById)).toList();
-        var mergeSteps = merges.steps().stream().limit(MAX_MERGE_STEPS).map(step -> mergeView(step, byId)).toList();
+        Map<String, List<Rule>> sectionRulesOf = new HashMap<>();
+        for (Section section : result.snapshot().sections()) {
+            for (Rule rule : section.rules()) sectionRulesOf.put(rule.id(), section.rules());
+        }
+        Set<String> involved = new HashSet<>();
+        List<Map<String, Object>> mergeSteps = new ArrayList<>();
+        for (var step : merges.steps()) {
+            if (mergeSteps.size() >= MAX_MERGE_STEPS) break;
+            mergeSteps.add(mergeView(step, byId, sectionRulesOf, stored.metadata().vendor(), involved));
+        }
         int moreMerges = merges.steps().size() - mergeSteps.size();
         List<Map<String, Object>> order = sectionOrders(stored, combined.snapshot(), orderCap);
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -397,7 +406,12 @@ public final class PolicyProposalView {
         return Collections.unmodifiableMap(out);
     }
 
-    private static Map<String, Object> mergeView(PolicyProposalMerges.Step step, Map<String, Rule> byId) {
+    /**
+     * One merge row. {@code shape} (S12, design section 8) is the shared {@link PolicyMergeShape}: a chained merge (a member
+     * already part of an earlier accepted merge of this pass) is {@code NOT_EVALUABLE}, because its cells are no longer the stored ones.
+     */
+    private static Map<String, Object> mergeView(PolicyProposalMerges.Step step, Map<String, Rule> byId,
+            Map<String, List<Rule>> sectionRulesOf, String vendor, Set<String> involved) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("surviving", ruleRef(step.surviving(), byId));
         row.put("merged", ruleRef(step.merged(), byId));
@@ -406,6 +420,15 @@ public final class PolicyProposalView {
         row.put("reason", step.reason());
         row.put("accepted", step.accepted());
         row.put("equivalence", step.equivalence());
+        if (step.accepted()) {
+            boolean chained = involved.contains(step.surviving()) || involved.contains(step.merged());
+            involved.add(step.surviving());
+            involved.add(step.merged());
+            row.put("shape", chained ? PolicyMergeShape.refused(PolicyMergeShape.CHAINED_MERGE)
+                : PolicyMergeShape.of(vendor, byId.get(step.surviving()), byId.get(step.merged()),
+                    sectionRulesOf.get(step.surviving()) == sectionRulesOf.get(step.merged()) ? sectionRulesOf.get(step.surviving()) : null,
+                    step.differingCell()));
+        }
         return Collections.unmodifiableMap(row);
     }
 

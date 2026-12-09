@@ -64,7 +64,7 @@ export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
   I2: "Decide which rule is right: an earlier rule with a different action decides every packet this rule matches. Never removed automatically.",
   I3: "Remove: earlier rules of this layer together decide every packet this rule matches; the covering set is listed. If one of them has another action, decide which rule is right first.",
   I4: "Review: earlier rules of this layer with the same action already decide part of this rule's match. Nothing here shows what changing the order would do.",
-  I5: "Merge these two adjacent rules into one; the merged rule keeps the first rule's identity. No command is generated.",
+  I5: "Replace these two adjacent rules with one new rule at the position of the first and disable both (never delete); name, comment and description are carried. No command is generated.",
   I6: "Review: this rule allows a very wide range. Narrowing it needs the traffic it really carries; nothing here proves it can be narrowed or removed. No command is generated.",
   I7: "Promote this rule above the broad rule it overlaps. Stage 1 of the reorganisation; no command is generated.",
   I8: "Remove after your team's holding period.",
@@ -96,7 +96,7 @@ export const DIFFERING_CELL_WORDS: Readonly<Record<string, string>> = {
  * collected; a Palo Alto package's profile group and log setting are. Any vendor other than PAN keeps the Check Point words.
  */
 export const profileNote = (vendor?: string) => vendor === "PAN" ? "the profile group and the log setting are compared" : "profile settings are not collected for Check Point";
-export const mergeCaveat = (vendor?: string) => `Proven for the verdict and the log setting of stored management intent (${profileNote(vendor)}). The merged rule keeps the first rule's identity; names and comments are not concatenated. No command is generated: apply it in your own change window.`;
+export const mergeCaveat = (vendor?: string) => `Proven for the verdict and the log setting of stored management intent (${profileNote(vendor)}). Applying it adds one new rule at the position of the top-most member and disables (never deletes) both members; name, comment and description are carried and shown in the proposal. No command is generated: apply it in your own change window.`;
 export const MERGE_CAVEAT = mergeCaveat();
 /** I7 results in words: "no behaviour change" only for SAFE; never a bare "safe". */
 export const REORDER_RESULT_WORDS: Readonly<Record<string, string>> = {
@@ -350,7 +350,7 @@ export function coverReasons(insight: PolicyInsight, detail?: PolicyInsightDetai
     const m = position(merged);
     const cellLabel = DIFFERING_CELL_WORDS[String(insight.counter?.differingCell ?? "")] ?? "UNKNOWN";
     return [
-      `${s} and ${m} are adjacent enabled rules in the same layer and section; ${s} keeps its identity.`,
+      `${s} and ${m} are adjacent enabled rules in the same layer and section; ${s} is the top-most member, so the new rule goes at its position.`,
       `Both rules have the same install-on placement, action${withAction(subject)} and log setting (${profileNote(vendor)}).`,
       `Differing cell: ${cellLabel}. Every other cell matches the same values, so replacing ${s} and ${m} by their union in ${cellLabel.toLowerCase()} matches the union of the two rules.`,
     ];
@@ -475,7 +475,7 @@ export function suggestedActions(insight: PolicyInsight, detail?: PolicyInsightD
       const { merged } = insightParties(insight, detail);
       const target = merged && merged.number > 0 ? `rule ${position(merged)}${named(merged)}` : `a rule${named(merged)}`;
       const effect: ChangeEffect = proven && insight.counter?.mergeResult === "MERGE_CANDIDATE" ? "No behaviour change" : "Behaviour may change";
-      return [action("MERGE_RULES", "Merge adjacent rules", true, `Merge ${target} into ${rule}.`, effect, mergeCaveat(vendor))];
+      return [action("MERGE_RULES", "Merge adjacent rules", true, `Add one new rule for ${rule} and ${target}, then disable both.`, effect, mergeCaveat(vendor))];
     }
     case "I7": {
       const { above } = insightParties(insight, detail);
@@ -1399,7 +1399,7 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
       effect = "Behaviour may change";
       addWarn("GRADE_NOT_PROVEN");
     }
-    plan = `Merge ${ruleWords(merged)} into ${ruleLabel}.`;
+    plan = `Add one new rule for ${ruleLabel} and ${ruleWords(merged)}, then disable both.`;
     caveat = mergeCaveat(opts.vendor);
   }
 

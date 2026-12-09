@@ -38,7 +38,7 @@ it("yields one change item per accepted step and none for refused", () => {
 });
 it("adds merges as MERGE_RULES items and words them with the differing cell", () => {
   const merge = { surviving: ref("r1", 1, "RULE-ALPHA-01"), merged: ref("r2", 2, "RULE-ALPHA-02"), differingCell: "service", accepted: true, equivalence: "EQUIVALENT" };
-  expect(mergeSentence(merge)).toBe("Merge rule 2 RULE-ALPHA-02 into rule 1 RULE-ALPHA-01 (differs only in Service)");
+  expect(mergeSentence(merge)).toBe("Add one new rule for rule 1 RULE-ALPHA-01 and rule 2 RULE-ALPHA-02 (differs only in Service), then disable both");
   const items = proposalChangeItems({ ...base, steps: [], merges: [merge, { ...merge, merged: ref("r9", 9, "X"), accepted: false }] }, null);
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ kind: "MERGE_RULES", effect: "No behaviour change" });

@@ -376,6 +376,14 @@ class ScriptRunNotificationTest {
     }
 
     @Test
+    void mailOutputOfAWithheldRunCarriesOnlyTheFixedSentence() {
+        String sentence = "Output withheld: a credential this script declares could not be resolved when the run ended.";
+        ScriptRunNotifier.FinishedRun run = new ScriptRunNotifier.FinishedRun("job-w", "scr", 1, "FAILED",
+                "FAILURE", 1, 1L, Instant.parse("2026-12-09T10:00:00Z"), sentence, "smtp");
+        assertEquals(sentence, ScriptRunNotifier.mailOutput(run, NotificationIdentity.raw()));
+    }
+
+    @Test
     void mailOutputCutsAMultiByteCharacterOnItsBoundary() {
         // A 3-byte '€' followed by 4095 ASCII bytes: the 4096-byte cut from the end lands inside the '€', so the
         // whole character is dropped and the result is the 4095 ASCII bytes, valid UTF-8, no replacement character.

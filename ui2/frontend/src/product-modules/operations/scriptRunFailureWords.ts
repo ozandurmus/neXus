@@ -62,6 +62,10 @@ function sentenceFor(part: string): string | null {
   if (part === "OUTPUT_NOT_STORED") {
     return "The full output could not be stored for download; only the inline output tail and the byte counts are kept";
   }
+  // ScriptRunDispatchService.finish: a declared credential no longer resolved, so no output was stored.
+  if (part === "OUTPUT_WITHHELD_CREDENTIAL_UNRESOLVED") {
+    return "The output was withheld because a credential this script declares could not be resolved when the run ended; nothing of it is stored";
+  }
   if (part.startsWith(START_REFUSED_PREFIX)) {
     return START_REFUSAL_SENTENCES[part.slice(START_REFUSED_PREFIX.length)] ?? null;
   }

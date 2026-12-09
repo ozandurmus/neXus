@@ -973,7 +973,7 @@ class ScriptExecutionControllerAiviewProjectionOracleTest {
     @Test
     void aFailureReasonThatIsNotAClosedTokenIsWithheldForAiviewAndUnchangedForAnOrdinaryCaller() throws Exception {
         for (String token : List.of("TIMED_OUT", "INTERRUPTED", "START_REFUSED:SCRIPT_RUN_NOT_FOUND",
-                "EXECUTION_ERROR:IOException", "INTERRUPTED; OUTPUT_NOT_STORED")) {
+                "EXECUTION_ERROR:IOException", "INTERRUPTED; OUTPUT_NOT_STORED", "OUTPUT_WITHHELD_CREDENTIAL_UNRESOLVED")) {
             ScriptCase c = fixedCase("report", List.of(), List.of(), List.of(), token);
             assertThat(oneRun(c, true).get("failure_reason").asText()).as("closed token %s", token).isEqualTo(token);
             assertThat(oneRun(c, false).get("failure_reason").asText()).isEqualTo(token);

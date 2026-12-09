@@ -167,7 +167,7 @@ it("a Check Point detail keeps the old sentence byte for byte", async () => {
   expect(within(dialog).getByLabelText("Merge evidence")).toHaveTextContent(MERGE_CAVEAT);
   expect(profileNote()).toBe("profile settings are not collected for Check Point");
   expect(profileNote("CP")).toBe(profileNote("ASA"));
-  expect(MERGE_CAVEAT).toBe("Proven for the verdict and the log setting of stored management intent (profile settings are not collected for Check Point). The merged rule keeps the first rule's identity; names and comments are not concatenated. No command is generated: apply it in your own change window.");
+  expect(MERGE_CAVEAT).toBe("Proven for the verdict and the log setting of stored management intent (profile settings are not collected for Check Point). Applying it adds one new rule at the position of the top-most member and disables (never deletes) both members; name, comment and description are carried and shown in the proposal. No command is generated: apply it in your own change window.");
 });
 
 it("masked (aiview) mode: the not-evaluated block shows only server words and counts", async () => {

@@ -58,6 +58,9 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     Map<String, Object> firstI9Counter;
     List<String> firstI9Evidence = List.of("Schedule ended");
     int proposalReads;
+    /** When set, a fifth item (a merge) carries this mergeShape and a target rule. */
+    Map<String, Object> mergeShape;
+    boolean mergeItem;
 
     @Override
     public boolean proposalExists(String proposalId) {
@@ -192,6 +195,14 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         Map<String, Object> keep = item(4, 10, "synthetic-raw-" + "rule-four", "uuid:aaaa-4", "broad", "I6", "SUPPORTED",
                 List.of("ANY_SOURCE"), "KEEP_WITH_REASON", "RETENTION_NOTE", List.of(), null, REASON);
         items.add(keep);
+        if (mergeItem) {
+            Map<String, Object> merge = item(5, 11, "synthetic-raw-" + "rule-five", "uuid:aaaa-5", "reorder", "I5", "PROVEN", List.of("MERGE_CANDIDATE"),
+                    "MERGE_RULES", "NO_BEHAVIOUR_CHANGE", List.of(), "uuid:aaaa-9", null);
+            merge.put("differingCell", "service");
+            merge.put("targetRule", rule("r-9", 3, TARGET_NAME, "promoteAbove"));
+            if (mergeShape != null) merge.put("mergeShape", mergeShape);
+            items.add(merge);
+        }
         for (int idx = 0; idx < items.size(); idx++) {
             if (idx < itemObservations.size()) {
                 String obs = itemObservations.get(idx);

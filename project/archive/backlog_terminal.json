@@ -972,6 +972,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__withhold_unresolved_credential_output",
+      "category": "ui2",
+      "title": "Script run output is withheld when a declared credential no longer resolves at finish (S-10, Q6 A)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__merge_proposal_shape",
+      "category": "engineering",
+      "title": "Policy Insights S12 Part R: I5 merge proposal shape (new rule, disable members, carried name/comment/description, NOT_EVALUABLE reasons) on screen, preview, stored proposal, CLI answer and POL-01",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "PolicyMergeShape builder, design section 8 (PO 2026-12-09); read only, Part W prohibited",
+      "note": ""
     }
   ]
 }

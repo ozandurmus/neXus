@@ -530,6 +530,70 @@ class PolicyProposalReportTest {
         assertTrue(runs.rows.isEmpty());
     }
 
+    private static Map<String, Object> proposedShape() {
+        Map<String, Object> shape = new java.util.LinkedHashMap<>();
+        shape.put("shapeStatus", "PROPOSED");
+        shape.put("shapeReason", null);
+        shape.put("mergeSteps", List.of("Add new rule at the position of rule #3 (top-most member), with its service cell holding the union of the members' service cells; every other cell and setting equals the members'.",
+                "Disable rule #3 (never delete).", "Disable rule #11 (never delete).",
+                "Rollback: re-enable rules #3 and #11, then disable the new rule.",
+                "New rule starts without usage history; see disabled members 007 0008"));
+        shape.put("carriedName", "synthetic-raw-rule-nine synthetic-raw-rule-five");
+        shape.put("carriedComment", "synthetic-raw-comment-nine");
+        shape.put("carriedDescription", "Merged from rules 007 0008");
+        shape.put("carriedNote", "Vendor field limit not established (UNKNOWN); the full value is shown and never truncated.");
+        return shape;
+    }
+
+    @Test
+    void aMergeItemPrintsTheNewRuleStepsAndTheCarriedTextInTheOrderAndMergeShapeSections() {
+        fx.mergeItem = true;
+        fx.mergeShape = proposedShape();
+        ReportDocument doc = build(proposal(), RAW);
+        assertTrue(sectionIds(doc).contains("merge_shape"));
+        List<String> row = ReportFixtures.rows(doc, "merge_shape").get(0);
+        assertEquals("PROPOSED", row.get(1));
+        assertEquals("synthetic-raw-rule-nine synthetic-raw-rule-five", row.get(3));
+        assertEquals("synthetic-raw-comment-nine", row.get(4));
+        assertEquals("Merged from rules 007 0008", row.get(5), "identifiers verbatim, leading zeros kept");
+        assertTrue(row.get(6).contains("Vendor field limit not established (UNKNOWN)"));
+        String after = ReportFixtures.rows(doc, "order_appendix").stream().filter(r -> r.get(4).equals("Merge")).findFirst().orElseThrow().get(6);
+        assertTrue(after.startsWith("Add new rule at the position of rule #3 (top-most member)"), after);
+        assertTrue(after.contains("Disable rule #11 (never delete)."));
+        assertTrue(after.contains("Rollback: re-enable rules #3 and #11"));
+        assertTrue(after.endsWith("see disabled members 007 0008"));
+        assertFalse(after.contains("Removed; its"));
+        assertTrue(csv(doc, ProjectionMode.RAW).contains("synthetic-raw-comment-nine"));
+    }
+
+    @Test
+    void aNotEvaluableMergePrintsItsClosedReasonAndNoStepOrCarriedText() {
+        fx.mergeItem = true;
+        fx.mergeShape = Map.of("shapeStatus", "NOT_EVALUABLE", "shapeReason", "SETTING_DIFFERS");
+        ReportDocument doc = build(proposal(), RAW);
+        List<String> row = ReportFixtures.rows(doc, "merge_shape").get(0);
+        assertEquals("NOT_EVALUABLE", row.get(1));
+        assertEquals("SETTING_DIFFERS", row.get(2));
+        assertEquals("-", row.get(3));
+        String after = ReportFixtures.rows(doc, "order_appendix").stream().filter(r -> r.get(4).equals("Merge")).findFirst().orElseThrow().get(6);
+        assertTrue(after.startsWith("Merge NOT_EVALUABLE (SETTING_DIFFERS)"), after);
+        fx.mergeShape = null;
+        String unknown = ReportFixtures.rows(build(proposal(), RAW), "order_appendix").stream().filter(r -> r.get(4).equals("Merge")).findFirst().orElseThrow().get(6);
+        assertEquals("Merge shape UNKNOWN", unknown, "a missing shape is never printed as a proposed merge");
+    }
+
+    @Test
+    void theMaskedMergeShapeWithholdsTheCarriedTextAndKeepsTheSteps() {
+        fx.mergeItem = true;
+        fx.mergeShape = proposedShape();
+        ReportDocument built = build(proposal(), MASKED);
+        List<String> row = ReportFixtures.rows(built, "merge_shape").get(0);
+        assertEquals("PROPOSED", row.get(1));
+        assertEquals("Withheld in AIView", row.get(3));
+        assertEquals("Withheld in AIView", row.get(4));
+        assertFalse(csv(built, ProjectionMode.MASKED).contains("synthetic-raw-comment-nine"));
+    }
+
     @Test
     void passiveObservationBadgesAndSummaryRenderAcrossPdfCsvAndXlsxAndStripInternalMergePins() throws Exception {
         fx.observationState = "STALE_SNAPSHOT";

@@ -300,3 +300,12 @@ Ratified by the Product Owner on 2026-11-30 15:10 (acceptance of refill recommen
 3. **Unchanged.** The syslog line never carries output. Storing a masked head of the output, or mailing both head and tail, was not chosen.
 
 Ratification source: PO 2026-11-30 15:10, acceptance of refill recommendation B1.
+
+## Amendment 2026-12-09 (output withheld when a declared credential no longer resolves)
+
+Source: `docs/design/OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md` row S-10 and Q6, option A (the engineering recommendation). The sheet is a DRAFT and Q6 has no recorded Product Owner answer; this amendment takes option A under the fail-closed, small, easy-to-revert rule of the 2026-12-09 reading-sheet briefs, and the Product Owner may override it. It adds to section 3.3 (output masked through the same masker) and Amendment 2026-11-18 (b) item 5 (the runner masks the released values); the earlier text above is not edited.
+
+1. **Trigger.** At finish the service resolves the version's declared `credential_refs` again for its second masking layer. If any declared reference no longer resolves (deleted or rotated since the start), that layer cannot mask the values the broker released, so the output of the run is withheld.
+2. **Stored state of a withheld run.** No output artefact is stored (no reference, key or digest); the inline tail is the single fixed sentence "Output withheld: a credential this script declares could not be resolved when the run ended."; the stdout and stderr byte counts are 0 and the truncated flags false; the failure reason is the single fixed token `OUTPUT_WITHHELD_CREDENTIAL_UNRESOLVED`. The broker's own failure text is dropped for that run, because it was masked with the same incomplete value list.
+3. **Readers.** The Jobs screen words the token next to `OUTPUT_NOT_STORED`; the output download answers `404 SCRIPT_OUTPUT_NOT_AVAILABLE` with a message that says the output was withheld; the mail body carries the fixed sentence as its output; the aiview projection passes the token as a closed failure token.
+4. **Unchanged.** The run's state, outcome, exit code and duration stay as the broker reported them. A run whose declared references all resolve, and a run that declares none, is stored and masked exactly as before. No migration, setting, device command or gate row.

@@ -44,7 +44,7 @@ function coverFields(insight: PolicyInsight): Readonly<Record<string, Cover>> {
   }
 }
 const ROLE_TAG: Readonly<Record<InsightType, string>> = {
-  I1: "Never reached", I2: "Never reached", I3: "Never reached", I4: "Partly shadowed", I5: "Keeps identity", I6: "Broad rule", I7: "Promoted",
+  I1: "Never reached", I2: "Never reached", I3: "Never reached", I4: "Partly shadowed", I5: "Top-most member", I6: "Broad rule", I7: "Promoted",
   I8: "Disabled", I9: "Time-limited", I10: "No recent hits", I11: "", I12: "", I13: "Used rule", I14: "Broad rule",
 };
 const sectionTitle = { fontSize: 10.5, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: m3.onSurfaceVar, display: "block", mt: 2.5, mb: 0.75 } as const;
@@ -58,7 +58,7 @@ const roleLabel = (insight: PolicyInsight, role: InsightRuleRef["insightRole"]) 
   if (role === "promoteAbove") return "Decides first today";
   if (role === "crossed") return "Crossed rule";
   if (insight.evidenceGrade === "NOT_EVALUABLE" && (insight.insightType === "I3" || insight.insightType === "I4" || insight.insightType === "I5" || insight.insightType === "I7")) return "Not proven";
-  if (role === "merged") return "Merged into first";
+  if (role === "merged") return "Second member";
   return ROLE_TAG[insight.insightType] || "Rule";
 };
 
