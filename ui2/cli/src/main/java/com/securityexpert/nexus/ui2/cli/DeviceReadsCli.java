@@ -1,0 +1,73 @@
+package com.securityexpert.nexus.ui2.cli;
+
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+/**
+ * CLI parity for five single reads (standing directive {@code cli_parity_for_every_ui_action}): a device's Inventory tab, the
+ * cluster view of the same tab, a device's structured Configuration view, the narrow target summary and the Project plan. Same
+ * routes as the screens; the CLI prints the server's body unchanged and adds no filter, format or verdict. The raw stored
+ * configuration text ({@code GET /devices/{id}/configuration/text}) is deliberately not here.
+ */
+final class DeviceReadsCli {
+
+    static final String USAGE_DEVICE_INVENTORY = "device-inventory <deviceId>";
+    static final String USAGE_CLUSTER_INVENTORY = "cluster-inventory <clusterMemberRef>";
+    static final String USAGE_DEVICE_CONFIGURATION = "device-configuration <deviceId>";
+    static final String USAGE_TARGETS = "targets";
+    static final String USAGE_PROJECT_PLAN = "project-plan";
+
+    private static final List<String> NAMES = List.of("device-inventory", "cluster-inventory", "device-configuration",
+            "targets", "project-plan");
+
+    private final NexusSessionCli cli;
+
+    DeviceReadsCli(NexusSessionCli cli) {
+        this.cli = cli;
+    }
+
+    /** Command names, for the collision tests. */
+    static List<String> names() {
+        return NAMES;
+    }
+
+    static void printUsage() {
+        System.out.println("  " + USAGE_DEVICE_INVENTORY + "   Device > Inventory (GET /devices/{deviceId}/inventory; the server's answer, printed unchanged)");
+        System.out.println("  " + USAGE_CLUSTER_INVENTORY + "   Cluster view of Inventory (GET /clusters/{clusterMemberRef}/inventory; printed unchanged)");
+        System.out.println("  " + USAGE_DEVICE_CONFIGURATION + "   Device > Configuration, structured view (GET /devices/{deviceId}/configuration; not the raw text)");
+        System.out.println("  " + USAGE_TARGETS + "                                    Target summary (GET /api/v2/targets/summary; the narrow device list, printed unchanged)");
+        System.out.println("  " + USAGE_PROJECT_PLAN + "                               Administration > Project plan (GET /project-plan; the server's body, printed unchanged)");
+    }
+
+    /** @return exit code, or -1 when {@code args[0]} is not one of these commands */
+    int run(String[] args) throws IOException, InterruptedException {
+        if (!NAMES.contains(args[0])) return -1;
+        switch (args[0]) {
+            case "targets" -> {
+                if (args.length != 1) throw new IllegalArgumentException("usage: " + USAGE_TARGETS);
+                return NexusSessionCli.print(cli.call("GET", "/api/v2/targets/summary", null));
+            }
+            case "project-plan" -> {
+                if (args.length != 1) throw new IllegalArgumentException("usage: " + USAGE_PROJECT_PLAN);
+                return NexusSessionCli.print(cli.call("GET", "/project-plan", null));
+            }
+            case "device-inventory" -> {
+                return get(args, USAGE_DEVICE_INVENTORY, "/devices/", "/inventory");
+            }
+            case "cluster-inventory" -> {
+                return get(args, USAGE_CLUSTER_INVENTORY, "/clusters/", "/inventory");
+            }
+            default -> {
+                return get(args, USAGE_DEVICE_CONFIGURATION, "/devices/", "/configuration");
+            }
+        }
+    }
+
+    private int get(String[] args, String usage, String prefix, String suffix) throws IOException, InterruptedException {
+        if (args.length != 2 || args[1].isBlank()) throw new IllegalArgumentException("usage: " + usage);
+        String id = URLEncoder.encode(args[1], StandardCharsets.UTF_8).replace("+", "%20");
+        return NexusSessionCli.print(cli.call("GET", prefix + id + suffix, null));
+    }
+}

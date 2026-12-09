@@ -107,6 +107,11 @@ server session and deletes the file.
 | `cluster-member-diff <clusterMemberRef>` | Cluster member differences panel (`GET /clusters/{clusterMemberRef}/member-diff`); MEMBER_SPECIFIC differences are a review signal, not a fault: the server's answer is printed unchanged, with no verdict of the CLI's own |
 | `management-tree <deviceId>` | Management server tree (`GET /devices/{deviceId}/management-tree`; a 404 `NOT_A_MANAGEMENT_SERVER` is printed as it comes) |
 | `management-tree-ack <deviceId> <token> <yes\|no> <reason> --yes` | Management server tree: acknowledge (`yes`) or un-acknowledge (`no`) one item (`POST /devices/{deviceId}/management-tree/acknowledge`, body `token`, `acknowledge`, `reason`); the reason is required; without `--yes` it prints what it would send and sends nothing (exit 2) |
+| `device-inventory <deviceId>` | Devices > device > Inventory (`GET /devices/{deviceId}/inventory`, action `device_read`: the inventory-reading roles; the server's answer, masked for an aiview session, printed unchanged; the id is percent-encoded) |
+| `cluster-inventory <clusterMemberRef>` | The cluster view of the same tab (`GET /clusters/{clusterMemberRef}/inventory`, action `device_read`); printed unchanged |
+| `device-configuration <deviceId>` | Devices > device > Configuration, the structured view (`GET /devices/{deviceId}/configuration`, action `device_read`); printed unchanged. The raw stored configuration text (`/configuration/text`, a separate action) is not a verb: it stays reachable only through `api` |
+| `targets` | The narrow target list other screens use (`GET /api/v2/targets/summary`, action `target_summary_read`: every role but `policy_engineer`); printed unchanged |
+| `project-plan` | Administration > Project plan (`GET /project-plan`, action `project_plan_read`: aiview, `replay_viewer`, only); printed unchanged |
 | `job-window` | Job window (`GET /api/v2/job-window`); the server's body, the CLI never computes whether a window is open |
 | `ssh-trust [deviceId]` | Administration > SSH trust: `GET /api/v2/ssh-trust[?device_id=]`, the mode and the host-key observations, printed as the server sends them |
 | `ssh-trust-mode <warn\|strict> --yes` | SSH trust: set the mode (`PUT /api/v2/ssh-trust/mode`, `security_admin`; an unknown word is a usage error before any call) |

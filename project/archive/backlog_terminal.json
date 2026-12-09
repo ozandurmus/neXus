@@ -756,6 +756,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "platform__device_reads_cli",
+      "category": "platform",
+      "title": "CLI read verbs for device and cluster inventory, device configuration, target summary and project plan - done when each prints what its screen shows",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

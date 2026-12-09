@@ -1,0 +1,115 @@
+package com.securityexpert.nexus.ui2.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The five device reads: each makes exactly its one GET on the screen's route with the id percent-encoded, prints the server's
+ * body unchanged (also when it is not JSON), prints a refusal with the server's words and a non-zero exit, and a wrong argument
+ * count sends nothing.
+ */
+class DeviceReadsCliTest {
+
+    private static final String BODY = "{\"device\":\"FW-TANGO-04\",\"address\":\"192.0.2.10\"}";
+
+    private static String[] run(NexusSessionCli cli, int[] exit, String... args) {
+        return RecordingServer.capture(() -> exit[0] = cli.run(args));
+    }
+
+    @Test
+    void eachReadMakesExactlyItsOneRequestAndPrintsTheBodyUnchanged(@TempDir Path home) throws Exception {
+        try (RecordingServer server = new RecordingServer(200, BODY)) {
+            NexusSessionCli cli = server.cli(home);
+            String[][] commands = {{"device-inventory", "dev/FW-TANGO-04 a"}, {"cluster-inventory", "cl/CLS-ROMEO-01 pair"},
+                    {"device-configuration", "dev/FW-TANGO-04 a"}, {"targets"}, {"project-plan"}};
+            for (String[] command : commands) {
+                int[] exit = new int[1];
+                String[] io = run(cli, exit, command);
+                assertEquals(0, exit[0], String.join(" ", command));
+                assertEquals(BODY + System.lineSeparator(), io[0]);
+            }
+            assertEquals(List.of("GET /devices/dev%2FFW-TANGO-04%20a/inventory",
+                    "GET /clusters/cl%2FCLS-ROMEO-01%20pair/inventory",
+                    "GET /devices/dev%2FFW-TANGO-04%20a/configuration",
+                    "GET /api/v2/targets/summary",
+                    "GET /project-plan"), server.lines());
+            assertTrue(server.seen.stream().noneMatch(s -> s.path().contains("/text")));
+        }
+    }
+
+    @Test
+    void aRefusalIsPrintedWithTheServersWordsAndANonZeroExit(@TempDir Path home) throws Exception {
+        for (int[] pair : new int[][] {{404, 1}, {403, 3}}) {
+            try (RecordingServer server = new RecordingServer(pair[0], "{\"error\":\"REFUSED_SYNTHETIC\"}")) {
+                for (String[] command : new String[][] {{"device-inventory", "d-1"}, {"cluster-inventory", "c-1"},
+                        {"device-configuration", "d-1"}, {"targets"}, {"project-plan"}}) {
+                    int[] exit = new int[1];
+                    String[] io = run(server.cli(home), exit, command);
+                    assertEquals(pair[1], exit[0], String.join(" ", command));
+                    assertTrue(io[1].contains("REFUSED_SYNTHETIC"));
+                    assertEquals("", io[0]);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aBodyThatIsNotJsonIsPrintedAsReceivedAndTheExitFollowsTheStatus(@TempDir Path home) throws Exception {
+        try (RecordingServer ok = new RecordingServer(200, "not json <html>")) {
+            int[] exit = new int[1];
+            String[] io = run(ok.cli(home), exit, "targets");
+            assertEquals(0, exit[0]);
+            assertEquals("not json <html>" + System.lineSeparator(), io[0]);
+        }
+        try (RecordingServer bad = new RecordingServer(500, "not json <html>")) {
+            int[] exit = new int[1];
+            String[] io = run(bad.cli(home), exit, "project-plan");
+            assertEquals(1, exit[0]);
+            assertTrue(io[1].contains("not json <html>"));
+        }
+    }
+
+    @Test
+    void aWrongArgumentCountSendsNothingAndExitsTwo(@TempDir Path home) throws Exception {
+        try (RecordingServer server = new RecordingServer(200, "{}")) {
+            NexusSessionCli cli = server.cli(home);
+            String[][] bad = {{"device-inventory"}, {"device-inventory", " "}, {"device-inventory", "a", "b"},
+                    {"cluster-inventory"}, {"cluster-inventory", ""}, {"cluster-inventory", "a", "b"},
+                    {"device-configuration"}, {"device-configuration", " "}, {"device-configuration", "a", "b"},
+                    {"targets", "x"}, {"project-plan", "x"}};
+            for (String[] command : bad) {
+                int[] exit = new int[1];
+                run(cli, exit, command);
+                assertEquals(2, exit[0], String.join(" ", command));
+            }
+            assertTrue(server.seen.isEmpty());
+        }
+    }
+
+    @Test
+    void theUsageAndTheCommandTableNameEveryCommand() throws Exception {
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            NexusSessionCli.printUsage();
+        } finally {
+            System.setOut(original);
+        }
+        String usage = captured.toString(StandardCharsets.UTF_8);
+        String doc = Files.readString(Path.of("..", "..", "docs", "design", "NEXUS_CLI.md"), StandardCharsets.UTF_8);
+        for (String name : DeviceReadsCli.names()) {
+            assertTrue(usage.contains("  " + name), "printUsage lists " + name);
+            assertTrue(doc.contains("`" + name), "NEXUS_CLI.md has a row for " + name);
+        }
+    }
+}
