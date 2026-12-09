@@ -107,7 +107,7 @@ final class SessionAdminCli {
         return null;
     }
 
-    private static int objectEnd(String text, int open) {
+    static int objectEnd(String text, int open) {
         int depth = 0;
         boolean inString = false;
         for (int i = open; i < text.length(); i++) {

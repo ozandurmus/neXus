@@ -49,7 +49,7 @@ class PolicyInsightsChecklistCliConformanceTest {
     private static final String SYNTHETIC_RULE_ID = "rule-0001";
     private static final int MIN_COMMANDS = 25;
 
-    private static final Pattern COMMAND_START = Pattern.compile("(?<![\\w$./-])(aiv|nexus-cli|overwatch-cli)(?=\\s)");
+    private static final Pattern COMMAND_START = Pattern.compile("(?<![\\w$./-])(aiv|sec|nexus-cli|overwatch-cli)(?=\\s)");
     private static final Pattern PLACEHOLDER = Pattern.compile("<([^<>\\n]{1,40})>");
     private static final Pattern SHELL_VARIABLE = Pattern.compile("\\$\\{?([A-Za-z_][A-Za-z0-9_]*)}?");
     private static final Pattern INLINE_SPAN = Pattern.compile("`([^`\\n]+)`");
@@ -83,6 +83,14 @@ class PolicyInsightsChecklistCliConformanceTest {
                 "page", "q", "hitFilter", "days", "sort", "order", "logState"));
         EXPECTED.put("policy-history", RouteSpec.of("GET", "/api/v2/policy/policies/" + SYNTHETIC_POLICY_ID + "/history", true,
                 "rule", "page"));
+        // Part R steps (refresh 2026-12-09): the stored proposal routes and the POL-01 report routes.
+        EXPECTED.put("policy-proposals", RouteSpec.of("GET", "/api/v2/policy/policies/" + SYNTHETIC_POLICY_ID + "/proposals", true));
+        EXPECTED.put("policy-proposal-get", RouteSpec.of("GET", "/api/v2/policy/proposals/" + SYNTHETIC_POLICY_ID, true));
+        EXPECTED.put("policy-proposal-submit", RouteSpec.of("POST", "/api/v2/policy/proposals/" + SYNTHETIC_POLICY_ID + "/submit", true));
+        EXPECTED.put("policy-proposal-approve", RouteSpec.of("POST", "/api/v2/policy/proposals/" + SYNTHETIC_POLICY_ID + "/approve", true));
+        EXPECTED.put("report-generate", RouteSpec.of("POST", "/api/v2/reports/runs", false));
+        EXPECTED.put("report-run", RouteSpec.of("GET", "/api/v2/reports/runs/" + SYNTHETIC_POLICY_ID, true));
+        EXPECTED.put("report-download", RouteSpec.of("GET", "/api/v2/reports/runs/" + SYNTHETIC_POLICY_ID + "/download", true));
     }
 
     @Test
@@ -110,19 +118,21 @@ class PolicyInsightsChecklistCliConformanceTest {
 
         // Required commands across preconditions, P1-a, P1-b, P2-a, P2-c, P2-d and cleanup.
         Set<String> required = Set.of("login", "logout", "session", "policy-devices", "policy-sources",
-                "policy-insights", "policy-insight", "policy-hygiene", "policy-rule", "policy-show", "policy-history");
+                "policy-insights", "policy-insight", "policy-hygiene", "policy-rule", "policy-show", "policy-history",
+                "policy-proposals", "policy-proposal-get", "policy-proposal-submit", "policy-proposal-approve",
+                "report-generate", "report-run", "report-download");
         Set<String> missingCommands = new LinkedHashSet<>(required);
         missingCommands.removeAll(usedCommands);
         assertTrue(missingCommands.isEmpty(), "checklist is missing required CLI commands: " + missingCommands);
 
-        // Every P1 + P2a + P2b + P2c-1 insight type has an explicit policy-insights CLI form in the checklist.
-        Set<String> requiredTypes = Set.of("I1", "I2", "I3", "I4", "I7", "I8", "I9", "I10", "I11", "I12");
+        // Every P1 + P2a + P2b + P2c-1 + I5 + I13 + I14 insight type has an explicit policy-insights CLI form in the checklist.
+        Set<String> requiredTypes = Set.of("I1", "I2", "I3", "I4", "I5", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14");
         Set<String> missingTypes = new LinkedHashSet<>(requiredTypes);
         missingTypes.removeAll(insightTypesQueried);
         assertTrue(missingTypes.isEmpty(), "checklist is missing policy-insights CLI forms for types: " + missingTypes);
 
-        // Unbuilt routes (I5 merge / proposal route) are not invoked as commands in this checklist.
-        assertFalse(usedCommands.contains("policy-proposal"), "no proposal CLI command exists on origin/main");
+        // Names that are not CLI commands must not appear (the proposal commands are policy-proposal-*, never "policy-proposal").
+        assertFalse(usedCommands.contains("policy-proposal"), "policy-proposal is not a CLI command");
         assertFalse(usedCommands.contains("policy-merge"), "no merge CLI command exists on origin/main");
     }
 
@@ -178,6 +188,7 @@ class PolicyInsightsChecklistCliConformanceTest {
                 if (command.name().startsWith("policy-")) {
                     for (int i = 1; i < command.args().size(); i++) {
                         String arg = command.args().get(i);
+                        if ("--yes".equals(arg)) continue; // the one flag every policy-proposal write needs
                         assertFalse(arg.startsWith("--") || (arg.startsWith("-") && arg.length() > 1),
                                 "PolicyCli/PolicyOpsCli takes positional arguments, not flags (" + arg + ") " + where);
                     }
@@ -315,6 +326,8 @@ class PolicyInsightsChecklistCliConformanceTest {
                 case "POLICY_ID" -> SYNTHETIC_POLICY_ID;
                 case "INSIGHT_ID" -> SYNTHETIC_INSIGHT_ID;
                 case "RULE_ID" -> SYNTHETIC_RULE_ID;
+                case "DIGEST" -> "a".repeat(64);
+                case "PROPOSAL_ID" -> SYNTHETIC_POLICY_ID;
                 default -> name.startsWith("ID_") || name.endsWith("_ID") ? SYNTHETIC_POLICY_ID : "synthetic-value";
             };
             m.appendReplacement(out, Matcher.quoteReplacement(value));

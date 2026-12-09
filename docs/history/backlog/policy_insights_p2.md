@@ -23,3 +23,5 @@ I5 merges now run in the cached Check Point proposal after the move pass; the ro
 2026-11-29: insight I6 Overly broad from the stored permissiveness level; automated validation only
 
 2026-12-09: next phase design FROZEN (docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md, PO D1-D10); independent review POLICY_INSIGHTS_REVIEW_FABLE_2026_12_09.md. Next: S1 state/document repair, S2 real-environment run (PO present).
+
+2026-12-09 (S1, review C6): Part R (R-1..R-7), I13/I14 and POL-01 are on main and are now recorded as children policy_insights_p2__part_r_lanes_r1_r7, policy_insights_p2__pol01_proposal_report and policy_insights_p2__i13_i14_usage_ledger (all automated_validated, none real-env validated). Real-environment run sheet: docs/design/POLICY_INSIGHTS_REAL_ENV_REVIEW_CHECKLIST_2026_11_26.md (S2). I3 counts in decided (D7); design 2026-11-24 sections 5.4, 6.4 with logs, P4/P5 superseded by the usage ledger amendment (D1).

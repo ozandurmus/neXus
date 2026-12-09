@@ -1,22 +1,30 @@
-# Policy Insights — real-environment review checklist, phases P1 and P2a–P2c-1 (2026-11-26)
+# Policy Insights — real-environment review checklist, S2 run sheet (created 2026-11-26, refreshed 2026-12-09)
 
 **Status: DRAFT -- checklist for the real-environment run; not a contract; decides nothing.** It changes no contract,
-decision record or project state. Backlog item `policy_insights_p2` (and P1 real-environment validation) stays
-`AUTOMATED_VALIDATED` until the Product Owner reports the completed run (this checklist itself is not real-environment
-evidence).
+decision record or project state. This is the run sheet for step S2 of
+`docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` (FROZEN; PO D4 2026-12-09: run now, before S4; the Product
+Owner is present). Backlog item `policy_insights_p2` (and P1 real-environment validation) stays `AUTOMATED_VALIDATED`
+until the Product Owner reports the completed run (this checklist itself is not real-environment evidence).
 
 Controlling documents: `docs/design/POLICY_INSIGHTS_DESIGN_2026_11_24.md` (FROZEN, PO 2026-11-24; sections 0, 3.1, 3.2,
-4, 6.1, 6.4, 7 Check Point, 9 "Real-environment validation", and 10 Q2, Q3, Q7, Q8, Q9) and
-`docs/design/PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md` (RATIFIED). Implementation-scope notes:
+4, 6.1, 7 Check Point, 9 "Real-environment validation", and 10 Q2, Q3, Q7, Q8, Q9; its sections 5.4, 6.4 "with logs" and
+phases P4/P5 are superseded by the usage ledger amendment, PO D1 2026-12-09),
+`docs/design/PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md` (RATIFIED),
+`docs/design/PO_DECISION_RECORD_2026_12_07_POLICY_INSIGHTS_PART_R.md` (RATIFIED; Part R lanes R-1..R-7) and
+`docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md` (FROZEN; I13/I14). Implementation-scope notes:
 `docs/design/POLICY_INSIGHTS_P1_NOTES.md` (DOCS, not a contract; sections "Insight rules", "Package counts (design
 3.2)", "Not in P1 (open)", "P2a: G1 engine and union cover (I3)", "P2b: partial shadow (I4)", "P2c-1: safe reorder
 (I7)", and "P2c-2b: reorder-only proposal (engine)"). Every step below cites the design/notes clause it proves. CLI
-forms were copied from `ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PolicyCli.java` and `PolicyOpsCli.java`
-on `origin/main` at `9cde5eca`; the executable is `nexus-cli` (`overwatch-cli` is the same program under its new name).
+forms are pinned to the CLI by `PolicyInsightsChecklistCliConformanceTest`; the executable is `nexus-cli`
+(`overwatch-cli` is the same program under its new name).
 
 **What this run touches.** No device contact, stored policy only, `aiview` session (`role:replay_viewer`, `POLICY_READ`)
-for all inspection steps (preconditions, P1-a, P1-b, P2-a, P2-c). Overwatch makes zero device writes (decision record
-Q7). Only step P2-d involves a change on a firewall: the firewall team applies a few reviewed moves manually on their
+for all inspection steps (preconditions, P1-a, P1-b, P2-a, P2-b, P2-c, P2-e). Overwatch makes zero device writes
+(decision record Q7). Part R step R-a/R-b stores one ledgered change proposal and one `POL-01` report: that needs the
+`policy_proposal_write` and `policy_proposal_approve` actions (`security_admin`), which `aiview` does not hold, so those
+writes run in a separate `security_admin` CLI session (`sec` helper below) with the Product Owner present; every output
+of that session is still read as counts and closed words only. The proposal and the report are Overwatch records, not
+device changes. Only step P2-d involves a change on a firewall: the firewall team applies a few reviewed moves manually on their
 vendor console inside their own approved change window (nothing automated), and after the next regular policy
 collection completes, the reviewer runs read-only `aiview` CLI reads again to verify the updated snapshot and hit
 counters. Report the relationship, not the values (`AGENTS.md`, Sensitive identity reporting law and Mandatory AIView
@@ -25,13 +33,23 @@ rule number (such as `#42`), or `MATCH` / `MISMATCH` / `NOT_CHECKABLE` — never
 rule name, object name, user name, comment or raw console output. All examples in this document are synthetic
 (`FW-TANGO-04`, `192.0.2.0/24`).
 
-**Scope check against `origin/main` (`9cde5eca`).** Verified before writing this checklist:
-- `ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyMerge.java` (I5 merge candidates) is
-  **not** on `origin/main`. No I5 step is included.
-- `SecurityWebMvcConfig.java` registers `GET /api/v2/policy/policies/*/insights` and
-  `GET /api/v2/policy/policies/*/insight` (`ActionRegistry.POLICY_READ`), and **no** proposal route. `PolicyProposal`
-  (P2c-2b) is engine-only in tests; step P2-c therefore reviews single-move `I7` insights against the stored order, and
-  stacked-proposal review (`POLICY_INSIGHTS_P1_NOTES.md`, section P2c-2b) remains open until a proposal route ships.
+**Scope check against `origin/main` (refreshed 2026-12-09; C4 of the 2026-12-09 review).** Verified in source:
+- `PolicyMerge.java` (I5 adjacent merge) **is** on `origin/main`: the `insights` response carries a `merge` block and
+  `byType.I5`; step P2-b reviews it.
+- The proposal routes **are** on `origin/main` (`PolicyProposalController`: list, create, propose-and-approve, get, update,
+  submit, approve, reject, withdraw, clone; CLI `policy-proposal*`) and the `POL-01` report (`ReportTemplate.POL_01`:
+  PDF, CSV, XLSX) is generated by `report-generate` with `proposal_id`. Stacked-proposal review
+  (`POLICY_INSIGHTS_P1_NOTES.md`, P2c-2b) is therefore possible and is step R-a. Step P2-c still reviews single-move `I7`
+  insights.
+- I13 (unused member) and I14 (observed narrower) are on `origin/main` and read the usage ledger. They show "under
+  observation" (a `notEvaluable` row) until the operator has uploaded enough covered days: that is expected, not a
+  failure; record `NOT_EVALUABLE`, never zero.
+- I10 can reach `INDICATED` at most: the service passes no counter window and the counter-samples contract is `DRAFT -- DO
+  NOT FREEZE` (S7). Expect `INDICATED` for every I10; any other grade is a `MISMATCH` to report.
+- The recertification bridge has no implementation in `src/main`; no recertification badge renders. Do not look for one.
+- Unused thresholds differ today (180 days Insights queue, 90 days V364 installation default, 90 covered days for I13);
+  step S3 unifies them. Record which `days` value every command uses; do not compare an Insights count with a Hygiene
+  count taken at a different `days`.
 
 ---
 
@@ -44,13 +62,16 @@ guessing from a tag name alone.
 |---|---|---|---|
 | PR1 | Active `aiview` CLI session (`role:replay_viewer`, masked view) | `aiv session` (`GET /session/status`) exits `0` and reports the `replay_viewer` / masked session | |
 | PR2 | At least one stored Check Point policy package exists | `aiv policy-devices` (`GET /api/v2/policy/devices`) exits `0` and lists at least one package with `"vendor": "CP"` and an opaque `id` (`POLICY_ID`); UI equivalent: Policy screen (`?screen=policy&tab=insights`) as `aiview` | |
-| PR3 | Deployed build includes **P1** (`policy-insights` and `policy-insight` routes and P1 schema) | `aiv policy-insights "$POLICY_ID" 0 - - 90` (`GET /api/v2/policy/policies/{id}/insights?page=0&days=90`) exits `0`, returns `"supported": true`, `"vendor": "CP"`, `"counts"` with keys `rules`, `decided`, `upToWithLogs`, `logResolvable`, `collectionResolvable`, `notResolvable`, `notReadable`, `waiting`, `hitsCollected`, `hitsMissing`, `disabledRules`, `outsideSecurityRules`, and `"byType"` containing `I1, I2, I8, I9, I10, I11, I12`; one sample `aiv policy-insight "$POLICY_ID" <insightId> 90` (`GET /api/v2/policy/policies/{id}/insight?insightId=...&days=90`) exits `0` with `insight`, `rules`, `objects`, `ruleObjects` | |
+| PR3 | Deployed build includes **P1** (`policy-insights` and `policy-insight` routes and P1 schema) | `aiv policy-insights "$POLICY_ID" 0 - - 90` (`GET /api/v2/policy/policies/{id}/insights?page=0&days=90`) exits `0`, returns `"supported": true`, `"vendor": "CP"`, `"counts"` with keys `rules`, `decided`, `upToWithLogs`, `logResolvable`, `collectionResolvable`, `notResolvable`, `notReadable`, `waiting`, `hitsCollected`, `hitsMissing`, `disabledRules`, `outsideSecurityRules`, and `"byType"` containing `I1, I2, I8, I9, I10, I11, I12` (the response lists all fourteen types I1..I14); one sample `aiv policy-insight "$POLICY_ID" <insightId> 90` (`GET /api/v2/policy/policies/{id}/insight?insightId=...&days=90`) exits `0` with `insight`, `rules`, `objects`, `ruleObjects` | |
 | PR4 | Deployed build includes **P2a**, **P2b** and **P2c-1** measurement blocks and types | The same `policy-insights` response contains `"byType"` keys `I3`, `I4`, `I7`, plus top-level objects `"unionCover"` (`evaluated`, `covered`, `notProven`, `notEvaluable`), `"partialShadow"` (`evaluated`, `partial`, `differentAction`, `notProven`, `notEvaluable`), and `"safeReorder"` (`evaluated`, `safe`, `safeInspectionChanges`, `unsafeDifferentEffect`, `anchorBlocked`, `crossesSection`, `notProven`, `notEvaluable`) | |
 | PR5 | Stored snapshot for `POLICY_ID` is rule-complete | The same `policy-insights` response has `"complete": true` (P2a/P2b/P2c-1 evaluate nothing when `complete` is `false`, design §3.1) | |
 | PR6 | `policy-hygiene` route responds for the same snapshot | `aiv policy-hygiene "$POLICY_ID" 0 - - 90` (`GET /api/v2/policy/policies/{id}/hygiene?page=0&days=90`) exits `0` and returns `"coverage"` (`rules`, `shadowProven`, `shadowUnknown`, `hitsCollected`, `hitsMissing`) and `"counts"` | |
 | PR7 | Firewall team has read-only access to the vendor management console for the chosen Check Point package | Agreed with the firewall team; console values stay on the team's screen and are never pasted into this record | |
+| PR8 | Deployed build includes **I5**, **I13** and **I14** | The same `policy-insights` response has `"byType"` keys `I5`, `I13`, `I14` and a top-level `"merge"` object (`evaluated`, `candidates`, `alreadyShadowed`, `differsInSeveralCells`, `differentEffect`, `differentInstallOn`, `anchorBlocked`, `notProven`) | |
+| PR9 | A `security_admin` CLI session exists for the Part R write steps, and the Product Owner is present | `sec session` (helper below) exits `0` and reports the `security_admin` role; the Product Owner confirms they are present | |
+| PR10 | The usage ledger has covered days for the chosen package (needed for I13/I14 to leave "under observation") | `$WORK/insights.json` `notEvaluable` has no `I13` or `I14` row with an "under observation" or "ledger unreadable" evidence word; if one is present, P2-e records `NOT_EVALUABLE` (`ledger_not_ready`) | |
 
-Stop at any "No" in PR1, PR2, PR3 or PR6: the run cannot start. If PR4 is "No", run P1-a and P1-b only and mark P2-a,
+Stop at any "No" in PR1, PR2, PR3 or PR6: the run cannot start. If PR8 is "No", mark P2-b and P2-e `NOT_RUN` (`build_old`). If PR9 is "No", mark R-a and R-b `NOT_RUN` (`no_security_admin_session`). If PR4 is "No", run P1-a and P1-b only and mark P2-a,
 P2-c and P2-d `NOT_RUN` (`p2_not_live`). If PR5 is "No", pick a complete Check Point package or mark P2-a, P2-c and
 P2-d `NOT_RUN` (`snapshot_incomplete`). If PR7 is "No", only P1-a can run; mark P1-b, P2-a, P2-c and P2-d `NOT_RUN`
 (`no_console_reviewer`).
@@ -67,6 +88,8 @@ optional positional argument so the server's default applies.
 WORK=$(mktemp -d)
 aiv() { NEXUS_CLI_HOME="$WORK/aiview" nexus-cli "$@"; }       # aiview (replay_viewer) session only
 aiv login <baseUrl> <aiviewAccount> local                      # password: NEXUS_CLI_PASSWORD or prompt
+sec login <baseUrl> <secadminAccount> local                    # the Product Owner enters the password; never recorded
+sec() { NEXUS_CLI_HOME="$WORK/secadmin" nexus-cli "$@"; }     # security_admin session, Part R write steps only (PR9)
 aiv session > "$WORK/session.json"
 aiv policy-devices > "$WORK/devices.json"
 # Pick one stored Check Point package id (opaque UUID from devices.json; never paste its real name into a record):
@@ -95,6 +118,11 @@ aiv policy-insights "$POLICY_ID" 0 I3 > "$WORK/i3.json"
 aiv policy-insights "$POLICY_ID" 0 I4 > "$WORK/i4.json"
 aiv policy-insights "$POLICY_ID" 0 I7 > "$WORK/i7.json"
 aiv policy-insights "$POLICY_ID" 0 I7 PROVEN > "$WORK/i7-proven.json"
+
+# H04  Capture page 0 of I5 (adjacent merge), I13 (unused member) and I14 (observed narrower), same 90-day setting
+aiv policy-insights "$POLICY_ID" 0 I5 - 90 > "$WORK/i5.json"
+aiv policy-insights "$POLICY_ID" 0 I13 - 90 > "$WORK/i13.json"
+aiv policy-insights "$POLICY_ID" 0 I14 - 90 > "$WORK/i14.json"
 ```
 
 ---
@@ -194,10 +222,9 @@ record the crossed rules, the engine's proof words (`equivalence`, `crossedReaso
 team's vendor-console verdict, and the P2c-1 open question: **whether the Check Point access rule or any crossed rule
 carries an inspection or logging setting the mapper does not collect** (boolean per move).
 
-*Note on stacked proposals (`POLICY_INSIGHTS_P1_NOTES.md`, P2c-2b):* Because `PolicyProposal` has no HTTP route on
-`origin/main` (`9cde5eca`), this step evaluates single-move `I7` insights against the stored order. Each detail view
-states `"One move against the stored order; moves are not combined. No command is generated"`. A follow-up stacked
-proposal check will be added once a proposal route ships.
+*Note on stacked proposals (`POLICY_INSIGHTS_P1_NOTES.md`, P2c-2b):* this step evaluates single-move `I7` insights against
+the stored order; each detail view states `"One move against the stored order; moves are not combined. No command is
+generated"`. The stacked proposal (several moves, `POST .../proposals/preview`) is reviewed in step R-a.
 
 | Step | Action (CLI, as `aiview`) | Expected observation | Clause | Evidence to record | PASS / FAIL / NOT_RUN |
 |---|---|---|---|---|---|
@@ -233,6 +260,52 @@ If `i7_uncollected_setting_true_count > 0`, note the count and open a backlog it
 setting class to `PolicyEffectSignature` before relying on `SAFE` ("no behaviour change"); do not paste raw rule or
 profile names into the record.
 
+### Step P2-b — Adjacent merge (`I5`): measurement and sample
+
+Read the `merge` block from `$WORK/insights.json` (the seven buckets `candidates`, `alreadyShadowed`,
+`differsInSeveralCells`, `differentEffect`, `differentInstallOn`, `anchorBlocked`, `notProven` sum to `evaluated`),
+record the budget-hit share (Q8), then sample up to five `I5` insights and verify each against the vendor console. An
+`I5` pair is two adjacent enabled rules in one section that differ in exactly one cell; the claim is "merging by union
+in that cell changes no verdict or log setting". It is never a claim about profile settings on Check Point (not collected).
+
+| Step | Action (CLI, as `aiview`) | Expected observation | Clause | Evidence to record | PASS / FAIL / NOT_RUN |
+|---|---|---|---|---|---|
+| P2-b1 | Read `merge` from `$WORK/insights.json` (`H04` `i5.json` for the list) | Integer counts; the seven buckets sum to `evaluated`; `notProven / evaluated` is the budget-hit share (`n/a` if `evaluated=0`) | Design §4 (I5), §6.3, §10 (Q8); P1 notes "P2c-2a" | `i5_evaluated=<n>`, `i5_candidates=<n>`, `i5_already_shadowed=<n>`, `i5_several_cells=<n>`, `i5_different_effect=<n>`, `i5_different_install_on=<n>`, `i5_anchor_blocked=<n>`, `i5_not_proven=<n>`, `i5_budget_hit_share=<ratio\|n/a>`, `i5_buckets_sum_match=<MATCH\|MISMATCH>` | |
+| P2-b2 | For up to five sampled `I5` insights: `aiv policy-insight "$POLICY_ID" <insightId> 90` | Every call exits `0`; each `I5` is `PROVEN`, names two adjacent rule numbers and the one differing cell; firewall team confirms the two rules differ in that cell only and are adjacent | Design §4 (I5), §6.3 | `i5_checked=<n>`, `i5_match=<n>`, `i5_mismatch=<n>`, `i5_not_checkable=<n>` | |
+
+### Step P2-e — Usage-ledger insights: unused member (`I13`) and observed narrower (`I14`)
+
+Both depend on uploaded usage logs, not on the stored policy alone. Read `i13.json`, `i14.json` and the `notEvaluable`
+rows of `insights.json`. "Under observation" is `NOT_EVALUABLE` and is never reported as zero findings.
+
+| Step | Action (CLI, as `aiview`) | Expected observation | Clause | Evidence to record | PASS / FAIL / NOT_RUN |
+|---|---|---|---|---|---|
+| P2-e1 | Read `byType.I13`, `byType.I14` and the `notEvaluable` rows with `insightType` `I13` / `I14` from `$WORK/insights.json` | Each type either lists findings or carries a closed-word `notEvaluable` row (never both silent); every finding grade is `SUPPORTED`, never `PROVEN` | Usage ledger amendment (I13, I14); design §3.1 | `i13_findings=<n>`, `i13_not_evaluable_rules=<n\|n/a>`, `i14_findings=<n>`, `i14_not_evaluable=<bool>`, `ledger_ready=<true\|false>` | |
+| P2-e2 | For up to five sampled `I13` insights and up to five `I14` insights: `aiv policy-insight "$POLICY_ID" <insightId> 90` | Every call exits `0`; an `I13` names a member not seen on at least 90 covered days (a count, not a date list); an `I14` proposes narrower cells from observed value sets and is not offered as a proposal option; the rule owner (or the firewall team) answers whether the member or value is really unused | Usage ledger amendment (I13, I14) | `i13_checked=<n>`, `i13_match=<n>`, `i13_mismatch=<n>`, `i13_not_checkable=<n>`, `i14_checked=<n>`, `i14_match=<n>`, `i14_mismatch=<n>`, `i14_not_checkable=<n>` | |
+
+### Step R-a — Stacked proposal, approval and drift refusal (Part R, R-1..R-5; Product Owner present)
+
+A proposal is a stored, human-readable change list; it generates no device command (Q7). Created in the Policy screen
+(`?screen=policy&tab=insights`) in the `security_admin` session: tick two to three `PROVEN` findings of one queue
+(for example `I7` moves or `I1` removals), review the stacked preview, and **Save as draft** (not Propose & Approve);
+record the proposal as `$PROPOSAL_ID` locally. The proposal limit is 1000 items on the server (500 in the browser basket).
+Approval is by `security_admin`; the server does not forbid the author from approving (PO 2026-12-07 M4).
+
+| Step | Action (CLI) | Expected observation | Clause | Evidence to record | PASS / FAIL / NOT_RUN |
+|---|---|---|---|---|---|
+| R-a1 | `sec policy-proposals "$POLICY_ID" > "$WORK/proposals.json"`, then `sec policy-proposal-get "$PROPOSAL_ID" > "$WORK/proposal.json"` | Both exit `0`; `proposalState` is `DRAFT`; `proposalDigest` is 64 lowercase hex; item count equals the ticked count; `packageEquivalence` is a closed word | Part R decision record, Decision 3; actionable design §2 | `proposal_state=<DRAFT>`, `proposal_items=<n>`, `items_match_ticked=<MATCH\|MISMATCH>`, `digest_present=<bool>`, `package_equivalence=<word>` | |
+| R-a2 | `sec policy-proposal-submit "$PROPOSAL_ID" --yes`, then `sec policy-proposal-get "$PROPOSAL_ID"` | Exit `0`; `proposalState` is `SUBMITTED` | Part R, R-4 | `submit_exit=0`, `proposal_state=<SUBMITTED>` | |
+| R-a3 | `sec policy-proposal-approve "$PROPOSAL_ID" "$DIGEST" --yes` with `DIGEST` set locally to the `proposalDigest` read in R-a2 | Exit `0`; `proposalState` is `APPROVED`. Sanity check: the same command with the digest's first character changed is refused (HTTP 409, `PROPOSAL_CHANGED_DURING_APPROVAL`) and changes nothing | Part R, R-4; service approve | `approve_exit=0`, `proposal_state=<APPROVED>`, `wrong_digest_refused=<true\|false>` | |
+| R-a4 | After the next complete collection that follows the firewall team's own manual change (optional, P2-d): `sec policy-proposal-get "$PROPOSAL_ID"` | `observationState` is one of `WAITING_COLLECTION`, `OBSERVED_PARTIAL`, `OBSERVED_COMPLETE`, `STALE_SNAPSHOT`; per item the observed word agrees with what the firewall team did (`MATCH`) | Part R, R-5 passive observation | `observation_state=<word>`, `observed_items_match=<MATCH\|MISMATCH\|NOT_RUN>` | |
+| R-a5 | `aiv policy-proposals "$POLICY_ID"` | `aiview` either lists the proposal (counts only) or is refused (403): record which; a refusal is `NOT_RUN` for aiview reads, not a defect | Part R decision record | `aiview_reads_proposals=<true\|false>` | |
+
+### Step R-b — `POL-01` report of the approved proposal (R-6)
+
+| Step | Action (CLI) | Expected observation | Clause | Evidence to record | PASS / FAIL / NOT_RUN |
+|---|---|---|---|---|---|
+| R-b1 | `sec report-generate '{"template_id":"POL-01","proposal_id":"<proposalId>","projection":"MASKED","format":"PDF"}'`, then `sec report-run <runId>` until finished | Run starts (202) and finishes; state is a closed word; repeat with `"format":"CSV"` and `"format":"XLSX"` | Part R decision record, Decision 4 | `pol01_pdf_state=<word>`, `pol01_csv_state=<word>`, `pol01_xlsx_state=<word>` | |
+| R-b2 | `sec report-download <runId> "$WORK/pol01.pdf"` (and the CSV and XLSX runs) | The reviewer opens each file locally: rule numbers, closed words and counts only; no real rule, object, host or user name (masked projection); the item count equals R-a1; the XLSX has a bold frozen header row and an autofilter; no command text appears anywhere | Part R decision record, Decision 4; Q7 | `pol01_item_count_match=<MATCH\|MISMATCH>`, `pol01_masked=<true\|false>`, `pol01_command_text_absent=<true\|false>`, `xlsx_header_frozen=<true\|false>` | |
+
 ### Step P2-d — Apply-and-recollect (firewall team's own change window; nothing automated)
 
 This step tests the Product Owner's core hypothesis (design §0, §9 P2). Overwatch executes **no** change and generates
@@ -251,7 +324,7 @@ snapshot as `aiview`.
 
 | Step | Action | Expected observation | Clause | Evidence to record | PASS / FAIL / NOT_RUN |
 |---|---|---|---|---|---|
-| X01 | `aiv logout`; `rm -rf "$WORK"` | `logout` exits `0`; scratch directory removed; no raw or cached JSON left behind | `AGENTS.md` Raw-evidence law | `logout_exit=0`, `scratch_removed=true` | |
+| X01 | `aiv logout`; `sec logout`; `rm -rf "$WORK"` | `logout` exits `0`; scratch directory removed; no raw or cached JSON left behind | `AGENTS.md` Raw-evidence law | `logout_exit=0`, `scratch_removed=true` | |
 
 ---
 
@@ -262,18 +335,26 @@ hostname, IP address, serial, rule name, object name, user name or console line 
 
 | Step | PASS / FAIL / NOT_RUN | Evidence tokens |
 |---|---|---|
-| PR1–PR7 | `<PASS\|FAIL>` | `pr1_aiview=<bool>`, `pr2_cp_package=<bool>`, `pr3_p1_live=<bool>`, `pr4_p2_live=<bool>`, `pr5_complete=<bool>`, `pr6_hygiene_live=<bool>`, `pr7_console_reviewer=<bool>` |
+| PR1–PR10 | `<PASS\|FAIL>` | `pr8_i5_i13_i14_live=<bool>`, `pr9_security_admin_session=<bool>`, `pr10_ledger_ready=<bool>`, `pr1_aiview=<bool>`, `pr2_cp_package=<bool>`, `pr3_p1_live=<bool>`, `pr4_p2_live=<bool>`, `pr5_complete=<bool>`, `pr6_hygiene_live=<bool>`, `pr7_console_reviewer=<bool>` |
 | P1-a1 | `<PASS\|FAIL\|NOT_RUN>` | `counts_match=<MATCH\|MISMATCH>`, `mismatching_fields=<n>`, `enabled_rules=<n>`, `disabled_rules=<n>`, `outside_security_rules=<n>`, `decided=<n>`, `up_to_with_logs=<n>`, `log_resolvable=<n>`, `collection_resolvable=<n>`, `not_resolvable=<n>` |
 | P1-b1 | `<PASS\|FAIL\|NOT_RUN>` | `p1b_checked=<n>`, `p1b_match=<n>`, `p1b_mismatch=<n>`, `p1b_not_checkable=<n>`, `p1b_types_covered=<n>` |
 | P2-a1 | `<PASS\|FAIL\|NOT_RUN>` | `i3_evaluated=<n>`, `i3_covered=<n>`, `i3_not_proven=<n>`, `i3_not_evaluable=<n>`, `i3_budget_hit_share=<ratio\|n/a>`, `i4_evaluated=<n>`, `i4_partial=<n>`, `i4_different_action=<n>`, `i4_not_proven=<n>`, `i4_not_evaluable=<n>`, `i4_budget_hit_share=<ratio\|n/a>` |
 | P2-a2 | `<PASS\|FAIL\|NOT_RUN>` | `i3_checked=<n>`, `i3_match=<n>`, `i3_mismatch=<n>`, `i3_not_checkable=<n>` |
 | P2-a3 | `<PASS\|FAIL\|NOT_RUN>` | `i4_checked=<n>`, `i4_match=<n>`, `i4_mismatch=<n>`, `i4_not_checkable=<n>` |
+| P2-b1 | `<PASS\|FAIL\|NOT_RUN>` | `i5_evaluated=<n>`, `i5_candidates=<n>`, `i5_already_shadowed=<n>`, `i5_several_cells=<n>`, `i5_different_effect=<n>`, `i5_different_install_on=<n>`, `i5_anchor_blocked=<n>`, `i5_not_proven=<n>`, `i5_budget_hit_share=<ratio\|n/a>`, `i5_buckets_sum_match=<MATCH\|MISMATCH>` |
+| P2-b2 | `<PASS\|FAIL\|NOT_RUN>` | `i5_checked=<n>`, `i5_match=<n>`, `i5_mismatch=<n>`, `i5_not_checkable=<n>` |
+| P2-e1 | `<PASS\|FAIL\|NOT_RUN>` | `i13_findings=<n>`, `i13_not_evaluable_rules=<n\|n/a>`, `i14_findings=<n>`, `i14_not_evaluable=<bool>`, `ledger_ready=<bool>` |
+| P2-e2 | `<PASS\|FAIL\|NOT_RUN>` | `i13_checked=<n>`, `i13_match=<n>`, `i13_mismatch=<n>`, `i13_not_checkable=<n>`, `i14_checked=<n>`, `i14_match=<n>`, `i14_mismatch=<n>`, `i14_not_checkable=<n>` |
+| R-a1..R-a5 | `<PASS\|FAIL\|NOT_RUN>` | `proposal_state=<word>`, `proposal_items=<n>`, `items_match_ticked=<MATCH\|MISMATCH>`, `digest_present=<bool>`, `approve_exit=<n>`, `wrong_digest_refused=<bool>`, `observation_state=<word>`, `aiview_reads_proposals=<bool>` |
+| R-b1..R-b2 | `<PASS\|FAIL\|NOT_RUN>` | `pol01_pdf_state=<word>`, `pol01_csv_state=<word>`, `pol01_xlsx_state=<word>`, `pol01_item_count_match=<MATCH\|MISMATCH>`, `pol01_masked=<bool>`, `pol01_command_text_absent=<bool>` |
 | P2-c1 | `<PASS\|FAIL\|NOT_RUN>` | `i7_evaluated=<n>`, `i7_safe=<n>`, `i7_safe_inspection=<n>`, `i7_unsafe=<n>`, `i7_anchor_blocked=<n>`, `i7_crosses_section=<n>`, `i7_not_proven=<n>`, `i7_budget_hit_share=<ratio\|n/a>` |
 | P2-c2 | `<PASS\|FAIL\|NOT_RUN>` | `i7_checked=<n>`, `i7_match=<n>`, `i7_mismatch=<n>`, `i7_not_checkable=<n>`, `i7_uncollected_setting_true_count=<n>` |
 | P2-d1 | `<PASS\|FAIL\|NOT_RUN>` | `applied_moves_planned=<n>`, `baseline_rules_recorded=<n>` |
 | P2-d2 | `<PASS\|FAIL\|NOT_RUN>` | `applied_moves_count=<n>`, `collection_advanced=<bool>` |
 | P2-d3 | `<PASS\|FAIL\|NOT_RUN>` | `same_rules_expected=<n>`, `same_rules_present=<n>`, `same_rules_match=<MATCH\|MISMATCH>`, `order_match_count=<n>`, `order_match=<MATCH\|MISMATCH>`, `promoted_with_hit_gain=<n>`, `promoted_hit_delta=<n>`, `broad_hit_delta=<n>`, `hits_moved_to_promoted=<true\|false\|NOT_EVALUABLE>` |
 | X01 | `<PASS\|FAIL>` | `logout_exit=0`, `scratch_removed=<bool>` |
+
+On the Palo Alto device group, PR2 and PR3 read `"vendor": "PAN"` instead of `"CP"`; everything else is the same sheet. S2 also records, per measured package (design section 5): `rule_count=<n>`, `layer_shape=<single\|layered\|stacked>`, `budget_hit_share` for I3, I4, I5 and I7 (already above), and the wall-clock seconds of one `policy-insights` read (`insights_read_seconds=<n>`). Real rule counts are `UNKNOWN` until this run records them. Run the whole sheet once on one Check Point package and once on one Palo Alto device group (the Palo Alto run skips the Check Point-only wording of P2-c "uncollected setting"; I3, I4, I5 and I7 sections stay in scope and every `notEvaluable` row is reported by its closed word).
 
 Also record once, as plain facts: the deployed build/image digest or release tag, the date, `persona=aiview`, and
 `executor=PO+firewall_team`.
