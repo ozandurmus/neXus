@@ -117,7 +117,15 @@ public class TopologyNamePseudonymizer {
             return;
         }
         if (raw.length() >= 3 && !raw.matches("\\p{N}+")) {
-            rawNameToPseudonym.put(raw, masked);
+            // Already registered with this pseudonym: nothing to publish, and no lock (the common case: every row of
+            // every response registers its names again). A reader that saw the key here also sees the version bump
+            // below, because the bump happens before the put.
+            if (!masked.equals(rawNameToPseudonym.get(raw))) {
+                synchronized (knownNamesLock) {
+                    namesVersion.incrementAndGet();
+                    rawNameToPseudonym.put(raw, masked);
+                }
+            }
             mintedPseudonyms.add(masked);
         }
     }
@@ -473,35 +481,54 @@ public class TopologyNamePseudonymizer {
      * rebuilt only when the dictionary grew. Measured 2026-09-22: copying and sorting the whole dictionary and replacing name by name for every string field made an aiview /devices response
      * ~4x slower than the same response unmasked.
      */
-    private record KnownNames(int size, java.util.regex.Pattern pattern) {
+    private record KnownNames(long version, java.util.regex.Pattern pattern) {
     }
 
-    /** Size and pattern are published together: a reader never pairs a new size with the previous pattern. */
+    /** Version and pattern are published together: a reader never pairs a new version with the previous pattern. */
     private volatile KnownNames knownNames;
+
+    /**
+     * Bumped, under {@link #knownNamesLock}, immediately before a new name (or a changed pseudonym) is put into
+     * {@link #rawNameToPseudonym}. It is the dictionary's version; the map's size is not (2026-12-09 root cause: a
+     * {@code ConcurrentHashMap} counts a key after linking it, so two different key sets can read the same size, and a
+     * pattern built while another thread's put was half done was reused for a thread whose own, already returned
+     * registration it did not hold -- the registered name came out raw).
+     */
+    private final java.util.concurrent.atomic.AtomicLong namesVersion = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * Held for a first registration and for a pattern rebuild, never on the masking path. A rebuild under it sees the
+     * dictionary and the version as one consistent pair: no registration is half done while it runs. Leaf lock: nothing
+     * is called out of it.
+     */
+    private final Object knownNamesLock = new Object();
 
     private static final Pattern MINTED_PSEUDONYM = Pattern.compile(
             "^(?:FW|CLS|VS|DOM|MD|POL|RULE|ADDR|GRP|SVC|APP|TAG|ZONE|PROF|OBJ)-[A-Z]+-(?:\\d{2,4}|M\\d{1,2})(?:-(?:M\\d{1,2}|\\d{2,4}))?$");
 
     private java.util.regex.Pattern knownNamesPattern() {
-        int size = rawNameToPseudonym.size();
+        // Version first, then the published snapshot. A thread whose registration has returned has bumped the version
+        // (to at most the value read here), so a snapshot at that very version was built after its put: the bump and
+        // the put happen together under the lock the rebuild also takes.
+        long version = namesVersion.get();
         KnownNames current = knownNames;
-        if (current != null && size == current.size()) {
+        if (current != null && version == current.version()) {
             return current.pattern();
         }
-        synchronized (this) {
+        synchronized (knownNamesLock) {
+            version = namesVersion.get();
             current = knownNames;
-            if (current != null && rawNameToPseudonym.size() == current.size()) {
+            if (current != null && version == current.version()) {
                 return current.pattern();
             }
             java.util.List<String> names = rawNameToPseudonym.keySet().stream()
                     .sorted((a, b) -> Integer.compare(b.length(), a.length())).toList();
-            // The size is the snapshot's own: a name registered while this pattern is built makes the next call rebuild.
             java.util.regex.Pattern compiled = names.isEmpty() ? null
                     : java.util.regex.Pattern.compile("(?<![A-Za-z0-9])(?:"
                             + names.stream().map(java.util.regex.Pattern::quote)
                                     .collect(java.util.stream.Collectors.joining("|"))
                             + ")(?![A-Za-z0-9])");
-            knownNames = new KnownNames(names.size(), compiled);
+            knownNames = new KnownNames(version, compiled);
             return compiled;
         }
     }
