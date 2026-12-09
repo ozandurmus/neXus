@@ -161,7 +161,7 @@ final class NexusSessionCli {
         EventTriggerRetentionCli.printUsage();
         EventTriggerPilotCli.printUsage();
         LogReviewSampleCli.printUsage();
-        System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20) and the retention ages in days: event counts rolled up to days after retention_event_count_days (14-90, default 30), findings, roll-ups and coverage kept retention_keep_days (90-730, default 180; an open finding is kept; lowering removes rows at the next daily pass and cannot be undone); security_admin, audited; the output lists the four numbers");
+        System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [fleet_spread_days=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3), fleet finding first-seen spread in days (1-7, default 1 = within 24 hours) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20) and the retention ages in days: event counts rolled up to days after retention_event_count_days (14-90, default 30), findings, roll-ups and coverage kept retention_keep_days (90-730, default 180; an open finding is kept; lowering removes rows at the next daily pass and cannot be undone); security_admin, audited; the output lists the five numbers");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, lines per day, chronic share, active suppressions, reclassified mark); default 100, at most 500");
         System.out.println("  log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"   security_admin: lower or raise a DRAFT template's S (0.05 to 1) or class, reason 8 to 500 characters (audited; effective only through the freeze)");
@@ -450,7 +450,7 @@ final class NexusSessionCli {
                 case "log-templates", "log-template", "log-fleet-findings" -> new LogTemplateCli(this).run(args);
                 case "log-detection" -> print(call("GET", LOG_DETECTION_SETTINGS, null));
                 case "log-detection-set" -> {
-                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]");
+                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [fleet_spread_days=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]");
                     yield print(call("PUT", LOG_DETECTION_SETTINGS, json(logDetectionBody(args))));
                 }
                 case "log-catalog" -> print(call("GET", LOG_DETECTION_SETTINGS + "/catalogs", null));
@@ -1360,8 +1360,9 @@ final class NexusSessionCli {
         return "{" + String.join(",", parts) + "}";
     }
 
-    /** The CLI names of the four tuning numbers (V340) and the keys the settings write carries. */
+    /** The CLI names of the tuning numbers (V340 and the fleet finding spread) and the keys the settings write carries. */
     private static final Map<String, String> LOG_DETECTION_TUNING_KEYS = Map.of("fleet_min_devices", "fleet_finding_min_devices",
+            "fleet_spread_days", "fleet_finding_spread_days",
             "budget_median", "budget_median_device_week", "budget_p95", "budget_p95_device_week");
 
     /** {@code log-detection-set}: the generic typed pairs, with the short tuning names renamed to the keys the route reads. */

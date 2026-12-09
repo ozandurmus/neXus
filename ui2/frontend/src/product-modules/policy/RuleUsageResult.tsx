@@ -9,6 +9,7 @@ import { m3 } from "../../theme/m3Theme";
 import { csvText } from "./offlineCsv";
 import { STATE_ORDER, flowReasonWords, objectReasonWords, stateWords } from "./ruleUsageWords";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
+import { ruleLabel, ruleLabelParts } from "./ruleLabel";
 
 /**
  * The one-rule result of Rule object usage (RULE_OBJECT_USAGE_CONTRACT.md, section 5). The operator's question is "which
@@ -212,7 +213,7 @@ export function RuleUsageResult({ result, openRule, onExport, onDelete, busy = f
   }
   return <Box role="region" aria-label="Rule object usage result" data-result-mode="ONE_RULE">
     <Stack direction="row" gap={1} flexWrap="wrap" alignItems="baseline">
-      <Typography variant="h6" component="h2">Rule {rule.number} · {rule.name || "Unnamed rule"}</Typography>
+      <Typography variant="h6" component="h2">Rule {ruleLabel(rule.number, rule.name)}</Typography>
       <Button size="small" onClick={() => openRule(rule.ruleId)}>Open rule in Policy</Button>
       {result.policyId && rule.ruleId && <Button size="small" component="a" href={insightsLink(result.policyId, { ruleKey: rule.ruleId })}>{INSIGHTS_FOR_THIS_RULE}</Button>}
     </Stack>

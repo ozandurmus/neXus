@@ -82,12 +82,13 @@ const storedSettings: LogDetectionSettings = {
   fleet_finding_min_devices: 3,
   budget_median_device_week: 1,
   budget_p95_device_week: 5,
-  budget_fleet_day: 20,
+  budget_fleet_day: 20, fleet_finding_spread_days: 1,
   tuning_limits: {
     fleet_finding_min_devices: { default: 3, min: 2, max: 50 },
     budget_median_device_week: { default: 1, min: 1, max: 20 },
     budget_p95_device_week: { default: 5, min: 1, max: 50 },
     budget_fleet_day: { default: 20, min: 1, max: 500 },
+    fleet_finding_spread_days: { default: 1, min: 1, max: 7 },
   },
   retention_event_count_days: 30,
   retention_keep_days: 180,
@@ -356,11 +357,35 @@ describe("LogDetectionCatalogPanel", () => {
     expect(screen.getByText("Tuning numbers not saved")).toBeInTheDocument();
   });
 
+  it("shows the fleet finding spread row with its default, range, per-day note and PROVISIONAL label, and saves only that key", async () => {
+    api.saveSettings.mockResolvedValue({ ...storedSettings, fleet_finding_spread_days: 3 });
+    mountPanel();
+    const spread = await screen.findByLabelText("Fleet finding: first seen within (days)");
+    expect(spread).toHaveValue("1");
+    const row = screen.getByTestId("log-tuning-fleet_finding_spread_days");
+    expect(row).toHaveTextContent("Now 1; default 1; range 1 to 7");
+    expect(row).toHaveTextContent("PROVISIONAL until the 2026-12-09 shadow review");
+    expect(row).toHaveTextContent("per device-local day, so 1 means the same or the neighbouring day");
+    fireEvent.change(spread, { target: { value: "0" } });
+    expect(row).toHaveTextContent("Whole number from 1 to 7");
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    fireEvent.change(spread, { target: { value: "8" } });
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    fireEvent.change(spread, { target: { value: "1.5" } });
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    fireEvent.change(spread, { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ fleet_finding_spread_days: 3 }));
+    expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
+    expect(screen.getByTestId("log-tuning-fleet_finding_spread_days")).toHaveTextContent("Now 3; default 1; range 1 to 7");
+  });
+
   it("hides the Tuning block for a role that cannot write", async () => {
     api.getSettings.mockResolvedValue({ ...storedSettings, can_write: false });
     mountPanel();
     await screen.findByLabelText("Notify on CRITICAL cards");
     expect(screen.queryByTestId("log-detection-tuning-row")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("log-tuning-fleet_finding_spread_days")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save tuning" })).not.toBeInTheDocument();
   });
 

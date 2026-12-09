@@ -18,7 +18,7 @@ const col = (name: string) => HYGIENE_FLEET_CSV_HEADER.indexOf(name);
 it("header: the table's classes in the table's order and labels, the expired class labelled with its unit, the envelope last", () => {
   const header = cells(buildHygieneFleetCsv(summary([ready()]), at))[0];
   expect(header).toEqual(HYGIENE_FLEET_CSV_HEADER as string[]);
-  expect(header.slice(0, 5)).toEqual(["Container", "Source", "Snapshot at", "State", "Rules"]);
+  expect(header.slice(0, 5)).toEqual(["Container", "Source", "Snapshot at", "State", "Rules (all rulebases)"]);
   expect(header.slice(5, 12)).toEqual(HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => (key === "expired" ? "Expired or expiring (rules)" : label)));
   expect(header.slice(12)).toEqual(["Ended", "Ending soon", "Time split as of", "HA outcome", "HA reason", "Summary pending containers", "Exported at"]);
 });
@@ -41,7 +41,7 @@ it("a split without its instant keeps the numbers and says UNKNOWN for the time"
 it("a container that is not READY has NOT ANALYSED YET in every count cell, never 0", () => {
   const row = cells(buildHygieneFleetCsv(summary([pendingRow], { pending: 1 }), at))[1];
   expect(row.slice(0, 3)).toEqual(["DOM-TANGO-02", "MGR-BRAVO-01", "2026-12-05T07:00:00Z"]);
-  for (const i of [col("State"), col("Rules"), ...HYGIENE_SUMMARY_COLUMNS.map((_, k) => 5 + k), col("Ended"), col("Ending soon"), col("Time split as of")]) expect(row[i]).toBe(NOT_ANALYSED);
+  for (const i of [col("State"), col("Rules (all rulebases)"), ...HYGIENE_SUMMARY_COLUMNS.map((_, k) => 5 + k), col("Ended"), col("Ending soon"), col("Time split as of")]) expect(row[i]).toBe(NOT_ANALYSED);
   expect(row.join(",")).not.toMatch(/(^|,)0(,|$)/);
 });
 it("a missing snapshot time is UNKNOWN", () => {
@@ -51,7 +51,7 @@ it("TOTAL row: analysed of all, rules, totals and the totals split (UNKNOWN with
   const withSplit = cells(buildHygieneFleetCsv(summary([ready(), pendingRow], { pending: 1, expiredDetailTotals: { ended: 3, expiring: 2, asOf: at } }), at));
   const total = withSplit[3];
   expect(total[0]).toBe("TOTAL - 1 analysed of 2");
-  expect(total[col("Rules")]).toBe("9");
+  expect(total[col("Rules (all rulebases)")]).toBe("9");
   expect(total.slice(5, 12)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
   expect(total.slice(12, 15)).toEqual(["3", "2", at]);
   const without = cells(buildHygieneFleetCsv(summary([ready()]), at));

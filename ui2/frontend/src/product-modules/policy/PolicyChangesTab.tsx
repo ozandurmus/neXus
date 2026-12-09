@@ -10,6 +10,7 @@ import { Stamp } from "../../ui-kit/PresentedText";
 import { RuleDiff } from "../../ui-kit/RuleDiff";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } from "../../ui-kit/time";
+import { ruleLabel, ruleLabelParts } from "./ruleLabel";
 
 const fields = ["name", "number", "enabled", "source", "destination", "service", "application", "action", "log", "comment", "extras", "container", "section", "parentRuleId"];
 const initialFilters: PolicyChangeFilters = { from: "", to: "", policy: "", device: "", actor: "", changeType: "", field: "", q: "", includeInitial: false };
@@ -201,7 +202,7 @@ export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }:
           <TableCell><Stamp at={row.changedOn} />{row.observedAtCollection && <Typography variant="caption" display="block">Observed at collection</Typography>}
             {row.changedAtBasis && <Typography variant="caption" display="block" data-time-basis={row.changedAtBasis}>{timeBasisWord(row.changedAtBasis)}</Typography>}</TableCell>
           <TableCell>{row.policyName}<Typography variant="caption" display="block"><GatewayPill names={row.targets.map(t => t.name)} title={row.targets.filter(t => t.serial).map(t => `${t.name}: ${t.serial}`).join("\n") || undefined} /></Typography></TableCell>
-          <TableCell><Button onClick={() => openRule(row.policyId, row.ruleId)}>{row.number ?? "?"} · {row.name || "Unnamed rule"}</Button>
+          <TableCell><Button onClick={() => openRule(row.policyId, row.ruleId)}>{ruleLabel(row.number, row.name)}</Button>
             {row.currentSnapshotLabel && <Typography variant="caption" display="block">Current snapshot label; historical label unavailable</Typography>}
             {row.changeType === "removed" && <Typography variant="caption" display="block">Removed; current rule details may be unavailable</Typography>}</TableCell>
           <TableCell><Chip size="small" label={row.changeType} />

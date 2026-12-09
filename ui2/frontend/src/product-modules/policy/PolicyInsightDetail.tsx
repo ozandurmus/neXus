@@ -10,6 +10,7 @@ import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
 import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
+import { ruleLabel, ruleLabelText } from "./ruleLabel";
 
 /**
  * Policy Insights detail panel (PO 2026-11-25): what the insight says in one sentence, the involved rules side by side
@@ -85,7 +86,7 @@ function RuleComparison({ insight, detail, vendor, days, openRule, openObject }:
       ? <ObjectChip key={`${v}-${i}`} id={v} objects={objects} openObject={openObject} maxWidth={220} /> : <Box key={`${v}-${i}`} component="span" sx={{ fontSize: 12 }}>{v}</Box>)}</Box>;
   const rows: { key: string; label: string; render: (rule: PolicyRule) => ReactNode }[] = [
     { key: "position", label: "Position", render: r => plain(r.number > 0 ? `#${r.number}` : "UNKNOWN") },
-    { key: "name", label: "Name", render: r => plain(r.name || "Unnamed rule") },
+    { key: "name", label: "Name", render: r => plain(ruleLabelText(r.name, r.comment) || "—") },
     { key: "source", label: "Source", render: r => <CellEntries cell={r.source} objects={objects} openObject={openObject} /> },
     { key: "destination", label: "Destination", render: r => <CellEntries cell={r.destination} objects={objects} openObject={openObject} /> },
     { key: "service", label: "Service / application", render: r => <><CellEntries cell={r.service} objects={objects} openObject={openObject} />
@@ -117,7 +118,7 @@ function RuleComparison({ insight, detail, vendor, days, openRule, openObject }:
               sx={{ fontWeight: 700, bgcolor: reorder ? m3.primaryContainer : earlier ? m3.successContainer : m3.warningContainer,
                 color: reorder ? m3.onPrimaryContainer : earlier ? m3.onSuccessContainer : m3.onWarningContainer }} />
             <Button size="small" onClick={() => openRule(ref.ruleId, days)} title="Open this rule" sx={{ display: "block", textAlign: "left", px: 0, textTransform: "none", overflowWrap: "anywhere" }}>
-              #{(rule?.number ?? ref.number) || "?"} · {(rule?.name ?? ref.name) || "Unnamed rule"}</Button>
+              {ruleLabel(rule?.number ?? ref.number, rule?.name ?? ref.name, rule?.comment, { hash: true })}</Button>
           </TableCell>;
         })}
       </TableRow></TableHead>
@@ -286,7 +287,7 @@ function OverlapRegion({ insight, detail }: { insight: PolicyInsight; detail: Po
   const label = (id: string) => {
     const rule = detail.rules.find(r => r.id === id), ref = insight.rules.find(r => r.ruleId === id);
     const number = rule?.number ?? ref?.number ?? 0;
-    return `${number > 0 ? `#${number}` : "#?"} · ${(rule?.name ?? ref?.name) || "Unnamed rule"}`;
+    return ruleLabel(number, rule?.name ?? ref?.name, rule?.comment, { hash: true });
   };
   return <Box data-overlap-region="present" sx={{ mt: 0.5 }}>
     <Box component="ul" aria-label="Overlap region" sx={{ m: 0, pl: 2.5 }}>

@@ -7,6 +7,7 @@ import { lookupPolicy, type PolicyMetadata, type PolicyLookupQuery, type PolicyL
 import { lookupReasonParts, lookupReasonWords } from "./policyLookupReasonWords";
 import { lookupRuleTimeLine } from "./policyRuleTime";
 import { SnapshotFreshnessChip, isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
+import { ruleLabel, ruleLabelParts } from "./ruleLabel";
 
 export function formatLookupReason(reason: string | undefined, vendor?: string): string {
   return lookupReasonWords(reason, vendor);
@@ -202,7 +203,7 @@ export function ExpiredScheduleNotes({ result, openRule }: { result: Pick<Policy
     </Typography>}
     {total > 0 && <Typography variant="body2" component="div">
       {total} {total === 1 ? "rule" : "rules"} skipped: their schedule had ended (proven).{" "}
-      {skipped.map(rule => <Button key={rule.ruleId} size="small" onClick={() => openRule(rule.ruleId)}>{rule.number} · {rule.name || "Unnamed rule"}</Button>)}
+      {skipped.map(rule => <Button key={rule.ruleId} size="small" onClick={() => openRule(rule.ruleId)}>{ruleLabel(rule.number, rule.name)}</Button>)}
       {total > skipped.length && <span>+{total - skipped.length} more</span>}
     </Typography>}
   </Box>;
@@ -218,7 +219,7 @@ function Decision({ decision, asOf, vendor, openRule }: { decision: PolicyLookup
     <Typography variant="body2"><ReasonText reason={decision.lookupReason} vendor={vendor} /></Typography>
     {decision.decidingRule && <Box>
       <Typography variant="caption">{decision.verdict === "UNKNOWN" ? "First proven match after uncertainty (not a verdict)" : "Deciding rule"}</Typography>
-      <Button onClick={() => openRule(decision.decidingRule!.ruleId)}>{decision.decidingRule.number} · {decision.decidingRule.name || "Unnamed rule"}</Button>
+      <Button onClick={() => openRule(decision.decidingRule!.ruleId)}>{ruleLabel(decision.decidingRule.number, decision.decidingRule.name)}</Button>
       <Typography variant="body2">{decision.decidingRule.sectionName} · {decision.decidingRule.action}</Typography>
       <RuleTimeLine rule={decision.decidingRule} asOf={asOf} />
     </Box>}

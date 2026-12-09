@@ -13,7 +13,11 @@ export interface PolicyFirewallRef { serial: string; deviceId: string; name: str
 
 export interface PolicyMetadata {
   id: string; sourceId: string; sourceName: string; vendor: string; containerId: string;
-  containerName: string; name: string; collectedAt: string; artefactRef: string; targets: PolicyTarget[]; ruleCount?: number;
+  containerName: string; name: string; collectedAt: string; artefactRef: string; targets: PolicyTarget[];
+  /** Every rule of every rulebase together: for code only, never shown (rule counts are by rulebase, PO 2026-12-09). */
+  ruleCount?: number;
+  /** The rules by rulebase, as stored: access/security (inline layers included), of which in inline layers, NAT, other (default, implicit, not evaluated), and the parts of access and NAT (apart) a Palo Alto device group inherits from Shared or an ancestor. Absent when not counted. */
+  accessRuleCount?: number; inlineLayerRuleCount?: number; natRuleCount?: number; otherRuleCount?: number; inheritedAccessRuleCount?: number; inheritedNatRuleCount?: number;
 }
 
 export interface PolicySchedule {
@@ -1083,7 +1087,7 @@ export interface CutoverAssessmentView extends CutoverAssessmentHead {
   oldDeviceId?: string; stale?: boolean; staleReasons?: string[];
 }
 
-export interface CutoverRule { ruleId?: string; number?: number | string | null; name?: string; sectionName?: string; action?: string }
+export interface CutoverRule { ruleId?: string; number?: number | string | null; name?: string; comment?: string; sectionName?: string; action?: string }
 
 export interface CutoverPathFirewall { deviceId: string; vendor?: string; hopVerdict?: string; decidingRule?: CutoverRule | null }
 

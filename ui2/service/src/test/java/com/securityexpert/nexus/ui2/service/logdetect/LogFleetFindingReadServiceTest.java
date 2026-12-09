@@ -184,9 +184,98 @@ class LogFleetFindingReadServiceTest {
     }
 
     private void withTuning(int fleetMin) {
+        withTuning(fleetMin, 1);
+    }
+
+    private void withTuning(int fleetMin, int spreadDays) {
         Settings s = p1.settings;
         p1.settings = new Settings(s.enabled(), s.shadowUntil(), s.updatedAt(), s.updatedBy(), s.p2Enabled(), s.notifyCritical(),
-                new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(fleetMin, 1, 5, 20));
+                new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(fleetMin, 1, 5, 20, spreadDays));
+    }
+
+    /** Three devices that first counted template 1 on days 4, 2 and 1 before today: the first and the last are 3 days apart. */
+    private void threeDevicesThreeDaysApart() {
+        ready();
+        catalogTemplate(1, CP);
+        count(CP, tid(1), 1, TODAY.minusDays(4), 4);
+        count(CP, tid(1), 2, TODAY.minusDays(2), 4);
+        count(CP, tid(1), 3, TODAY.minusDays(1), 4);
+    }
+
+    @Test
+    void atTheDefaultSpreadTheWindowTheLabelAndTheNoteAreTodaysAndDevicesThreeDaysApartAreNoFinding() {
+        threeDevicesThreeDaysApart();
+        Answer a = serviceOn(Clock.fixed(NOW, ZoneOffset.UTC)).findings(null, null);
+        assertTrue(rows(a).isEmpty(), "at 1 day the same data does not form a cluster");
+        Map<?, ?> window = (Map<?, ?>) a.body().get("window");
+        assertEquals(2, window.get("days"));
+        assertEquals(TODAY.minusDays(2).toString(), window.get("from"));
+        Map<?, ?> threshold = (Map<?, ?>) a.body().get("threshold");
+        assertEquals(1, threshold.get("spread_days"));
+        assertEquals(24, threshold.get("window_hours"));
+        assertEquals("DEFAULT", threshold.get("source"));
+        assertEquals("3 devices, 24 h, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review", threshold.get("label"));
+        assertEquals("The data is per device-local day, so within 24 hours is read as the same or the neighbouring day.",
+                threshold.get("window_note"));
+        assertEquals(LogFleetFindingReadService.WINDOW_NOTE, threshold.get("window_note"));
+        assertEquals(LogFleetFindingReadService.thresholdLabel(3, false), threshold.get("label"));
+    }
+
+    @Test
+    void atASpreadOfThreeDaysDevicesThreeDaysApartAreOneFindingTheWindowCoversFourDaysAndTheNumberIsPrinted() {
+        threeDevicesThreeDaysApart();
+        withTuning(3, 3);
+        Answer a = serviceOn(Clock.fixed(NOW, ZoneOffset.UTC)).findings(null, null);
+        assertEquals(List.of(tid(1)), ids(a));
+        assertEquals(3, rows(a).get(0).get("devices"));
+        assertEquals(TODAY.minusDays(4).toString(), rows(a).get(0).get("first_day"));
+        Map<?, ?> window = (Map<?, ?>) a.body().get("window");
+        assertEquals(4, window.get("days"), "spread + 1 closed days");
+        assertEquals(TODAY.minusDays(4).toString(), window.get("from"));
+        Map<?, ?> threshold = (Map<?, ?>) a.body().get("threshold");
+        assertEquals(3, threshold.get("spread_days"));
+        assertEquals(72, threshold.get("window_hours"));
+        assertEquals("OPERATOR", threshold.get("source"));
+        assertEquals("3 devices, 3 days, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review; set by an operator",
+                threshold.get("label"));
+        assertEquals("The data is per device-local day, so within 3 days is read as first days at most 3 days apart.",
+                threshold.get("window_note"));
+    }
+
+    @Test
+    void aSpreadOfTwoDaysIsNotEnoughForDevicesThreeDaysApart() {
+        threeDevicesThreeDaysApart();
+        withTuning(3, 2);
+        Answer a = serviceOn(Clock.fixed(NOW, ZoneOffset.UTC)).findings(null, null);
+        assertTrue(rows(a).isEmpty(), "the first day lies outside a 3 day window and the others are only 2 devices");
+        assertEquals(3, ((Map<?, ?>) a.body().get("window")).get("days"));
+        assertEquals("3 devices, 2 days, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review; set by an operator",
+                ((Map<?, ?>) a.body().get("threshold")).get("label"));
+    }
+
+    @Test
+    void aStoredSpreadAtTheDefaultSaysNothingAboutAnOperatorAndAFailingReadFallsBackToOneDay() {
+        threeDevicesThreeDaysApart();
+        withTuning(3, 1);
+        Map<?, ?> stored = (Map<?, ?>) serviceOn(Clock.fixed(NOW, ZoneOffset.UTC)).findings(null, null).body().get("threshold");
+        assertEquals("DEFAULT", stored.get("source"));
+        assertFalse(((String) stored.get("label")).contains("set by an operator"));
+        withTuning(3, 5);
+        p1.failNextSettingsReads = 1;
+        Map<?, ?> failed = (Map<?, ?>) serviceOn(Clock.fixed(NOW, ZoneOffset.UTC)).findings(null, null).body().get("threshold");
+        assertEquals(1, failed.get("spread_days"), "the contract default stands in, not the stored 5");
+        assertEquals("DEFAULT", failed.get("source"));
+    }
+
+    @Test
+    void theClusterUsesTheGivenSpread() {
+        Map<String, LocalDate> days = new TreeMap<>();
+        days.put("a", D18.minusDays(2));
+        days.put("b", D18);
+        days.put("c", D19);
+        assertEquals(Set.of("b", "c"), LogFleetFindingReadService.bestCluster(days).keySet());
+        assertEquals(Set.of("b", "c"), LogFleetFindingReadService.bestCluster(days, 1).keySet());
+        assertEquals(Set.of("a", "b", "c"), LogFleetFindingReadService.bestCluster(days, 3).keySet());
     }
 
     @Test

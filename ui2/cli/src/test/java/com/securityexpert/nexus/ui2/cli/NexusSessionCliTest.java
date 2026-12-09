@@ -402,6 +402,11 @@ class NexusSessionCliTest {
                     "budget_fleet_day=40"}));
             assertEquals("{\"fleet_finding_min_devices\":2,\"budget_median_device_week\":2,\"budget_p95_device_week\":8,"
                     + "\"budget_fleet_day\":40}", bodies.get(bodies.size() - 1));
+            // the fleet finding first-seen spread in days: the short name is renamed, the number travels as a whole number
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "fleet_spread_days=3"}));
+            assertEquals("{\"fleet_finding_spread_days\":3}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "fleet_min_devices=2", "fleet_spread_days=1"}));
+            assertEquals("{\"fleet_finding_min_devices\":2,\"fleet_finding_spread_days\":1}", bodies.get(bodies.size() - 1));
             assertEquals(0, cli.run(new String[] {"log-detection-set", "budget_fleet_day=25"}));
             assertEquals("{\"budget_fleet_day\":25}", bodies.get(bodies.size() - 1));
             // V356: the retention ages travel under their own key names through the same body path
@@ -409,7 +414,7 @@ class NexusSessionCliTest {
             assertEquals("{\"retention_event_count_days\":45,\"retention_keep_days\":365}", bodies.get(bodies.size() - 1));
             assertEquals(0, cli.run(new String[] {"log-detection-set", "retention_keep_days=90"}));
             assertEquals("{\"retention_keep_days\":90}", bodies.get(bodies.size() - 1));
-            calls.subList(calls.size() - 2, calls.size()).clear();
+            calls.subList(calls.size() - 4, calls.size()).clear(); // two more writes since the fleet spread rows
             assertEquals(2, cli.run(new String[] {"log-detection-set", "fleet_min_devices"}));
             calls.subList(calls.size() - 2, calls.size()).clear();
             calls.subList(calls.size() - 2, calls.size()).clear();

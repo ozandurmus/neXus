@@ -7,7 +7,7 @@ import type { ContainerSummary } from "../src/product-modules/policy/PolicyScree
 
 afterEach(cleanup);
 const row = (n: number, vendor: string): ContainerSummary => ({ key: `k${n}`, sourceId: "s", sourceName: "MGR-ALPHA-01", vendor, containerId: `c${n}`,
-  containerName: `CONT-ALPHA-0${n}`, policyIds: ["p"], rules: 12 * n, gateways: ["FW-TANGO-04"], collectedAt: "2026-11-29T03:00:00Z" });
+  containerName: `CONT-ALPHA-0${n}`, policyIds: ["p"], counts: { access: 12 * n, inlineLayer: 0, nat: n, other: 0, inheritedAccess: 0, inheritedNat: 0 }, gateways: ["FW-TANGO-04"], collectedAt: "2026-11-29T03:00:00Z" });
 const show = (tab: "Objects" | "Hygiene" | "Insights", rows: ContainerSummary[]) =>
   render(<ThemeProvider theme={m3Theme}><PolicyContainerPrompt tab={tab} now={new Date("2026-11-30T04:00:00Z")} rows={rows} open={vi.fn()} /></ThemeProvider>);
 

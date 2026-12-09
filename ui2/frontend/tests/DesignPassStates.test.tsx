@@ -78,7 +78,7 @@ describe("counters say Loading… then a number or UNKNOWN, never a dash (UI rev
 
 describe("the shared Select a container card", () => {
   const row = (n: number): ContainerSummary => ({ key: `k${n}`, sourceId: "s", sourceName: "MGR-ALPHA-01", vendor: "PAN", containerId: `c${n}`,
-    containerName: `DG-ALPHA-0${n}`, policyIds: ["p"], rules: 12 * n, gateways: ["FW-TANGO-04"], collectedAt: "2026-10-18T03:00:00Z" });
+    containerName: `DG-ALPHA-0${n}`, policyIds: ["p"], counts: { access: 12 * n, inlineLayer: 0, nat: n, other: 0, inheritedAccess: 0, inheritedNat: 0 }, gateways: ["FW-TANGO-04"], collectedAt: "2026-10-18T03:00:00Z" });
 
   // Installation is a column and a section of Rules & Containers now (UI review 2026-11-05, C2), not a prompt of its own.
   it.each([["Objects", "Select a policy container to see its objects"],

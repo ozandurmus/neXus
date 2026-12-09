@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.report;
 
+import com.securityexpert.nexus.ui2.platform.RuleLabel;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -444,7 +445,7 @@ public final class CutoverImpactReportBuilder implements ReportBuilder {
             return List.of(Cell.text(CutoverImpactWording.RULE_WITHHELD), Cell.text(CutoverImpactWording.RULE_WITHHELD),
                     Cell.text(CutoverImpactWording.RULE_WITHHELD));
         }
-        return List.of(Cell.text(str(rule.get("number"))), Cell.text(str(rule.get("ruleId"))), Cell.text(str(rule.get("name"))));
+        return List.of(Cell.text(str(rule.get("number"))), Cell.text(str(rule.get("ruleId"))), Cell.text(RuleLabel.text(str(rule.get("name")), str(rule.get("comment")))));
     }
 
     /** The screen's rule text ({@code #number name (action)}), or the withheld marker without {@code policy_read}. */
@@ -452,10 +453,10 @@ public final class CutoverImpactReportBuilder implements ReportBuilder {
         if (rule.isEmpty()) return "";
         if (!v.policyRead) return CutoverImpactWording.RULE_WITHHELD;
         String number = str(rule.get("number"));
-        String name = !str(rule.get("name")).isEmpty() ? str(rule.get("name"))
-                : !str(rule.get("ruleId")).isEmpty() ? str(rule.get("ruleId")) : "Unnamed rule";
+        String text = RuleLabel.text(str(rule.get("name")), str(rule.get("comment")));
+        String label = (number.isEmpty() ? "" : "#" + number) + (number.isEmpty() || text.isEmpty() ? "" : " ") + text;
         String action = str(rule.get("action"));
-        return (number.isEmpty() ? "" : "#" + number + " ") + name + (action.isEmpty() ? "" : " (" + action + ")");
+        return label + (action.isEmpty() ? "" : (label.isEmpty() ? "" : " ") + "(" + action + ")");
     }
 
     private static String service(Map<String, Object> f) {

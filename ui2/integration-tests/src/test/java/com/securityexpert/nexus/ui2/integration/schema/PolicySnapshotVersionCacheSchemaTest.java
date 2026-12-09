@@ -55,6 +55,36 @@ class PolicySnapshotVersionCacheSchemaTest {
     }
 
     @Test
+    void ruleCountsAreKeptPerRulebase() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_rule_count_kinds")) {
+            fixture.runFlyway();
+            try (var db = fixture.appConnection(); var sql = db.createStatement()) {
+                String sections = "{\"sections\":["
+                        + "{\"source\":\"CP access layer\",\"name\":\"SEC-ALPHA\",\"parentRuleId\":null,\"rules\":[" + rule("a", "RULE-A", 1) + "," + rule("b", "RULE-B", 2) + "]},"
+                        + "{\"source\":\"CP access layer\",\"name\":\"SEC-INLINE\",\"parentRuleId\":\"a\",\"rules\":[" + rule("c", "RULE-C", 1) + "]},"
+                        + "{\"source\":\"CP NAT rulebase\",\"name\":\"NAT\",\"parentRuleId\":null,\"rules\":[" + rule("d", "RULE-D", 1) + "]}"
+                        + "],\"objects\":{},\"failures\":[]}";
+                sql.execute("insert into policy_snapshot values ('p1', '2026-10-09T00:00:00Z', '{\"name\":\"POL-ALPHA-01\",\"vendor\":\"CP\",\"containerName\":\"DOM-ALPHA-01\"}', '" + sections + "')");
+                // a Palo Alto device group: Shared rules are inherited, the device group's own are not; an empty snapshot counts zero
+                String pan = "{\"sections\":["
+                        + "{\"source\":\"Shared\",\"name\":\"Pre rules\",\"parentRuleId\":null,\"rules\":[" + rule("e", "RULE-E", 1) + "]},"
+                        + "{\"source\":\"DG-ALPHA-01\",\"name\":\"Pre rules\",\"parentRuleId\":null,\"rules\":[" + rule("f", "RULE-F", 1) + "," + rule("g", "RULE-G", 2) + "]},"
+                        + "{\"source\":\"DG-ALPHA-01\",\"name\":\"Post NAT rules\",\"parentRuleId\":null,\"rules\":[" + rule("h", "RULE-H", 1) + "]}"
+                        + "],\"objects\":{},\"failures\":[]}";
+                sql.execute("insert into policy_snapshot values ('p2', '2026-10-09T00:00:00Z', '{\"name\":\"DG-ALPHA-01\",\"vendor\":\"PAN\",\"containerName\":\"DG-ALPHA-01\"}', '" + pan + "')");
+                sql.execute("insert into policy_snapshot values ('p3', '2026-10-09T00:00:00Z', '{\"name\":\"POL-EMPTY-01\",\"vendor\":\"CP\"}', '{\"sections\":[],\"objects\":{},\"failures\":[]}')");
+                var repository = new PolicySnapshotRepository(new JooqTransactionBoundary(DSL.using(db, SQLDialect.POSTGRES)));
+                var counts = repository.catalogEntries().stream().map(PolicySnapshotRepository.CatalogEntry::counts).toList();
+                assertEquals(new com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts(3, 1, 1, 0, 0, 0), counts.get(0));
+                assertEquals(new com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts(3, 0, 1, 0, 1, 0), counts.get(1));
+                assertEquals(com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts.ZERO, counts.get(2));
+                assertEquals(java.util.List.of(4, 4, 0), repository.catalogEntries().stream().map(PolicySnapshotRepository.CatalogEntry::ruleCount).toList(),
+                        "the one number for code is the sum of the rulebases, and the kept counts answer the same");
+            }
+        }
+    }
+
+    @Test
     void currentSnapshotLabelsFollowTheSnapshotVersion() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_current_label_cache")) {
             fixture.runFlyway();

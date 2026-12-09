@@ -266,6 +266,18 @@ that does not become a finding stays countable and visible in the device's templ
    for its presence. This is what turns the 97 %-error-word `cp_fwk_elg` into a handful of rows.
 4. **Fleet background.** A template on at least 50 % of its cohort's devices in the window is `FLEET_BACKGROUND`.
    It is listed as INFO and raises ATTENTION only through a rate change.
+
+**Amendment 2026-12-09 (fleet finding spread setting).** The "within 24 hours" of the fleet finding rule (item 2; PO decision
+2026-12-01 Group B 6 = A, PROVISIONAL, revisited at the 2026-12-09 shadow review) is read from the per-device-local-day data as
+"the first-seen days of the devices of one finding are at most N days apart", with N = 1 shipped. Per the PO rule of
+2026-12-02 01:00 ("configurable, not constant") N is now an audited `security_admin` setting,
+`log_detection_settings.fleet_finding_spread_days` (migration V373, 1 to 7, default 1), written through the existing
+log detection settings write (action `log_detection_settings_write`) and `log-detection-set fleet_spread_days=N`, so the shadow
+review can widen or tighten it without a release. The read window of the fleet findings list is derived, never stored: N + 1
+closed device-local days. It is part of the provisional fleet rule that V340 already made tunable (the device threshold), not a
+layer B parameter: no catalog, score or window of the frozen catalog version reads it. The default is unchanged, so at N = 1 the
+list, its label and its note are byte-identical to before; at another number the label and the note print it ("3 devices, 3 days,
+one vendor; ...; set by an operator"). The PROVISIONAL label is unchanged and this document's status line stays FROZEN.
 5. **Hardware exemption.** Markers with S = 1.0 (`hw.edac.ue`, `kern.panic`, `fs.readonly`) are exempt from rules 3
    and 4: they always raise a finding. `hw.edac.ce`, `hw.mce`, `kern.oom` and `io.error` are exempt from rule 4 only.
    A chronic corrected-error stream on one device is still a known state, and it raises again on any rate change.

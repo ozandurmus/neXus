@@ -12,7 +12,7 @@ const themed = (node: React.ReactElement) => <ThemeProvider theme={m3Theme}>{nod
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); window.history.replaceState(null, "", "/"); });
 
 const container = (n: number, extra: Partial<ContainerSummary> = {}): ContainerSummary => ({ key: `k${n}`, sourceId: "s1", sourceName: "MGR-ALPHA-01", vendor: "PAN", containerId: `c${n}`,
-  containerName: `DG-ALPHA-0${n}`, policyIds: [`p${n}`], rules: 10 * n, gateways: n === 3 ? [] : ["FW-TANGO-04"], collectedAt: "2026-10-18T03:00:00Z", syncStates: n === 3 ? [] : ["IN_SYNC"], ...extra });
+  containerName: `DG-ALPHA-0${n}`, policyIds: [`p${n}`], counts: { access: 10 * n, inlineLayer: 0, nat: n, other: 0, inheritedAccess: 0, inheritedNat: 0 }, gateways: n === 3 ? [] : ["FW-TANGO-04"], collectedAt: "2026-10-18T03:00:00Z", syncStates: n === 3 ? [] : ["IN_SYNC"], ...extra });
 
 describe("Policy tab slugs (C2)", () => {
   it("maps the four slugs, defaulting to Rules & Containers", () => {
