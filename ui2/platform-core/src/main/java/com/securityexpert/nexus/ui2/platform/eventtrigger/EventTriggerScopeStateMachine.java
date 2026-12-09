@@ -8,7 +8,9 @@ import java.util.Objects;
 /**
  * Pure immutable transition engine for one {@code event_trigger_scope} collection unit.
  *
- * <p>Implements frozen PO decision record (2026-11-26, Q6 safeguards 2, 3, 4) and design §§6.3–6.4:
+ * <p>Implements frozen PO decision record (2026-11-26, Q6 safeguards 2, 3, 4) and design §§6.3–6.4. The values below are the
+ * shipped ones ({@link EventTriggerTiming#DEFAULTS}); the overloads taking an {@link EventTriggerTiming} follow the operator
+ * settings (a stricter value only, PO rule 2026-12-02 01:00):
  * <ul>
  *   <li>Quiet debounce: {@code 90 s}; maximum continuous-edit wait: {@code 10 min} ({@code firstEventAt + 10 min}).</li>
  *   <li>Per-unit cooldown: {@code 10 min} ({@code lastTriggeredAt + 10 min}).</li>
@@ -19,11 +21,12 @@ import java.util.Objects;
  */
 public final class EventTriggerScopeStateMachine {
 
-    public static final Duration QUIET_DEBOUNCE = Duration.ofSeconds(90);
-    public static final Duration MAX_DEBOUNCE_WAIT = Duration.ofMinutes(10);
-    public static final Duration PER_UNIT_COOLDOWN = Duration.ofMinutes(10);
-    public static final int MAX_TRIGGERS_PER_UNIT_PER_HOUR = 6;
-    public static final int MAX_TRIGGERS_FLEET_PER_HOUR = 30;
+    /** The shipped values, one source of truth with {@link EventTriggerTiming#DEFAULTS}. */
+    public static final Duration QUIET_DEBOUNCE = EventTriggerTiming.DEFAULTS.quietDebounce();
+    public static final Duration MAX_DEBOUNCE_WAIT = EventTriggerTiming.DEFAULTS.maxDebounceWait();
+    public static final Duration PER_UNIT_COOLDOWN = EventTriggerTiming.DEFAULTS.unitCooldown();
+    public static final int MAX_TRIGGERS_PER_UNIT_PER_HOUR = EventTriggerTiming.DEFAULTS.unitHourlyCap();
+    public static final int MAX_TRIGGERS_FLEET_PER_HOUR = EventTriggerTiming.DEFAULTS.fleetHourlyCap();
     public static final int MAX_COALESCED_BACKLOG = 1;
     public static final String RETRY_RULE = "none";
 
@@ -163,6 +166,20 @@ public final class EventTriggerScopeStateMachine {
             String eventId,
             Instant now,
             KillSwitchState killSwitch) {
+        return onMatchEvent(state, eventId, now, killSwitch, EventTriggerTiming.DEFAULTS);
+    }
+
+    /**
+     * Processes a validated {@code MATCH} + {@code SUCCEEDED} change event under the given kill-switch state and timing: the quiet
+     * debounce and the maximum wait are those of {@code timing} (the shipped values are {@link EventTriggerTiming#DEFAULTS}).
+     */
+    public static MatchResult onMatchEvent(
+            ScopeState state,
+            String eventId,
+            Instant now,
+            KillSwitchState killSwitch,
+            EventTriggerTiming timing) {
+        Objects.requireNonNull(timing, "timing");
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(eventId, "eventId");
         Objects.requireNonNull(now, "now");
@@ -179,8 +196,8 @@ public final class EventTriggerScopeStateMachine {
             Instant firstAt = (state.dirty() && state.firstEventAt() != null) ? state.firstEventAt() : now;
             Instant maxDue = (state.dirty() && state.maxDueAt() != null)
                     ? state.maxDueAt()
-                    : firstAt.plus(MAX_DEBOUNCE_WAIT);
-            Instant dueAt = minInstant(now.plus(QUIET_DEBOUNCE), maxDue);
+                    : firstAt.plus(timing.maxDebounceWait());
+            Instant dueAt = minInstant(now.plus(timing.quietDebounce()), maxDue);
             ScopeState updated = new ScopeState(
                     firstAt,
                     now,
@@ -200,8 +217,8 @@ public final class EventTriggerScopeStateMachine {
         Instant firstAt = (state.dirty() && state.firstEventAt() != null) ? state.firstEventAt() : now;
         Instant maxDue = (state.dirty() && state.maxDueAt() != null)
                 ? state.maxDueAt()
-                : firstAt.plus(MAX_DEBOUNCE_WAIT);
-        Instant dueAt = minInstant(now.plus(QUIET_DEBOUNCE), maxDue);
+                : firstAt.plus(timing.maxDebounceWait());
+        Instant dueAt = minInstant(now.plus(timing.quietDebounce()), maxDue);
 
         ScopeState updated = new ScopeState(
                 firstAt,
@@ -247,6 +264,26 @@ public final class EventTriggerScopeStateMachine {
             boolean sourceBusy,
             boolean hasBaselineSnapshot,
             String nextJobId) {
+        return evaluateDispatch(state, now, fleetHourlyCount, killSwitchOpen, backupActive, sourceBusy, hasBaselineSnapshot,
+                nextJobId, EventTriggerTiming.DEFAULTS);
+    }
+
+    /**
+     * Evaluates whether a scope is eligible to dispatch a triggered collection at {@code now} under {@code timing}: the backup
+     * blackout, the pre-window guard, the per-unit cooldown and both hourly caps are those of {@code timing} (the shipped values
+     * are {@link EventTriggerTiming#DEFAULTS}). No clock is read: {@code now} is the only time.
+     */
+    public static DispatchResult evaluateDispatch(
+            ScopeState state,
+            Instant now,
+            int fleetHourlyCount,
+            boolean killSwitchOpen,
+            boolean backupActive,
+            boolean sourceBusy,
+            boolean hasBaselineSnapshot,
+            String nextJobId,
+            EventTriggerTiming timing) {
+        Objects.requireNonNull(timing, "timing");
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(now, "now");
         if (fleetHourlyCount < 0) {
@@ -267,7 +304,7 @@ public final class EventTriggerScopeStateMachine {
         // 3. Backup blackout & pre-window guard band (keeps dirty)
         EventTriggerWindowGuard.GuardResult guardDecision =
                 new EventTriggerWindowGuard(java.time.Clock.fixed(now, java.time.ZoneOffset.UTC))
-                        .evaluate(now, backupActive, false, true);
+                        .evaluate(now, backupActive, false, true, timing);
         if (guardDecision.decision() == EventTriggerWindowGuard.GuardDecision.DEFERRED_BACKUP_WINDOW) {
             ScopeState deferred = withDeferReason(state, DeferReason.DEFERRED_BACKUP_WINDOW);
             return new DispatchResult(deferred, DispatchOutcome.DEFERRED_BACKUP_WINDOW, guardDecision.earliestReleaseAt());
@@ -277,24 +314,24 @@ public final class EventTriggerScopeStateMachine {
             return new DispatchResult(deferred, DispatchOutcome.DEFERRED_WINDOW_GUARD, guardDecision.earliestReleaseAt());
         }
 
-        // 4. Per-unit 10-minute cooldown
+        // 4. Per-unit cooldown (10 minutes shipped)
         if (state.lastTriggeredAt() != null) {
-            Instant cooldownEnd = state.lastTriggeredAt().plus(PER_UNIT_COOLDOWN);
+            Instant cooldownEnd = state.lastTriggeredAt().plus(timing.unitCooldown());
             if (now.isBefore(cooldownEnd)) {
                 return new DispatchResult(withDeferReason(state, null), DispatchOutcome.COOLDOWN_WAIT, cooldownEnd);
             }
         }
 
-        // 5. Per-unit hourly cap (<= 6 per UTC hour, with automatic UTC-hour rollover)
+        // 5. Per-unit hourly cap (6 per UTC hour shipped, with automatic UTC-hour rollover)
         Instant currentHourBucket = now.truncatedTo(ChronoUnit.HOURS);
         Instant nextHourStart = currentHourBucket.plus(1, ChronoUnit.HOURS);
         int effectiveUnitCount = currentHourBucket.equals(state.hourBucket()) ? state.hourTriggerCount() : 0;
-        if (effectiveUnitCount >= MAX_TRIGGERS_PER_UNIT_PER_HOUR) {
+        if (effectiveUnitCount >= timing.unitHourlyCap()) {
             return new DispatchResult(withDeferReason(state, null), DispatchOutcome.CAPPED, nextHourStart);
         }
 
-        // 6. Fleet-wide hourly cap (<= 30 per UTC hour)
-        if (fleetHourlyCount >= MAX_TRIGGERS_FLEET_PER_HOUR) {
+        // 6. Fleet-wide hourly cap (30 per UTC hour shipped)
+        if (fleetHourlyCount >= timing.fleetHourlyCap()) {
             return new DispatchResult(withDeferReason(state, null), DispatchOutcome.CAPPED, nextHourStart);
         }
 

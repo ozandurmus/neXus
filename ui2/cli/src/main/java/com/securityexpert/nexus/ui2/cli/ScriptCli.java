@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -21,8 +22,11 @@ import java.util.regex.Pattern;
  * {@code script-set <id>}, {@code script-enable} / {@code script-disable}, {@code script-run <id>},
  * {@code script-runs <id>}, {@code script-run-show <runId>}, {@code script-output <runId>} and
  * {@code script-schedule-preview <schedule>} (the next five fires or the reason a schedule is refused; stores nothing),
- * {@code script-settings} (the output retention in days) and {@code script-settings-set output_retention_days=N}
- * (security_admin; 1 to 365 days, default 30; the server validates and audits).
+ * {@code script-settings} (the output retention in days, the scheduler catch-up window and the timeout a new script
+ * starts with, each with its shipped value and range) and {@code script-settings-set} with any subset of
+ * {@code output_retention_days=N} (1 to 365, default 30), {@code catch_up_window_seconds=N} (60 to 3600, default and
+ * ceiling 3600) and {@code default_timeout_seconds=N} (30 to 3600, default 300); security_admin; the server validates the
+ * whole body and audits.
  */
 final class ScriptCli {
 
@@ -73,8 +77,10 @@ final class ScriptCli {
         System.out.println("  script-runs <scriptId>                         list recent runs for a script");
         System.out.println("  script-run-show <runId>                        show one script run (metadata, masked output tail, notification, output audit read count)");
         System.out.println("  script-output <runId>                          download audited captured output for a run");
-        System.out.println("  script-settings                                show the Script Execution settings (output retention days, default, range)");
-        System.out.println("  script-settings-set output_retention_days=<1-365>  set how many days run output is kept (default 30)");
+        System.out.println("  script-settings                                show the Script Execution settings (output retention days, catch-up window, default timeout: value, shipped value, range)");
+        System.out.println("  script-settings-set [output_retention_days=<1-365>] [catch_up_window_seconds=<60-3600>] [default_timeout_seconds=<30-3600>]");
+        System.out.println("             any subset, at least one: days run output is kept (30), how old a missed scheduled run may be and still start");
+        System.out.println("             (3600, can only be shortened), the timeout a new script starts with (300)");
         System.out.println("  script-schedule-preview <schedule>             next five fires of a five-field cron, or why it is refused (\"\" = no schedule)");
     }
 
@@ -176,20 +182,45 @@ final class ScriptCli {
         };
     }
 
-    private static final Pattern RETENTION_ARG = Pattern.compile("output_retention_days=(.*)");
-    private static final String SETTINGS_SET_USAGE = "usage: script-settings-set output_retention_days=<1-365>";
+    /** The three keys of {@code script-settings-set}, in the order the body is written. */
+    private static final List<String> SETTINGS_KEYS =
+            List.of("output_retention_days", "catch_up_window_seconds", "default_timeout_seconds");
+    private static final String SETTINGS_SET_USAGE = "usage: script-settings-set [output_retention_days=<1-365>]"
+            + " [catch_up_window_seconds=<60-3600>] [default_timeout_seconds=<30-3600>] (any subset, at least one)";
 
-    /** {@code script-settings-set output_retention_days=N}: a whole number is sent as one; the server decides the range. */
+    /**
+     * {@code script-settings-set key=N ...}: any subset of the three keys, each a whole number sent as one; the server
+     * validates the whole body, decides the ranges and answers a value above the catch-up ceiling with its closed code.
+     */
     private int settingsSet(String[] args) throws IOException, InterruptedException {
-        if (args.length != 2) {
+        if (args.length < 2 || args.length > 1 + SETTINGS_KEYS.size()) {
             throw new IllegalArgumentException(SETTINGS_SET_USAGE);
         }
-        Matcher matcher = RETENTION_ARG.matcher(args[1]);
-        if (!matcher.matches() || !matcher.group(1).matches("-?[0-9]{1,9}")) {
-            throw new IllegalArgumentException(SETTINGS_SET_USAGE + " (a whole number of days)");
+        Map<String, Integer> given = new LinkedHashMap<>();
+        for (int i = 1; i < args.length; i++) {
+            int eq = args[i].indexOf('=');
+            String key = eq < 0 ? args[i] : args[i].substring(0, eq);
+            if (eq < 0 || !SETTINGS_KEYS.contains(key)) {
+                throw new IllegalArgumentException(SETTINGS_SET_USAGE);
+            }
+            String value = args[i].substring(eq + 1);
+            if (!value.matches("-?[0-9]{1,9}")) {
+                throw new IllegalArgumentException(SETTINGS_SET_USAGE + " (" + key + " is a whole number)");
+            }
+            if (given.put(key, Integer.parseInt(value)) != null) {
+                throw new IllegalArgumentException(SETTINGS_SET_USAGE + " (" + key + " is given twice)");
+            }
         }
-        return NexusSessionCli.print(cli.call("PUT", BASE + "/settings",
-                "{\"output_retention_days\":" + Integer.parseInt(matcher.group(1)) + "}"));
+        StringBuilder body = new StringBuilder("{");
+        for (String key : SETTINGS_KEYS) {
+            if (given.containsKey(key)) {
+                if (body.length() > 1) {
+                    body.append(',');
+                }
+                body.append('"').append(key).append("\":").append(given.get(key));
+            }
+        }
+        return NexusSessionCli.print(cli.call("PUT", BASE + "/settings", body.append('}').toString()));
     }
 
     private static final Pattern DISABLED_SCRIPT = Pattern.compile("(?<!\\\\)\"enabled\"\\s*:\\s*false");

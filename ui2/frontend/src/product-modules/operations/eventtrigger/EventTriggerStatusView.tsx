@@ -21,6 +21,7 @@ import { m3 } from "../../../theme/m3Theme";
 import { DENSITY, LABEL_UPPER, RADIUS, TYPE } from "../../../theme/tokens";
 import { EventTriggerKillSwitchControls } from "./EventTriggerKillSwitchControls";
 import { EventTriggerLimitsCard } from "./EventTriggerLimitsCard";
+import { EventTriggerTimingCard } from "./EventTriggerTimingCard";
 import { EventTriggerPilotCard } from "./EventTriggerPilotCard";
 import { EventTriggerReceiverCard } from "./EventTriggerReceiverCard";
 import { EnrollSourceDialog, RemoveSourceDialog } from "./EventTriggerSourceDialogs";
@@ -359,6 +360,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
             collapsedRateCaps={receiverListening ? undefined : <EventTriggerLimitsCard now={now} embedded />}
           />
           {receiverListening ? <EventTriggerLimitsCard now={now} /> : null}
+          <EventTriggerTimingCard now={now} />
           <SourcesCard data={data} now={now} onChanged={onChanged} />
         </Stack>
       }

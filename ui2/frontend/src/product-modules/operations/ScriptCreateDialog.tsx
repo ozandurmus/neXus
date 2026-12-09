@@ -190,6 +190,9 @@ export function UnknownExtensionCaption({
   );
 }
 
+/** The shipped timeout of a new script (SCRIPT_EXECUTION_CONTRACT.md section 2), used when the stored default cannot be read. */
+const SHIPPED_DEFAULT_TIMEOUT_SECONDS = 300;
+
 export function CreateScriptDialog({
   open,
   onClose,
@@ -198,7 +201,13 @@ export function CreateScriptDialog({
   credentialsError,
   runAsOptions,
   scheduleZone,
+  defaultTimeoutSeconds = null,
+  defaultTimeoutUnreadable = null,
 }: {
+  /** The stored timeout a new script starts with (Script Execution settings); `null` while unread or unreadable. */
+  readonly defaultTimeoutSeconds?: number | null;
+  /** The reason the settings could not be read, shown next to the 300 s shipped value that is used instead. */
+  readonly defaultTimeoutUnreadable?: string | null;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onCreated: (created: ScriptSummary) => void;
@@ -218,7 +227,8 @@ export function CreateScriptDialog({
   const [uploadedBase64, setUploadedBase64] = useState<string | null>(null);
   const [schedule, setSchedule] = useState("");
   const [enabled, setEnabled] = useState(false);
-  const [timeoutSeconds, setTimeoutSeconds] = useState("300");
+  const [timeoutSeconds, setTimeoutSeconds] = useState(String(defaultTimeoutSeconds ?? SHIPPED_DEFAULT_TIMEOUT_SECONDS));
+  const [timeoutTouched, setTimeoutTouched] = useState(false);
   const [egressText, setEgressText] = useState("");
   const [notify, setNotify] = useState<ScriptNotifyMode>("none");
   const [mailOnFailureOnly, setMailOnFailureOnly] = useState(false);
@@ -226,6 +236,14 @@ export function CreateScriptDialog({
   const [credentialRefs, setCredentialRefs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The stored default arrives after the dialog opened when the settings were still loading: follow it until the
+  // operator types their own value.
+  useEffect(() => {
+    if (!timeoutTouched && typeof defaultTimeoutSeconds === "number") {
+      setTimeoutSeconds(String(defaultTimeoutSeconds));
+    }
+  }, [defaultTimeoutSeconds, timeoutTouched]);
 
   useEffect(() => {
     if (!runAsOptions.includes(runAs)) {
@@ -474,9 +492,16 @@ export function CreateScriptDialog({
               type="number"
               label="Timeout (seconds)"
               value={timeoutSeconds}
-              onChange={(e) => setTimeoutSeconds(e.target.value)}
+              onChange={(e) => {
+                setTimeoutTouched(true);
+                setTimeoutSeconds(e.target.value);
+              }}
               error={!timeoutValid}
-              helperText="1–3600 seconds"
+              helperText={
+                defaultTimeoutSeconds === null && defaultTimeoutUnreadable
+                  ? `1–3600 seconds. The stored default could not be read (${defaultTimeoutUnreadable}); ${SHIPPED_DEFAULT_TIMEOUT_SECONDS} is the shipped default.`
+                  : "1–3600 seconds"
+              }
               sx={{ minWidth: 180 }}
             />
           </Stack>

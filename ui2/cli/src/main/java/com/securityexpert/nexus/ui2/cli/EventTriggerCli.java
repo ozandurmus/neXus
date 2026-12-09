@@ -17,7 +17,10 @@ import java.util.regex.Pattern;
  * status rows have no address field), so nothing here prints one; the address is only ever sent, and only on
  * {@code event-trigger-source-add}. {@code reason=} is the last argument and takes every word after it. The receiver's rate caps
  * ({@code event-trigger-limits}, {@code event-trigger-limits-set}) can only be tightened: the server refuses a value above its
- * ceiling, and {@code default} writes the ceilings (read from the server) back.
+ * ceiling, and {@code default} writes the ceilings (read from the server) back. The timing of event-triggered collection
+ * ({@code event-trigger-timing}, {@code event-trigger-timing-set}: backup blackout, pre-window guard, debounce, cooldown, hourly caps)
+ * can only be made stricter: the server refuses a value on the loosening side with {@code TIMING_LOOSENING_NEEDS_PO}, and
+ * {@code default} asks the server to write the shipped values back.
  */
 final class EventTriggerCli {
     private static final String BASE = "/api/v2/event-trigger";
@@ -30,6 +33,12 @@ final class EventTriggerCli {
     private static final String LIMITS_USAGE = "event-trigger-limits";
     private static final String LIMITS_SET_USAGE = "event-trigger-limits-set per_source_rate_per_sec=N per_source_burst=N "
             + "global_rate_per_sec=N global_burst=N reason=<text>   (any subset of the four) | event-trigger-limits-set default reason=<text>";
+    private static final String[] TIMING_KEYS = {"blackout_start_minute", "blackout_end_minute", "guard_start_minute",
+        "quiet_debounce_seconds", "max_debounce_wait_seconds", "unit_cooldown_seconds", "unit_hourly_cap", "fleet_hourly_cap"};
+    private static final String TIMING_USAGE = "event-trigger-timing";
+    private static final String TIMING_SET_USAGE = "event-trigger-timing-set blackout_start_minute=N blackout_end_minute=N "
+            + "guard_start_minute=N quiet_debounce_seconds=N max_debounce_wait_seconds=N unit_cooldown_seconds=N unit_hourly_cap=N "
+            + "fleet_hourly_cap=N reason=<text>   (any subset of the eight) | event-trigger-timing-set default reason=<text>";
     private static final String KILL_USAGE = "event-trigger-kill-switch <GLOBAL|VENDOR|EVENT_SOURCE> <key> <on|off> reason=<text>";
 
     private final NexusSessionCli cli;
@@ -44,6 +53,9 @@ final class EventTriggerCli {
         System.out.println("  event-trigger-limits                           Operations > Event trigger: the receiver's rate caps (per-source and global rate per second and burst): stored, in force, ceilings");
         System.out.println("  event-trigger-limits-set [per_source_rate_per_sec=N] [per_source_burst=N] [global_rate_per_sec=N] [global_burst=N] reason=<text>   security_admin: tighten the receiver's rate caps (never above the shipped values; applies at once; audited)");
         System.out.println("  event-trigger-limits-set default reason=<text>   security_admin: write the shipped values (the ceilings) back (audited)");
+        System.out.println("  event-trigger-timing                           Operations > Event trigger: the timing of event-triggered collection (backup blackout and pre-window guard in minutes, debounce, cooldown, hourly caps): value in force, shipped value, bounds, source");
+        System.out.println("  event-trigger-timing-set [blackout_start_minute=N] [blackout_end_minute=N] [guard_start_minute=N] [quiet_debounce_seconds=N] [max_debounce_wait_seconds=N] [unit_cooldown_seconds=N] [unit_hourly_cap=N] [fleet_hourly_cap=N] reason=<text>   security_admin: make the timing stricter (never looser than the shipped values: TIMING_LOOSENING_NEEDS_PO; applies within a minute; audited)");
+        System.out.println("  event-trigger-timing-set default reason=<text>   security_admin: write the shipped timing values back (audited)");
         System.out.println("  event-trigger-source-add <sourceId> <address> [domain=<label>] reason=<text>   security_admin: enroll a Check Point sender by its exact address (audited; its kill-switch row starts OFF)");
         System.out.println("  event-trigger-source-remove <sourceId> reason=<text>   security_admin: remove an enrolled source (audited)");
         System.out.println("  event-trigger-kill-switch <GLOBAL|VENDOR|EVENT_SOURCE> <key> <on|off> reason=<text>   security_admin: switch one level of the event-trigger kill switch (audited)");
@@ -62,6 +74,11 @@ final class EventTriggerCli {
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/receiver-limits", null));
             }
             case "event-trigger-limits-set" -> limitsSet(args);
+            case "event-trigger-timing" -> {
+                if (args.length != 1) throw new IllegalArgumentException("usage: " + TIMING_USAGE);
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/timing", null));
+            }
+            case "event-trigger-timing-set" -> timingSet(args);
             case "event-trigger-source-add" -> sourceAdd(args);
             case "event-trigger-source-remove" -> sourceRemove(args);
             case "event-trigger-kill-switch" -> killSwitch(args);
@@ -109,6 +126,26 @@ final class EventTriggerCli {
         }
         body.put("reason", options.get("reason"));
         return NexusSessionCli.print(cli.call("PUT", BASE + "/receiver-limits", NexusSessionCli.json(body)));
+    }
+
+    private int timingSet(String[] args) throws IOException, InterruptedException {
+        if (args.length < 3) throw new IllegalArgumentException("usage: " + TIMING_SET_USAGE);
+        boolean defaults = args[1].equals("default");
+        Map<String, String> options = options(args, defaults ? 2 : 1, TIMING_SET_USAGE, defaults ? new String[0] : TIMING_KEYS);
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (defaults) {
+            body.put("default", true);
+        } else {
+            for (String key : TIMING_KEYS) {
+                String value = options.get(key);
+                if (value == null) continue;
+                if (!WHOLE_NUMBER.matcher(value).matches()) throw new IllegalArgumentException("usage: " + TIMING_SET_USAGE);
+                body.put(key, Integer.valueOf(value));
+            }
+            if (body.isEmpty()) throw new IllegalArgumentException("usage: " + TIMING_SET_USAGE);
+        }
+        body.put("reason", options.get("reason"));
+        return NexusSessionCli.print(cli.call("PUT", BASE + "/timing", NexusSessionCli.json(body)));
     }
 
     private int sourceAdd(String[] args) throws IOException, InterruptedException {

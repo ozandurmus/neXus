@@ -12,9 +12,12 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventSto
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeLimitStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeReceiverStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventTriggerSettingsStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventTriggerTimingStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeLimitRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeReceiverRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSettingsRepository;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerTimingRepository;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiverRuntime;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.InMemoryCountingIntakeSink;
@@ -24,6 +27,7 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverServ
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverSync;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSettingsService;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerTimingService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerWriteGuard;
 import com.securityexpert.nexus.ui2.service.privacy.HmacKeyProvider;
@@ -53,8 +57,29 @@ public class EventIntakeReceiverConfiguration {
     }
 
     @Bean
-    public EventTriggerSettingsService eventTriggerSettingsService(EventTriggerSettingsStore store, RbacEvaluator rbac) {
-        return new EventTriggerSettingsService(store, EventTriggerSettingsService.SecurityAdminCheck.of(rbac));
+    public EventTriggerTimingStore eventTriggerTimingStore(TransactionBoundary transactions) {
+        return new JooqEventTriggerTimingRepository(transactions);
+    }
+
+    /** The timing of event-triggered collection (blackout, guard, debounce, cooldown, hourly caps): stored, tighten-only, read through a 60-second cache. */
+    @Bean
+    public EventTriggerTimingService eventTriggerTimingService(EventTriggerTimingStore store, RbacEvaluator rbac,
+            ObjectProvider<Clock> clock) {
+        return new EventTriggerTimingService(store, EventTriggerSettingsService.SecurityAdminCheck.of(rbac),
+                clock.getIfAvailable(Clock::systemUTC));
+    }
+
+    /** The timing values in force, read by the debounce of the durable intake and by the submit decision. */
+    @Bean
+    public Supplier<EventTriggerTiming> eventTriggerTimingSupplier(EventTriggerTimingService timing) {
+        return timing.supplier();
+    }
+
+    @Bean
+    public EventTriggerSettingsService eventTriggerSettingsService(EventTriggerSettingsStore store, RbacEvaluator rbac,
+            Supplier<EventTriggerTiming> eventTriggerTimingSupplier) {
+        return new EventTriggerSettingsService(store, EventTriggerSettingsService.SecurityAdminCheck.of(rbac),
+                eventTriggerTimingSupplier);
     }
 
     /** The kill-switch snapshot the status view reads (the unreadable snapshot when the store fails: fail-closed). */

@@ -90,7 +90,8 @@ class ScriptCliParityTest {
                 new CommandSpec("/api/v2/scripts/settings", new String[] {"script-settings"}));
         table.put("PUT /api/v2/scripts/settings",
                 new CommandSpec("/api/v2/scripts/settings",
-                        new String[] {"script-settings-set", "output_retention_days=7"}));
+                        new String[] {"script-settings-set", "output_retention_days=7", "catch_up_window_seconds=600",
+                                "default_timeout_seconds=120"}));
         return table;
     }
 
@@ -287,6 +288,63 @@ class ScriptCliParityTest {
     }
 
     @Test
+    @DisplayName("script-settings-set sends any subset of the three keys as JSON integers, in a fixed key order")
+    void scriptSettingsSetSendsAnySubsetOfTheThreeKeys(@TempDir Path home) throws Exception {
+        withServer(home, "{\"catch_up_window_seconds\":600}", (cli, seen, expectedOrigin) -> {
+            Seen one = one(cli, seen, "script-settings-set", "catch_up_window_seconds=600");
+            assertEquals("PUT", one.method());
+            assertEquals("/api/v2/scripts/settings", one.path());
+            assertEquals("{\"catch_up_window_seconds\":600}", one.body());
+
+            Seen timeout = one(cli, seen, "script-settings-set", "default_timeout_seconds=120");
+            assertEquals("{\"default_timeout_seconds\":120}", timeout.body());
+
+            // all three, given in a different order: the body keeps the fixed order
+            Seen all = one(cli, seen, "script-settings-set", "default_timeout_seconds=90",
+                    "output_retention_days=14", "catch_up_window_seconds=1800");
+            assertEquals("{\"output_retention_days\":14,\"catch_up_window_seconds\":1800,\"default_timeout_seconds\":90}",
+                    all.body());
+
+            // a value above the contract ceiling is the server's refusal to make, not the CLI's
+            Seen above = one(cli, seen, "script-settings-set", "catch_up_window_seconds=7200");
+            assertEquals("{\"catch_up_window_seconds\":7200}", above.body());
+        });
+    }
+
+    @Test
+    @DisplayName("script-settings-set usage names all three keys; help lists them")
+    void scriptSettingsSetUsageNamesTheThreeKeys(@TempDir Path home) throws Exception {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream previous = System.err;
+        System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+        try {
+            withServer(home, "{}", (cli, seen, expectedOrigin) -> {
+                assertEquals(2, cli.run(new String[] {"script-settings-set"}));
+                assertEquals(0, seen.size(), "a usage error sends no request");
+            });
+        } finally {
+            System.setErr(previous);
+        }
+        String usage = err.toString(StandardCharsets.UTF_8);
+        assertTrue(usage.startsWith("usage: script-settings-set"), usage);
+        assertTrue(usage.contains("output_retention_days=<1-365>"), usage);
+        assertTrue(usage.contains("catch_up_window_seconds=<60-3600>"), usage);
+        assertTrue(usage.contains("default_timeout_seconds=<30-3600>"), usage);
+
+        PrintStream out = System.out;
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+            NexusSessionCli.printUsage();
+        } finally {
+            System.setOut(out);
+        }
+        String help = stdout.toString(StandardCharsets.UTF_8);
+        assertTrue(help.contains("script-settings-set [output_retention_days=<1-365>] [catch_up_window_seconds=<60-3600>]"), help);
+        assertTrue(help.contains("default_timeout_seconds=<30-3600>"), help);
+    }
+
+    @Test
     @DisplayName("usage errors exit 2 and send zero HTTP requests")
     void usageErrorsExitTwoWithoutSendingRequests(@TempDir Path home) throws Exception {
         Path scriptFile = home.resolve("nightly_check.sh");
@@ -333,6 +391,14 @@ class ScriptCliParityTest {
                 new String[] {"script-settings-set", "output_retention_days=7.5"},
                 new String[] {"script-settings-set", "keep_days=7"},
                 new String[] {"script-settings-set", "output_retention_days=7", "extra"},
+                new String[] {"script-settings-set", "catch_up_window_seconds=abc"},
+                new String[] {"script-settings-set", "catch_up_window_seconds="},
+                new String[] {"script-settings-set", "catch_up_window_seconds=600.5"},
+                new String[] {"script-settings-set", "default_timeout_seconds=1e3"},
+                new String[] {"script-settings-set", "default_timeout_seconds=60", "default_timeout_seconds=90"},
+                new String[] {"script-settings-set", "catch_up_window_seconds", "600"},
+                new String[] {"script-settings-set", "output_retention_days=7", "catch_up_window_seconds=600",
+                        "default_timeout_seconds=60", "extra=1"},
                 new String[] {"script-enable", "bad/id"},
                 new String[] {"script-disable", "bad/id"},
                 new String[] {"script-run", "bad/id"},

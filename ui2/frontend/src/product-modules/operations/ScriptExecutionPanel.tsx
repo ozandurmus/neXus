@@ -79,6 +79,7 @@ import {
 } from "./ScriptFormHelpers";
 import { ScriptRunsSection } from "./ScriptRunsSection";
 import { ScriptOutputRetentionControl, useScriptSettings } from "./ScriptOutputRetentionControl";
+import { ScriptRunTimingControl } from "./ScriptRunTimingControl";
 
 export {
   SCRIPT_KINDS,
@@ -1165,6 +1166,13 @@ export function ScriptExecutionPanel() {
             onSaved={scriptSettings.replace}
           />
 
+          <ScriptRunTimingControl
+            settings={scriptSettings.settings}
+            loadError={scriptSettings.loadError}
+            canEdit={canEdit}
+            onSaved={scriptSettings.replace}
+          />
+
           <Stack
             direction="row"
             spacing={1}
@@ -1511,6 +1519,8 @@ export function ScriptExecutionPanel() {
       {canEdit && createOpen ? (
         <CreateScriptDialog
           open={createOpen}
+          defaultTimeoutSeconds={scriptSettings.settings?.default_timeout_seconds ?? null}
+          defaultTimeoutUnreadable={scriptSettings.loadError}
           onClose={() => setCreateOpen(false)}
           onCreated={(created) => {
             setCreateOpen(false);

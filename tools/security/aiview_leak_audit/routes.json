@@ -43,6 +43,7 @@
   "/api/v2/event-trigger/pilot-measurement",
   "/api/v2/event-trigger/receiver-limits",
   "/api/v2/event-trigger/status",
+  "/api/v2/event-trigger/timing",
   "/api/v2/fgt-failover/approvals",
   "/api/v2/fgt-failover/execution-switch",
   "/api/v2/fgt-failover/incidents",

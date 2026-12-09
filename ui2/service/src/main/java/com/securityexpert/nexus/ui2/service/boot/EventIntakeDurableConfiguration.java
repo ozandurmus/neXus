@@ -13,6 +13,7 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventSto
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeRetentionSettingStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeEventRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeRetentionSettingRepository;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DurableDirectSyslogIntakeSink;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.EventIntakeRetention;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.EventIntakeRetentionSettingsService;
@@ -28,8 +29,9 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.
 public class EventIntakeDurableConfiguration {
 
     @Bean
-    public EventIntakeEventStore eventIntakeEventStore(TransactionBoundary transactions) {
-        return new JooqEventIntakeEventRepository(transactions);
+    public EventIntakeEventStore eventIntakeEventStore(TransactionBoundary transactions,
+            Supplier<EventTriggerTiming> eventTriggerTimingSupplier) {
+        return new JooqEventIntakeEventRepository(transactions, eventTriggerTimingSupplier);
     }
 
     @Bean

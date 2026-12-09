@@ -558,6 +558,11 @@ without pod restart.
   arriving `MATCH` event, capped by `max_due_at = first_event_at + 10 min` so continuous edits still flush after 10 min.
 - **Per-unit cooldown & rate caps:** at least **10 minutes** between two triggered job starts for the same unit
   (`last_triggered_at + 10 min`), at most **6** triggered runs per unit per hour, and at most **30** per hour fleet-wide.
+- **Where the values are set (PO rule 2026-12-02 01:00, build `policy_change_event_trigger__timing_settings`):** the 90 s / 10 min /
+  10 min / 6 / 30 values above, the `01:45`–`03:00` blackout and the pre-window guard from minute 45 are the *shipped and loosest*
+  values; a `security_admin` can only make each stricter (Operations > Event trigger > Timing, or `nexus-cli event-trigger-timing-set`;
+  table `event_trigger_timing_setting`, V367, audited), a looser value needs a Product Owner decision, and a change applies within a
+  minute. The job-claim backstop for the blackout (`JooqJobLeaseDao`) still uses the shipped `01:45`–`03:00`.
 - **Dirty coalescing while running (max backlog = 1):** if a new `MATCH` event arrives *after* `active_job_started_at`
   while `active_job_id` is running, set `dirty = true` (at most one follow-up run after completion + cooldown, never a
   queue of N).

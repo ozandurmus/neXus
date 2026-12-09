@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -13,6 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventTriggerSetting
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventTriggerSettingsStore.Row;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
@@ -65,10 +67,19 @@ public final class EventTriggerSettingsService {
 
     private final EventTriggerSettingsStore store;
     private final SecurityAdminCheck securityAdmin;
+    private final Supplier<EventTriggerTiming> timing;
 
+    /** With the shipped timing values (the blackout and the guard of the decision service stay at their defaults). */
     public EventTriggerSettingsService(EventTriggerSettingsStore store, SecurityAdminCheck securityAdmin) {
+        this(store, securityAdmin, () -> EventTriggerTiming.DEFAULTS);
+    }
+
+    /** @param timing the timing values in force (the cached reader of {@link EventTriggerTimingService}) */
+    public EventTriggerSettingsService(EventTriggerSettingsStore store, SecurityAdminCheck securityAdmin,
+            Supplier<EventTriggerTiming> timing) {
         this.store = Objects.requireNonNull(store, "store");
         this.securityAdmin = Objects.requireNonNull(securityAdmin, "securityAdmin");
+        this.timing = Objects.requireNonNull(timing, "timing");
     }
 
     /** The stored switches; the unreadable snapshot (null maps) when the table cannot be read or has no GLOBAL row. */
@@ -123,12 +134,15 @@ public final class EventTriggerSettingsService {
     }
 
     /**
-     * The backup blackout and pre-window guard values read by {@link EventTriggerSubmitDecisionService}. V291's
-     * {@code event_trigger_settings} carries only on/off rows, no value column, so until a migration adds one this answers the
-     * defaults (01:45 to 03:00, guard from minute 45); a configured override supplier replaces them (recorded gap).
+     * The backup blackout and pre-window guard values read by {@link EventTriggerSubmitDecisionService}: the stored timing values
+     * (V367, {@code event_trigger_timing_setting}) read through the timing service's 60-second cache, or the shipped values (01:45
+     * to 03:00, guard from minute 45) with no row and on any read failure.
      */
     public EventTriggerSubmitDecisionService.WindowSettings windowSettings() {
-        return EventTriggerSubmitDecisionService.WindowSettings.DEFAULTS;
+        EventTriggerTiming inForce = timing.get();
+        if (inForce == null) return EventTriggerSubmitDecisionService.WindowSettings.DEFAULTS;
+        return new EventTriggerSubmitDecisionService.WindowSettings(
+                inForce.blackoutStart(), inForce.blackoutEnd(), inForce.guardStartMinute());
     }
 
     private boolean isSecurityAdmin(String actorFingerprint) {

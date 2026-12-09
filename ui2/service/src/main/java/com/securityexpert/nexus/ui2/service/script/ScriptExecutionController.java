@@ -229,7 +229,8 @@ public final class ScriptExecutionController {
     }
 
     /**
-     * The Script Execution settings (V338): how many days a run's captured output is kept. Readable by whoever reads
+     * The Script Execution settings (V338): how many days a run's captured output is kept, the scheduler catch-up window
+     * and the timeout a new script starts with. Readable by whoever reads
      * scripts ({@code script_read}); the literal {@code settings} segment wins over {@code /api/v2/scripts/{id}} in Spring's
      * pattern order, and the route table lists it explicitly.
      */
@@ -239,9 +240,10 @@ public final class ScriptExecutionController {
     }
 
     /**
-     * Stores the output retention ({@code script_write}: security_admin, never the replay viewer or a machine session).
-     * A value outside 1..365, not a whole number or missing is refused with a 400 naming the allowed range; a value equal
-     * to the stored one is a no-op 200 that writes no audit row.
+     * Stores any subset of the three settings ({@code script_write}: security_admin, never the replay viewer or a machine
+     * session). A value outside its range, not a whole number or null is refused with a 400 naming the allowed range, a
+     * catch-up window above the contract's 3600 s with {@code CATCH_UP_WINDOW_ABOVE_CONTRACT}; a body that names none of
+     * the keys is {@code SETTINGS_REQUIRED}; values equal to the stored ones are a no-op 200 that writes no audit row.
      */
     @PutMapping("/api/v2/scripts/settings")
     public ResponseEntity<Map<String, Object>> putSettings(
@@ -255,7 +257,7 @@ public final class ScriptExecutionController {
             return error(400, "BODY_REQUIRED", "Request body is required");
         }
         ScriptExecutionService.SettingsOutcome outcome =
-                service.updateOutputRetentionDays(body.get("output_retention_days"), actor(request));
+                service.updateExecutionSettings(body, actor(request));
         if (outcome instanceof ScriptExecutionService.SettingsOutcome.Refused refused) {
             return error(refused.status(), refused.code(), refused.message());
         }
@@ -271,6 +273,14 @@ public final class ScriptExecutionController {
         out.put("default_output_retention_days", view.defaultOutputRetentionDays());
         out.put("min_output_retention_days", view.minOutputRetentionDays());
         out.put("max_output_retention_days", view.maxOutputRetentionDays());
+        out.put("catch_up_window_seconds", view.catchUpWindowSeconds());
+        out.put("default_catch_up_window_seconds", view.defaultCatchUpWindowSeconds());
+        out.put("min_catch_up_window_seconds", view.minCatchUpWindowSeconds());
+        out.put("max_catch_up_window_seconds", view.maxCatchUpWindowSeconds());
+        out.put("default_timeout_seconds", view.defaultTimeoutSeconds());
+        out.put("shipped_default_timeout_seconds", view.defaultDefaultTimeoutSeconds());
+        out.put("min_default_timeout_seconds", view.minDefaultTimeoutSeconds());
+        out.put("max_default_timeout_seconds", view.maxDefaultTimeoutSeconds());
         out.put("stored", view.stored());
         out.put("updated_at", view.updatedAt() == null ? null : view.updatedAt().toString());
         return out;

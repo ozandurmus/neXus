@@ -507,11 +507,13 @@ public final class JooqScriptRepository implements ScriptRepository {
     public static final String SETTINGS_ACTION = "script_write";
 
     private static final String SETTINGS_SELECT =
-            "select output_retention_days, updated_at, updated_by from script_execution_settings where settings_id = 'default'";
+            "select output_retention_days, catch_up_window_seconds, default_timeout_seconds, updated_at, updated_by "
+                    + "from script_execution_settings where settings_id = 'default'";
 
     private static ScriptExecutionSettings toSettings(Record row) {
         Timestamp at = row.get("updated_at", Timestamp.class);
         return new ScriptExecutionSettings(row.get("output_retention_days", Integer.class),
+                row.get("catch_up_window_seconds", Integer.class), row.get("default_timeout_seconds", Integer.class),
                 at == null ? null : at.toInstant(), row.get("updated_by", String.class));
     }
 
@@ -521,17 +523,39 @@ public final class JooqScriptRepository implements ScriptRepository {
     }
 
     @Override
-    public ScriptExecutionSettings writeOutputRetentionDays(int days, String actorFingerprint) {
-        if (!ScriptExecutionSettings.isAllowedDays(days)) {
+    public ScriptExecutionSettings writeExecutionSettings(Integer outputRetentionDays, Integer catchUpWindowSeconds,
+            Integer defaultTimeoutSeconds, String actorFingerprint) {
+        if (outputRetentionDays == null && catchUpWindowSeconds == null && defaultTimeoutSeconds == null) {
+            throw new IllegalArgumentException("at least one script execution setting is required");
+        }
+        if (outputRetentionDays != null && !ScriptExecutionSettings.isAllowedDays(outputRetentionDays)) {
             throw new IllegalArgumentException("output_retention_days must be between "
                     + ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS + " and "
                     + ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS);
         }
+        if (catchUpWindowSeconds != null && !ScriptExecutionSettings.isAllowedCatchUpWindowSeconds(catchUpWindowSeconds)) {
+            throw new IllegalArgumentException("catch_up_window_seconds must be between "
+                    + ScriptExecutionSettings.MIN_CATCH_UP_WINDOW_SECONDS + " and "
+                    + ScriptExecutionSettings.MAX_CATCH_UP_WINDOW_SECONDS);
+        }
+        if (defaultTimeoutSeconds != null && !ScriptExecutionSettings.isAllowedDefaultTimeoutSeconds(defaultTimeoutSeconds)) {
+            throw new IllegalArgumentException("default_timeout_seconds must be between "
+                    + ScriptExecutionSettings.MIN_DEFAULT_TIMEOUT_SECONDS + " and "
+                    + ScriptExecutionSettings.MAX_DEFAULT_TIMEOUT_SECONDS);
+        }
         return auditedTransactionBoundary.inTransaction(actorFingerprint, SETTINGS_ACTION, dsl -> {
-            dsl.execute("insert into script_execution_settings(settings_id, output_retention_days, updated_at, updated_by) "
-                    + "values ('default', {0}, now(), {1}) on conflict (settings_id) do update set "
-                    + "output_retention_days = excluded.output_retention_days, updated_at = now(), "
-                    + "updated_by = excluded.updated_by", days, actorFingerprint);
+            // A value left out keeps the stored one (coalesce on the update) or the shipped default on a first insert.
+            dsl.execute("insert into script_execution_settings(settings_id, output_retention_days, catch_up_window_seconds, "
+                    + "default_timeout_seconds, updated_at, updated_by) values ('default', "
+                    + "coalesce(cast({0} as integer), " + ScriptExecutionSettings.DEFAULT_OUTPUT_RETENTION_DAYS + "), "
+                    + "coalesce(cast({1} as integer), " + ScriptExecutionSettings.DEFAULT_CATCH_UP_WINDOW_SECONDS + "), "
+                    + "coalesce(cast({2} as integer), " + ScriptExecutionSettings.DEFAULT_DEFAULT_TIMEOUT_SECONDS + "), "
+                    + "now(), {3}) on conflict (settings_id) do update set "
+                    + "output_retention_days = coalesce(cast({0} as integer), script_execution_settings.output_retention_days), "
+                    + "catch_up_window_seconds = coalesce(cast({1} as integer), script_execution_settings.catch_up_window_seconds), "
+                    + "default_timeout_seconds = coalesce(cast({2} as integer), script_execution_settings.default_timeout_seconds), "
+                    + "updated_at = now(), updated_by = excluded.updated_by",
+                    outputRetentionDays, catchUpWindowSeconds, defaultTimeoutSeconds, actorFingerprint);
             return toSettings(dsl.fetchOne(SETTINGS_SELECT));
         });
     }

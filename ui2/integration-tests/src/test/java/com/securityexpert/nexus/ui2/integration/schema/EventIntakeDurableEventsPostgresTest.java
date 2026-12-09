@@ -92,6 +92,39 @@ class EventIntakeDurableEventsPostgresTest {
     }
 
     @Test
+    void theDebounceFollowsTheTimingInForceAndTheShippedValuesReproduceTodaysDueTimes() throws Exception {
+        var fixture = Ui2PostgresFixture.create("evt_debounce_timing");
+        fixture.runFlyway();
+        try (var closing = fixture) {
+            var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var timing = new java.util.concurrent.atomic.AtomicReference<>(
+                    com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming.DEFAULTS);
+            var store = new JooqEventIntakeEventRepository(tx, timing::get);
+
+            // The shipped values: 90 s quiet, 10 min maximum.
+            assertEquals(TriggerOutcome.DEBOUNCING, store.record(install(SRC_A, T0, KEY_1), KillSwitchState.ALL_OPEN).triggerOutcome());
+            var shipped = store.summaries(T0).get(SRC_A).scope();
+            assertEquals(T0.plusSeconds(90), shipped.triggerDueAt());
+            assertEquals(T0.plusSeconds(600), shipped.maxDueAt());
+
+            // A stricter timing (300 s quiet, 30 min maximum) is read for the next event of another source.
+            timing.set(new com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming(105, 180, 45, 300, 1800, 600, 6, 30));
+            assertEquals(TriggerOutcome.DEBOUNCING, store.record(install(SRC_B, T0, KEY_2), KillSwitchState.ALL_OPEN).triggerOutcome());
+            var slow = store.summaries(T0).get(SRC_B).scope();
+            assertEquals(T0.plusSeconds(300), slow.triggerDueAt());
+            assertEquals(T0.plusSeconds(1800), slow.maxDueAt());
+
+            // The same source's next event extends from the stored window under the timing now in force.
+            String third = "hmac-sha256:" + "c".repeat(64);
+            store.record(install(SRC_B, T0.plusSeconds(100), third), KillSwitchState.ALL_OPEN);
+            var extended = store.summaries(T0).get(SRC_B).scope();
+            assertEquals(T0, extended.firstEventAt());
+            assertEquals(T0.plusSeconds(400), extended.triggerDueAt());
+            assertEquals(T0.plusSeconds(1800), extended.maxDueAt());
+        }
+    }
+
+    @Test
     void aSuccessfulInstallWithTheSwitchOnDebouncesAndTheDueTimeIsCappedAtTenMinutes() throws Exception {
         var e = env("evt_debounce");
         try (var closing = e.fixture()) {
