@@ -51,7 +51,7 @@ def test_nightly_full_and_ephemeral_isolation_manifests():
 def test_integration_cleanup_and_fail_closed_result(tmp_path, failure):
     checkout = tmp_path / "checkout"
     (checkout / "tools" / "delivery").mkdir(parents=True)
-    for name in ("hosta_integration.sh", "hosta_integration_remote.py"):
+    for name in ("hosta_integration.sh", "hosta_integration_remote.py", "hosta_ssh.sh"):
         shutil.copyfile(ROOT / "tools" / "delivery" / name, checkout / "tools" / "delivery" / name)
     config = tmp_path / "home/.config/nexus"
     config.mkdir(parents=True)

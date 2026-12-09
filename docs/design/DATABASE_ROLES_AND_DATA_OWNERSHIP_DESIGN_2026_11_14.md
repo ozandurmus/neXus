@@ -1,12 +1,15 @@
 # Least-Privilege Database Roles and Data Ownership per Module
 
 - **Status**: `DRAFT` (the document stays a draft until the PO freezes it; the implementation progress below is a fact about the repository, not a freeze)
-- **Date**: 2026-11-14 (rollout status and §6–§7 added 2026-11-16; Step 0 / `V261` built 2026-11-20)
-- **Rollout status (2026-11-20)**: PO decision 2026-11-16 fixed the direction (per-module database users with least privilege first, working with the database in the cluster or on a separate server; the network egress rule comes later). **Step 1 (`M2` = `V242`) and Step 0 (`M1` = `V261`) are `IMPLEMENTED` + `AUTOMATED_VALIDATED`** (migrations `V242` and `V261`, integration tests `DatabaseRoleGrantMatrixIntegrationTest` and `DatabaseRoleStep0TriggerAndViewIntegrationTest`, architecture test `ModuleDatabaseOwnershipArchTest`, plus removal of `UI2_DB_MIGRATE_USER_FILE` / `UI2_DB_MIGRATE_PASSWORD_FILE` and addition of explicit `items: [app-user, app-password]` on `deploy/ui2/52-worker-deployment.yaml`). **Next step is Step 2 (switching `ui2-packet-analysis` to `ui2_packet_analysis`)**, which requires an out-of-band HOST-A / DBA action to provision a login password on `ui2_packet_analysis` and create Kubernetes Secret `ui2-db-packet-analysis` before switching `secretName` in `58-packet-analysis-deployment.yaml` (exact steps in §4.2 Step 2 and §6.6). Steps 2–6 remain `PLANNED`; no workload uses a module role yet, and no credential or connection changed. What Step 1 and Step 0 built: §6. The external-database case: §7.
+- Freeze candidate 2026-12-09: all freeze questions answered by the PO 2026-12-09; awaiting the PO freeze after review
+- **Date**: 2026-11-14 (rollout status and §6–§7 added 2026-11-16; Step 0 / `V261` built 2026-11-20; freeze-candidate sync, live state, PO Q1–Q4 & D1–D4 answers, and §8 added 2026-12-09)
+- **Rollout status (2026-12-09)**: PO decision 2026-11-16 fixed the direction (per-module database users with least privilege first, working with the database in the cluster or on a separate server; the network egress rule comes later), and PO decisions D1–D4 (2026-12-07) and Q1–Q4 (2026-12-09) settled the target topology, role set, cutover order, and freeze questions. **In the repository**, Step 1 (`M2` = `V242`), Step 0 (`M1` = `V261`), and the Phase 2 Step 5 grant refresh (`V363`, covering `V256`–`V362`) are `IMPLEMENTED` + `AUTOMATED_VALIDATED`. **As live (2026-12-09, read live by the orchestrator, counts only)**: Flyway `V363` is applied, but **NO module role exists live** (`pg_roles` has only `ui2_app` and `ui2_migrate`), because module roles are created only by `create-app-role.sh` at database start and `ui2-db-0` has not restarted since `V242` (about 28 days); every grant in `V242`/`V261`/`V363` was therefore skipped with a `NOTICE`, and all **26** application connections use `ui2_app` while **4** use `ui2_migrate`. **Next step is Step 2 (first cutover: `ui2-packet-analysis`)**, which must first create the eleven `NOLOGIN` roles without restarting `ui2-db-0` (§6.3 statements, run by the agent on HOST-A under the 2026-09-24 decision, PO approval once) and run `SELECT ui2_apply_module_role_grants();`, before provisioning `ui2_packet_analysis`'s credential and Secret. Steps 2–7 remain `PLANNED`; no workload uses a module role yet. As-built and live state: §6. External database: §7. Freeze checklist: §8.
 - **Backlog Item**: `ui2_database_roles_and_data_ownership`
 - **Related Contracts & Designs**:
   - `docs/design/MODULE_POD_RUNTIME_CONTRACT.md` (`FROZEN`)
+  - `docs/design/OVERWATCH_MODULE_STRUCTURE_CONTRACT.md` (`FROZEN`, §1.3 security-boundary honesty clause, §5 reserved `ui2-change`)
   - `docs/design/MODULE_PER_POD_PLAN.md` (`APPROVED`)
+  - `docs/design/MODULE_INDEPENDENCE_PHASE2_2026_12_07.md` (`DRAFT`, PO decisions D1–D7 2026-12-07)
   - `docs/design/UI2_CONFIGURATION_MICROSERVICE_ARCHITECTURE.md` (`DRAFT`)
   - `docs/design/UI2_COMPLIANCE_MICROSERVICE_ARCHITECTURE.md` (`DRAFT`)
 
@@ -64,9 +67,9 @@ Per `docs/design/MODULE_POD_RUNTIME_CONTRACT.md` (`FROZEN`), `V128__module_endpo
   - Explicit `SECURITY DEFINER` RPC functions called by `service`: `audit_machine_session_event(...)` (`V21`, called from `com.securityexpert.nexus.ui2.service.auth.MachineSessionService`) and `audit_report_download(...)` (`V121`, called from `com.securityexpert.nexus.ui2.service.report.ReportDownloadAuditWriter`).
 - **Implication for least-privilege roles**: Because all 16 audit functions are `SECURITY DEFINER` owned by `ui2_migrate`, runtime module roles require **zero** privileges on `audit_log` or `audit_redaction_policy` for triggers on their domain tables to succeed. Only `ui2_service` (for the Audit Log UI via `com.securityexpert.nexus.ui2.persistence.audit.JooqAuditLogRepository`) and `ui2_scheduler` (for `com.securityexpert.nexus.ui2.service.notification.NotificationForwarder` / `NotificationMailRouter` polling `audit_log`) require `SELECT ON audit_log`.
 
-### 1.4 Exhaustive Table & Repository Inventory by Plane (All 135 Active Tables)
+### 1.4 Exhaustive Table & Repository Inventory by Plane (Baseline `V1`–`V211`)
 
-Every SQL/jOOQ query across `ui2/persistence`, `ui2/service`, `ui2/worker`, `ui2/job-engine`, and `ui2/packet-analysis` was mapped to its exact Java repository/service class and runtime module.
+Every SQL/jOOQ query across `ui2/persistence`, `ui2/service`, `ui2/worker`, `ui2/job-engine`, and `ui2/packet-analysis` at `V1`–`V211` was mapped to its exact Java repository/service class and runtime module below. Tables created in `V214`–`V252` were incorporated into `V242` and `V261` (§6.1, §6.6). **For every table created since `V253` (`V256`–`V362`, 65 tables), do not duplicate the list here**: the single authoritative ownership and grant list lives in the header of `ui2/service/src/main/resources/db/migration/V363__module_role_grants_since_v253_and_support_bundle_module.sql` and its machine-readable mirror `ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv` (enforced by `ModuleRoleGrantDecisionFenceTest`), with the PO's 2026-12-09 placement decisions recorded in §8.3.
 
 #### Plane A — Schema Migration & Audit Plane (2 tables + `flyway_schema_history`)
 
@@ -274,20 +277,28 @@ Every SQL/jOOQ query across `ui2/persistence`, `ui2/service`, `ui2/worker`, `ui2
 
 Every database object (`TABLE`, `VIEW`, `SEQUENCE`, `FUNCTION`, `TYPE`) in schema `public` remains **owned by `ui2_migrate`**. No runtime login role owns any schema object or holds `CREATE` on `SCHEMA public`. This guarantees that even a fully compromised runtime pod cannot execute `ALTER TABLE`, `DROP TABLE`, `TRUNCATE`, `CREATE TRIGGER`, or `GRANT` privileges to other roles.
 
-| PostgreSQL Role | Attributes | Kubernetes Workload(s) | Purpose |
-| :--- | :--- | :--- | :--- |
-| `ui2_migrate` | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` | `05-flyway-bootstrap.yaml` (`ui2-flyway-bootstrap` Job only) | Schema owner (`public`), Flyway migrations (`flyway_schema_history`), owner of all `SECURITY DEFINER` triggers, views, and functions |
-| `ui2_service` | `LOGIN` (no DDL, no `BYPASSRLS`) | `50-service-deployment.yaml` (`ui2-service`), `59-advisory-fetch-cronjob.yaml` | HTTP UI/API gateway, operator authentication/RBAC, pseudonymization, job submission, sanitizer, topology, reports, device lifecycle admin |
-| `ui2_policy` | `LOGIN` (no DDL, no `BYPASSRLS`) | `57-policy-deployment.yaml` (`ui2-policy`) | Policy collection worker (`cp_policy_collect`, `pan_policy_collect`) |
-| `ui2_packet_analysis` | `LOGIN` (no DDL, no `BYPASSRLS`) | `58-packet-analysis-deployment.yaml` (`ui2-packet-analysis`) | Packet Analysis worker (`packet_analysis_run`) & retention pruner; **zero access to `devices`, `endpoints`, `credentials`, or network trust tables** |
-| `ui2_backup` | `LOGIN` (no DDL, no `BYPASSRLS`) | `ui2-backup` Deployment (Step 2 pod split) | Backup & canary workers (10 capabilities) + `RetentionPruningService` + `OrphanArtefactPurger` |
-| `ui2_inventory` | `LOGIN` (no DDL, no `BYPASSRLS`) | `ui2-inventory` Deployment (Step 3 pod split) | Confirmation, inventory collection, discovery enumeration (15 capabilities) |
-| `ui2_diagnostics` | `LOGIN` (no DDL, no `BYPASSRLS`) | `ui2-diagnostics` Deployment (Step 4 pod split) | Diagnostics, system log collection, crash detection, path validation (7 capabilities) + `SystemLogRetentionPruner` |
-| `ui2_failover` | `LOGIN` (no DDL, no `BYPASSRLS`) | `ui2-failover` Deployment (Step 5 pod split) | Failover readiness, cluster failover execution, PAN config sync, dispatch reconciliation, resume expiry |
-| `ui2_configuration` | `LOGIN` (no DDL, no `BYPASSRLS`) | `54-configuration-deployment.yaml` (`ui2-configuration`) | Configuration collection (`*_configuration_collect`), deviation indexing, `ClusterDiffTask` |
-| `ui2_compliance` | `LOGIN` (no DDL, no `BYPASSRLS`) | `55-compliance-deployment.yaml` (`ui2-compliance`) | Compliance evaluation & `ComplianceWarmup`; **zero access to `credentials` or `endpoint_admission`** |
-| `ui2_scheduler` | `LOGIN` (no DDL, no `BYPASSRLS`) | `ui2-scheduler` Deployment (Step 8 pod split) | Scheduled job producers, `JobReconciler`, `NotificationForwarder`, `NotificationMailRouter` |
-| `ui2_worker_general` | `LOGIN` (no DDL, no `BYPASSRLS`) | `52-worker-deployment.yaml` (`ui2-worker`) | Transitional fallback role for `ui2-worker` while `fallback_enabled = true` for unmigrated worker modules; retired once Steps 2–8 complete |
+**Alignment with PO decisions of 2026-12-07 (`MODULE_INDEPENDENCE_PHASE2_2026_12_07.md` §3 and §5, D1–D3) and `OVERWATCH_MODULE_STRUCTURE_CONTRACT.md` (§1.3, §5):**
+- **D1 (`ui2_scheduler`)**: `ui2_scheduler` is the dedicated role for the future `ui2-scheduler` pod (Phase 2 Step 8: recurring producers, reconciler, notifications; zero device credentials).
+- **D2 (separate `ui2_failover` and `ui2_diagnostics`; `ui2_worker_general` retires)**: `ui2_failover` and `ui2_diagnostics` are separate roles for two separate pods (Phase 2 Step 9), isolating class 1 failover writes from class 0 diagnostics readers and separating drains. `ui2_worker_general` is strictly transitional and retires (`ALTER ROLE ui2_worker_general NOLOGIN`) when the general worker retires after Phase 2 Step 9.
+- **D3 (reserved `ui2_change`)**: `ui2_change` is reserved for the future `ui2-change` write unit (`NEVER_GENERAL`, every class 3/4 write including policy rule changes/installs and static route R1; `OVERWATCH_MODULE_STRUCTURE_CONTRACT.md` §5). It is **not** in `ui2_apply_module_role_grants()` or `create-app-role.sh` today and stays `NOLOGIN` with **zero grants** until its dedicated PO decision record, FROZEN write contract, per-literal command gate, and real-environment validation exist (Phase 2 Step 11).
+- **Roles in `ui2_apply_module_role_grants()` today vs planned**: The eleven runtime roles (`ui2_service`, `ui2_policy`, `ui2_packet_analysis`, `ui2_backup`, `ui2_inventory`, `ui2_diagnostics`, `ui2_failover`, `ui2_configuration`, `ui2_compliance`, `ui2_scheduler`, `ui2_worker_general`) are in `ui2_apply_module_role_grants()` (`V363`) and in `create-app-role.sh` (`deploy/ui2/10-configmap.yaml`) today. Outside that function: `ui2_migrate` is the schema owner; `ui2_script_runner` is managed by `ui2_apply_script_runner_role_grants()` (`V258`, also listed in `create-app-role.sh`, plus `SELECT ON event_trigger_settings` in `V363`); and `ui2_change` is planned/reserved only (zero grants). None of the module roles exist live in `pg_roles` yet as of 2026-12-09 (§6).
+
+| PostgreSQL Role | Attributes | Grant Function Status | Kubernetes Workload(s) | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `ui2_migrate` | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` | Schema owner (exists live) | `05-flyway-bootstrap.yaml` (`ui2-flyway-bootstrap` Job only, PO Q1) | Schema owner (`public`), Flyway migrations (`flyway_schema_history`), owner of all `SECURITY DEFINER` triggers, views, and functions |
+| `ui2_service` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `50-service-deployment.yaml` (`ui2-service`), `59-advisory-fetch-cronjob.yaml` | HTTP UI/API gateway, operator authentication/RBAC, pseudonymization, job submission, sanitizer, topology, reports, device lifecycle admin |
+| `ui2_policy` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `57-policy-deployment.yaml` (`ui2-policy`) | Policy collection worker (`cp_policy_collect`, `pan_policy_collect`); read credentials only |
+| `ui2_packet_analysis` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `58-packet-analysis-deployment.yaml` (`ui2-packet-analysis`) | Packet Analysis worker (`packet_analysis_run`) & retention pruner; **zero access to `devices`, `endpoints`, `credentials`, or network trust tables** |
+| `ui2_backup` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `ui2-backup` Deployment (live pod, owns its `module_runtime_control` row) | Backup & canary workers (10 capabilities) + `RetentionPruningService` + `OrphanArtefactPurger` + class 1 `RB.x` |
+| `ui2_inventory` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `ui2-inventory` Deployment (planned, Phase 2 Step 7) | Confirmation, inventory collection, discovery enumeration (15 capabilities), lifecycle |
+| `ui2_diagnostics` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `ui2-diagnostics` Deployment (planned, Phase 2 Step 9, **PO D2**) | Diagnostics, support bundles, system log collection, SNMP, crash detection, path validation, static route R0 preview + `SystemLogRetentionPruner` |
+| `ui2_failover` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `ui2-failover` Deployment (planned, Phase 2 Step 9, **PO D2**) | Failover readiness and class 1 cluster failover execution, PAN config sync, dispatch reconciliation, resume expiry |
+| `ui2_configuration` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `54-configuration-deployment.yaml` (`ui2-configuration`; DB collection in Phase 2 Step 7) | Configuration collection (`*_configuration_collect`), deviation indexing, `ClusterDiffTask` |
+| `ui2_compliance` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `55-compliance-deployment.yaml` (`ui2-compliance`; `ComplianceWarmup` in Phase 2 Step 7) | Compliance evaluation & `ComplianceWarmup`; **zero access to `credentials` or `endpoint_admission`** |
+| `ui2_scheduler` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today | `ui2-scheduler` Deployment (planned, Phase 2 Step 8, **PO D1**) | Scheduled job producers, `JobReconciler`, `NotificationForwarder`, `NotificationMailRouter`; zero device credentials |
+| `ui2_worker_general` | `LOGIN` (no DDL, no `BYPASSRLS`) | In `ui2_apply_module_role_grants()` today (transitional) | `52-worker-deployment.yaml` (`ui2-worker`) | Transitional fallback role while `fallback_enabled = true` for unmigrated worker modules; **retires (`NOLOGIN`) with the general worker after Phase 2 Step 9 (PO D2)** |
+| `ui2_script_runner` | `LOGIN` (no DDL, no `BYPASSRLS`) | Separate: `ui2_apply_script_runner_role_grants()` (`V258`) + `V363` `event_trigger_settings` | `61-script-runner-deployment.yaml` (`ui2-script-runner`; absent live until broker Secrets exist) | Script execution broker and ephemeral `script-exec` jobs |
+| `ui2_change` | `NOLOGIN` (reserved, zero grants) | **Planned / reserved only** (not in grant function or hook; **PO D3**) | `ui2-change` (`NEVER_GENERAL`, Phase 2 Step 11, not built) | Reserved for future class 3/4 writes (policy rule changes/installs, static route R1); **no grants until the write contract is FROZEN** (`OVERWATCH_MODULE_STRUCTURE_CONTRACT.md` §5) |
 
 ### 2.2 Prerequisite Trigger Refactoring (`SECURITY INVOKER` -> `SECURITY DEFINER`)
 
@@ -328,7 +339,8 @@ Before revoking cross-module grants, a preparatory Flyway migration MUST alter t
 Legend:
 - `S` = `SELECT`, `I` = `INSERT`, `U` = `UPDATE`, `U(cols)` = column-restricted `UPDATE`, `D` = `DELETE`, `-` = No privilege.
 - `ui2_migrate` owns all objects and retains full DDL/DML privileges.
-- `ui2_worker_general` (not shown as a separate column to keep width readable) receives the union of worker columns (`policy`, `backup`, `inventory`, `diagnostics`, `failover`, `configuration`) ONLY while `fallback_enabled = true`, and **never** receives `packet_analysis` or `service`-only (`sessions`, `local_credentials`, `rbac_*`, `sanitize_*`) privileges once `policy` and `packet_analysis` are disabled in fallback.
+- `ui2_worker_general` (not shown as a separate column to keep width readable) receives the union of worker columns (`backup`, `inventory`, `diagnostics`, `failover`, `configuration`, plus `scheduler` while `JobReconciler` runs in the general worker) ONLY while `fallback_enabled = true`, and **never** receives `service`-only (`sessions`, `local_credentials`, `rbac_*`, `sanitize_*`) privileges. Per **PO decision Q2 (2026-12-09)**, `policy_*` and `packet_analysis_*` privileges are revoked from `ui2_worker_general` at the `ui2-policy` cutover (no 30-day fallback).
+- **Post-`V253` tables (one owner per fact)**: The tables below cover the `V1`–`V211` design baseline (`V214`–`V252` are in `V242`/`V261`, §6.1 and §6.6). For every table created since `V253` (`V256`–`V362`, 65 tables), the authoritative ownership and grant matrix is in `ui2/service/src/main/resources/db/migration/V363__module_role_grants_since_v253_and_support_bundle_module.sql` and `ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv` (with the PO 2026-12-09 placement adjustments recorded in §8.3).
 
 #### 2.3.1 Plane A & B — Audit, Job Queue & Runtime Control Grants
 
@@ -579,7 +591,7 @@ Where a worker module needs a small read-only projection of another plane's data
 2. **`v_compliance_device_evidence`** (for `ui2_compliance` while `compliance` reads from DB before HTTP cutover):
    - Exposes only the read-only compliance evaluation inputs across `devices`, `device_platform_facts`, `device_inventory_run`, `device_inventory_ha`, `device_lifecycle_read`, and `device_configuration_run` without granting `ui2_compliance` access to `endpoints`, `credentials`, or raw `backup_artefact` rows.
 3. **`v_active_pseudonym_lookup`** (for `ui2_packet_analysis` masked report projection):
-   - If `PacketAnalysisWorkerTask` delegates pseudonym minting to `ui2-service` over internal HTTP (see §2.5.2), `ui2_packet_analysis` needs only `SELECT ON v_active_pseudonym_lookup` (or zero DB access to `pseudonym_registry`).
+   - Installed in `V261` as a read-only projection view. Per **PO decision Q3 (2026-12-09)**, `ui2_packet_analysis` **keeps `SELECT, INSERT` (append-only)** on `pseudonym_registry`; proxying pseudonym minting through `ui2-service` (and narrowing `ui2_packet_analysis` to `v_active_pseudonym_lookup` only) is deferred as a later hardening.
 
 #### 2.5.2 Internal ClusterIP HTTP APIs Between Microservices
 
@@ -624,10 +636,9 @@ Instead of a single `ui2-db` Secret mounted into every pod, we split database cr
 ### 3.2 Mandatory Fixes to Existing Kubernetes Mounts
 
 1. **Remove `migrate-user` and `migrate-password` from `50-service-deployment.yaml` and `52-worker-deployment.yaml`**:
-   - Currently, both `50-service-deployment.yaml` and `52-worker-deployment.yaml` set `UI2_DB_MIGRATE_USER_FILE: /run/secrets/ui2-db/migrate-user` and `UI2_DB_MIGRATE_PASSWORD_FILE: /run/secrets/ui2-db/migrate-password` and mount the entire `ui2-db` Secret without `items:`.
-   - `05-flyway-bootstrap.yaml` (`ui2-flyway-bootstrap`) is already the dedicated Kubernetes Job that runs Flyway migrations before application rollout.
-   - In `50-service-deployment.yaml`, set `UI2_MIGRATIONS_ENABLED: "false"` (or verify `flyway_schema_history` read-only via a `SECURITY DEFINER` function `ui2_schema_version_check(expected_version text) RETURNS boolean`) and remove `UI2_DB_MIGRATE_USER_FILE` / `UI2_DB_MIGRATE_PASSWORD_FILE`.
-   - In `52-worker-deployment.yaml`, remove `UI2_DB_MIGRATE_USER_FILE` and `UI2_DB_MIGRATE_PASSWORD_FILE` immediately (workers never run Flyway).
+   - `52-worker-deployment.yaml` was hardened in Step 0 (`V261`, §6.6): `UI2_DB_MIGRATE_USER_FILE` / `UI2_DB_MIGRATE_PASSWORD_FILE` were removed and `items: [app-user, app-password]` was added.
+   - `05-flyway-bootstrap.yaml` (`ui2-flyway-bootstrap`) is the dedicated Kubernetes Job that runs Flyway migrations before application rollout.
+   - Per **PO decision Q1 (2026-12-09)**, `05-flyway-bootstrap.yaml` becomes the **sole** holder of `ui2-db-migrate` credentials: in `50-service-deployment.yaml` (at the `ui2-service` cutover, §4.2 Step 5), set `UI2_MIGRATIONS_ENABLED: "false"`, remove `UI2_DB_MIGRATE_USER_FILE` and `UI2_DB_MIGRATE_PASSWORD_FILE`, and verify schema readiness read-only via `SELECT public.ui2_schema_version_check(...)` using `ui2_service` (already implemented in `MigrationStartupRunner`, §6.6).
 2. **Explicit `items:` Projection on Every Secret Volume**:
    - Every Deployment's `volumes:` block mounts only its dedicated secret (`secretName: ui2-db-<module>`) with explicit `items:` mapping `user` -> `app-user` and `password` -> `app-password` (preserving backward compatibility with `UI2_DB_USER_FILE=/run/secrets/ui2-db/app-user` and `UI2_DB_PASSWORD_FILE=/run/secrets/ui2-db/app-password` in `DatabaseConfiguration` and `Ui2WorkerMain`):
    ```yaml
@@ -643,15 +654,14 @@ Instead of a single `ui2-db` Secret mounted into every pod, we split database cr
              path: app-password
    ```
 
-### 3.3 Zero-Downtime Secret Rotation Procedure
+### 3.3 Secret Rotation Procedure (Single-Role Restart — PO Q4 2026-12-09)
 
-Because PostgreSQL authenticates connections only at TCP/TLS session establishment (`HikariCP` pool connection creation) and each module has its own independent PostgreSQL login role (`ui2_<module>`), rotating a module's database password never affects any other module pod:
+Because PostgreSQL authenticates connections only at TCP/TLS session establishment (`HikariCP` pool connection creation) and each module has its own independent PostgreSQL login role (`ui2_<module>`), rotating a module's database password never affects any other module pod. Per **PO decision Q4 (2026-12-09)**, rotation uses a single rollout restart of the affected module Deployment; **dual-slot `_a`/`_b` login roles are not used**:
 
-1. **Generate new secret material** for target role `ui2_<module>` (minimum 32 bytes CSPRNG base64url).
-2. **Apply password in PostgreSQL** using `create-module-roles.sh` (or `ALTER ROLE ui2_<module> WITH PASSWORD ...` executed inside `ui2-db-0` via local socket as `ui2_migrate` / `postgres`). Existing pooled connections in `ui2-<module>` remain open and valid.
-3. **Update Kubernetes Secret `ui2-db-<module>`** (`kubectl apply` or secret manager sync).
-4. **Roll the single Deployment** (`kubectl rollout restart deployment/ui2-<module>`) so new pods start with the new password and old connections drain cleanly via `module_runtime_control.drain_requested`.
-5. **For zero-restart / dual-password rotation (optional hardening)**: Each module role can be backed by a group role `ui2_<module>_role` (which holds all `GRANT`s and matches `ui2_current_role_module()` via `pg_has_role(current_user, 'ui2_<module>_role', 'MEMBER')`) and two alternating login slots `ui2_<module>_a` and `ui2_<module>_b` (`IN ROLE ui2_<module>_role`). Rotation simply enables the inactive slot (`ALTER ROLE ui2_<module>_b LOGIN PASSWORD ...`), updates `ui2-db-<module>` (`user: ui2_<module>_b`), rolls the deployment, and sets `ALTER ROLE ui2_<module>_a NOLOGIN`.
+1. **Generate new secret material** for target role `ui2_<module>` (minimum 32 bytes CSPRNG base64url, generated on HOST-A; values never leave the host).
+2. **Apply password in PostgreSQL** (`ALTER ROLE ui2_<module> WITH PASSWORD ...` executed inside `ui2-db-0` via local socket as `postgres`, or by the DBA on an external server). Existing pooled connections in `ui2-<module>` remain open and valid until recycled.
+3. **Update Kubernetes Secret `ui2-db-<module>`** on HOST-A (`kubectl apply` / secret sync).
+4. **Roll the single Deployment** (`kubectl rollout restart deployment/ui2-<module>`) so the replacement pod starts with the new password and old connections drain cleanly via `module_runtime_control.drain_requested`.
 
 ---
 
@@ -663,17 +673,25 @@ Every step is additive or switches **one deployment at a time** while `ui2_app` 
 
 ```mermaid
 flowchart LR
-    S0["Step 0: Trigger SECURITY DEFINER + Views (M1)"] --> S1["Step 1: Create Module Roles + Grant Matrix (M2)"]
-    S1 --> S2["Step 2: Switch ui2-packet-analysis"]
-    S2 --> S3["Step 3: Switch ui2-policy"]
-    S3 --> S4["Step 4: Switch ui2-service + Drop Migrate Mount"]
-    S4 --> S5["Step 5: Switch Worker Pods + Enable RLS (M3)"]
-    S5 --> S6["Step 6: Revoke & NOLOGIN Shared ui2_app (M4)"]
+    S0["Step 0: Triggers + Views (V261)"] --> S1["Step 1: Roles + Grants (V242/V363)"]
+    S1 --> S2["Step 2: Create 11 NOLOGIN + Switch packet_analysis"]
+    S2 --> S3["Step 3: Switch policy + Revoke policy/PA from general"]
+    S3 --> S4["Step 4: Switch backup"]
+    S4 --> S5["Step 5: Switch service (drop migrate) then general"]
+    S5 --> S6["Step 6: Switch future split pods + RLS (M3)"]
+    S6 --> S7["Step 7: Revoke ui2_app (M4) + Retire general"]
 ```
 
 ### 4.2 Step-by-Step Rollout with Dry-Run and Rollback
 
-> Migration numbers: the four new migrations are written M1..M4 here. Their Flyway version numbers are assigned when they are built; V212..V215 are already used by other work (2026-11-14 review). **`M2` is `V242`** (built 2026-11-16, §6) and **`M1` is `V261`** (built 2026-11-20, §6.6); `M3` and `M4` are not assigned yet.
+> **Migration numbers**: the four new migrations are written M1..M4 here. **`M2` is `V242`** (built 2026-11-16, §6), **`M1` is `V261`** (built 2026-11-20, §6.6), and **`V363`** refreshed `ui2_apply_module_role_grants()` for `V256`–`V362` (2026-12-09, §6.7); `M3` (RLS) and `M4` (`ui2_app` revocation) are not assigned yet.
+>
+> **Cutover order & governance rules (Phase 2 Step 6 and Q6/Q7/Q9, `MODULE_INDEPENDENCE_PHASE2_2026_12_07.md` §§4–5)**:
+> - **Live pod order (Phase 2 Step 6)**: `ui2-packet-analysis` → `ui2-policy` → `ui2-backup` → `ui2-service` (Flyway moves exclusively to `05-flyway-bootstrap` Job; `ui2-service` loses the migrate Secret per PO Q1) → `ui2-worker` (`ui2_worker_general`).
+> - **New/split pods (Phase 2 Q6)**: every newly split pod (`ui2-inventory`, `ui2-configuration` collector, `ui2-compliance` warmup, `ui2-scheduler`, `ui2-failover`, `ui2-diagnostics`) starts on `ui2_app` first and switches to its dedicated module role in a separate rollout; Hikari pool cuts wait until live Hikari wait metrics are read.
+> - **Credential provisioning (Phase 2 Q7)**: the agent provisions each role's password and Kubernetes Secret on HOST-A under the 2026-09-24 decision; secret values never leave the host; PO approval is required **once per role**.
+> - **Authorization reference (Phase 2 Q9)**: one opaque authorization reference per DB role switch.
+> - **Reversibility**: every switch is reversible in `< 60 s` by pointing the Deployment's database Secret volume back at `ui2-db` (`ui2_app`) and rolling the Deployment.
 
 #### Step 0 — Refactor Cross-Domain Triggers to `SECURITY DEFINER` & Create Read Views (`M1` = `V261`)
 - **Status (2026-11-20)**: `IMPLEMENTED` + `AUTOMATED_VALIDATED`; `REAL_ENV_VALIDATED` pending. Built as `V261__module_role_security_definer_triggers_and_views.sql`, Java interface split (`DeviceReadRepository`, `DeviceInventoryWriteRepository`, `DeviceAdminRepository`), `ModuleDatabaseOwnershipArchTest`, `DatabaseRoleStep0TriggerAndViewIntegrationTest`, and `52-worker-deployment.yaml` secret-mount hardening (§6.6).
@@ -699,66 +717,66 @@ flowchart LR
 - **Rollback**:
   - All pods are still running as `ui2_app`; revoking grants from `ui2_<module>` has zero runtime effect.
 
-#### Step 2 — Switch `ui2-packet-analysis` to `ui2_packet_analysis` (Highest-Isolation Pilot)
-- **Status (2026-11-20)**: `PLANNED` (Next rollout step; gated on HOST-A / DBA credential provisioning after `V261` lands on the live database).
+#### Step 2 — Create Live `NOLOGIN` Roles & Switch `ui2-packet-analysis` to `ui2_packet_analysis` (First Cutover)
+- **Status (2026-12-09)**: `PLANNED` (Next rollout step; gated on PO freeze of this document and PO approval per Q7/Q9).
 - **Exact HOST-A / DBA Prerequisite & Cutover Steps**:
-  1. **Dry-run and apply `V261` on the live database**:
-     - Inside `ui2-db-0` (or external PostgreSQL as `ui2_migrate`), test `V261__module_role_security_definer_triggers_and_views.sql` inside `BEGIN; ... ROLLBACK;`, then let `V261` apply through the normal Flyway rollout (`05-flyway-bootstrap.yaml`).
-     - Confirm `SELECT ui2_apply_module_role_grants();` returns `0` and `SELECT ui2_schema_version_check('259');` returns `true`.
-  2. **Provision login password and connection limit for `ui2_packet_analysis` (out-of-band on HOST-A / DBA)**:
-     - Generate a fresh 32-byte CSPRNG password (`PA_DB_PASS="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"`) on HOST-A (never in git).
-     - As PostgreSQL superuser (`postgres` inside `ui2-db-0` or external DBA):
-       ```sql
-       ALTER ROLE ui2_packet_analysis LOGIN PASSWORD '<PA_DB_PASS>' CONNECTION LIMIT 4;
-       ```
-     - Create the per-module Kubernetes Secret `ui2-db-packet-analysis` in namespace `ui2` on HOST-A:
-       ```sh
-       kubectl -n ui2 create secret generic ui2-db-packet-analysis \
-         --from-literal=app-user=ui2_packet_analysis \
-         --from-literal="app-password=${PA_DB_PASS}" \
-         --dry-run=client -o yaml | kubectl apply -f -
-       ```
+  1. **Create the eleven `NOLOGIN` module roles without restarting `ui2-db-0` (2026-12-09 live prerequisite)**:
+     - Because `ui2-db-0` has not restarted since `V242`, no module role exists live in `pg_roles` and all grants in `V242`/`V261`/`V363` were skipped with a `NOTICE` (§6.7).
+     - Executed by the agent on HOST-A under the 2026-09-24 decision (PO approval once; no database restart): run the eleven `CREATE ROLE ... NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` statements from §6.3 as `postgres` inside `ui2-db-0`, then as `ui2_migrate` run `SELECT ui2_apply_module_role_grants();` and confirm it returns `0`.
+  2. **Provision login password and Kubernetes Secret for `ui2_packet_analysis` (Phase 2 Q7/Q9)**:
+     - With PO approval for `ui2_packet_analysis` and one opaque authorization reference: generate a fresh 32-byte CSPRNG password on HOST-A (values never leave the host), run `ALTER ROLE ui2_packet_analysis LOGIN PASSWORD '<PA_DB_PASS>'` as `postgres` inside `ui2-db-0` (or external DBA; connection limit sized per Phase 2 Q6 once Hikari metrics are read), and create Kubernetes Secret `ui2-db-packet-analysis` (`app-user=ui2_packet_analysis`, `app-password`) in namespace `ui2`.
   3. **Switch `58-packet-analysis-deployment.yaml` and manifest tests**:
-     - Update `deploy/ui2/20-secret.yaml` (stub metadata for `ui2-db-packet-analysis`, no secret data) and `deploy/ui2/58-packet-analysis-deployment.yaml` volume `db-credentials` from `secretName: ui2-db` to `secretName: ui2-db-packet-analysis` (keeping `items: [app-user, app-password]`), and update `tools/tests/test_ui2_deployment_manifests.py` (`test_packet_analysis_worker_is_low_priority_bounded_and_isolated` and secret count check).
+     - Update `deploy/ui2/20-secret.yaml` (stub metadata for `ui2-db-packet-analysis`, no secret data) and `deploy/ui2/58-packet-analysis-deployment.yaml` volume `db-credentials` from `secretName: ui2-db` to `secretName: ui2-db-packet-analysis` (keeping `items: [app-user, app-password]`), and update `tools/tests/test_ui2_deployment_manifests.py`.
      - Roll `deployment/ui2-packet-analysis`.
 - **Dry-Run & Verification**:
   - Check `pg_stat_activity WHERE usename = 'ui2_packet_analysis'` to confirm active HikariCP connections.
   - Check `module_runtime_control WHERE module = 'packet_analysis'` to verify `owner_heartbeat_at` advances and `pool_active` / `pool_idle` update cleanly.
-  - Run an `aiview` synthetic packet analysis run and retention prune; confirm zero `42501` (`insufficient_privilege`) errors in PostgreSQL logs.
+  - Run an `aiview` synthetic packet analysis run and retention prune (confirming append-only `pseudonym_registry` access per PO Q3); confirm zero `42501` (`insufficient_privilege`) errors in PostgreSQL logs.
 - **Rollback**:
-  - Revert `58-packet-analysis-deployment.yaml` `secretName` back to `ui2-db` (`ui2_app`) and run `kubectl rollout undo deployment/ui2-packet-analysis`.
+  - Point `58-packet-analysis-deployment.yaml` `secretName` back to `ui2-db` (`ui2_app`) and roll `deployment/ui2-packet-analysis`.
 
-#### Step 3 — Switch `ui2-policy` to `ui2_policy`
+#### Step 3 — Switch `ui2-policy` to `ui2_policy` (and Revoke `policy_*`/`packet_analysis_*` from `ui2_worker_general`)
 - **Action**:
-  1. Update `deploy/ui2/57-policy-deployment.yaml` volume `db-secret` from `secretName: ui2-db` to `secretName: ui2-db-policy`.
-  2. Roll `deployment/ui2-policy`.
+  1. Provision `ui2_policy` login password and Secret `ui2-db-policy` on HOST-A (PO approval once per role, opaque authorization reference per Q7/Q9; values never leave the host).
+  2. Update `deploy/ui2/57-policy-deployment.yaml` volume `db-credentials` from `secretName: ui2-db` to `secretName: ui2-db-policy` and roll `deployment/ui2-policy`.
+  3. Per **PO decision Q2 (2026-12-09)**, revoke `policy_*` and `packet_analysis_*` privileges from `ui2_worker_general` at the policy cutover (no 30-day fallback).
 - **Dry-Run & Verification**:
-  - Confirm `pg_stat_activity WHERE usename = 'ui2_policy'` is active and `module_runtime_control WHERE module_id = 'policy'` heartbeats advance.
+  - Confirm `pg_stat_activity WHERE usename = 'ui2_policy'` is active and `module_runtime_control WHERE module = 'policy'` heartbeats advance.
   - Trigger a read-only policy collection job on masked device `FW-TANGO-04` and verify `policy_snapshot`, `policy_rule_history` (via `SECURITY DEFINER` trigger `fn_capture_policy_rule_history`), and `jobs` updates succeed with zero `42501` errors.
 - **Rollback**:
-  - Revert `57-policy-deployment.yaml` `secretName` to `ui2-db` and roll back `deployment/ui2-policy`.
+  - Point `57-policy-deployment.yaml` `secretName` back to `ui2-db` (`ui2_app`) and roll `deployment/ui2-policy`.
 
-#### Step 4 — Switch `ui2-service` to `ui2_service` & Remove `migrate-password` Mount from Service/Worker
+#### Step 4 — Switch `ui2-backup` to `ui2_backup`
 - **Action**:
-  1. Ensure `05-flyway-bootstrap.yaml` mounts `ui2-db-migrate`.
-  2. Update `50-service-deployment.yaml` to mount `ui2-db-service` (`user` -> `app-user`, `password` -> `app-password`) and remove `UI2_DB_MIGRATE_USER_FILE` and `UI2_DB_MIGRATE_PASSWORD_FILE` (using `ui2_schema_version_check` at startup to verify migration state without `ui2_migrate` credentials).
-  3. Update `52-worker-deployment.yaml` to mount `ui2-db-worker-general` and remove `UI2_DB_MIGRATE_USER_FILE` and `UI2_DB_MIGRATE_PASSWORD_FILE`.
+  1. Provision `ui2_backup` login password and Secret `ui2-db-backup` on HOST-A (PO approval once per role, opaque authorization reference per Q7/Q9; values never leave the host).
+  2. Update the `ui2-backup` Deployment volume from `secretName: ui2-db` to `secretName: ui2-db-backup` (`items: [app-user, app-password]`) and roll `deployment/ui2-backup`.
+- **Dry-Run & Verification**:
+  - Confirm `pg_stat_activity WHERE usename = 'ui2_backup'` is active and `module_runtime_control WHERE module = 'backup'` heartbeats advance.
+  - Verify a backup/retention pass completes with zero `42501` errors in PostgreSQL logs.
+- **Rollback**:
+  - Point `ui2-backup` `secretName` back to `ui2-db` (`ui2_app`) and roll `deployment/ui2-backup`.
+
+#### Step 5 — Switch `ui2-service` to `ui2_service` (Drop Migrate Secret), then `ui2-worker` to `ui2_worker_general`
+- **Action** (executed in order: `ui2-service` first, then `ui2-worker`):
+  1. **Flyway exclusively on bootstrap Job (PO Q1 2026-12-09)**: ensure `05-flyway-bootstrap.yaml` is the sole holder of `ui2-db-migrate`.
+  2. **Switch `ui2-service`**: provision `ui2_service` password and Secret `ui2-db-service` on HOST-A (Q7/Q9). Update `50-service-deployment.yaml` (and `59-advisory-fetch-cronjob.yaml`) to mount `ui2-db-service` (`items: [app-user, app-password]`), set `UI2_MIGRATIONS_ENABLED: "false"`, and remove `UI2_DB_MIGRATE_USER_FILE` / `UI2_DB_MIGRATE_PASSWORD_FILE` so `ui2-service` verifies schema readiness read-only via `ui2_schema_version_check`. Roll `deployment/ui2-service`.
+  3. **Switch `ui2-worker` (`general`)**: provision `ui2_worker_general` password and Secret `ui2-db-worker-general` on HOST-A (Q7/Q9). Update `52-worker-deployment.yaml` (already stripped of migrate mounts in Step 0, §6.6) to mount `ui2-db-worker-general` and roll `deployment/ui2-worker`.
 - **Dry-Run & Verification**:
   - Verify `kubectl exec deploy/ui2-service -- ls /run/secrets/ui2-db` lists only `app-user` and `app-password` (no `migrate-password`).
-  - Verify `pg_stat_activity WHERE usename IN ('ui2_service', 'ui2_worker_general')` accounts for 100% of active connections and `pg_stat_activity WHERE usename = 'ui2_app'` is `0`.
+  - Verify `pg_stat_activity` shows active connections under `ui2_packet_analysis`, `ui2_policy`, `ui2_backup`, `ui2_service`, and `ui2_worker_general`, and `pg_stat_activity WHERE usename = 'ui2_app'` is `0` across all live workloads.
 - **Rollback**:
-  - Revert `50-service-deployment.yaml` and `52-worker-deployment.yaml` volume mounts to `ui2-db`.
+  - Point `50-service-deployment.yaml` and/or `52-worker-deployment.yaml` back to `secretName: ui2-db` (`ui2_app`) and roll the affected Deployment.
 
-#### Step 5 — Switch Split Worker Deployments (`backup`, `inventory`, `diagnostics`, `failover`, `configuration`, `compliance`, `scheduler`) & Enable RLS (`M3`)
+#### Step 6 — Switch Future Split Deployments (`inventory`, `configuration`, `compliance`, `scheduler`, `failover`, `diagnostics`) & Enable RLS (`M3`)
 - **Action**:
-  1. As each worker module deployment (`ui2-backup`, `ui2-inventory`, `ui2-diagnostics`, `ui2-failover`, `ui2-configuration`, `ui2-compliance`, `ui2-scheduler`) is rolled out per `MODULE_PER_POD_PLAN.md` Steps 2–8, mount its dedicated `ui2-db-<module>` Secret.
+  1. **New pods start on `ui2_app` first (Phase 2 Q6)**: as each unit splits or gains DB ownership in Phase 2 Steps 7–9 (`ui2-inventory`, `ui2-configuration`, `ui2-compliance`, `ui2-scheduler` [D1], `ui2-failover` and `ui2-diagnostics` [D2]), the new pod starts on `ui2_app` during its ownership transfer soak, and then switches to its dedicated `ui2-db-<module>` Secret in a **separate rollout** (with PO approval once per role and one opaque authorization reference per switch per Q7/Q9).
   2. Ship `M3__enable_shared_table_rls.sql` enabling Row-Level Security on `jobs`, `job_steps`, `job_step_attempt`, `module_runtime_control`, and `runtime_task_lease` (§2.4).
 - **Dry-Run & Verification**:
-  - Before enabling `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, run a dry-run query comparing `SELECT count(*) FROM jobs WHERE ui2_job_module(capability_id) = 'none'` (must be `0`, proving every capability maps to a known module).
+  - Before enabling `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, verify `SELECT count(*) FROM jobs WHERE ui2_job_module(capability_id) IS NULL` is `0` (C-3 support bundles mapped to `diagnostics` in `V363`).
 - **Rollback**:
-  - `ALTER TABLE jobs DISABLE ROW LEVEL SECURITY;` (and on `job_steps`, `job_step_attempt`, `module_runtime_control`, `runtime_task_lease`) takes effect instantaneously without restarting pods.
+  - Any pod switch rolls back by pointing `secretName` back to `ui2-db`. RLS rollback (`ALTER TABLE ... DISABLE ROW LEVEL SECURITY;`) takes effect instantaneously without restarting pods.
 
-#### Step 6 — Revoke Grants and Disable Shared `ui2_app` Role (`M4`)
+#### Step 7 — Revoke Grants and Disable Shared `ui2_app` Role (`M4`) & Retire `ui2_worker_general`
 - **Action**:
   1. Verify for 7 continuous days that `SELECT count(*) FROM pg_stat_activity WHERE usename = 'ui2_app'` is `0`.
   2. Ship `M4__revoke_legacy_ui2_app.sql`:
@@ -768,11 +786,11 @@ flowchart LR
      REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM ui2_app;
      ALTER ROLE ui2_app NOLOGIN;
      ```
-  3. Once all worker modules have `fallback_enabled = false` in `module_runtime_control`, scale down `ui2-worker` (`general`) and set `ALTER ROLE ui2_worker_general NOLOGIN`.
+  3. Once all worker modules have `fallback_enabled = false` in `module_runtime_control` (after Phase 2 Step 9, D2), retire `ui2-worker` (`general`) and set `ALTER ROLE ui2_worker_general NOLOGIN`.
 - **Dry-Run**:
   - Check `pg_stat_statements` / connection logs to confirm zero login attempts by `ui2_app`.
 - **Rollback**:
-  - Re-run `M2` grants to `ui2_app` and `ALTER ROLE ui2_app LOGIN`.
+  - Re-apply grants to `ui2_app` and `ALTER ROLE ui2_app LOGIN`.
 
 ### 4.3 Automated Architecture & Integration Tests
 
@@ -818,7 +836,7 @@ Add `DatabaseRoleGrantMatrixIntegrationTest` in `ui2/integration-tests`:
 | **R-1** | **Unconverted `SECURITY INVOKER` trigger fails with `42501` when a worker updates a shared table** (e.g. `jobs.state` firing `ui2_failover_job_failure` when `ui2_policy` completes a job). | High (if missed) | High (job completion fails) | We identified all 9 cross-domain `SECURITY INVOKER` triggers in §2.2. Step 0 (`M1`) converts all 9 to `SECURITY DEFINER SET search_path = pg_catalog, public` before any grants are restricted, and `DatabaseRoleGrantMatrixIntegrationTest` tests `UPDATE jobs SET state = ...` under every worker role. |
 | **R-2** | **`JooqDeviceRepository.deleteDevice(UUID)` called from a non-service role** or shared helper method. | Low | Medium | Split `JooqDeviceRepository` into `DeviceReadRepository` (workers) and `DeviceAdminRepository` (`service` only) in Step 0, enforced by `ModuleDatabaseOwnershipArchTest`. |
 | **R-3** | **Connection count (`max_connections`) growth on PostgreSQL (`ui2-db`)** as 10 module pods each open their own HikariCP pool under their own role. | Medium | Medium | Bound per-role connection limits via `ALTER ROLE ui2_<module> CONNECTION LIMIT <N>` matching `MODULE_PER_POD_PLAN.md` pool budgets (`service`: 16, `policy`: 6, `packet_analysis`: 4, `backup`: 6, `inventory`: 8, `diagnostics`: 6, `failover`: 6, `configuration`: 6, `compliance`: 4, `scheduler`: 4, `migrate`: 2 -> total 68, well below PostgreSQL `max_connections = 200`). |
-| **R-4** | **`ui2-worker` (`general`) transitional pod still requires multi-module grants until Steps 2–8 of `MODULE_PER_POD_PLAN.md` finish.** | Certain | Low | `ui2_worker_general` immediately drops `service`-only tables (`sessions`, `local_credentials`, `rbac_*`, `sanitize_*`, `topology_*`, `report_run`) and already-split modules (`packet_analysis_*`, `policy_*`). As each remaining module splits into its own Deployment, its tables are revoked from `ui2_worker_general`. |
+| **R-4** | **`ui2-worker` (`general`) transitional pod still requires multi-module grants until Phase 2 Steps 7–9 finish.** | Certain | Low | `ui2_worker_general` drops `service`-only tables (`sessions`, `local_credentials`, `rbac_*`, `sanitize_*`, `topology_*`, `report_run`), and per **PO decision Q2 (2026-12-09)** `policy_*` and `packet_analysis_*` privileges are revoked from `ui2_worker_general` at the `ui2-policy` cutover (no 30-day fallback). As each remaining module splits into its own Deployment, its tables are revoked from `ui2_worker_general` until `general` retires (D2). |
 | **R-5** | **Startup ordering if `ui2-service` starts before `05-flyway-bootstrap` finishes** once `migrate-password` is removed from `50-service-deployment.yaml`. | Medium | Low | Add an `initContainer` (`wait-for-migrations`) or startup probe in `50-service-deployment.yaml` that calls `SELECT ui2_schema_version_check('<expected_version>')` as `ui2_service` and waits until `05-flyway-bootstrap` completes. |
 
 ### 5.2 Effort Estimate
@@ -833,20 +851,28 @@ Add `DatabaseRoleGrantMatrixIntegrationTest` in `ui2/integration-tests`:
 
 ### 5.3 Product Owner Questions for Contract Freeze
 
+All four questions were answered by the Product Owner on 2026-12-09 (poll in the orchestrator session); the body of this document (§2.3, §2.5.1, §3.2, §3.3, §4.2, §5.1, §6.1) has been updated to match.
+
 1. **Q1 — Flyway Execution Authority (`05-flyway-bootstrap` vs `ui2-service` boot)**:
    - Currently both `05-flyway-bootstrap.yaml` AND `ui2-service` (`MigrationStartupRunner`) mount `migrate-password` and run Flyway. Confirm that we should make `05-flyway-bootstrap.yaml` the **sole** holder of `ui2-db-migrate` credentials and remove `migrate-user`/`migrate-password` from `50-service-deployment.yaml` (with `ui2-service` verifying schema readiness read-only via `ui2_schema_version_check`)?
+   - **PO decision 2026-12-09:** **YES** — the bootstrap Job (`05-flyway-bootstrap.yaml`) is the only holder of the migrate credential; `ui2-service` verifies schema readiness read-only via `ui2_schema_version_check`.
 2. **Q2 — Immediate Revocation of `packet_analysis` and `policy` from `ui2_worker_general`**:
    - Since `ui2-policy` (`57-policy-deployment.yaml`) and `ui2-packet-analysis` (`58-packet-analysis-deployment.yaml`) are already deployed as separate pods, can we immediately exclude `packet_analysis_*` and `policy_*` write grants from the transitional `ui2_worker_general` role in Step 2/3, or do you want `ui2_worker_general` to retain fallback grants for `policy` until 30 days of split soak?
+   - **PO decision 2026-12-09:** **REVOKE AT CUTOVER** — `policy_*` and `packet_analysis_*` privileges leave `ui2_worker_general` at the policy cutover (no 30-day fallback).
 3. **Q3 — `pseudonym_registry` Write Access for `ui2_packet_analysis`**:
    - Today `PacketAnalysisWorkerTask` can mint deterministic pseudonyms in `pseudonym_registry` (`SELECT, INSERT`) if a capture introduces an unseen host token. Should `ui2_packet_analysis` retain `SELECT, INSERT` on `pseudonym_registry` (append-only; `UPDATE`/`DELETE` are already revoked), or should pseudonym minting be proxied exclusively through `ui2-service` so `ui2_packet_analysis` has `SELECT`-only access?
+   - **PO decision 2026-12-09:** **KEEP** — `ui2_packet_analysis` keeps `SELECT, INSERT` (append-only) on `pseudonym_registry`; proxying through `ui2-service` is a later hardening.
 4. **Q4 — Secret Rotation Mechanism (Single Role Restart vs Dual-Slot `_a`/`_b` Login Roles)**:
    - Is rolling the single affected module Deployment (`kubectl rollout restart deployment/ui2-<module>`) upon password rotation sufficient for our operational SLO, or should we implement the dual-slot (`ui2_<module>_a` / `ui2_<module>_b` inheriting `ui2_<module>_role`) pattern in §3.3 from day one?
+   - **PO decision 2026-12-09:** **RESTART** — password rotation is one rollout restart of that module's Deployment (`kubectl rollout restart deployment/ui2-<module>`); no dual-slot `_a`/`_b` roles.
 
 ---
 
-## 6. Step 1 As Built (2026-11-16)
+## 6. As Built and Live State (`V242`, `V261`, `V363`)
 
-Status: `IMPLEMENTED` + `AUTOMATED_VALIDATED`. Nothing in this step changes runtime behavior: no workload credential, connection, Secret or Deployment changed, `ui2_app` keeps every privilege it had, and no existing object was altered.
+**As live (2026-12-09, read live by the orchestrator, counts only):** Flyway `V363` is applied on the live database, but **no module role exists live** (`pg_roles` contains only `ui2_app` and `ui2_migrate`). Module roles are created only by the `create-app-role.sh` start hook (`deploy/ui2/10-configmap.yaml`) at database start, and `ui2-db-0` has not restarted since `V242` (about 28 days); every grant in `V242`, `V261`, and `V363` was therefore skipped with a `NOTICE`. All **26** application connections use `ui2_app` and **4** use `ui2_migrate`. Per `OVERWATCH_MODULE_STRUCTURE_CONTRACT.md` §1.3, modules therefore do not yet form a database security boundary live. **Consequence for the plan:** Step 2 (first cutover, §4.2) MUST first create the eleven `NOLOGIN` roles without a database restart (the same statements as §6.3, run by the agent on HOST-A under the 2026-09-24 decision, PO approval once) and then run `SELECT ui2_apply_module_role_grants();` before provisioning any login credential or switching a Deployment.
+
+Status (repository): `IMPLEMENTED` + `AUTOMATED_VALIDATED` for Step 1 (`V242`), Step 0 (`V261`), and the Phase 2 Step 5 grant refresh (`V363`). Nothing in these steps changes runtime behavior: no workload credential, connection, Secret or Deployment changed, `ui2_app` keeps every privilege it had, and no existing object was altered.
 
 ### 6.1 What was built, and where it differs from §4.2 Step 1
 
@@ -856,7 +882,7 @@ Status: `IMPLEMENTED` + `AUTOMATED_VALIDATED`. Nothing in this step changes runt
 | Roles | Eleven roles: `ui2_service`, `ui2_policy`, `ui2_packet_analysis`, `ui2_backup`, `ui2_inventory`, `ui2_diagnostics`, `ui2_failover`, `ui2_configuration`, `ui2_compliance`, `ui2_scheduler`, `ui2_worker_general`. **The migration does not create them**: role creation is cluster-wide and `ui2_migrate` is `NOCREATEROLE` (and on a separate server the DBA owns roles, §7). They are created `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, with no password, by the in-cluster hook (`deploy/ui2/10-configmap.yaml`, `create-app-role.sh`, second block) or by the DBA (§6.3). A role missing when `V242` runs is skipped with a `NOTICE`; the hook re-applies the grants at every database start once the function exists, and `SELECT ui2_apply_module_role_grants();` does the same by hand. |
 | Grants | 571 (table, role) grants over 155 of the 157 tables, plus the 13 column-level `UPDATE` grants on `module_runtime_control`, the `endpoint_permit_epoch` / `failover_schedule_ledger_id_seq` / `local_break_glass_event_event_id_seq` / `local_password_history_history_id_seq` sequence grants, `EXECUTE` on the audit RPC and the failover-lease helper functions, `USAGE` on `public`, `CONNECT` on the database. `flyway_schema_history` and `audit_redaction_policy` stay schema-owner-only. `TRUNCATE`, `REFERENCES`, `TRIGGER` are never granted; no role owns an object or may create one. |
 | Source of the matrix | §2.3, **intersected with what `ui2_app` holds today**: a module role never holds a privilege `ui2_app` lacks (the test proves it). Cells that exceeded `ui2_app` were not granted: `service` `DELETE` on `ldap_settings`, `report_run`, `topology_link_override`, `backup_deviation_record`, `cp_device_archive`, `credential_failure_alert`, `ha_pair_identity`, `failover_resume`, `pan_config_sync`; `UPDATE` on `sanitize_vault_entry`, `topology_snapshot`, `topology_conflict`, `cluster_member_diff`, `backup_endpoint_ineligibility`; `INSERT`/`DELETE` on `backup_policy`, `notification_settings`; the matching `backup`/`inventory`/`configuration`/`worker_general` cells on `cp_device_archive`, `ha_pair_identity`, `cluster_member_diff`, `backup_endpoint_ineligibility`. |
-| `ui2_worker_general` | Not a §2.3 column. Granted the union of the `policy`, `backup`, `inventory`, `diagnostics`, `failover`, `configuration` **and `scheduler`** columns: `JobReconciler` runs inside the general worker today (`Ui2WorkerMain`), so the transitional role needs the scheduler rows too. It gets no `service`, `packet_analysis` or `compliance` privilege. R-4 (immediate removal of `policy_*` from it, Q2) is still open and is a one-line revoke in a later migration. |
+| `ui2_worker_general` | Not a §2.3 column. Granted the union of the `policy`, `backup`, `inventory`, `diagnostics`, `failover`, `configuration` **and `scheduler`** columns: `JobReconciler` runs inside the general worker today (`Ui2WorkerMain`), so the transitional role needs the scheduler rows too. It gets no `service`, `packet_analysis` or `compliance` privilege. Resolved by **PO decision Q2 (2026-12-09)**: `policy_*` and `packet_analysis_*` privileges are revoked from `ui2_worker_general` at the `ui2-policy` cutover (no 30-day fallback), and `ui2_worker_general` retires when the general worker retires (PO D2). |
 | Tables newer than §1.4 | 21 tables created by `V214`–`V230` are not in §2.3. Provisional grants, derived from the repository classes that use them: `service` for all of them; additionally `inventory` on `pan_vsys_zone_set`; `backup`/`configuration`/`diagnostics` `SELECT` on `artefact_store_quota` and `INSERT` on `artefact_store_refusal`; `ui2_worker_general` `S,I,U` on `support_bundle_request`/`support_bundle_item`. Re-verify each at the dry-run of the module's cutover. |
 | In-cluster hook | `create-app-role.sh` gained two blocks: create the eleven roles `NOLOGIN` if missing (never altering an existing one), then, if `ui2_apply_module_role_grants` exists, call it. Both are guarded so that a failure is printed and skipped: step 1 must never stop the database from starting. |
 
@@ -908,6 +934,11 @@ Status: `IMPLEMENTED` + `AUTOMATED_VALIDATED`. Closes Findings F1–F3 from §6.
    - `DatabaseRoleStep0TriggerAndViewIntegrationTest` (`ui2/integration-tests`, PostgreSQL 16): proves every trigger and `SECURITY DEFINER` function has `prosecdef = true`, `search_path = pg_catalog, public`, and `PUBLIC` execute revoked; proves representative writes with triggers enabled (`session_replication_role = origin`) under `ui2_packet_analysis`, `ui2_policy`, `ui2_scheduler` (including `INSERT INTO failover_run`), `ui2_inventory`, `ui2_configuration`, and `ui2_compliance`; proves `LatestEffectiveRunningReader` under `ui2_inventory` via `v_latest_effective_running_config`.
    - `ModuleDatabaseOwnershipArchTest` (`ui2/architecture-tests`): enforces the `DeviceReadRepository` / `DeviceInventoryWriteRepository` / `DeviceAdminRepository` hierarchy, forbids worker/scheduler/job-engine classes from calling `DeviceAdminRepository` methods, and enforces persistence package isolation for `worker.packetanalysis` and service-only persistence packages.
 
+### 6.7 Grant Refresh Since `V253` As Built (2026-12-09, `V363`)
+
+- **Migration `V363__module_role_grants_since_v253_and_support_bundle_module.sql`** (Phase 2 Step 5, PO approval 2026-12-09): replaces `ui2_apply_module_role_grants()` with `V261`'s body plus 103 table rows for the 65 tables created by `V256`–`V362` and nine function rows (`GRANT` only, never `REVOKE`), adds `SELECT ON event_trigger_settings` for `ui2_script_runner` when that role exists, and fixes C-3 by mapping the four `*_support_bundle` capabilities to `diagnostics` in `ui2_job_module()`.
+- **Single owner of the post-`V253` table ownership list**: the header of `V363` and `ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv` (enforced for every later table by `ModuleRoleGrantDecisionFenceTest`). See §8.3 for the PO's 2026-12-09 placement decisions on `overview_attention_settings` and `backup_deviation_settings`.
+
 ---
 
 ## 7. External Database (PostgreSQL Outside the Cluster)
@@ -922,3 +953,29 @@ PO decision 2026-11-16: per-module database users with least privilege come firs
 6. **Credentials stay out of band.** Per-module passwords are set by the DBA and delivered as the per-module Secrets of §3.1 (§6.4); on an external server the rotation of §3.3 also needs the DBA for `ALTER ROLE`.
 7. **Network layer (built 2026-11-16, `IMPLEMENTED`, apply pending).** Kubernetes NetworkPolicy has no deny rule: selecting a pod for Egress cuts everything not listed, and whether `ipBlock 0.0.0.0/0` covers pod and service addresses is up to the network plugin, so an egress rule on every non-database pod could break working connections and is not shipped. In-cluster, the rule is an ingress policy on the database pod (`deploy/ui2/46-database-networkpolicy.yaml`): port 5432 from the service, worker, backup, policy, packet-analysis and the Flyway bootstrap Job only (the pods with a JDBC URL); nothing else is selected, so no other pod loses any reach. It is a separate file, applied by hand after the deploy; rollback is deleting `ui2-db-ingress`. External server: the control is the DBA allowlist of item 3 plus the per-module roles; one optional additive allow (`deploy/ui2/external-db/46-database-egress-allow.yaml.tmpl`, address filled at deploy, never committed) is needed because backup, policy and packet-analysis already have egress policies naming only the in-cluster database pod.
 8. **Same proof.** The integration test of §6.5 runs against any PostgreSQL 16 (`UI2_TEST_JDBC_URL`), so the same matrix is verified on an external server by pointing the test at a disposable instance of the same version; it never needs the production server.
+
+---
+
+## 8. Freeze Checklist
+
+### 8.1 What the Freeze Authorizes (and What It Does Not)
+
+- **Authorizes**:
+  - The target database role set (§2.1: the eleven runtime roles in `ui2_apply_module_role_grants()` including D1 `ui2_scheduler`, D2 separate `ui2_failover` / `ui2_diagnostics` and retiring transitional `ui2_worker_general`, plus `ui2_migrate`, `ui2_script_runner`, and D3 reserved `ui2_change` with zero grants until its write contract is `FROZEN`).
+  - The data-ownership and least-privilege grant model (§2.3–§2.5, `V242`, `V261`, `V363`, and `table-ownership.tsv`, with the §8.3 table placements).
+  - The PO Q1–Q4 design choices (§5.3: `05-flyway-bootstrap` sole migrate-credential holder; immediate revoke of `policy_*`/`packet_analysis_*` from `ui2_worker_general` at policy cutover; `ui2_packet_analysis` keeps append-only `SELECT, INSERT` on `pseudonym_registry`; single-Deployment restart rotation with no `_a`/`_b` roles).
+  - The phased cutover order (§4.2: live pods `packet_analysis` → `policy` → `backup` → `service` → `general`, starting with live creation of the eleven `NOLOGIN` roles without a DB restart; future split pods starting on `ui2_app` and switching in a separate rollout per Q6) and the rollback rule (pointing the Deployment back at the `ui2-db` Secret).
+- **Authorizes NO execution by itself**: freezing this document authorizes **no** credential provisioning, **no** Kubernetes Secret creation, **no** manifest switch, **no** Flyway migration, and **no** device write. Creating the eleven live `NOLOGIN` roles, provisioning each role's credential on HOST-A (values never leaving the host), and switching each Deployment still require explicit PO approval once per role and one opaque authorization reference per switch (Phase 2 Q7, Q9).
+
+### 8.2 What Stays `UNKNOWN`
+
+1. **Per-pod credential-store decryption scoping** (`MODULE_INDEPENDENCE_PHASE2_2026_12_07.md` §7; `OVERWATCH_MODULE_STRUCTURE_CONTRACT.md` §1.3): until solved, DB role separation isolates SQL privileges and blast radius per unit but does not scope credential-store decryption across device-contacting pods (and remains a prerequisite before `ui2-change`).
+2. **TLS to PostgreSQL** (§7 item 4): JDBC `sslmode=verify-full` / `sslrootcert` parameter composition in manifests and whether the connection-pool code passes them without a code change are unverified and deferred to a separate connection-configuration step.
+3. **HikariCP pool sizes and connection-limit cuts** (`MODULE_INDEPENDENCE_PHASE2_2026_12_07.md` Q6): per-pod Hikari wait metrics are not measured yet; no pool cut (and no final `ALTER ROLE ... CONNECTION LIMIT` reduction from R-3's provisional budgets) happens before reading live Hikari wait metrics.
+
+### 8.3 Table Placements Decided by the PO (2026-12-09)
+
+Two post-`V253` tables flagged as package-only placements in `V363` were decided by the Product Owner on 2026-12-09:
+
+1. **`overview_attention_settings` (`V362`) → `platform-shared`** (NOT `policy`): the Home screen is common to all modules. Because `V363` and `ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv` currently record `policy` (reflecting its current repository location in `persistence/changes`), **recorded follow-up (no code, migration, or `.tsv` change in this docs lane)**: a later grant migration and `table-ownership.tsv` update will move `overview_attention_settings` to `platform-shared`, and its repository will leave `persistence/changes`.
+2. **`backup_deviation_settings` (`V355`) → `backup` unit**: confirmed as `V363` and `table-ownership.tsv` already record it (no change required).

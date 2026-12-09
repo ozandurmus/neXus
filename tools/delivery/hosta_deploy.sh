@@ -122,11 +122,12 @@ YIELD_WAIT="${NEXUS_YIELD_WAIT_LIMIT_S:-900}"
 case "$YIELD_WAIT" in ''|*[!0-9]*) echo "NEXUS_YIELD_WAIT_LIMIT_S must be a whole number of seconds" >&2; exit 64 ;; esac
 
 # Failure class 40: never start the deploy (its Flyway migrations) while the platform backup's pg_dump holds the database.
+. "$REPO/tools/delivery/hosta_ssh.sh"
 . "$REPO/tools/delivery/ops/platform_backup_wait.sh"
 wait_platform_backup "$HOST"
 
 for m in "${APPLY[@]:-}"; do
-  [ -n "$m" ] && scp -q "$m" "$HOST:/tmp/$(basename "$m")"
+  [ -n "$m" ] && scp "${HOSTA_SSH_OPTS[@]}" -q "$m" "$HOST:/tmp/$(basename "$m")"
 done
 APPLY_NAMES=""
 for m in "${APPLY[@]:-}"; do [ -n "$m" ] && APPLY_NAMES="$APPLY_NAMES /tmp/$(basename "$m")"; done
@@ -135,7 +136,7 @@ for m in "${APPLY[@]:-}"; do [ -n "$m" ] && APPLY_NAMES="$APPLY_NAMES /tmp/$(bas
 # repository (/opt/nexus.git), which /opt/nexus (run_build.sh's checkout) pulls from. Both belong to the non-login
 # service account `nexus` (docs/operations/HOST_A_RUNBOOK.md §2); the SSH account writes only through sudo -u nexus,
 # so the receiving git process runs as that account.
-git -C "$(dirname "$0")/../.." push -q --receive-pack='sudo -n -u nexus git-receive-pack' "ssh://$HOST/opt/nexus.git" main \
+GIT_SSH_COMMAND="ssh ${HOSTA_SSH_OPTS[*]}" git -C "$(dirname "$0")/../.." push -q --receive-pack='sudo -n -u nexus git-receive-pack' "ssh://$HOST/opt/nexus.git" main \
   || { echo "STOP: push to the host repository failed" >&2; exit 6; }
 
 {
@@ -209,4 +210,4 @@ deployed_sha=$(sed -nE 's/^Done\. Deployed commit: ([0-9a-f]{40}).*/\1/p' /tmp/n
 [ -n "$deployed_sha" ] || deployed_sha=$(git -c safe.directory=/opt/nexus -C /opt/nexus rev-parse HEAD 2>/dev/null || true)
 maybe_rebuild_test_runner_image /opt/nexus "$prev_sha" "$deployed_sha"
 REMOTE
-} | ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$HOST" "LIMIT=$LIMIT SKIP_SECURITY_B64='$SKIP_SECURITY_B64' APPLY_NAMES='$APPLY_NAMES' TARGETS='$TARGETS' PA_BUILD='$PA_BUILD' SX_BUILD='$SX_BUILD' MODULE_E2E='$MODULE_E2E' YIELD_WAIT='$YIELD_WAIT' bash -s"
+} | ssh "${HOSTA_SSH_OPTS[@]}" "$HOST" "LIMIT=$LIMIT SKIP_SECURITY_B64='$SKIP_SECURITY_B64' APPLY_NAMES='$APPLY_NAMES' TARGETS='$TARGETS' PA_BUILD='$PA_BUILD' SX_BUILD='$SX_BUILD' MODULE_E2E='$MODULE_E2E' YIELD_WAIT='$YIELD_WAIT' bash -s"
