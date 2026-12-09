@@ -54,7 +54,10 @@ Wording rules on every surface:
 ### 3.1 Zones
 
 A zone has an opaque id (UUID, never reused), a name (unique, 1-64 characters, no control characters), an optional
-description, an optional role from the template (section 6, for example `DATABASE`), and a list of blocks. A block is
+description, an optional role from the template (section 6, for example `DATABASE`), and a list of blocks. Service-set
+names, descriptions and any other free text that enters the canonical version content hash (3.5) must not contain
+unpaired UTF-16 surrogates (they cannot be represented faithfully as UTF-8, so they are refused at validation, never
+normalized); a zone name is refused the same way at the edit boundary only, so a stored version stays readable. A block is
 an IPv4 or IPv6 CIDR in canonical form (host bits zero; `192.0.2.7/24` is refused, not silently corrected). A single
 address is a `/32` or `/128`. Ranges that are not CIDR are entered as their exact CIDR decomposition, which the screen
 offers and shows before saving.

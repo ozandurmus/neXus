@@ -662,6 +662,7 @@
     "zone_matrix_delivery__first_observed_future_filter": "java_feature",
     "zone_matrix_delivery__evidence_report_stable_order_and_inconsistent_findings": "java_feature",
     "zone_matrix_delivery__publish_gate_fail_closed": "java_feature",
+    "zone_matrix_delivery__name_lone_surrogate": "java_feature",
     "policy_insights_p2__i4_overlap_dimensions": "java_feature",
     "notification__combined_alert_digest": "java_feature",
     "change_tracking__feed_config_deviation_source": "java_feature",

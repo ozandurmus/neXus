@@ -87,6 +87,10 @@ class ZoneMatrixStepTwoTest {
         Refused lines = assertThrows(Refused.class, () -> cell("security-1", db, app, "ALLOW_LISTED", List.of("tcp/22", "TCP/23", "tcp/99999"), "HIGH", ""));
         assertEquals("INVALID_SERVICES", lines.code);
         assertEquals(List.of(1, 2), ((List<?>) lines.details.get("errors")).stream().map(e -> ((Map<?, ?>) e).get("index")).toList());
+        assertEquals("INVALID_SERVICES", assertThrows(Refused.class,
+                () -> cell("security-1", db, app, "ALLOW_LISTED", List.of("app:pan:bad\uD800"), "HIGH", "")).code);
+        assertEquals("INVALID_SERVICE_SET", assertThrows(Refused.class,
+                () -> service.saveServiceSet("security-1", revision(), "bad\uD800", List.of("tcp/443"))).code);
         assertEquals("SERVICE_SET_NOT_FOUND", assertThrows(Refused.class,
                 () -> cell("security-1", db, app, "ALLOW_LISTED", List.of("set:missing"), "HIGH", "")).code);
         assertEquals("INVALID_STATEMENT", assertThrows(Refused.class, () -> cell("security-1", db, app, "PERMIT", List.of(), "HIGH", "")).code);

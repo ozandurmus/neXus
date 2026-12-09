@@ -47,6 +47,11 @@ function RunCell({ run, label }: { readonly run: SummaryRun | null; readonly lab
       {label}: {flagWords(run.state)} · version {run.version_number}
       {run.finished_at ? <> · finished <Ts at={run.finished_at} /></> : run.state === "RUNNING" ? " · running" : <> · finish time <Unknown /></>}
       <RunFailure run={run} />
+      {run.retried_once === true && (
+        <Box data-testid="run-retried-once" sx={{ color: m3.onSurfaceVar }}>
+          Retried once after an earlier run ended without a result
+        </Box>
+      )}
     </Box>
   );
 }

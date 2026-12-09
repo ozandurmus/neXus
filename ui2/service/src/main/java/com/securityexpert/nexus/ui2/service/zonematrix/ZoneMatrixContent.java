@@ -140,6 +140,8 @@ public record ZoneMatrixContent(List<Zone> zones, Matrix matrix) {
             if (!names.add(zone.name().toLowerCase(Locale.ROOT))) throw new Invalid("ZONE_NAME_DUPLICATE", "another zone has this name");
             if (zone.description().length() > MAX_DESCRIPTION || zone.description().chars().anyMatch(c -> Character.isISOControl(c) && c != '\n'))
                 throw new Invalid("INVALID_DESCRIPTION", "description is too long or holds control characters");
+            if (hasUnpairedSurrogate(zone.description()))
+                throw new Invalid("INVALID_DESCRIPTION", "description must not contain an unpaired UTF-16 surrogate");
             if (zone.role() != null && !ROLES.contains(zone.role())) throw new Invalid("INVALID_ROLE", "unknown zone role");
             if (zone.blocks().size() > MAX_BLOCKS_PER_ZONE) throw new Invalid("TOO_MANY_BLOCKS", "at most " + MAX_BLOCKS_PER_ZONE + " blocks in a zone");
         }
@@ -195,6 +197,8 @@ public record ZoneMatrixContent(List<Zone> zones, Matrix matrix) {
                     || confirmed != (cell.confirmedBy() != null && cell.confirmedAt() != null)
                     || !confirmed && (cell.confirmedBy() != null || cell.confirmedAt() != null))
                 throw new Invalid("INVALID_REFERENCE_STATUS", "reference status does not match the reference fields");
+            if (confirmed && (hasUnpairedSurrogate(cell.confirmedBy()) || hasUnpairedSurrogate(cell.confirmedAt())))
+                throw new Invalid("INVALID_REFERENCE_STATUS", "confirmation fields must not contain an unpaired UTF-16 surrogate");
         }
         if (matrix.templateOrigin() != null) {
             validateText(matrix.templateOrigin().name(), "INVALID_TEMPLATE_ORIGIN");
@@ -209,6 +213,8 @@ public record ZoneMatrixContent(List<Zone> zones, Matrix matrix) {
         if (text == null) return;
         if (text.length() > MAX_TEXT || text.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n'))
             throw new Invalid(code, "text is at most " + MAX_TEXT + " characters without control characters");
+        if (hasUnpairedSurrogate(text))
+            throw new Invalid(code, "text must not contain an unpaired UTF-16 surrogate");
     }
 
     // ---------- statements ----------
@@ -294,12 +300,26 @@ public record ZoneMatrixContent(List<Zone> zones, Matrix matrix) {
      */
     static void requireFaithfulName(String name) {
         if (name == null) return;
-        for (int i = 0; i < name.length(); i++) {
-            char c = name.charAt(i);
-            if (Character.isHighSurrogate(c) && i + 1 < name.length() && Character.isLowSurrogate(name.charAt(i + 1))) { i++; continue; }
-            if (Character.isSurrogate(c))
-                throw new Invalid("INVALID_ZONE_NAME", "zone name holds a character that cannot be stored faithfully (an unpaired surrogate)");
+        if (hasUnpairedSurrogate(name))
+            throw new Invalid("INVALID_ZONE_NAME", "zone name must not contain an unpaired UTF-16 surrogate");
+    }
+
+    /**
+     * True when {@code text} contains an unpaired UTF-16 surrogate code unit (high without following low, or low
+     * without preceding high). Unpaired surrogates cannot be encoded faithfully as UTF-8, so they collapse to {@code ?}
+     * and would collide under {@link #sha256()}.
+     */
+    static boolean hasUnpairedSurrogate(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                if (i + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(i + 1))) return true;
+                i++;
+            } else if (Character.isLowSurrogate(c)) {
+                return true;
+            }
         }
+        return false;
     }
 
     /** A refused edit, with a stable code for the API and a reason that never echoes the refused value. */
