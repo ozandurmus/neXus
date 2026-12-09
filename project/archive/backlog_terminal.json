@@ -918,6 +918,24 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__cp_gateway_object_reason",
+      "category": "policy",
+      "title": "Zone matrix names the Check Point gateway object address-list reason (D-1 follow-up)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__glued_ipv6_literal",
+      "category": "ui2",
+      "title": "Masking: an IPv6 literal glued to a label by three colons is masked (M-09, Q9 A)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

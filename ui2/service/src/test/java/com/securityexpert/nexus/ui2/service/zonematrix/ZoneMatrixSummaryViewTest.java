@@ -145,6 +145,12 @@ class ZoneMatrixSummaryViewTest {
                 NAT_VIEW, NOW.minus(Duration.ofDays(2)), NOW.minus(Duration.ofDays(3)), NOW.minus(Duration.ofMinutes(5)), null, null);
     }
 
+    private Finding notEvaluableFindingWithReason(String policy, String uid, String reason) {
+        return new Finding(policy, uid, List.of(), List.of(zoneB + "->" + zoneA), "rule-id-" + uid, 6, RULE_NAME, "sec-1", "Pre rules",
+                List.of("dev-" + policy), "NOT_EVALUABLE", reason, null, List.of(), null, List.of(), List.of(reason),
+                NAT_VIEW, NOW.minus(Duration.ofDays(2)), NOW.minus(Duration.ofDays(3)), NOW.minus(Duration.ofMinutes(5)), null, null);
+    }
+
     /** P-CUR current+complete with two violations, P-STALE stale with one NOT_EVALUABLE, P-INC incomplete with one UNKNOWN, P-NONE failed only. */
     private ZoneMatrixRunService fullFixture() {
         activeVersion();
@@ -172,6 +178,19 @@ class ZoneMatrixSummaryViewTest {
     private <T> T get(Map<String, Object> m, String key) { return (T) m.get(key); }
 
     // ------------------------------------------------------------------ tests
+
+    @Test
+    void theGatewayObjectReasonReachesTheMaskedProjectionAsTheFixedSentenceUnchanged() throws Exception {
+        activeVersion();
+        policy("P-GW", "CP", hoursAgo(1));
+        completeRun("P-GW", "COMPLETE", 0, List.of(
+                notEvaluableFindingWithReason("P-GW", "u-gw", "gateway object address list not marked complete")));
+        var body = ZoneMatrixSummaryView.project(runService().storedSummary(), masked(), ZoneMatrixSummaryView.Query.defaults());
+        String masked = json(body);
+        assertTrue(masked.contains("\"reason\":\"gateway object address list not marked complete\""),
+                "the fixed reason sentence is carried unchanged, not masked and not replaced by the dynamic-object reason");
+        assertFalse(masked.contains("\"reason\":\"dynamic or unsupported object type\""));
+    }
 
     @Test
     void plantedNamesAndAddressesNeverAppearInTheMaskedProjectionAndNoViewCarriesWitnessData() throws Exception {

@@ -891,7 +891,7 @@ final class PolicyNormalization {
             if (o == null) throw new Unknown("unresolved object");
             if (IDENTITY_OBJECT_TYPES.contains(o.type())) throw new Unknown(PolicyHygiene.ACCESS_ROLE_CONSTRAINT);
             // A gateway object with no members whose address list is not marked complete says so (PO 2026-11-30); the reason text is the only difference.
-            if (GATEWAY_OBJECT_TYPES.contains(o.type()) && o.status().equals("RESOLVED") && o.members().isEmpty() && !gatewayAddressesComplete(o))
+            if (gatewayAddressListNotComplete(o))
                 throw new Unknown(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE);
             if (DYNAMIC_OR_UNSUPPORTED_OBJECT_TYPES.contains(o.type())) throw new Unknown("dynamic or unsupported object type");
             if (!o.status().equals("RESOLVED")) throw new Unknown("unresolved object");
@@ -1019,6 +1019,10 @@ final class PolicyNormalization {
         private static boolean gatewayAddressesComplete(PolicyObject o) {
             return o.values().contains("gateway-addresses: complete")
                 && o.values().stream().noneMatch(v -> v.startsWith("gateway-addresses: ") && !v.equals("gateway-addresses: complete"));
+        }
+        /** A resolved gateway or cluster object with no members whose stored address list is not marked complete (PO 2026-11-30, D-1 follow-up). */
+        static boolean gatewayAddressListNotComplete(PolicyObject o) {
+            return GATEWAY_OBJECT_TYPES.contains(o.type()) && o.status().equals("RESOLVED") && o.members().isEmpty() && !gatewayAddressesComplete(o);
         }
         Selector gatewayBound(String id, PolicyObject o) {
             budget.spend(); String key = "gateway-addresses:" + id;

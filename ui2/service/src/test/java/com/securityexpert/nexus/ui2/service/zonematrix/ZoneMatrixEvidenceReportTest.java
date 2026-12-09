@@ -431,6 +431,17 @@ class ZoneMatrixEvidenceReportTest {
         assertEquals(ZoneMatrixEvidenceReport.build(in, NOW), ZoneMatrixEvidenceReport.build(input(in.cells()), NOW));
     }
 
+    @Test
+    void theGatewayObjectReasonIsPrintedAsTheOtherReasonsAre() {
+        String reason = "gateway object address list not marked complete";
+        FindingRow gateway = new FindingRow("FW-TANGO-04", "rule-gw", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "MEDIUM",
+                "NOT_EVALUABLE", reason, List.of(), "", null);
+        Built built = ZoneMatrixEvidenceReport.build(withFindings(List.of(gateway), null, null), NOW);
+        assertEquals(List.of(reason), column(table(built, "findings"), "reason"));
+        assertTrue(allStrings(built).contains(reason));
+        assertFalse(allStrings(built).contains("dynamic or unsupported object type"));
+    }
+
     // ---- helpers
 
     private static FindingRow row(String rule, String outcome, String severity, List<String> flags, Finding lifecycle) {
