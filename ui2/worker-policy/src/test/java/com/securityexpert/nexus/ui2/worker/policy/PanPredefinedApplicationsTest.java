@@ -46,6 +46,24 @@ class PanPredefinedApplicationsTest {
             assertThrows(PanPredefinedApplications.Unreadable.class, () -> parse(xml), xml);
     }
 
+    @Test void repeatedIcmpTypeOrCodeMarksThatEntryMalformedWithoutAffectingOtherEntries() {
+        var catalogue = parse("""
+            <response status="success"><result total-count="6" count="6"><application>
+              <entry name="APP-ALPHA-01"><default><ident-by-icmp-type><type>8</type><code>0</code></ident-by-icmp-type></default></entry>
+              <entry name="APP-BRAVO-02"><default><ident-by-icmp-type><type>8</type><type>0</type><code>1</code></ident-by-icmp-type></default></entry>
+              <entry name="APP-CHARLIE-03"><default><ident-by-icmp-type><type>8</type><code>0</code><code>1</code></ident-by-icmp-type></default></entry>
+              <entry name="APP-DELTA-04"><default><ident-by-icmp6-type><type>128</type><type>129</type><code>0</code></ident-by-icmp6-type></default></entry>
+              <entry name="APP-ECHO-05"><default><ident-by-icmp6-type><type>128</type><code>0</code><code>1</code></ident-by-icmp6-type></default></entry>
+              <entry name="APP-FOXTROT-06"><default><port><member>tcp/443</member></port><ident-by-icmp6-type><type>128</type><code>0</code></ident-by-icmp6-type></default></entry>
+            </application></result></response>""");
+        assertEquals(List.of("default/ident-by-icmp-type: type 8 code 0"), catalogue.get("APP-ALPHA-01"));
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED"), catalogue.get("APP-BRAVO-02"));
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED"), catalogue.get("APP-CHARLIE-03"));
+        assertEquals(List.of("default/ident-by-icmp6-type: UNPARSED"), catalogue.get("APP-DELTA-04"));
+        assertEquals(List.of("default/ident-by-icmp6-type: UNPARSED"), catalogue.get("APP-ECHO-05"));
+        assertEquals(List.of("default/port: tcp/443", "default/ident-by-icmp6-type: type 128 code 0"), catalogue.get("APP-FOXTROT-06"));
+    }
+
     @Test void theCapStopsTheRead() {
         var in = PanPredefinedApplications.capped(new ByteArrayInputStream(new byte[100]), 10);
         assertThrows(IOException.class, () -> in.readAllBytes());

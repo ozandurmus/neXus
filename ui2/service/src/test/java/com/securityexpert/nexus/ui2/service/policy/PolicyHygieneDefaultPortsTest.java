@@ -56,6 +56,9 @@ class PolicyHygieneDefaultPortsTest {
 
     @Test void unknownPortsKeepTheFormerAnswer() {
         for (var catalogue : List.of(Map.<String, List<String>>of(), Map.of("APP-ALPHA-01", List.of("default/ident-by-ip-protocol: 1")),
+                Map.of("APP-ALPHA-01", List.of("default/ident-by-icmp-type: UNPARSED")),
+                Map.of("APP-ALPHA-01", List.of("default/ident-by-icmp6-type: UNPARSED")),
+                Map.of("APP-ALPHA-01", List.of("default/port: tcp/443", "default/ident-by-icmp-type: UNPARSED")),
                 Map.of("APP-ALPHA-01", List.of("default/port: UNPARSED")), Map.of("APP-ALPHA-01", List.<String>of()))) {
             var snapshot = withCatalogue(pan(rule("r1", "any", WIDE, "allow", A), rule("r2", "any", APPDEF, "allow", A)), catalogue);
             var r2 = legacy(snapshot).get("r2");

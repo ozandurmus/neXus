@@ -237,4 +237,64 @@ class ScriptCliTest {
         String echoed = "{\"run_id\":\"" + RUN_ID + "\",\"output_tail\":\"{\\\"output_audit_reads\\\":{\\\"count\\\":9}}\"}";
         assertEquals(echoed + "\n", showRun(home, echoed));
     }
+
+    @Test
+    void scriptListPrintsDisabledLabelForDisabledScriptsAndStaysQuietForEnabledOnes(@TempDir Path home) throws Exception {
+        String listWithDisabled = "{\"scripts\":[{\"script_id\":\"" + SCRIPT_ID
+                + "\",\"name\":\"paused-check\",\"enabled\":false,\"next_five_fires\":[\"2026-12-10T02:00:00Z\"]},"
+                + "{\"script_id\":\"22222222-3333-4444-8555-666666666666\",\"name\":\"active-check\",\"enabled\":true}]}";
+        String listAllEnabled = "{\"scripts\":[{\"script_id\":\"" + SCRIPT_ID
+                + "\",\"name\":\"active-check\",\"enabled\":true,"
+                + "\"warnings\":[\"echoed \\\"enabled\\\":false inside warning\"]}]}";
+        String singleDisabled = "{\"script_id\":\"" + SCRIPT_ID + "\",\"name\":\"paused-check\",\"enabled\":false}";
+
+        assertEquals(listWithDisabled + "\ndisabled: 1 script has its schedule off (next_five_fires preview does not fire)\n",
+                runCapturingStdout(home, 200, listWithDisabled, "script-list"));
+        assertEquals(singleDisabled + "\ndisabled: 1 script has its schedule off (next_five_fires preview does not fire)\n",
+                runCapturingStdout(home, 200, singleDisabled, "script-list", SCRIPT_ID));
+        assertEquals(listAllEnabled + "\n",
+                runCapturingStdout(home, 200, listAllEnabled, "script-list"));
+    }
+
+    @Test
+    void scriptRunOnDisabledScriptPrintsDisabledRefusalAndExitsOne(@TempDir Path home) throws Exception {
+        String refused = "{\"error\":\"SCRIPT_DISABLED\",\"code\":\"SCRIPT_DISABLED\","
+                + "\"reason\":\"Script '" + SCRIPT_ID + "' is disabled: enable it in its settings before starting a manual run\","
+                + "\"message\":\"Script '" + SCRIPT_ID + "' is disabled: enable it in its settings before starting a manual run\"}";
+        List<Seen> seen = new ArrayList<>();
+        HttpServer server = serve(seen, 409, refused.getBytes(StandardCharsets.UTF_8));
+        PrintStream err = System.err;
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "c", "t"));
+            ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+            System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+            int code = cli.run(new String[] {"script-run", SCRIPT_ID});
+            System.setErr(err);
+            assertEquals(1, code);
+            assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("disabled"), stderr.toString(StandardCharsets.UTF_8));
+        } finally {
+            System.setErr(err);
+            server.stop(0);
+        }
+    }
+
+    private static String runCapturingStdout(Path home, int status, String answer, String... args) throws Exception {
+        List<Seen> seen = new ArrayList<>();
+        HttpServer server = serve(seen, status, answer.getBytes(StandardCharsets.UTF_8));
+        PrintStream out = System.out;
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "c", "t"));
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+            System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+            int code = cli.run(args);
+            System.setOut(out);
+            assertEquals(0, code);
+            return stdout.toString(StandardCharsets.UTF_8);
+        } finally {
+            System.setOut(out);
+            server.stop(0);
+        }
+    }
 }

@@ -159,6 +159,33 @@ class PolicyLookupTest {
             cpSection("child", "r1", cpRule("child-rule", "Drop")), cpSection("s2", null, cpRule("r2", "Accept")));
         assertEquals("ALLOWED", run(inline, query("203.0.113.8")).get("verdict"));
     }
+    @Test void malformedPredefinedIcmpApplicationStaysUnknownInLookup() {
+        var template = pan();
+        String snapId = template.metadata().id();
+        String appDef = ref(snapId, "service", "application-default");
+        String appRef = ref(snapId, "application", "APP-CHARLIE-03");
+        for (String badValue : List.of("default/ident-by-icmp-type: UNPARSED", "default/ident-by-icmp6-type: UNPARSED")) {
+            Map<String, PolicyObject> objs = new LinkedHashMap<>(objects());
+            objs.put(appDef, new PolicyObject(appDef, "application-default", "service", List.of(), List.of(), "RESOLVED"));
+            objs.put(appRef, new PolicyObject(appRef, "APP-CHARLIE-03", "unresolved", List.of(), List.of(), "UNRESOLVED"));
+            var appRule = new Rule("r1", "u1", 1, "r1", true, cell("host"), cell("any"), cell(appDef), cell(appRef),
+                "allow", null, null, Map.of(), null);
+            var fallback = rule("r2", "any", "any", "deny", true);
+            var base = new PolicySnapshot(template.metadata(), List.of(panSection("Shared", "pre-rulebase", appRule, fallback)), objs);
+            var enriched = com.securityexpert.nexus.ui2.policy.PanoramaPolicyMapper.withPredefinedApplications(
+                base, Map.of("APP-CHARLIE-03", List.of(badValue)));
+            var defaults = enriched.objects().get(ref(snapId, "predefined-application", "APP-CHARLIE-03"));
+            assertNotNull(defaults);
+            assertEquals(List.of(badValue), defaults.values());
+            var result = run(enriched, query("192.0.2.8"));
+            assertEquals("UNKNOWN", result.get("verdict"), badValue + " " + result);
+            assertEquals("earlier rule could match", result.get("lookupReason"), badValue + " " + result);
+            assertEquals("r2", ((Map<?, ?>) result.get("decidingRule")).get("ruleId"));
+            var undecidable = (List<?>) result.get("undecidableRules");
+            assertEquals(1, undecidable.size());
+            assertEquals("missing service values", ((Map<?, ?>) undecidable.get(0)).get("lookupReason"));
+        }
+    }
     @Test void validatesInputsStrictly() {
         for (String invalid : List.of("", "::1", "192.0.2.999", "192.0.2.1/33", "0192.0.2.1", "192.0.2.1-192.0.2.8", "192.0.2.1/01")) assertThrows(IllegalArgumentException.class, () -> query(invalid));
         for (String service : List.of("TCP/443", "tcp/65536", "tcp/-1", "icmp", "udp/01", "tcp/1-9")) assertThrows(IllegalArgumentException.class, () -> new PolicyLookup.Query("192.0.2.8", "198.51.100.8", service, null, null, null, null));

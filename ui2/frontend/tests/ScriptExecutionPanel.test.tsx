@@ -1402,3 +1402,86 @@ describe("Unknown file extension: accepted when the operator names the kind (PO 
     expect(posts[0].payload).toMatchObject({ kind: "sh", file_name: "v2.txt", body: "echo v2\n" });
   });
 });
+
+describe("ScriptExecutionPanel disabled script labels (contract 3.4 / 3.6)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSharedApiCache();
+  });
+
+  it("shows Schedule off in the list column and labels the detail preview as off for a disabled script, while keeping an enabled script unchanged", async () => {
+    const disabledScheduled: ScriptSummary = {
+      ...CLEAN_SCRIPT,
+      script_id: "scr-disabled-sched",
+      name: "paused-nightly-check",
+      enabled: false,
+      schedule: "0 2 * * *",
+      next_five_fires: NEXT_FIVE_FIRES,
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v2/scripts") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                scripts: [WARNING_SCRIPT, disabledScheduled],
+                can_write: true,
+                can_run: true,
+                can_read_output: true,
+                runner_available: true,
+                run_as_options: RUN_AS_OPTIONS,
+                schedule_zone: "Europe/Istanbul",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url === `/api/v2/scripts/${WARNING_SCRIPT.script_id}`) {
+          return Promise.resolve(new Response(JSON.stringify(WARNING_SCRIPT), { status: 200 }));
+        }
+        if (url === `/api/v2/scripts/${disabledScheduled.script_id}`) {
+          return Promise.resolve(new Response(JSON.stringify(disabledScheduled), { status: 200 }));
+        }
+        if (url.endsWith("/runs")) {
+          return Promise.resolve(new Response(JSON.stringify({ script_id: "scr", runs: [] }), { status: 200 }));
+        }
+        if (url === "/credentials") {
+          return Promise.resolve(new Response(JSON.stringify({ credentials: SAMPLE_CREDENTIALS }), { status: 200 }));
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }),
+    );
+
+    renderWithSession(SECURITY_ADMIN_SESSION);
+    const table = await screen.findByRole("table", { name: "Scripts table" });
+
+    // Disabled script row: Next fires shows "Schedule off" (no fire count/timestamp) and row Run now is disabled
+    const disabledRow = within(table).getByText("paused-nightly-check").closest("tr")!;
+    expect(within(disabledRow).getByText("Schedule off")).toBeInTheDocument();
+    expect(within(disabledRow).queryByText("(+4)")).toBeNull();
+    expect(within(disabledRow).getByRole("button", { name: "Run now" })).toBeDisabled();
+
+    // Enabled script row: unchanged (+4 next fires and enabled Run now)
+    const enabledRow = within(table).getByText("dr-policy-audit").closest("tr")!;
+    expect(within(enabledRow).queryByText("Schedule off")).toBeNull();
+    expect(within(enabledRow).getByText("(+4)")).toBeInTheDocument();
+    expect(within(enabledRow).getByRole("button", { name: "Run now" })).toBeEnabled();
+
+    // Detail view for disabled script: preview heading states schedule is off, would-be times stay visible in detail
+    fireEvent.click(screen.getByRole("button", { name: "paused-nightly-check" }));
+    const disabledDetail = await screen.findByTestId("script-detail-panel");
+    const disabledPreview = within(disabledDetail).getByTestId("script-next-five-fires");
+    expect(disabledPreview).toHaveTextContent("Next five fires if enabled (schedule is off: nothing fires)");
+    expect(within(disabledPreview).getAllByRole("listitem")).toHaveLength(5);
+
+    // Detail view for enabled script: unchanged preview heading
+    fireEvent.click(screen.getByRole("button", { name: "dr-policy-audit" }));
+    const enabledDetail = await screen.findByTestId("script-detail-panel");
+    const enabledPreview = within(enabledDetail).getByTestId("script-next-five-fires");
+    expect(enabledPreview).toHaveTextContent("Next five fires (server preview)");
+    expect(enabledPreview).not.toHaveTextContent("schedule is off");
+  });
+});

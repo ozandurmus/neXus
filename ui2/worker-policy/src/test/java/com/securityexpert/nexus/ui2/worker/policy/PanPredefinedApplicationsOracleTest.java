@@ -29,7 +29,8 @@ import org.junit.jupiter.api.io.TempDir;
  * character accumulation limit reads UNPARSED (so a long valid list split by comments is conservative, never wrong).
  * <p>Gaps the oracle proved and that are fixed (regression tests below): a text longer than 512 characters whose tail was
  * dropped was read as its valid prefix; a port or number element with a child element was read from the text after the
- * last child. Both now read UNPARSED. Seeds are fixed, data synthetic, automated validation only: no device, no real reply.
+ * last child; a repeated {@code type} or {@code code} element inside one ICMP or ICMPv6 entry silently kept the last
+ * value. All three now read UNPARSED. Seeds are fixed, data synthetic, automated validation only: no device, no real reply.
  */
 class PanPredefinedApplicationsOracleTest {
     static final long[] SEEDS = {20261129L, 7L};
@@ -571,10 +572,29 @@ class PanPredefinedApplicationsOracleTest {
         assertEquals(List.of("default/port: tcp/99999", "default/port: tcp/90-80", "default/port: tcp/0", "default/ident-by-ip-protocol: 999"),
             valuesOf("<port><member>tcp/99999</member><member>tcp/90-80</member><member>tcp/0</member></port><ident-by-ip-protocol>999</ident-by-ip-protocol>"));
     }
-    /** Question for the PO: two type (or code) elements of one icmp entry keep the last, silently; the first is dropped. */
-    @Test void OBSERVED_aRepeatedIcmpTypeKeepsTheLastOne() {
-        assertEquals(List.of("default/ident-by-icmp-type: type 0 code 1"),
+    /** Regression (P-05 fail-closed): a repeated type or code element in one ICMP/ICMPv6 entry marks that entry UNPARSED. */
+    @Test void aRepeatedIcmpTypeOrCodeReadsUnparsed() {
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED"),
             valuesOf("<ident-by-icmp-type><type>8</type><type>0</type><code>1</code></ident-by-icmp-type>"));
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED"),
+            valuesOf("<ident-by-icmp-type><type>8</type><type>8</type></ident-by-icmp-type>"));
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED"),
+            valuesOf("<ident-by-icmp-type><type>8</type><code>0</code><code>1</code></ident-by-icmp-type>"));
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED"),
+            valuesOf("<ident-by-icmp-type><type>8</type></ident-by-icmp-type><ident-by-icmp-type><type>0</type></ident-by-icmp-type>"));
+        assertEquals(List.of("default/ident-by-icmp6-type: UNPARSED"),
+            valuesOf("<ident-by-icmp6-type><type>128</type><type>129</type><code>0</code></ident-by-icmp6-type>"));
+        assertEquals(List.of("default/ident-by-icmp6-type: UNPARSED"),
+            valuesOf("<ident-by-icmp6-type><type>128</type><code>0</code><code>1</code></ident-by-icmp6-type>"));
+        // Malformed icmp does not taint icmp6 in the same entry, nor other entries in the catalogue.
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED", "default/ident-by-icmp6-type: type 128 code 0"),
+            valuesOf("<ident-by-icmp-type><type>8</type><type>0</type></ident-by-icmp-type><ident-by-icmp6-type><type>128</type><code>0</code></ident-by-icmp6-type>"));
+        var catalogue = parse("<response status=\"success\"><result><application>"
+            + "<entry name=\"APP-ALPHA-01\"><default><ident-by-icmp-type><type>8</type><type>0</type><code>1</code></ident-by-icmp-type></default></entry>"
+            + "<entry name=\"APP-BRAVO-02\"><default><ident-by-icmp-type><type>8</type><code>0</code></ident-by-icmp-type></default></entry>"
+            + "</application></result></response>");
+        assertEquals(List.of("default/ident-by-icmp-type: UNPARSED"), catalogue.get("APP-ALPHA-01"));
+        assertEquals(List.of("default/ident-by-icmp-type: type 8 code 0"), catalogue.get("APP-BRAVO-02"));
     }
     /** Question for the PO: the elements are matched by local name, so a namespace prefix on the root and entries is accepted. */
     @Test void OBSERVED_aNamespacePrefixIsIgnored() {
