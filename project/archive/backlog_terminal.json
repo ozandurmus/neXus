@@ -855,6 +855,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__evidence_period_reversed",
+      "category": "policy",
+      "title": "Zone matrix evidence report refuses a reversed period (sheet Z-17, Q15 A)",
+      "status": "done",
+      "priority": "P1",
+      "target": "Contract 7.3, ZoneMatrixEvidenceReport/Inputs/Builder, ReportService, ReportsScreen; tests green",
+      "note": ""
     }
   ]
 }

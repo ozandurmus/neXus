@@ -139,6 +139,7 @@ public final class ZoneMatrixEvidenceReportInputs {
         Objects.requireNonNull(mapper, "mapper");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(now, "now");
+        ZoneMatrixEvidenceReport.requireValidPeriod(request.periodFrom(), request.periodTo());
 
         ZoneMatrixSummaryView.Query filter = ZoneMatrixSummaryView.Query.parse(request.policyId(), request.outcome(), null);
         if (filter.policyId() != null && summary.policies().stream().noneMatch(p -> p.policyId().equals(filter.policyId()))
