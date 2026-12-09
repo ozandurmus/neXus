@@ -17,3 +17,5 @@ Target (full): PO_DECISION_RECORD_2026_09_13D section 3 DATA-OWNERSHIP; UI2_0_C1
 2026-11-23 branch review: old branch feature/ui2-db-roles-ownership (PR #415, DatabaseOwnershipBoundaryTest, per-role launcher/deployment split) is unmerged and was cut before the repository restructure; main has no equivalent ownership-boundary test. Re-implement on main under this item; do not merge the branch. See docs/reviews/BRANCH_REVIEW_20261123.md.
 
 Step 0 shipped 594c811e (V261): SECURITY DEFINER triggers, views, worker secret items. No workload switched.
+
+Design frozen 2026-12-09 (PO approved); next = step 6: create the eleven NOLOGIN roles live with PO approval.
