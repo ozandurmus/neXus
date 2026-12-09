@@ -201,7 +201,7 @@ export function dependsOn(branch: PathBranch, hop: PathHop): number[] {
 /** `#2 · RULE-DENY-01 · Local rules · deny`; an unnamed rule keeps its number. */
 export function ruleLabel(rule: PathRule): string {
   const number = rule.rule_number != null ? `#${rule.rule_number}` : null;
-  const name = rule.rule_name || (number ? null : "Unnamed rule");
+  const name = rule.rule_name?.trim() || null;
   return [number, name, rule.section_name, rule.action].filter(Boolean).join(" · ");
 }
 
@@ -229,7 +229,7 @@ export function skippedExpiredNote(hop: Pick<PathHop, "skipped_expired_rules" | 
   if (total <= 0) return null;
   const named = rows.filter((r) => r.rule_identity === undefined).slice(0, SKIPPED_EXPIRED_NAMED).map((r) => {
     const number = r.rule_number != null ? `#${r.rule_number}` : null;
-    return [number, r.rule_name || (number ? null : "Unnamed rule")].filter(Boolean).join(" · ");
+    return [number, r.rule_name?.trim() || null].filter(Boolean).join(" · ");
   });
   return { lead: `${total} rule(s) skipped: every schedule they use had ended as of`, asOf: hop.skipped_expired_as_of ?? null, named, more: total - named.length, total };
 }

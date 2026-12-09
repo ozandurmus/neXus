@@ -3,6 +3,7 @@ import { Autocomplete, Box, TextField, Typography } from "@mui/material";
 
 import { getPolicy } from "../../auth/adminApi";
 import { m3 } from "../../theme/m3Theme";
+import { ruleLabel, ruleLabelParts } from "./ruleLabel";
 
 /**
  * The rule of a One-rule analysis (RULE_OBJECT_USAGE_CONTRACT.md, section 3): picked from the stored snapshot's rules,
@@ -17,7 +18,7 @@ export interface RuleChoice {
 }
 interface RuleOption { readonly id: string; readonly number: number; readonly name: string; readonly sectionName: string }
 
-const optionText = (option: RuleOption) => `${option.number} · ${option.name || "Unnamed rule"}`;
+const optionText = (option: RuleOption) => ruleLabel(option.number, option.name);
 
 export function RuleUsagePicker({ policy, value, onChange, disabled = false }: {
   readonly policy: string; readonly value: RuleChoice | null; readonly onChange: (choice: RuleChoice | null) => void; readonly disabled?: boolean;
@@ -68,7 +69,7 @@ export function RuleUsagePicker({ policy, value, onChange, disabled = false }: {
       renderInput={(params) => <TextField {...params} label="Rule" required placeholder="Search by name, number or section, or paste a rule UID / id" />}
     />
     <Typography variant="caption" role="status" data-rule-choice={value ? (value.picked ? "picked" : "pasted") : "none"} sx={{ display: "block", mt: 0.5, color: m3.onSurfaceVar }}>
-      {value?.picked ? `Chosen: rule ${value.number} · ${value.name || "Unnamed rule"} · section ${value.sectionName || "UNKNOWN"}.`
+      {value?.picked ? `Chosen: rule ${ruleLabel(value.number, value.name)} · section ${value.sectionName || "UNKNOWN"}.`
         : value ? "Sent as a rule UID / id. It must match exactly one rule of this snapshot; otherwise the upload is refused and nothing is analysed."
         : state === "failed" ? "The snapshot's rules could not be listed. Paste the rule UID / id instead."
         : "Choose the rule whose objects you want to check, or paste its rule UID / id."}

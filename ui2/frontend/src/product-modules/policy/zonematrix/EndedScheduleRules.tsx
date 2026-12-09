@@ -48,7 +48,7 @@ export function EndedScheduleRules({ notApplicable, stamp }: {
           {shown.map((row) => (
             <Typography key={row.rule_id} component="li" variant="body2" data-testid="ended-schedule-row">
               <Box component="span" sx={mono}>#{row.rule_number}</Box>{" "}
-              {row.rule_name && row.rule_name.trim() ? row.rule_name : "Unnamed rule"} · {row.detail}
+              {row.rule_name && row.rule_name.trim() ? `${row.rule_name} · ` : ""}{row.detail}
             </Typography>
           ))}
         </Box>

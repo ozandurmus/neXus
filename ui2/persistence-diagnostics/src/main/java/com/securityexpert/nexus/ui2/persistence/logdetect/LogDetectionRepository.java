@@ -15,16 +15,24 @@ import java.util.Optional;
  */
 public interface LogDetectionRepository {
     /**
-     * The tuning numbers (V340): the fleet finding device threshold and the three alert budget targets of design section 7.2.
-     * Operator settings with the contract defaults; the budget is a tuning target and a release gate, not a runtime filter.
+     * The tuning numbers (V340): the fleet finding device threshold and the three alert budget targets of design section 7.2;
+     * plus the fleet finding first-seen spread in days (the migration of 2026-12-09, PO rule 2026-12-02 "configurable, not
+     * constant"). Operator settings with the contract defaults; the budget is a tuning target and a release gate, not a
+     * runtime filter.
      */
-    record Tuning(int fleetFindingMinDevices, int budgetMedianDeviceWeek, int budgetP95DeviceWeek, int budgetFleetDay) {
+    record Tuning(int fleetFindingMinDevices, int budgetMedianDeviceWeek, int budgetP95DeviceWeek, int budgetFleetDay,
+            int fleetFindingSpreadDays) {
         public static final int DEFAULT_FLEET_FINDING_MIN_DEVICES = 3;
         public static final int DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK = 1;
         public static final int DEFAULT_BUDGET_P95_DEVICE_WEEK = 5;
         public static final int DEFAULT_BUDGET_FLEET_DAY = 20;
+        /** First-seen days of one fleet finding at most this many days apart; 1 is today's "within 24 hours" reading. */
+        public static final int DEFAULT_FLEET_FINDING_SPREAD_DAYS = 1;
         public static final int MIN_FLEET_FINDING_MIN_DEVICES = 2;
         public static final int MAX_FLEET_FINDING_MIN_DEVICES = 50;
+        /** The data is per device-local day: one day is the finest grain, seven the longest plausible staged rollout. */
+        public static final int MIN_FLEET_FINDING_SPREAD_DAYS = 1;
+        public static final int MAX_FLEET_FINDING_SPREAD_DAYS = 7;
         public static final int MIN_BUDGET_MEDIAN_DEVICE_WEEK = 1;
         public static final int MAX_BUDGET_MEDIAN_DEVICE_WEEK = 20;
         public static final int MIN_BUDGET_P95_DEVICE_WEEK = 1;
@@ -32,11 +40,21 @@ public interface LogDetectionRepository {
         public static final int MIN_BUDGET_FLEET_DAY = 1;
         public static final int MAX_BUDGET_FLEET_DAY = 500;
         public static final Tuning DEFAULTS = new Tuning(DEFAULT_FLEET_FINDING_MIN_DEVICES, DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK,
-                DEFAULT_BUDGET_P95_DEVICE_WEEK, DEFAULT_BUDGET_FLEET_DAY);
+                DEFAULT_BUDGET_P95_DEVICE_WEEK, DEFAULT_BUDGET_FLEET_DAY, DEFAULT_FLEET_FINDING_SPREAD_DAYS);
 
         /** Whether the fleet finding threshold differs from its contract default (an operator changed it). */
         public boolean fleetThresholdIsOperatorSet() {
             return fleetFindingMinDevices != DEFAULT_FLEET_FINDING_MIN_DEVICES;
+        }
+
+        /** Whether the fleet finding first-seen spread differs from its contract default (an operator changed it). */
+        public boolean fleetSpreadIsOperatorSet() {
+            return fleetFindingSpreadDays != DEFAULT_FLEET_FINDING_SPREAD_DAYS;
+        }
+
+        /** Whether the fleet finding rule (device threshold or spread) differs from its contract default. */
+        public boolean fleetRuleIsOperatorSet() {
+            return fleetThresholdIsOperatorSet() || fleetSpreadIsOperatorSet();
         }
 
         /** Whether any of the three budget targets differs from its contract default (an operator changed it). */

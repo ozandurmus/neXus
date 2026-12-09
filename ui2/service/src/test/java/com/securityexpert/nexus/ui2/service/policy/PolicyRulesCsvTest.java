@@ -24,8 +24,8 @@ import java.util.*;
  */
 class PolicyRulesCsvTest {
     static final String NOW = "2026-11-30T08:00:00Z";
-    /** The 22 counter columns and the three schedule columns (the file without a ledger). */
-    static final String FILE_HEADER = PolicyRulesCsv.HEADER + PolicyRulesCsv.SCHEDULE_HEADER;
+    /** The 22 counter columns, the rulebase column and the three schedule columns (the file without a ledger). */
+    static final String FILE_HEADER = PolicyRulesCsv.HEADER + PolicyRulesCsv.RULEBASE_HEADER + PolicyRulesCsv.SCHEDULE_HEADER;
     final ObjectMapper mapper = new ObjectMapper();
     final TopologyNamePseudonymizer names = new TopologyNamePseudonymizer(new byte[32]);
     final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker(new byte[32]);
@@ -77,7 +77,7 @@ class PolicyRulesCsvTest {
         var rows = lines(csv);
         assertEquals(FILE_HEADER, rows.get(0));
         assertEquals(5, rows.size());
-        assertEquals(25, FILE_HEADER.split(",").length);
+        assertEquals(26, FILE_HEADER.split(",").length);
         assertEquals(22, PolicyRulesCsv.HEADER.split(",").length, "the counter columns did not move");
         var one = cells(rows.get(1));
         assertEquals("POLICY-PLANT-ALPHA", one.get(0));
@@ -100,7 +100,7 @@ class PolicyRulesCsvTest {
         assertEquals(NOW, one.get(21), "the snapshot's collected-at stamp is the evidence age on every row");
         for (String row : rows.subList(1, rows.size())) assertEquals(NOW, cells(row).get(21));
         assertFalse(csv.contains("192.0.2.8"), "member values are not expanded");
-        // The viewer's own words: a negated cell, an UNKNOWN enabled flag, the unnamed rule's UID prefix, a user.
+        // The viewer's own words: a negated cell, an UNKNOWN enabled flag, the unnamed rule's comment, a user.
         var four = cells(rows.get(4));
         assertEquals("Until 1 Jan 2026 00:00 · UTC", four.get(14), "the viewer's schedule words");
         assertEquals("expired", four.get(15), "the schedule status the viewer prints");
@@ -110,9 +110,28 @@ class PolicyRulesCsvTest {
         assertEquals("Drop", two.get(5));
         var three = cells(rows.get(3));
         assertEquals("SECTION-PLANT-TWO", three.get(2));
-        assertEquals("uid-r3-0", three.get(3));
+        assertEquals("COMMENT-PLANT-THREE", three.get(3), "an empty name prints the comment, never an unnamed placeholder or a UID prefix");
         assertEquals("false", three.get(4));
         assertEquals("USER-PLANT-DELTA", three.get(10));
+    }
+
+    @Test void aRuleWithNeitherNameNorCommentHasAnEmptyNameCellAndNoPlaceholder() {
+        var bare = rule("r9", 9, "  ", true, cell("any"), "Accept", " ", hits(1L, null), Map.of());
+        var metadata = new Metadata("p1", "s1", "MGR-PLANT-01", "CP", "c1", "DOM-PLANT-01", "POLICY-PLANT-ALPHA", NOW, "a1", List.of());
+        var snapshot = new PolicySnapshot(metadata, List.of(new Section("sec1", "SECTION-PLANT-ONE", "CP access layer", null, List.of(bare))), objects());
+        String csv = text(query.rulesCsv(snapshot, "", false, "", 90, "", ""));
+        assertEquals("", cells(lines(csv).get(1)).get(3));
+        assertFalse(csv.toLowerCase().contains("unnamed"));
+    }
+
+    @Test void aMaskedFileNeverCarriesACommentTokenInTheNameCell() {
+        var host = rule("r8", 8, "", true, cell("any"), "Accept", "see FW-PLANT-HOST.example.test 192.0.2.77", hits(1L, null), Map.of());
+        var metadata = new Metadata("p1", "s1", "MGR-PLANT-01", "CP", "c1", "DOM-PLANT-01", "POLICY-PLANT-ALPHA", NOW, "a1", List.of());
+        var snapshot = new PolicySnapshot(metadata, List.of(new Section("sec1", "SECTION-PLANT-ONE", "CP access layer", null, List.of(host))), objects());
+        String masked = text(query.rulesCsv(snapshot, "", true, "", 90, "", ""));
+        assertFalse(masked.contains("FW-PLANT-HOST"));
+        assertFalse(masked.contains("192.0.2.77"));
+        assertEquals("Withheld in AIView", cells(lines(masked).get(1)).get(3));
     }
 
     @Test void aMissingHitCountIsUnknownAndNeverZero() {
@@ -203,7 +222,7 @@ class PolicyRulesCsvTest {
         assertEquals(rules + 1, rows.size());
         for (String row : rows.subList(1, rows.size())) {
             var cells = cells(row);
-            assertEquals(25, cells.size(), row);
+            assertEquals(26, cells.size(), row);
             assertEquals("UNKNOWN", cells.get(18), "ASA hit counters are not collected: UNKNOWN, never 0");
             assertEquals("UNKNOWN", cells.get(19));
             assertFalse(cells.get(5).isEmpty());
@@ -262,7 +281,7 @@ class PolicyRulesCsvTest {
 
     // ---------------------------------------------------------------------------------------------------------------- seen in logs (usage ledger)
 
-    static final int LEDGER_FIRST = 22, LEDGER_COLUMNS = 11, SCHEDULE_COLUMNS = 3;
+    static final int LEDGER_FIRST = 22, LEDGER_COLUMNS = 11, RULEBASE_COLUMN = 1, SCHEDULE_COLUMNS = 3;
     static final String LEDGER_HEADER_TEXT = "Seen in logs state,Seen in logs last day (UTC),Seen in logs first day (UTC),Log days with traffic,"
         + "Log flows counted,Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only";
 
@@ -310,9 +329,9 @@ class PolicyRulesCsvTest {
     @Test void theLedgerColumnsFollowTheCountersAndEveryStateHasItsCells() {
         String csv = ledgerFile(query, checkPoint(), false, ids -> fourStates());
         var rows = lines(csv);
-        assertEquals(PolicyRulesCsv.HEADER + "," + LEDGER_HEADER_TEXT + PolicyRulesCsv.SCHEDULE_HEADER, rows.get(0), "the counter header is unchanged, the ledger header follows and the schedule columns close the file");
-        assertEquals(LEDGER_FIRST + LEDGER_COLUMNS + SCHEDULE_COLUMNS, parse(rows.get(0)).size());
-        for (String row : rows.subList(1, rows.size())) assertEquals(LEDGER_FIRST + LEDGER_COLUMNS + SCHEDULE_COLUMNS, parse(row).size(), row);
+        assertEquals(PolicyRulesCsv.HEADER + "," + LEDGER_HEADER_TEXT + PolicyRulesCsv.RULEBASE_HEADER + PolicyRulesCsv.SCHEDULE_HEADER, rows.get(0), "the counter header is unchanged, the ledger header follows, then the rulebase column, and the schedule columns close the file");
+        assertEquals(LEDGER_FIRST + LEDGER_COLUMNS + RULEBASE_COLUMN + SCHEDULE_COLUMNS, parse(rows.get(0)).size());
+        for (String row : rows.subList(1, rows.size())) assertEquals(LEDGER_FIRST + LEDGER_COLUMNS + RULEBASE_COLUMN + SCHEDULE_COLUMNS, parse(row).size(), row);
         // The counters did not move and are not merged with the ledger.
         assertEquals("12", parse(rows.get(1)).get(18));
         assertEquals("UNKNOWN", parse(rows.get(2)).get(18));
@@ -344,8 +363,8 @@ class PolicyRulesCsvTest {
 
     @Test void theOldOverloadStillWritesTheTwentyTwoCounterColumnsAndTheThreeScheduleColumnsOnly() {
         var rows = lines(text(query.rulesCsv(checkPoint(), "", false, "", 90, "", "")));
-        assertEquals(22 + SCHEDULE_COLUMNS, parse(rows.get(0)).size());
-        for (String row : rows) assertEquals(22 + SCHEDULE_COLUMNS, parse(row).size());
+        assertEquals(22 + RULEBASE_COLUMN + SCHEDULE_COLUMNS, parse(rows.get(0)).size());
+        for (String row : rows) assertEquals(22 + RULEBASE_COLUMN + SCHEDULE_COLUMNS, parse(row).size());
         assertFalse(rows.get(0).contains("Seen in logs"));
     }
 
@@ -441,6 +460,35 @@ class PolicyRulesCsvTest {
         return new PolicyController(spied, new PolicyBulkhead(), new PolicyHygieneFleetSummary(spied), null, view);
     }
 
+    // ---- the rulebase column (PO 2026-12-09, section 9 item 4): access and NAT rows are never one undivided list ----
+    @Test void everyRowNamesItsRulebaseSoAccessAndNatRulesAreCountedApart() {
+        var access = rule("a1", 1, "Rule PLANT access", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of());
+        var inline = rule("a2", 2, "Rule PLANT inline", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of());
+        var nat = rule("n1", 1, "Rule PLANT nat", true, cell("host-a"), "Hide", "", null, Map.of());
+        var nat2 = rule("n2", 2, "Rule PLANT nat two", true, cell("host-a"), "Hide", "", null, Map.of());
+        var metadata = new Metadata("p9", "s1", "MGR-PLANT-01", "CP", "c1", "DOM-PLANT-01", "POLICY-PLANT-ALPHA", NOW, "a1", List.of());
+        var snapshot = new PolicySnapshot(metadata, List.of(
+            new Section("sec-a", "SECTION-PLANT-ONE", "CP access layer", null, List.of(access)),
+            new Section("sec-i", "SECTION-PLANT-INLINE", "CP access layer", "a1", List.of(inline)),
+            new Section("sec-n", "NAT", "CP NAT rulebase", null, List.of(nat, nat2))), objects());
+        var rows = lines(text(query.rulesCsv(snapshot, "", false, "", 90, "", "")));
+        assertEquals("Rulebase", parse(rows.get(0)).get(22), "the column sits right after the 22 counter columns");
+        assertEquals(List.of("ACCESS", "ACCESS", "NAT", "NAT"), rows.subList(1, rows.size()).stream().map(r -> parse(r).get(22)).toList());
+    }
+
+    @Test void aPaloAltoNatSectionAndADefaultSectionAreNotAccessRows() {
+        var nat = rule("p1", 1, "Rule PLANT pan nat", true, cell("host-a"), "allow", "", null, Map.of());
+        var access = rule("p2", 2, "Rule PLANT pan access", true, cell("host-a"), "allow", "", null, Map.of());
+        var other = rule("p3", 3, "Rule PLANT pan default", true, cell("host-a"), "allow", "", null, Map.of());
+        var metadata = new Metadata("p8", "s1", "MGR-PLANT-01", "PAN", "c1", "DG-PLANT-01", "DG-PLANT-01", NOW, "a1", List.of());
+        var snapshot = new PolicySnapshot(metadata, List.of(
+            new Section("s1", PolicySnapshot.PAN_PRE_NAT, "Shared", null, List.of(nat)),
+            new Section("s2", "Pre rules", "Shared", null, List.of(access)),
+            new Section("s3", PolicySnapshot.PAN_POST_DEFAULT, "DG-PLANT-01", null, List.of(other))), objects());
+        var rows = lines(text(query.rulesCsv(snapshot, "", false, "", 90, "", "")));
+        assertEquals(List.of("NAT", "ACCESS", "OTHER"), rows.subList(1, rows.size()).stream().map(r -> parse(r).get(22)).toList());
+    }
+
     // ---- the schedule judgement columns (PO 2026-12-01 decision 8, "print 'as of'") ----
     static final Instant FIXED = Instant.parse(NOW);
     static final List<String> SCHEDULE_NAMES = List.of("Schedule days left", "Schedule time zone known", "Schedule evaluated at");
@@ -473,8 +521,9 @@ class PolicyRulesCsvTest {
         assertEquals("Evidence collected at", without.get(21), "no existing column moved");
         var with = parse(lines(ledgerFile(fixedQuery, scheduled(), false, ids -> List.of())).get(0));
         assertEquals(SCHEDULE_NAMES, with.subList(with.size() - 3, with.size()));
-        assertEquals("Rule identified by name only", with.get(with.size() - 4), "the ledger block is unchanged and ends right before the schedule columns");
-        assertEquals(22 + LEDGER_COLUMNS + 3, with.size());
+        assertEquals("Rule identified by name only", with.get(with.size() - 5), "the ledger block is unchanged and ends right before the rulebase column and the schedule columns");
+        assertEquals("Rulebase", with.get(with.size() - 4));
+        assertEquals(22 + LEDGER_COLUMNS + 1 + 3, with.size());
     }
 
     @Test void daysLeftComeFromTheJudgementPerAlternativeAndTheInstantIsTheRequestsOne() {

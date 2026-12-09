@@ -1,6 +1,7 @@
 import type { CutoverCoverageItem, CutoverRule } from "../../../auth/adminApi";
 import { PRODUCT_NAME } from "../../../brand/product";
 import type { StateRole } from "../../../theme/tokens";
+import { ruleLabelText } from "../ruleLabel";
 
 /**
  * The fixed words of the Cutover impact screen (CUTOVER_IMPACT_UI_BRIEF_2026_11_14.md, ACI-1 and ACI-6). The browser
@@ -106,8 +107,10 @@ export function reasonWords(reason: string | null | undefined): { readonly sente
 
 export const ruleText = (rule: CutoverRule | null | undefined) => {
   if (!rule) return "";
-  const number = rule.number === null || rule.number === undefined || rule.number === "" ? "" : `#${rule.number} `;
-  return `${number}${rule.name || rule.ruleId || "Unnamed rule"}${rule.action ? ` (${rule.action})` : ""}`;
+  const number = rule.number === null || rule.number === undefined || rule.number === "" ? "" : `#${rule.number}`;
+  const text = ruleLabelText(rule.name, rule.comment);
+  const label = number && text ? `${number} ${text}` : number || text;
+  return `${label}${rule.action ? `${label ? " " : ""}(${rule.action})` : ""}`;
 };
 
 /** The flags of one flow, in words. CONDITIONAL_RULE carries its rule and the dropped constraints. */

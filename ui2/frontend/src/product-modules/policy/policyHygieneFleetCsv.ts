@@ -17,7 +17,7 @@ const count = (n: unknown): string | number => (isCount(n) ? n : UNKNOWN);
 const text = (s: unknown): string => (typeof s === "string" && s.trim() !== "" ? s : UNKNOWN);
 
 export const HYGIENE_FLEET_CSV_HEADER: readonly string[] = [
-  "Container", "Source", "Snapshot at", "State", "Rules",
+  "Container", "Source", "Snapshot at", "State", "Rules (all rulebases)",
   ...HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => (key === "expired" ? EXPIRED_LABEL : label)),
   "Ended", "Ending soon", "Time split as of", "HA outcome", "HA reason",
   "Summary pending containers", "Exported at",

@@ -117,17 +117,25 @@ class PolicyQueryServiceTest {
         var tx = new com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary(org.jooq.impl.DSL.using(
             new org.jooq.tools.jdbc.MockConnection(context -> {
                 sql.add(context.sql());
-                // the catalog read (id, row version, metadata), then the rule count of each row not yet counted at its version
-                return new org.jooq.tools.jdbc.MockResult[]{new org.jooq.tools.jdbc.MockResult(1, context.sql().contains("rule_count")
-                    ? create.fetchFromStringData(new String[]{"policy_id", "version", "rule_count"}, new String[]{"policy-1", "v1", "5000"})
+                // the catalog read (id, row version, metadata), then one row per section of each policy not yet counted at its version
+                return new org.jooq.tools.jdbc.MockResult[]{new org.jooq.tools.jdbc.MockResult(1, context.sql().contains("jsonb_array_elements")
+                    ? create.fetchFromStringData(new String[]{"policy_id", "version", "vendor", "container", "name", "source", "inline_parent", "rules"},
+                        new String[]{"policy-1", "v1", "CP", "DOM-1", "SEC-ALPHA", "CP access layer", "false", "5000"},
+                        new String[]{"policy-1", "v1", "CP", "DOM-1", "NAT", "CP NAT rulebase", "false", "20"})
                     : create.fetchFromStringData(new String[]{"policy_id", "version", "metadata"}, new String[]{"policy-1", "v1", metadata}))};
             }), org.jooq.SQLDialect.POSTGRES));
         var catalog = new PolicyQueryService(tx, mapper, names).catalogViews();
         assertEquals("policy-1", catalog.get(0).get("id"));
-        assertEquals(5000, catalog.get(0).get("ruleCount"));
+        assertEquals(5020, catalog.get(0).get("ruleCount"), "the one number for code is the sum of the rulebases");
+        // never one mixed total on a screen: access and NAT rules are counted apart (PO 2026-12-09, section 9 item 4)
+        assertEquals(5000, catalog.get(0).get("accessRuleCount"));
+        assertEquals(20, catalog.get(0).get("natRuleCount"));
+        assertEquals(0, catalog.get(0).get("inlineLayerRuleCount"));
         var masked = mapper.valueToTree(PolicyPrivacy.mask(Map.of("policies", catalog), "", names,
             new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(new byte[32])));
-        assertEquals(5000, masked.path("policies").get(0).path("ruleCount").asInt());
+        assertEquals(5020, masked.path("policies").get(0).path("ruleCount").asInt());
+        assertEquals(5000, masked.path("policies").get(0).path("accessRuleCount").asInt());
+        assertEquals(20, masked.path("policies").get(0).path("natRuleCount").asInt());
         assertEquals("domain-1", masked.path("policies").get(0).path("containerId").asText());
         assertFalse(sql.get(0).contains("jsonb_array_elements"), "the catalog read never opens a snapshot document");
         assertTrue(sql.get(1).contains("jsonb_array_elements(snapshot->'sections')"));
@@ -137,7 +145,7 @@ class PolicyQueryServiceTest {
         var service = new PolicyQueryService(tx, mapper, names);
         service.catalogViews();
         service.catalogViews();
-        assertEquals(1, sql.stream().filter(q -> q.contains("rule_count")).count());
+        assertEquals(1, sql.stream().filter(q -> q.contains("jsonb_array_elements")).count());
     }
 
     /** UI review 2026-10-18 F-2: the tree (collection sources) and the container table (catalog) name a source alike. */
@@ -148,8 +156,8 @@ class PolicyQueryServiceTest {
         var create = org.jooq.impl.DSL.using(org.jooq.SQLDialect.POSTGRES);
         var tx = new com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary(org.jooq.impl.DSL.using(
             new org.jooq.tools.jdbc.MockConnection(context -> new org.jooq.tools.jdbc.MockResult[]{new org.jooq.tools.jdbc.MockResult(1,
-                context.sql().contains("rule_count")
-                    ? create.fetchFromStringData(new String[]{"policy_id", "version", "rule_count"}, new String[]{"policy-1", "v1", "3"})
+                context.sql().contains("jsonb_array_elements")
+                    ? create.fetchFromStringData(new String[]{"policy_id", "version", "vendor", "container", "name", "source", "inline_parent", "rules"}, new String[]{"policy-1", "v1", "CP", "DOM-1", "SEC-ALPHA", "CP access layer", "false", "3"})
                     : context.sql().contains("pg_column_size")
                     ? create.fetchFromStringData(new String[]{"policy_id", "version", "metadata"}, new String[]{"policy-1", "v1", metadata})
                     : create.fetchFromStringData(new String[]{"metadata"}, new String[]{metadata}))}),

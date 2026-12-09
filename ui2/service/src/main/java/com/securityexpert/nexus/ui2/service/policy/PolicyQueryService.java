@@ -827,14 +827,29 @@ public final class PolicyQueryService {
         var views = new ArrayList<>(repository.catalogEntries().stream().map(entry -> {
             var view = metadata(canonical(read(entry.metadataJson(), Metadata.class), hostnames));
             view.put("ruleCount", entry.ruleCount());
+            if (entry.counts() != null) putRuleCounts(view, entry.counts());
             return view;
         }).toList());
         if (local != null) local.snapshots().forEach(snapshot -> {
             var view = metadata(canonical(snapshot.metadata(), hostnames));
             view.put("ruleCount", snapshot.sections().stream().mapToInt(s -> s.rules().size()).sum());
+            putRuleCounts(view, snapshot.ruleCounts());
             views.add(view);
         });
         return views;
+    }
+    /**
+     * The rule counts of one policy by rulebase (PO 2026-12-09, section 9 item 4): access/security rules, of which in inline
+     * layers, NAT rules, other (default, implicit, not-evaluated) rules, and of access and NAT (apart) the part a Palo Alto
+     * device group carries from Shared or an ancestor. {@code ruleCount} stays for code that needs one number; no screen shows it.
+     */
+    static void putRuleCounts(Map<String, Object> view, PolicySnapshot.RuleCounts counts) {
+        view.put("accessRuleCount", counts.access());
+        view.put("inlineLayerRuleCount", counts.inlineLayer());
+        view.put("natRuleCount", counts.nat());
+        view.put("otherRuleCount", counts.other());
+        view.put("inheritedAccessRuleCount", counts.inheritedAccess());
+        view.put("inheritedNatRuleCount", counts.inheritedNat());
     }
     public PolicyResponse tree(String source, String container, String device) {
         var selected = catalog().stream().filter(p -> device.isEmpty() || p.targets().stream().anyMatch(t -> t.deviceId().equals(device)))
@@ -1780,6 +1795,7 @@ public final class PolicyQueryService {
                 Map<String, Object> view = new LinkedHashMap<>();
                 view.put("id", section.id()); view.put("name", section.name()); view.put("source", section.source());
                 view.put("parentRuleId", section.parentRuleId()); view.put("rules", currentRules);
+                view.put("rulebase", PolicySnapshot.rulebaseKind(snapshot.metadata(), section).name());
                 sections.add(view); current = section;
             }
             var view = map(rule);
@@ -1926,6 +1942,10 @@ public final class PolicyQueryService {
         body.put("sections", sections); body.put("objects", objects);
         body.put("expiringHorizonDays", hygiene.expiringHorizonDays());
         body.put("page", page); body.put("pageSize", 200); body.put("total", matching.size());
+        // The whole policy by rulebase, whatever the query matched: "total" counts the matching rules of every rulebase together.
+        var ruleCounts = new LinkedHashMap<String, Object>();
+        putRuleCounts(ruleCounts, snapshot.ruleCounts());
+        body.put("ruleCounts", ruleCounts);
         if (narrowed.info() != null) body.put("logFilter", narrowed.info());
         return new PolicyResponse(body);
     }

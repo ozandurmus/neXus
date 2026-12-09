@@ -9,7 +9,7 @@ import { expandByText, openPicker, findButtonByText, findByAria, getFieldByLabel
 import type { PolicyMetadata, PolicyPage, PolicyRule, PolicyCollectionStatus } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "container-1",
-  containerName: "DOM-TANGO-01", name: "OBJ-POLICY-01", collectedAt: "2026-10-01T12:00:00Z", artefactRef: "artifact-1", ruleCount: 1,
+  containerName: "DOM-TANGO-01", name: "OBJ-POLICY-01", collectedAt: "2026-10-01T12:00:00Z", artefactRef: "artifact-1", ruleCount: 1, accessRuleCount: 1, natRuleCount: 0,
   targets: [{ deviceId: "device-1", name: "FW-TANGO-04", context: "VS-ROMEO-01", syncStatus: "UNKNOWN" }] };
 const rule: PolicyRule = { id: "rule-1", uuid: "uuid-1", number: 1, name: "OBJ-RULE-01", enabled: false,
   source: { refs: ["object-1"], negated: true }, destination: { refs: ["any-1"], negated: false }, service: { refs: ["any-1"], negated: false },
@@ -276,8 +276,8 @@ it("loads catalog counts and shows the first source's containers without any cli
 
 // Two sources: the first Panorama-like with two containers, the second a Check Point-like one with one container and no gateways.
 const second = { ...metadata, id: "policy-3", sourceId: "source-2", sourceName: "MGR-ROMEO-02", vendor: "CP", containerId: "container-3",
-  containerName: "DOM-ROMEO-03", name: "OBJ-POLICY-03", ruleCount: 7, targets: [], collectedAt: "2026-10-01T09:00:00Z" };
-const firstTwo = [metadata, { ...metadata, id: "policy-2", containerId: "container-2", containerName: "DOM-TANGO-02", name: "OBJ-POLICY-02", ruleCount: 4 }];
+  containerName: "DOM-ROMEO-03", name: "OBJ-POLICY-03", ruleCount: 7, accessRuleCount: 7, natRuleCount: 0, targets: [], collectedAt: "2026-10-01T09:00:00Z" };
+const firstTwo = [metadata, { ...metadata, id: "policy-2", containerId: "container-2", containerName: "DOM-TANGO-02", name: "OBJ-POLICY-02", ruleCount: 4, accessRuleCount: 4, natRuleCount: 0 }];
 function mockTwoSources() {
   const fetch = vi.fn(async (input: string) => new Response(JSON.stringify(input === "/api/v2/policy/sources"
     ? { canCollect: false, sources: [{ sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN" }, { sourceId: "source-2", sourceName: "MGR-ROMEO-02", vendor: "CP" }] }
@@ -315,17 +315,17 @@ it("summarizes every stored container until one is opened, using only loaded dat
   expect(screen.queryByText("No assigned policy snapshot")).toBeNull();
   expect(screen.queryByRole("status", { name: /policy snapshot|collected policy/i })).toBeNull();
   expect(within(summary).getByText("3 stored containers from 2 sources. Open one to browse its rules; nothing is collected from here.")).toBeInTheDocument();
-  expect(within(summary).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Container", "Source", "Policies", "Rules", "Installation targets", "Installation status", "Last collected", ""]);
+  expect(within(summary).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Container", "Source", "Policies", "Access rules", "NAT rules", "Installation targets", "Installation status", "Last collected", ""]);
   // Fixed layout with whole header words (post-release review 2026-10-20, N7): `POLICIES` and `RULES` never wrap mid-word.
   const containerTable = within(summary).getByRole("table", { name: "Stored policy containers" });
   expect(containerTable).toHaveStyle({ tableLayout: "fixed" });
-  expect(containerTable.querySelectorAll("colgroup col")).toHaveLength(8);
+  expect(containerTable.querySelectorAll("colgroup col")).toHaveLength(9);
   within(summary).getAllByRole("columnheader").forEach(cell => expect(getComputedStyle(cell).whiteSpace).toBe("nowrap"));
   const rows = within(summary).getAllByRole("row").slice(1);
   expect(rows).toHaveLength(3);
-  expect(rows[0]).toHaveTextContent("DOM-TANGO-01MGR-BRAVO-01Panorama11FW-TANGO-04");
+  expect(rows[0]).toHaveTextContent("DOM-TANGO-01MGR-BRAVO-01Panorama110FW-TANGO-04");
   expect(rows[0]).toHaveTextContent(/3 h ago/);
-  expect(rows[2]).toHaveTextContent("DOM-ROMEO-03MGR-ROMEO-02MDS17UnassignedNo target6 h ago");
+  expect(rows[2]).toHaveTextContent("DOM-ROMEO-03MGR-ROMEO-02MDS170UnassignedNo target6 h ago");
   fireEvent.click(within(summary).getByRole("button", { name: "Open DOM-TANGO-02" }));
   expect(await screen.findByRole("region", { name: "Policy rulebase" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Stored policy containers" })).toBeNull();
@@ -337,7 +337,7 @@ it("summarizes every stored container until one is opened, using only loaded dat
   expect(screen.queryByRole("status", { name: "No assigned policy snapshot" })).toBeNull();
 });
 it("states unknown rule counts and many gateways honestly in the summary", async () => {
-  const many = { ...metadata, ruleCount: undefined, targets: [1, 2, 3, 4, 5].map(n => ({ deviceId: `dev-${n}`, name: `FW-TANGO-0${n}`, context: "", syncStatus: "UNKNOWN" })) };
+  const many = { ...metadata, ruleCount: undefined, accessRuleCount: undefined, natRuleCount: undefined, targets: [1, 2, 3, 4, 5].map(n => ({ deviceId: `dev-${n}`, name: `FW-TANGO-0${n}`, context: "", syncStatus: "UNKNOWN" })) };
   vi.stubGlobal("fetch", vi.fn(async (input: string) => new Response(JSON.stringify(input === "/api/v2/policy/sources"
     ? { canCollect: false, sources: [{ sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN" }] } : { policies: [many], devices: [] }), { status: 200 })));
   mount();
@@ -752,13 +752,13 @@ it("maps outcomes independently of generic reasons and bounds every progress for
 
 it("reaches all 54 catalog containers even when the collection source is ineligible and searches descendants", async () => {
   const policies = Array.from({ length: 54 }, (_, i) => ({ ...metadata, id: `policy-${i}`, containerId: `container-${i}`,
-    containerName: `DOM-TANGO-${i}`, name: `OBJ-POLICY-${i}`, ruleCount: i + 1 }));
+    containerName: `DOM-TANGO-${i}`, name: `OBJ-POLICY-${i}`, ruleCount: i + 1, accessRuleCount: i + 1, natRuleCount: 0 }));
   vi.stubGlobal("fetch", vi.fn(async (input: string) => new Response(JSON.stringify(input.endsWith("/sources")
     ? { sources: [], canCollect: false } : { policies, devices: metadata.targets }), { status: 200 })));
   mount(); await openPicker();
   await screen.findByText("Panorama · 54 containers");
   expect(screen.getAllByRole("group", { name: "Policy container" })).toHaveLength(54);
-  expect(screen.getByText("1 policies · 54 rules")).toBeInTheDocument();
+  expect(screen.getByText("1 policies · 54 access · 0 NAT rules")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Search containers, policies"), { target: { value: "OBJ-POLICY-53" } });
   expect(screen.getAllByRole("group", { name: "Policy container" })).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Policy OBJ-POLICY-53" })).toBeInTheDocument();

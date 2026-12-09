@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.platform.RuleLabel;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -41,8 +42,14 @@ final class PolicyRulesCsv {
      * time zone was known, and the one instant the statuses were judged at.
      */
     static final String SCHEDULE_HEADER = ",Schedule days left,Schedule time zone known,Schedule evaluated at";
+    /**
+     * One column of every file, right before the three schedule columns (PO 2026-12-09, section 9 item 4): the rulebase the rule is in, ACCESS (access and security
+     * rules, inline layers included), NAT or OTHER (default, implicit and not-evaluated rules), so a count taken from the file never
+     * adds NAT rules to access rules. A section the file cannot classify says UNKNOWN.
+     */
+    static final String RULEBASE_HEADER = ",Rulebase";
     /** The 22 counter columns and the three schedule columns, for the overload that carries no ledger. */
-    static final String COUNTER_HEADER = HEADER + SCHEDULE_HEADER + "\r\n";
+    static final String COUNTER_HEADER = HEADER + RULEBASE_HEADER + SCHEDULE_HEADER + "\r\n";
     private static final String SEP = " | ";
     private static final String UNRESOLVED = "Unresolved object";
     private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -72,13 +79,14 @@ final class PolicyRulesCsv {
         String policy = text(metadata.get("name")), collectedAt = text(metadata.get("collectedAt"));
         Map<String, Map<?, ?>> objects = new HashMap<>();
         if (body.get("objects") instanceof List<?> list) for (Object o : list) if (o instanceof Map<?, ?> m && m.get("id") != null) objects.put(String.valueOf(m.get("id")), m);
-        StringBuilder csv = new StringBuilder(ledger == null ? COUNTER_HEADER : HEADER + LEDGER_HEADER + SCHEDULE_HEADER + "\r\n");
+        StringBuilder csv = new StringBuilder(ledger == null ? COUNTER_HEADER : HEADER + LEDGER_HEADER + RULEBASE_HEADER + SCHEDULE_HEADER + "\r\n");
         if (body.get("sections") instanceof List<?> sections) for (Object s : sections) {
             if (!(s instanceof Map<?, ?> section) || !(section.get("rules") instanceof List<?> rules)) continue;
             String sectionName = text(section.get("name"));
+            String rulebase = text(section.get("rulebase")).isEmpty() ? "UNKNOWN" : text(section.get("rulebase"));
             for (Object r : rules) {
                 if (!(r instanceof Map<?, ?> rule)) continue;
-                row(csv, policy, sectionName, rule, objects, collectedAt, ledger);
+                row(csv, policy, sectionName, rule, objects, collectedAt, ledger, rulebase);
             }
         }
         boolean capped = matched > cap;
@@ -87,10 +95,10 @@ final class PolicyRulesCsv {
     }
 
     private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,
-            Map<String, RouRuleLedgerView.RuleLedger> ledger) {
+            Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase) {
         Map<?, ?> extras = rule.get("extras") instanceof Map<?, ?> m ? m : Map.of();
         var hits = hits(rule.get("hitCounts"));
-        List<Object> fields = Arrays.asList(policy, rule.get("number"), section, ruleName(rule), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
+        List<Object> fields = Arrays.asList(policy, rule.get("number"), section, RuleLabel.text(text(rule.get("name")), text(rule.get("comment"))), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
             cell(rule.get("source"), objects), cell(rule.get("destination"), objects), cell(rule.get("service"), objects), cell(rule.get("application"), objects),
             join(extra(extras, "source-user", objects), extra(extras, "user", objects)),
             join(extra(extras, "from", objects)), join(extra(extras, "to", objects)),
@@ -99,6 +107,7 @@ final class PolicyRulesCsv {
             text(rule.get("comment")), hits[0], hits[1], hits[2], collectedAt);
         fields = new ArrayList<>(fields);
         if (ledger != null) fields.addAll(Arrays.asList(ledgerCells(ledger.get(text(rule.get("id"))))));
+        fields.add(rulebase);
         fields.addAll(Arrays.asList(scheduleCells(rule)));
         csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","))).append("\r\n");
     }
@@ -148,11 +157,6 @@ final class PolicyRulesCsv {
         return instant == null ? "" : instant.atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString();
     }
 
-    /** The name the table prints: the rule's name, else the first eight characters of its UID, else "Unnamed rule". */
-    private static String ruleName(Map<?, ?> rule) {
-        String name = text(rule.get("name")), uuid = text(rule.get("uuid"));
-        return !name.isEmpty() ? name : !uuid.isEmpty() ? uuid.substring(0, Math.min(8, uuid.length())) : "Unnamed rule";
-    }
     /** true / false, and UNKNOWN when the source did not say. */
     private static String enabled(Object value) { return value instanceof Boolean b ? String.valueOf(b) : "UNKNOWN"; }
     /** The viewer's {@code actionWord}: the vendor's action word, readable; UNKNOWN when empty. */

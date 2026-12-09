@@ -100,6 +100,29 @@ describe("LogFleetFindingsPanel", () => {
     expect(screen.getByTestId("fleet-threshold")).toHaveTextContent("PROVISIONAL");
   });
 
+  it("shows the label and the note the server sent for an operator-set spread in days", async () => {
+    const label = "3 devices, 3 days, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review; set by an operator";
+    const note = "The data is per device-local day, so within 3 days is read as first days at most 3 days apart.";
+    api.list.mockResolvedValue({ ...okAnswer, threshold: { ...okAnswer.threshold, source: "OPERATOR", spread_days: 3, window_hours: 72, label, window_note: note } });
+    mount();
+    await screen.findByTestId(`fleet-row-${T1}`);
+    expect(screen.getByTestId("fleet-threshold")).toHaveTextContent(label);
+    expect(screen.getByTestId("fleet-window-note")).toHaveTextContent(note);
+    expect(screen.getByTestId("fleet-window-note")).not.toHaveTextContent("within 24 hours");
+  });
+
+  it("golden: at the default spread every visible threshold text is byte-identical to the text before the setting existed", async () => {
+    api.list.mockResolvedValue({ ...okAnswer, threshold: { ...okAnswer.threshold, source: "DEFAULT", spread_days: 1 } });
+    mount();
+    // first paint (the hard-coded fallback) and the server's answer carry the same two sentences
+    expect(screen.getByTestId("fleet-window-note").textContent).toBe(NOTE);
+    expect(screen.getByTestId("fleet-threshold").textContent).toContain(LABEL);
+    await screen.findByTestId(`fleet-row-${T1}`);
+    expect(screen.getByTestId("fleet-window-note").textContent).toBe(NOTE);
+    expect(screen.getByTestId("fleet-threshold").textContent).toContain(LABEL);
+    expect(screen.getByTestId("fleet-threshold").textContent).not.toContain("set by an operator");
+  });
+
   it("lists the findings with n of N gateways, the trend, the not-counted line, the evidence age and +N more", async () => {
     mount();
     const row = await screen.findByTestId(`fleet-row-${T1}`);

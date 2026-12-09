@@ -35,7 +35,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
       <Box sx={{ overflowX: "auto" }}>
         <Table size="small" aria-label="Containers" sx={{ "& td, & th": { px: 1, py: 0.75, overflowWrap: "anywhere" } }}>
           <TableHead><TableRow>
-            {["Container", "Source", "Policies", "Rules", "Last collected", ""].map((label, index) => <TableCell key={index} scope="col">{label}</TableCell>)}
+            {["Container", "Source", "Policies", "Access rules", "NAT rules", "Last collected", ""].map((label, index) => <TableCell key={index} scope="col">{label}</TableCell>)}
           </TableRow></TableHead>
           <TableBody>
             {rows.map(row => { const freshness = snapshotFreshness(row.collectedAt, now); const ink = freshnessColor(freshness.state); return (
@@ -44,7 +44,8 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
                   {tab === "Insights" && (row.vendor === "ASA" || row.vendor === "FGT") && <Typography variant="caption" display="block" data-insights-not-evaluated sx={{ color: m3.onSurfaceVar }}>Insights not evaluated</Typography>}</TableCell>
                 <TableCell>{row.sourceName}</TableCell>
                 <TableCell>{row.policyIds.length}</TableCell>
-                <TableCell>{row.rules ?? "UNKNOWN"}</TableCell>
+                <TableCell>{row.counts ? row.counts.access.toLocaleString("en-US") : "UNKNOWN"}</TableCell>
+                <TableCell>{row.counts ? row.counts.nat.toLocaleString("en-US") : "UNKNOWN"}</TableCell>
                 {/* Inked by age like the container table on the Rules tab: a month-old collection is not read as current. */}
                 <TableCell title={row.collectedAt} data-freshness={freshness.state} sx={{ color: ink, fontWeight: ink ? 600 : undefined }}>
                   {row.collectedAt ? relativeAge(row.collectedAt, now) : "UNKNOWN"}</TableCell>

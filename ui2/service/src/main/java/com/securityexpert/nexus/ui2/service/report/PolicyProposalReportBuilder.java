@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.report;
 
+import com.securityexpert.nexus.ui2.platform.RuleLabel;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -487,7 +488,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             Row r = new Row();
             r.step = (int) number(item.get("stepOrder"), out.size() + 1);
             r.number = numberText(item.get("number"));
-            r.name = orUnknown(str(item, "ruleName"));
+            r.name = ruleText(str(item, "ruleName"), str(item, "ruleComment"));
             r.ruleKey = orUnknown(str(item, "ruleKey"));
             r.section = orUnknown(str(item, "sectionId"));
             r.type = orUnknown(str(item, "insightType"));
@@ -506,7 +507,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             Map<String, Object> target = item.get("targetRule") instanceof Map<?, ?> t ? (Map<String, Object>) t : null;
             if ("REORDER_RULE".equals(r.optionCode)) {
                 r.after = target == null ? "Placed above its target rule (the target rule is UNKNOWN in the latest stored snapshot)"
-                        : "Placed directly above rule #" + numberText(target.get("number")) + " " + orUnknown(str(target, "name"));
+                        : "Placed directly above rule #" + numberText(target.get("number")) + targetText(target);
             } else if ("MERGE_RULES".equals(r.optionCode)) {
                 r.shape = item.get("mergeShape") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
                 r.after = mergeAfter(r.shape);
@@ -527,7 +528,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                     ? l.stream().filter(x -> x instanceof Map<?, ?>).map(x -> (Map<String, Object>) x).toList() : List.of();
             if (!rules.isEmpty()) {
                 r.number = String.join("; ", rules.stream().map(x -> numberText(x.get("number"))).toList());
-                r.name = String.join("; ", rules.stream().map(x -> orUnknown(str(x, "name"))).toList());
+                r.name = String.join("; ", rules.stream().map(x -> ruleText(str(x, "name"), str(x, "comment"))).toList());
                 r.ruleKey = String.join("; ", rules.stream().map(x -> orUnknown(str(x, "ruleId"))).toList());
             } else {
                 r.number = "-";
@@ -713,6 +714,17 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     private static String str(Map<String, Object> map, String key) {
         Object v = map.get(key);
         return v instanceof String s ? s : null;
+    }
+
+    /** The name part of the rule label: UNKNOWN only when the source carried no name field at all, else name, comment or empty. */
+    private static String ruleText(String name, String comment) {
+        return name == null && comment == null ? UNKNOWN : RuleLabel.text(name, comment);
+    }
+
+    /** The target rule's name part, with its leading space: name, else comment, else nothing (the label rule). */
+    private static String targetText(Map<String, Object> target) {
+        String text = RuleLabel.text(str(target, "name"), str(target, "comment"));
+        return text.isEmpty() ? "" : " " + text;
     }
 
     private static String orUnknown(String text) {

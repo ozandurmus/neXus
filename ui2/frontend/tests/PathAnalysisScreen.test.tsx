@@ -411,7 +411,7 @@ describe("the verdict and the hops (fixture shaped like api-chain.golden.txt)", 
     expect(within(hop1).getByTestId("hop-1-codes")).toHaveTextContent("No explanation recorded for this code.");
     expect(ruleWithheld("ALLOWED", null)).toBe(true);
     expect(ruleWithheld("UNKNOWN", null)).toBe(false);
-    expect(ruleLabel({ rule_id: "x", rule_number: null, rule_name: null, section_id: null, section_name: "S", action: "drop" })).toBe("Unnamed rule · S · drop");
+    expect(ruleLabel({ rule_id: "x", rule_number: null, rule_name: null, section_id: null, section_name: "S", action: "drop" })).toBe("S · drop");
   });
 
   it("the cutover caveat and its unreadable warning render their own sentence and mark the result as caveated", () => {

@@ -19,7 +19,13 @@ public final class PolicySnapshotRepository {
         }
         public Stored { links = links == null ? List.of() : List.copyOf(links); }
     }
-    public record CatalogEntry(String metadataJson, int ruleCount) {}
+    /**
+     * {@code ruleCount} is every rule of every section (one number for code, never for display); {@code counts} are the same rules
+     * by rulebase (access, inline-layer part, NAT, other, inherited), or null when they were not counted.
+     */
+    public record CatalogEntry(String metadataJson, int ruleCount, com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts counts) {
+        public CatalogEntry(String metadataJson, int ruleCount) { this(metadataJson, ruleCount, null); }
+    }
     private final TransactionBoundary transactions;
     public PolicySnapshotRepository(TransactionBoundary transactions) { this.transactions = transactions; }
 
@@ -28,7 +34,9 @@ public final class PolicySnapshotRepository {
                 .map(row -> row.get("metadata", String.class)));
     }
     /** A rule count and the row version it was counted on. */
-    private record CountedRules(String version, int ruleCount) {}
+    private record CountedRules(String version, com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts counts) {
+        int ruleCount() { return counts.total(); }
+    }
     /**
      * Rule counts by policy id. Counting decompresses the whole snapshot document (99 rows, 261 MB of compressed jsonb on
      * the live DB, about 1 s per catalog read until 2026-11-14), so a count is kept until the row's version changes:
@@ -45,11 +53,30 @@ public final class PolicySnapshotRepository {
                 return counted == null || !counted.version().equals(row.get("version", String.class));
             }).map(row -> row.get("policy_id", String.class)).toArray(String[]::new);
             if (stale.length > 0) {
-                db.fetch("select policy_id, " + VERSION + " as version, "
-                        + "(select coalesce(sum(jsonb_array_length(s->'rules')), 0)::int from jsonb_array_elements(snapshot->'sections') s) as rule_count "
-                        + "from policy_snapshot where policy_id = any({0})", (Object) stale)
-                        .forEach(row -> ruleCounts.put(row.get("policy_id", String.class),
-                                new CountedRules(row.get("version", String.class), row.get("rule_count", Integer.class))));
+                // One row per section: only the section's two fixed words, whether it has a parent rule and its rule count leave the
+                // database; the kind of each rulebase is decided in Java by the one classifier (PolicySnapshot.rulebaseKind).
+                var versions = new java.util.HashMap<String, String>();
+                var vendors = new java.util.HashMap<String, String>();
+                var containers = new java.util.HashMap<String, String>();
+                var totals = new java.util.HashMap<String, com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts>();
+                db.fetch("select policy_id, " + VERSION + " as version, metadata->>'vendor' as vendor, metadata->>'containerName' as container, "
+                        + "s->>'name' as name, s->>'source' as source, (jsonb_typeof(s->'parentRuleId') = 'string') as inline_parent, "
+                        + "coalesce(jsonb_array_length(s->'rules'), 0)::int as rules "
+                        + "from policy_snapshot left join lateral jsonb_array_elements(snapshot->'sections') s on true "
+                        + "where policy_id = any({0})", (Object) stale).forEach(row -> {
+                    String id = row.get("policy_id", String.class);
+                    versions.put(id, row.get("version", String.class));
+                    vendors.put(id, row.get("vendor", String.class));
+                    containers.put(id, row.get("container", String.class));
+                    if (row.get("name", String.class) == null && row.get("source", String.class) == null) {
+                        totals.putIfAbsent(id, com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts.ZERO);
+                        return;
+                    }
+                    totals.merge(id, com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts.ofSection(vendors.get(id), containers.get(id),
+                            row.get("name", String.class), row.get("source", String.class), Boolean.TRUE.equals(row.get("inline_parent", Boolean.class)),
+                            row.get("rules", Integer.class)), com.securityexpert.nexus.ui2.policy.PolicySnapshot.RuleCounts::plus);
+                });
+                totals.forEach((id, counts) -> ruleCounts.put(id, new CountedRules(versions.get(id), counts)));
             }
             var present = new java.util.HashSet<String>();
             var entries = new java.util.ArrayList<CatalogEntry>();
@@ -58,7 +85,7 @@ public final class PolicySnapshotRepository {
                 present.add(id);
                 CountedRules counted = ruleCounts.get(id);
                 // a row replaced between the two reads: its count is for the newer version, read on the next call
-                entries.add(new CatalogEntry(row.get("metadata", String.class), counted == null ? 0 : counted.ruleCount()));
+                entries.add(new CatalogEntry(row.get("metadata", String.class), counted == null ? 0 : counted.ruleCount(), counted == null ? null : counted.counts()));
             }
             ruleCounts.keySet().retainAll(present);
             return List.copyOf(entries);

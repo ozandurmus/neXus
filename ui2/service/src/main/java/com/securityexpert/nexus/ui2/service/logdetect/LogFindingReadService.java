@@ -55,7 +55,7 @@ public final class LogFindingReadService {
     public static final int DEFAULT_BUDGET_FLEET_DAY = Tuning.DEFAULT_BUDGET_FLEET_DAY;
     /** The tuning keys of the settings write and read, in screen order. */
     static final List<String> TUNING_KEYS = List.of("fleet_finding_min_devices", "budget_median_device_week",
-            "budget_p95_device_week", "budget_fleet_day");
+            "budget_p95_device_week", "budget_fleet_day", "fleet_finding_spread_days");
     /** The retention keys (V356), in screen order: the roll-up age and the keep age, in days. */
     static final List<String> RETENTION_KEYS = List.of("retention_event_count_days", "retention_keep_days");
     private static final Pattern FINDING_ID = Pattern.compile("[0-9a-f]{32}");
@@ -808,6 +808,7 @@ public final class LogFindingReadService {
         m.put("budget_median_device_week", t.budgetMedianDeviceWeek());
         m.put("budget_p95_device_week", t.budgetP95DeviceWeek());
         m.put("budget_fleet_day", t.budgetFleetDay());
+        m.put("fleet_finding_spread_days", t.fleetFindingSpreadDays());
         m.put("tuning_limits", tuningLimits());
         Retention ret = s.retention();
         m.put("retention_event_count_days", ret.eventCountDays());
@@ -828,6 +829,8 @@ public final class LogFindingReadService {
         limits.put("budget_p95_device_week", limit(Tuning.DEFAULT_BUDGET_P95_DEVICE_WEEK,
                 Tuning.MIN_BUDGET_P95_DEVICE_WEEK, Tuning.MAX_BUDGET_P95_DEVICE_WEEK));
         limits.put("budget_fleet_day", limit(Tuning.DEFAULT_BUDGET_FLEET_DAY, Tuning.MIN_BUDGET_FLEET_DAY, Tuning.MAX_BUDGET_FLEET_DAY));
+        limits.put("fleet_finding_spread_days", limit(Tuning.DEFAULT_FLEET_FINDING_SPREAD_DAYS,
+                Tuning.MIN_FLEET_FINDING_SPREAD_DAYS, Tuning.MAX_FLEET_FINDING_SPREAD_DAYS));
         return limits;
     }
 
@@ -855,6 +858,7 @@ public final class LogFindingReadService {
             case "fleet_finding_min_devices" -> new int[] {Tuning.MIN_FLEET_FINDING_MIN_DEVICES, Tuning.MAX_FLEET_FINDING_MIN_DEVICES};
             case "budget_median_device_week" -> new int[] {Tuning.MIN_BUDGET_MEDIAN_DEVICE_WEEK, Tuning.MAX_BUDGET_MEDIAN_DEVICE_WEEK};
             case "budget_p95_device_week" -> new int[] {Tuning.MIN_BUDGET_P95_DEVICE_WEEK, Tuning.MAX_BUDGET_P95_DEVICE_WEEK};
+            case "fleet_finding_spread_days" -> new int[] {Tuning.MIN_FLEET_FINDING_SPREAD_DAYS, Tuning.MAX_FLEET_FINDING_SPREAD_DAYS};
             default -> new int[] {Tuning.MIN_BUDGET_FLEET_DAY, Tuning.MAX_BUDGET_FLEET_DAY};
         };
     }
@@ -867,8 +871,9 @@ public final class LogFindingReadService {
      * switched on only while P1 is on and its shadow period has ended (design section 10: no phase starts before the
      * previous phase's exit check, which follows the shadow period); switching it off is always allowed.
      *
-     * <p>The four tuning numbers (V340: {@code fleet_finding_min_devices}, {@code budget_median_device_week},
-     * {@code budget_p95_device_week}, {@code budget_fleet_day}) are patch fields too: whole numbers inside their range (the
+     * <p>The five tuning numbers (V340: {@code fleet_finding_min_devices}, {@code budget_median_device_week},
+     * {@code budget_p95_device_week}, {@code budget_fleet_day}; the migration of 2026-12-09: {@code fleet_finding_spread_days},
+     * 1 to 7) are patch fields too: whole numbers inside their range (the
      * refusal names the range, never the input), the median not above the effective p95; a value equal to the stored one is
      * not written. They change what the fleet view and the budget counters compare against, never what a finding is.</p>
      *
@@ -909,7 +914,7 @@ public final class LogFindingReadService {
         }
         Tuning currentTuning = current.tuning();
         int[] wanted = {currentTuning.fleetFindingMinDevices(), currentTuning.budgetMedianDeviceWeek(),
-                currentTuning.budgetP95DeviceWeek(), currentTuning.budgetFleetDay()};
+                currentTuning.budgetP95DeviceWeek(), currentTuning.budgetFleetDay(), currentTuning.fleetFindingSpreadDays()};
         for (int i = 0; i < TUNING_KEYS.size(); i++) {
             String key = TUNING_KEYS.get(i);
             if (!body.containsKey(key)) continue;
@@ -928,7 +933,7 @@ public final class LogFindingReadService {
                     ? "budget_median_device_week: must not be above budget_p95_device_week"
                     : "budget_p95_device_week: must not be below budget_median_device_week");
         }
-        Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3]);
+        Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3], wanted[4]);
         Retention currentRetention = current.retention();
         int[] wantedAges = {currentRetention.eventCountDays(), currentRetention.keepDays()};
         for (int i = 0; i < RETENTION_KEYS.size(); i++) {

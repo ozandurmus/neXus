@@ -45,7 +45,7 @@ it("the Hygiene tab chip and class menu carry the new label, and the chip still 
 
 it("the container prompt sentence says 'expired or expiring'", () => {
   const row: ContainerSummary = { key: "k1", sourceId: "s", sourceName: "MGR-ALPHA-01", vendor: "PAN", containerId: "c1", containerName: "FW-TANGO-04",
-    policyIds: ["p"], rules: 12, gateways: ["FW-TANGO-04"], collectedAt: "2026-11-30T03:00:00Z" };
+    policyIds: ["p"], gateways: ["FW-TANGO-04"], collectedAt: "2026-11-30T03:00:00Z" };
   render(themed(<PolicyContainerPrompt tab="Hygiene" now={new Date("2026-11-30T04:00:00Z")} rows={[row]} open={vi.fn()} />));
   expect(screen.getByText(/Open a container to check its rules for/)).toHaveTextContent("unused, expired or expiring, and broad rules");
 });

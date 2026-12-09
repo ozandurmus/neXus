@@ -377,8 +377,9 @@ public final class AuditPresentationAllowlist {
             // counts; no log text); its created_by and frozen_by are tier-2 redacted.
             // V340: the fleet finding device threshold and the three alert budget targets are four whole numbers.
             // V356: the two retention ages are whole numbers of days.
+            // V373: the fleet finding first-seen spread is one whole number of days (1 to 7).
             Map.entry("log_detection_settings", Set.of("budget_fleet_day", "budget_median_device_week", "budget_p95_device_week",
-                    "enabled", "fleet_finding_min_devices", "notify_critical", "p2_enabled", "retention_event_count_days",
+                    "enabled", "fleet_finding_min_devices", "fleet_finding_spread_days", "notify_critical", "p2_enabled", "retention_event_count_days",
                     "retention_keep_days", "settings_id", "shadow_until", "updated_at", "updated_by")),
             // V354: the Changes screen's stale-read window, one integer and the writer's opaque fingerprint on a single row.
             Map.entry("change_feed_settings", Set.of("settings_id", "stale_after_hours", "default_range_hours", "max_range_days",

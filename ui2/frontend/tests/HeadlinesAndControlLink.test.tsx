@@ -32,17 +32,26 @@ describe("headline lines (review 4.3): number · noun · denominator · age, UNK
 
   it("Policy", () => {
     const now = new Date("2026-10-18T10:00:00Z");
-    const policy = (id: string, containerId: string, ruleCount: number | undefined, collectedAt: string): PolicyMetadata => ({
-      id, sourceId: "src-1", sourceName: "FW-JULIET-01", vendor: "PAN", containerId, containerName: `DOM-${containerId}`, name: `POL-${id}`,
-      collectedAt, artefactRef: "", targets: [], ruleCount,
+    // Access rules and NAT rules are two counts, never one total (PO 2026-12-09, section 9 item 4).
+    const policy = (id: string, containerId: string, access: number | undefined, nat: number, collectedAt: string, inline = 0): PolicyMetadata => ({
+      id, sourceId: "src-1", sourceName: "FW-JULIET-01", vendor: "CP", containerId, containerName: `DOM-${containerId}`, name: `POL-${id}`,
+      collectedAt, artefactRef: "", targets: [], ruleCount: access === undefined ? undefined : access + nat,
+      accessRuleCount: access, natRuleCount: access === undefined ? undefined : nat, inlineLayerRuleCount: inline,
     } as unknown as PolicyMetadata);
-    const catalog = [policy("a", "c1", 869, "2026-10-18T06:00:00Z"), policy("b", "c2", 91, "2026-10-18T05:00:00Z"), policy("c", "c2", 10, "2026-10-18T04:00:00Z")];
-    expect(policyHeadline({ catalog, sources: 2, loading: false, now })).toBe("2 containers · 2 sources · 970 rules · newest snapshot 4 h ago");
-    expect(policyHeadline({ catalog: [catalog[0], policy("d", "c3", undefined, "")], sources: 1, loading: false, now })).toBe("2 containers · 1 source · UNKNOWN rules · newest snapshot 4 h ago");
+    const catalog = [policy("a", "c1", 869, 30, "2026-10-18T06:00:00Z"), policy("b", "c2", 91, 5, "2026-10-18T05:00:00Z"), policy("c", "c2", 10, 0, "2026-10-18T04:00:00Z")];
+    expect(policyHeadline({ catalog, sources: 2, loading: false, now })).toBe("2 containers · 2 sources · 970 access rules · 35 NAT rules · newest snapshot 4 h ago");
+    expect(policyHeadline({ catalog: [policy("a", "c1", 869, 30, "2026-10-18T06:00:00Z", 12)], sources: 1, loading: false, now }))
+      .toBe("1 container · 1 source · 869 access rules (12 in inline layers) · 30 NAT rules · newest snapshot 4 h ago");
+    // A Palo Alto device group carries its parents' rules: the headline says how many of the counted rules are such repeats.
+    const inherited = { ...policy("f", "c5", 100, 10, "2026-10-18T06:00:00Z"), vendor: "PAN", inheritedAccessRuleCount: 40, inheritedNatRuleCount: 2 } as PolicyMetadata;
+    expect(policyHeadline({ catalog: [inherited], sources: 1, loading: false, now }))
+      .toBe("1 container · 1 source · 100 access rules · 10 NAT rules · 40 access and 2 NAT inherited from Shared or a parent device group, counted again in every descendant group · newest snapshot 4 h ago");
+    // A policy the API did not count by rulebase makes both counts UNKNOWN: a mixed total is never shown in its place.
+    expect(policyHeadline({ catalog: [catalog[0], policy("d", "c3", undefined, 0, "")], sources: 1, loading: false, now })).toBe("2 containers · 1 source · rule counts UNKNOWN · newest snapshot 4 h ago");
     // The newest snapshot alone would hide the stale ones: the oldest is named once it is more than a day behind.
-    expect(policyHeadline({ catalog: [...catalog, policy("e", "c4", 5, "2026-09-19T06:00:00Z")], sources: 2, loading: false, now })).toBe("3 containers · 2 sources · 975 rules · newest snapshot 4 h ago · oldest 29 d ago");
+    expect(policyHeadline({ catalog: [...catalog, policy("e", "c4", 5, 0, "2026-09-19T06:00:00Z")], sources: 2, loading: false, now })).toBe("3 containers · 2 sources · 975 access rules · 35 NAT rules · newest snapshot 4 h ago · oldest 29 d ago");
     expect(policyHeadline({ catalog: [], sources: 0, loading: true, now })).toBe("Reading stored policy snapshots…");
-    expect(policyHeadline({ catalog: [], sources: 0, loading: false, now })).toBe("0 containers · 0 sources · 0 rules · collected UNKNOWN");
+    expect(policyHeadline({ catalog: [], sources: 0, loading: false, now })).toBe("0 containers · 0 sources · 0 access rules · 0 NAT rules · collected UNKNOWN");
   });
 
   it("has four Policy tabs, grouped Browse · Judge; Changes moved to Changes and install (module step 8b)", () => {

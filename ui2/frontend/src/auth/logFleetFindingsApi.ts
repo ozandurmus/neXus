@@ -51,6 +51,8 @@ export interface LogFleetThreshold {
   readonly min_devices: number;
   /** Where the number comes from: the contract default or a security_admin setting (V340). */
   readonly source?: "DEFAULT" | "OPERATOR";
+  /** The first-seen spread in days in force (the setting; 1 is today's 24 hours). */
+  readonly spread_days?: number;
   readonly window_hours: number;
   readonly scope: string;
   readonly decision: string;

@@ -19,6 +19,7 @@ import { ScheduleStateLine } from "./ScheduleStateLine";
 import { ColumnDetail } from "../../ui-kit/DataTable";
 import { useUnusedDays } from "./unusedDaysSetting";
 import { fitColumns, useElementWidth, type ColumnPriority } from "../../ui-kit/fitColumns";
+import { ruleLabel, ruleLabelText } from "./ruleLabel";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -587,6 +588,8 @@ const line2 = { fontSize: 11, color: m3.onSurfaceVar, overflow: "hidden", textOv
 const line2Wrap = { ...line2, whiteSpace: "normal", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.2 } as const;
 /** The token the masked view (AIView) writes in place of a value it withholds (`PolicyPrivacy`); never a real comment. */
 const WITHHELD = "Withheld in AIView";
+/** `Rule 12: name`, `Rule 12: comment`, `Rule 12` -- the one label rule (ruleLabel.ts), as the row's accessible name. */
+const ruleAria = (rule: PolicyRule) => { const text = ruleLabelText(rule.name, rule.comment === WITHHELD ? "" : rule.comment); return text ? `Rule ${rule.number}: ${text}` : `Rule ${rule.number}`; };
 /** The rule table's columns for one render context. Built once per change of its inputs (see {@link PolicyRuleTable}), so the memoised rows share them. */
 function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor, ledger, staleDays }: {
   showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string; ledger: RuleLedgerLoad; staleDays: number;
@@ -596,7 +599,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
   // the full one cannot fit (`Apps`, `Permissive`), the full word as the column's accessible name and on hover.
   return [
     { key: "name", priority: 1, label: "Rule", width: showApplication ? "10%" : "11%", cell: rule => <Box sx={{ minWidth: 0 }}>
-      <Box component="span" title={rule.name || undefined} sx={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block", textDecoration: rule.enabled === false ? "line-through" : undefined, textDecorationColor: m3.outline }}>{rule.name || rule.uuid.slice(0, 8) || "Unnamed rule"}</Box>
+      <Box component="span" title={ruleLabel(rule.number, rule.name, rule.comment === WITHHELD ? "" : rule.comment)} sx={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block", textDecoration: rule.enabled === false ? "line-through" : undefined, textDecorationColor: m3.outline }}>{ruleLabelText(rule.name, rule.comment === WITHHELD ? "" : rule.comment)}</Box>
       <Box sx={{ ...line2, display: "flex", alignItems: "center", gap: 0.5 }}>
         {rule.enabled === false && <StateTag label="Disabled" title="Rule is disabled on the source" />}
         {rule.enabled === null && <StateTag label="Enabled UNKNOWN" title="The source did not report whether the rule is enabled" />}
@@ -669,7 +672,7 @@ const RuleRow = memo(function RuleRow({ rule, ruleKey, open, checked, columns, o
   const disabled = rule.enabled === false;
   const api = { open: () => { if (!open) toggleRule(ruleKey); } };
   return (
-    <TableRow data-policy-rule hover tabIndex={0} aria-expanded={open} aria-label={`Rule ${rule.number}: ${rule.name || "Unnamed rule"}`}
+    <TableRow data-policy-rule hover tabIndex={0} aria-expanded={open} aria-label={ruleAria(rule)}
       onClick={event => { if (!(event.target as HTMLElement).closest("button, a, input, label")) toggleRule(ruleKey); }} onKeyDown={event => keyDown(event, ruleKey)}
       sx={{ height: RULE_ROW_HEIGHT, cursor: "pointer", bgcolor: checked ? m3.primaryContainer : open ? m3.scLow : undefined,
         "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: -2 },
@@ -844,7 +847,7 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
   const cells: [string, PolicyCell][] = [["Source", rule.source], ["Destination", rule.destination], ["Service", rule.service], ["Application", rule.application]];
   const extraRefs = [...new Set((rule.extras.time ?? []).concat(rule.extras.schedule ?? []))];
   return <Box><Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-      <Typography variant={inline ? "subtitle1" : "h6"} sx={{ fontWeight: 700 }}><Box component="span" sx={{ color: m3.onSurfaceVar, fontWeight: 600, mr: 1 }}>#{rule.number || "—"}</Box>{rule.name || rule.uuid.slice(0, 8) || "Unnamed rule"}</Typography>
+      <Typography variant={inline ? "subtitle1" : "h6"} sx={{ fontWeight: 700 }}><Box component="span" sx={{ color: m3.onSurfaceVar, fontWeight: 600, mr: 1 }}>#{rule.number || "—"}</Box><Box component="span" title={ruleLabel(rule.number, rule.name, rule.comment === WITHHELD ? "" : rule.comment)}>{ruleLabelText(rule.name, rule.comment === WITHHELD ? "" : rule.comment)}</Box></Typography>
       <VendorBadge vendor={policyVendorKind(metadata.vendor)} size={24} />
       <ActionWord action={rule.action} size={13} />
       {rule.identityFallback && <Chip size="small" color="warning" label="Name identity fallback" />}

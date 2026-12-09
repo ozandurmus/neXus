@@ -13,6 +13,7 @@ import { csvText } from "./offlineCsv";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import { DimensionTree, NOT_SEEN_WORDING, NarrowingSuggestion, RULE_USAGE_DIMENSIONS, StateLegend, treeOrder } from "./RuleUsageResult";
 import { countText, counted, flowReasonWords, objectReasonWords, shareText } from "./ruleUsageWords";
+import { ruleLabel, ruleLabelText } from "./ruleLabel";
 
 /**
  * The whole-policy result of Rule object usage (ledger amendment sections 8 and 13, PO 2026-11-30). The operator's
@@ -242,12 +243,12 @@ export function RuleUsagePolicyResult({ result, policyName = "", openRule, onDel
   const found = useMemo(() => all.filter((row) => matches(row.rule, term)), [all, term]);
   const active = useMemo(() => found.filter((row) => row.rule.flowCount > 0 && (shown === "all" || (row.notSeen ?? 0) > 0)), [found, shown]);
   const idle = useMemo(() => found.filter((row) => !(row.rule.flowCount > 0)), [found]);
-  const ruleButton = useCallback((row: PolicyRuleRow) => <Box component="button" type="button" aria-label={`Objects of rule ${row.rule.number} ${row.rule.name || "Unnamed rule"}`}
+  const ruleButton = useCallback((row: PolicyRuleRow) => <Box component="button" type="button" aria-label={`Objects of rule ${row.rule.number} ${ruleLabelText(row.rule.name)}`.trim()}
     onClick={(e: { stopPropagation: () => void }) => { e.stopPropagation(); setOpen(row.rule.ruleId); }}
-    sx={{ border: 0, background: "none", p: 0, font: "inherit", color: m3.primary, cursor: "pointer", textAlign: "left", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>{row.rule.name || "Unnamed rule"}</Box>, []);
+    sx={{ border: 0, background: "none", p: 0, font: "inherit", color: m3.primary, cursor: "pointer", textAlign: "left", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>{ruleLabelText(row.rule.name)}</Box>, []);
   const columns = useMemo<DataColumn<PolicyRuleRow>[]>(() => [
     { key: "number", header: "No.", width: 56, align: "right", render: (row) => row.rule.number, sort: { value: (row) => row.rule.number, kind: "number" } },
-    { key: "name", header: "Rule", width: 190, render: ruleButton, title: (row) => row.rule.name || "Unnamed rule", sort: { value: (row) => row.rule.name } },
+    { key: "name", header: "Rule", width: 190, render: ruleButton, title: (row) => ruleLabel(row.rule.number, row.rule.name), sort: { value: (row) => row.rule.name } },
     { key: "flows", header: "Flows", width: 84, align: "right", render: (row) => countText(row.rule.flowCount), sort: { value: (row) => row.rule.flowCount, kind: "number", firstDirection: "desc" } },
     { key: "first", header: "First seen in logs", width: 150, render: (row) => stamp(row.rule.firstTime) || "–", sort: { value: (row) => row.rule.firstTime, kind: "time" } },
     { key: "last", header: "Last seen in logs", width: 150, render: (row) => stamp(row.rule.lastTime) || "–", sort: { value: (row) => row.rule.lastTime, kind: "time", firstDirection: "desc" } },
@@ -263,7 +264,7 @@ export function RuleUsagePolicyResult({ result, policyName = "", openRule, onDel
   ], [ruleButton]);
   const idleColumns = useMemo<DataColumn<PolicyRuleRow>[]>(() => [
     { key: "number", header: "No.", width: 64, align: "right", render: (row) => row.rule.number, sort: { value: (row) => row.rule.number, kind: "number" } },
-    { key: "name", header: "Rule", render: ruleButton, title: (row) => row.rule.name || "Unnamed rule", sort: { value: (row) => row.rule.name } },
+    { key: "name", header: "Rule", render: ruleButton, title: (row) => ruleLabel(row.rule.number, row.rule.name), sort: { value: (row) => row.rule.name } },
     { key: "section", header: "Section", width: 240, render: (row) => row.rule.sectionName || "UNKNOWN", sort: { value: (row) => row.rule.sectionName } },
     { key: "action", header: "Action", width: 120, render: (row) => row.rule.action || "UNKNOWN", sort: { value: (row) => row.rule.action } },
   ], [ruleButton]);
@@ -309,7 +310,7 @@ export function RuleUsagePolicyResult({ result, policyName = "", openRule, onDel
         onRowClick={(row) => setOpen(row.rule.ruleId)} selectedKey={open} emptyText={term ? "No rule without traffic matches the search." : "Every rule of this policy carried traffic in the uploaded period."}
         page={{ offset: idleAt, size: PAGE, total: idleOrdered.length, onPage: setIdleOffset, noun: "rules" }} />
     </Box>
-    <DetailDrawer open={detail !== null} onClose={closeDetail} width="triage" title={detail ? `Rule ${detail.rule.number} · ${detail.rule.name || "Unnamed rule"}` : ""}
+    <DetailDrawer open={detail !== null} onClose={closeDetail} width="triage" title={detail ? `Rule ${ruleLabel(detail.rule.number, detail.rule.name)}` : ""}
       actions={detail ? <Button size="small" onClick={() => openRule(detail.rule.ruleId)}>Open rule in Policy</Button> : undefined}>
       {detail && <RuleDetail key={detail.rule.ruleId} row={detail} result={result} />}
     </DetailDrawer>

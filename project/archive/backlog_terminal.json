@@ -1017,6 +1017,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "log_detection_tuning__fleet_finding_spread_setting",
+      "category": "engineering",
+      "title": "Log detection fleet findings: the first-seen spread in days (default 1, today's 24 h reading) is an audited operator setting used by the fleet findings list and its label - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__rule_label",
+      "category": "policy",
+      "title": "Rule label everywhere: number, then name or comment, never Unnamed rule (PI amendment 9.1)",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }

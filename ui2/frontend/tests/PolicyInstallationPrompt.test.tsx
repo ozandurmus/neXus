@@ -37,7 +37,7 @@ it("shows Installation as two columns of the container table, with the managemen
   expect(screen.queryByRole("tab", { name: "Installation" })).toBeNull();
   const table = await screen.findByRole("table", { name: "Stored policy containers" });
   const headers = within(table).getAllByRole("columnheader").map(cell => cell.textContent);
-  expect(headers).toEqual(["Container", "Source", "Policies", "Rules", "Installation targets", "Installation status", "Last collected", ""]);
+  expect(headers).toEqual(["Container", "Source", "Policies", "Access rules", "NAT rules", "Installation targets", "Installation status", "Last collected", ""]);
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("DOM-ALPHA-01")).toBeInTheDocument();

@@ -38,7 +38,7 @@ import com.securityexpert.nexus.ui2.service.logdetect.LogRareTemplateReadService
  *
  * <p><b>Fleet finding</b> = one (source, template) for which at least {@value #DEFAULT_FLEET_FINDING_MIN_DEVICES} distinct devices (the default; a security_admin setting, V340) of
  * one vendor first counted the template, on device-local days inside the last {@value #FLEET_FINDING_WINDOW_DAYS} closed days,
- * all those first days at most {@value #FLEET_FINDING_MAX_SPREAD_DAYS} day apart. "First counted" is the engine's own
+ * all those first days at most {@value #FLEET_FINDING_MAX_SPREAD_DAYS} day apart (the defaults; the device count and the spread in days are security_admin settings, V340 and the migration of 2026-12-09). "First counted" is the engine's own
  * NEW_ON_DEVICE meaning ({@link LayerBEvaluator}): the template is neither in the device's catalog baseline nor counted on the
  * device on an earlier day. The data is per device-local day, so "within 24 hours" is read as the same or the neighbouring day.</p>
  *
@@ -56,18 +56,35 @@ public final class LogFleetFindingReadService {
      * of one vendor within 24 hours; revisited at the 2026-12-09 shadow review. Every number here is labelled PROVISIONAL on screen.
      */
     public static final int DEFAULT_FLEET_FINDING_MIN_DEVICES = Tuning.DEFAULT_FLEET_FINDING_MIN_DEVICES;
-    /** Closed device-local days read: the 24 hours of the threshold fall on this day and its neighbour (PROVISIONAL, as above). */
-    public static final int FLEET_FINDING_WINDOW_DAYS = 2;
-    /** First days at most this many days apart count as "within 24 hours" (PROVISIONAL, as above). */
-    public static final int FLEET_FINDING_MAX_SPREAD_DAYS = 1;
+    /**
+     * The default of the closed device-local days read: the 24 hours of the threshold fall on this day and its neighbour
+     * (PROVISIONAL, as above). The window in force is derived, never stored: spread days + 1.
+     */
+    public static final int FLEET_FINDING_WINDOW_DAYS = Tuning.DEFAULT_FLEET_FINDING_SPREAD_DAYS + 1;
+    /** The default: first days at most this many days apart count as "within 24 hours" (PROVISIONAL; an operator setting). */
+    public static final int FLEET_FINDING_MAX_SPREAD_DAYS = Tuning.DEFAULT_FLEET_FINDING_SPREAD_DAYS;
     public static final String THRESHOLD_STATE = "PROVISIONAL";
     /** The label of the threshold in force: built from the live number; an operator-set number says so. */
     public static String thresholdLabel(int minDevices, boolean operatorSet) {
-        return minDevices + " devices, 24 h, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review"
+        return thresholdLabel(minDevices, FLEET_FINDING_MAX_SPREAD_DAYS, operatorSet);
+    }
+
+    /** The same with the live spread: one day prints as today's "24 h", more days print as "N days". */
+    public static String thresholdLabel(int minDevices, int spreadDays, boolean operatorSet) {
+        return minDevices + " devices, " + (spreadDays == 1 ? "24 h" : spreadDays + " days")
+                + ", one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review"
                 + (operatorSet ? "; set by an operator" : "");
     }
 
-    public static final String WINDOW_NOTE = "The data is per device-local day, so within 24 hours is read as the same or the neighbouring day.";
+    public static final String WINDOW_NOTE = windowNote(FLEET_FINDING_MAX_SPREAD_DAYS);
+
+    /** The note under the label: at one day it is today's text; more days say how far apart the first days may be. */
+    public static String windowNote(int spreadDays) {
+        return spreadDays == 1
+                ? "The data is per device-local day, so within 24 hours is read as the same or the neighbouring day."
+                : "The data is per device-local day, so within " + spreadDays + " days is read as first days at most "
+                        + spreadDays + " days apart.";
+    }
 
     public static final int DEFAULT_LIMIT = 50;
     public static final int MAX_LIMIT = 200;
@@ -120,11 +137,13 @@ public final class LogFleetFindingReadService {
             return Answer.refused(400, "SOURCE_INVALID", "Source is one of the analysed source keys.");
         }
         LocalDate today = rare.today();
-        LocalDate from = today.minusDays(FLEET_FINDING_WINDOW_DAYS);
         LogDetectionTuningSource.Live live = tuning.current();
         int minDevices = live.tuning().fleetFindingMinDevices();
+        int spreadDays = live.tuning().fleetFindingSpreadDays();
+        int windowDays = spreadDays + 1;
+        LocalDate from = today.minusDays(windowDays);
         Situation sit = rare.situation(src, from, today);
-        Map<String, Object> body = rare.envelope(sit, FLEET_FINDING_WINDOW_DAYS, from, today);
+        Map<String, Object> body = rare.envelope(sit, windowDays, from, today);
         body.put("counts", "n = distinct devices of one vendor that first counted the template in the window (not in the device's "
                 + "catalog baseline, not counted on the device earlier); N = devices of the source with at least "
                 + LogSeverity.MIN_BASELINE_DAYS + " indexed days in the 28 days before today (at least " + LogSeverity.MIN_COHORT
@@ -134,12 +153,14 @@ public final class LogFleetFindingReadService {
         threshold.put("state", THRESHOLD_STATE);
         threshold.put("min_devices", minDevices);
         threshold.put("source", live.fleetSource());
-        threshold.put("window_hours", 24);
+        threshold.put("spread_days", spreadDays);
+        threshold.put("window_hours", 24 * spreadDays);
         threshold.put("scope", "one vendor");
         threshold.put("decision", "PO 2026-12-01");
         threshold.put("revisit", "2026-12-09 shadow review");
-        threshold.put("label", thresholdLabel(minDevices, LogDetectionTuningSource.SOURCE_OPERATOR.equals(live.fleetSource())));
-        threshold.put("window_note", WINDOW_NOTE);
+        threshold.put("label", thresholdLabel(minDevices, spreadDays,
+                LogDetectionTuningSource.SOURCE_OPERATOR.equals(live.fleetSource())));
+        threshold.put("window_note", windowNote(spreadDays));
         body.put("threshold", threshold);
 
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -147,7 +168,7 @@ public final class LogFleetFindingReadService {
         Integer unknownDevices = null;
         Integer learningDevices = null;
         if (LogRareTemplateReadService.OK.equals(sit.state())) {
-            Found found = find(sit, from, today, minDevices);
+            Found found = find(sit, from, today, minDevices, spreadDays);
             unknownDevices = found.unknownDevices();
             learningDevices = found.learningDevices();
             List<Group> all = found.groups();
@@ -194,7 +215,7 @@ public final class LogFleetFindingReadService {
     private static final Comparator<Group> ORDER = Comparator.comparingInt((Group g) -> g.firstDays().size()).reversed()
             .thenComparing(Comparator.comparing(Group::sourceKey)).thenComparing(Group::templateId);
 
-    private Found find(Situation sit, LocalDate from, LocalDate today, int minDevices) {
+    private Found find(Situation sit, LocalDate from, LocalDate today, int minDevices, int spreadDays) {
         String version = sit.catalog().catalogVersion();
         List<Group> groups = new ArrayList<>();
         Set<String> unknown = new TreeSet<>();
@@ -224,7 +245,7 @@ public final class LogFleetFindingReadService {
                 }
             }
             for (var e : firstByTemplate.entrySet()) {
-                Map<String, LocalDate> best = bestCluster(e.getValue());
+                Map<String, LocalDate> best = bestCluster(e.getValue(), spreadDays);
                 if (best.size() >= minDevices) {
                     groups.add(new Group(source, vendor.orElseThrow(), e.getKey(), cover.cohortDevices(), best));
                 }
@@ -259,12 +280,17 @@ public final class LogFleetFindingReadService {
 
     /** The largest set of devices whose first days all lie within the allowed spread (ties: the earliest start). */
     static Map<String, LocalDate> bestCluster(Map<String, LocalDate> firstDays) {
+        return bestCluster(firstDays, FLEET_FINDING_MAX_SPREAD_DAYS);
+    }
+
+    /** The same with the live spread (the setting, in days). */
+    static Map<String, LocalDate> bestCluster(Map<String, LocalDate> firstDays, int maxSpreadDays) {
         Map<String, LocalDate> best = Map.of();
         for (LocalDate start : new TreeSet<>(firstDays.values())) {
             Map<String, LocalDate> cluster = new TreeMap<>();
             for (var e : firstDays.entrySet()) {
                 long gap = ChronoUnit.DAYS.between(start, e.getValue());
-                if (gap >= 0 && gap <= FLEET_FINDING_MAX_SPREAD_DAYS) cluster.put(e.getKey(), e.getValue());
+                if (gap >= 0 && gap <= maxSpreadDays) cluster.put(e.getKey(), e.getValue());
             }
             if (cluster.size() > best.size()) best = cluster;
         }

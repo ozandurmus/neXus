@@ -10,8 +10,8 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 
 /**
  * The live tuning numbers of the log detection read side (V340: the fleet finding device threshold and the three alert budget
- * targets of design section 7.2), read through the repository with a 60 second in-memory cache on the injected clock. A failing
- * read falls back to the contract defaults (3, 1, 5, 20), flagged as {@code DEFAULT}, and is logged once per failure streak; the
+ * targets of design section 7.2; the fleet finding first-seen spread in days), read through the repository with a 60 second in-memory cache on the injected clock. A failing
+ * read falls back to the contract defaults (3, 1, 5, 20, spread 1), flagged as {@code DEFAULT}, and is logged once per failure streak; the
  * fallback is cached for the same time, so a database outage does not turn into a read per request.
  */
 final class LogDetectionTuningSource {
@@ -23,7 +23,7 @@ final class LogDetectionTuningSource {
     /** The numbers in force and where they come from: {@code stored} is false when the read failed and the defaults stand in. */
     record Live(Tuning tuning, boolean stored) {
         String fleetSource() {
-            return stored && tuning.fleetThresholdIsOperatorSet() ? SOURCE_OPERATOR : SOURCE_DEFAULT;
+            return stored && tuning.fleetRuleIsOperatorSet() ? SOURCE_OPERATOR : SOURCE_DEFAULT;
         }
 
         String budgetSource() {

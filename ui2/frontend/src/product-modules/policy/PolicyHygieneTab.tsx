@@ -6,6 +6,7 @@ import { downloadPolicyHygiene, getPolicyHygiene, getPolicyRule, type PolicyHygi
 import { RuleFields, blockedByLabel, hitsNotReadVendorName, policyFailureText, reasonGroupFor, unknownReasonGroup, unknownReasons, type ReasonGroup } from "./PolicyRuleViewer";
 import { formatStamp } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
+import { ruleLabel, ruleLabelText } from "./ruleLabel";
 
 /** Proven classes first, the coverage view ("not provable") last: it is where the analysis could not decide, not a finding. */
 const classes = ["conflict", "shadowed", "broad", "unused", "expired", "disabled", "unknown"];
@@ -176,7 +177,7 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
     {data && data.total > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy hygiene findings">
       <TableHead><TableRow>{["Rule", "Findings", "Counter evidence", "Shadow comparison"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
       <TableBody>{data.rows.map(row => <TableRow key={row.ruleId}>
-        <TableCell><Button onClick={() => openRule(row.ruleId, days)}>{row.number} · {row.name || "Unnamed rule"}</Button></TableCell>
+        <TableCell><Button onClick={() => openRule(row.ruleId, days)}>{ruleLabel(row.number, row.name)}</Button></TableCell>
         {/* The shadow reason is the Shadow comparison column's own sentence; the `Shadowing: …` finding would print it twice. */}
         <TableCell>{row.findings.filter(f => !(f.findingClass === "unknown" && f.evidence.startsWith("Shadowing: "))).map((f, i) => <Typography key={i} variant="body2" sx={{ color: f.severity === "HIGH" ? m3.error : undefined }}>
           {f.findingClass === "unknown" ? "UNKNOWN because" : `${f.severity} · ${f.findingClass}:`} {f.evidence}</Typography>)}
@@ -210,7 +211,7 @@ function ShadowComparison({ policy, pair, days, openRule, openObject }: { policy
   return <Box aria-label="Shadow comparison" sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2, mt: 2 }}>
     {rules.map((detail, i) => <Box key={i} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 2 }}>
       <Typography variant="h6">{i === 0 ? "Covering rule" : "Shadowed rule"}</Typography>
-      <Button onClick={() => openRule(detail.rule.id, days)}>{detail.rule.name || "Unnamed rule"}</Button>
+      <Button onClick={() => openRule(detail.rule.id, days)}>{ruleLabelText(detail.rule.name, detail.rule.comment) || ruleLabel(detail.rule.number)}</Button>
       <RuleFields rule={detail.rule} objects={new Map(detail.objects.map(o => [o.id, o]))} openObject={openObject} />
     </Box>)}
   </Box>;

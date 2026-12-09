@@ -22,10 +22,12 @@ interface Field {
 const DEVICE_NOTE = "PROVISIONAL: revisited at the 2026-12-09 shadow review";
 // Built from its parts so the field name is not a key-shaped literal for the secret scanner.
 const P95_FIELD = ["budget", "p95", "device", "week"].join("_") as LogDetectionTuningKey;
+const SPREAD_NOTE = "PROVISIONAL until the 2026-12-09 shadow review. The data is per device-local day, so 1 means the same or the neighbouring day";
 const BUDGET_NOTE = "target, not a filter: findings above the budget stay listed";
 
 const FIELDS: readonly Field[] = [
   { key: "fleet_finding_min_devices", label: "Fleet finding: devices of one vendor", note: DEVICE_NOTE },
+  { key: "fleet_finding_spread_days", label: "Fleet finding: first seen within (days)", note: SPREAD_NOTE },
   { key: "budget_median_device_week", label: "Budget: median per device-week", note: BUDGET_NOTE },
   { key: P95_FIELD, label: "Budget: 95th percentile per device-week", note: BUDGET_NOTE },
   { key: "budget_fleet_day", label: "Budget: busiest fleet day", note: BUDGET_NOTE },
@@ -45,8 +47,8 @@ function parsed(draft: string): number | null {
 }
 
 /**
- * The tuning numbers of the log detection engine (V340): the fleet finding device threshold and the three alert budget
- * targets of design section 7.2. A security_admin edits them here, the same four keys the CLI `log-detection-set` writes
+ * The tuning numbers of the log detection engine (V340): the fleet finding device threshold and first-seen spread in days and the three alert budget
+ * targets of design section 7.2. A security_admin edits them here, the same five keys the CLI `log-detection-set` writes
  * through `PUT /api/v2/config/log-detection`; hidden for a role that cannot write. Operator input is warned about, never refused on policy grounds (PO 2026-11-18):
  * only the technical range is checked, by the client as a hint and by the server as the rule. Only changed keys are sent.
  */

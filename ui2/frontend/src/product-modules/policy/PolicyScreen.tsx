@@ -17,6 +17,7 @@ import { useRuleLedger } from "./useRuleLedger";
 import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, hasRuleLedger, logFilterSentence, logStateRequest, type LogStateChoice } from "./ruleLedgerWords";
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
+import { ruleCountsBrief, ruleCountsOf, ruleCountsText, sumRuleCounts, type RuleCountTotals } from "./policyRuleCounts";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
 import { TableFooterBar } from "../../ui-kit/DataTable";
 
@@ -226,7 +227,8 @@ function SelectionMenu({ canCollect, collectDisabled, exporting, nothingSelected
 /** One stored container (Panorama device group / MDS domain) as the summary table shows it; built from the catalog already loaded. */
 export interface ContainerSummary {
   key: string; sourceId: string; sourceName: string; vendor: string; containerId: string; containerName: string;
-  policyIds: string[]; rules?: number; gateways: string[]; collectedAt: string;
+  /** The rules of the container's policies by rulebase (access and NAT apart); undefined while any policy has no such counts. */
+  policyIds: string[]; counts?: RuleCountTotals; gateways: string[]; collectedAt: string;
   /** The management server's reported sync state of every (package, target) pair, raw (UNKNOWN when it made no claim). */
   syncStates?: string[];
 }
@@ -242,7 +244,7 @@ export function summarizeContainers(policies: readonly PolicyMetadata[]): Contai
     return { key, sourceId: items[0].sourceId, sourceName: items[0].sourceName, vendor: items[0].vendor, containerId: items[0].containerId,
       containerName: items[0].containerName, policyIds: items.map(p => p.id), gateways,
       syncStates: items.flatMap(p => p.targets.map(t => t.syncStatus)),
-      rules: items.every(p => p.ruleCount !== undefined) ? items.reduce((sum, p) => sum + p.ruleCount!, 0) : undefined,
+      counts: sumRuleCounts(items),
       collectedAt: stamps.length ? new Date(Math.max(...stamps)).toISOString() : "" };
   });
 }
@@ -272,20 +274,21 @@ export function policyTabFromSlug(slug: string | null): PolicyTab {
 
 /**
  * The one-line headline under the title (review §4.3): `59 containers · 2 sources · 69,000 rules · newest snapshot 4 h
- * ago · oldest 29 d ago`, from the catalog the screen already loads. The rule total is UNKNOWN while any stored policy
- * has no recorded count; the age is UNKNOWN when nothing carries a collection time. The newest snapshot's age alone
+ * ago · oldest 29 d ago`, from the catalog the screen already loads. The rule counts are the access and the NAT rules apart, and UNKNOWN while any stored policy
+ * has no count by rulebase; the age is UNKNOWN when nothing carries a collection time. The newest snapshot's age alone
  * would hide the stale ones, so the oldest is named whenever it is more than a day behind. Nothing here is invented.
  */
 export function policyHeadline(input: { readonly catalog: readonly PolicyMetadata[]; readonly sources: number; readonly loading: boolean; readonly now: Date }): string {
   if (input.loading && input.catalog.length === 0) return "Reading stored policy snapshots…";
   const containers = summarizeContainers(input.catalog);
-  const rules = input.catalog.every(p => p.ruleCount !== undefined) ? input.catalog.reduce((sum, p) => sum + p.ruleCount!, 0).toLocaleString("en-US") : "UNKNOWN";
+  // Access rules and NAT rules are two counts, never one total (PO 2026-12-09, section 9 item 4); UNKNOWN while a policy has no counts by rulebase.
+  const rules = ruleCountsText(sumRuleCounts(input.catalog), { inheritedNote: true });
   const stamps = input.catalog.map(p => Date.parse(p.collectedAt)).filter(Number.isFinite);
-  if (!stamps.length) return `${plural(containers.length, "container")} · ${plural(input.sources, "source")} · ${rules} rules · collected UNKNOWN`;
+  if (!stamps.length) return `${plural(containers.length, "container")} · ${plural(input.sources, "source")} · ${rules} · collected UNKNOWN`;
   const newest = Math.max(...stamps), oldest = Math.min(...stamps);
   const age = relativeAge(new Date(newest).toISOString(), input.now);
   const spread = newest - oldest > 86_400_000 ? ` · oldest ${relativeAge(new Date(oldest).toISOString(), input.now)}` : "";
-  return `${plural(containers.length, "container")} · ${plural(input.sources, "source")} · ${rules} rules · newest snapshot ${age}${spread}`;
+  return `${plural(containers.length, "container")} · ${plural(input.sources, "source")} · ${rules} · newest snapshot ${age}${spread}`;
 }
 /** The oldest collection time among the policies given (ISO), or undefined when none carries one: a container is as fresh as its stalest package. */
 export function oldestCollectedAt(policies: readonly Pick<PolicyMetadata, "collectedAt">[]): string | undefined {
@@ -302,9 +305,9 @@ export function snapshotDot(collectedAt: string | null | undefined, now: Date): 
   const word = fresh.state === "fresh" ? "current" : fresh.state === "stale" ? "older than a day" : fresh.state === "old" ? "older than a week" : "age unknown";
   return { color: freshnessColor(fresh.state) ?? m3.neutralInk, state: fresh.state, label: `Stored snapshot · ${word}`, title: fresh.label };
 }
-/** The container table's columns and their share of the width at 1440; the two count columns keep their whole header. */
+/** The container table's columns and their share of the width at 1440; the count columns keep their whole header (access and NAT rules apart). */
 const CONTAINER_COLUMNS: ReadonlyArray<readonly [string, string]> = [
-  ["Container", "18%"], ["Source", "14%"], ["Policies", "8%"], ["Rules", "8%"], ["Installation targets", "24%"], ["Installation status", "12%"], ["Last collected", "10%"], ["", "6%"],
+  ["Container", "16%"], ["Source", "13%"], ["Policies", "7%"], ["Access rules", "9%"], ["NAT rules", "8%"], ["Installation targets", "21%"], ["Installation status", "12%"], ["Last collected", "9%"], ["", "5%"],
 ];
 function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: ContainerSummary[]; sourceCount: number; now: Date; open: (row: ContainerSummary) => void }) {
   return <Box component="section" aria-label="Stored policy containers">
@@ -327,7 +330,10 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
               <TableCell scope="row">{name}</TableCell>
               <TableCell>{displayName(row.sourceName, "Management server")}<Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{vendorLabel(row.vendor)}</Typography></TableCell>
               <TableCell>{row.policyIds.length}</TableCell>
-              <TableCell>{row.rules ?? "UNKNOWN"}</TableCell>
+              <TableCell>{row.counts ? row.counts.access.toLocaleString("en-US") : "UNKNOWN"}
+                {row.counts && row.counts.inheritedAccess > 0 && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{row.counts.inheritedAccess.toLocaleString("en-US")} inherited</Typography>}</TableCell>
+              <TableCell>{row.counts ? row.counts.nat.toLocaleString("en-US") : "UNKNOWN"}
+                {row.counts && row.counts.inheritedNat > 0 && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{row.counts.inheritedNat.toLocaleString("en-US")} inherited</Typography>}</TableCell>
               <TableCell>{row.gateways.length === 0 ? "Unassigned"
                 : <LazyTooltip title={row.gateways.join(", ")}><span>{row.gateways.slice(0, GATEWAYS_SHOWN).map((g, i) => <Box component="span" key={g + i} sx={{ whiteSpace: "nowrap", display: "inline-block" }}>{g}{i < Math.min(row.gateways.length, GATEWAYS_SHOWN) - 1 ? ", " : ""}</Box>)}{row.gateways.length > GATEWAYS_SHOWN ? ` +${row.gateways.length - GATEWAYS_SHOWN} more` : ""}</span></LazyTooltip>}</TableCell>
               {/* Installation as a column with its status (UI review 2026-11-05, C2): what the management server reports per
@@ -733,9 +739,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   };
   const pickerPolicy = headerMetadata ?? selectedMetadata;
   const pickerSource = pickerPolicy ? sources.find(source => source.sourceId === pickerPolicy.sourceId) : undefined;
-  const pickerRules = pickerPolicy ? (pickerPolicy.ruleCount ?? (data?.metadata.id === pickerPolicy.id ? data.total : undefined)) : undefined;
+  const pickerRules = pickerPolicy ? ruleCountsBrief(ruleCountsOf(pickerPolicy)) : undefined;
   const pickerLabel = pickerPolicy
-    ? `${vendorLabel(pickerPolicy.vendor)} ${displayName(pickerSource?.sourceName, "Management server")} › ${displayName(pickerPolicy.containerName, "Policy container")} › ${displayName(pickerPolicy.name, "Policy")} · ${pickerRules ?? "UNKNOWN"} rules ▾`
+    ? `${vendorLabel(pickerPolicy.vendor)} ${displayName(pickerSource?.sourceName, "Management server")} › ${displayName(pickerPolicy.containerName, "Policy container")} › ${displayName(pickerPolicy.name, "Policy")} · ${pickerRules} ▾`
     : "Choose policy ▾";
   const targetChip = (vendor: string, t: PolicyTarget) => {
     const sync = syncStatusWords(vendor as PolicyMetadata["vendor"], t.syncStatus);
@@ -859,7 +865,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             {(expandedSources.has(source.sourceId) || !!term) && filtered.map(container => {
               const key = JSON.stringify([source.sourceId, container.containerId]);
               const children = policies.filter(p => p.containerId === container.containerId);
-              const count = children.every(p => p.ruleCount !== undefined) ? children.reduce((sum, p) => sum + p.ruleCount!, 0) : undefined;
+              const count = ruleCountsBrief(sumRuleCounts(children));
               // The container's dot takes the age of its oldest policy snapshot: one stale package is enough to warn.
               const containerDot = snapshotDot(oldestCollectedAt(children), now);
               return <Box key={key} role="group" aria-label="Policy container" sx={{ pl: 1, mt: 0.5, borderLeft: `1px solid ${m3.outlineVar}` }}>
@@ -872,7 +878,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   </Button>
                   {source.vendor === "CP" && collectMenu(source.sourceId, displayName(container.containerName, "Policy container"), container.containerId)}
                 </Stack>
-                <Typography variant="caption" display="block" sx={{ pl: 4 }}>{children.length} policies · {count ?? "UNKNOWN"} rules</Typography>
+                <Typography variant="caption" display="block" sx={{ pl: 4 }}>{children.length} policies · {count}</Typography>
                 {(expandedContainers.has(key) || !!term) && children.filter(p => !term || sourceMatches || matches(container.containerName) || matches(p.name)).map(policy => { const dot = snapshotDot(policy.collectedAt, now); return (
                   <Box key={policy.id} sx={{ pl: 1 }}><Stack direction="row" alignItems="center">
                     {selection([policy], displayName(policy.name, "Policy"))}
@@ -880,7 +886,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                       aria-pressed={selected === policy.id} aria-current={selected === policy.id ? "page" : undefined} sx={{ justifyContent: "flex-start", textTransform: "none", bgcolor: selected === policy.id ? m3.scHigh : undefined, boxShadow: "none", minWidth: 0 }}
                       onClick={() => { setSelected(policy.id); setPage(0); setCollapsed(new Set()); setPickerOpen(false); }}>
                       <Box component="span" aria-label={dot.label} title={dot.title} data-freshness={dot.state} sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: dot.color, mr: 1, flexShrink: 0 }} />{displayName(policy.name, "Policy")}</Button>
-                  </Stack><Typography variant="caption" sx={{ pl: 4 }}>{policy.ruleCount ?? (data?.metadata.id === policy.id ? data.total : "UNKNOWN")} rules</Typography></Box>); })}
+                  </Stack><Typography variant="caption" sx={{ pl: 4 }}>{ruleCountsBrief(ruleCountsOf(policy))}</Typography></Box>); })}
               </Box>;
             })}
           </Box>;

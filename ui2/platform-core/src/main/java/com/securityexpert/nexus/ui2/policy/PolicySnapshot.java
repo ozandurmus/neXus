@@ -71,11 +71,65 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
     public boolean ruleComplete() {
         return failures.stream().allMatch(f -> ADVISORY_REASONS.contains(f.reason()) || unknownPart(f));
     }
-    /** Rules in every section, security and NAT. */
+    /** Rules in every section, security and NAT. For code that needs one number; screens show {@link #ruleCounts()} instead. */
     public int ruleCount() {
         int n = 0;
         for (Section section : sections) n += section.rules().size();
         return n;
+    }
+    /**
+     * The rulebase a section belongs to, for counting: ACCESS (security, access-layer and inline-layer rules), NAT, or OTHER
+     * (default, implicit and not-evaluated rules). Rule counts are never one mixed total (PO 2026-12-09, section 9 item 4):
+     * the kinds are counted apart wherever a count is shown.
+     */
+    public enum RulebaseKind { ACCESS, NAT, OTHER }
+    /**
+     * Classifies a section from fixed, mapper-given words only: the Check Point NAT source, the ASA/FortiGate non-security
+     * sources and, for vendor PAN, the Palo Alto section names. A Check Point section name is user-controlled and is never read.
+     */
+    public static RulebaseKind rulebaseKind(String vendor, String name, String source) {
+        if ("CP NAT rulebase".equals(source) || "ASA NAT".equals(source) || "FGT NAT".equals(source)) return RulebaseKind.NAT;
+        if (source != null && (ASA_NON_SECURITY_SOURCES.contains(source) || FGT_NON_SECURITY_SOURCES.contains(source))) return RulebaseKind.OTHER;
+        if ("PAN".equals(vendor) && name != null && PAN_NON_SECURITY_SECTIONS.contains(name))
+            return name.equals(PAN_PRE_NAT) || name.equals(PAN_POST_NAT) || name.equals(PAN_LOCAL_NAT) ? RulebaseKind.NAT : RulebaseKind.OTHER;
+        return RulebaseKind.ACCESS;
+    }
+    public static RulebaseKind rulebaseKind(Metadata metadata, Section section) {
+        return rulebaseKind(metadata == null ? null : metadata.vendor(), section.name(), section.source());
+    }
+    /**
+     * Rule counts of one snapshot by rulebase. {@code access} counts every access/security rule, including the rules of inline
+     * layers; {@code inlineLayer} is the part of {@code access} that sits in an inline layer (a section with a parent rule).
+     * {@code inheritedAccess} and {@code inheritedNat} are the parts of {@code access} and {@code nat} that a Palo Alto device-group
+     * snapshot carries from Shared or an ancestor scope (the section's source is not the container itself): such a rule is counted
+     * once in every descendant's snapshot, so a sum over snapshots counts it several times. {@code total} is the sum of the three rulebases and is for
+     * code that needs one number, never for display.
+     */
+    public record RuleCounts(int access, int inlineLayer, int nat, int other, int inheritedAccess, int inheritedNat) {
+        public static final RuleCounts ZERO = new RuleCounts(0, 0, 0, 0, 0, 0);
+        public int total() { return access + nat + other; }
+        public RuleCounts plus(RuleCounts more) {
+            return new RuleCounts(access + more.access, inlineLayer + more.inlineLayer, nat + more.nat, other + more.other,
+                    inheritedAccess + more.inheritedAccess, inheritedNat + more.inheritedNat);
+        }
+        /**
+         * One section's contribution. {@code containerName} is the policy's container (the device group of a Palo Alto snapshot);
+         * a null container never marks a rule inherited.
+         */
+        public static RuleCounts ofSection(String vendor, String containerName, String name, String source, boolean inlineParent, int rules) {
+            RulebaseKind kind = rulebaseKind(vendor, name, source);
+            boolean inherited = "PAN".equals(vendor) && containerName != null && source != null && !source.equals(containerName);
+            return new RuleCounts(kind == RulebaseKind.ACCESS ? rules : 0, kind == RulebaseKind.ACCESS && inlineParent ? rules : 0,
+                    kind == RulebaseKind.NAT ? rules : 0, kind == RulebaseKind.OTHER ? rules : 0,
+                    inherited && kind == RulebaseKind.ACCESS ? rules : 0, inherited && kind == RulebaseKind.NAT ? rules : 0);
+        }
+    }
+    public RuleCounts ruleCounts() {
+        RuleCounts counts = RuleCounts.ZERO;
+        String vendor = metadata == null ? null : metadata.vendor(), container = metadata == null ? null : metadata.containerName();
+        for (Section section : sections)
+            counts = counts.plus(RuleCounts.ofSection(vendor, container, section.name(), section.source(), section.parentRuleId() != null, section.rules().size()));
+        return counts;
     }
     /** Section names the Panorama mapper gives to rulebases that are not security rules. */
     public static final String PAN_PRE_NAT = "Pre NAT rules", PAN_POST_NAT = "Post NAT rules",

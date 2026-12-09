@@ -26,6 +26,7 @@ import { toCsv } from "../../ui-kit/csv";
 import { actionWord } from "./PolicyRuleViewer";
 import { horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
 import { asOfWord, dateWord } from "./scheduleStateWords";
+import { ruleLabel, ruleLabelParts } from "./ruleLabel";
 
 /** The finding sentence of a schedule that ends within the expiring horizon names the days it used ("... within 30 days."); "30 days" or null. */
 const EXPIRING_EVIDENCE = /^Stored schedule expires within ([0-9]{1,3}) days?\.$/;
@@ -1281,7 +1282,7 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
   const { subject, covering, coverings, overlapping, above, merged } = insightParties(insight);
   const key = ruleKeyOf(insight);
   const ruleNum = subject?.number ?? 0;
-  const ruleName = subject?.name || "Unnamed rule";
+  const ruleName = subject?.name ?? "";
   const ruleLabel = ruleWords(subject);
   const sectionName = typeof insight.counter?.sectionName === "string" ? insight.counter.sectionName
     : typeof insight.counter?.layerName === "string" ? insight.counter.layerName : null;
@@ -1821,7 +1822,7 @@ export function buildProposalWriteRequest(
 
   const writeItems: PolicyProposalWriteItem[] = [];
   for (const item of ruleItems) {
-    const ruleRef = `#${item.ruleNumber > 0 ? item.ruleNumber : "?"} ${item.ruleName}`;
+    const ruleRef = ruleLabel(item.ruleNumber, item.ruleName, null, { hash: true });
     const reasonClean = stripControls(item.decisionReason ?? "", true).trim();
     if (item.optionKind === "KEEP_WITH_REASON") {
       if (reasonClean.length < 10) {

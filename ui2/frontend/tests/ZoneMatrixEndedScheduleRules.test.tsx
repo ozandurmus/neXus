@@ -32,7 +32,8 @@ describe("EndedScheduleRules (ZM-24)", () => {
     const rows = screen.getAllByTestId("ended-schedule-row");
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("#1 RULE-1 · schedule ended 2026-10-02");
-    expect(rows[1]).toHaveTextContent("Unnamed rule");
+    expect(rows[1]).not.toHaveTextContent(/unnamed/i);
+    expect(rows[1]).toHaveTextContent("#2");
     expect(screen.getByTestId("ended-schedule-stamp")).toHaveTextContent(/^as of /);
     expect(screen.getByTestId("ended-schedule-meaning")).toHaveTextContent("26 h after its end");
     expect(screen.queryByTestId("ended-schedule-more")).toBeNull();
