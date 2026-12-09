@@ -157,8 +157,10 @@ export NEXUS_PR_CHECKS_ADVISORY="$(ops_setting pr_checks_advisory 0)"
 [ -n "$WAIT" ] && until grep -qE "^DONE|^FAILED" "$WAIT" 2>/dev/null; do sleep 60; done
 [ -n "$WAIT" ] && grep -q "^FAILED" "$WAIT" && ! grep -q "^SHIPPED" "$WAIT" && { echo "FAILED $BR: previous ship in the chain failed; stopped" >> $OUT; echo DONE >> $OUT; exit 1; }
 # Wait for another ship/deploy, but never silently for hours (2026-11-04: a leftover process held a chain 01:30-06:50).
-# Only real processes count: agy/claude prompts that merely mention these names do not (2026-11-15).
-busy() { for p in $(pgrep -f "hosta_deploy.sh|module_deploy.py|standalone_orchestrate.py ship|tools/e2e/hosta_e2e.sh"); do ps -o comm= -p $p | grep -qE "agy|claude|[Pp]ython.*argon|node" && continue; ps -o command= -p $p | head -1 | grep -qE "argon_task|agy -p" && continue; return 0; done; return 1; }
+# Only real processes count: agy/claude prompts that merely mention these names do not (2026-11-15), and neither does an
+# ssh whose inline command text names them (class 48, 2026-12-09: lanes run hosta_test_run.py, whose host-side script
+# text mentions hosta_deploy.sh; a real deploy is the local bash process, never the bare ssh).
+busy() { for p in $(pgrep -f "hosta_deploy.sh|module_deploy.py|standalone_orchestrate.py ship|tools/e2e/hosta_e2e.sh"); do ps -o comm= -p $p | grep -qE "agy|claude|[Pp]ython.*argon|node|^ssh$|/ssh$" && continue; ps -o command= -p $p | head -1 | grep -qE "argon_task|agy -p" && continue; return 0; done; return 1; }
 # Pipelined (ship-runner, PO 2026-11-22): NEXUS_SHIP_AFTER names the previous ship's out file. That ship has already
 # merged; this one runs its preview and unit tests during that ship's deploy, and its verdict file (which gates the
 # merge) is written only after that ship ends. So no busy wait here.
