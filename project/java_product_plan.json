@@ -520,6 +520,7 @@
     "policy_collection_gaps__pre12_widen_po": "java_feature",
     "policy_collection_gaps__objects_cli_schedule_state": "java_feature",
     "policy_collection_gaps__expiring_horizon_setting": "java_feature",
+    "nspm_wave1_acceptance__unused_days_setting": "java_feature",
     "policy_collection_gaps__i9_expiring_follows_horizon": "java_feature",
     "policy_collection_gaps__schedule_device_timezone": "java_feature",
     "policy_collection_gaps__lookup_skips_proven_expired": "java_feature",
@@ -679,7 +680,8 @@
     "local_password_policy__screen_and_cli": "java_feature",
     "overview_attention__policy_gateway_coverage_row": "java_feature",
     "policy_insights_p2__rule_usage_deep_link_rule": "java_feature",
-    "lifecycle__catalog_and_fix_rule_cli": "java_feature"
+    "lifecycle__catalog_and_fix_rule_cli": "java_feature",
+    "rule_recertification_campaigns__rou_value_set_delete": "java_feature"
   },
   "converted_lessons": [
     {

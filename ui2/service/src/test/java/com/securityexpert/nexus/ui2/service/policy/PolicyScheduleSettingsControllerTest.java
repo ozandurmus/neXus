@@ -57,16 +57,16 @@ class PolicyScheduleSettingsControllerTest {
 
     @BeforeEach
     void setUp() {
-        stored = new Settings(14, T0.minusSeconds(3600), "policy-schedule-settings-migration");
+        stored = new Settings(14, 90, T0.minusSeconds(3600), "policy-schedule-settings-migration");
         service = new PolicyScheduleSettingsService(new PolicyScheduleSettingsService.Store() {
             @Override public Settings read() {
                 reads++;
                 if (failReads) throw new IllegalStateException("database unavailable");
                 return stored;
             }
-            @Override public Settings write(String actor, int days) {
-                writes.add(actor + ":" + days);
-                stored = new Settings(days, clockAt.get(), actor);
+            @Override public Settings write(String actor, Integer days, Integer unused) {
+                writes.add(actor + ":" + days + ":" + unused);
+                stored = new Settings(days == null ? stored.expiringHorizonDays() : days, unused == null ? stored.unusedDays() : unused, clockAt.get(), actor);
                 return stored;
             }
         }, clock);
@@ -111,7 +111,7 @@ class PolicyScheduleSettingsControllerTest {
             assertEquals(days, controller.read(request(RoleToken.SECURITY_ADMIN, false)).getBody().get("expiring_horizon_days"));
         }
         assertEquals(3, writes.size());
-        assertTrue(writes.get(0).endsWith(":1"));
+        assertTrue(writes.get(0).endsWith(":1:null"));
     }
 
     @Test void outOfRangeAndNonIntegerBodiesStoreNothingAndNameTheRange() {
@@ -155,7 +155,7 @@ class PolicyScheduleSettingsControllerTest {
     @Test void theHorizonIsCachedSixtySecondsAndAWriteRefreshesItAtOnce() {
         assertEquals(Duration.ofDays(14), service.expiringHorizon());
         int afterFirst = reads;
-        stored = new Settings(30, T0, "x");
+        stored = new Settings(30, 90, T0, "x");
         clockAt.set(T0.plusSeconds(59));
         assertEquals(Duration.ofDays(14), service.expiringHorizon(), "still cached at 59 s");
         assertEquals(afterFirst, reads);
@@ -171,11 +171,11 @@ class PolicyScheduleSettingsControllerTest {
         assertEquals(14, service.view(false).get("expiring_horizon_days"));
         failReads = false;
         clockAt.set(T0.plusSeconds(61));
-        stored = new Settings(500, T0, "x");   // cannot happen (CHECK), but never trusted
+        stored = new Settings(500, 90, T0, "x");   // cannot happen (CHECK), but never trusted
         assertEquals(Duration.ofDays(14), service.expiringHorizon());
         assertNull(new PolicyScheduleSettingsService(new PolicyScheduleSettingsService.Store() {
-            @Override public Settings read() { return new Settings(14, null, null); }
-            @Override public Settings write(String actor, int days) { return null; }
+            @Override public Settings read() { return new Settings(14, 90, null, null); }
+            @Override public Settings write(String actor, Integer days, Integer unused) { return null; }
         }, clock).view(true).get("updated_at"));
         assertEquals(Duration.ofDays(14), PolicyScheduleSettingsService.defaultHorizon().get());
     }

@@ -81,6 +81,6 @@ class PolicyInsightsUnusedMemberTest {
 
     @Test void i13IsInTheTypesBecauseTheReportIsFedFromTheLedger() {
         assertTrue(PolicyInsights.TYPES.contains("I13"));
-        assertFalse(PolicyInsights.TYPES.contains("I14"), "I14 has no evaluator yet");
+        assertTrue(PolicyInsights.TYPES.contains("I14"), "I14 is fed from the ledger's observed value sets (PolicyInsightsObservedNarrower)");
     }
 }

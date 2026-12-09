@@ -946,15 +946,6 @@
       "note": ""
     },
     {
-      "id": "rule_recertification_campaigns__rou_ledger_l9_insights",
-      "category": "policy",
-      "title": "ROU ledger L9: Insights I13 and I14 - done when D1 gating tests pass",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ROU_LEDGER_DRAFT",
-      "note": ""
-    },
-    {
       "id": "rule_recertification_campaigns__rou_ledger_l10_real_env",
       "category": "policy",
       "title": "ROU ledger L10: backfill + 14 daily uploads - done when MATCH/MISMATCH recorded",

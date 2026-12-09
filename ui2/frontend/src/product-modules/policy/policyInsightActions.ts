@@ -56,7 +56,7 @@ export const INSTALL_CAVEAT = "Proven for the stored management policy, not for 
 export const TYPE_LABEL: Readonly<Record<InsightType, string>> = {
   I1: "Fully shadowed, same action", I2: "Fully shadowed, different action", I3: "Shadowed by several rules together", I4: "Partly shadowed",
   I5: "Merge candidate (adjacent rules)", I6: "Overly broad", I7: "Promote (proven reorder)",
-  I8: "Disabled rule", I9: "Expired or expiring schedule", I10: "Zero or old hits", I11: "Unused object", I12: "Duplicate objects", I13: "Unused member inside a used rule",
+  I8: "Disabled rule", I9: "Expired or expiring schedule", I10: "Zero or old hits", I11: "Unused object", I12: "Duplicate objects", I13: "Unused member inside a used rule", I14: "Observed narrower",
 };
 /** What the user does, one sentence per type; a grade other than PROVEN adds its own limit below the sentence. */
 export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
@@ -73,6 +73,7 @@ export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
   I11: "Remove the object or tighten the group that holds it.",
   I12: "Consolidate: these objects have the same type and the same values.",
   I13: "Review: remove the member from the rule's cell (or from the group, when the group is used only by this rule). Not seen in the covered period; this is not proof that the object is unused.",
+  I14: "Review: narrow the cell to the listed existing objects and the smallest prefixes or port ranges the ledger saw. Not seen in the covered period; this is not proof that the object is unused. No command is generated.",
 };
 export const I5_NOT_PROVEN_SUGGESTION = "Not proven (work budget): whether these two adjacent rules can be merged is UNKNOWN.";
 /** I7 (design 4, decision record Q2): the inspection-change variant of the suggestion, and the one for a move the budget left unproven. */
@@ -263,8 +264,50 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
       const counted = typeof seen === "number" && typeof covered === "number" ? ` for ${seen} of ${covered} covered days of the rule` : "";
       return `${names.length === 1 ? `Member ${names[0]}` : "This member"} was not seen${counted}. Not seen in the covered period. This is not proof that the object is unused.`;
     }
+    case "I14": return `${observedNarrowerSummary(insight)}. Not seen in the covered period. This is not proof that the object is unused.`;
     default: return "UNKNOWN insight type.";
   }
+}
+
+/** One cell of an I14 finding: a closed state and counts only (the service removes every observed value for a masked role). */
+export interface ObservedNarrowerCell {
+  readonly dimension: string; readonly narrowState: string; readonly observedDays: number;
+  readonly currentEntries: number; readonly observedEntries: number; readonly narrowToEntries: number; readonly reuseObjects: number;
+}
+const NARROW_STATE_WORDS: Readonly<Record<string, string>> = {
+  TOO_DIVERSE: "too diverse (no proposal)", TOO_DIVERSE_TO_REPLACE: "too diverse to replace", UNDER_OBSERVATION: "under observation",
+  CELL_NOT_RESOLVED: "cell not resolved", NOT_BROADER: "already as narrow as observed",
+};
+const asCount = (value: unknown): number => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+export function observedNarrowerCells(insight: PolicyInsight): ObservedNarrowerCell[] {
+  const cells = insight.counter?.cells;
+  if (!Array.isArray(cells)) return [];
+  return cells.flatMap((raw): ObservedNarrowerCell[] => {
+    if (typeof raw !== "object" || raw === null) return [];
+    const c = raw as Record<string, unknown>;
+    return [{ dimension: String(c.dimension ?? "UNKNOWN"), narrowState: String(c.narrowState ?? "UNKNOWN"), observedDays: asCount(c.observedDays),
+      currentEntries: asCount(c.currentEntries), observedEntries: asCount(c.observedEntries), narrowToEntries: asCount(c.narrowToEntries), reuseObjects: asCount(c.reuseObjects) }];
+  });
+}
+/** The window sentence of an I14 finding and what each cell would narrow to, in counts: "Observed on 40 days of the last 90 · source: narrow to 1 entry · ...". */
+export function observedNarrowerSummary(insight: PolicyInsight): string {
+  const days = asCount(insight.counter?.observedDays), window = asCount(insight.counter?.windowDays);
+  const head = days > 0 && window > 0 ? `Observed on ${days} ${days === 1 ? "day" : "days"} of the last ${window}` : "Observed days UNKNOWN";
+  const cells = observedNarrowerCells(insight).map(c => c.narrowState === "NARROWABLE"
+    ? `${c.dimension}: narrow to ${c.narrowToEntries} ${c.narrowToEntries === 1 ? "entry" : "entries"}${c.reuseObjects > 0 ? ` (${c.reuseObjects} existing ${c.reuseObjects === 1 ? "object" : "objects"})` : ""}`
+    : `${c.dimension}: ${NARROW_STATE_WORDS[c.narrowState] ?? "UNKNOWN"}`);
+  return [head, ...cells].join(" · ");
+}
+/** What a raw-view role is told to narrow to (reused object ids, prefixes, port ranges); empty for a masked role, which receives counts only. */
+export function observedNarrowerEntries(insight: PolicyInsight): { dimension: string; items: string[] }[] {
+  const narrowTo = insight.counter?.narrowTo;
+  if (typeof narrowTo !== "object" || narrowTo === null || Array.isArray(narrowTo)) return [];
+  return Object.entries(narrowTo as Record<string, unknown>).flatMap(([dimension, raw]) => {
+    if (typeof raw !== "object" || raw === null) return [];
+    const p = raw as Record<string, unknown>;
+    const items = [...(Array.isArray(p.objectIds) ? p.objectIds : []), ...(Array.isArray(p.entries) ? p.entries : [])].filter((x): x is string => typeof x === "string");
+    return items.length > 0 ? [{ dimension, items }] : [];
+  });
 }
 
 /** Why the engine's verdict holds, cell by cell (I1, I2, I3, I4). */
@@ -597,6 +640,7 @@ export const FINDING_SHORT_NOUN: Readonly<Record<InsightType, string>> = {
   I11: "unused object",
   I12: "duplicate objects",
   I13: "unused cell member",
+  I14: "observed narrower",
 };
 
 export type I9SubKind = "EXPIRED" | "EXPIRING_14D" | "SCHEDULE_UNKNOWN";
@@ -738,7 +782,7 @@ export function belongsToQueue(insight: PolicyInsight, queue: ActionQueueSlug): 
     case "disabled": return insight.insightType === "I8";
     case "shadowed": return insight.insightType === "I1" || insight.insightType === "I2" || insight.insightType === "I3" || insight.insightType === "I4";
     case "unused": return insight.insightType === "I10";
-    case "broad": return insight.insightType === "I6" || insight.insightType === "I13";
+    case "broad": return insight.insightType === "I6" || insight.insightType === "I13" || insight.insightType === "I14";
     case "reorder": return insight.insightType === "I7" || insight.insightType === "I5";
   }
 }
@@ -801,6 +845,7 @@ export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueue
       if (subFilter === "any_any") return isAnyAnyBroad(insight);
       if (subFilter === "high_permissiveness") return insight.insightType === "I6" && insight.evidenceGrade !== "NOT_EVALUABLE";
       if (subFilter === "unused_members") return insight.insightType === "I13" && insight.evidenceGrade !== "NOT_EVALUABLE";
+      if (subFilter === "observed_narrower") return insight.insightType === "I14" && insight.evidenceGrade !== "NOT_EVALUABLE";
       if (subFilter === "not_evaluable") return insight.evidenceGrade === "NOT_EVALUABLE";
       return true;
     }
@@ -864,6 +909,7 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
         { id: "any_any", label: "Any-any accept rules", count: countFor("any_any"), whatItCounts: "any-source / any-destination broad rules" },
         { id: "high_permissiveness", label: "High permissiveness (I6)", count: countFor("high_permissiveness"), whatItCounts: "high-permissiveness rules" },
         { id: "unused_members", label: "Unused cell members (I13)", count: countFor("unused_members"), whatItCounts: "unused cell-member findings" },
+        { id: "observed_narrower", label: "Observed narrower (I14)", count: countFor("observed_narrower"), whatItCounts: "observed-narrower findings (a narrowing proposal from the ledger's observed values)" },
       ];
     case "reorder":
       return [
@@ -973,7 +1019,7 @@ export function queueNotEvaluable(queue: ActionQueueSlug | "all", allInsights: r
     for (const i of broadNe) for (const e of i.evidence) addReason(reasons, e);
     const i6Whole = pkgNe.some(r => r.insightType === "I6" && r.rules === null);
     for (const row of pkgNe) {
-      if (row.insightType !== "I6" && row.insightType !== "I13") continue;
+      if (row.insightType !== "I6" && row.insightType !== "I13" && row.insightType !== "I14") continue;
       for (const e of row.evidence) addReason(reasons, `${row.insightType}: ${e}`);
       if (row.rules !== null || row.objects != null) total += row.rules ?? row.objects ?? 0;
     }
@@ -998,7 +1044,7 @@ export function queueNotEvaluable(queue: ActionQueueSlug | "all", allInsights: r
   } else {
     const gradeNe = pageData?.byGrade?.NOT_EVALUABLE ?? allInsights.filter(i => i.evidenceGrade === "NOT_EVALUABLE").length;
     total += gradeNe;
-    collectPkgNe( ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13"]);
+    collectPkgNe( ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14"]);
     if (gradeNe > 0 && reasons.length === 0) addReason(reasons, "Insights marked NOT_EVALUABLE due to incomplete evidence or analysis work budget.");
   }
 
@@ -1055,6 +1101,7 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
   // 5. Broad scope
   const i6Actionable = allInsights.filter(i => i.insightType === "I6" && i.evidenceGrade !== "NOT_EVALUABLE");
   const i13Actionable = allInsights.filter(i => i.insightType === "I13" && i.evidenceGrade !== "NOT_EVALUABLE");
+  const i14Actionable = allInsights.filter(i => i.insightType === "I14" && i.evidenceGrade !== "NOT_EVALUABLE");
   const broadNe = queueNotEvaluable("broad", allInsights, pageData);
 
   // 6. Reorder & merge
@@ -1103,9 +1150,9 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
     {
       slug: "broad",
       title: "Broad scope",
-      count: broadNe.wholePackage && i6Actionable.length === 0 && i13Actionable.length === 0 ? null : i6Actionable.length + i13Actionable.length,
-      breakdown: `${formatCount(i6Actionable.length)} broad (I6) · +${formatCount(i13Actionable.length)} I13 members${(broadNe.count ?? 0) > 0 ? ` · +${formatCount(broadNe.count)} not evaluable` : ""}`,
-      whatItCounts: `${formatCount(i6Actionable.length)} high-permissiveness ${i6Actionable.length === 1 ? "rule" : "rules"} (${denom}) and ${formatCount(i13Actionable.length)} unused cell-member ${i13Actionable.length === 1 ? "finding" : "findings"}`,
+      count: broadNe.wholePackage && i6Actionable.length === 0 && i13Actionable.length === 0 && i14Actionable.length === 0 ? null : i6Actionable.length + i13Actionable.length + i14Actionable.length,
+      breakdown: `${formatCount(i6Actionable.length)} broad (I6) · +${formatCount(i13Actionable.length)} I13 members${i14Actionable.length > 0 ? ` · +${formatCount(i14Actionable.length)} I14 observed narrower` : ""}${(broadNe.count ?? 0) > 0 ? ` · +${formatCount(broadNe.count)} not evaluable` : ""}`,
+      whatItCounts: `${formatCount(i6Actionable.length)} high-permissiveness ${i6Actionable.length === 1 ? "rule" : "rules"} (${denom}) and ${formatCount(i13Actionable.length)} unused cell-member ${i13Actionable.length === 1 ? "finding" : "findings"}${i14Actionable.length > 0 ? ` and ${formatCount(i14Actionable.length)} observed-narrower ${i14Actionable.length === 1 ? "finding" : "findings"}` : ""}`,
       notEvaluable: broadNe,
     },
     {
@@ -1363,7 +1410,7 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
       : insight.insightType === "I8" ? "disabled"
         : (insight.insightType === "I1" || insight.insightType === "I2" || insight.insightType === "I3" || insight.insightType === "I4") ? "shadowed"
           : insight.insightType === "I10" ? "unused"
-            : (insight.insightType === "I6" || insight.insightType === "I13") ? "broad"
+            : (insight.insightType === "I6" || insight.insightType === "I13" || insight.insightType === "I14") ? "broad"
               : (insight.insightType === "I5" || insight.insightType === "I7") ? "reorder" : "all");
 
   const rawRuleHash = typeof insight.counter?.ruleHash === "string" && /^[0-9a-f]{64}$/.test(insight.counter.ruleHash)

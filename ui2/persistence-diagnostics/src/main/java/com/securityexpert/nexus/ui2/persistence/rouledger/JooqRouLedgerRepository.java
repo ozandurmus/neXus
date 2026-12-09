@@ -424,6 +424,11 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
     }
 
     @Override
+    public long countValueSets(String scope) {
+        return transactions.inTransaction(dsl -> dsl.fetchOne("select count(*) as n from rou_ledger_value_set where scope = {0}", scope).get("n", Long.class));
+    }
+
+    @Override
     public void deleteScope(String actor, String scope) {
         audited.inTransaction(actor, ACTION, dsl -> {
             lockScope(dsl, scope);

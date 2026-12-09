@@ -20,7 +20,9 @@ import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository;
  * behaviour itself is proven by the PostgreSQL test of the storage and of the intake. Not production code.
  */
 final class InMemoryRouLedger implements RouLedgerRepository {
-    record Held(Upload upload, String status, List<DailyRow> daily, List<String> covered) {}
+    record Held(Upload upload, String status, List<DailyRow> daily, List<String> covered, List<ValueSetRow> valueSets) {
+        Held(Upload upload, String status, List<DailyRow> daily, List<String> covered) { this(upload, status, daily, covered, List.of()); }
+    }
     final Map<String, Held> uploads = new LinkedHashMap<>();
     final Map<String, RuleRecord> rules = new LinkedHashMap<>();
     final Map<MemberFact, Object[]> members = new LinkedHashMap<>(); // {since, removedOn}
@@ -47,7 +49,7 @@ final class InMemoryRouLedger implements RouLedgerRepository {
             superseded = true;
         }
         actors.add(actor);
-        uploads.put(upload.uploadId(), new Held(upload, "LIVE", List.copyOf(daily), List.copyOf(coveredGateways)));
+        uploads.put(upload.uploadId(), new Held(upload, "LIVE", List.copyOf(daily), List.copyOf(coveredGateways), List.copyOf(valueSets)));
         return new UploadResult(superseded ? UploadOutcome.SUPERSEDED : UploadOutcome.ACCEPTED, upload.uploadId());
     }
 
@@ -174,9 +176,35 @@ final class InMemoryRouLedger implements RouLedgerRepository {
         }
         return out;
     }
-    @Override public List<StoredValueSet> valueSets(String scope, String ruleKey) { throw new UnsupportedOperationException(); }
+    /** Set by a test to make the value set read fail the way an unreadable database does. */
+    boolean valueSetsUnreadable;
+    int valueSetCalls;
+    @Override public List<StoredValueSet> valueSets(String scope, String ruleKey) {
+        valueSetCalls++;
+        if (unreadable || valueSetsUnreadable) throw new IllegalStateException("synthetic ledger outage");
+        List<StoredValueSet> out = new ArrayList<>();
+        for (Held h : uploads.values()) {
+            if (!h.upload().scope().equals(scope)) continue;
+            for (ValueSetRow row : h.valueSets()) {
+                if (row.ruleKey().equals(ruleKey)) out.add(new StoredValueSet(h.upload().uploadId(), row.ruleKey(), row.cell(), row.entryCount(),
+                    row.tooDiverse(), row.sealed(), h.upload().day().atStartOfDay().toInstant(java.time.ZoneOffset.UTC)));
+            }
+        }
+        return out;
+    }
     @Override public FoldResult fold(String actor, LocalDate today, String onlyScope) { throw new UnsupportedOperationException(); }
     @Override public RetentionResult retain(String actor, Instant now, LocalDate today, int valueSetDays, int removalDays, String onlyScope) { throw new UnsupportedOperationException(); }
-    @Override public long deleteValueSets(String actor, String scope) { throw new UnsupportedOperationException(); }
+    /** Observed value sets held per scope, seeded by a test (only the count is modelled; nothing is sealed here). */
+    final Map<String, Long> valueSetCounts = new LinkedHashMap<>();
+    final List<String> valueSetDeletes = new ArrayList<>();
+    @Override public long deleteValueSets(String actor, String scope) {
+        valueSetDeletes.add(actor + "@" + scope); actors.add(actor);
+        Long held = valueSetCounts.remove(scope);
+        return held == null ? 0 : held;
+    }
+    @Override public long countValueSets(String scope) {
+        if (unreadable) throw new IllegalStateException("synthetic: unreadable");
+        return valueSetCounts.getOrDefault(scope, 0L);
+    }
     @Override public void deleteScope(String actor, String scope) { throw new UnsupportedOperationException(); }
 }

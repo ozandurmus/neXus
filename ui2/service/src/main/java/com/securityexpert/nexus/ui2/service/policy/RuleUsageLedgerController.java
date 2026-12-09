@@ -141,6 +141,19 @@ public final class RuleUsageLedgerController {
         };
     }
 
+    /**
+     * Deletes the observed value sets of this policy on demand (PO Q6, delete on demand; amendment section 11). Daily counts, coverage, rule
+     * history and uploads stay. A POST for the same one-wildcard reason as above; same guard and same action as {@code uploads/remove}. The
+     * answer is {@code {deleted:true, valueSetsDeleted:n}}; n = 0 is a normal answer (nothing was held).
+     */
+    @PostMapping(path = BASE + "/value-sets/remove")
+    public ResponseEntity<?> deleteValueSets(@PathVariable String id, HttpServletRequest request) {
+        if (!canManage(request)) return error(403, "ADMIN_REQUIRED");
+        if (policies.find(id).isEmpty()) return error(404, "POLICY_NOT_FOUND");
+        long deleted = admin.deleteValueSets(actor(request), id);
+        return ok(Map.of("deleted", true, "valueSetsDeleted", deleted));
+    }
+
     @PostMapping(path = BASE + "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> upload(@PathVariable String id, HttpServletRequest request) {
         if (!canManage(request)) return error(403, "ADMIN_REQUIRED");
@@ -223,6 +236,7 @@ public final class RuleUsageLedgerController {
         body.put("coveredGateways", result.coveredGateways()); body.put("unresolvedGatewayValues", result.unresolvedGatewayValues());
         body.put("notEnrolledGatewayValues", result.notEnrolledGatewayValues());
         body.put("identityFactsRecorded", result.identityFactsRecorded()); body.put("coverageRecomputed", result.coverageRecomputed());
+        body.put("valueSetsStored", result.valueSetsStored());
         int status = switch (result.outcome()) {
             case ACCEPTED, SUPERSEDED -> 201;
             case ALREADY_INGESTED -> 200;

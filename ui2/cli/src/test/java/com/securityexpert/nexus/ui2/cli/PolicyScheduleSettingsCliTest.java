@@ -71,6 +71,40 @@ class PolicyScheduleSettingsCliTest {
     }
 
     @Test
+    @DisplayName("unused_days is sent alone or with the horizon, default sends 90, odd values are sent as typed")
+    void theUnusedThresholdKeyIsSentAsTyped(@TempDir Path home) throws Exception {
+        withServer(home, (cli, seen) -> {
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=180"}));
+            assertEquals(new Seen("PUT " + ROUTE, "{\"unused_days\":180}"), seen.get(0));
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=default"}));
+            assertEquals("{\"unused_days\":90}", seen.get(0).body(), "default sends the 90 days the service declares");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days=default", "unused_days=365"}));
+            assertEquals("{\"expiring_horizon_days\":14,\"unused_days\":365}", seen.get(0).body(), "both keys in one call, in the order typed");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=3651", "expiring_horizon_days=30"}));
+            assertEquals("{\"unused_days\":3651,\"expiring_horizon_days\":30}", seen.get(0).body());
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=abc"}));
+            assertEquals("{\"unused_days\":\"abc\"}", seen.get(0).body(), "the service refuses it in its own words");
+            seen.clear();
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=30", "unused_days=40"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=30", "expiring_horizon_days=7", "extra=1"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "unused_days"}));
+            assertTrue(seen.isEmpty(), seen.toString());
+        });
+    }
+
+    @Test
+    @DisplayName("the usage lines name both keys")
+    void theUsageLinesNameBothKeys() throws Exception {
+        String source = Files.readString(Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli", "NexusSessionCli.java"), StandardCharsets.UTF_8);
+        assertTrue(source.contains("policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default"));
+        assertTrue(source.contains("without a hit a rule counts as unused (1 to 3650, default 90)"));
+    }
+
+    @Test
     @DisplayName("a missing, odd or foreign key is usage and never a call")
     void usageErrorsSendNothing(@TempDir Path home) throws Exception {
         withServer(home, (cli, seen) -> {

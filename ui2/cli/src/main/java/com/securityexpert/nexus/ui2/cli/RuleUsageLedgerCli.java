@@ -16,7 +16,7 @@ import java.util.UUID;
 
 /**
  * CLI parity for the rule object usage ledger screen. Table driven commands (rou-ledger, rou-ledger-aliases, rou-ledger-alias-confirm,
- * rou-ledger-alias-remove, rou-ledger-upload, rou-ledger-upload-delete) mirror every route of {@code RuleUsageLedgerController}, and rou-ledger-readiness the route of {@code RuleUsageLedgerReadinessController}; the
+ * rou-ledger-alias-remove, rou-ledger-upload, rou-ledger-upload-delete, rou-ledger-value-sets-delete) mirror every route of {@code RuleUsageLedgerController}, and rou-ledger-readiness the route of {@code RuleUsageLedgerReadinessController}; the
  * day upload below is the multi-file queue.
  *
  * <p>CLI parity for the day upload of the rule object usage ledger ({@code RuleUsageLedgerController}, standing directive
@@ -73,7 +73,9 @@ final class RuleUsageLedgerCli {
             new Command("rou-ledger-alias-remove", "POST", BASE + "/gateway-aliases/remove", new String[] {"aliasId"},
                     "remove one gateway alias (security_admin)"),
             new Command("rou-ledger-upload-delete", "POST", BASE + "/uploads/remove", new String[] {"uploadId"},
-                    "delete one uploaded day (resolves DAY_OVERLAP; refused with DAY_SEALED for a sealed day)"));
+                    "delete one uploaded day (resolves DAY_OVERLAP; refused with DAY_SEALED for a sealed day)"),
+            new Command("rou-ledger-value-sets-delete", "POST", BASE + "/value-sets/remove", NONE,
+                    "delete the observed value sets of a policy on demand (security_admin; daily counts, coverage, rule history and uploads stay; cannot be undone)"));
 
     private final NexusSessionCli cli;
 

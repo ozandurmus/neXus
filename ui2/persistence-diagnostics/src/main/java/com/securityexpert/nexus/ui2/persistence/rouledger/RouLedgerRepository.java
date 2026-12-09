@@ -234,6 +234,9 @@ public interface RouLedgerRepository {
     /** Deletes the observed value sets of one scope on demand (PO Q6). Returns the rows deleted. */
     long deleteValueSets(String actor, String scope);
 
+    /** How many observed value sets one scope holds: a read-only {@code count(*)}; a sealed value is never opened. */
+    long countValueSets(String scope);
+
     /** Deletes everything the ledger holds for a scope (the policy was deleted). */
     void deleteScope(String actor, String scope);
 

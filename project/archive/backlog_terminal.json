@@ -711,6 +711,33 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_value_set_delete",
+      "category": "policy",
+      "title": "ROU ledger: a security_admin deletes a policy's observed value sets on demand and the panel counts them - done when the route, the panel control and the CLI command work",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "nspm_wave1_acceptance__unused_days_setting",
+      "category": "policy",
+      "title": "Policy hygiene: the unused-for-N-days threshold is one audited operator setting (default 90) used by hygiene, insights, the rule table presets and the fleet summary - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l9_insights",
+      "category": "policy",
+      "title": "ROU ledger L9: Insights I13 and I14 - done when D1 gating tests pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
     }
   ]
 }

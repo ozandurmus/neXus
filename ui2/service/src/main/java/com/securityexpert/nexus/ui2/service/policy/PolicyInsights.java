@@ -50,7 +50,7 @@ public final class PolicyInsights {
     /** The closed grade vocabulary of design section 3.1, strongest first. */
     public static final List<String> GRADES = List.of(PROVEN, SUPPORTED, INDICATED, NOT_ESTABLISHED, NOT_EVALUABLE);
     /** The insight types of phases P1, P2a, P2b, P2c-1 and P2c-2a (design section 4), in display order. */
-    public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13");
+    public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14");
     /**
      * Closed I9 schedule sub-kinds (Part R lane R-1, POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2 row 1, §4.1).
      * {@link #EXPIRING_14D} is the frozen wire name of "the stored schedule ends within the configured expiring horizon" (1 to 90
@@ -106,6 +106,9 @@ public final class PolicyInsights {
         I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I12_NOT_COMPARABLE,
         PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
         PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, PanObjectInsights.INDICATED_EVIDENCE,
+        PolicyInsightsObservedNarrower.PROPOSAL, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
+        PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON,
+        PolicyInsightsObservedNarrower.LEDGER_UNREADABLE, PolicyInsightsObservedNarrower.VALUE_SET_UNREADABLE, PolicyInsightsObservedNarrower.RULE_KEY_MISSING,
         PanObjectInsights.SCOPE_FAILED, PanObjectInsights.SCOPE_OLDER_RUN, PanObjectInsights.NO_SNAPSHOT, PanObjectInsights.SNAPSHOT_INCOMPLETE,
         PanObjectInsights.AMBIGUOUS, PanObjectInsights.PRECEDENCE, PanObjectInsights.DYNAMIC_OBJECT, PanObjectInsights.DYNAMIC_GROUP);
     /** What the object counts of a Palo Alto package count (the tab prints it); fixed text, the scope names travel as their own fields. */
@@ -284,6 +287,18 @@ public final class PolicyInsights {
     static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
             PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
             PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects, Map<String, DisabledFact> disabledFacts) {
+        return analyze(snapshot, hygiene, index, windowDays, thresholdDays, union, partial, merge, reorder, members, panObjects, disabledFacts,
+            PolicyInsightsObservedNarrowerFacts.Result.NONE);
+    }
+    /**
+     * @param narrower the I14 findings of the usage ledger's observed value sets ({@link PolicyInsightsObservedNarrowerFacts}); an
+     *                 unreadable ledger, an unopenable set and every rule left out (under observation, too diverse, an unresolved
+     *                 cell) are {@link NotEvaluable} rows for I14, never an empty list that reads as "nothing found"
+     */
+    static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
+            PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
+            PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects, Map<String, DisabledFact> disabledFacts,
+            PolicyInsightsObservedNarrowerFacts.Result narrower) {
         var meta = snapshot.metadata();
         Map<String, PolicyObject> scheduleObjects = hygiene.objects() != null ? hygiene.objects() : snapshot.objects();
         Map<String, DisabledFact> knownDisabled = disabledFacts == null ? Map.of() : disabledFacts;
@@ -343,6 +358,7 @@ public final class PolicyInsights {
         }
         if (index != null) objects(meta, index, insights);
         unusedMembers(snapshot, members, insights);
+        observedNarrower(snapshot, narrower, insights);
         if (panObjects != null && "PAN".equals(meta.vendor())) panObjects(panObjects, insights);
         List<Blocked> notDecidable = blocked.entrySet().stream().map(e -> {
             String[] key = e.getKey().split("\u0000", -1);
@@ -375,6 +391,9 @@ public final class PolicyInsights {
         if (unknownBreadth[0] > 0) notEvaluable.add(new NotEvaluable("I6", I6_UNKNOWN, unknownBreadth[0], PROVEN, needsOf(reasonClass(I6_UNKNOWN))));
         if (members.notEvaluable() != null) notEvaluable.add(new NotEvaluable("I13", members.notEvaluable(), members.notEvaluableRules(), SUPPORTED, NEW_COLLECTION));
         if (members.unreadable()) notEvaluable.add(new NotEvaluable("I13", PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE, null, SUPPORTED, NOT_RESOLVABLE_NEEDS));
+        if (narrower.unreadable()) notEvaluable.add(new NotEvaluable("I14", PolicyInsightsObservedNarrower.LEDGER_UNREADABLE, null, SUPPORTED, NOT_RESOLVABLE_NEEDS));
+        narrower.notEvaluable().forEach((reason, rulesLeftOut) -> notEvaluable.add(new NotEvaluable("I14", reason, rulesLeftOut, SUPPORTED,
+            PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON.equals(reason) ? TRAFFIC_LOGS : NOT_RESOLVABLE_NEEDS)));
         if (pan) {
             hitsMissingByReason.forEach((reason, n) -> notEvaluable.add(new NotEvaluable("I10", reason, n[0], SUPPORTED, NEW_COLLECTION)));
             if (panObjects == null) {
@@ -547,7 +566,7 @@ public final class PolicyInsights {
     }
 
     /** The stored level word, or {@code Unknown} when the map is missing or the word is not one of the four known ones. */
-    private static String permissivenessLevel(Map<String, Object> permissiveness) {
+    static String permissivenessLevel(Map<String, Object> permissiveness) {
         Object level = permissiveness == null ? null : permissiveness.get("level");
         return level instanceof String word && PERMISSIVENESS_LEVELS.contains(word) ? word : "Unknown";
     }
@@ -818,6 +837,49 @@ public final class PolicyInsights {
             out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I13", rule.id(), item.dimension().name(), f.objectId()), "I13", SUPPORTED, "package",
                 List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(f.objectId()), SUPPORTED, NONE, List.of(),
                 List.of(f.evidence(), f.proposal()), Collections.unmodifiableMap(counter)));
+        }
+    }
+    /**
+     * I14 (amendment section 12; ROU-L9, ROU-L11, D15; design 6.2): a High-permissiveness rule whose cell the usage ledger saw only a
+     * narrower set of values in, over at least 30 of the last 90 days. SUPPORTED, never PROVEN. The evidence is the contract
+     * wording, the window sentence and the fixed proposal sentence; the counter carries the numbers and, per cell, a closed state
+     * with counts only. The proposal's own entries ({@code narrowTo}: reused object ids, prefixes, port ranges) are plain values and
+     * are removed by {@link PolicyPrivacy} for a masked role. One insight per rule.
+     */
+    private static void observedNarrower(PolicySnapshot snapshot, PolicyInsightsObservedNarrowerFacts.Result narrower, List<Insight> out) {
+        if (narrower.items().isEmpty()) return;
+        Map<String, Rule> byId = new HashMap<>();
+        for (var section : snapshot.sections()) for (var rule : section.rules()) byId.put(rule.id(), rule);
+        var meta = snapshot.metadata();
+        for (var item : narrower.items()) {
+            var rule = byId.get(item.ruleId());
+            if (rule == null) continue;
+            var f = item.finding();
+            Map<String, Object> counter = new LinkedHashMap<>();
+            counter.put("observedDays", f.observedDays()); counter.put("windowDays", f.windowDays());
+            counter.put("minValueSetDays", PolicyInsightsObservedNarrower.MIN_VALUE_SET_DAYS);
+            counter.put("maxReplacementEntries", PolicyInsightsObservedNarrower.MAX_REPLACEMENT_RULES);
+            List<Map<String, Object>> cells = new ArrayList<>();
+            Map<String, Object> narrowTo = new LinkedHashMap<>();
+            for (var cell : f.cells()) {
+                String dimension = cell.dimension().name().toLowerCase(Locale.ROOT);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("dimension", dimension); row.put("narrowState", cell.state().name());
+                row.put("observedDays", cell.observedDays()); row.put("currentEntries", cell.currentEntries());
+                row.put("observedEntries", cell.observedEntries()); row.put("narrowToEntries", cell.narrowToEntries());
+                row.put("reuseObjects", cell.objectIds().size());
+                cells.add(Collections.unmodifiableMap(row));
+                if (cell.state() == PolicyInsightsObservedNarrower.CellState.NARROWABLE) {
+                    Map<String, Object> proposal = new LinkedHashMap<>();
+                    proposal.put("objectIds", cell.objectIds()); proposal.put("entries", cell.entries());
+                    narrowTo.put(dimension, Collections.unmodifiableMap(proposal));
+                }
+            }
+            counter.put("cells", Collections.unmodifiableList(cells));
+            counter.put("narrowTo", Collections.unmodifiableMap(narrowTo));
+            out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I14", rule.id()), "I14", SUPPORTED, "package",
+                List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(), SUPPORTED, NONE, List.of(),
+                List.of(f.evidence(), f.window(), f.proposal()), Collections.unmodifiableMap(counter)));
         }
     }
     /**

@@ -738,6 +738,25 @@ class RouLedgerStorageTest {
     }
 
     @Test
+    void countValueSetsIsReadOnlyAndDeleteOnDemandLeavesTheDailyRowsAlone() throws Exception {
+        ObservedValueSetSealer sealer = sealer();
+        String scope = scope(), other = scope();
+        repo.putUpload(ACTOR, upload(scope, TODAY, 121), rowsOne(TODAY), List.of(
+                new ValueSetRow(RULE_A, Cell.DESTINATION, 1, false, sealer.seal("203.0.113.9-marker".getBytes(StandardCharsets.UTF_8))),
+                new ValueSetRow(RULE_A, Cell.SERVICE, 0, true, null)), TODAY);
+        assertEquals(0, repo.countValueSets(other));
+        assertEquals(2, repo.countValueSets(scope));
+        assertEquals(2, repo.countValueSets(scope), "counting changes nothing");
+        assertEquals(Map.of(), deleteAudit(scope), "counting writes no audit row");
+        long dailyBefore = count("select count(*) from rou_ledger_daily d join rou_ledger_upload u using (upload_id) where u.scope = '" + scope + "'");
+        assertTrue(dailyBefore > 0);
+        assertEquals(2, repo.deleteValueSets(ACTOR, scope));
+        assertEquals(0, repo.countValueSets(scope));
+        assertEquals(dailyBefore, count("select count(*) from rou_ledger_daily d join rou_ledger_upload u using (upload_id) where u.scope = '" + scope + "'"));
+        assertEquals(1, repo.uploadsOfDay(scope, TODAY).size());
+    }
+
+    @Test
     void deleteValueSetsOnDemandWritesOneCountOnlyAuditRowForTheScope() throws Exception {
         ObservedValueSetSealer sealer = sealer();
         String scope = scope();

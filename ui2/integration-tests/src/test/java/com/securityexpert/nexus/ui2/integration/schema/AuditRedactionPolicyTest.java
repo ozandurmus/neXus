@@ -431,9 +431,9 @@ class AuditRedactionPolicyTest {
             // the opaque actor fingerprint of the writer (same classification as log_detection_settings.updated_by)
             "report_settings.retention_days", "report_settings.settings_id", "report_settings.updated_at",
             "report_settings.updated_by",
-            // policy_schedule_settings (V360): the singleton row; the horizon in days, a timestamp, the opaque actor fingerprint
+            // policy_schedule_settings (V360, V364): the singleton row; the horizon and the unused threshold in days, a timestamp, the opaque actor fingerprint
             "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.settings_id",
-            "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
+            "policy_schedule_settings.unused_days", "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
             // overview_attention_settings (V362): the singleton row; three whole-day thresholds, a timestamp, the opaque actor fingerprint
             "overview_attention_settings.backup_stale_days", "overview_attention_settings.change_window_days",
             "overview_attention_settings.license_soon_days", "overview_attention_settings.settings_id",

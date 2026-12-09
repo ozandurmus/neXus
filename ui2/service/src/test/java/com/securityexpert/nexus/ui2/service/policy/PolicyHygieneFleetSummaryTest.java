@@ -108,6 +108,34 @@ class PolicyHygieneFleetSummaryTest {
         assertEquals("READY", rows.get(0).get("state"));
     }
 
+    @Test void aChangedUnusedDaysSettingReanalysesAnUnchangedContainerAtTheNewThresholdAndTheViewNamesIt() {
+        var v1 = meta("p1", "c1", "2026-11-01T10:00:00Z");
+        var rule = PolicyHygieneTest.rule("r1", "net", "port", "allow", false);
+        doReturn(List.of(v1)).when(query).catalog();
+        doReturn(Optional.of(snapshot(v1, List.of(rule)))).when(query).find(anyString());
+        var summary = new PolicyHygieneFleetSummary(query);
+        assertTrue(summary.refreshNext());
+        assertFalse(summary.refreshNext());
+        assertEquals(90, summary.view().get("days"), "the default threshold until an operator edits it");
+        assertEquals(0, summary.view().get("pending"));
+        verify(query, times(1)).hygieneReport(any(), eq(90));
+
+        query.setUnusedDays(() -> 180);
+        assertEquals(180, summary.view().get("days"));
+        assertEquals(1, summary.view().get("pending"), "the old counts were computed at another threshold: never served as the new one");
+        assertTrue(summary.refreshNext(), "the container is analysed again, snapshots unchanged");
+        verify(query, times(1)).hygieneReport(any(), eq(180));
+        assertEquals(0, summary.view().get("pending"));
+        assertFalse(summary.refreshNext(), "and then it is current again");
+        verify(query, times(2)).hygieneReport(any(), anyInt());
+        @SuppressWarnings("unchecked") var rows = (List<Map<String, Object>>) summary.view().get("containers");
+        assertEquals("READY", rows.get(0).get("state"));
+
+        query.setUnusedDays(() -> 0); // an implausible value is the default, so the threshold is back at 90 and is analysed once more
+        assertEquals(90, summary.view().get("days"));
+        assertEquals(1, summary.view().get("pending"));
+    }
+
     @Test void aFailedContainerStaysPendingAndNeverShowsZeros() {
         var a = meta("p1", "c1", "2026-11-01T10:00:00Z");
         doReturn(List.of(a)).when(query).catalog();

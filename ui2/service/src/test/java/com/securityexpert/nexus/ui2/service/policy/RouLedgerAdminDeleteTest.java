@@ -56,6 +56,27 @@ class RouLedgerAdminDeleteTest {
         return RouLedgerDayIntakeTest.row("192.0.2.8", RouLedgerDayIntakeTest.RULE_1, "GW-LOG-2", n, RouLedgerDayIntakeTest.t(day, "07:00:00"), RouLedgerDayIntakeTest.t(day, "07:10:00"));
     }
 
+    @Test void deletingValueSetsReturnsTheRepositoryCountInTheActorsNameAndTouchesNothingElse() throws Exception {
+        ingest(RouLedgerDayIntakeTest.standardDay(D1, 5, 3));
+        int uploadsBefore = ledger.uploads.size();
+        ledger.valueSetCounts.put(POLICY, 2L); ledger.valueSetCounts.put("other-policy", 7L);
+        assertEquals(2L, admin.deleteValueSets("actor-synth", POLICY));
+        assertEquals(List.of("actor-synth@" + POLICY), ledger.valueSetDeletes);
+        assertEquals(uploadsBefore, ledger.uploads.size());
+        assertEquals(Map.of("other-policy", 7L), ledger.valueSetCounts);
+        assertEquals(0L, admin.deleteValueSets("actor-synth", POLICY), "nothing held is a normal answer");
+    }
+
+    @Test void theSummaryCarriesTheValueSetCountAndNullWhenItCannotBeRead() {
+        ledger.valueSetCounts.put(POLICY, 4L);
+        assertEquals(4L, admin.summary(POLICY).get("valueSetsHeld"));
+        assertEquals(0L, admin.summary("empty-policy").get("valueSetsHeld"));
+        ledger.unreadable = true;
+        var unreadable = admin.summary(POLICY);
+        assertTrue(unreadable.containsKey("valueSetsHeld"));
+        assertEquals(null, unreadable.get("valueSetsHeld"), "an unreadable count is null (UNKNOWN), never 0");
+    }
+
     @Test void deletingOneUploadRemovesOnlyThatUploadAndLeavesTheOtherUploadsAndDays() throws Exception {
         var d1Gw1 = ingest(RouLedgerDayIntakeTest.standardDay(D1, 5, 3));
         var d1Gw2 = ingest(gateway2(D1, 2));
