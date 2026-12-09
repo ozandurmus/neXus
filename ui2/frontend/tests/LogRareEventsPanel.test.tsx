@@ -12,12 +12,13 @@ import { m3Theme } from "../src/theme/m3Theme";
  * Administration > Notifications and logging > Rare log events (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9).
  * Synthetic data only: opaque template ids, vocabulary forms and FW-TANGO-NN pseudonyms, never a log line.
  */
-const api = vi.hoisted(() => ({ list: vi.fn(), one: vi.fn(), masked: vi.fn(), read: vi.fn() }));
+const api = vi.hoisted(() => ({ list: vi.fn(), one: vi.fn(), masked: vi.fn(), read: vi.fn(), suppressions: vi.fn(), create: vi.fn() }));
 
 vi.mock("../src/ui-kit/csv", async (original) => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
-  return { ...actual, getLogRareTemplates: api.list, getLogRareTemplate: api.one, responsesAreMasked: api.masked, getSystemLogText: api.read };
+  return { ...actual, getLogRareTemplates: api.list, getLogRareTemplate: api.one, responsesAreMasked: api.masked, getSystemLogText: api.read,
+    getLogSuppressions: api.suppressions, createLogSuppression: api.create };
 });
 
 const T1 = `t${"1".padStart(31, "0")}`;
@@ -61,6 +62,27 @@ const detail: LogRareDetailAnswer = {
   },
 };
 
+const suppressionsAnswer = (may_write: boolean, suppressions: readonly object[]) =>
+  ({ suppressions, include: "active", counts: `${suppressions.length} active`, may_write });
+
+const activeSuppression = (device_ids: string[], over: Record<string, unknown> = {}) => ({
+  suppression_id: "s-1", rule_kind: "TEMPLATE", rule_key: T1, scope: "DEVICES", device_ids, state: "ACTIVE", reason: "known noise",
+  created_at: "2026-12-05T10:00:00Z", expires_at: "2026-12-19T10:00:00Z", revoked_at: null, revoke_reason: null, ...over,
+});
+
+const listedDevices = (n: number) => Array.from({ length: n }, (_, i) => ({
+  device_id: `dev-${String(i + 1).padStart(3, "0")}`, hostname: `FW-TANGO-${String(i + 1).padStart(2, "0")}`,
+}));
+
+/** The detail answer of T1 with `listed` devices named out of `total` that carried it. */
+const detailWith = (listed: number, total: number): LogRareDetailAnswer => ({
+  ...detail,
+  template: detail.template && {
+    ...detail.template, device_list: listedDevices(listed), devices_total: total, devices_more: total - listed,
+    devices_more_text: total > listed ? `+${total - listed} more` : null,
+  },
+});
+
 /** Masked synthetic page (FW-TANGO-04, 192.0.2.x). */
 const page = (text: string, masked = true) => ({
   text, masked_text: null, masked, source: "cp_messages", offset: 0, next_offset: text.length, eof: true, lines: 1, mask_rules: "logmask-v8",
@@ -76,6 +98,8 @@ describe("LogRareEventsPanel", () => {
     api.list.mockReset().mockResolvedValue(okAnswer);
     api.one.mockReset().mockResolvedValue(detail);
     api.masked.mockReset().mockReturnValue(false);
+    api.suppressions.mockReset().mockResolvedValue(suppressionsAnswer(false, []));
+    api.create.mockReset().mockResolvedValue({ suppression: {} });
     api.read.mockReset().mockImplementation(async (chunk: string) => page(`link down on FW-TANGO-04 192.0.2.7 (${chunk})\nnext line\n`));
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -273,5 +297,129 @@ describe("LogRareEventsPanel", () => {
       await screen.findByTestId("rare-summary");
       expect(exportButton()).toBeDisabled();
     });
+  });
+});
+
+describe("LogRareEventsPanel: suppress a template on the devices its detail lists (design 7.3)", () => {
+  const BUTTON = "Suppress this template on the listed devices";
+  const open = async () => {
+    render(<ThemeProvider theme={m3Theme}><LogRareEventsPanel /></ThemeProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: `Show devices of ${T1}` }));
+    await screen.findByTestId(`rare-detail-${T1}`);
+  };
+  const clickEnabled = async (name: string) => {
+    const button = screen.getByRole("button", { name });
+    await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+    fireEvent.click(button);
+  };
+  const fill = async (days = "14", reason = "vendor update outage") => {
+    fireEvent.click(await screen.findByRole("button", { name: BUTTON }));
+    fireEvent.change(screen.getByLabelText("Suppression days"), { target: { value: days } });
+    fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: reason } });
+    await clickEnabled("Review");
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
+    api.list.mockReset().mockResolvedValue(okAnswer);
+    api.one.mockReset().mockResolvedValue(detailWith(3, 3));
+    api.masked.mockReset().mockReturnValue(false);
+    api.suppressions.mockReset().mockResolvedValue(suppressionsAnswer(true, []));
+    api.create.mockReset().mockResolvedValue({ suppression: {} });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("posts the template id, the 3 listed ids, the days and the reason, then reloads the list only and shows 'suppressed until'", async () => {
+    await open();
+    expect(api.suppressions).toHaveBeenCalledTimes(1);
+    await fill("7", "  vendor update outage  ");
+    const text = screen.getByTestId("fleet-suppress-confirm-text");
+    expect(text).toHaveTextContent(`Suppress template kernel: <*> link is down (${T1}) on 3 devices for 7 days, until 2026-12-12?`);
+    expect(text).toHaveTextContent("The findings stay created and counted");
+    expect(text).not.toHaveTextContent("not covered");
+    expect(api.create).not.toHaveBeenCalled();
+    api.suppressions.mockResolvedValue(suppressionsAnswer(true, [activeSuppression(["dev-001", "dev-002"], { expires_at: "2026-12-12T10:00:00Z" })]));
+    await clickEnabled("Confirm suppression");
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create).toHaveBeenCalledWith({ rule_key: T1, device_ids: ["dev-001", "dev-002", "dev-003"], days: 7, reason: "vendor update outage" });
+    await waitFor(() => expect(within(screen.getByTestId("rare-device-dev-001")).getByTestId("rare-device-suppressed")).toHaveTextContent("suppressed until 2026-12-12"));
+    expect(within(screen.getByTestId("rare-device-dev-003")).queryByTestId("rare-device-suppressed")).toBeNull();
+    // the suppression list was read again; the panel list and the detail were not
+    expect(api.suppressions).toHaveBeenCalledTimes(2);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(api.one).toHaveBeenCalledTimes(1);
+    // a suppressed template stays listed and counted
+    expect(screen.getByTestId(`rare-row-${T1}`)).toBeInTheDocument();
+    expect(screen.getByTestId("rare-counts")).toHaveTextContent("devices = distinct devices");
+    expect(screen.getByTestId("rare-summary")).toHaveTextContent("2 rare templates; 20 devices over 7 indexed days");
+  });
+
+  it("offers no button when the server says the session may not write", async () => {
+    api.suppressions.mockResolvedValue(suppressionsAnswer(false, [activeSuppression(["dev-002"])]));
+    await open();
+    await waitFor(() => expect(screen.getByTestId("rare-device-dev-002")).toHaveTextContent("suppressed until 2026-12-19"));
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+  });
+
+  it("offers no button and says UNKNOWN once when the suppression list cannot be read", async () => {
+    api.suppressions.mockRejectedValue({ status: 500, body: { error: "BOOM" } });
+    await open();
+    expect(await screen.findByTestId("rare-suppression-unknown")).toHaveTextContent("suppression state UNKNOWN");
+    expect(screen.getAllByText("suppression state UNKNOWN")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+    expect(screen.queryByTestId("rare-device-suppressed")).toBeNull();
+  });
+
+  it("a masked session sees the words as text and no button, even when the answer says may_write", async () => {
+    api.masked.mockReturnValue(true);
+    api.suppressions.mockResolvedValue(suppressionsAnswer(true, [activeSuppression(["dev-001"])]));
+    await open();
+    await waitFor(() => expect(within(screen.getByTestId("rare-device-dev-001")).getByTestId("rare-device-suppressed")).toHaveTextContent("suppressed until 2026-12-19"));
+    expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+  });
+
+  it("ignores an expired, a revoked, another template's and a cohort suppression when naming devices", async () => {
+    api.suppressions.mockResolvedValue(suppressionsAnswer(false, [
+      activeSuppression(["dev-001"], { expires_at: "2026-12-01T10:00:00Z" }),
+      activeSuppression(["dev-002"], { suppression_id: "s-2", state: "REVOKED" }),
+      activeSuppression(["dev-003"], { suppression_id: "s-3", rule_key: `t${"2".padStart(31, "0")}` }),
+      activeSuppression(["dev-001"], { suppression_id: "s-4", scope: "COHORT" }),
+    ]));
+    await open();
+    await waitFor(() => expect(api.suppressions).toHaveBeenCalled());
+    expect(screen.queryByTestId("rare-device-suppressed")).toBeNull();
+  });
+
+  it("for 25 devices with 20 listed sends the 20 ids and says 5 further devices are not covered", async () => {
+    api.one.mockResolvedValue(detailWith(20, 25));
+    await open();
+    await fill();
+    const text = screen.getByTestId("fleet-suppress-confirm-text");
+    expect(text).toHaveTextContent("on 20 devices");
+    expect(text).toHaveTextContent("5 further devices are not covered");
+    await clickEnabled("Confirm suppression");
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const body = api.create.mock.calls[0][0] as { device_ids: string[]; rule_key: string };
+    expect(body.device_ids).toEqual(listedDevices(20).map((d) => d.device_id));
+    expect(body.rule_key).toBe(T1);
+  });
+
+  it("names the devices a capped list leaves out even when fewer than 20 are listed", async () => {
+    api.one.mockResolvedValue(detailWith(3, 53));
+    await open();
+    expect(screen.getByTestId("rare-devices-more")).toHaveTextContent("+50 more");
+    await fill();
+    expect(screen.getByTestId("fleet-suppress-confirm-text")).toHaveTextContent("50 further devices are not covered");
+  });
+
+  it("shows the server's own refusal and keeps the form", async () => {
+    api.create.mockRejectedValue({ status: 400, body: { error: "SUPPRESSION_DEVICES_TOO_MANY" } });
+    await open();
+    await fill();
+    await clickEnabled("Confirm suppression");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/SUPPRESSION_DEVICES_TOO_MANY|too many/i);
+    expect(screen.getByRole("button", { name: "Confirm suppression" })).toBeEnabled();
+    expect(api.suppressions).toHaveBeenCalledTimes(1);
   });
 });
