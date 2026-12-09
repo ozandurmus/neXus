@@ -308,6 +308,17 @@ export function formatRunAs(runAs: string): string {
 }
 
 /**
+ * The states of a script run that is not finished. Any other word, including one this screen does not know, is final:
+ * the screen never keeps following a state it cannot classify.
+ */
+export const SCRIPT_RUN_IN_PROGRESS_STATES: readonly string[] = ["REQUESTED", "CLAIMED", "EXECUTING", "RUNNING"];
+
+/** True when the run row says it is not finished yet (same trimming and casing as {@link runStatusPill}). */
+export function isRunInProgress(run: Pick<ScriptRunSummary, "state">): boolean {
+  return SCRIPT_RUN_IN_PROGRESS_STATES.includes((run.state ?? "").trim().toUpperCase());
+}
+
+/**
  * The status pill of one script run: green only when the run row says state COMPLETED and outcome SUCCESS.
  *
  * A script run row has its own state set (script_run.state CHECK, V258): REQUESTED, RUNNING, COMPLETED, FAILED,
@@ -339,7 +350,7 @@ export function runStatusPill(run: Pick<ScriptRunSummary, "state" | "outcome">):
     return disagree;
   }
   if (state === "CANCELLED" || state === "OUTCOME_UNKNOWN") return { tone: "warn", word: both };
-  if (state === "REQUESTED" || state === "CLAIMED" || state === "EXECUTING" || state === "RUNNING") {
+  if (SCRIPT_RUN_IN_PROGRESS_STATES.includes(state)) {
     return outcome === null ? { tone: "neutral", word: state } : disagree;
   }
   return { tone: "neutral", word: both };

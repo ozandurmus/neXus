@@ -444,6 +444,7 @@ function ScriptSettingsAndDetailCard({
   credentialsError,
   externalRun,
   outputRetentionDays,
+  onRunFinished,
   onUpdated,
   onOpenUploadVersion,
   onClose,
@@ -460,6 +461,7 @@ function ScriptSettingsAndDetailCard({
   readonly credentialsError: string | null;
   readonly externalRun: ScriptRunSummary | null;
   readonly outputRetentionDays: number | null;
+  readonly onRunFinished: () => void;
   readonly onUpdated: (updated: ScriptSummary, showPostSaveBanner: boolean) => void;
   readonly onOpenUploadVersion: () => void;
   readonly onClose: () => void;
@@ -678,6 +680,7 @@ function ScriptSettingsAndDetailCard({
           isMasked={isMasked}
           externalRun={externalRun}
           outputRetentionDays={outputRetentionDays}
+          onRunFinished={onRunFinished}
         />
 
         {canEdit ? (
@@ -1499,6 +1502,7 @@ export function ScriptExecutionPanel() {
           credentialsError={credentialsError}
           externalRun={externalRun}
           outputRetentionDays={scriptSettings.settings?.output_retention_days ?? null}
+          onRunFinished={() => void loadList()}
           onUpdated={(updated, showBanner) => {
             setSelectedDetail(updated);
             if (showBanner) setPostSaveScript(updated);

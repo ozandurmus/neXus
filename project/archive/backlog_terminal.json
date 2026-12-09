@@ -1053,6 +1053,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__run_follow",
+      "category": "operations",
+      "title": "Script Execution run history follows a run in progress: the history and the open run detail refresh until the run reaches a final state - done when Run now shows COMPLETED, FAILED or TIMED_OUT without a manual reload",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

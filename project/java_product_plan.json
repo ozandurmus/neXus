@@ -495,6 +495,7 @@
     "script_execution_module__run_output_integrity_lines": "java_feature",
     "script_execution_module__output_retention_setting": "java_feature",
     "script_execution_module__run_timing_settings": "java_feature",
+    "script_execution_module__run_follow": "java_feature",
     "aiview_masking_leak_audit__free_text_po": "java_debt",
     "aiview_masking_leak_audit__principal_columns_rest": "java_debt",
     "aiview_masking_leak_audit__live_probe": "java_debt",
