@@ -573,6 +573,7 @@
     "recertification_council__packet": "java_feature",
     "policy_collection_gaps__cp_gateway_d1": "java_feature",
     "policy_collection_gaps__hygiene_ended_vs_expiring_counts": "java_feature",
+    "policy_collection_gaps__pan_app_icmp_repeat_malformed": "java_feature",
     "policy_collection_gaps__pan_app_ports": "java_feature",
     "policy_collection_gaps__pan_vsys_zones": "java_feature",
     "verify_first_scheduled_mds_export_and_asa_saved_state__mds_export": "agent_operations",
@@ -692,7 +693,8 @@
     "platform__device_reads_cli": "java_feature",
     "platform__audit_logs_roles_read_cli": "java_feature",
     "overview_attention__log_findings_row": "java_feature",
-    "zone_matrix_delivery__role_change_resets_confirmed": "java_feature"
+    "zone_matrix_delivery__role_change_resets_confirmed": "java_feature",
+    "script_execution_module__disabled_script_labels": "java_feature"
   },
   "converted_lessons": [
     {

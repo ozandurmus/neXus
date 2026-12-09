@@ -85,9 +85,17 @@ final class ScriptCli {
                 if (args.length > 2) {
                     throw new IllegalArgumentException("usage: script-list [scriptId]");
                 }
-                yield args.length == 2
-                        ? NexusSessionCli.print(cli.call("GET", BASE + "/" + opaque(args[1]), null))
-                        : NexusSessionCli.print(cli.call("GET", BASE, null));
+                HttpResponse<byte[]> response = args.length == 2
+                        ? cli.call("GET", BASE + "/" + opaque(args[1]), null)
+                        : cli.call("GET", BASE, null);
+                int code = NexusSessionCli.print(response);
+                if (code == 0) {
+                    String note = disabledScriptsLine(new String(response.body(), StandardCharsets.UTF_8));
+                    if (note != null) {
+                        System.out.println(note);
+                    }
+                }
+                yield code;
             }
             case "script-get" -> {
                 need(args, 2, "script-get <scriptId>");
@@ -182,6 +190,26 @@ final class ScriptCli {
         }
         return NexusSessionCli.print(cli.call("PUT", BASE + "/settings",
                 "{\"output_retention_days\":" + Integer.parseInt(matcher.group(1)) + "}"));
+    }
+
+    private static final Pattern DISABLED_SCRIPT = Pattern.compile("(?<!\\\\)\"enabled\"\\s*:\\s*false");
+
+    /**
+     * The extra line of {@code script-list}: labels disabled scripts explicitly so their {@code next_five_fires}
+     * preview is not read as scheduled fires (contract 3.4 / 3.6). {@code null} when none are disabled.
+     */
+    static String disabledScriptsLine(String body) {
+        Matcher m = DISABLED_SCRIPT.matcher(body);
+        int count = 0;
+        while (m.find()) {
+            count++;
+        }
+        if (count == 0) {
+            return null;
+        }
+        return count == 1
+                ? "disabled: 1 script has its schedule off (next_five_fires preview does not fire)"
+                : "disabled: " + count + " scripts have their schedule off (next_five_fires preview does not fire)";
     }
 
     private static final Pattern OUTPUT_AUDIT_READS = Pattern.compile(

@@ -21,7 +21,9 @@ import javax.xml.stream.XMLStreamReader;
  * the same name twice, a value outside its closed shape (kept as {@code UNPARSED}, which the engine reads as unknown
  * ports) or more than {@link #MAX_APPLICATIONS} entries gives no catalogue at all ({@link Unreadable}). A value whose
  * element text lost characters to the 512 character accumulation limit, or whose element has a child element, is outside
- * every closed shape and is kept as {@code UNPARSED}, never as the valid-looking part that was left.
+ * every closed shape and is kept as {@code UNPARSED}, never as the valid-looking part that was left. A repeated
+ * {@code type} or {@code code} element in the same {@code ident-by-icmp-type} or {@code ident-by-icmp6-type} entry
+ * marks that ICMP entry malformed and keeps it as {@code UNPARSED}, never keeping the last value.
  */
 final class PanPredefinedApplications {
     private PanPredefinedApplications() {}
@@ -48,7 +50,7 @@ final class PanPredefinedApplications {
         try {
             XMLStreamReader xml = factory.createXMLStreamReader(reply);
             Deque<String> path = new ArrayDeque<>();
-            String current = null; List<String> values = null; Map<String, String> icmp = new HashMap<>();
+            String current = null; List<String> values = null; Map<String, String> icmp = new HashMap<>(); Set<String> icmpMalformed = new HashSet<>();
             StringBuilder text = new StringBuilder();
             boolean dropped = false;                         // characters of the current element's text were lost to the limit
             Deque<boolean[]> children = new ArrayDeque<>();  // per open element: has it had a child element?
@@ -71,7 +73,7 @@ final class PanPredefinedApplications {
                         if (current == null || !NAME.matcher(current).matches()) throw new Unreadable("APPLICATION_NAME");
                         if (out.containsKey(current)) throw new Unreadable("DUPLICATE_APPLICATION");
                         if (out.size() >= MAX_APPLICATIONS) throw new Unreadable("TOO_MANY_APPLICATIONS");
-                        values = new ArrayList<>(); icmp.clear();
+                        values = new ArrayList<>(); icmp.clear(); icmpMalformed.clear();
                     }
                 } else if (event == XMLStreamConstants.CHARACTERS || event == XMLStreamConstants.CDATA) {
                     if (current != null) { if (text.length() < 512) text.append(xml.getText()); else dropped = true; }
@@ -84,15 +86,18 @@ final class PanPredefinedApplications {
                         case "default/port/member" -> values.add("default/port: " + (PORT.matcher(value).matches() ? value : "UNPARSED"));
                         case "default/ident-by-ip-protocol" -> values.add("default/ident-by-ip-protocol: " + (NUMBER.matcher(value).matches() ? value : "UNPARSED"));
                         case "default/ident-by-icmp-type/type", "default/ident-by-icmp-type/code",
-                             "default/ident-by-icmp6-type/type", "default/ident-by-icmp6-type/code" ->
-                            icmp.put(relative, NUMBER.matcher(value).matches() ? value : "UNPARSED");
+                             "default/ident-by-icmp6-type/type", "default/ident-by-icmp6-type/code" -> {
+                            if (icmp.containsKey(relative)) icmpMalformed.add(relative.startsWith("default/ident-by-icmp6-") ? "icmp6" : "icmp");
+                            else icmp.put(relative, NUMBER.matcher(value).matches() ? value : "UNPARSED");
+                        }
                         default -> { }
                     }
                     text.setLength(0); dropped = false;
                     if (path.size() == 4 && current != null) {
                         for (String family : List.of("icmp", "icmp6")) {
                             String base = "default/ident-by-" + family + "-type/";
-                            if (icmp.containsKey(base + "type") || icmp.containsKey(base + "code"))
+                            if (icmpMalformed.contains(family)) values.add("default/ident-by-" + family + "-type: UNPARSED");
+                            else if (icmp.containsKey(base + "type") || icmp.containsKey(base + "code"))
                                 values.add("default/ident-by-" + family + "-type: type " + icmp.getOrDefault(base + "type", "UNPARSED")
                                     + (icmp.containsKey(base + "code") ? " code " + icmp.get(base + "code") : ""));
                         }

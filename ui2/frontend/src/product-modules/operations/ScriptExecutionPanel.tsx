@@ -47,6 +47,8 @@ import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { PillRow, StatusPill } from "../../ui-kit/StatusPill";
 import { Timestamp } from "../../ui-kit/Timestamp";
 import {
+  NEXT_FIVE_FIRES_DISABLED_HEADING,
+  NEXT_FIVE_FIRES_ENABLED_HEADING,
   ScriptSchedulePreview,
   scheduleHelperText,
   scheduleRefusedByPreview,
@@ -637,7 +639,7 @@ function ScriptSettingsAndDetailCard({
         >
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.75 }}>
             <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>
-              Next five fires (server preview)
+              {script.enabled ? NEXT_FIVE_FIRES_ENABLED_HEADING : NEXT_FIVE_FIRES_DISABLED_HEADING}
             </Typography>
             <Chip
               size="small"
@@ -715,7 +717,7 @@ function ScriptSettingsAndDetailCard({
                 sx={{ minWidth: 180 }}
               />
             </Stack>
-            <ScriptSchedulePreview state={schedulePreview} scheduleZone={scheduleZone} />
+            <ScriptSchedulePreview state={schedulePreview} scheduleZone={scheduleZone} scriptEnabled={enabled} />
 
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
               <TextField
@@ -1069,7 +1071,7 @@ export function ScriptExecutionPanel() {
     const rowCanRun = !isMasked && (typeof row.can_run === "boolean" ? row.can_run : canRun);
     const rowRunnerAvailable =
       typeof row.runner_available === "boolean" ? row.runner_available : runnerAvailable;
-    if (!rowCanRun || !rowRunnerAvailable || rowBusyId) return;
+    if (!row.enabled || !rowCanRun || !rowRunnerAvailable || rowBusyId) return;
     setRowBusyId(row.script_id);
     setRowError(null);
     try {
@@ -1369,7 +1371,9 @@ export function ScriptExecutionPanel() {
                       <LastRunPill outcome={row.last_run_outcome} at={row.last_run_at} />
                     </TableCell>
                     <TableCell sx={{ whiteSpace: "nowrap" }}>
-                      {row.next_five_fires.length > 0 ? (
+                      {!row.enabled ? (
+                        <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>Schedule off</Typography>
+                      ) : row.next_five_fires.length > 0 ? (
                         <Stack direction="row" spacing={0.75} alignItems="center">
                           <Timestamp at={row.next_five_fires[0]} />
                           {row.next_five_fires.length > 1 ? (
@@ -1432,7 +1436,7 @@ export function ScriptExecutionPanel() {
                           {rowCanRun ? (
                             <M3Button
                               emphasis="text"
-                              disabled={!rowRunnerAvailable || rowBusyId === row.script_id}
+                              disabled={!row.enabled || !rowRunnerAvailable || rowBusyId === row.script_id}
                               onClick={() => void handleRowRunNow(row)}
                             >
                               Run now

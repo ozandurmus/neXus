@@ -90,7 +90,11 @@ script can read or trigger through neXus is exactly what that role can.
 60 s, fenced slot claim on `(script_id, slot)`, catch-up window 1 h (a
 missed nightly run is not replayed six times after a long outage), one
 `script_run` job per fire, `enabled=false` fires nothing. "Run now" from the
-screen or `nexus-cli script-run <id>` submits the same job.
+screen or `nexus-cli script-run <id>` submits the same job. A disabled script
+(`enabled=false`) fires nothing on its schedule, "Run now" on a disabled
+script is refused with 409 `SCRIPT_DISABLED`
+(`PO_DECISION_RECORD_2026_11_30_SCRIPT_RUN_NOW_OF_A_DISABLED_SCRIPT.md`), and
+the screen and CLI label disabled scripts and their schedule preview as off.
 
 ### 3.5 Notifications
 

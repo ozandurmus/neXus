@@ -837,6 +837,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_app_icmp_repeat_malformed",
+      "category": "collection",
+      "title": "PAN predefined applications: a repeated ICMP type or code element makes the entry malformed and its application UNKNOWN in lookup - done when the parser, its tests and the lookup result agree",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__disabled_script_labels",
+      "category": "ui2",
+      "title": "Script Execution: a disabled script labels its next-fires preview and Run now as not scheduled - done when screen, CLI and 3.4 say so",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

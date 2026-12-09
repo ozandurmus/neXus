@@ -480,7 +480,7 @@ export function CreateScriptDialog({
               sx={{ minWidth: 180 }}
             />
           </Stack>
-          <ScriptSchedulePreview state={schedulePreview} scheduleZone={scheduleZone} />
+          <ScriptSchedulePreview state={schedulePreview} scheduleZone={scheduleZone} scriptEnabled={enabled} />
 
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
             <TextField

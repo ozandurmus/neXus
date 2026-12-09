@@ -17,6 +17,8 @@ export const SCHEDULE_PREVIEW_DEBOUNCE_MS = 400;
 export const NO_SCHEDULE_SENTENCE = "No schedule: the script runs only when started by hand.";
 export const CHECKING_SENTENCE = "checking the schedule";
 export const UNREADABLE_SENTENCE = "schedule could not be checked";
+export const NEXT_FIVE_FIRES_ENABLED_HEADING = "Next five fires (server preview)";
+export const NEXT_FIVE_FIRES_DISABLED_HEADING = "Next five fires if enabled (schedule is off: nothing fires)";
 
 export type SchedulePreviewState =
   | { readonly kind: "idle" }
@@ -130,9 +132,11 @@ function browserZone(): string | undefined {
 export function ScriptSchedulePreview({
   state,
   scheduleZone,
+  scriptEnabled = true,
 }: {
   readonly state: SchedulePreviewState;
   readonly scheduleZone: string;
+  readonly scriptEnabled?: boolean;
 }) {
   if (state.kind === "none") {
     return (
@@ -157,7 +161,9 @@ export function ScriptSchedulePreview({
         border: `1px solid ${m3.outlineVar}`,
       }}
     >
-      <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mb: 0.5 }}>Next five fires (server preview)</Typography>
+      <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mb: 0.5 }}>
+        {scriptEnabled ? NEXT_FIVE_FIRES_ENABLED_HEADING : NEXT_FIVE_FIRES_DISABLED_HEADING}
+      </Typography>
       {state.fires.length === 0 ? (
         <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>This schedule has no upcoming fire.</Typography>
       ) : (

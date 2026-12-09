@@ -6,6 +6,8 @@ import { resetSharedApiCache } from "../src/auth/adminApi";
 import { CreateScriptDialog } from "../src/product-modules/operations/ScriptCreateDialog";
 import {
   CHECKING_SENTENCE,
+  NEXT_FIVE_FIRES_DISABLED_HEADING,
+  NEXT_FIVE_FIRES_ENABLED_HEADING,
   NO_SCHEDULE_SENTENCE,
   SCHEDULE_PREVIEW_DEBOUNCE_MS,
   UNREADABLE_SENTENCE,
@@ -225,5 +227,24 @@ describe("Script create form: next five fires of the schedule before saving (con
     expect(calls).toEqual(["0 3 * * *", "61 3 * * *"]);
     expect(within(dialog).queryByTestId("script-schedule-preview")).toBeNull();
     expect(within(dialog).getByText(/INVALID_SCHEDULE/)).toBeInTheDocument();
+  });
+
+  it("labels the preview as off when the create dialog starts disabled, and switches to the normal heading when enabled", async () => {
+    stubPreview(() => ({
+      status: 200,
+      body: { valid: true, next_five_fires: FIRES, timezone: "Europe/Istanbul" },
+    }));
+    renderDialog();
+    const dialog = screen.getByRole("dialog");
+
+    await type(dialog, "0 3 * * *");
+    await elapse(SCHEDULE_PREVIEW_DEBOUNCE_MS + 10);
+
+    const preview = within(dialog).getByTestId("script-schedule-preview");
+    expect(preview).toHaveTextContent(NEXT_FIVE_FIRES_DISABLED_HEADING);
+
+    fireEvent.click(within(dialog).getByLabelText(/Enable scheduled execution immediately/i));
+    expect(preview).toHaveTextContent(NEXT_FIVE_FIRES_ENABLED_HEADING);
+    expect(preview).not.toHaveTextContent("schedule is off");
   });
 });
