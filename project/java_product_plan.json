@@ -711,6 +711,7 @@
     "platform__local_identities_session_cli": "java_feature",
     "overview_attention__log_findings_row": "java_feature",
     "overview_attention__log_pipeline_row": "java_feature",
+    "overview_attention__script_runs_row": "java_feature",
     "zone_matrix_delivery__role_change_resets_confirmed": "java_feature",
     "script_execution_module__disabled_script_labels": "java_feature",
     "zone_matrix_delivery__zone_delete_confirmed_count": "java_feature",

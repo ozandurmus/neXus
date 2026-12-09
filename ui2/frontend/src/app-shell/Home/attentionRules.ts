@@ -11,6 +11,7 @@ import { parseZoneMatrixAttention, type ZoneMatrixAttentionSummary } from "./zon
 import { coverageAsSummaryBlock, parseEndedSchedules, parseGatewayCoverage, parseIncidentsAttention, type EndedScheduleAttention, type GatewayCoverage, type IncidentAttention } from "./incidentScheduleAttention";
 import { parseLogFindingsAttention, type LogFindingsAttention } from "./logFindingsAttention";
 import { parseLogPipelineAttention, type LogPipelineAttention } from "./logPipelineAttention";
+import { parseScriptRunsAttention, type ScriptRunsAttention } from "./scriptRunsAttention";
 import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
 import { formatStamp } from "../../ui-kit/time";
 
@@ -80,6 +81,8 @@ const q = (params: Record<string, string>) => `?${new URLSearchParams(params).to
 /** Administration > Notifications and logging > Log detection pipeline: the panel with the per-status table (administrator only). */
 const LOG_PIPELINE_ADMIN_HREF = q({ screen: "administration", tab: "platform", section: "log-detection-pipeline" });
 const LOG_PIPELINE_ADMIN_LABEL = "Open Log detection pipeline";
+/** Operations > Automation and routes > Script execution (the leaf `operations-script-execution` of the nav model; the legacy address resolves to it). */
+const SCRIPTS_HREF = q({ screen: "operations", tab: "script-execution" });
 const LIFECYCLE_HREF = q({ screen: "inventory", view: "lifecycle" });
 /** The Lifecycle view narrowed to what the item names (`focus`: exploited, affected, licenses, live_patch); read by the Lifecycle screen. */
 const lifecycleHref = (focus: string) => q({ screen: "inventory", view: "lifecycle", focus });
@@ -88,9 +91,10 @@ export type RuleKey =
   | "ha-not-ready" | "backup-missing" | "advisory-exploited" | "compliance-critical" | "advisory-critical-high"
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
-  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind";
+  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind"
+  | "script-runs-runner" | "script-runs";
 
-export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline";
+export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns";
 
 interface RuleSpec {
   readonly rank: number;
@@ -134,6 +138,11 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // The log detection indexer cannot read chunks, or is stuck (rule 21): Review, an engineering default awaiting the Product Owner.
   // `logPipelineRows` sets the target: the Administration pipeline panel for a session that can open it, else the Devices list.
   "log-pipeline-blind": { rank: 21, severity: "serious", module: "operations", plane: null, href: LOG_PIPELINE_ADMIN_HREF, linkLabel: LOG_PIPELINE_ADMIN_LABEL },
+  // Script runs (rule 22): Review, an engineering default awaiting the Product Owner. One rule, two causes, one row each at the same
+  // rank, the runner row first (`AttentionRow.order`): the script runner is not available while scripts are scheduled, and enabled
+  // scripts whose latest finished run failed or timed out.
+  "script-runs-runner": { rank: 22, severity: "serious", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution" },
+  "script-runs": { rank: 22, severity: "serious", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -158,6 +167,8 @@ const UNKNOWN_SOURCE: Readonly<Record<SourceKey, RuleSpec & { readonly label: st
     label: "Log findings", what: "The log findings could not be read", detail: "devices with an open CRITICAL or ATTENTION log finding are missing from this list" },
   logpipeline: { rank: 28, severity: "unknown", module: "operations", plane: null, href: LOG_PIPELINE_ADMIN_HREF, linkLabel: LOG_PIPELINE_ADMIN_LABEL,
     label: "Log detection pipeline", what: "The log detection indexer state could not be read", detail: "chunks the indexer could not read, and an indexer that has stopped, are missing from this list" },
+  scriptruns: { rank: 29, severity: "unknown", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution",
+    label: "Script runs", what: "The script run state could not be read", detail: "enabled scripts whose latest run failed or timed out, and an unavailable script runner, are missing from this list" },
 };
 
 /** What a read gave: its value, a refusal for this role, a failure, or "not read" (its target plane is not granted). */
@@ -187,6 +198,8 @@ export interface AttentionInputs {
   readonly logPipeline?: SourceRead<unknown>;
   /** The session can open Administration (`can_read_administration`): the log pipeline row then links to its panel, else to the Devices list. */
   readonly canReadAdministration?: boolean;
+  /** The script list body (`GET /api/v2/scripts`), checked here; absent for a caller that does not read it. */
+  readonly scriptRuns?: SourceRead<unknown>;
   /** The compliance control list, for the compliance row's detail line (most widespread failing critical control). */
   readonly controls?: readonly ComplianceControlItem[] | null;
 }
@@ -206,6 +219,8 @@ export interface AttentionRow {
   /** The word before the names when they are a sample, not the whole set ("latest on"). */
   readonly namesLead?: string;
   readonly count: number;
+  /** Order among the rows of one rank (lower first), for a rule that answers with more than one row; absent otherwise. */
+  readonly order?: number;
   readonly detail: string | null;
   /** The time behind the row; `atKind` says whether it is shown as an age ("2 h ago") or a date (an expiry). */
   readonly at: string | null;
@@ -268,6 +283,8 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "policy-gateway-coverage": "enrolled Cisco ASA / FortiGate gateways missing from the policy counts",
   "log-findings-open": "devices with an open CRITICAL or ATTENTION log finding",
   "log-pipeline-blind": "log chunks the detection indexer could not read, and an indexer that has stopped",
+  "script-runs-runner": "enabled scheduled scripts while the script runner is not available",
+  "script-runs": "enabled scripts whose latest finished run failed or timed out",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
@@ -681,6 +698,30 @@ function logPipelineRows(s: LogPipelineAttention, canReadAdministration: boolean
   return [{ ...r, ...logPipelineTarget(canReadAdministration) }];
 }
 
+/**
+ * The script runs rows (design note rule 22): up to two Review rows, the runner first. The runner row needs the runner flag false
+ * and at least one enabled scheduled script (nothing is expected to start otherwise); the failure row lists enabled scripts whose
+ * latest FINISHED run failed or timed out, with the age of the oldest of those runs. Neither says anything works or is fine.
+ */
+function scriptRunsRows(s: ScriptRunsAttention): AttentionRow[] {
+  const rows: AttentionRow[] = [];
+  if (!s.runnerAvailable && s.scheduledEnabled > 0) {
+    const r = row("script-runs-runner", [], `The script runner is not available; ${plural(s.scheduledEnabled, "enabled scheduled script", "enabled scheduled scripts")} will not run`, null, "—",
+      { count: s.scheduledEnabled, detail: "counts enabled scripts that have a schedule; the script list reports the runner as not available, and that answer carries no time" });
+    rows.push({ ...r, order: 0 });
+  }
+  if (s.failed.length > 0) {
+    const labels = s.failed.map((f) => `${f.name} (${f.outcome})`);
+    const first = oldest(s.failed.map((f) => f.at))!;
+    const last = newest(s.failed.map((f) => f.at))!;
+    const r = row("script-runs", [], `${plural(s.failed.length, "enabled script")} ${s.failed.length === 1 ? "failed its" : "failed their"} latest run`, first, "oldest failed run finished",
+      { count: s.failed.length, names: labels.slice(0, MAX_NAMES), more: Math.max(0, labels.length - MAX_NAMES),
+        detail: `counts enabled scripts, not runs; only the latest finished run of each script is read, so a script that ran again since is judged by that run; oldest of these runs finished ${formatStamp(first)}, newest ${formatStamp(last)}` });
+    rows.push({ ...r, order: 1 });
+  }
+  return rows;
+}
+
 function unknownRow(source: SourceKey, what?: string): AttentionRow {
   const s = UNKNOWN_SOURCE[source];
   return { key: `unknown-${source}`, module: s.module, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
@@ -689,7 +730,7 @@ function unknownRow(source: SourceKey, what?: string): AttentionRow {
 
 /** Severity, then the rule's rank, then affected count (most first), then newest evidence first. */
 export function compareRows(a: AttentionRow, b: AttentionRow): number {
-  return SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.rank - b.rank || b.count - a.count
+  return SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.rank - b.rank || (a.order ?? 0) - (b.order ?? 0) || b.count - a.count
     || (time(b.at) ?? -Infinity) - (time(a.at) ?? -Infinity);
 }
 
@@ -722,7 +763,7 @@ export function rowAllowed(
  * checks `entitled_modules` when defined so unentitled module reads are never issued (avoiding 403 refusals).
  */
 export function sourceWanted(
-  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline",
+  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns",
   permissions: readonly string[] | undefined,
   entitledModules?: readonly string[] | undefined,
   canReadAdministration?: boolean,
@@ -735,10 +776,12 @@ export function sourceWanted(
     if (source === "logfindings") return entitled.includes("operations") && entitled.includes("inventory");
     // The pipeline read is Operations (`SYSTEM_LOG_READ`); the row opens the Administration panel (an administrator) or the Devices
     // list (Inventory), so a session that can follow neither link is not asked.
+    // The script list read is Operations (`script_read`) and the row opens an Operations screen: Operations alone is enough.
+    if (source === "scriptruns") return entitled.includes("operations");
     if (source === "logpipeline") return entitled.includes("operations") && (canReadAdministration === true || entitled.includes("inventory"));
     return entitled.includes("inventory");
   }
-  if (source === "failover" || source === "incidents") return true;
+  if (source === "failover" || source === "incidents" || source === "scriptruns") return true;
   // The Devices list shows the log chips for the Devices plane with the PacketAnalysis plane (`InventoryScreen`); Home follows it.
   if (source === "logfindings") return planeGranted(permissions, PLANE_DEVICES) && planeGranted(permissions, "PacketAnalysis");
   if (source === "logpipeline") return canReadAdministration === true || (planeGranted(permissions, PLANE_DEVICES) && planeGranted(permissions, "PacketAnalysis"));
@@ -773,7 +816,7 @@ export function buildAttention(
 
   const estate = estateDevices(x.overview);
   const enrolled = estate ? new Set(estate.flatMap((d) => (d ? [d.device_id] : []))) : null;
-  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline">, SourceRead<never>["state"], () => AttentionRow[]]> = [
+  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns">, SourceRead<never>["state"], () => AttentionRow[]]> = [
     ["failover", x.failover.state, () => (x.failover.state === "ok" ? failoverRows(x.failover.value) : [])],
     ["lifecycle", x.lifecycle.state, () => (x.lifecycle.state === "ok" ? lifecycleRows(x.lifecycle.value, enrolled, t) : [])],
     ["changes", x.changes.state, () => (x.changes.state === "ok" ? changeRows(x.changes.value, t) : [])],
@@ -870,6 +913,27 @@ export function buildAttention(
       }
     } else if (read.state === "failed") rows.push({ ...unknownRow("logpipeline"), ...target });
     sources.push({ key: "logpipeline", label: UNKNOWN_SOURCE.logpipeline.label, state, ...(note ? { note } : {}) });
+  }
+  if (x.scriptRuns) {
+    const read = x.scriptRuns;
+    let state: SourceRead<unknown>["state"] = read.state;
+    let note: string | undefined;
+    if (read.state === "ok") {
+      const runs = parseScriptRunsAttention(read.value);
+      if (!runs) {
+        // A body that is not a script list answer (a missing field, an outcome word outside the closed list) is unreadable, not "no failures".
+        state = "failed";
+        rows.push(unknownRow("scriptruns"));
+      } else {
+        rows.push(...guarded(["script-runs-runner", "script-runs"], () => scriptRunsRows(runs)));
+        const notes: string[] = [];
+        if (!runs.runnerAvailable && runs.scheduledEnabled === 0) notes.push("the script runner is not available, but no enabled script has a schedule");
+        if (runs.enabledNoFinishedRun > 0) notes.push(`${plural(runs.enabledNoFinishedRun, "enabled script has", "enabled scripts have")} no finished run yet`);
+        if (runs.disabled > 0) notes.push(`${plural(runs.disabled, "disabled script is", "disabled scripts are")} not counted`);
+        if (notes.length > 0) note = notes.join("; ");
+      }
+    } else if (read.state === "failed") rows.push(unknownRow("scriptruns"));
+    sources.push({ key: "scriptruns", label: UNKNOWN_SOURCE.scriptruns.label, state, ...(note ? { note } : {}) });
   }
   return { rows: rows.filter((r) => rowAllowed(r, permissions, entitledModules)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
 }

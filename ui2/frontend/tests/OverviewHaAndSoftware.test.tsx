@@ -52,6 +52,7 @@ function stub(devices: DeviceSummary[], summary: unknown, summaryStatus = 200) {
     if (url === "/api/v2/cp-failover/summary") return json(summaryStatus, summary);
     if (url.startsWith("/api/v2/lifecycle")) return json(200, { as_of: NOW, devices: [], summary: {} });
     if (url.startsWith("/api/v2/changes/feed")) return json(200, { events: [] });
+    if (url.startsWith("/api/v2/scripts")) return json(200, { runner_available: true, scripts: [] });
     return json(200, {});
   }));
 }

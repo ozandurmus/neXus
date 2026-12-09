@@ -1062,6 +1062,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "overview_attention__script_runs_row",
+      "category": "overview",
+      "title": "Home attention list: a row when an enabled script's latest finished run failed or timed out, or the script runner is unavailable - done when the row shows on Home and the design note lists rule 22",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

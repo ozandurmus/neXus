@@ -63,6 +63,9 @@ const PIPELINE_STATUSES = (counts: Record<string, number>) => ["MASKING_UNAVAILA
   .map((status) => ({ status, chunks: counts[status] ?? 0, meaning: "synthetic" }));
 const logPipeline = (counts: Record<string, number>) => ({ ...LOG_PIPELINE_OFF, enabled: true, state: "COMPLETE", newest_indexed_age_minutes: 3,
   chunks: { stored: 40, indexed: 38, pending: 0, not_indexed: 2, statuses: PIPELINE_STATUSES(counts) } });
+/** The script list answer with nothing wrong (design note rule 22): the runner is there and no enabled script's latest run failed. */
+const SCRIPTS_QUIET = { runner_available: true, scripts: [{ script_id: "s-quiet", name: "SCRIPT-ALPHA", enabled: true, schedule: null, last_run_outcome: "SUCCESS", last_run_at: "2026-12-09T08:00:00Z" }] };
+const scriptList = (scripts: unknown[], runner = true) => ({ runner_available: runner, scripts });
 const chip = (device_id: string, state: string, severity: string | null, count = 1) =>
   ({ device_id, state, severity, count, text: `${state} ${count}`, coverage: { windows_total: 7, windows_evaluated: 7, by_state: {}, counts: "7 of 7 windows evaluated" } });
 
@@ -70,7 +73,7 @@ function stub(body: OverviewView) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
 }
 
-function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown; logFindings?: unknown; logPipeline?: unknown } = {}) {
+function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown; logFindings?: unknown; logPipeline?: unknown; scripts?: unknown } = {}) {
   vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
     const payload = url.includes("/compliance/controls") ? { total_controls: controls.length, controls }
@@ -83,6 +86,7 @@ function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: {
       : url.startsWith("/api/v2/policy/hygiene-summary") ? (extra.hygiene ?? HYGIENE_WITH_SPLIT(0))
       : url.startsWith("/api/v2/log-findings/chips") ? (extra.logFindings ?? LOG_CHIPS_OFF)
       : url.startsWith("/api/v2/log-findings/pipeline") ? (extra.logPipeline ?? LOG_PIPELINE_OFF)
+      : url.startsWith("/api/v2/scripts") ? (extra.scripts ?? SCRIPTS_QUIET)
       : body;
     return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
   }));
@@ -245,7 +249,7 @@ describe("Overview stale data and empty state", () => {
     stubWithControls(overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>));
     render(<OverviewScreen />);
     const empty = await screen.findByTestId("attention-empty");
-    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 10 sources\.Log findings: log detection is off, so open log findings are not counted; Log detection pipeline: log detection is off, so the log detection indexer is not checked\.$/);
+    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 11 sources\.Log findings: log detection is off, so open log findings are not counted; Log detection pipeline: log detection is off, so the log detection indexer is not checked\.$/);
     expect(screen.queryByRole("status", { name: "Data freshness warning" })).toBeNull();
   });
 
@@ -516,6 +520,50 @@ describe("Overview stale data and empty state", () => {
         expect(document.querySelector('[data-attention="log-pipeline-blind"]')).toBeNull();
         unmount();
       }
+    });
+  });
+
+  describe("script runs row (design note rule 22)", () => {
+    const clean = { ...ESTATE, devices: ESTATE.devices.map((x) => ({ ...x, critical_fail: 0, no_archive: false, last_read_at: NOW })) };
+    const quiet = () => overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>);
+    const as = (permissions: readonly string[], entitledModules?: string[]): SessionInfo =>
+      ({ displayName: "TEST-USER-01", roleTokens: [], permissions, entitledModules, canReadAdministration: false, onSignOut: () => {} });
+    const urls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => String(u));
+    const failing = scriptList([
+      { script_id: "s1", name: "SCRIPT-ALPHA", enabled: true, schedule: "0 2 * * *", last_run_outcome: "FAILURE", last_run_at: "2026-12-08T02:00:00Z" },
+      { script_id: "s2", name: "SCRIPT-BRAVO", enabled: true, schedule: null, last_run_outcome: "TIMED_OUT", last_run_at: "2026-12-09T01:00:00Z" },
+    ]);
+
+    it("shows one Review row for failed runs, linking to Script execution, with one request", async () => {
+      stubWithControls(quiet(), [], { scripts: failing });
+      render(<SessionContext.Provider value={as(["Operations"], ["operations"])}><OverviewScreen /></SessionContext.Provider>);
+      const r = (await screen.findByText("2 enabled scripts failed their latest run")).closest("[data-attention]") as HTMLElement;
+      expect(r.getAttribute("data-attention")).toBe("script-runs");
+      expect(within(r).getByText("Review")).toBeInTheDocument();
+      expect(r.textContent).toContain("SCRIPT-BRAVO (TIMED_OUT), SCRIPT-ALPHA (FAILURE)");
+      expect(within(r).getByRole("link", { name: /Open Script execution/ })).toHaveAttribute("href", "?screen=operations&tab=script-execution");
+      expect(urls().filter((u) => u.startsWith("/api/v2/scripts"))).toHaveLength(1);
+    });
+
+    it("gives no row when every enabled script succeeded, and an UNKNOWN row when the answer cannot be read", async () => {
+      stubWithControls(quiet(), []);
+      const first = render(<SessionContext.Provider value={as(["Operations"], ["operations"])}><OverviewScreen /></SessionContext.Provider>);
+      await screen.findByTestId("attention-empty");
+      expect(document.querySelector('[data-attention="script-runs"]')).toBeNull();
+      first.unmount();
+      stubWithControls(quiet(), [], { scripts: { runner_available: true } });
+      render(<SessionContext.Provider value={as(["Operations"], ["operations"])}><OverviewScreen /></SessionContext.Provider>);
+      const r = (await screen.findByText("The script run state could not be read")).closest("[data-attention]") as HTMLElement;
+      expect(r.getAttribute("data-attention")).toBe("unknown-scriptruns");
+      expect(within(r).getByText("UNKNOWN")).toBeInTheDocument();
+    });
+
+    it("reads nothing for a session without the Operations module", async () => {
+      stubWithControls(overview({ estate: ESTATE } as Partial<OverviewView>), [], { scripts: failing });
+      render(<SessionContext.Provider value={as(["Admin"], ["recovery", "inventory"])}><OverviewScreen /></SessionContext.Provider>);
+      await waitFor(() => expect(screen.queryByTestId("attention-list") ?? screen.queryByTestId("attention-empty")).not.toBeNull());
+      expect(urls().some((u) => u.startsWith("/api/v2/scripts"))).toBe(false);
+      expect(document.querySelector('[data-attention="script-runs"]')).toBeNull();
     });
   });
 

@@ -247,7 +247,10 @@ describe("attention rules: ordering, roles and display", () => {
 
   it("keeps the rule table ranks unique and in one order", () => {
     const ranks = Object.values(RULES).map((r) => r.rank);
-    expect(new Set(ranks).size).toBe(ranks.length);
+    // rule 22 answers with two rows (the runner, the failed runs) that share its one rank on purpose; every other rank is its own
+    const shared = ranks.filter((r, i) => ranks.indexOf(r) !== i);
+    expect(shared).toEqual([RULES["script-runs"].rank]);
+    expect(RULES["script-runs-runner"].rank).toBe(RULES["script-runs"].rank);
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
   });
 
