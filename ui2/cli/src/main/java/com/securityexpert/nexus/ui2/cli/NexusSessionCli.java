@@ -217,6 +217,7 @@ final class NexusSessionCli {
         JobCancelCli.printUsage();
         DiscoveryCli.printUsage();
         SessionAdminCli.printUsage();
+        LocalIdentitiesCli.printUsage();
         DeviceDeleteCli.printUsage();
         OrphanBackupDeleteCli.printUsage();
         DeviceCredentialCli.printUsage();
@@ -594,6 +595,8 @@ final class NexusSessionCli {
                     if (discovery != -1) yield discovery;
                     int sessionAdmin = new SessionAdminCli(this).run(args);
                     if (sessionAdmin != -1) yield sessionAdmin;
+                    int localIdentities = new LocalIdentitiesCli(this).run(args);
+                    if (localIdentities != -1) yield localIdentities;
                     int deviceDelete = new DeviceDeleteCli(this).run(args);
                     if (deviceDelete != -1) yield deviceDelete;
                     int orphanBackupDelete = new OrphanBackupDeleteCli(this).run(args);

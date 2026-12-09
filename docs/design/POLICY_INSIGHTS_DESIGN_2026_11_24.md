@@ -8,6 +8,8 @@ Status: FROZEN (PO 2026-11-24, "Yes, accept all"; decisions in `PO_DECISION_RECO
 
 Brief: `docs/design/POLICY_INSIGHTS_BRIEF_2026_11_24.md`. Masked names only. Sections 1-2 are verified repository facts; sections 3-10 are proposals; section 11 lists every UNKNOWN.
 
+**Supersession note (PO decision D1, 2026-12-09).** Sections 5.4 (storage, retention, purge of stored log tuples), 6.4 "with logs" (replay equivalence over stored tuples) and phases P4 and P5 of section 9 are **SUPERSEDED** by `docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md` (status line `FROZEN`), which delivers daily per-rule aggregates and observed value sets instead of stored tuples (insights I13 and I14). Authority: `docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` (FROZEN), decision D1 = A. Everything else in this document stays frozen. The original text below is not rewritten. Review contradiction C7 is recorded, not repaired: that ledger file's name says `DRAFT` while its status line says `FROZEN`; the status line governs and the file is not renamed.
+
 ## 0. Answer in short
 
 Yes: a stored package can be analysed and reorganised, and a useful part of the work needs no logs.

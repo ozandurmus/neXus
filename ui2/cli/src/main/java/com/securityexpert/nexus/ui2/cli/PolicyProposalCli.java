@@ -67,7 +67,7 @@ final class PolicyProposalCli {
                     "one stored proposal: items, state, digest (the one to approve) and observation state"),
             new Command("policy-proposal-draft", "POST", "/policies/{id}/proposals", "policyId", Tail.BODY, true,
                     "policy_proposal_write: save a new DRAFT; body: title (1-120), changeTicketRef, summaryNote (max 2000), acrossSections, "
-                            + "packageEquivalence (EQUIVALENT|CHANGES|NOT_PROVEN|MIXED_NON_EQUIVALENT), items[] (1 to 200: ruleId, findingQueue, insightType, "
+                            + "packageEquivalence (EQUIVALENT|CHANGES|NOT_PROVEN|MIXED_NON_EQUIVALENT), items[] (1 to 1000, the server limit: ruleId, findingQueue, insightType, "
                             + "evidenceGrade, evidenceCodes, optionKind DELETE_RULE|DISABLE_RULE|REORDER_RULE|MERGE_RULES|KEEP_WITH_REASON, targetRuleId, "
                             + "differingCell, changeEffect, policyWarnings, decisionReason, expectedRuleHash, expectedObjectsHash)"),
             new Command("policy-proposal-update", "PUT", "/proposals/{id}", "proposalId", Tail.BODY, true,
@@ -75,7 +75,7 @@ final class PolicyProposalCli {
             new Command("policy-proposal-submit", "POST", "/proposals/{id}/submit", "proposalId", Tail.NONE, true,
                     "policy_proposal_write: DRAFT -> SUBMITTED (its author, or an approver)"),
             new Command("policy-proposal-approve", "POST", "/proposals/{id}/approve", "proposalId", Tail.DIGEST, true,
-                    "policy_proposal_approve (security_admin; never the author): DRAFT or SUBMITTED -> APPROVED; <digest> is the 64 lowercase hex characters "
+                    "policy_proposal_approve (security_admin; the server has no author check, so a security_admin may approve its own proposal, PO 2026-12-07): DRAFT or SUBMITTED -> APPROVED; <digest> is the 64 lowercase hex characters "
                             + "of proposalDigest the approver saw (policy-proposal-get); a changed proposal or rule set is refused by the server (409)"),
             new Command("policy-proposal-reject", "POST", "/proposals/{id}/reject", "proposalId", Tail.REASON, true,
                     "policy_proposal_approve: SUBMITTED -> REJECTED; the reason (10 to 2000 characters) is mandatory"),
@@ -100,7 +100,7 @@ final class PolicyProposalCli {
     static void printUsage() {
         for (Command command : COMMANDS) System.out.println("  " + command.usage() + "   " + command.description());
         System.out.println("  (policy-proposal-*: the stored change proposals of the Policy screens; the POL-01 report of one is report-generate with proposal_id;");
-        System.out.println("   the actor is the session, the server refuses self-approval and a drifted rule set; a write needs --yes)");
+        System.out.println("   the actor is the session, the server refuses a changed proposal and a drifted rule set, not self-approval; a write needs --yes)");
     }
 
     /** One opaque id as one path segment: safe characters only, never a path, a query or a separator. */

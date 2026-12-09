@@ -225,6 +225,15 @@ class PolicyProposalCliParityTest {
     }
 
     @Test
+    @DisplayName("the usage text states the limits the service enforces: 1000 items, no author check on approval")
+    void usageStatesServiceLimits() throws Exception {
+        String usage = RecordingServer.usageText();
+        assertTrue(usage.contains("1 to 1000"), "the item cap of PolicyProposalService.MAX_ITEMS");
+        assertTrue(!usage.contains("1 to 200, the") && !usage.contains("never the author") && !usage.contains("refuses self-approval"), "no claim the service does not enforce");
+        assertTrue(usage.contains("no author check"), "approval: the service has no author check");
+    }
+
+    @Test
     @DisplayName("every command is listed in the usage text and the CLI doc, and no name collides with another CLI")
     void usageIsListedAndNamesDoNotCollide() throws Exception {
         List<String> names = PolicyProposalCli.names();

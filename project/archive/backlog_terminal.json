@@ -936,6 +936,42 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__part_r_lanes_r1_r7",
+      "category": "policy",
+      "title": "Policy Insights Part R lanes R-1..R-7 on main: six action queues and basket, ledgered proposals with approval and drift refusal, passive observation, CLI parity; R-7 recertification bridge is a seam only (no bean in src/main, badges never render); automated only",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "R-2 fa727009, R-5 1c6da920, R-6 4202dcd1; proposal ledger V344",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__pol01_proposal_report",
+      "category": "policy",
+      "title": "Policy Insights POL-01 proposal change-list report (PDF, CSV, formatted XLSX) from a stored proposal; V353; automated only",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "4202dcd1",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__i13_i14_usage_ledger",
+      "category": "policy",
+      "title": "Policy Insights I13 unused member and I14 observed narrower from the usage ledger (SUPPORTED, 90 covered days for I13); under observation until enough uploads; I14 not a proposal option; automated only",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "usage ledger amendment (FROZEN 2026-11-30)",
+      "note": ""
+    },
+    {
+      "id": "platform__local_identities_session_cli",
+      "category": "platform",
+      "title": "Session CLI verbs for the Local identities panel - done when list, add, set password, disable and enable match the screen's calls",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
