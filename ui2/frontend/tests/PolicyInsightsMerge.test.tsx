@@ -96,7 +96,7 @@ it("places I5 between I4 and I7 with the exact label, suggestion, filter chip, m
   expect(INSIGHT_TYPES.indexOf("I5")).toBe(INSIGHT_TYPES.indexOf("I4") + 1);
   expect(INSIGHT_TYPES.indexOf("I7")).toBe(INSIGHT_TYPES.indexOf("I6") + 1);
   expect(TYPE_LABEL.I5).toBe("Merge candidate (adjacent rules)");
-  expect(TYPE_SUGGESTION.I5).toBe("Merge these two adjacent rules into one; the merged rule keeps the first rule's identity. No command is generated.");
+  expect(TYPE_SUGGESTION.I5).toBe("Replace these two adjacent rules with one new rule at the position of the first and disable both (never delete); name, comment and description are carried. No command is generated.");
   expect(insightGradeColor("I5", "PROVEN")).toBe("info");
 
   const { fetchMock } = mount();
@@ -128,9 +128,9 @@ it("shows both adjacent rules side by side with the differing cell highlighted, 
   const table = within(dialog).getByRole("table", { name: "Rule comparison" });
   const head = within(table).getAllByRole("columnheader");
   expect(head).toHaveLength(3);
-  expect(head[1]).toHaveTextContent("Keeps identity");
+  expect(head[1]).toHaveTextContent("Top-most member");
   expect(head[1]).toHaveTextContent("#1 · RULE-ALPHA-01");
-  expect(head[2]).toHaveTextContent("Merged into first");
+  expect(head[2]).toHaveTextContent("Second member");
   expect(head[2]).toHaveTextContent("#2 · RULE-ALPHA-02");
 
   expect(dialog.querySelector('td[data-field="source"][data-role="subject"]')).toHaveAttribute("data-cover", "differs");
@@ -157,7 +157,7 @@ it("shows both adjacent rules side by side with the differing cell highlighted, 
     insightType: "I5",
     kind: "MERGE_RULES",
     effect: "No behaviour change",
-    plan: "Merge rule #2 (RULE-ALPHA-02) into rule #1 (RULE-ALPHA-01).",
+    plan: "Add one new rule for rule #1 (RULE-ALPHA-01) and rule #2 (RULE-ALPHA-02), then disable both.",
     caveat: MERGE_CAVEAT,
   });
   expect(`${item.plan} ${item.caveat}`).not.toMatch(COMMAND_TEXT);

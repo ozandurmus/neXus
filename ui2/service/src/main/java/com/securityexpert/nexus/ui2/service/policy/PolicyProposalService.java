@@ -861,8 +861,13 @@ public class PolicyProposalService {
             badges = snapshots.find(proposal.header().policyId()).map(bridge::badgesForSnapshot).orElse(Map.of());
         }
         List<Object> items = new ArrayList<>();
+        Snapshot shapeIndex = null;
+        if (proposal.items().stream().anyMatch(i -> "MERGE_RULES".equals(i.optionKind()))) {
+            shapeIndex = snapshots.find(proposal.header().policyId()).map(Snapshot::of).orElse(null);
+        }
         for (ItemRow i : proposal.items()) {
             Map<String, Object> row = itemView(i);
+            if ("MERGE_RULES".equals(i.optionKind())) row.put("mergeShape", mergeShape(shapeIndex, i));
             bridge.badgeForRule(badges, i.ruleId(), i.ruleKey()).ifPresent(b -> row.put("recertificationBadge", b.toView()));
             items.add(row);
         }
@@ -913,6 +918,19 @@ public class PolicyProposalService {
         v.put("withdrawnAt", iso(h.withdrawnAt()));
         v.put("supersedesProposalId", h.supersedesProposalId());
         return v;
+    }
+
+    /** S12: the shape of one stored merge item, computed on read from the latest stored snapshot (nothing is stored). */
+    private static Map<String, Object> mergeShape(Snapshot index, ItemRow item) {
+        if (index == null || index.refusal != null || item.ruleKey() == null || item.targetRuleKey() == null) {
+            return PolicyMergeShape.refused(PolicyMergeShape.RULE_NOT_IN_SNAPSHOT);
+        }
+        Located merged = index.byKey.get(item.ruleKey()), surviving = index.byKey.get(item.targetRuleKey());
+        if (merged == null || surviving == null || merged.ambiguous() || surviving.ambiguous()
+                || merged.section() != surviving.section()) {
+            return PolicyMergeShape.refused(PolicyMergeShape.RULE_NOT_IN_SNAPSHOT);
+        }
+        return PolicyMergeShape.of(index.snapshot.metadata().vendor(), surviving.rule(), merged.rule(), merged.section().rules(), item.differingCell());
     }
 
     private static Map<String, Object> itemView(ItemRow i) {

@@ -155,6 +155,25 @@ class PolicyProposalViewTest {
     }
 
     @Test
+    void anAcceptedMergePreviewCarriesTheSharedShapeWithTheNewRuleStepsAndTheCarriedText() {
+        var stored = mergeOnlySnapshot();
+        var rules = stored.sections().getFirst().rules();
+        var shape = json(new PolicyProposalView().response(stored, 90).body()).path("merges").get(0).path("shape");
+        assertEquals("PROPOSED", shape.path("shapeStatus").asText());
+        assertTrue(shape.path("shapeReason").isNull());
+        assertEquals(rules.get(0).name() + " " + rules.get(1).name(), shape.path("carriedName").asText());
+        assertEquals("Merged from rules r1 r2", shape.path("carriedDescription").asText());
+        assertEquals(json(List.of("r1", "r2")), shape.path("memberRuleIds"));
+        var steps = shape.path("mergeSteps");
+        assertTrue(steps.get(0).asText().startsWith("Add new rule at the position of rule #10 (top-most member)"));
+        assertEquals("Disable rule #10 (never delete).", steps.get(1).asText());
+        assertEquals("Disable rule #20 (never delete).", steps.get(2).asText());
+        assertTrue(steps.get(3).asText().startsWith("Rollback: re-enable rules #10 and #20"));
+        assertEquals("New rule starts without usage history; see disabled members r1 r2", steps.get(4).asText());
+        assertTrue(shape.path("carriedNote").asText().contains("not established (UNKNOWN)"));
+    }
+
+    @Test
     void movesAndMergesCombineIntoOneVerdictAndTheMergeSeesTheMovedOrder() {
         // Promoting spec above broad makes m1 and m2 adjacent for the first time.
         var stored = PolicyProposalMergesTest.snapshot(cpSection("s1", null,

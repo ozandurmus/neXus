@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -364,6 +366,7 @@ class ScriptRunDispatchSequenceOracleTest {
         int substringMaskingChecked;
         int startAfterClose;
         int negativeDuration;
+        int outputWithheld;
     }
 
     private final class History {
@@ -538,6 +541,7 @@ class ScriptRunDispatchSequenceOracleTest {
                     .append('"').append(", duration=").append(duration).append(")");
 
             boolean storeBroken = model.storeAbsent || model.storeFailing;
+            boolean withheld = model.declared.stream().anyMatch(creds.unresolvable::contains);
             boolean earlierEpochDispatched = model.dispatchEpoch.filter(d -> d < epoch).isPresent();
             int completedBefore = repo.completed.size();
             Expect expect = model.finish(job, epoch, outcome);
@@ -566,6 +570,17 @@ class ScriptRunDispatchSequenceOracleTest {
             assertTrue(repo.completed.get(repo.completed.size() - 1).startsWith(expectedPair),
                     why("state/outcome pair " + expectedPair));
             assertEquals(Math.max(0L, duration), repo.lastDurationMs, why("duration never negative"));
+            if (withheld) {
+                // A declared reference no longer resolves: nothing of the output is stored or carried (S-10, Q6 A).
+                reach.outputWithheld++;
+                assertTrue(repo.storedRef.isEmpty(), why("withheld run stored an output ref"));
+                assertEquals(Optional.of(ScriptRunDispatchService.OUTPUT_WITHHELD_TAIL), repo.lastTail, why("withheld tail"));
+                assertEquals(Optional.of(ScriptRunDispatchService.OUTPUT_WITHHELD_REASON), repo.lastFailure,
+                        why("withheld reason is the single token"));
+                assertEquals(0, repo.lastStdoutBytes + repo.lastStderrBytes, why("withheld byte counts"));
+                assertFalse(repo.lastStdoutTruncated || repo.lastStderrTruncated, why("withheld truncated flags"));
+                return;
+            }
             if (storeBroken) {
                 reach.storeFailureClose++;
                 assertTrue(repo.storedRef.isEmpty(), why("no output ref when the store failed"));
@@ -802,6 +817,7 @@ class ScriptRunDispatchSequenceOracleTest {
         assertTrue(reach.substringMaskingChecked >= 3, "substring masking checks " + reach.substringMaskingChecked);
         assertTrue(reach.startAfterClose >= 5, "starts after close " + reach.startAfterClose);
         assertTrue(reach.negativeDuration >= 3, "negative durations " + reach.negativeDuration);
+        assertTrue(reach.outputWithheld >= 1, "withheld outputs " + reach.outputWithheld);
     }
 
     // ------------------------------------------------------------------ named regressions and observations
@@ -927,22 +943,67 @@ class ScriptRunDispatchSequenceOracleTest {
     }
 
     /**
-     * OBSERVED (PO question 2): the second masking layer re-resolves the declared credentials at finish. A credential
-     * deleted (or rotated) between start and finish is no longer known to the service, so a value the broker failed to
-     * mask is stored as it is. The broker's first layer, which masks with the exact released values, is then the only
-     * protection. Closing this needs a decision: keep the released values for the run's lifetime in the service, or
-     * withhold the output when a declared reference no longer resolves.
+     * Proven (S-10, Q6 A; contract amendment 2026-12-09): the second masking layer re-resolves the declared credentials
+     * at finish. A credential deleted or rotated between start and finish cannot be masked there, so the output is
+     * withheld: no artefact, a fixed sentence as tail, zero counts, one fixed failure token, and the run still closes
+     * with the broker's outcome.
      */
     @Test
-    void OBSERVED_secondMaskingLayerCannotMaskACredentialThatStoppedResolvingBeforeFinish() throws Exception {
-        Rig rig = rig("observed-2", List.of("ref-a"));
+    void outputIsWithheldWhenADeclaredCredentialStoppedResolvingBeforeFinish() throws Exception {
+        Rig rig = rig("withheld-1", List.of("ref-a", "ref-b"));
         String secret = rig.creds.values.get("ref-a").secret();
+        String user = rig.creds.values.get("ref-a").username();
         rig.sessions.mintingEpoch = 5L;
         assertInstanceOf(StartOutcome.Started.class, rig.dispatch.start(JOB, 5L));
         rig.creds.unresolvable.add("ref-a");
+        assertTrue(rig.dispatch.finish(JOB, 5L, new FinishReport("FAILURE", 3, 1234L, "leaked " + secret + "\n",
+                "err " + user + "\n", true, true, "boom " + secret)).isEmpty());
+        assertTrue(rig.repo.storedRef.isEmpty(), "no output artefact");
+        assertNull(rig.repo.storedKey);
+        assertEquals(ScriptRunDispatchService.OUTPUT_WITHHELD_TAIL, rig.repo.lastTail.orElseThrow());
+        assertEquals("Output withheld: a credential this script declares could not be resolved when the run ended.",
+                rig.repo.lastTail.orElseThrow());
+        assertFalse(rig.repo.lastTail.orElseThrow().contains(secret));
+        assertEquals(0, rig.repo.lastStdoutBytes);
+        assertEquals(0, rig.repo.lastStderrBytes);
+        assertFalse(rig.repo.lastStdoutTruncated);
+        assertFalse(rig.repo.lastStderrTruncated);
+        assertEquals(Optional.of("OUTPUT_WITHHELD_CREDENTIAL_UNRESOLVED"), rig.repo.lastFailure,
+                "the broker's own failure text is dropped too");
+        assertEquals("FAILED", rig.repo.runState);
+        assertTrue(rig.repo.completed.get(0).startsWith("FAILED/FAILURE/3/"), rig.repo.completed.get(0));
+        assertEquals(1234L, rig.repo.lastDurationMs);
+        assertTrue(rig.sessions.live.isEmpty(), "the session is revoked as for any finished run");
+    }
+
+    /** All declared references still resolve: the masked output is stored exactly as before. */
+    @Test
+    void outputIsStoredMaskedWhenEveryDeclaredCredentialStillResolves() throws Exception {
+        Rig rig = rig("withheld-2", List.of("ref-a"));
+        String secret = rig.creds.values.get("ref-a").secret();
+        rig.sessions.mintingEpoch = 5L;
+        assertInstanceOf(StartOutcome.Started.class, rig.dispatch.start(JOB, 5L));
         assertTrue(rig.dispatch.finish(JOB, 5L, new FinishReport("SUCCESS", 0, 1L, "leaked " + secret + "\n", "",
                 false, false, null)).isEmpty());
-        assertTrue(rig.repo.lastTail.orElseThrow().contains(secret), "observed: unmasked when the ref no longer resolves");
+        assertTrue(rig.repo.storedRef.isPresent());
+        assertFalse(rig.repo.lastTail.orElseThrow().contains(secret));
+        assertTrue(rig.repo.lastTail.orElseThrow().contains("leaked"));
+        assertNotEquals(ScriptRunDispatchService.OUTPUT_WITHHELD_TAIL, rig.repo.lastTail.orElseThrow());
+        assertTrue(rig.repo.lastStdoutBytes > 0);
+        assertTrue(rig.repo.lastFailure.isEmpty());
+    }
+
+    /** A run that declares no credential reference is never withheld. */
+    @Test
+    void outputIsStoredForARunThatDeclaresNoCredentialReference() throws Exception {
+        Rig rig = rig("withheld-3", List.of());
+        rig.sessions.mintingEpoch = 5L;
+        assertInstanceOf(StartOutcome.Started.class, rig.dispatch.start(JOB, 5L));
+        assertTrue(rig.dispatch.finish(JOB, 5L, new FinishReport("SUCCESS", 0, 1L, "plain output\n", "", false, false,
+                null)).isEmpty());
+        assertTrue(rig.repo.storedRef.isPresent());
+        assertTrue(rig.repo.lastTail.orElseThrow().contains("plain output"));
+        assertTrue(rig.repo.lastFailure.isEmpty());
     }
 
     /**

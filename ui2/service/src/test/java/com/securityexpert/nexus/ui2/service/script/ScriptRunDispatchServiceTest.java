@@ -80,6 +80,10 @@ class ScriptRunDispatchServiceTest {
         long lastDurationMs = -1L;
         Optional<String> lastFailure = Optional.empty();
         Optional<String> lastTail = Optional.empty();
+        int lastStdoutBytes = -1;
+        int lastStderrBytes = -1;
+        boolean lastStdoutTruncated;
+        boolean lastStderrTruncated;
 
         private boolean open() {
             return "REQUESTED".equals(runState) || "RUNNING".equals(runState);
@@ -136,6 +140,10 @@ class ScriptRunDispatchServiceTest {
             lastDurationMs = durationMs;
             lastFailure = failure;
             lastTail = tail;
+            lastStdoutBytes = stdoutBytes;
+            lastStderrBytes = stderrBytes;
+            lastStdoutTruncated = stdoutTruncated;
+            lastStderrTruncated = stderrTruncated;
             completed.add(state + "/" + outcome + "/" + exitCode + "/" + failure.orElse("-") + "/" + tail.orElse(""));
             storedRef = ref;
             storedKey = wrapped;

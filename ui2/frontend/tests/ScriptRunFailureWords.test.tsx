@@ -161,6 +161,10 @@ describe("ScriptRunsSection failure reason in words", () => {
       "OUTPUT_NOT_STORED",
       "The full output could not be stored for download; only the inline output tail and the byte counts are kept (OUTPUT_NOT_STORED)",
     ],
+    [
+      "OUTPUT_WITHHELD_CREDENTIAL_UNRESOLVED",
+      "The output was withheld because a credential this script declares could not be resolved when the run ended; nothing of it is stored (OUTPUT_WITHHELD_CREDENTIAL_UNRESOLVED)",
+    ],
   ])("renders %s as a sentence and keeps the token", async (reason, expected) => {
     expect(await failureLines(reason)).toEqual([expected]);
   });

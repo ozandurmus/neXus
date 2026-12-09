@@ -11,6 +11,7 @@ import {
   proposalBasketItems, proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord, scopeCaption,
   scopeHeading, stepSentence, unsupportedText,
 } from "./policyProposalModel";
+import { MergeShapeView } from "./MergeShapeView";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
@@ -125,7 +126,7 @@ function Result({
     {merges.length > 0 && <Box sx={{ overflowX: "auto", mt: 1 }}><Table size="small" aria-label="Proposed merges">
       <TableHead><TableRow>{["Merge", "Change", "Result", "Equivalence"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
       <TableBody>{merges.slice(0, MAX_ROWS).map((m, i) => <TableRow key={i} data-merge={i + 1}>
-        <TableCell>{i + 1}</TableCell><TableCell>{mergeSentence(m)}</TableCell>
+        <TableCell>{i + 1}</TableCell><TableCell>{mergeSentence(m)}{m.accepted && <Box sx={{ mt: 0.5 }}><MergeShapeView shape={m.shape} /></Box>}</TableCell>
         <TableCell>{m.accepted ? "Accepted" : mergeResultWord(m.result, resp.vendor)}</TableCell><TableCell>{equivalenceWord(m.equivalence)}</TableCell>
       </TableRow>)}</TableBody>
     </Table>{(resp.mergesNote || merges.length > MAX_ROWS) && <Typography variant="caption" data-merges-more>{resp.mergesNote ? `${resp.mergesNote} merges` : `+${merges.length - MAX_ROWS} more merges`}</Typography>}</Box>}

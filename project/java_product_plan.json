@@ -467,6 +467,7 @@
     "policy_insights_p2": "java_feature",
     "policy_insights_p2__deep_links": "java_feature",
     "policy_insights_p2__proposal_vendor_words": "java_feature",
+    "policy_insights_p2__merge_proposal_shape": "java_feature",
     "policy_insights_p2__i9_schedule_state_surfaces": "java_feature",
     "policy_insights_p2__section_crossing_choice": "java_feature",
     "policy_insights_p2__rules_csv_export": "java_feature",
@@ -706,6 +707,7 @@
     "script_execution_module__disabled_script_labels": "java_feature",
     "zone_matrix_delivery__zone_delete_confirmed_count": "java_feature",
     "script_execution_module__egress_embedded_ipv4": "java_feature",
+    "script_execution_module__withhold_unresolved_credential_output": "java_feature",
     "zone_matrix_delivery__evidence_period_reversed": "java_feature"
   },
   "converted_lessons": [

@@ -228,9 +228,18 @@ export interface ProposalStep {
   crossesSection?: boolean; leavesSection?: ProposalSectionRef | null; entersSection?: ProposalSectionRef | null;
 }
 
+/** S12 merge shape (design section 8): one new rule, the members disabled, the carried text; or NOT_EVALUABLE with a closed reason word. */
+export interface MergeShape {
+  shapeStatus: "PROPOSED" | "NOT_EVALUABLE" | string; shapeReason?: string | null; mergeSteps?: string[];
+  memberRuleIds?: string[]; memberNumbers?: number[];
+  carriedName?: string; carriedComment?: string; carriedDescription?: string;
+  carriedNote?: string | null; descriptionNote?: string | null; profileNote?: string | null;
+  mergeCells?: { cellName: string; refs: string[] }[]; action?: string | null; log?: string | null;
+}
+
 export interface ProposalMerge {
   surviving: ProposalRuleRef | null; merged: ProposalRuleRef | null; differingCell?: string | null; result?: string | null; reason?: string | null;
-  accepted: boolean; equivalence?: string | null;
+  accepted: boolean; equivalence?: string | null; shape?: MergeShape | null;
 }
 
 export interface ProposalSectionOrder {
@@ -365,6 +374,8 @@ export interface StoredProposalItem {
   readonly itemObservation: ProposalItemObservation | string;
   readonly observedAt: string | null;
   readonly recertificationBadge?: RecertificationRuleBadge | null;
+  /** Merge items only: the shape computed on read from the latest stored snapshot (S12). */
+  readonly mergeShape?: MergeShape | null;
 }
 
 export interface StoredProposalEvent {

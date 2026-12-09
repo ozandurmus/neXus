@@ -64,7 +64,7 @@ final class PolicyProposalCli {
             new Command("policy-proposals", "GET", "/policies/{id}/proposals", "policyId", Tail.NONE, false,
                     "the stored change proposals of a policy (newest first, with state and observation state)"),
             new Command("policy-proposal-get", "GET", "/proposals/{id}", "proposalId", Tail.NONE, false,
-                    "one stored proposal: items, state, digest (the one to approve) and observation state"),
+                    "one stored proposal: items, state, digest (the one to approve) and observation state; a MERGE_RULES item carries mergeShape: the new rule, the members to disable, the carried name, comment and description, or NOT_EVALUABLE with a closed reason"),
             new Command("policy-proposal-draft", "POST", "/policies/{id}/proposals", "policyId", Tail.BODY, true,
                     "policy_proposal_write: save a new DRAFT; body: title (1-120), changeTicketRef, summaryNote (max 2000), acrossSections, "
                             + "packageEquivalence (EQUIVALENT|CHANGES|NOT_PROVEN|MIXED_NON_EQUIVALENT), items[] (1 to 1000, the server limit: ruleId, findingQueue, insightType, "

@@ -778,6 +778,12 @@ public final class ScriptExecutionService {
             return new OutputOutcome.Refused(410, OUTPUT_EXPIRED_CODE,
                     "Run output is kept " + retentionDays + " days and this run's output has expired");
         }
+        if (run.outputArtefactRef().isEmpty() && run.failureReason().filter(
+                ScriptRunDispatchService.OUTPUT_WITHHELD_REASON::equals).isPresent()) {
+            return new OutputOutcome.Refused(404, "SCRIPT_OUTPUT_NOT_AVAILABLE",
+                    "Run '" + run.jobId() + "' has no stored output: it was withheld because a declared credential"
+                            + " could not be resolved when the run ended");
+        }
         if (run.outputArtefactRef().isEmpty() || run.outputWrappedDataKey() == null) {
             return new OutputOutcome.Refused(404, "SCRIPT_OUTPUT_NOT_AVAILABLE",
                     "Run '" + run.jobId() + "' has no stored output artefact");

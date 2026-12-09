@@ -9,7 +9,7 @@ public final class PolicyPrivacy {
     private PolicyPrivacy() {}
     private static final Set<String> OPAQUE = Set.of("id", "sourceId", "containerId", "deviceId", "artefactRef", "parentRuleId", "layerRef", "jobId", "ruleId", "policyId", "uid", "duplicateId", "sectionId", "scopeRef", "coveringRuleId", "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds",
             // Durable proposals (PolicyProposalService): opaque ids only; the inline parent path is a path of opaque rule ids.
-            "proposalId", "correlationId", "itemId", "supersedesProposalId", "inlineParentPath");
+            "proposalId", "correlationId", "itemId", "supersedesProposalId", "inlineParentPath", "memberRuleIds");
     private static final Set<String> ENUMS = Set.of("CP", "PAN", "ASA", "FGT", "permit", "accept", "log", "asa-interfaces", "fgt-interfaces", "zone", "sdwan-zone", "static", "hide", "any", "address", "group", "service", "service-group", "address-group",
             "simple-gateway", "simple-cluster", "cluster", "gateway", "checkpoint-host", "vsx-cluster", "vsx-gateway", "vsx-cluster-member", "CpmiGatewayCluster", "CpmiVsClusterNetobj", "CpmiVsxClusterNetobj", "CpmiVsxNetobj", "CpmiVsxClusterMember",
             "COLLECTION_FAILED", "host", "network", "address-range", "group-with-exclusion", "service-tcp", "service-udp", "service-icmp", "service-icmp6", "service-other", "service-sctp", "service-dce-rpc", "service-rpc", "access-role", "dynamic-object", "dns-domain", "security-zone",
@@ -52,7 +52,7 @@ public final class PolicyPrivacy {
         // I14 (observed narrower): the proposal's own entries are plain observed values (prefixes, port ranges, reused object ids); a masked role
         // gets only the counts that sit beside it (narrowToEntries, reuseObjects), never an entry (ROU-L11).
         if (key.equals("narrowTo")) return Map.of();
-        if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
+        if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names, ips) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
         if (key.equals("recertification")) return maskRecertificationSeam(value);
         if (key.equals("vendors")) return maskGatewayCoverage(value, names);
@@ -297,6 +297,15 @@ public final class PolicyPrivacy {
         if (key.equals("changedBy") || key.equals("actorName")) return names.maskPolicyName("last-modifier", text);
         if (key.equals("policyName")) return names.maskPolicyName("policy", text);
         if (key.equals("comment")) return "Withheld in AIView";
+        // S12 merge shape (PolicyMergeShape): closed words and rule numbers pass; the carried name, comment and description are operator text.
+        if (Set.of("carriedName", "carriedComment", "carriedDescription").contains(key)) return "Withheld in AIView";
+        if (key.equals("carriedNote")) return PolicyMergeShape.LIMIT_NOTE.equals(text) ? text : "UNKNOWN";
+        if (key.equals("descriptionNote")) return PolicyMergeShape.DESCRIPTION_NOTE.equals(text) ? text : "UNKNOWN";
+        if (key.equals("profileNote")) return PolicyMergeShape.PROFILE_NOTE.equals(text) ? text : "UNKNOWN";
+        if (key.equals("shapeStatus")) return Set.of(PolicyMergeShape.PROPOSED, PolicyMergeShape.NOT_EVALUABLE).contains(text) ? text : "UNKNOWN";
+        if (key.equals("shapeReason")) return PolicyMergeShape.REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("cellName")) return PolicyMerge.CELLS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("mergeSteps")) return text.matches("[A-Za-z0-9 #,.;:()'/_{}@-]{1,600}") ? text : "UNKNOWN";
         if (key.equals("sourceName")) return names.maskDeviceName(text, null);
         if (key.equals("containerName")) return names.maskDomainName(text);
         // Palo Alto inventory scopes (contract 3.8): the kind is a closed word, the name is a device-group name except the fixed word.
@@ -446,7 +455,7 @@ public final class PolicyPrivacy {
     }
 
     /** Project only the merge row and rule-reference fields; never recurse into arbitrary extensions. */
-    private static List<Map<String, Object>> maskMerges(List<?> steps, TopologyNamePseudonymizer names) {
+    private static List<Map<String, Object>> maskMerges(List<?> steps, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Object item : steps) {
             if (!(item instanceof Map<?, ?> step)) continue;
@@ -461,6 +470,7 @@ public final class PolicyPrivacy {
             row.put("reason", closedWord(step.get("reason"), Set.of(PolicyMerge.BUDGET)));
             row.put("accepted", Boolean.TRUE.equals(step.get("accepted")));
             row.put("equivalence", closedWord(step.get("equivalence"), MERGE_EQUIVALENCE));
+            if (step.get("shape") != null) row.put("shape", mask(step.get("shape"), "mergeShape", names, ips));
             out.add(row);
         }
         return List.copyOf(out);

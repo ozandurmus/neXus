@@ -130,6 +130,30 @@ class PolicyProposalCliParityTest {
     }
 
     @Test
+    @DisplayName("policy-proposal-get prints the merge shape of a merge item exactly as the server answered it: steps, carried text and identifiers verbatim")
+    void mergeShapeIsPrintedAsAnswered(@TempDir Path home) throws Exception {
+        String shape = "{\"shapeStatus\":\"PROPOSED\",\"mergeSteps\":[\"Add new rule at the position of rule #3 (top-most member), with its service cell holding the union of the members' service cells; every other cell and setting equals the members'.\","
+                + "\"Disable rule #3 (never delete).\",\"Disable rule #4 (never delete).\",\"Rollback: re-enable rules #3 and #4, then disable the new rule.\","
+                + "\"New rule starts without usage history; see disabled members 007 0008\"],"
+                + "\"carriedName\":\"OBJ-RULE-A OBJ-RULE-B\",\"carriedDescription\":\"Merged from rules 007 0008\","
+                + "\"carriedNote\":\"Vendor field limit not established (UNKNOWN); the full value is shown and never truncated.\"}";
+        String answer = "{\"items\":[{\"optionKind\":\"MERGE_RULES\",\"mergeShape\":" + shape + "}]}";
+        try (RecordingServer server = new RecordingServer(200, answer)) {
+            NexusSessionCli cli = server.cli(home);
+            String[][] out = new String[1][];
+            int[] code = new int[1];
+            out[0] = RecordingServer.capture(() -> code[0] = cli.run(new String[] {"policy-proposal-get", PROPOSAL}));
+            assertEquals(0, code[0]);
+            String printed = out[0][0];
+            assertTrue(printed.contains("Add new rule at the position of rule #3 (top-most member)"), printed);
+            assertTrue(printed.contains("Disable rule #4 (never delete)."), printed);
+            assertTrue(printed.contains("see disabled members 007 0008"), "identifiers verbatim, leading zeros kept: " + printed);
+            assertTrue(printed.contains("Vendor field limit not established (UNKNOWN)"), printed);
+        }
+        assertTrue(PolicyProposalCli.names().contains("policy-proposal-get"));
+    }
+
+    @Test
     @DisplayName("an @file body is read locally and sent byte for byte; a missing file is a usage error and nothing is sent")
     void fileBodies(@TempDir Path home) throws Exception {
         Path file = home.resolve("proposal.json");

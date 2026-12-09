@@ -103,8 +103,22 @@ it("renders without the optional merge fields and with them", async () => {
 it("renders a merge row with the struck merged rule", async () => {
   mount({ ...response, mergesAccepted: 1, merges: [{ surviving: ref("r1", 1, "RULE-ALPHA-01"), merged: ref("r2", 2, "RULE-ALPHA-02"), differingCell: "source", accepted: true, equivalence: "EQUIVALENT" }],
     order: [{ sectionId: "s1", offset: 0, totalRules: 2, before: ["r1", "r2"], after: ["r1"], moreRules: 0 }] }); open();
-  expect(await screen.findByText("Merge rule 2 RULE-ALPHA-02 into rule 1 RULE-ALPHA-01 (differs only in Source)")).toBeInTheDocument();
+  expect(await screen.findByText("Add one new rule for rule 1 RULE-ALPHA-01 and rule 2 RULE-ALPHA-02 (differs only in Source), then disable both", { exact: false })).toBeInTheDocument();
   expect(document.querySelector("[data-struck]")).not.toBeNull();
+});
+
+it("shows the merge shape under the merge row: new rule, members disabled, carried text; a not evaluable shape shows its reason and no step", async () => {
+  const shape = { shapeStatus: "PROPOSED", mergeSteps: ["Add new rule at the position of rule #1 (top-most member), x.", "Disable rule #1 (never delete).", "Disable rule #2 (never delete).", "Rollback: re-enable rules #1 and #2, then disable the new rule.", "New rule starts without usage history; see disabled members 007 0008"],
+    carriedName: "RULE-ALPHA-01 RULE-ALPHA-02", carriedComment: "", carriedDescription: "Merged from rules 007 0008", carriedNote: "Vendor field limit not established (UNKNOWN); the full value is shown and never truncated." };
+  const merge = (sh: object) => ({ surviving: ref("r1", 1, "RULE-ALPHA-01"), merged: ref("r2", 2, "RULE-ALPHA-02"), differingCell: "source", accepted: true, equivalence: "EQUIVALENT", shape: sh });
+  mount({ ...response, mergesAccepted: 2, merges: [merge(shape), merge({ shapeStatus: "NOT_EVALUABLE", shapeReason: "SETTING_DIFFERS" })] }); open();
+  const rows = await waitFor(() => { const r = document.querySelectorAll("[data-merge]"); expect(r.length).toBe(2); return r; });
+  expect(rows[0].querySelectorAll("[data-merge-step]")).toHaveLength(5);
+  expect(rows[0].querySelector('[data-carried="name"]')).toHaveTextContent("RULE-ALPHA-01 RULE-ALPHA-02");
+  expect(rows[0].querySelector('[data-carried="description"]')).toHaveTextContent("Merged from rules 007 0008");
+  expect(rows[0]).toHaveTextContent("Vendor field limit not established (UNKNOWN)");
+  expect(rows[1].querySelector("[data-merge-step]")).toBeNull();
+  expect(rows[1]).toHaveTextContent("NOT_EVALUABLE: a setting beyond the differing cell is not identical");
 });
 
 const refusedMerge = (result: string) => ({ surviving: ref("r1", 1, "RULE-ALPHA-01"), merged: ref("r2", 2, "RULE-ALPHA-02"), differingCell: null, result, accepted: false, equivalence: null });

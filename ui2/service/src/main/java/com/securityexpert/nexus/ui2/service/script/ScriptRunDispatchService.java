@@ -233,6 +233,13 @@ public final class ScriptRunDispatchService {
                 run.egressDeclared(), body, bundleCredentials, cookie, csrf, aliases.warnings()));
     }
 
+    /** Failure token of a run whose output was withheld because a declared credential no longer resolved at finish. */
+    static final String OUTPUT_WITHHELD_REASON = "OUTPUT_WITHHELD_CREDENTIAL_UNRESOLVED";
+
+    /** The only text stored in place of the output of such a run. */
+    static final String OUTPUT_WITHHELD_TAIL =
+            "Output withheld: a credential this script declares could not be resolved when the run ended.";
+
     /** Stores the output and closes the run; empty when done, else the refusal. */
     public Optional<Refusal> finish(String jobId, long epoch, FinishReport report) {
         Optional<Refusal> refusal = leaseRefusal(jobId, epoch, true);
@@ -251,15 +258,29 @@ public final class ScriptRunDispatchService {
         ScriptRepository.RunLease lease = repository.findRunLease(jobId).orElseThrow();
 
         // Second masking layer with the declared values, resolved again here (the broker masked first).
+        // A declared reference that no longer resolves (deleted or rotated since the start) leaves a value the broker
+        // masked but this layer cannot: the output is then withheld, never stored (S-10, Q6 A; contract amendment 2026-12-09).
         List<String> values = new ArrayList<>();
+        boolean[] unresolved = {false};
         repository.findVersion(run.scriptId(), run.version()).ifPresent(v -> {
             for (String ref : v.credentialRefs()) {
-                credentials.resolve(ref).ifPresent(r -> {
-                    values.add(r.secret());
-                    values.add(r.username());
-                });
+                Optional<ScriptCredentialSource.Resolved> resolved = credentials.resolve(ref);
+                if (resolved.isEmpty()) {
+                    unresolved[0] = true;
+                    continue;
+                }
+                values.add(resolved.get().secret());
+                values.add(resolved.get().username());
             }
         });
+        if (unresolved[0]) {
+            repository.completeRun(jobId, state[0], state[1], clock.instant(), Math.max(0L, report.durationMs()),
+                    report.exitCode(), 0, 0, false, false, Optional.empty(), Optional.empty(), null,
+                    Optional.empty(), Optional.empty(), Optional.of(OUTPUT_WITHHELD_TAIL),
+                    run.egressDeviceTargets(), run.credentialRefsUsed(), Optional.of(OUTPUT_WITHHELD_REASON), BROKER_ACTOR);
+            lease.sessionId().ifPresent(this::revokeQuietly);
+            return Optional.empty();
+        }
         ScriptOutputMasking.MaskedRunOutput masked = ScriptOutputMasking.maskThenTruncate(
                 report.stdout(), report.stderr(), report.stdoutCut(), report.stderrCut(), values);
 
