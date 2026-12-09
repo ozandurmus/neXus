@@ -112,8 +112,8 @@ New actions in `ActionRegistry`:
 
 **Four-eyes publishing (PO decision, 2026-11-13: "Evet, şart").**
 
-- Two different people, compared by canonical immutable principal id (the same canonicalization the failover
-  approval uses), never by display name.
+- Two different people, compared by canonical immutable principal id (a canonicalization at least as strict as the
+  failover approval's (it also strips separator characters such as a no-break space)), never by display name.
 - At least one of the two holds compliance_admin: the publisher, or a person who edited the draft since the last
   publish.
 - The publisher has not edited the draft and has not confirmed any reference in it since the last publish (not only
@@ -141,7 +141,8 @@ and clears `confirmedBy` and `confirmedAt`.
 - **Loosening changes** in the publish diff: statement relaxed (towards `ALLOW_ANY`), services added to a cell, the
   version default changed, severity downgraded, addresses moved between zones, `UNASSIGNED` shrunk. Each needs a
   rationale text before publish; the diff highlights them. Findings resolved by a version change are listed per
-  version, and the Overview shows them for 7 days.
+  version, and the Overview shows them for 7 days. Addresses that leave `UNASSIGNED` into a zone whose statements are
+  not looser but carry a lower severity are also an `UNASSIGNED` shrink (2026-12-09, reading sheet Z-14).
 - The version default statement is `DENY_ALL` or `ALLOW_LISTED`; `ALLOW_ANY` exists only as an explicit cell.
 - Publishing triggers re-evaluation of the latest stored snapshot of every in-scope policy (5.1).
 
@@ -458,7 +459,9 @@ Shown together, in one row, never apart:
 - findings resolved by a version change in the last 7 days.
 
 Never "0" or green unless every covered policy is `CURRENT` and `COMPLETE` and nothing is NOT_EVALUABLE or UNKNOWN;
-otherwise "at least N" and, when N is zero, "no proven violations in evaluated rules". No active version: no row.
+otherwise "at least N" and, when N is zero, "no proven violations in evaluated rules". A policy that is in scope but
+not evaluated also makes the count a lower bound (2026-12-09, reading sheet Z-16, orchestrator decision 2026-11-30 22:10).
+No active version: no row.
 Per-cell counts appear on the Violations tab and in the report. The row shape is coordinated with the Overview
 attention work in progress.
 

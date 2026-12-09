@@ -584,16 +584,39 @@ public final class ZoneMatrixService {
         };
     }
 
-    static String canonical(String principal) { return principal == null ? "" : principal.strip().toLowerCase(Locale.ROOT); }
+    /**
+     * The comparison form of a principal: leading and trailing whitespace and Unicode separator characters (a no-break
+     * space, a narrow no-break space, a figure space) removed, then lower case; internal characters are untouched. At
+     * least as strict as the failover approval's canonicalization (section 3.4).
+     */
+    static String canonical(String principal) {
+        if (principal == null) return "";
+        int start = 0, end = principal.length();
+        while (start < end && strippable(principal.codePointAt(start))) start += Character.charCount(principal.codePointAt(start));
+        while (end > start && strippable(principal.codePointBefore(end))) end -= Character.charCount(principal.codePointBefore(end));
+        return principal.substring(start, end).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean strippable(int cp) { return Character.isWhitespace(cp) || separator(cp); }
+
+    /** A separator other than the plain space: a no-break, narrow no-break or figure space, a line or paragraph separator. */
+    private static boolean oddSeparator(int cp) { return cp != ' ' && separator(cp); }
+
+    private static boolean separator(int cp) {
+        int type = Character.getType(cp);
+        return type == Character.SPACE_SEPARATOR || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
+    }
 
     /**
-     * True for a principal the failover approval's canonicalization refuses (section 3.4: "the same canonicalization the
-     * failover approval uses"): null or empty, a control character or tab anywhere, or trailing whitespace. Such a name
+     * True for a principal the failover approval's canonicalization refuses (section 3.4): null or empty, a control
+     * character or tab anywhere, or trailing whitespace; and, stricter than the failover approval, a name whose first or
+     * last character is a Unicode separator other than the plain space (a no-break space spelling cannot be proven a second person). Such a name
      * is never compared, so it never publishes and a draft it changed is not publishable (see {@link #fourEyes}).
      */
     static boolean notComparable(String principal) {
         if (principal == null || principal.isEmpty()) return true;
         if (principal.chars().anyMatch(Character::isISOControl)) return true;
+        if (oddSeparator(principal.codePointAt(0)) || oddSeparator(principal.codePointBefore(principal.length()))) return true;
         return !principal.equals(principal.stripTrailing());
     }
 
@@ -808,7 +831,7 @@ public final class ZoneMatrixService {
      *       default, covered by {@code DEFAULT_CHANGED}); services compare with sets expanded;</li>
      *   <li>{@code ADDRESSES_MOVED}: addresses leave a zone (section 3.2);</li>
      *   <li>{@code UNASSIGNED_SHRUNK}: addresses move from UNASSIGNED into a zone whose statements towards some endpoint,
-     *       in either direction, are less strict than UNASSIGNED's were (section 3.3).</li>
+     *       in either direction, are less strict than UNASSIGNED's were, or carry a lower severity (sections 3.3, 3.5).</li>
      * </ul>
      */
     List<Loosening> loosening(Optional<ZoneMatrixContent> base, ZoneMatrixContent after) {
@@ -867,9 +890,14 @@ public final class ZoneMatrixService {
             if (x.equals(u) || x.equals(zone) || fromUnassigned.contains(x)) origins.add(u);
             if (!x.equals(u) && before.zone(x).isPresent()) origins.add(x);
             for (String xb : origins)
-                if (ZoneMatrixContent.looser(sb.of(u, xb), sa.of(zone, x)) || ZoneMatrixContent.looser(sb.of(xb, u), sa.of(x, zone))) return true;
+                if (looserOrLowerSeverity(sb.of(u, xb), sa.of(zone, x)) || looserOrLowerSeverity(sb.of(xb, u), sa.of(x, zone))) return true;
         }
         return false;
+    }
+
+    /** A statement that is looser than the one it replaces, or carries a lower severity (reading sheet Z-14). */
+    private static boolean looserOrLowerSeverity(ZoneMatrixContent.Effective before, ZoneMatrixContent.Effective after) {
+        return ZoneMatrixContent.looser(before, after) || severity(after.severity()) < severity(before.severity());
     }
 
     private static int severity(String severity) { return ZoneMatrixContent.SEVERITIES.indexOf(severity); }

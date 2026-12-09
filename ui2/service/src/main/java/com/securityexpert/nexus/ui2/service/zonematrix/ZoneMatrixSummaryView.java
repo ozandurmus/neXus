@@ -38,7 +38,8 @@ import java.util.Set;
  *   <li><b>UNKNOWN stays UNKNOWN</b>: an unknown snapshot age, a policy with no {@code COMPLETE} run (collection failures
  *       unknown) or an unreadable zone name is {@code null} / {@code "UNKNOWN"}, never {@code 0} or {@code "OK"}.</li>
  *   <li><b>A count is exact only on evidence</b> ({@code ZM-26}, {@code ZM-35}): the stored {@code exact} flag is honoured
- *       only while every covered policy is {@code CURRENT} and {@code COMPLETE} and nothing is undecided
+ *       only while every covered policy is {@code CURRENT} and {@code COMPLETE}, no in-scope policy is not evaluated and
+ *       nothing is undecided
  *       ({@link #exactOnRead}); otherwise the headline, its staleness headline and the per-cell counts read "at least N" and
  *       a zero reads "no proven violations in evaluated rules".</li>
  *   <li><b>Findings</b> are sorted deterministically (severity, outcome, policy, rule number, then identity), filtered,
@@ -255,12 +256,15 @@ public final class ZoneMatrixSummaryView {
     /**
      * Whether the stored headline may be shown as an exact count (contract 7.2, {@code ZM-26}, {@code ZM-35}). Fail closed
      * on read: the stored flag is honoured only when the evidence in the same summary agrees, so a stored {@code exact}
-     * never overrides a stale or incomplete covered policy, an undecided finding, or no covered policy at all.
+     * never overrides a stale or incomplete covered policy, an in-scope policy that is not evaluated, an undecided finding, or
+     * no covered policy at all.
      */
     static boolean exactOnRead(StoredSummary s) {
         StoredHeadline h = s.headline();
         if (h == null || !h.exact()) return false;
         if (s.policies().isEmpty()) return false;
+        // An in-scope policy that is not evaluated is a gap in the count (contract 7.2, reading sheet Z-16): never exact.
+        if (!s.notEvaluated().isEmpty()) return false;
         for (PolicyCoverage p : s.policies()) {
             if (p.staleness().verdict() != ZoneMatrixStaleness.Verdict.CURRENT || !"COMPLETE".equals(p.coverage())) return false;
         }

@@ -501,6 +501,7 @@
     "zone_matrix_delivery__afd4_tabs_masking": "java_feature",
     "zone_matrix_delivery__afd6_report_asa_fgt": "java_feature",
     "zone_matrix_delivery__staleness_threshold_setting": "java_feature",
+    "zone_matrix_delivery__headline_lower_bound_unevaluated": "java_feature",
     "zone_matrix_step_4b2__scale_run": "java_feature",
     "zone_matrix_step_4b2__observed_pins_po": "java_feature",
     "aci_segmentation_step1__ipv6_blocks_po": "java_feature",
@@ -658,6 +659,7 @@
     "failover_controlled_execution__vs_rows_window_and_last_run": "java_feature",
     "zone_matrix_delivery__first_observed_future_filter": "java_feature",
     "zone_matrix_delivery__evidence_report_stable_order_and_inconsistent_findings": "java_feature",
+    "zone_matrix_delivery__publish_gate_fail_closed": "java_feature",
     "policy_insights_p2__i4_overlap_dimensions": "java_feature",
     "notification__combined_alert_digest": "java_feature",
     "change_tracking__feed_config_deviation_source": "java_feature",
@@ -688,7 +690,8 @@
     "rule_recertification_campaigns__rou_value_set_delete": "java_feature",
     "platform__session_device_backup_delete_cli": "java_feature",
     "platform__device_reads_cli": "java_feature",
-    "platform__audit_logs_roles_read_cli": "java_feature"
+    "platform__audit_logs_roles_read_cli": "java_feature",
+    "overview_attention__log_findings_row": "java_feature"
   },
   "converted_lessons": [
     {
