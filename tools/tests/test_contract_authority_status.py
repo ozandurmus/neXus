@@ -153,6 +153,18 @@ _KNOWN_DRAFT_AUTHORITY_CITATIONS: dict[tuple[str, str, str], str] = {
     # authority chain changes what that contract requires.
 
     # --- DETECTOR FALSE POSITIVES. No authority is claimed in these. ---
+    ("DATABASE_ROLES_AND_DATA_OWNERSHIP_DESIGN_2026_11_14.md",
+     "UI2_CONFIGURATION_MICROSERVICE_ARCHITECTURE.md",
+     "bf62faa4a0d86b1dd51fef0f631639bf1fba5c47d766f5366b8393af6e64c1a3"):
+        "REFERENCE, NOT AUTHORITY — the frozen DB roles design points at a draft plan for sequencing/UNKNOWN context only; reported to the contract owner",
+    ("DATABASE_ROLES_AND_DATA_OWNERSHIP_DESIGN_2026_11_14.md",
+     "MODULE_INDEPENDENCE_PHASE2_2026_12_07.md",
+     "24471631dddad6ab77409ac5ba682b990820e7aeb5defc6fd5aa6c852dd0fd27"):
+        "REFERENCE, NOT AUTHORITY — the frozen DB roles design points at a draft plan for sequencing/UNKNOWN context only; reported to the contract owner",
+    ("DATABASE_ROLES_AND_DATA_OWNERSHIP_DESIGN_2026_11_14.md",
+     "MODULE_INDEPENDENCE_PHASE2_2026_12_07.md",
+     "83af805bcb03ef03ccf7921ac1e7c342d209d10629fdc71dd4f671d01c62b2c3"):
+        "REFERENCE, NOT AUTHORITY — the frozen DB roles design points at a draft plan for sequencing/UNKNOWN context only; reported to the contract owner",
     ("UI2_0_C3_IDENTITY_SESSIONS_RBAC_CONTRACT.md",
      "UI2_0_ARCHITECTURE_DESIGN.md",
      # PR3 changes only the cited test path in this exact paragraph.

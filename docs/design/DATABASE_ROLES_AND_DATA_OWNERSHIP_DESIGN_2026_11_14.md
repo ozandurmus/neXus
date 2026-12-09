@@ -1,7 +1,7 @@
 # Least-Privilege Database Roles and Data Ownership per Module
 
-- **Status**: `DRAFT` (the document stays a draft until the PO freezes it; the implementation progress below is a fact about the repository, not a freeze)
-- Freeze candidate 2026-12-09: all freeze questions answered by the PO 2026-12-09; awaiting the PO freeze after review
+- **Status**: `FROZEN` — PO APPROVED 2026-12-09 (chat, orchestrator-recorded); the implementation progress below is a fact about the repository, not part of the freeze
+- Frozen 2026-12-09 by PO approval; PO answers Q1-Q4 and D1-D4 and the two table placements in section 8 are part of the frozen text.
 - **Date**: 2026-11-14 (rollout status and §6–§7 added 2026-11-16; Step 0 / `V261` built 2026-11-20; freeze-candidate sync, live state, PO Q1–Q4 & D1–D4 answers, and §8 added 2026-12-09)
 - **Rollout status (2026-12-09)**: PO decision 2026-11-16 fixed the direction (per-module database users with least privilege first, working with the database in the cluster or on a separate server; the network egress rule comes later), and PO decisions D1–D4 (2026-12-07) and Q1–Q4 (2026-12-09) settled the target topology, role set, cutover order, and freeze questions. **In the repository**, Step 1 (`M2` = `V242`), Step 0 (`M1` = `V261`), and the Phase 2 Step 5 grant refresh (`V363`, covering `V256`–`V362`) are `IMPLEMENTED` + `AUTOMATED_VALIDATED`. **As live (2026-12-09, read live by the orchestrator, counts only)**: Flyway `V363` is applied, but **NO module role exists live** (`pg_roles` has only `ui2_app` and `ui2_migrate`), because module roles are created only by `create-app-role.sh` at database start and `ui2-db-0` has not restarted since `V242` (about 28 days); every grant in `V242`/`V261`/`V363` was therefore skipped with a `NOTICE`, and all **26** application connections use `ui2_app` while **4** use `ui2_migrate`. **Next step is Step 2 (first cutover: `ui2-packet-analysis`)**, which must first create the eleven `NOLOGIN` roles without restarting `ui2-db-0` (§6.3 statements, run by the agent on HOST-A under the 2026-09-24 decision, PO approval once) and run `SELECT ui2_apply_module_role_grants();`, before provisioning `ui2_packet_analysis`'s credential and Secret. Steps 2–7 remain `PLANNED`; no workload uses a module role yet. As-built and live state: §6. External database: §7. Freeze checklist: §8.
 - **Backlog Item**: `ui2_database_roles_and_data_ownership`
@@ -974,6 +974,8 @@ PO decision 2026-11-16: per-module database users with least privilege come firs
 3. **HikariCP pool sizes and connection-limit cuts** (`MODULE_INDEPENDENCE_PHASE2_2026_12_07.md` Q6): per-pod Hikari wait metrics are not measured yet; no pool cut (and no final `ALTER ROLE ... CONNECTION LIMIT` reduction from R-3's provisional budgets) happens before reading live Hikari wait metrics.
 
 ### 8.3 Table Placements Decided by the PO (2026-12-09)
+
+Freeze checklist status (2026-12-09): the decision items of §8 (§8.1 authorizations, §8.2 `UNKNOWN`s, the two placements below) are **done** with the freeze. The recorded follow-up for `overview_attention_settings` (grant migration, `table-ownership.tsv`, repository move) stays **open**.
 
 Two post-`V253` tables flagged as package-only placements in `V363` were decided by the Product Owner on 2026-12-09:
 
