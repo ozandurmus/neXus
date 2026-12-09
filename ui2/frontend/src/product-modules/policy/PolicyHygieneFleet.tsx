@@ -4,7 +4,7 @@ import { Box, Typography } from "@mui/material";
 import { getPolicyHygieneSummary, type PolicyHygieneSummary } from "../../auth/adminApi";
 import { PolicyHaPairsList } from "./PolicyHaPairsList";
 import { PolicyLocalGatewayList } from "./PolicyLocalGatewayList";
-import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
+import { PolicyHygieneSummaryTable, fleetColumnTotal, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
 import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "./policyHygieneFleetCsv";
 import { downloadText } from "../../ui-kit/csv";
 import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
@@ -35,26 +35,8 @@ export function reasonList(reasons: Record<string, number> | undefined, limit: n
   return { shown: ranked.slice(0, limit).map(([reason, n]) => `${reason} (${plural(n, "rule")})`), more: Math.max(0, ranked.length - limit) };
 }
 
-function WhyUnknown({ summary }: { readonly summary: PolicyHygieneSummary }) {
-  const why = reasonList(summary.unknownReasons, 5), behind = reasonList(summary.blockerReasons, 3);
-  if (why.shown.length === 0) return null;
-  return (
-    <Box aria-label="Why UNKNOWN" sx={{ maxWidth: 820 }}>
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>Why UNKNOWN</Typography>
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
-        Rules whose shadowing verdict the stored evidence cannot decide, by reason: {why.shown.join("; ")}{why.more > 0 ? `; +${why.more} more` : ""}.
-      </Typography>
-      {behind.shown.length > 0 && (
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          Behind an earlier rule that is itself UNKNOWN for: {behind.shown.join("; ")}{behind.more > 0 ? `; +${behind.more} more` : ""}.
-        </Typography>
-      )}
-    </Box>
-  );
-}
-
 /**
- * The fleet summary Policy > Hygiene opens on while no container is chosen (UI review 2026-11-05, C2; Argon R-16): the
+ * The fleet summary Policy > Insights opens on while no container is chosen (it was the Hygiene tab's opening view) (UI review 2026-11-05, C2; Argon R-16): the
  * tab used to be a bare prompt. It states only what the loaded catalog proves about the estate's stored policy -- how many
  * containers and packages there are, how many rule snapshots are stale (the hygiene verdict is only as current as the
  * snapshot it reads), how many containers no gateway is assigned to -- and says plainly that the finding counts themselves
@@ -101,8 +83,8 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
           detail={stale.length ? "Hygiene reads the snapshot as it was, not as the policy is now." : undefined} />
         <KpiCard label="Without a gateway" value={unassigned} sentence={`of ${rows.length} containers have no installation target`} />
         {summary && analysed > 0
-          ? <KpiCard label="Findings" value={Object.entries(summary.totals).filter(([key]) => key !== "unknown").reduce((sum, [, n]) => sum + n, 0)}
-            sentence={`rule findings across ${plural(analysed, "analysed container")}${haPairsCountedOnce > 0 ? ` (${plural(haPairsCountedOnce, "identical HA pair")} counted once)` : ""}${summary.totals.unknown ? ` · ${summary.totals.unknown} UNKNOWN counted separately` : ""}`} />
+          ? <KpiCard label="Findings" value={["shadowed", "conflict", "disabled", "unused", "expired", "broad"].reduce((sum, key) => sum + (fleetColumnTotal(summary as PolicyHygieneSummaryWithHa, key) ?? 0), 0)}
+            sentence={`rule findings across ${plural(analysed, "analysed container")}, as the table below counts them${haPairsCountedOnce > 0 ? ` (${plural(haPairsCountedOnce, "identical HA pair")} counted once)` : ""}`} />
           : <KpiCard label="Findings" state="not_evaluated"
             reason="The fleet hygiene summary is computed in the background from the stored snapshots and has not produced a result yet."
             sentence="not evaluated yet" />}
@@ -117,9 +99,8 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
         <Typography variant="body2" role="status" sx={{ color: m3.warningInk, fontWeight: 600, maxWidth: 820 }}>{missingGateways}</Typography>
       )}
       {missingGateways && <PolicyLocalGatewayList now={now} />}
-      {summary && summary.totals.unknown > 0 && <WhyUnknown summary={summary} />}
       <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 820 }}>
-        Counts are rules carrying a finding of each class, read from each container's stored snapshot (time shown); a finding the stored evidence cannot decide is counted as UNKNOWN, never as clean.{haPairsCountedOnce > 0 ? ` Identical HA pairs (${plural(haPairsCountedOnce, "pair")}) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member wherever hit counters are read (Cisco ASA and FortiGate hit counters are not read in this phase).` : ""} Open a container below for the rules behind the numbers.
+        Counts are rules carrying a finding of each class, read from each container's stored snapshot (time shown); a finding the stored evidence cannot decide is never counted as clean. Check Point and Palo Alto containers show "In Insights" for shadowed, conflicting, broad and UNKNOWN: Insights counts those, so every finding has one count and one definition.{haPairsCountedOnce > 0 ? ` Identical HA pairs (${plural(haPairsCountedOnce, "pair")}) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member wherever hit counters are read (Cisco ASA and FortiGate hit counters are not read in this phase).` : ""} Open a container below for the rules behind the numbers.
       </Typography>
       {summary && summary.containers.length > 0 && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>

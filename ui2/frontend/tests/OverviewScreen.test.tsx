@@ -323,7 +323,7 @@ describe("Overview stale data and empty state", () => {
         expect(sched.getAttribute("data-attention")).toBe("policy-schedule-ended");
         expect(within(sched).getByText("Review")).toBeInTheDocument();
         expect(within(sched).getByText(/Cisco ASA and FortiGate rules whose schedule is not evaluated are not in this count/)).toBeInTheDocument();
-        expect(within(sched).getByRole("link", { name: /Open Policy hygiene/ })).toHaveAttribute("href", "?screen=policy&tab=hygiene");
+        expect(within(sched).getByRole("link", { name: /Open Policy insights/ })).toHaveAttribute("href", "?screen=policy&tab=insights");
         expect(urls().filter((u) => u.startsWith("/api/v2/cp-failover/incidents"))).toHaveLength(1);
         expect(urls().filter((u) => u.startsWith("/api/v2/policy/hygiene-summary"))).toHaveLength(1);
       } finally {
@@ -391,7 +391,7 @@ describe("Overview stale data and empty state", () => {
         expect(gw.getAttribute("data-attention")).toBe("policy-gateway-coverage");
         expect(within(gw).getByText("Watch")).toBeInTheDocument();
         expect(within(gw).getByText("Their policy is UNKNOWN, not 'no findings'.")).toBeInTheDocument();
-        expect(within(gw).getByRole("link", { name: /Open Policy hygiene/ })).toHaveAttribute("href", "?screen=policy&tab=hygiene");
+        expect(within(gw).getByRole("link", { name: /Open Policy insights/ })).toHaveAttribute("href", "?screen=policy&tab=insights");
         expect(gw.querySelector("[data-where]")).toBeNull();
         expect(screen.queryByTestId("attention-empty")).toBeNull();
         expect(urls().filter((u) => u.startsWith("/api/v2/policy/hygiene-summary"))).toHaveLength(1);

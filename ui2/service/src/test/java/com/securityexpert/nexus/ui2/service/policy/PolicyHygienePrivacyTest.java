@@ -41,7 +41,7 @@ class PolicyHygienePrivacyTest {
     @Test void everyFindingEvidenceLiteralInTheSourceIsKnownAndProjected() throws Exception {
         // Finding evidence is a sentence; the counter-window strings travel as counterWindow, not as evidence.
         var found = new TreeSet<>(literals("PolicyHygiene.java", "\"([A-Z][^\"]*\\.)\""));
-        found.removeIf(s -> s.startsWith("Counter window") || s.startsWith("Shadowing:"));
+        found.removeIf(s -> s.startsWith("Counter window") || s.equals(PolicyHygiene.COUNTERS_AS_REPORTED) || s.startsWith("Shadowing:"));
         assertTrue(found.size() >= 15, "source scan found too few evidence strings: " + found);
         assertTrue(found.contains("Last-hit time was not collected."));
         for (String evidence : found) {

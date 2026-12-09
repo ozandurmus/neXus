@@ -129,15 +129,15 @@ describe("gateway coverage row", () => {
     expect(r.atLabel).toBe("—");
   });
 
-  it("is a Watch row of rank 19 in Policy, linking to Policy hygiene", () => {
+  it("is a Watch row of rank 19 in Policy, linking to Policy insights", () => {
     const [r] = coverageRows(ok(hygiene({ cisco_asa: vendor(5, 2, 0) })));
     expect(r.severity).toBe("warning");
     expect(SEVERITY_WORD[r.severity]).toBe("Watch");
     expect(r.rank).toBe(19);
     expect(RULES["policy-gateway-coverage"].rank).toBe(19);
     expect(r.module).toBe("policy");
-    expect(r.href).toBe("?screen=policy&tab=hygiene");
-    expect(r.linkLabel).toBe("Open Policy hygiene");
+    expect(r.href).toBe("?screen=policy&tab=insights");
+    expect(r.linkLabel).toBe("Open Policy insights");
   });
 
   it("sorts after Review and UNKNOWN rows, and after the lower-ranked Watch rows", () => {

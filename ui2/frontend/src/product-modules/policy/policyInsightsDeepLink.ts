@@ -14,6 +14,18 @@ export function parseInsightsQueue(value: string | null | undefined): InsightsVi
   return (ACTION_QUEUE_ORDER as readonly string[]).includes(slug) ? (slug as ActionQueueSlug) : "all";
 }
 
+/** The Insights queue that holds a finding class of the old hygiene vocabulary (a rule's detail links to it); an unknown class opens all insights. */
+export function insightsQueueForFinding(findingClass: string): InsightsViewSlug {
+  switch (findingClass) {
+    case "shadowed": case "conflict": return "shadowed";
+    case "unused": return "unused";
+    case "expired": return "expired";
+    case "disabled": return "disabled";
+    case "broad": return "broad";
+    default: return "all";
+  }
+}
+
 /** `?insightRule=` -> an opaque rule key, or "" when absent or blank. Never normalised (identifiers are opaque). */
 export function parseInsightRuleKey(value: string | null | undefined): string {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : "";

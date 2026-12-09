@@ -148,7 +148,7 @@ final class LegacyPolicyHygiene {
     private static Finding unknown(String evidence) { return finding("unknown", "LOW", evidence); }
     private static boolean accepting(String action) { return Set.of("Accept", "allow").contains(action); }
     private static String unused(PolicySnapshot snapshot, Rule rule, int days, List<Finding> findings) {
-        var h = rule.hitCounts(); String window = "Counter window unknown; first hit is not a counter start.";
+        var h = rule.hitCounts(); String window = PolicyHygiene.COUNTERS_AS_REPORTED;
         if (h == null || h.hits() == null || h.hits() < 0 || parse(h.collectedAt()) == null) {
             findings.add(unknown("Hit counts were not collected or are invalid.")); return window;
         }
@@ -160,17 +160,10 @@ final class LegacyPolicyHygiene {
         if (h.lastHit() != null && (last == null || last.isAfter(at))) {
             findings.add(unknown("Last-hit timestamp is invalid.")); return window;
         }
-        Instant newestCreation = h.firewalls().stream().map(f -> parse(f.createdAt())).filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
-        if (newestCreation != null) {
-            long age = Duration.between(newestCreation, at).toDays();
-            // Creation is only an upper bound: a later counter reset may shorten it further.
-            window = "Counter window unknown; bounded above by rule age: " + Math.max(0, age) + " days.";
-            if (h.hits() == 0 && age < days) { findings.add(unknown("Zero-hit counter window is shorter than the threshold.")); return window; }
-        }
-        if (h.hits() == 0 && last != null) findings.add(unknown("Zero hits contradict a recorded last hit."));
-        else if (h.hits() == 0) findings.add(finding("unused", "LOW", "Zero collected hits; counter reset/window is unknown."));
-        else if (last == null) findings.add(unknown("Last-hit time was not collected."));
-        else if (!last.isAfter(at.minus(Duration.ofDays(days)))) findings.add(finding("unused", "LOW", "Last hit predates the threshold at counter collection time."));
+        if (last != null) {
+            if (!last.isAfter(at.minus(Duration.ofDays(days)))) findings.add(finding("unused", "LOW", "Last hit predates the threshold at counter collection time."));
+        } else if (h.hits() == 0) findings.add(finding("unused", "LOW", PolicyHygiene.ZERO_HITS_NO_LAST_HIT));
+        else findings.add(unknown("Last-hit time was not collected."));
         return window;
     }
     private static Instant parse(String value) { try { return Instant.parse(value); } catch (RuntimeException invalid) { return null; } }

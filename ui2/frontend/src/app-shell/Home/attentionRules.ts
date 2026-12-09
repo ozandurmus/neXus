@@ -129,9 +129,9 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // Open failover incident and ended schedules (design note section 3, rules 17 and 18). Severity and rank are an engineering
   // default awaiting the Product Owner: the incident row is critical when an unresolved send blocks every failover, else serious.
   "failover-incident-open": { rank: 17, severity: "serious", module: "operations", plane: null, href: q({ screen: "operations" }), linkLabel: "Open failover incidents" },
-  "policy-schedule-ended": { rank: 18, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene" },
+  "policy-schedule-ended": { rank: 18, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "insights" }), linkLabel: "Open Policy insights" },
   // Enrolled ASA / FortiGate gateways missing from the policy counts (rule 19): Watch, an engineering default awaiting the Product Owner.
-  "policy-gateway-coverage": { rank: 19, severity: "warning", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene" },
+  "policy-gateway-coverage": { rank: 19, severity: "warning", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "insights" }), linkLabel: "Open Policy insights" },
   // Devices with an open CRITICAL / ATTENTION log finding (rule 20), outside the shadow period only. `logFindingsRows` sets Act now
   // (a CRITICAL exists) or Review and the `log=` filter; both are an engineering default awaiting the Product Owner (design note section 3).
   "log-findings-open": { rank: 20, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory", log: "attention" }), linkLabel: "Open Devices" },
@@ -161,7 +161,7 @@ const UNKNOWN_SOURCE: Readonly<Record<SourceKey, RuleSpec & { readonly label: st
     label: "Zone matrix", what: "The zone matrix summary could not be read", detail: "rules that violate the zone matrix are missing from this list" },
   incidents: { rank: 25, severity: "unknown", module: "operations", plane: null, href: q({ screen: "operations" }), linkLabel: "Open failover incidents",
     label: "Failover incidents", what: "The failover incidents could not be read", detail: "open failover incidents are missing from this list" },
-  schedules: { rank: 26, severity: "unknown", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene",
+  schedules: { rank: 26, severity: "unknown", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "insights" }), linkLabel: "Open Policy insights",
     label: "Policy hygiene", what: "The policy hygiene summary could not be read", detail: "rules whose schedule has ended are missing from this list" },
   logfindings: { rank: 27, severity: "unknown", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory" }), linkLabel: "Open Devices",
     label: "Log findings", what: "The log findings could not be read", detail: "devices with an open CRITICAL or ATTENTION log finding are missing from this list" },

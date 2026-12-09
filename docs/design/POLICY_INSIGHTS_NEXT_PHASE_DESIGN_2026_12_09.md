@@ -136,3 +136,22 @@ of sections 3 and 4 and of `POLICY_INSIGHTS_DESIGN_2026_11_24.md` for presentati
    tool. Before the real-environment run (S2), an investigation establishes which rulebases are collected per vendor
    (Check Point access layers, inline layers, NAT; Palo Alto pre/post/default/shared security and NAT), how they are
    counted on screen, and closes any collection gap. Screens count access/security rules and NAT rules separately.
+
+### 9.2 Implementation record for items 2 and 3 (lane U2, 2026-12-10; no decision changed)
+
+- **One engine per finding, per vendor.** Check Point and Palo Alto are judged by the Insights engine (`PolicyInsights`, which reads
+  the `PolicyHygiene` verdicts); its counts are the only counts of shadowed (redundant + conflict + partly shadowed), broad and
+  not-evaluated findings. Cisco ASA and FortiGate, which the Insights engine does not cover, keep the stored-policy findings table
+  (the old Hygiene body), shown inside Insights under the "not covered" notice. The fleet summary is the opening view of Insights
+  while no container is open; for a Check Point or Palo Alto container its shadowed, conflicting, broad and UNKNOWN cells say
+  "In Insights" (a link to the package) instead of a second number. `?tab=hygiene` (and `/m/policy/rules?tab=hygiene`) redirect to
+  `tab=insights`; a rule's "Open in Insights" link opens the queue of its finding class.
+- **Cards equal rows.** A queue card's count is the number of rows its default view lists (default sub-filter = the whole actionable
+  set: Expired or expiring, Disabled, Shadowed, Unused, Broad, Reorder & merge). The Objects card (I11, I12) and the Not evaluated
+  card (every grade NOT_EVALUABLE row) complete the partition, so "All insights" is the sum of the cards.
+- **Counters as the manager reports them.** `PolicyHygiene.unused`: the manager's last-hit date older than the threshold at
+  collection time, or zero hits and no last-hit date, is `unused`; no rule-age bound, no reset assumption. A counter not returned, a
+  target that did not answer, an unreadable date, or hits without any last-hit date stay UNKNOWN. I10 is SUPPORTED, needs nothing,
+  and carries `thresholdDays`; the window fields and the "counter window unknown" / "INDICATED" / "does not prove" wording are gone
+  from the unused presentation ("No counter returned" is said plainly for a rule without a counter).
+- No device command or API call is added; counts only, no raw evidence stored.

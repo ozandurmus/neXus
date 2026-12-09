@@ -58,6 +58,9 @@ export function rewriteLegacyRoute(search: string): string | null {
       if (!params.get("mode")) params.set("mode", RULE_USAGE_LEGACY_MODE);
     } else if (tab === "installation") {
       params.set("tab", "rules");
+    } else if (tab === "hygiene") {
+      // Hygiene was merged into Insights (PO 2026-12-09, design section 9 item 3): the old address lands on the one screen.
+      params.set("tab", "insights");
     } else if (tab === "changes") {
       params.set("screen", "changes");
       params.set("view", "policy");
@@ -317,6 +320,7 @@ export function rewriteToCanonicalUrl(
       case "rules":
         // Step 8b: the Policy screen's fifth Changes tab is Changes and install > Policy rule revisions; its shipped
         // `/m/policy/rules?tab=changes` form rewrites there for good, `policy_id` kept as the starting scope.
+        if (params.get("tab") === "hygiene") params.set("tab", "insights");
         if (params.get("tab") === "changes") {
           params.delete("tab");
           params.set("view", "policy");

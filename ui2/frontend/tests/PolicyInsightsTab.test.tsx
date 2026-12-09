@@ -19,13 +19,13 @@ const shadow: PolicyInsight = { insightId: "11111111-1111-1111-1111-111111111111
   rules: [{ ruleId: "r2", number: 2, name: "RULE-ALPHA-02", insightRole: "subject" }, { ruleId: "r1", number: 1, name: "RULE-ALPHA-01", insightRole: "covering" }], objectIds: [],
   raiseTo: { evidenceGrade: "PROVEN", insightNeeds: "NONE" }, insightCaveats: ["INSTALL_STATE_NOT_VERIFIED"],
   evidence: ["Earlier enabled rule fully covers this match with the same action."], counter: {} };
-const zero: PolicyInsight = { insightId: "22222222-2222-2222-2222-222222222222", insightType: "I10", evidenceGrade: "INDICATED", insightScope: "package",
+const zero: PolicyInsight = { insightId: "22222222-2222-2222-2222-222222222222", insightType: "I10", evidenceGrade: "SUPPORTED", insightScope: "package",
   rules: [{ ruleId: "r3", number: 3, name: "RULE-ALPHA-03", insightRole: "subject" }], objectIds: [],
-  raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "COUNTER_SAMPLES" }, insightCaveats: [],
-  evidence: ["Zero collected hits; counter reset/window is unknown."],
-  counter: { hits: 0, firstHit: null, lastHit: null, hitSource: "mds", hitsCollectedAt: "2026-11-23T08:00:00Z", level: "zero", counterWindow: "Counter window unknown.", windowDays: null, windowKnown: false } };
+  raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "NONE" }, insightCaveats: [],
+  evidence: ["The manager reports zero hits and no last-hit date."],
+  counter: { hits: 0, firstHit: null, lastHit: null, hitSource: "mds", hitsCollectedAt: "2026-11-23T08:00:00Z", level: "zero", thresholdDays: 90 } };
 const page: PolicyInsightsPage = { vendor: "CP", supported: true, insights: [shadow, zero], counts, total: 2, page: 0, pageSize: 200, days: 90, complete: true,
-  collectedAt: "2026-11-23T08:00:00Z", byType: { I1: 1, I2: 0, I3: 0, I8: 0, I9: 0, I10: 1, I11: 0, I12: 0 }, byGrade: { PROVEN: 1, SUPPORTED: 0, INDICATED: 1, NOT_ESTABLISHED: 0, NOT_EVALUABLE: 0 } };
+  collectedAt: "2026-11-23T08:00:00Z", byType: { I1: 1, I2: 0, I3: 0, I8: 0, I9: 0, I10: 1, I11: 0, I12: 0 }, byGrade: { PROVEN: 1, SUPPORTED: 1, INDICATED: 0, NOT_ESTABLISHED: 0, NOT_EVALUABLE: 0 } };
 const rule = (id: string, number: number, name: string) => ({ id, uuid: id, number, name, enabled: true, action: "Accept", log: "Log", comment: "", extras: {}, source: { refs: [], negated: false },
   destination: { refs: [], negated: false }, service: { refs: [], negated: false }, application: { refs: [], negated: false } });
 const detail: PolicyInsightDetail = { insight: shadow, rules: [rule("r2", 2, "RULE-ALPHA-02"), rule("r1", 1, "RULE-ALPHA-01")] as never, objects: [], days: 90 };
@@ -54,7 +54,7 @@ it("states the three package numbers as counts first and a share second, with up
   expect(waiting).toHaveTextContent("2 rules readable, wait behind rule #2 · access-role or identity constraint (traffic logs could decide)");
   expect(region.querySelector("[data-undecided-split]")).toHaveTextContent("4 rules not readable · 2 rules readable, wait behind an earlier rule");
   expect(region).toHaveTextContent("Over 10 enabled security rules. 1 disabled and 2 NAT rules are left out");
-  expect(region).toHaveTextContent("Hit counters: 6 stored · 4 not collected");
+  expect(region).toHaveTextContent("Hit counters from the manager: 6 returned · 4 no counter returned");
   expect(region).toHaveTextContent("known before any log exists");
 });
 it("lists each insight with its type, rules, grade and what raises the grade", async () => {
@@ -66,9 +66,9 @@ it("lists each insight with its type, rules, grade and what raises the grade", a
   expect(rows[1]).toHaveTextContent("#2 RULE-ALPHA-02 · #1 RULE-ALPHA-01");
   expect(rows[1]).toHaveTextContent("PROVEN");
   expect(rows[1]).toHaveTextContent("Nothing raises this");
-  expect(rows[2]).toHaveTextContent("INDICATED");
-  expect(rows[2]).toHaveTextContent("SUPPORTED with hit-counter samples over time");
-  expect(screen.getByLabelText("Insights by type")).toHaveTextContent("I10 Zero or old hits: 1");
+  expect(rows[2]).toHaveTextContent("SUPPORTED");
+  expect(rows[2]).toHaveTextContent("Nothing raises this");
+  expect(screen.getByLabelText("Insights by type")).toHaveTextContent("I10 No recent hit: 1");
 });
 it("opens the detail view with the rules, the evidence and the install-state caveat for a PROVEN insight", async () => {
   const { fetchMock, openRule } = mount();
@@ -82,20 +82,21 @@ it("opens the detail view with the rules, the evidence and the install-state cav
   fireEvent.click(within(region).getByRole("button", { name: /#1 · RULE-ALPHA-01/ }));
   expect(openRule).toHaveBeenCalledWith("r1", 180);
 });
-it("shows the counter evidence of a zero-hit insight with an unknown window and no install-state caveat", async () => {
+it("shows the counter evidence of a zero-hit insight as the manager returned it and no install-state caveat", async () => {
   mount({ detail: { ...detail, insight: zero, rules: [rule("r3", 3, "RULE-ALPHA-03")] } });
   fireEvent.click(await screen.findByRole("button", { name: "Open I10 detail" }));
   const region = await screen.findByRole("dialog", { name: "Insight detail" });
   const counter = await within(region).findByLabelText("Counter evidence");
   expect(counter).toHaveTextContent("Hits: 0");
-  expect(counter).toHaveTextContent("Counter window unknown. No measured window; hit counters carry no window start.");
+  expect(counter).toHaveTextContent("Values and dates are exactly as the manager returned them; unused means no hit within 90 days by the manager's last-hit date, or zero hits and no last-hit date.");
+  expect(counter).not.toHaveTextContent(/window unknown|window start/i);
   expect(within(region).queryByRole("note")).toBeNull();
-  expect(region).toHaveTextContent("Raise to: SUPPORTED with hit-counter samples over time.");
+  expect(region).toHaveTextContent("Nothing raises this");
 });
 it("asks the service for the chosen type and grade and starts again from the first page", async () => {
   const { fetchMock } = mount();
   await screen.findByRole("table", { name: "Policy insights" });
-  fireEvent.click(screen.getByText(/I10 Zero or old hits: 1/));
+  fireEvent.click(screen.getByText(/I10 No recent hit: 1/));
   await waitFor(() => expect(fetchMock.mock.calls.some(call => String(call[0]).includes("type=I10") && String(call[0]).includes("page=0"))).toBe(true));
 });
 it("says a package whose vendor is not covered is unsupported, not that nothing was found", async () => {
@@ -115,10 +116,10 @@ it("computes the package sentence and the raise-to words from the service number
   expect(raiseText({ ...zero, evidenceGrade: "SUPPORTED", raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "NONE" } })).toBe("Nothing raises this");
   expect(raiseText({ ...shadow, evidenceGrade: "INDICATED", raiseTo: { evidenceGrade: "PROVEN", insightNeeds: "VENDOR_REPORT" } })).toBe("PROVEN with the management's unused-object report");
 });
-it("is the second tab of the Judge group and has its own address slug", () => {
-  expect(POLICY_TAB_GROUPS.find(g => g.group === "Judge")?.tabs).toEqual(["Hygiene", "Insights"]);
+it("is the only tab of the Judge group and has its own address slug; the old Hygiene slug lands on it", () => {
+  expect(POLICY_TAB_GROUPS.find(g => g.group === "Judge")?.tabs).toEqual(["Insights"]);
   expect(policyTabFromSlug("insights")).toBe("Insights");
-  expect(policyTabFromSlug("hygiene")).toBe("Hygiene");
+  expect(policyTabFromSlug("hygiene")).toBe("Insights");
 });
 
 const union: PolicyInsight = { insightId: "33333333-3333-3333-3333-333333333333", insightType: "I3", evidenceGrade: "PROVEN", insightScope: "package",

@@ -136,12 +136,12 @@ class PolicyHygieneQueryTest {
         for (var response : List.of(query.hygiene(s, 0, "", "", 90), query.rule(s, "r1", 90).orElseThrow(), query.page(s, 0, "", true))) {
             String json = mapper.writeValueAsString(PolicyPrivacy.mask(response.body(), "", names, ips));
             assertFalse(json.contains(r.name())); assertFalse(json.contains("192.0.2.8")); assertFalse(json.contains(r.comment()));
-            assertTrue(json.contains("Zero collected hits; counter reset/window is unknown."));
+            assertTrue(json.contains(PolicyHygiene.ZERO_HITS_NO_LAST_HIT));
         }
         String csv = new String(query.hygieneCsv(s, "", "", 90, true), StandardCharsets.UTF_8);
         assertFalse(csv.contains(r.name())); assertFalse(csv.contains("192.0.2.8"));
         assertTrue(csv.contains(names.maskPolicyName("rule", r.name())));
-        assertTrue(csv.contains("mds")); assertTrue(csv.contains("Counter window unknown"));
+        assertTrue(csv.contains("mds")); assertTrue(csv.contains(PolicyHygiene.COUNTERS_AS_REPORTED));
         var malicious = Map.of("shadowReason", "Synthetic private description 192.0.2.8", "evidence", r.comment(), "hitSource", r.name());
         String masked = mapper.writeValueAsString(PolicyPrivacy.mask(malicious, "", names, ips));
         assertFalse(masked.contains("Synthetic")); assertFalse(masked.contains("192.0.2.8"));

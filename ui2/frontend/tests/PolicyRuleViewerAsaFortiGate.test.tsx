@@ -97,7 +97,7 @@ it("never promises a full refresh collects hit counters on an ASA or FortiGate r
     const view = mount(table(metadata, [section]));
     const row = screen.getAllByRole("row").find(candidate => /^Rule \d+:/.test(candidate.getAttribute("aria-label") ?? ""))!;
     const usage = row.querySelector<HTMLElement>("[data-usage-state]")!;
-    expect(usage).toHaveAttribute("data-usage-state", "not-collected"); expect(usage).toHaveTextContent("Not collected");
+    expect(usage).toHaveAttribute("data-usage-state", "not-collected"); expect(usage).toHaveTextContent("No counter returned");
     expect(usage.getAttribute("title")).toContain(asaOrFgt ? "not read in this phase" : "A full refresh (incl. hit counts) collects them.");
     if (asaOrFgt) expect(usage.getAttribute("title")).not.toMatch(/full refresh/i);
     view.unmount();

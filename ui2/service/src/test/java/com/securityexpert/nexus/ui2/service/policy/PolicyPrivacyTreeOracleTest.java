@@ -876,8 +876,7 @@ class PolicyPrivacyTreeOracleTest {
         c.put("findingClass", in(PolicyHygiene.CLASSES, "unknown"));
         c.put("severity", in(PolicyHygiene.SEVERITIES, "LOW"));
         c.put("hitSource", in(Set.of("device", "mds"), "UNKNOWN"));
-        c.put("counterWindow", s -> s.equals("Counter window unknown; first hit is not a counter start.")
-                || s.equals("Counter window unknown.") || s.matches("Counter window unknown; bounded above by rule age: [0-9]+ days\\."));
+        c.put("counterWindow", s -> s.equals(PolicyHygiene.COUNTERS_AS_REPORTED) || s.equals("Counter window unknown."));
         c.put("evidence", s -> s.equals("Evidence withheld in AIView.") || PolicyHygiene.EVIDENCE.contains(s)
                 || PolicyInsights.EVIDENCE.contains(s) || hygiene.stream().anyMatch(r -> s.equals("Shadowing: " + r + "."))
                 || s.matches("(?:Any |Large CIDR in |Negated )(source|destination|service|application)(?: needs analysis)?") || PolicyRuleMetrics.FIXED_REASONS.contains(s));

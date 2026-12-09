@@ -143,15 +143,15 @@ const i4Partial = makeInsight("i4-part", "I4", "PROVEN", "r304", 304, "RULE-ALPH
 });
 
 // Queue 4: Unused (I10)
-const i10Zero = makeInsight("i10-zero", "I10", "INDICATED", "r401", 401, "RULE-ALPHA-401", {
-  evidence: ["Zero collected hits; counter reset/window is unknown."],
-  raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "COUNTER_SAMPLES" },
-  counter: { hits: 0, firstHit: null, lastHit: null, hitSource: "mds", hitsCollectedAt: "2026-12-07T09:00:00Z", level: "zero", windowKnown: false },
+const i10Zero = makeInsight("i10-zero", "I10", "SUPPORTED", "r401", 401, "RULE-ALPHA-401", {
+  evidence: ["The manager reports zero hits and no last-hit date."],
+  raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "NONE" },
+  counter: { hits: 0, firstHit: null, lastHit: null, hitSource: "mds", hitsCollectedAt: "2026-12-07T09:00:00Z", level: "zero", thresholdDays: 180 },
 });
-const i10Old = makeInsight("i10-old", "I10", "INDICATED", "r402", 402, "RULE-ALPHA-402", {
-  evidence: ["Last hit is older than threshold."],
-  raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "COUNTER_SAMPLES" },
-  counter: { hits: 19, firstHit: "2026-01-10T00:00:00Z", lastHit: "2026-03-01T00:00:00Z", hitSource: "mds", hitsCollectedAt: "2026-12-07T09:00:00Z", level: "old", windowKnown: false },
+const i10Old = makeInsight("i10-old", "I10", "SUPPORTED", "r402", 402, "RULE-ALPHA-402", {
+  evidence: ["Last hit predates the threshold at counter collection time."],
+  raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "NONE" },
+  counter: { hits: 19, firstHit: "2026-01-10T00:00:00Z", lastHit: "2026-03-01T00:00:00Z", hitSource: "mds", hitsCollectedAt: "2026-12-07T09:00:00Z", level: "old", thresholdDays: 180 },
 });
 
 // Queue 5: Broad scope (I6 + I13)
@@ -386,7 +386,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(strip.querySelector('[data-queue-card="all"]')).toHaveTextContent("18");
     expect(strip.querySelector('[data-queue-card="expired"]')).toHaveTextContent("Expired");
     expect(strip.querySelector('[data-queue-card="expired"]')).toHaveTextContent("2");
-    expect(strip.querySelector('[data-queue-card="expired"]')).toHaveTextContent("+1 expiring ≤ 14 d · +1 schedule unknown");
+    expect(strip.querySelector('[data-queue-card="expired"]')).toHaveTextContent("2 ended · 1 expiring ≤ 14 d · +1 schedule unknown");
     expect(strip.querySelector('[data-queue-card="disabled"]')).toHaveTextContent("Disabled");
     expect(strip.querySelector('[data-queue-card="disabled"]')).toHaveTextContent("3");
     expect(strip.querySelector('[data-queue-card="disabled"]')).toHaveTextContent("1 ≥ 90 d · 2 < 90 d or first-collection");
@@ -395,7 +395,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(strip.querySelector('[data-queue-card="shadowed"]')).toHaveTextContent("2 redundant · 1 conflict · 1 partial");
     expect(strip.querySelector('[data-queue-card="unused"]')).toHaveTextContent("Unused 180 d");
     expect(strip.querySelector('[data-queue-card="unused"]')).toHaveTextContent("2");
-    expect(strip.querySelector('[data-queue-card="unused"]')).toHaveTextContent("INDICATED · +11 hits missing");
+    expect(strip.querySelector('[data-queue-card="unused"]')).toHaveTextContent("by the manager's last-hit date · +11 no counter returned");
     expect(strip.querySelector('[data-queue-card="broad"]')).toHaveTextContent("Broad scope");
     expect(strip.querySelector('[data-queue-card="broad"]')).toHaveTextContent("2");
     expect(strip.querySelector('[data-queue-card="broad"]')).toHaveTextContent("1 broad (I6) · +1 I13 members");
@@ -484,8 +484,10 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     const { serverProposals } = mountTab();
     await screen.findByRole("region", { name: "Action queues" });
 
-    // Click 1: Expired queue card (defaults to "Already expired": 2 rules, leaving out i9Soon and i9Unknown)
+    // Click 1: Expired queue card (its default view lists every expired or expiring rule), narrowed to "Already expired": 2 rules, leaving out i9Soon and i9Unknown
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    expect(within(screen.getByRole("table", { name: "Policy insights" })).getAllByRole("row")).toHaveLength(4); // header + 2 ended + 1 expiring
+    fireEvent.click(document.querySelector<HTMLElement>('[data-subfilter="expired"]')!);
     const table = screen.getByRole("table", { name: "Policy insights" });
     expect(within(table).getAllByRole("row")).toHaveLength(3); // header + 2 already-expired rules
     expect(table).toHaveTextContent("#42 RULE-ALPHA-042");
@@ -575,6 +577,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     );
 
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-subfilter="expired"]')!);
     const table = screen.getByRole("table", { name: "Policy insights" });
     // Only 200 data rows (+1 header row = 201) are rendered on page 1
     expect(within(table).getAllByRole("row")).toHaveLength(201);
@@ -684,6 +687,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
 
     // Select all 2 already-expired rules (default Disable) -> Bulk set option to Delete
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-subfilter="expired"]')!);
     fireEvent.click(document.querySelector<HTMLElement>("[data-select-all-queue]")!);
     const bar = screen.getByRole("region", { name: "Sticky basket bar" });
     expect(bar.querySelector("[data-basket-summary]")).toHaveTextContent("2 Disable · 0 Delete");
@@ -723,7 +727,10 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     await screen.findByRole("region", { name: "Action queues" });
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="reorder"]')!);
 
-    // Default sub-filter: Proven no-change (SAFE + I5) = i7Safe + i5Merge (2 rows), excluding i7Inspection
+    // The default view lists every candidate (the card's count): i7Safe + i5Merge + i7Inspection
+    expect(within(screen.getByRole("table", { name: "Policy insights" })).getAllByRole("row")).toHaveLength(4);
+    // Proven no-change (SAFE + I5) = i7Safe + i5Merge (2 rows), excluding i7Inspection
+    fireEvent.click(document.querySelector<HTMLElement>('[data-subfilter="safe_no_change"]')!);
     const table = screen.getByRole("table", { name: "Policy insights" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(table).toHaveTextContent("#304 RULE-ALPHA-304 → above #20 RULE-ALPHA-020");

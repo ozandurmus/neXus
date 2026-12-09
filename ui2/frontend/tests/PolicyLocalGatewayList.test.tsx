@@ -123,13 +123,13 @@ it("prints a reason this build does not know as the word, and a missing time as 
 
 it("mounts under the missing-gateways sentence of the fleet view and fetches only after opening", async () => {
   const counts = { shadowed: 0, conflict: 0, disabled: 0, unused: 0, expired: 0, broad: 0, unknown: 0 };
-  const summary = { containers: [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", snapshotAt: "2026-11-23T08:00:00Z", state: "READY", rules: 9, counts }],
+  const summary = { containers: [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c1", containerName: "DOM-TANGO-01", snapshotAt: "2026-11-23T08:00:00Z", state: "READY", rules: 9, counts }],
     totals: counts, rules: 9, pending: 0, days: 90, haPairsCountedOnce: 0, haPairsDivergent: 0, haPairsUnknown: 0,
     localGateways: { cisco_asa: { enrolled: 6, listed: 3, noStoredConfiguration: 2, notReadable: 1 } } };
   expect(missingGatewaysSentence(summary.localGateways)).not.toBeNull();
   const fetchMock = vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(String(url).includes("local-gateways") ? READY : summary), { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
-  const rows = [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", collectedAt: "2026-11-23T08:00:00Z", policyIds: ["p1"], gateways: ["FW-TANGO-04"] }] as unknown as ContainerSummary[];
+  const rows = [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c1", containerName: "DOM-TANGO-01", collectedAt: "2026-11-23T08:00:00Z", policyIds: ["p1"], gateways: ["FW-TANGO-04"] }] as unknown as ContainerSummary[];
   render(<ThemeProvider theme={m3Theme}><PolicyHygieneFleet rows={rows} now={NOW} /></ThemeProvider>);
   const open = await screen.findByRole("button", { name: "Show which gateways" });
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes("local-gateways"))).toBe(false);

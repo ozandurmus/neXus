@@ -66,7 +66,7 @@ it("never draws a zero for a type the service could not evaluate: the chip says 
   expect(chips).not.toHaveTextContent(/I11 Unused object: 0/);
   expect(chips).not.toHaveTextContent(/I12 Duplicate objects: 0/);
   // A type listed with a rule count keeps its number; the block explains the rest.
-  expect(chips).toHaveTextContent("I10 Zero or old hits: 0");
+  expect(chips).toHaveTextContent("I10 No recent hit: 0");
   expect(chips).toHaveTextContent("I5 Merge candidate (adjacent rules): 1");
 
   const block = screen.getByRole("region", { name: "Not evaluated for this package" });
@@ -102,7 +102,7 @@ it("says an ASA package is not covered, not that nothing was found, and no longe
   mount({ vendor: "ASA", supported: false });
   const text = await screen.findByText(/Insights are available for Check Point and Palo Alto packages/);
   expect(text).toHaveAttribute("data-insights-supported", "false");
-  expect(text).toHaveTextContent("this package's vendor is not covered, so there is nothing to show; this is not a result of \"nothing found\".");
+  expect(text).toHaveTextContent("this package's vendor is not covered, so the Insights catalogue shows nothing; this is not a result of \"nothing found\".");
   expect(text).not.toHaveTextContent("not Check Point");
   expect(screen.queryByLabelText("Package counts")).toBeNull();
   expect(screen.queryByRole("region", { name: "Not evaluated for this package" })).toBeNull();
@@ -117,7 +117,7 @@ it.each([["ASA", "Cisco ASA"], ["FGT", "FortiGate"], ["XYZ", "XYZ"]])("a %s pack
 });
 
 it("shows the hit-counter intro verbatim before the page loads and for supported Check Point and Palo Alto packages", async () => {
-  const INTRO = "Insights read the stored policy and its stored hit counters.";
+  const INTRO = "Insights read the stored policy and the hit counters the management server returned";
   mount({ vendor: "ASA", supported: false });
   expect(screen.getByText(new RegExp(INTRO))).toBeInTheDocument();
   await screen.findByText(/Insights are not evaluated for Cisco ASA/);

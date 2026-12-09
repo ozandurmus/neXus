@@ -28,17 +28,17 @@ it("explains missing hit evidence without showing a zero", async () => {
   fireEvent.mouseOver(tile);
   expect(await screen.findByRole("tooltip")).toHaveTextContent("Hit evidence is missing from this snapshot.");
 });
-it("words usage honestly: UNKNOWN when missing, Not collected when null, Never at zero, partial without a time, stale and recent by age", () => {
+it("words usage as the manager returned it: UNKNOWN when missing, No counter returned when null, unused at zero hits with no last-hit date, partial without a time, stale and recent by age", () => {
   const now = new Date("2026-10-19T12:00:00Z");
   const base = { hits: 12, firstHit: null, lastHit: "2026-10-16T12:00:00Z", source: "device" as const, collectedAt: "2026-10-19T00:00:00Z", firewalls: [] };
   expect(usageWords({}, now)).toMatchObject({ hits: "UNKNOWN", lastHit: "UNKNOWN", state: "unknown" });
-  expect(usageWords({ hitCounts: null }, now)).toMatchObject({ hits: "Not collected", lastHit: "Not collected", state: "not-collected" });
-  // Zero hits is "none recorded", not "never": the counters' window is unknown unless the analysis says otherwise.
+  expect(usageWords({ hitCounts: null }, now)).toMatchObject({ hits: "No counter returned", lastHit: "No counter returned", state: "not-collected" });
+  // Zero hits and no last-hit date is the manager's own report: said plainly, no window guessed and no hedge.
   const none = usageWords({ hitCounts: { ...base, hits: 0, lastHit: null } }, now);
-  expect(none).toMatchObject({ hits: "0", lastHit: "None recorded", state: "never", window: "Counter window unknown" });
-  expect(none.detail).toContain("Counter window unknown"); expect(none.detail).not.toMatch(/never matched/i);
-  const windowed = usageWords({ hitCounts: { ...base, hits: 0, lastHit: null, level: "zero" }, hygiene: { counterWindow: "Counter window unknown; first hit is not a counter start." } as PolicyHygieneAssessment }, now);
-  expect(windowed.window).toBe("Counter window unknown; first hit is not a counter start"); expect(windowed.detail).toContain("level zero");
+  expect(none).toMatchObject({ hits: "0", lastHit: "No date returned", state: "never", window: "Counters as the management server reports them" });
+  expect(none.detail).toContain("The manager reports zero hits and no last-hit date"); expect(none.detail).not.toMatch(/window is unknown|not proven/i);
+  const windowed = usageWords({ hitCounts: { ...base, hits: 0, lastHit: null, level: "zero" }, hygiene: { counterWindow: "Counters as the management server reports them." } as PolicyHygieneAssessment }, now);
+  expect(windowed.window).toBe("Counters as the management server reports them"); expect(windowed.detail).toContain("level zero");
   expect(usageWords({ hitCounts: { ...base, level: "UNKNOWN" } }, now).detail).not.toContain("level");
   expect(usageWords({ hitCounts: { ...base, lastHit: null } }, now)).toMatchObject({ hits: "12", lastHit: "UNKNOWN", state: "partial" });
   expect(usageWords({ hitCounts: { ...base, hits: null, lastHit: null } }, now)).toMatchObject({ hits: "UNKNOWN", lastHit: "UNKNOWN", state: "partial" });
@@ -136,11 +136,11 @@ it("renders rule rows as chips with +N, negation, a Disabled word, expired and u
   expect(within(details).getAllByText(/Until 1 Oct 2026 23:59/).length).toBeGreaterThan(0);
   expect(within(details).getByText(/Owner, ticket and expiry are not recorded/)).toBeInTheDocument();
   expect(within(details).getByRole("button", { name: "Rule history" })).toBeInTheDocument();
-  fireEvent.click(within(details).getByRole("button", { name: "Open in Hygiene" })); expect(openHygiene).toHaveBeenCalledWith("");
+  fireEvent.click(within(details).getByRole("button", { name: "Open in Insights" })); expect(openHygiene).toHaveBeenCalledWith("");
   fireEvent.click(row);
   expect(screen.queryByRole("region", { name: "Rule 1 details" })).toBeNull();
 });
-it("shows Never and Not collected in the row and links flags to the Hygiene tab", () => {
+it("shows the manager's zero hits and No counter returned in the row and links flags to Insights", () => {
   const openHygiene = vi.fn();
   const never: PolicyRule = { ...rule, id: "never", number: 1, enabled: true, timeStatus: "always", hitCounts: { hits: 0, firstHit: null, lastHit: null, source: "mds", collectedAt: "2026-10-02T00:00:00Z", firewalls: [] },
     permissiveness: { level: "Unknown", reasons: ["Incomplete objects; assessment requires analysis"] },
@@ -149,12 +149,12 @@ it("shows Never and Not collected in the row and links flags to the Hygiene tab"
   const uncollected: PolicyRule = { ...rule, id: "uncollected", number: 2, enabled: null, hitCounts: null, permissiveness: undefined, source: { refs: ["0"], negated: false } };
   mount(ruleTable({ openHygiene, sections: [{ ...section, total: 2, rules: [never, uncollected] }], objects: new Map<string, PolicyObject>([...objects, ["0", { id: "0", name: "GRP-ALPHA-01", type: "address-group", status: "RESOLVED", members: ["1", "2", "3"] }]]) }));
   const first = screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" }), second = screen.getByRole("row", { name: "Rule 2: OBJ-RULE-01" });
-  expect(column(first, "hits")).toHaveTextContent("0 hits"); expect(column(first, "lastHit")).toHaveTextContent("No hits recorded");
+  expect(column(first, "hits")).toHaveTextContent("0 hits"); expect(column(first, "lastHit")).toHaveTextContent("no last-hit date returned");
   expect(usageBox(first)).toHaveAttribute("title", expect.stringContaining("90 d"));
   expect(usageBox(first)).toHaveAttribute("data-usage-state", "never");
   expect(column(first, "permissiveness")).toHaveTextContent("UNKNOWN"); expect(column(first, "permissiveness")).toHaveTextContent("Incomplete objects; assessment requires analysis");
   fireEvent.click(within(column(first, "hygiene")).getByRole("button", { name: "Unused" })); expect(openHygiene).toHaveBeenCalledWith("unused");
-  expect(column(second, "hits")).toHaveTextContent("Not collected"); expect(column(second, "lastHit")).toHaveTextContent("Not collected");
+  expect(column(second, "hits")).toHaveTextContent("No counter returned"); expect(column(second, "lastHit")).toHaveTextContent("No counter returned");
   expect(usageBox(second)).toHaveAttribute("title", expect.stringContaining("full refresh"));
   expect(column(second, "permissiveness")).toHaveTextContent("UNKNOWNNot assessed in this snapshot");
   expect(column(second, "name")).toHaveTextContent("Enabled UNKNOWN");
@@ -482,13 +482,13 @@ it("words uncollected hit counters by vendor: ASA and FortiGate say they are not
   const now = new Date("2026-11-30T00:00:00Z");
   for (const vendor of ["ASA", "FGT"]) {
     const words = usageWords({ hitCounts: null }, now, 90, vendor);
-    expect(words).toMatchObject({ hits: "Not collected", lastHit: "Not collected", state: "not-collected" });
+    expect(words).toMatchObject({ hits: "No counter returned", lastHit: "No counter returned", state: "not-collected" });
     expect(words.detail).toContain("not read in this phase"); expect(words.detail).toContain("usage findings stay UNKNOWN");
     expect(words.detail).not.toMatch(/full refresh/i);
   }
   expect(usageWords({ hitCounts: null }, now, 90, "ASA").detail).toContain("Cisco ASA hit counts");
   expect(usageWords({ hitCounts: null }, now, 90, "FGT").detail).toContain("FortiGate hit counts");
-  const old = "No hit counts are stored for this rule. A full refresh (incl. hit counts) collects them.";
+  const old = "The manager returned no counter for this rule. A full refresh (incl. hit counts) collects them.";
   for (const vendor of ["CP", "PAN", undefined]) expect(usageWords({ hitCounts: null }, now, 90, vendor).detail).toBe(old);
   expect(usageWords({ hitCounts: null }, now).detail).toBe(old);
   const hits = REASON_GROUPS.find(group => group.key === "hits")!;

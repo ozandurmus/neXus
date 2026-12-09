@@ -6,9 +6,9 @@ import { HYGIENE_SUMMARY_COLUMNS, type PolicyHygieneSummaryRowWithHa, type Polic
 const at = "2026-12-05T10:00:00Z";
 const counts = { shadowed: 1, conflict: 2, disabled: 3, unused: 4, expired: 5, broad: 6, unknown: 7 };
 const ready = (over: Partial<PolicyHygieneSummaryRowWithHa> = {}): PolicyHygieneSummaryRowWithHa => ({
-  sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01",
+  sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c1", containerName: "DOM-TANGO-01",
   snapshotAt: "2026-12-05T08:00:00Z", state: "READY", rules: 9, counts, ...over });
-const pendingRow: PolicyHygieneSummaryRowWithHa = { sourceId: "s2", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c2", containerName: "DOM-TANGO-02", snapshotAt: "2026-12-05T07:00:00Z", state: "PENDING" };
+const pendingRow: PolicyHygieneSummaryRowWithHa = { sourceId: "s2", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c2", containerName: "DOM-TANGO-02", snapshotAt: "2026-12-05T07:00:00Z", state: "PENDING" };
 const summary = (containers: PolicyHygieneSummaryRowWithHa[], over: Partial<PolicyHygieneSummaryWithHa> = {}): PolicyHygieneSummaryWithHa =>
   ({ containers, totals: counts, rules: 9, pending: 0, days: 90, ...over });
 /** The CSV as lines of cells (the synthetic names here carry no commas or quotes). */

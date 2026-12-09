@@ -762,30 +762,25 @@ public final class PolicyInsights {
     }
 
     /**
-     * I10. The stored counters carry no window start (design F9) and Check Point's aggregation of cluster members is not
-     * established (design section 3.3), so a zero or an old last hit is INDICATED. It is SUPPORTED only when a measured
-     * window of at least the threshold is supplied and no gap (missing target counters, invalid timestamp) was found:
-     * those gaps are UNKNOWN findings in the hygiene result, which produce no I10 at all. Palo Alto (design 3.3): the
-     * counter is the device-group sum over every target, and SUPPORTED additionally needs that every target answered
-     * ({@link PolicyHygiene#targetMissing}); the hygiene result already gives no {@code unused} finding otherwise.
+     * I10 (PO 2026-12-09, design section 9 item 2): the hygiene {@code unused} finding, read from the counter exactly as the
+     * management server returned it: the manager's last-hit date older than the threshold at collection time, or zero hits and
+     * no last-hit date. No counter window is measured or guessed, so the insight is SUPPORTED (dated runtime evidence of the
+     * manager) and needs nothing more; a rule whose counter was not returned (or lacks a target, Palo Alto) has no I10 and is
+     * counted as hits missing ({@link Report#notEvaluable()}).
      */
     private static void unused(PolicySnapshot snapshot, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays, List<Insight> out) {
         var meta = snapshot.metadata();
         var finding = a.findings().stream().filter(f -> f.findingClass().equals("unused")).findFirst();
         if (finding.isEmpty()) return;
-        Integer window = windowDays.get(rule.id());
-        boolean everyTarget = !"PAN".equals(meta.vendor()) || rule.hitCounts() != null && "device".equals(rule.hitCounts().source())
-            && !PolicyHygiene.targetMissing(snapshot, rule.hitCounts());
-        boolean known = window != null && window >= thresholdDays && everyTarget;
         var h = rule.hitCounts();
         Map<String, Object> counter = new LinkedHashMap<>();
         counter.put("hits", h == null ? null : h.hits()); counter.put("firstHit", h == null ? null : h.firstHit());
         counter.put("lastHit", h == null ? null : h.lastHit()); counter.put("hitSource", a.hitSource());
         counter.put("hitsCollectedAt", a.hitsCollectedAt()); counter.put("level", h == null ? null : h.level());
-        counter.put("counterWindow", a.counterWindow()); counter.put("windowDays", window); counter.put("windowKnown", known);
-        out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I10", rule.id()), "I10", known ? SUPPORTED : INDICATED, "package",
+        counter.put("thresholdDays", thresholdDays);
+        out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I10", rule.id()), "I10", SUPPORTED, "package",
             List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(),
-            SUPPORTED, known ? NONE : COUNTER_SAMPLES, List.of(), List.of(finding.get().evidence()), counter));
+            SUPPORTED, NONE, List.of(), List.of(finding.get().evidence()), counter));
     }
 
     /**

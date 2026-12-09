@@ -82,7 +82,7 @@ it("fleet counts: a known count links to its queue, an unknown count and a multi
   expect(unknown.href).toBeNull(); expect(unknown.text).toBe("UNKNOWN"); expect(unknown.reason).toBeTruthy();
   expect(fleetCountCell(3, "shadowed", null).href).toBeNull();
   const counts = { shadowed: 2, conflict: 0, disabled: 1, unused: 0, expired: 12, broad: 0, unknown: 0 };
-  const row = { sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", snapshotAt: "2026-11-23T08:00:00Z", state: "READY" as const, rules: 9 };
+  const row = { sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c1", containerName: "DOM-TANGO-01", snapshotAt: "2026-11-23T08:00:00Z", state: "READY" as const, rules: 9 };
   const summary: PolicyHygieneSummaryWithHa = { containers: [{ ...row, counts }, { ...row, containerId: "c2", counts: { ...counts, unused: undefined as never } }], totals: counts, rules: 18, pending: 0, days: 90 };
   render(<PolicyHygieneSummaryTable summary={summary} policyIdOf={(c) => c === "c1" ? "p1" : "p2"} />);
   const links = screen.getAllByRole("link");

@@ -68,6 +68,13 @@ public final class PolicyHygiene {
      * operator set; false for "Stored schedule has expired." and for anything else (null, a horizon outside the range).
      */
     public static boolean isExpiringEvidence(String evidence) { return evidence != null && EXPIRING_EVIDENCE.contains(evidence); }
+    /**
+     * The unused finding of a rule whose counter the manager returned with zero hits and no last-hit date (PO 2026-12-09, design
+     * section 9 item 2): unused by the manager's own counter, with no window guessed from the rule's age or from a counter reset.
+     */
+    public static final String ZERO_HITS_NO_LAST_HIT = "The manager reports zero hits and no last-hit date.";
+    /** What a rule's counter covers: nothing is inferred; the values are the ones the management server returned, with its own collection time. */
+    public static final String COUNTERS_AS_REPORTED = "Counters as the management server reports them.";
     private static final Set<String> FIXED_EVIDENCE = Set.of(
         "Rule is disabled.", "Enabled state is unknown.", "Stored schedule has expired.",
         "Schedule evidence is incomplete.", "Permissiveness cannot be established from resolved selectors.",
@@ -75,8 +82,7 @@ public final class PolicyHygiene {
         "Earlier enabled rule fully covers this match with a different action.", "Earlier enabled rule fully covers this match with the same action.",
         PolicyHygiene.INLINE_LAYER_COVER,
         "Hit counts were not collected or are invalid.", "Hit counts are missing for a target.", "Last-hit timestamp is invalid.",
-        "Zero-hit counter window is shorter than the threshold.", "Zero hits contradict a recorded last hit.",
-        "Zero collected hits; counter reset/window is unknown.", "Last-hit time was not collected.",
+        ZERO_HITS_NO_LAST_HIT, "Last-hit time was not collected.",
         "Last hit predates the threshold at counter collection time.", ASA_ACL_NOT_REFERENCED, ASA_ACL_USE_UNKNOWN);
     /** Every closed finding sentence, including the expiring sentence for each allowed horizon (the privacy passthrough list). */
     public static final Set<String> EVIDENCE;
@@ -91,8 +97,7 @@ public final class PolicyHygiene {
      */
     public static final Set<String> HIT_EVIDENCE = Set.of(
         "Hit counts were not collected or are invalid.", "Hit counts are missing for a target.", "Last-hit timestamp is invalid.",
-        "Zero-hit counter window is shorter than the threshold.", "Zero hits contradict a recorded last hit.",
-        "Zero collected hits; counter reset/window is unknown.", "Last-hit time was not collected.",
+        ZERO_HITS_NO_LAST_HIT, "Last-hit time was not collected.",
         "Last hit predates the threshold at counter collection time.");
     public record Finding(String findingClass, String severity, String evidence) {}
     public record Assessment(String shadowStatus, String shadowReason, String coveringRuleId,
@@ -813,8 +818,14 @@ public final class PolicyHygiene {
         return covering.action().equals(covered.action())
             && covering.extras().getOrDefault("inline-layer", List.of()).equals(covered.extras().getOrDefault("inline-layer", List.of()));
     }
+    /**
+     * The unused verdict from the counter exactly as the management server returned it (PO 2026-12-09, design section 9 item 2): a
+     * rule is unused when the manager's last-hit date is older than the threshold at counter collection time, or when the manager
+     * reports zero hits and no last-hit date. No counter window is guessed (no rule-age bound, no reset assumption). A counter the
+     * manager did not return, a target that did not answer, an unreadable date, or hits without any last-hit date stay UNKNOWN.
+     */
     private static String unused(PolicySnapshot snapshot, Rule rule, int days, List<Finding> findings) {
-        var h = rule.hitCounts(); String window = "Counter window unknown; first hit is not a counter start.";
+        var h = rule.hitCounts(); String window = COUNTERS_AS_REPORTED;
         if (h == null || h.hits() == null || h.hits() < 0 || parse(h.collectedAt()) == null) {
             findings.add(unknown("Hit counts were not collected or are invalid.")); return window;
         }
@@ -825,17 +836,10 @@ public final class PolicyHygiene {
         if (h.lastHit() != null && (last == null || last.isAfter(at))) {
             findings.add(unknown("Last-hit timestamp is invalid.")); return window;
         }
-        Instant newestCreation = h.firewalls().stream().map(f -> parse(f.createdAt())).filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
-        if (newestCreation != null) {
-            long age = Duration.between(newestCreation, at).toDays();
-            // Creation is only an upper bound: a later counter reset may shorten it further.
-            window = "Counter window unknown; bounded above by rule age: " + Math.max(0, age) + " days.";
-            if (h.hits() == 0 && age < days) { findings.add(unknown("Zero-hit counter window is shorter than the threshold.")); return window; }
-        }
-        if (h.hits() == 0 && last != null) findings.add(unknown("Zero hits contradict a recorded last hit."));
-        else if (h.hits() == 0) findings.add(finding("unused", "LOW", "Zero collected hits; counter reset/window is unknown."));
-        else if (last == null) findings.add(unknown("Last-hit time was not collected."));
-        else if (!last.isAfter(at.minus(Duration.ofDays(days)))) findings.add(finding("unused", "LOW", "Last hit predates the threshold at counter collection time."));
+        if (last != null) {
+            if (!last.isAfter(at.minus(Duration.ofDays(days)))) findings.add(finding("unused", "LOW", "Last hit predates the threshold at counter collection time."));
+        } else if (h.hits() == 0) findings.add(finding("unused", "LOW", ZERO_HITS_NO_LAST_HIT));
+        else findings.add(unknown("Last-hit time was not collected."));
         return window;
     }
     /**

@@ -42,9 +42,8 @@ const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule:
 
 import { expiringHorizonDays } from "../../auth/policyScheduleSettingsApi";
 import { SCHEDULE_PRESETS, schedulePresetLabels, schedulePresetSentences, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
-import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightsTab } from "./PolicyInsightsTab";
-import { parseInsightRuleKey, parseInsightsQueue } from "./policyInsightsDeepLink";
+import { insightsQueueForFinding, parseInsightRuleKey, parseInsightsQueue } from "./policyInsightsDeepLink";
 import { PolicyDomainTab } from "./PolicyDomainTabs";
 import { PolicyContainerPrompt } from "./PolicyContainerPrompt";
 import { PolicyHygieneFleet } from "./PolicyHygieneFleet";
@@ -253,11 +252,12 @@ const GATEWAYS_SHOWN = 3;
 const GATEWAYS_INLINE = 3;
 const vendorLabel = (vendor: string) => vendor === "PAN" ? "Panorama" : vendor === "CP" ? "MDS" : vendor === "ASA" ? "Cisco ASA" : vendor === "FGT" ? "FortiGate" : "Management server";
 
-type PolicyTab = "Rules & Containers" | "Objects" | "Hygiene" | "Insights";
+type PolicyTab = "Rules & Containers" | "Objects" | "Insights";
 /**
  * The four tabs in their two kinds (UI review 2026-11-05, C2; Argon R-16; module structure step 8b): browse the stored policy (the
- * rules, with the containers and their installation, and the objects, searchable across containers) and judge it (hygiene, with a
- * fleet summary until one container is open, and insights). The fifth tab, Changes, is not lost: it is Changes and install >
+ * rules, with the containers and their installation, and the objects, searchable across containers) and judge it (insights, with the
+ * fleet summary until one container is open). Hygiene is merged into Insights (PO 2026-12-09, design section 9 item 3): `?tab=hygiene`
+ * lands on Insights, one screen with one count per finding. The fifth tab, Changes, is not lost: it is Changes and install >
  * Policy rule revisions (`/m/policy/changes?view=policy`), and `?tab=changes` is rewritten there for good, the open policy kept.
  * The seven tabs of the 2026-10-18 layout are not lost either: Installation is a column and a section of Rules & Containers,
  * Lookup is Trace > Policy rule lookup (reached from the "Search in this policy" link), and Offline analysis is Rule object
@@ -265,10 +265,12 @@ type PolicyTab = "Rules & Containers" | "Objects" | "Hygiene" | "Insights";
  */
 export const POLICY_TAB_GROUPS: ReadonlyArray<{ readonly group: string; readonly tabs: readonly PolicyTab[] }> = [
   { group: "Browse", tabs: ["Rules & Containers", "Objects"] },
-  { group: "Judge", tabs: ["Hygiene", "Insights"] },
+  { group: "Judge", tabs: ["Insights"] },
 ];
-const POLICY_TAB_SLUG: Readonly<Record<PolicyTab, string>> = { "Rules & Containers": "rules", Objects: "objects", Hygiene: "hygiene", Insights: "insights" };
+const POLICY_TAB_SLUG: Readonly<Record<PolicyTab, string>> = { "Rules & Containers": "rules", Objects: "objects", Insights: "insights" };
 export function policyTabFromSlug(slug: string | null): PolicyTab {
+  // The old Hygiene address: redirected to the merged Insights screen.
+  if (slug === "hygiene") return "Insights";
   return (Object.entries(POLICY_TAB_SLUG).find(([, value]) => value === slug)?.[0] as PolicyTab | undefined) ?? "Rules & Containers";
 }
 
@@ -393,7 +395,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   // The tab is part of the address (a shared link opens on it); replaced, never pushed.
   const setTab = useCallback((next: PolicyTab) => { setTabState(next); writeUrlParams({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next], ...(next === "Insights" ? {} : { queue: null, insightRule: null }) }); }, []);
   // The Insights queue and rule filter are part of the address too (`queue=`, `insightRule=`); an unknown value is ignored, the tab opens on all insights.
-  const [insightsQueue] = useState(() => parseInsightsQueue(urlParam("queue")));
+  const [insightsQueue, setInsightsStart] = useState(() => parseInsightsQueue(urlParam("queue")));
+  // Bumped when a finding link (a rule's detail) opens Insights on a queue, so the tab opens afresh on it.
+  const [insightsOpens, setInsightsOpens] = useState(0);
   const [insightsRuleKey] = useState(() => parseInsightRuleKey(urlParam("insightRule")));
   const setInsightsQueue = useCallback((next: string) => writeUrlParams({ queue: next === "all" ? null : next }), []);
   const setInsightsRuleKey = useCallback((next: string) => writeUrlParams({ insightRule: next === "" ? null : next }), []);
@@ -405,7 +409,13 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const unusedSetting = useUnusedDaysSetting(!!selected), unusedDays = unusedSetting.days;
   const [hitDaysOverride, setHitDays] = useState<number | null>(null);
   const hitDays = hitDaysOverride ?? unusedDays;
-  const [hygieneClass, setHygieneClass] = useState("");
+  /** A rule's finding link: Insights opens on the queue that holds that finding class (shadowed and conflict are one queue). */
+  const openFinding = useCallback((findingClass: string) => {
+    const queue = insightsQueueForFinding(findingClass);
+    setInsightsStart(queue); setInsightsOpens(n => n + 1);
+    writeUrlParams({ queue: queue === "all" ? null : queue });
+    setTab("Insights"); setDrawer(null); drawerRequest.current++;
+  }, [setTab]);
   const [page, setPage] = useState(0);
   const resetPage = useCallback(() => setPage(0), []);
   const ruleSort = useServerTableSort({ onChange: resetPage });
@@ -917,17 +927,14 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             tab="Objects" metadata={objectMetadata} policies={catalog} />}
           {!objectMetadata && !loadingTree && !error && <PolicyContainerPrompt tab="Objects" now={now} open={openContainer} rows={policyRows} />}
         </>}
-        {tab === "Hygiene" && (selected || loadingTree || error
-          ? <PolicyHygieneTab key={`${selected}:${revision}:${hygieneClass}`} policy={selected} vendor={headerMetadata?.vendor} initialClass={hygieneClass} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
+        {tab === "Insights" && (selected || loadingTree || error
+          ? <PolicyInsightsTab key={`${selected}:${revision}:${insightsOpens}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
           : <>
-            {/* No container open: the fleet first (C2), then the containers to open. */}
+            {/* No container open: the fleet first (it was the Hygiene tab's opening view), then the containers to open. */}
             {!loadingTree && !error && <PolicyHygieneFleet rows={policyRows} now={now}
               open={(containerId, sourceId) => { const row = policyRows.find(r => r.containerId === containerId && r.sourceId === sourceId); if (row) openContainer(row); }} />}
-            <PolicyContainerPrompt tab="Hygiene" now={now} open={openContainer} rows={policyRows} />
+            <PolicyContainerPrompt tab="Insights" now={now} open={openContainer} rows={policyRows} />
           </>)}
-        {tab === "Insights" && (selected || loadingTree || error
-          ? <PolicyInsightsTab key={`${selected}:${revision}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
-          : <PolicyContainerPrompt tab="Insights" now={now} open={openContainer} rows={policyRows} />)}
         <Box role="tabpanel" aria-label="Rules & Containers" hidden={tab !== "Rules & Containers"} sx={{ display: tab === "Rules & Containers" ? "contents" : "none" }}>
         {/* Installation (C2): the old tab is a section of this one, opened on demand so its read is made only when asked for. */}
         {selected && objectMetadata && objectMetadata.vendor !== "ASA" && objectMetadata.vendor !== "FGT" && <Box component="section" aria-label="Installation" sx={{ mb: 1.5 }}>
@@ -1005,7 +1012,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
               <Box role="region" aria-label="Policy rulebase" ref={rulebase} sx={{ flexShrink: 0, minWidth: 0 }}>
                 <PolicyRuleTable key={data.metadata.id} sections={data.sections} collapsed={collapsed} scrollTop={scrollTop} viewportHeight={viewport} stickyTop={stickyTop}
                   metadata={data.metadata} objects={objects} openObject={openObject} openRuleId={id => void openRuleId(id)} sort={ruleSort} now={now} ledger={ruleLedger}
-                  openHygiene={findingClass => { setHygieneClass(findingClass); setTab("Hygiene"); setDrawer(null); drawerRequest.current++; }}
+                  openHygiene={openFinding}
                   selected={selectedRules} onSelect={id => setSelectedRules(previous => toggle(previous, id))}
                   toggle={id => setCollapsed(previous => toggle(previous, id))}
                   headerSelect={<Checkbox size="small" inputProps={{ "aria-label": "Select all" }} checked={data.total > 0 && selectedRules.size === data.total}
@@ -1031,7 +1038,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         {drawer?.rule && (drawer.detail || data) && <RuleDetailPanel key={drawer.rule.id} rule={drawer.rule} metadata={drawer.detail?.metadata ?? data!.metadata}
           section={drawer.detail?.section ?? data!.sections.find(section => section.rules.some(rule => rule.id === drawer.rule?.id))!}
           objects={drawer.detail ? new Map(drawer.detail.objects.map(o => [o.id, o])) : objects} openObject={id => void openObject(id, drawer.detail?.metadata.id ?? selected)} openRuleId={id => void openRuleId(id, 90, drawer.detail?.metadata.id ?? selected)}
-          openHygiene={findingClass => { setHygieneClass(findingClass); setTab("Hygiene"); setDrawer(null); drawerRequest.current++; }} now={now}
+          openHygiene={openFinding} now={now}
           ledger={(drawer.detail?.metadata.id ?? data?.metadata.id) === data?.metadata.id ? ruleLedger : undefined} />}
       </Box>
     </Drawer>

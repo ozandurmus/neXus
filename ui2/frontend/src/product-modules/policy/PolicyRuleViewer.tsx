@@ -152,8 +152,8 @@ export function SnapshotFreshnessChip({ at, now, sentence = true }: { at: string
 }
 
 export type UsageState = "unknown" | "not-collected" | "never" | "partial" | "stale" | "recent";
-export interface UsageWords { hits: string; lastHit: string; detail: string; state: UsageState; /** What the counters cover, as the analysis recorded it; "Counter window unknown" when it did not. */ window: string }
-export const COUNTER_WINDOW_UNKNOWN = "Counter window unknown";
+export interface UsageWords { hits: string; lastHit: string; detail: string; state: UsageState; /** Where the counters come from: as the management server reports them (no window is inferred). */ window: string }
+export const COUNTERS_AS_REPORTED = "Counters as the management server reports them";
 /** Cisco ASA and FortiGate hit counters are deferred (PO 2026-11-14 decision 7): no refresh collects them, so no text may promise one does. */
 const HITS_NOT_READ_VENDORS: Readonly<Record<string, string>> = { ASA: "Cisco ASA", FGT: "FortiGate" };
 /** The vendor's name when its hit counters are not read in this phase (Cisco ASA, FortiGate); undefined for every other vendor. */
@@ -162,17 +162,18 @@ const hitsCollectionSentence = (vendor?: string) => vendor && HITS_NOT_READ_VEND
   ? `${HITS_NOT_READ_VENDORS[vendor]} hit counts are not read in this phase, so a refresh will not add them; usage findings stay UNKNOWN.`
   : "A full refresh (incl. hit counts) collects them.";
 /**
- * The usage words of one rule. `hitCounts` missing is UNKNOWN; `null` is "Not collected"; 0 hits is "None recorded" (never
- * "never": the counters' window is unknown unless the analysis says otherwise); a count without a time is partial.
+ * The usage words of one rule, from the counter exactly as the management server returned it (design 2026-12-09 section 9 item 2).
+ * `hitCounts` missing is UNKNOWN; `null` is "No counter returned"; zero hits with no last-hit date is "unused" by the manager's own
+ * counter (no window is guessed); a count without a time is partial.
  */
 export function usageWords(rule: Pick<PolicyRule, "hitCounts" | "hygiene">, now: Date = new Date(), staleDays = 90, vendor?: string): UsageWords {
   const counts = rule.hitCounts;
-  const window = (rule.hygiene?.counterWindow || COUNTER_WINDOW_UNKNOWN).replace(/\.\s*$/, "");
+  const window = (rule.hygiene?.counterWindow || COUNTERS_AS_REPORTED).replace(/\.\s*$/, "");
   if (counts === undefined) return { hits: "UNKNOWN", lastHit: "UNKNOWN", detail: "Hit evidence is missing from this snapshot.", state: "unknown", window };
-  if (counts === null) return { hits: "Not collected", lastHit: "Not collected", detail: `No hit counts are stored for this rule. ${hitsCollectionSentence(vendor)}`, state: "not-collected", window };
+  if (counts === null) return { hits: "No counter returned", lastHit: "No counter returned", detail: `The manager returned no counter for this rule. ${hitsCollectionSentence(vendor)}`, state: "not-collected", window };
   const level = counts.level && counts.level !== "UNKNOWN" ? ` · level ${counts.level}` : "";
   const provenance = `${counts.source === "mds" ? "Management server counters" : "Firewall counters"}${level} · collected ${formatStamp(counts.collectedAt)} · ${window}.`;
-  if (counts.hits === 0 && !counts.lastHit) return { hits: "0", lastHit: "None recorded", detail: `No hits recorded in the counters; whether the rule was ever matched before the window is not proven. ${provenance}`, state: "never", window };
+  if (counts.hits === 0 && !counts.lastHit) return { hits: "0", lastHit: "No date returned", detail: `The manager reports zero hits and no last-hit date. ${provenance}`, state: "never", window };
   const hits = counts.hits == null ? "UNKNOWN" : counts.hits.toLocaleString("en-US");
   if (!counts.lastHit) return { hits, lastHit: "UNKNOWN", detail: `${counts.hits == null ? "Hit count not reported by the source" : "Last-hit time not reported by the source"}. ${provenance}`, state: "partial", window };
   const last = Date.parse(counts.lastHit);
@@ -500,7 +501,7 @@ export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), v
       {/* The shadow reason is already the card's own "UNKNOWN because" line; the `Shadowing: …` finding would only repeat it. */}
       {findings.filter(f => !(f.findingClass === "unknown" && f.evidence.startsWith("Shadowing: "))).map((f, i) => <Typography key={i} variant="caption" display="block" sx={{ mt: 0.5 }}>{f.findingClass === "unknown" ? "UNKNOWN because" : `${f.severity} · ${f.findingClass}:`} {f.evidence}</Typography>)}
       {!rule.hygiene && <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>Stored hygiene findings; UNKNOWN entries are evidence gaps</Typography>}
-      {openHygiene && <Button size="small" sx={{ mt: 0.5, p: 0, minWidth: 0 }} onClick={() => openHygiene(violations[0]?.findingClass ?? "")}>Open in Hygiene</Button>}
+      {openHygiene && <Button size="small" sx={{ mt: 0.5, p: 0, minWidth: 0 }} onClick={() => openHygiene(violations[0]?.findingClass ?? "")}>Open in Insights</Button>}
     </Box></Tooltip>
     <Tooltip title={zoneUnknown ? ZONE_UNKNOWN_STATUS_SENTENCE : (rule.schedules ?? []).map(scheduleLabel).join("; ") || (status === "always" ? "Unbounded schedule" : "schedule not collected")}><Box sx={cardSx} data-time-status-reason={zoneUnknown ? "TIMEZONE_UNKNOWN" : undefined}>
       <Typography component="span" sx={cardTitle}>Time / schedule</Typography>
@@ -558,7 +559,7 @@ export function unknownFlagWords(hygiene: PolicyHygieneAssessment | undefined): 
 function Badge({ badge, onOpen }: { badge: HygieneBadge; onOpen?: (findingClass: string) => void }) {
   const unknown = badge.severity === "UNKNOWN";
   const look = unknown ? { bgcolor: m3.scLow, color: m3.neutralInk, border: `1px solid ${m3.outline}` } : severitySx(badge.severity);
-  const title = `${unknown ? "UNKNOWN because" : `${badge.severity} ·`} ${badge.tip}${onOpen ? " · Open in Hygiene" : ""}`;
+  const title = `${unknown ? "UNKNOWN because" : `${badge.severity} ·`} ${badge.tip}${onOpen ? " · Open in Insights" : ""}`;
   return <Box component={onOpen ? "button" : "span"} type={onOpen ? "button" : undefined} onClick={onOpen ? () => onOpen(badge.key) : undefined} title={title} data-hygiene={badge.key}
     sx={{ display: "inline-flex", alignItems: "center", height: 20, px: 0.75, borderRadius: "6px", fontSize: 11, fontWeight: 600, lineHeight: 1, flex: "none", font: "inherit",
       ...look, cursor: onOpen ? "pointer" : undefined,
@@ -621,7 +622,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
         <Box component="span" data-field="hits" sx={{ display: "block", fontSize: 12.5, fontWeight: usage.state === "unknown" || usage.state === "not-collected" ? 600 : 500, fontVariantNumeric: "tabular-nums", color: usage.state === "unknown" || usage.state === "not-collected" ? m3.neutralInk : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {usage.hits}{usage.state === "never" || usage.state === "recent" || usage.state === "stale" || (usage.state === "partial" && usage.hits !== "UNKNOWN") ? " hits" : ""}</Box>
         <Box component="span" data-field="lastHit" sx={{ ...line2, color: tone, fontWeight: usage.state === "never" ? 600 : 400 }}>
-          {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? "No hits recorded" : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
+          {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? "no last-hit date returned" : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
       </Box>;
     } },
     { key: "seenInLogs", priority: 3, label: "Seen in logs (usage ledger)", short: SEEN_IN_LOGS_HEADER, sortable: false, width: showApplication ? "10%" : "11%", cell: rule => {

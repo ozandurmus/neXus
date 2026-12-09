@@ -22,37 +22,26 @@ function mount(summary: PolicyHygieneSummaryWithHa) {
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); vi.mocked(downloadText).mockClear(); });
 
-it("lists the top five UNKNOWN reasons with rule counts, '+N more', and the top three blocker reasons", async () => {
+it("does not print a second set of UNKNOWN reasons: the Insights engine owns them for Check Point and Palo Alto", async () => {
   mount({ ...base,
-    unknownReasons: { "zone or install-on coverage is unproven": 40, "earlier rule has unsupported constraints": 30, "negated selector": 20, "analysis budget": 10, "missing selector": 5, "unresolved object": 1, "zone evidence not collected": 1 },
-    blockerReasons: { "negated selector": 12, "unresolved object": 3, "missing selector": 2, "analysis budget": 1 } });
-  const box = await screen.findByLabelText("Why UNKNOWN");
-  expect(box).toHaveTextContent("zone or install-on coverage is unproven (40 rules)");
-  expect(box).toHaveTextContent("missing selector (5 rules)");
-  expect(box).toHaveTextContent("+2 more");
-  expect(box).not.toHaveTextContent("zone evidence not collected");
-  expect(box).toHaveTextContent("Behind an earlier rule that is itself UNKNOWN for: negated selector (12 rules); unresolved object (3 rules); missing selector (2 rules); +1 more");
-  expect(box).not.toHaveTextContent("analysis budget (1 rule)");
+    unknownReasons: { "zone or install-on coverage is unproven": 40, "negated selector": 20 },
+    blockerReasons: { "negated selector": 12 } });
+  await screen.findByText("Findings");
+  expect(screen.queryByLabelText("Why UNKNOWN")).toBeNull();
 });
-it("uses the singular for one rule and omits the blocker line when no blocker is named", async () => {
-  mount({ ...base, unknownReasons: { "negated selector": 1 } });
-  const box = await screen.findByLabelText("Why UNKNOWN");
-  expect(box).toHaveTextContent("negated selector (1 rule)");
-  expect(box).not.toHaveTextContent("Behind an earlier rule");
-  expect(box).not.toHaveTextContent("more");
-});
-it("renders nothing when the service sent no maps or no rule is UNKNOWN", async () => {
+it("says In Insights for the four columns the Insights engine owns on a Palo Alto row, and counts the rest", async () => {
   const first = mount(base);
   await screen.findByText("Findings");
-  await waitFor(() => expect(screen.getByLabelText("Hygiene fleet summary")).toHaveTextContent("UNKNOWN counted separately"));
-  expect(screen.queryByLabelText("Why UNKNOWN")).toBeNull();
-  expect(screen.getByLabelText("Hygiene fleet summary")).not.toHaveTextContent("0 rules");
+  const table = await screen.findByRole("table", { name: "Hygiene findings per container" });
+  for (const key of ["shadowed", "conflict", "broad", "unknown"]) expect(table.querySelectorAll(`[data-in-insights="${key}"]`).length).toBe(1);
+  // Only Disabled (1) is counted: the unknown 7 of this Palo Alto container is Insights' to count, so it is not in the findings sum.
+  expect(screen.getByLabelText("Hygiene fleet summary").querySelector('[data-kpi="Findings"]')).toHaveTextContent("1");
+  expect(screen.getByLabelText("Hygiene fleet summary")).toHaveTextContent("In Insights");
   first.unmount();
-  const zero = { ...counts, unknown: 0 };
-  mount({ ...base, totals: zero, unknownReasons: { "negated selector": 4 }, blockerReasons: { "negated selector": 2 } });
-  await screen.findByText("Findings");
-  await waitFor(() => expect(screen.getByLabelText("Hygiene fleet summary")).toHaveTextContent("rule findings across"));
-  expect(screen.queryByLabelText("Why UNKNOWN")).toBeNull();
+  const asa = { ...base, containers: [{ ...base.containers[0], vendor: "ASA" }] };
+  mount(asa);
+  const asaTable = await screen.findByRole("table", { name: "Hygiene findings per container" });
+  expect(asaTable.querySelectorAll("[data-in-insights]").length).toBe(0);
 });
 it("reasonList ranks by count then name and ignores empty or invalid counts", () => {
   expect(reasonList(undefined, 3)).toEqual({ shown: [], more: 0 });
