@@ -50,7 +50,7 @@ const NO_ACTIVE_VERSION = { state: "NO_ACTIVE_VERSION", state_text: "no active z
 
 /** A stored fleet hygiene summary that claims the ended / ending split; `ended` rules have an ended schedule. */
 const HYGIENE_WITH_SPLIT = (ended: number, asOf: string = NOW) => ({
-  containers: [{ sourceId: "s1", state: "READY" }], totals: { expired: ended }, rules: 10, pending: 0, days: 90,
+  containers: [{ sourceId: "s1", state: "READY" }], totals: { expired: ended }, rules: 10, pending: 0, days: 90, localGateways: {},
   expiredDetailTotals: { ended, expiring: 0, asOf, expiringHorizonDays: 14 },
 });
 
@@ -357,6 +357,51 @@ describe("Overview stale data and empty state", () => {
       const sched = (await screen.findByText("The policy hygiene summary could not be read")).closest("[data-attention]") as HTMLElement;
       expect(sched.getAttribute("data-attention")).toBe("unknown-schedules");
       expect(screen.queryByTestId("attention-empty")).toBeNull();
+    });
+
+    it("lists the gateway coverage row (rule 19) from the stored hygiene summary, as Watch, with its link and no name", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(NOW));
+      try {
+        const localGateways = {
+          cisco_asa: { enrolled: 4, listed: 2, noStoredConfiguration: 1, notReadable: 1 },
+          fortinet: { enrolled: 3, listed: 2, noStoredConfiguration: 0, notReadable: 1 },
+        };
+        stubWithControls(quiet(), [], { hygiene: { ...HYGIENE_WITH_SPLIT(0, NOW), localGateways } });
+        render(<SessionContext.Provider value={as(["Operations", "Policy"])}><OverviewScreen /></SessionContext.Provider>);
+        const gw = (await screen.findByText(/^3 enrolled Cisco ASA \/ FortiGate gateways are not in the policy counts: 1 has no stored configuration yet, 2 have a stored configuration that could not be read\.$/)).closest("[data-attention]") as HTMLElement;
+        expect(gw.getAttribute("data-attention")).toBe("policy-gateway-coverage");
+        expect(within(gw).getByText("Watch")).toBeInTheDocument();
+        expect(within(gw).getByText("Their policy is UNKNOWN, not 'no findings'.")).toBeInTheDocument();
+        expect(within(gw).getByRole("link", { name: /Open Policy hygiene/ })).toHaveAttribute("href", "?screen=policy&tab=hygiene");
+        expect(gw.querySelector("[data-where]")).toBeNull();
+        expect(screen.queryByTestId("attention-empty")).toBeNull();
+        expect(urls().filter((u) => u.startsWith("/api/v2/policy/hygiene-summary"))).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shows no gateway row and says so in the status line when the summary does not carry the coverage", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(NOW));
+      try {
+        stubWithControls(quiet(), [], { hygiene: { ...HYGIENE_WITH_SPLIT(0, NOW), localGateways: undefined } });
+        render(<SessionContext.Provider value={as(["Operations", "Policy"])}><OverviewScreen /></SessionContext.Provider>);
+        await screen.findByTestId("attention-empty");
+        expect(screen.queryByText(/not in the policy counts/)).toBeNull();
+        expect(screen.getByTestId("attention-source-notes").textContent).toContain("the gateway coverage is not available, so gateways missing from the policy counts are not counted");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reads no hygiene summary and shows no gateway row for a session without the policy module", async () => {
+      stubWithControls(overview({ estate: ESTATE } as Partial<OverviewView>), [], { hygiene: { ...HYGIENE_WITH_SPLIT(0), localGateways: { cisco_asa: { enrolled: 2, listed: 0, noStoredConfiguration: 2, notReadable: 0 } } } });
+      render(<SessionContext.Provider value={as(["Admin"], ["recovery"])}><OverviewScreen /></SessionContext.Provider>);
+      await screen.findByText("1 backup target has no stored backup");
+      expect(urls().some((u) => u.includes("/policy/hygiene-summary"))).toBe(false);
+      expect(screen.queryByText(/not in the policy counts/)).toBeNull();
     });
   });
 

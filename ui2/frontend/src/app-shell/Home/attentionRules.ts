@@ -8,7 +8,8 @@ import { plural } from "../../ui-kit/plural";
 import { failureCauseLabel } from "../../ui-kit/presenters";
 import { groupClusters, haReadinessItems } from "../../shared-domain/haReadinessSummary";
 import { parseZoneMatrixAttention, type ZoneMatrixAttentionSummary } from "./zoneMatrixAttention";
-import { parseEndedSchedules, parseIncidentsAttention, type EndedScheduleAttention, type IncidentAttention } from "./incidentScheduleAttention";
+import { coverageAsSummaryBlock, parseEndedSchedules, parseGatewayCoverage, parseIncidentsAttention, type EndedScheduleAttention, type GatewayCoverage, type IncidentAttention } from "./incidentScheduleAttention";
+import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
 import { formatStamp } from "../../ui-kit/time";
 
 /**
@@ -82,7 +83,7 @@ export type RuleKey =
   | "ha-not-ready" | "backup-missing" | "advisory-exploited" | "compliance-critical" | "advisory-critical-high"
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
-  | "failover-incident-open" | "policy-schedule-ended";
+  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage";
 
 export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules";
 
@@ -120,6 +121,8 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // default awaiting the Product Owner: the incident row is critical when an unresolved send blocks every failover, else serious.
   "failover-incident-open": { rank: 17, severity: "serious", module: "operations", plane: null, href: q({ screen: "operations" }), linkLabel: "Open failover incidents" },
   "policy-schedule-ended": { rank: 18, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene" },
+  // Enrolled ASA / FortiGate gateways missing from the policy counts (rule 19): Watch, an engineering default awaiting the Product Owner.
+  "policy-gateway-coverage": { rank: 19, severity: "warning", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -241,6 +244,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "live-patch-missing": "Check Point devices without a Live Patch package", "ha-unknown": "HA clusters with UNKNOWN readiness",
   "change-unknown-actor": "changes without a known actor", "zone-matrix-violations": "rules that violate the zone matrix",
   "failover-incident-open": "open failover incidents", "policy-schedule-ended": "rules whose schedule has ended",
+  "policy-gateway-coverage": "enrolled Cisco ASA / FortiGate gateways missing from the policy counts",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
@@ -567,6 +571,19 @@ function endedScheduleRows(s: EndedScheduleAttention): AttentionRow[] {
     asOf, "analysed", { count: s.ended, detail: SCHEDULE_SCOPE })];
 }
 
+/**
+ * The gateway coverage row (design note rule 19): one row, never split by vendor, counting the enrolled Cisco ASA / FortiGate
+ * gateways that are not in the stored policy counts (no stored configuration yet, or one that could not be read). Counts only: no
+ * name, so the row is the same for a masked session. No "since": the answer carries no stamp for the coverage. None missing: no row.
+ */
+function gatewayCoverageRows(c: Extract<GatewayCoverage, { state: "read" }>): AttentionRow[] {
+  const m = missingGateways(coverageAsSummaryBlock(c));
+  if (m.total === 0) return [];
+  const r = row("policy-gateway-coverage", [], `${m.total} enrolled Cisco ASA / FortiGate ${m.total === 1 ? "gateway is" : "gateways are"} not in the policy counts: ${missingGatewayReasons(m)}.`,
+    null, "—", { count: m.total, detail: "Their policy is UNKNOWN, not 'no findings'." });
+  return [r];
+}
+
 function unknownRow(source: SourceKey, what?: string): AttentionRow {
   const s = UNKNOWN_SOURCE[source];
   return { key: `unknown-${source}`, module: s.module, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
@@ -689,7 +706,7 @@ export function buildAttention(
   if (x.schedules) {
     const read = x.schedules;
     let state: SourceRead<unknown>["state"] = read.state;
-    let note: string | undefined;
+    const notes: string[] = [];
     if (read.state === "ok") {
       const schedules = parseEndedSchedules(read.value);
       if (!schedules) {
@@ -697,11 +714,15 @@ export function buildAttention(
         rows.push(unknownRow("schedules"));
       } else {
         // A summary without the split is not a zero: no row, and the status line says the split is not available.
-        if (schedules.ended === null) note = "the schedule split is not available, so rules whose schedule has ended are not counted";
+        if (schedules.ended === null) notes.push("the schedule split is not available, so rules whose schedule has ended are not counted");
         rows.push(...guarded(["policy-schedule-ended"], () => endedScheduleRows(schedules)));
+        // The same body's gateway coverage (rule 19): absent or malformed is not a zero and not a row, only a status note.
+        const coverage = parseGatewayCoverage(read.value);
+        if (coverage.state === "read") rows.push(...guarded(["policy-gateway-coverage"], () => gatewayCoverageRows(coverage)));
+        else notes.push("the gateway coverage is not available, so gateways missing from the policy counts are not counted");
       }
     } else if (read.state === "failed") rows.push(unknownRow("schedules"));
-    sources.push({ key: "schedules", label: UNKNOWN_SOURCE.schedules.label, state, ...(note ? { note } : {}) });
+    sources.push({ key: "schedules", label: UNKNOWN_SOURCE.schedules.label, state, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) });
   }
   return { rows: rows.filter((r) => rowAllowed(r, permissions, entitledModules)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
 }
