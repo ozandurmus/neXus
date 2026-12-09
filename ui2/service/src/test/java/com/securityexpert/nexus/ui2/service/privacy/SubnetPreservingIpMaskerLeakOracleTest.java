@@ -763,16 +763,29 @@ class SubnetPreservingIpMaskerLeakOracleTest {
     }
 
     /**
-     * OBSERVED, not decided by the javadoc: a literal that starts with "::" glued to a label by one colon reads as
-     * "label::" (the scope operator the scanner skips on purpose), so the IPv6 part is left; an embedded dotted IPv4
-     * tail is still masked by the IPv4 pass. Pinned so a later change is visible.
+     * PROVEN (M-09, Q9 option A, reading sheet 2026-11-29): a literal that starts with "::" glued to a label by exactly
+     * three colons is masked; the label and its one colon stay, like the spaced form. Two colons after a label stay a
+     * scope operator (see the look-alike regressions below).
      */
     @Test
-    void ipv6_OBSERVED_labelGluedToLeadingDoubleColonLiteralIsReadAsScopeOperator() {
+    void ipv6_labelGluedToLeadingDoubleColonLiteralByThreeColonsIsMasked() {
         SubnetPreservingIpMasker m = masker(KEY_SEED);
-        assertThat(m.maskText("peer:::2001:db8:7")).isEqualTo("peer:::2001:db8:7");
-        assertThat(m.maskText("peer:::ffff:192.0.2.33")).doesNotContain("192.0.2.33");
         assertThat(m.maskText("peer: ::2001:db8:7")).isEqualTo("peer: " + REDACTED);
+        assertThat(m.maskText("peer:::2001:db8:7")).isEqualTo("peer:" + REDACTED);
+        assertThat(m.maskText("peer:::ffff:192.0.2.33")).doesNotContain("192.0.2.33");
+        assertThat(m.maskText("peer:::ffff:192.0.2.33")).startsWith("peer:");
+        assertThat(m.maskText("src:::5")).isEqualTo("src:" + REDACTED);
+        assertThat(m.maskText("a:::abcd%eth0")).isEqualTo("a:" + REDACTED + "%eth0");
+        assertThat(m.maskText("route a:::abcd%eth0 up")).isEqualTo("route a:" + REDACTED + "%eth0 up");
+        // a ":::" run that holds no valid literal, or four colons, is left as it was
+        assertThat(m.maskText("x:::zzz")).isEqualTo("x:::zzz");
+        assertThat(m.maskText("peer::::2001:db8:7")).isEqualTo("peer::::2001:db8:7");
+        // same text twice, and in reverse order, gives the same answer
+        String first = m.maskText("peer:::2001:db8:7");
+        String other = m.maskText("src:::5");
+        assertThat(masker(KEY_SEED).maskText("src:::5")).isEqualTo(other);
+        assertThat(masker(KEY_SEED).maskText("peer:::2001:db8:7")).isEqualTo(first);
+        assertThat(m.maskText("peer:::2001:db8:7")).isEqualTo(first);
     }
 
     /**
@@ -794,6 +807,13 @@ class SubnetPreservingIpMaskerLeakOracleTest {
         // what must stay: loopback, unspecified, times, MAC addresses, C++ scopes, trailing-colon look-alikes
         assertThat(m.maskText("lo ::1 any :: at 12:30: ok mac aa:bb:cc:dd:ee:ff: std::vector: ns::Foo"))
                 .isEqualTo("lo ::1 any :: at 12:30: ok mac aa:bb:cc:dd:ee:ff: std::vector: ns::Foo");
+        // the same look-alikes, one by one, plus the two-colon label forms next to the three-colon rule
+        for (String same : List.of("ns::Foo", "std::vector:", "label::name", "lo ::1", "any ::", "12:30:",
+                "aa:bb:cc:dd:ee:ff:", "x:::zzz")) {
+            assertThat(m.maskText(same)).as(same).isEqualTo(same);
+        }
+        // "a::b" is a valid literal by its shape and was masked before the three-colon rule; it still is
+        assertThat(m.maskText("a::b")).isEqualTo(REDACTED);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

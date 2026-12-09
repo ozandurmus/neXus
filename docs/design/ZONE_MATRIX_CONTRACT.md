@@ -888,3 +888,25 @@ ZM-1 to ZM-42 stay true unchanged. Each row below is `PLANNED` until the deliver
 
 Synthetic examples for the fixtures of these rows use names like `FW-TANGO-04` and addresses from `192.0.2.0/24` and
 `198.51.100.0/24` only.
+
+## Amendment 2026-12-09 (gateway object reason)
+
+Ratification source: Product Owner decision of 2026-11-30 22:10, recorded in the refill text of that day: "CP gateway
+object no-completion -> contract amendment + fixed UNKNOWN reason after AFD-1". AFD-1 and AFD-2 are on main. No earlier
+text of this contract is changed; the status line stays FROZEN, revision 2, and the frozen text of 5.4 stays in place.
+
+The NOT_EVALUABLE vocabulary of 5.4 gains one fixed reason: "gateway object address list not marked complete". It is
+given to a rule whose address cell names a Check Point gateway or cluster object (`gateway`, `simple-gateway`,
+`simple-cluster`, `checkpoint-host`, `cluster-member`) that is resolved, has no members, and carries no stored
+`gateway-addresses: complete` marker (or carries a conflicting `gateway-addresses` value). Until this amendment such a
+rule read "dynamic or unsupported object type", which sent the operator to look for a dynamic object; the object is not
+dynamic, its address list is not proven complete. The sentence is the same sentence the policy side already uses
+(`PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE`, shown in the Rule viewer as "Gateway object addresses not complete").
+
+No outcome, flag or limitation sentence changes: the rule stays NOT_EVALUABLE with a reason, no rule becomes a
+VIOLATION or COMPLIANT, and no flag is added or removed. A gateway object with the complete marker, a gateway object
+with members and an unparseable address keep their present results and reasons. The sentence travels unchanged through
+the source and destination bounds, the NAT views, the rule outcome, the Violations and Coverage tabs and the reason
+filter; the evidence report prints it as it prints the other reasons, and the masked projection (aiview) carries it
+unchanged, since it is a fixed sentence and never a name. No device command, gate row, migration or setting is involved.
+Automated validation only (`ZoneMatrixCpGatewayObjectReasonTest`).

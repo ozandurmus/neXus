@@ -254,7 +254,8 @@ public class SubnetPreservingIpMasker {
      * null. Unlike {@link #findIpv6Candidate} (the strict scanner proven against the former pattern) this one is built
      * to fail closed: a literal glued to a label ({@code peer:2001:db8::1}, {@code src:2001:db8::1}) or to a trailing
      * letter, and one that ends in a dotted IPv4 ({@code 2001:db8::192.0.2.33}), are found too. A run that follows a word
-     * character gives up the glued label up to its first colon; a run that follows a dot is never a literal (it is the
+     * character gives up the glued label up to its first colon (a label glued to a "::"-leading literal by exactly three
+     * colons, {@code peer:::2001:db8:7}, starts the literal at the second colon); a run that follows a dot is never a literal (it is the
      * tail of an IPv4 or a version). The caller still checks the shape with {@link #isIpv6Literal}. One pass, no
      * backtracking.
      */
@@ -271,20 +272,29 @@ public class SubnetPreservingIpMasker {
                 i++;
             }
             int start = runStart;
+            boolean glued = false;
             if (start > 0) {
                 char prev = text.charAt(start - 1);
                 if (prev == '.') {
                     continue;
                 }
-                if (isAsciiWordChar(prev)) {
-                    int c = start;
-                    while (c < i && text.charAt(c) != ':') {
-                        c++;
-                    }
-                    start = c + 1;
-                    if (start >= i || text.charAt(start) == ':') {
-                        continue; // no colon, or a "label::" scope operator
-                    }
+                glued = isAsciiWordChar(prev);
+            }
+            int c = start;
+            while (c < i && text.charAt(c) != ':') {
+                c++;
+            }
+            // A label glued to a literal that starts with "::" by exactly three colons ("peer:::2001:db8:7", M-09, Q9 A,
+            // PO reading sheet 2026-11-29): the first colon is the label's punctuation, the literal starts at the second
+            // one. Two colons ("label::name", "std::vector:") stay a scope operator; four or more are no literal.
+            boolean tripleGlue = c < i && (glued || c > start) && c + 2 < i && text.charAt(c + 1) == ':'
+                    && text.charAt(c + 2) == ':' && (c + 3 >= i || text.charAt(c + 3) != ':');
+            if (tripleGlue) {
+                start = c + 1;
+            } else if (glued) {
+                start = c + 1;
+                if (start >= i || text.charAt(start) == ':') {
+                    continue; // no colon, or a "label::" scope operator
                 }
             }
             boolean hexThenColon = false;

@@ -1102,6 +1102,11 @@ public final class ZoneMatrixPolicyBridge {
             if (!"RESOLVED".equals(o.status())) {
                 return AddressPart.fail("dynamic or unsupported object type");
             }
+            if (PolicyNormalization.Resolver.gatewayAddressListNotComplete(o)) {
+                // Amendment 2026-12-09 (gateway object reason): the address list is not proven complete; the object is
+                // not dynamic. Same sentence as the policy side; the outcome stays NOT_EVALUABLE.
+                return AddressPart.fail(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE);
+            }
             if ("any".equals(o.type())) {
                 return new AddressPart(
                         List.of(new IpRange(0, IPV4_MAX_LONG)),
@@ -1612,6 +1617,7 @@ public final class ZoneMatrixPolicyBridge {
             case "missing selector", "unresolved object" -> "unresolved object";
             case "group cycle or depth limit" -> "group cycle or depth limit";
             case "empty or dynamic group" -> "empty or dynamic group";
+            case PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE -> PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE;
             case "unsupported service constraint", "missing service values" -> "unsupported service constraint";
             case "unsupported port expression", "invalid port range" -> "unsupported port expression";
             case "IPv6 not evaluated" -> "IPv6 not evaluated";
@@ -1626,6 +1632,7 @@ public final class ZoneMatrixPolicyBridge {
             case "missing selector", "unresolved object" -> "unresolved object";
             case "group cycle or depth limit" -> "group cycle or depth limit";
             case "empty or dynamic group" -> "empty or dynamic group";
+            case PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE -> PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE;
             case "unsupported port expression", "invalid port range" -> "unsupported port expression";
             case "dynamic or unsupported object type" -> "dynamic or unsupported object type";
             default -> "unsupported service constraint";

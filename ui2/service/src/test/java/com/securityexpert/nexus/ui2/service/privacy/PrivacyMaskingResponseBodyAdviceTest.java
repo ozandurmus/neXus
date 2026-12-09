@@ -906,6 +906,15 @@ class PrivacyMaskingResponseBodyAdviceTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void masksAnIpv6LiteralGluedToALabelByThreeColons() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        Map<String, Object> result = (Map<String, Object>) advice.beforeBodyWrite(
+                Map.of("note", "peer:::2001:db8:7 unreachable"), null, null, null, serverRequest, null);
+        assertThat(result.get("note")).isEqualTo("peer:[REDACTED_IP] unreachable");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void leavesIpv6EndpointLookAlikesAsBefore() {
         when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
         List<String> lookAlikes = List.of("mac aa:bb:cc:dd:ee:ff", "mac 00:11:22:33:44:55", "at 12:30:45 today",

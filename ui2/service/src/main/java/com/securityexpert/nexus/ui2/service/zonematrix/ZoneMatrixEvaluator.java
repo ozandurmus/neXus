@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.zonematrix;
 
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.PolicyHygiene;
 import com.securityexpert.nexus.ui2.service.policy.ZoneMatrixPolicyBridge;
 import com.securityexpert.nexus.ui2.service.policy.ZoneMatrixPolicyBridge.*;
 import java.math.BigInteger;
@@ -89,6 +90,8 @@ public final class ZoneMatrixEvaluator {
             "inline layer cleanup not collected",
             "depends on user identity",
             "NAT translation unresolved",
+            // Amendment 2026-12-09 (gateway object reason): a Check Point gateway or cluster object whose address list is not marked complete.
+            PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE,
             // Amendment 2026-11-30, A.4 5.4: a FortiGate setting absent without a cited default (AF-12).
             ZoneMatrixPolicyBridge.FGT_DEFAULT_UNPROVEN);
 
