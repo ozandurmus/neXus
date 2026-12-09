@@ -12,7 +12,7 @@ import { m3Theme } from "../src/theme/m3Theme";
  * Administration > Notifications and logging > Fleet log findings (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 3.4 and 9).
  * Synthetic data only: opaque template ids, vocabulary forms and FW-TANGO-NN pseudonyms, never a log line.
  */
-const api = vi.hoisted(() => ({ list: vi.fn(), masked: vi.fn() }));
+const api = vi.hoisted(() => ({ list: vi.fn(), masked: vi.fn(), suppressions: vi.fn(), create: vi.fn() }));
 
 vi.mock("../src/auth/logFleetFindingsApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/logFleetFindingsApi")>();
@@ -21,7 +21,7 @@ vi.mock("../src/auth/logFleetFindingsApi", async (importOriginal) => {
 vi.mock("../src/ui-kit/csv", async (original) => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
-  return { ...actual, responsesAreMasked: api.masked };
+  return { ...actual, responsesAreMasked: api.masked, getLogSuppressions: api.suppressions, createLogSuppression: api.create };
 });
 
 const T1 = `t${"1".padStart(31, "0")}`;
@@ -56,6 +56,18 @@ const okAnswer: LogFleetFindingsAnswer = {
   coverage_notes: [], fleet_findings: [finding({})],
 };
 
+const suppressionsAnswer = (may_write: boolean, suppressions: readonly object[]) =>
+  ({ suppressions, include: "active", counts: `${suppressions.length} active`, may_write });
+
+const activeSuppression = (device_ids: string[], over: Record<string, unknown> = {}) => ({
+  suppression_id: "s-1", rule_kind: "TEMPLATE", rule_key: T1, scope: "DEVICES", device_ids, state: "ACTIVE", reason: "known noise",
+  created_at: "2026-12-05T10:00:00Z", expires_at: "2026-12-19T10:00:00Z", revoked_at: null, revoke_reason: null, ...over,
+});
+
+const listed = (n: number) => Array.from({ length: n }, (_, i) => ({
+  device_id: `dev-${String(i + 1).padStart(3, "0")}`, hostname: `FW-TANGO-${String(i + 1).padStart(2, "0")}`, model: "model-A", first_day: "2026-11-18",
+}));
+
 function mount() {
   return render(<ThemeProvider theme={m3Theme}><LogFleetFindingsPanel /></ThemeProvider>);
 }
@@ -65,6 +77,8 @@ describe("LogFleetFindingsPanel", () => {
     vi.mocked(downloadText).mockReset();
     api.list.mockReset().mockResolvedValue(okAnswer);
     api.masked.mockReset().mockReturnValue(false);
+    api.suppressions.mockReset().mockResolvedValue(suppressionsAnswer(false, []));
+    api.create.mockReset().mockResolvedValue({ suppression: {} });
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -100,7 +114,7 @@ describe("LogFleetFindingsPanel", () => {
     expect(screen.getByTestId("fleet-evidence-age")).toHaveTextContent("catalog cat-3; newest indexed day 2026-11-19");
     expect(screen.getByTestId("fleet-more")).toHaveTextContent("+4 more (1 of 5 shown)");
     expect(screen.getByTestId("fleet-counts")).toHaveTextContent("n = distinct devices");
-    // read-only: no button acts, only the expander and Refresh
+    // nothing acts before a row is opened: only the expander and Refresh
     expect(screen.queryByRole("button", { name: /acknowledge|suppress|freeze|save/i })).toBeNull();
   });
 
@@ -193,6 +207,177 @@ describe("LogFleetFindingsPanel", () => {
     mount();
     expect(await screen.findByText(/Fleet log findings/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  describe("suppress the template on the listed devices (design 7.3)", () => {
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: `Show devices of ${T1}` }));
+      await screen.findByTestId(`fleet-detail-${T1}`);
+    };
+    const BUTTON = "Suppress this template on the listed devices";
+    const clickEnabled = async (name: string) => {
+      const button = screen.getByRole("button", { name });
+      await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+      fireEvent.click(button);
+    };
+    const fill = async (days = "14", reason = "vendor update outage") => {
+      fireEvent.click(await screen.findByRole("button", { name: BUTTON }));
+      fireEvent.change(screen.getByLabelText("Suppression days"), { target: { value: days } });
+      fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: reason } });
+      await clickEnabled("Review");
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
+    });
+
+    it("offers the button only when the server says the session may write, and says the counts stay", async () => {
+      api.suppressions.mockResolvedValue(suppressionsAnswer(false, []));
+      const first = mount();
+      await open();
+      await waitFor(() => expect(api.suppressions).toHaveBeenCalled());
+      expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+      first.unmount();
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      mount();
+      await open();
+      expect(await screen.findByRole("button", { name: BUTTON })).toBeInTheDocument();
+      expect(screen.getByTestId("fleet-suppress-note")).toHaveTextContent("Counts here stay as they are; the per-device findings leave the device chips.");
+    });
+
+    it("a masked session sees no button even when the answer says may_write", async () => {
+      api.masked.mockReturnValue(true);
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      mount();
+      await open();
+      await waitFor(() => expect(api.suppressions).toHaveBeenCalled());
+      expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+    });
+
+    it("a failed read of the suppression list shows UNKNOWN once and offers no button", async () => {
+      api.suppressions.mockRejectedValue({ status: 500, body: { error: "BOOM" } });
+      mount();
+      await open();
+      expect(await screen.findByTestId("fleet-suppression-unknown")).toHaveTextContent("suppression state UNKNOWN");
+      expect(screen.getAllByText("suppression state UNKNOWN")).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+      expect(screen.queryByTestId("fleet-device-suppressed")).toBeNull();
+    });
+
+    it("walks the two steps and posts exactly the rule key, the listed ids, the days and the reason", async () => {
+      api.list.mockResolvedValue({ ...okAnswer, fleet_findings: [finding({ devices_total: 2, devices_more: 0, devices_more_text: null })] });
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      mount();
+      await open();
+      await fill("7", "  vendor update outage  ");
+      const text = screen.getByTestId("fleet-suppress-confirm-text");
+      expect(text).toHaveTextContent("Suppress template update service <*> failed (" + T1 + ") on 2 devices for 7 days, until 2026-12-12?");
+      expect(text).toHaveTextContent("The findings stay created and counted and are listed under suppressed; they leave the chip and the open counts until the suppression expires or is revoked.");
+      expect(text).not.toHaveTextContent("not covered");
+      expect(api.create).not.toHaveBeenCalled();
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, [activeSuppression(["dev-001", "dev-002"])]));
+      await clickEnabled("Confirm suppression");
+      await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+      expect(api.create).toHaveBeenCalledWith({ rule_key: T1, device_ids: ["dev-001", "dev-002"], days: 7, reason: "vendor update outage" });
+      await waitFor(() => expect(screen.queryByTestId("fleet-suppress-form")).toBeNull());
+    });
+
+    it("sends at most 20 ids for 25 listed devices and says 5 further devices are not covered", async () => {
+      api.list.mockResolvedValue({ ...okAnswer, fleet_findings: [finding({ device_list: listed(25), devices: 25, devices_total: 25, devices_more: 0, devices_more_text: null })] });
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      mount();
+      await open();
+      await fill();
+      const text = screen.getByTestId("fleet-suppress-confirm-text");
+      expect(text).toHaveTextContent("on 20 devices");
+      expect(text).toHaveTextContent("5 further devices are not covered");
+      await clickEnabled("Confirm suppression");
+      await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+      const body = api.create.mock.calls[0][0] as { device_ids: string[]; rule_key: string };
+      expect(body.device_ids).toEqual(listed(20).map((d) => d.device_id));
+      expect(body.rule_key).toBe(T1);
+      await waitFor(() => expect(screen.queryByTestId("fleet-suppress-form")).toBeNull());
+    });
+
+    it("says how many devices are not covered when the server capped the list (devices_more > 0)", async () => {
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      mount();
+      await open();
+      await fill();
+      const text = screen.getByTestId("fleet-suppress-confirm-text");
+      expect(text).toHaveTextContent("on 2 devices");
+      expect(text).toHaveTextContent("50 further devices are not covered");
+      await clickEnabled("Confirm suppression");
+      await waitFor(() => expect(api.create).toHaveBeenCalledWith({ rule_key: T1, device_ids: ["dev-001", "dev-002"], days: 14, reason: "vendor update outage" }));
+      await waitFor(() => expect(screen.queryByTestId("fleet-suppress-form")).toBeNull());
+    });
+
+    it("shows the server's refusal and keeps the form", async () => {
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      api.create.mockRejectedValue({ status: 400, body: { error: "SUPPRESSION_DEVICES_TOO_MANY" } });
+      mount();
+      await open();
+      await fill();
+      await clickEnabled("Confirm suppression");
+      expect(await screen.findByRole("alert")).toHaveTextContent(/SUPPRESSION_DEVICES_TOO_MANY|too many/i);
+      expect(screen.getByRole("button", { name: "Confirm suppression" })).toBeEnabled();
+    });
+
+    it("refuses an empty reason and days out of range before the confirmation", async () => {
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      mount();
+      await open();
+      fireEvent.click(await screen.findByRole("button", { name: BUTTON }));
+      expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "x" } });
+      expect(screen.getByRole("button", { name: "Review" })).toBeEnabled();
+      fireEvent.change(screen.getByLabelText("Suppression days"), { target: { value: "91" } });
+      expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+    });
+
+    it("after success the named devices read 'suppressed until', the others nothing, and the counts do not change", async () => {
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, []));
+      mount();
+      await open();
+      expect(screen.queryByTestId("fleet-device-suppressed")).toBeNull();
+      const countsBefore = screen.getByTestId("fleet-counts").textContent;
+      const rowBefore = screen.getByTestId(`fleet-row-${T1}`).textContent;
+      await fill();
+      api.suppressions.mockResolvedValue(suppressionsAnswer(true, [
+        activeSuppression(["dev-001"], { expires_at: "2026-12-19T10:00:00Z" }),
+        activeSuppression(["dev-009"], { suppression_id: "s-2" }),
+        activeSuppression(["dev-002"], { suppression_id: "s-3", rule_key: `t${"2".padStart(31, "0")}` }),
+        activeSuppression(["dev-002"], { suppression_id: "s-4", state: "REVOKED" }),
+      ]));
+      await clickEnabled("Confirm suppression");
+      await waitFor(() => expect(within(screen.getByTestId("fleet-device-dev-001")).getByTestId("fleet-device-suppressed")).toHaveTextContent("suppressed until 2026-12-19"));
+      expect(within(screen.getByTestId("fleet-device-dev-002")).queryByTestId("fleet-device-suppressed")).toBeNull();
+      expect(screen.getAllByTestId("fleet-device-suppressed")).toHaveLength(1);
+      expect(screen.getByTestId("fleet-counts").textContent).toBe(countsBefore);
+      expect(screen.getByTestId(`fleet-row-${T1}`).textContent).toBe(rowBefore);
+      expect(api.list).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores an expired suppression and a cohort suppression when naming devices", async () => {
+      api.suppressions.mockResolvedValue(suppressionsAnswer(false, [
+        activeSuppression(["dev-001"], { expires_at: "2026-12-01T10:00:00Z" }),
+        activeSuppression([], { suppression_id: "s-5", scope: "COHORT" }),
+      ]));
+      mount();
+      await open();
+      await waitFor(() => expect(api.suppressions).toHaveBeenCalled());
+      expect(screen.queryByTestId("fleet-device-suppressed")).toBeNull();
+      expect(screen.queryByTestId("fleet-suppression-unknown")).toBeNull();
+    });
+
+    it("keeps the suppressed-until words for a masked session", async () => {
+      api.masked.mockReturnValue(true);
+      api.suppressions.mockResolvedValue(suppressionsAnswer(false, [activeSuppression(["dev-001"])]));
+      mount();
+      await open();
+      expect(await screen.findByTestId("fleet-device-suppressed")).toHaveTextContent("suppressed until 2026-12-19");
+    });
   });
 
   describe("CSV export of the shown rows", () => {

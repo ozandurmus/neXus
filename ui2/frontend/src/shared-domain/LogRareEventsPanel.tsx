@@ -12,12 +12,15 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import {
-  getLogRareTemplate, getLogRareTemplates, responsesAreMasked, type LogRareAnswer, type LogRareTemplate, type LogRareTemplateDetail,
+  getLogRareTemplate, getLogRareTemplates, getLogSuppressions, responsesAreMasked, type LogRareAnswer, type LogRareTemplate, type LogRareTemplateDetail,
+  type LogSuppressionsAnswer,
 } from "../auth/adminApi";
 import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
 import { downloadText } from "../ui-kit/csv";
+import { LogFleetSuppressControl } from "./LogFleetSuppressControl";
 import { LogTemplateExamples } from "./LogTemplateExamples";
 import { exportTitle, rareEventsCsv, rareEventsFileName } from "./logFindingsCsv";
+import { suppressedUntilByDevice, suppressedWord } from "./logSuppressionModel";
 import {
   devicesLine, evidenceAge, firstSeenWord, moreWord, scoreWord, stateTone, stateWord, trendTone, trendWord,
 } from "./logRareEventsModel";
@@ -29,9 +32,18 @@ import { MONO, m3 } from "../theme/m3Theme";
 
 const DAY_CHOICES = [1, 3, 7, 14, 28] as const;
 
-/** One template's detail: devices (capped, pseudonyms for aiview), per-day counts and the findings that cite it. */
+/**
+ * One template's detail: devices (capped, pseudonyms for aiview), per-day counts and the findings that cite it. The suppression list
+ * is read once per open detail: it gives each listed device its "suppressed until" word and says whether this session may suppress
+ * (the server's `may_write`; a failed read means "not offered" and "suppression state UNKNOWN", never "may write" or "not suppressed").
+ * Suppressing is not offered to the masked (aiview) persona, which sees the words only. A suppressed template stays listed and counted.
+ */
 function TemplateDetail({ templateId, days }: { readonly templateId: string; readonly days: number }) {
   const { data, error } = useFetchOnMount(() => getLogRareTemplate(templateId, days), describeApiError);
+  const suppressions = useFetchOnMount<LogSuppressionsAnswer>(() => getLogSuppressions(), describeApiError);
+  const readable = suppressions.data !== null && suppressions.error === null;
+  const until = readable && suppressions.data ? suppressedUntilByDevice(suppressions.data.suppressions, templateId, Date.now()) : null;
+  const mayWrite = readable && suppressions.data?.may_write === true && !responsesAreMasked();
   if (error) return <Typography role="alert" variant="body2" sx={{ color: m3.error }}>{error}</Typography>;
   if (!data) return <Typography role="status" variant="body2">Loading the template…</Typography>;
   const t: LogRareTemplateDetail | null = data.template;
@@ -48,11 +60,21 @@ function TemplateDetail({ templateId, days }: { readonly templateId: string; rea
           {`Devices that carried it (${t.devices_total})`}
         </Typography>
         <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap data-testid="rare-devices">
-          {t.device_list.map((d) => (
-            <StatusChip key={d.device_id} tone="neutral" dense label={d.hostname ?? d.device_id} title={d.device_id} />
-          ))}
+          {t.device_list.map((d) => {
+            const word = until ? suppressedWord(d, until) : null;
+            return (
+              <Stack key={d.device_id} direction="row" spacing={0.5} alignItems="center" data-testid={`rare-device-${d.device_id}`}>
+                <StatusChip tone="neutral" dense label={d.hostname ?? d.device_id} title={d.device_id} />
+                {word && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }} data-testid="rare-device-suppressed">{word}</Typography>}
+              </Stack>
+            );
+          })}
           {t.devices_more > 0 && <Typography variant="caption" data-testid="rare-devices-more">{t.devices_more_text ?? `+${t.devices_more} more`}</Typography>}
         </Stack>
+        {suppressions.error && (
+          <Typography variant="caption" sx={{ color: m3.onSurfaceVar }} data-testid="rare-suppression-unknown">suppression state UNKNOWN</Typography>
+        )}
+        {mayWrite && <Box sx={{ mt: 0.75 }}><LogFleetSuppressControl template={t} onDone={suppressions.refresh} /></Box>}
       </Box>
       <Box>
         <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }}>Lines per device-local day (lines counted, devices that counted them)</Typography>
@@ -126,7 +148,8 @@ function RareRow({ t, days }: { readonly t: LogRareTemplate; readonly days: numb
 /**
  * Administration > Notifications and logging > Rare log events (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 9 and 10;
  * `GET /api/v2/log-templates`, CLI `log-templates` / `log-template`). The templates that only a few devices carried in the last
- * days, by their highest layer B score. Read-only: nothing here acts, and a template's line is read only through the masked viewer.
+ * days, by their highest layer B score. The list acts on nothing (a template's line is read only through the masked viewer); the one action is in a
+ * template's detail: suppressing it on the devices the detail lists, offered to a session the server lets write (design section 7.3).
  *
  *  - Every figure says what it counts (see the counts line) and the age of the evidence is the frozen catalog version and the
  *    newest indexed day.
@@ -155,7 +178,7 @@ function RareEvents({ days, source, onDays, onSource }: {
   return (
     <Stack spacing={2} sx={{ maxWidth: 1100 }} data-testid="log-rare-events-panel">
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-        Log templates that only a few devices carried in the last days: a new vendor message, a failing update service or a one-off hardware state. Read-only.
+        Log templates that only a few devices carried in the last days: a new vendor message, a failing update service or a one-off hardware state. Nothing here changes a device; a security administrator can suppress a template on the devices its detail lists.
       </Typography>
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         <TextField select size="small" label="Window" value={days} onChange={(e) => onDays(Number(e.target.value))} sx={{ minWidth: 150 }}
