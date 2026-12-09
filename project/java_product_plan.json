@@ -501,6 +501,7 @@
     "aiview_masking_leak_audit__live_probe": "java_debt",
     "aiview_masking_leak_audit__read_model_po": "java_debt",
     "zone_matrix_delivery__bank_inputs": "java_feature",
+    "zone_matrix_step_4b2__coverage_run_follow": "java_feature",
     "zone_matrix_delivery__zm28_reading": "java_feature",
     "zone_matrix_delivery__exception_record": "java_feature",
     "zone_matrix_delivery__real_env_checklist": "java_feature",
