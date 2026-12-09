@@ -26,6 +26,7 @@ import { Timestamp } from "../../ui-kit/Timestamp";
 import { m3, MONO } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";
+import { FOLLOW_CAP_SENTENCE, FOLLOW_INTERVAL_MS, useScriptRunFollow } from "./scriptRunFollow";
 import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
 import {
   outputExpiredSentence,
@@ -76,6 +77,7 @@ export function ScriptRunsSection({
   isMasked,
   externalRun,
   outputRetentionDays = null,
+  onRunFinished,
 }: {
   readonly script: ScriptSummary;
   readonly canRun: boolean;
@@ -85,6 +87,8 @@ export function ScriptRunsSection({
   readonly externalRun: ScriptRunSummary | null;
   /** The stored output retention in days; null while unknown (the expired sentence then names no number). */
   readonly outputRetentionDays?: number | null;
+  /** Called once when a run this section followed reaches a final state (the list refreshes its "Last run" column). */
+  readonly onRunFinished?: () => void;
 }) {
   const [runs, setRuns] = useState<readonly ScriptRunSummary[]>([]);
   const [runsLoading, setRunsLoading] = useState(true);
@@ -99,8 +103,33 @@ export function ScriptRunsSection({
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [runFinishedNote, setRunFinishedNote] = useState<string | null>(null);
+
+  // A run in progress is followed: the history and the open detail are re-read until it is final (contract 3.3, 3.6).
+  const follow = useScriptRunFollow({
+    scriptId: script.script_id,
+    runs,
+    selectedRunId,
+    selectedRunDetail,
+    applyRuns: (next) => {
+      setRuns(next);
+      setRunsError(null);
+    },
+    applyDetail: (detail) => {
+      setSelectedRunDetail((prev) => (prev && prev.run_id === detail.run_id ? detail : prev));
+      setRunDetailError(null);
+    },
+    failRuns: setRunsError,
+    failDetail: setRunDetailError,
+    onRunFinished: (run) => {
+      setRunFinishedNote(`Run ${run.run_id} finished: ${runStatusPill(run).word}.`);
+      onRunFinished?.();
+    },
+  });
+  const { manualRead: followManualRead, restart: followRestart } = follow;
 
   const loadRuns = useCallback(async () => {
+    followManualRead();
     setRunsLoading(true);
     setRunsError(null);
     try {
@@ -111,9 +140,11 @@ export function ScriptRunsSection({
     } finally {
       setRunsLoading(false);
     }
-  }, [script.script_id]);
+  }, [script.script_id, followManualRead]);
 
   useEffect(() => {
+    setRuns([]);
+    setRunFinishedNote(null);
     setSelectedRunId(null);
     setSelectedRunDetail(null);
     setRunActionNote(null);
@@ -124,6 +155,7 @@ export function ScriptRunsSection({
   }, [loadRuns]);
 
   const inspectRun = useCallback(async (runId: string, fallback?: ScriptRunSummary) => {
+    followManualRead();
     setSelectedRunId(runId);
     if (fallback) setSelectedRunDetail(fallback);
     setRunDetailLoading(true);
@@ -138,15 +170,17 @@ export function ScriptRunsSection({
     } finally {
       setRunDetailLoading(false);
     }
-  }, []);
+  }, [followManualRead]);
 
   useEffect(() => {
     if (externalRun && externalRun.script_id === script.script_id) {
       setRunActionNote(`Submitted manual run ${externalRun.run_id} (v${externalRun.version}).`);
+      setRunFinishedNote(null);
+      followRestart();
       void loadRuns();
       void inspectRun(externalRun.run_id, externalRun);
     }
-  }, [externalRun, script.script_id, loadRuns, inspectRun]);
+  }, [externalRun, script.script_id, loadRuns, inspectRun, followRestart]);
 
   const canRunNow = !isMasked && canRun && runnerAvailable && script.enabled;
   const storedOutput = selectedRunDetail ? scriptRunStoredOutput(selectedRunDetail, isMasked, outputRetentionDays) : null;
@@ -159,6 +193,8 @@ export function ScriptRunsSection({
     try {
       const submitted = await runScriptNow(script.script_id);
       setRunActionNote(`Submitted manual run ${submitted.run_id} (v${submitted.version}).`);
+      setRunFinishedNote(null);
+      followRestart();
       await loadRuns();
       await inspectRun(submitted.run_id, submitted);
     } catch (err) {
@@ -244,6 +280,28 @@ export function ScriptRunsSection({
 
         {runActionError ? <Alert severity="error">{runActionError}</Alert> : null}
         {runActionNote ? <Alert severity="success">{runActionNote}</Alert> : null}
+        {runFinishedNote ? (
+          <Alert severity="info" data-testid="script-run-finished-note">
+            {runFinishedNote}
+          </Alert>
+        ) : null}
+        {follow.halted ? (
+          <Alert severity="warning" data-testid="script-run-follow-halted">
+            Stopped refreshing after a failed read. The states shown may be out of date; use Refresh runs.
+          </Alert>
+        ) : null}
+        {follow.capped ? (
+          <Alert severity="info" data-testid="script-run-follow-capped">
+            {FOLLOW_CAP_SENTENCE}
+          </Alert>
+        ) : null}
+        {follow.following ? (
+          <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="script-run-follow-line">
+            {follow.runInProgress
+              ? `Refreshing every ${FOLLOW_INTERVAL_MS / 1000} s while a run is in progress.`
+              : `Refreshing every ${FOLLOW_INTERVAL_MS / 1000} s until the run-end notification is recorded.`}
+          </Typography>
+        ) : null}
 
         {runsError ? (
           <Alert
