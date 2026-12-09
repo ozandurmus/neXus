@@ -792,6 +792,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "overview_attention__log_findings_row",
+      "category": "overview",
+      "title": "Home attention list: a row for devices with open log findings - done when the row shows on Home and the design note lists rule 20",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -129,7 +129,8 @@ class RouLedgerDayIntakeTest {
         assertEquals(8, daily(rows, Dimension.SERVICE, "port").flowCount());
         // ROU-L1: the registry row and the daily rows carry keys, counts and times; no gateway value, address, rule value or file text.
         var held = ledger.uploads.get(result.uploadId());
-        String everything = held.upload().toString() + held.daily();
+        // The upload id is a random UUID (it can contain any hex run, e.g. "198"); it is generated, not file content, so it is left out of the scan.
+        String everything = (held.upload().toString() + held.daily()).replace(result.uploadId(), "");
         for (String raw : List.of("192.0.2", "198.51.100", "GW-LOG", RULE_1, "src,dst", "198")) assertFalse(everything.contains(raw), raw);
         assertEquals(64, held.upload().digestSha256().length());
         assertEquals("actor-synth", ledger.actors.get(0));
