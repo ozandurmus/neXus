@@ -13,6 +13,7 @@ import { m3 } from "../../../theme/m3Theme";
 import { Hint, SectionTitle, panelSx } from "./zoneMatrixUi";
 import { stalenessHeadlineText } from "./ViolationsTab";
 import { runFailureWords } from "./zoneMatrixRunFailureWords";
+import { FOLLOW_CAPPED_TEXT, FOLLOW_LINE_TEXT, inProgressText, useRunFollow } from "./zoneMatrixRunFollow";
 import { coverageItemText } from "./coverageItemWords";
 import { StalenessThresholdControl } from "./StalenessThresholdControl";
 import { ALL_VENDORS, coverageVendorOptions, matchesCoverageVendor, showingText } from "./coverageVendorFilter";
@@ -63,6 +64,8 @@ function RunCell({ run, label }: { readonly run: SummaryRun | null; readonly lab
 export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }) {
   useEnsureSummary(summary);
   const { data } = summary;
+  const follow = useRunFollow(summary);
+  const { watchRun, clearFinished } = follow;
   const [inFlightPolicies, setInFlightPolicies] = useState<ReadonlySet<string>>(() => new Set());
   const [submissionNotice, setSubmissionNotice] = useState<string | null>(null);
   const [submissionError, setSubmissionError] = useState<readonly string[] | null>(null);
@@ -73,6 +76,7 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
   const triggerRun = useCallback(async (policyId: string) => {
     setSubmissionNotice(null);
     setSubmissionError(null);
+    clearFinished(policyId);
     setInFlightPolicies((prev) => {
       const next = new Set(prev);
       next.add(policyId);
@@ -85,6 +89,7 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
           ? `Run ${res.run_id} is already running (${res.state}). Stored findings update only after the run finishes COMPLETE.`
           : `Run ${res.run_id} queued (${res.state}). Stored findings update only after the run finishes COMPLETE.`,
       );
+      watchRun(policyId, res.run_id);
       summary.reload();
     } catch (err: unknown) {
       setSubmissionError(zoneErrorLines(err));
@@ -95,7 +100,7 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
         return next;
       });
     }
-  }, [summary]);
+  }, [summary, watchRun, clearFinished]);
 
   const columns: readonly DataColumn<SummaryPolicy>[] = useMemo(() => [
     {
@@ -211,6 +216,20 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
           <Alert severity="info" data-testid="zone-run-submission-notice">
             {submissionNotice}
           </Alert>
+        ) : null}
+        {follow.finished.map((n) => (
+          <Alert key={n.policyId} severity={n.terminal === "COMPLETE" ? "info" : "warning"} data-testid="zone-run-finished-notice">
+            {n.text}
+          </Alert>
+        ))}
+        {follow.following ? follow.foreignRunning.map((r) => (
+          <Alert key={r.run.run_id} severity="info" data-testid="zone-run-in-progress-notice">
+            {inProgressText(r, data.evaluated_at)}
+          </Alert>
+        )) : null}
+        {follow.following ? <Hint><span data-testid="zone-run-follow-line">{FOLLOW_LINE_TEXT}</span></Hint> : null}
+        {follow.capped ? (
+          <Alert severity="info" data-testid="zone-run-follow-capped">{FOLLOW_CAPPED_TEXT}</Alert>
         ) : null}
         {submissionError !== null ? (
           <Alert severity="error" data-testid="zone-run-submission-error">

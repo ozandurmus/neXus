@@ -1071,6 +1071,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__coverage_run_follow",
+      "category": "policy",
+      "title": "Zone matrix Coverage tab: after Run evaluation the tab follows the run and shows COMPLETE or FAILED without a manual reload - done when the tab re-reads the summary while a run is RUNNING and stops when none is",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
