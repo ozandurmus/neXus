@@ -1,3 +1,14 @@
+# TRUE STATE (module independence phase 2 step 5, 2026-12-09; the live facts are the orchestrator's, this change read no host):
+# the Deployment below says `replicas: 1`, but no ui2-script-runner Deployment exists live, because its two hand-made Secrets
+# (ui2-db-script-runner, ui2-script-runner-token) are not provisioned. From the code, the rollout path leaves it absent:
+#   - tools/delivery/module_deploy.py ensure_script_runner(): while a Secret is missing it applies only the non-Deployment
+#     objects of this file (ServiceAccounts, Role, RoleBinding, NetworkPolicies) and the target ends as
+#     "awaiting-broker-secrets", never as a failure;
+#   - tools/delivery/standalone_orchestrate.py settle_targets()/select_deploy_targets(): a workload with no Deployment is not
+#     "unreadable"; a plan that does not name it leaves it out and logs "skip script-runner (no live deployment)".
+# It would be CREATED (this file applied, replicas: 1) by the first ship that targets script-runner after BOTH Secrets exist,
+# so provisioning the Secrets (tools/delivery/script_runner_db_login.py) is the go-live act of the broker. Nothing here
+# changes how the file is applied.
 # Script Execution: the ui2-script-runner broker and the guard rails of the per-run execution pods
 # (docs/design/SCRIPT_EXECUTION_CONTRACT.md Amendment 2026-11-18 (b); review ops-scripts/reviews/script-s2-review-1118.md).
 #

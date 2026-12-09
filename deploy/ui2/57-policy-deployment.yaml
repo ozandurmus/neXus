@@ -28,6 +28,10 @@ metadata:
     app.kubernetes.io/part-of: nexus-ui2
     app.kubernetes.io/component: policy
 spec:
+  # Live truth (2026-12-09): the policy pod runs with one replica and owns its module_runtime_control row. module_deploy.py keeps the
+  # live count on every apply (render_manifest), so this 0 applies only to a first creation (a rebuild): the Deployment is created
+  # disabled by design and only module_deploy.py or the ownership transfer scales it. A rebuild therefore needs the policy unit
+  # scaled again (open item: docs/design/MODULE_INDEPENDENCE_PHASE2_2026_12_07.md, step 5 notes).
   replicas: 0
   strategy:
     type: Recreate
