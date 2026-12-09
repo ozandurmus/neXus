@@ -630,6 +630,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__ended_schedule_rules_list",
+      "category": "policy",
+      "title": "Zone matrix Evaluate tab: list the rules left out because their schedule ended - done when ZM-24's date is shown per rule",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
