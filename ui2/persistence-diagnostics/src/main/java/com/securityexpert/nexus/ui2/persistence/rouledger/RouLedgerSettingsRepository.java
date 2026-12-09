@@ -12,14 +12,31 @@ import java.util.Optional;
  */
 public interface RouLedgerSettingsRepository {
     /** The stored limits; {@code updatedAt} and {@code updatedBy} may be {@code null} on a hand-made row. */
-    record Settings(long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays, Instant updatedAt, String updatedBy) {}
+    record Settings(long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays, int unattributableToleranceBp,
+            int valueSetMaxEntries, int minValueSetDays, Instant updatedAt, String updatedBy) {
+        /** The tolerance in basis points (hundredths of a percent), the cap and the minimum days of today's behaviour. */
+        public static final int DEFAULT_TOLERANCE_BP = 0, DEFAULT_VALUE_SET_MAX_ENTRIES = 200, DEFAULT_MIN_VALUE_SET_DAYS = 30;
+
+        /** A row of the limits and the retention windows with the evidence thresholds at their defaults. */
+        public Settings(long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays, Instant updatedAt, String updatedBy) {
+            this(maxRows, maxBytes, valueSetRetentionDays, removalRetentionDays, DEFAULT_TOLERANCE_BP, DEFAULT_VALUE_SET_MAX_ENTRIES,
+                DEFAULT_MIN_VALUE_SET_DAYS, updatedAt, updatedBy);
+        }
+    }
 
     /** The settings row, or empty when it is missing (the service then uses the defaults). */
     Optional<Settings> read();
 
     /**
-     * Stores the limits and both retention windows in one audited statement ({@code trg_audit_rou_ledger_settings} writes the
-     * audit row) and returns what is stored.
+     * Stores the limits, both retention windows and the three evidence thresholds in one audited statement
+     * ({@code trg_audit_rou_ledger_settings} writes the audit row) and returns what is stored.
      */
-    Settings write(String actorFingerprint, long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays);
+    Settings write(String actorFingerprint, long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays,
+            int unattributableToleranceBp, int valueSetMaxEntries, int minValueSetDays);
+
+    /** The same write with the evidence thresholds at their defaults (a caller that does not know them). */
+    default Settings write(String actorFingerprint, long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays) {
+        return write(actorFingerprint, maxRows, maxBytes, valueSetRetentionDays, removalRetentionDays, Settings.DEFAULT_TOLERANCE_BP,
+            Settings.DEFAULT_VALUE_SET_MAX_ENTRIES, Settings.DEFAULT_MIN_VALUE_SET_DAYS);
+    }
 }

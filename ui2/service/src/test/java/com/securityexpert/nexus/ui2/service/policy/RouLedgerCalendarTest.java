@@ -117,6 +117,18 @@ class RouLedgerCalendarTest {
         assertEquals(0.1, (Double) out.get("degradedAboveRatio"), 1e-12);
     }
 
+    @Test void theDayWordFollowsTheSettingReadAtEachAnswerAndStaysMeasuredAtTheDefault() {
+        int[] toleranceBp = {0};
+        var live = new RouLedgerCalendar(ledger, clock, ZoneOffset.UTC, () -> toleranceBp[0] > 0
+            ? OptionalDouble.of(toleranceBp[0] / 10_000.0) : OptionalDouble.empty());
+        upload("up-1", 1, List.of("device-1"), 400, 1);
+        assertEquals("MEASURED", day(live.calendar(POLICY, targets, 35), 1).get("dayQuality"), "at the default the measured ratio is shown, no verdict");
+        toleranceBp[0] = 20;
+        assertEquals("DEGRADED", day(live.calendar(POLICY, targets, 35), 1).get("dayQuality"), "0.25 % is above 0.2 %");
+        toleranceBp[0] = 25;
+        assertEquals("MEASURED", day(live.calendar(POLICY, targets, 35), 1).get("dayQuality"), "exactly at the tolerance is not above it");
+    }
+
     @Test void aSealedDayIsStillListedWithItsGateways() {
         LocalDate day = today.minusDays(RouLedgerCalendar.MAX_DAYS - 1);
         var u = new Upload("up-sealed", POLICY, day, List.of("device-2"), "S1", "", "q1", "UTC", "0".repeat(64), Instant.parse("2026-10-01T10:00:00Z"), 20, 20, 0, 0, Map.of());

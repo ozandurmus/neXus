@@ -40,7 +40,7 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * day's log rows resolved to, L5; a gateway with no row that day is UNKNOWN, never covered) and the unattributable-row count of each upload. The registry holds no per-gateway breakdown of
  * unattributable rows, so an upload's count is charged to <em>every</em> gateway of that upload (the conservative reading of
  * 6.7: such a row could belong to any rule of any gateway the upload covers); the D9 tolerance, a ratio of an upload's rows,
- * defaults to zero until the installation setting exists. The snapshot is the one stored snapshot of the policy (a day is
+ * is the installation setting {@link LedgerEvidenceThresholds} (default 0 = any unattributable row), read at the start of each recompute. The snapshot is the one stored snapshot of the policy (a day is
  * attributed against the latest snapshot, 7.3): {@link SnapshotBasis#SNAPSHOT_IN_FORCE} when it was collected on or before the
  * day, {@link SnapshotBasis#SNAPSHOT_NEAREST} for a backfilled earlier day (D11) and when its collection time is unreadable.
  * The rule history (added or modified inside the day, first captures excluded) decides {@code RULE_CHANGED}; a change recorded
@@ -95,22 +95,35 @@ public class RouCoverageService {
     private final Snapshots snapshots;
     private final History history;
     private final RouLogSettingTable logTable;
-    private final double unattributableTolerance;
+    /** The unattributable-row tolerance in basis points, read at the start of each recompute (the operator setting, D9). */
+    private final java.util.function.IntSupplier toleranceBp;
 
+    /** Production: the tolerance is the installation setting (default 0 = any unattributable row), read per recompute. */
     @Autowired
-    public RouCoverageService(TransactionBoundary transactions, PolicyQueryService policies) {
+    public RouCoverageService(TransactionBoundary transactions, PolicyQueryService policies, RouLedgerSettingsService settings) {
         this(new JooqRouLedgerRepository(transactions), policies::find, historyOf(new PolicySnapshotRepository(transactions)),
-            new RouLogSettingTable(), 0.0);
+            new RouLogSettingTable(), () -> settings.evidence().toleranceBp());
+    }
+
+    /** A fixed tolerance as a ratio in [0, 1] (tests); it is held as whole basis points. */
+    public RouCoverageService(RouLedgerRepository repository, Snapshots snapshots, History history, RouLogSettingTable logTable,
+            double unattributableTolerance) {
+        this(repository, snapshots, history, logTable, fixed(unattributableTolerance));
     }
 
     public RouCoverageService(RouLedgerRepository repository, Snapshots snapshots, History history, RouLogSettingTable logTable,
-            double unattributableTolerance) {
+            java.util.function.IntSupplier toleranceBp) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
         this.history = Objects.requireNonNull(history, "history");
         this.logTable = Objects.requireNonNull(logTable, "logTable");
-        if (!(unattributableTolerance >= 0.0 && unattributableTolerance <= 1.0)) throw new IllegalArgumentException("tolerance is a ratio in [0, 1]");
-        this.unattributableTolerance = unattributableTolerance;
+        this.toleranceBp = Objects.requireNonNull(toleranceBp, "toleranceBp");
+    }
+
+    private static java.util.function.IntSupplier fixed(double ratio) {
+        if (!(ratio >= 0.0 && ratio <= 1.0)) throw new IllegalArgumentException("tolerance is a ratio in [0, 1]");
+        int bp = (int) Math.round(ratio * LedgerEvidenceThresholds.MAX_TOLERANCE_BP);
+        return () -> bp;
     }
 
     private static History historyOf(PolicySnapshotRepository repository) {
@@ -143,7 +156,7 @@ public class RouCoverageService {
             changedIds.add(change.ruleId());
         }
         SnapshotBasis basis = basisOf(snapshot, day);
-        RouCoverageEngine.DayEvidence evidence = evidence(uploads);
+        RouCoverageEngine.DayEvidence evidence = evidence(uploads, toleranceBp.getAsInt());
         String vendor = snapshot.metadata().vendor();
 
         Map<String, Integer> keyCount = new LinkedHashMap<>();
@@ -176,14 +189,12 @@ public class RouCoverageService {
      * gateway set is never a coverage source, PO decision 2026-11-30 22:10), and the unattributable rows charged to each
      * gateway of an upload above the tolerance. An enrolled gateway missing from the covered set is UNKNOWN for the day.
      */
-    private RouCoverageEngine.DayEvidence evidence(List<StoredUpload> uploads) {
+    private static RouCoverageEngine.DayEvidence evidence(List<StoredUpload> uploads, int toleranceBp) {
         Map<String, Long> unattributable = new LinkedHashMap<>();
         List<List<String>> covered = new ArrayList<>();
         for (StoredUpload upload : uploads) {
             covered.add(upload.coveredGateways());
-            boolean above = upload.unattributableCount() > 0
-                && (double) upload.unattributableCount() > unattributableTolerance * (double) upload.rowCount();
-            if (!above) continue;
+            if (!LedgerEvidenceThresholds.above(upload.unattributableCount(), upload.rowCount(), toleranceBp)) continue;
             for (String gateway : upload.gatewaySet()) unattributable.merge(gateway, upload.unattributableCount(), Long::sum);
         }
         return RouCoverageEngine.DayEvidence.of(covered, unattributable);

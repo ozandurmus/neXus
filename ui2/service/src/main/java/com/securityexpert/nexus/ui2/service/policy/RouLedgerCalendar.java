@@ -29,9 +29,11 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Target;
  * For each of the last N ledger days and each enrolled gateway of the policy (its targets): {@code COVERED} when at least one upload of the
  * day names the gateway in its gateway set; {@code UNKNOWN} when the day holds an upload but none names the gateway (the log carried no row
  * for it: never "covered with no traffic"); {@code NO_UPLOAD} when the day holds no upload at all. Per day also the uploads, rows,
- * unattributable rows and their ratio (decision D9): a measured count and ratio, never a verdict. A day is {@code DEGRADED} only when an
- * installation setting for the ratio exists and the ratio is above it; the product has no such setting yet (the value is set from the first
- * real month), so {@link #RouLedgerCalendar(TransactionBoundary, String)} wires none and every measured day reads {@code MEASURED}.
+ * unattributable rows and their ratio (decision D9): a measured count and ratio, never a verdict. A day is {@code DEGRADED} only when the
+ * installation setting of the unattributable-row tolerance ({@link LedgerEvidenceThresholds}, D9) is above its default of 0 and the day's ratio is
+ * above it; at the default the calendar shows the measured ratio only and every measured day reads {@code MEASURED}, as before the setting existed
+ * (the coverage words, which charge every unattributable row at tolerance 0, are unchanged by this). The setting is read at each answer, so a
+ * change applies to the next read of the calendar.
  *
  * <p>The answer is device ids, a presentation name beside each (masked for a masked viewer by the policy projection), counts, dates and
  * closed words. No gateway log value, alias or digest ever leaves this class. The day cut is the ledger time zone (D8).</p>
@@ -52,18 +54,27 @@ public class RouLedgerCalendar {
     private final RouLedgerRepository repository;
     private final Clock clock;
     private final ZoneId zone;
-    private final OptionalDouble degradedAboveRatio;
+    private final java.util.function.Supplier<OptionalDouble> degradedAboveRatioSource;
 
     @Autowired
-    public RouLedgerCalendar(TransactionBoundary transactions, @Value("${ui2.rou-ledger.time-zone:UTC}") String ledgerZone) {
-        this(new JooqRouLedgerRepository(transactions), Clock.systemUTC(), ZoneId.of(ledgerZone), OptionalDouble.empty());
+    public RouLedgerCalendar(TransactionBoundary transactions, @Value("${ui2.rou-ledger.time-zone:UTC}") String ledgerZone,
+            RouLedgerSettingsService settings) {
+        this(new JooqRouLedgerRepository(transactions), Clock.systemUTC(), ZoneId.of(ledgerZone), () -> {
+            int bp = settings.evidence().toleranceBp();
+            return bp > LedgerEvidenceThresholds.DEFAULT_TOLERANCE_BP ? OptionalDouble.of(bp / (double) LedgerEvidenceThresholds.MAX_TOLERANCE_BP)
+                : OptionalDouble.empty();
+        });
     }
 
     RouLedgerCalendar(RouLedgerRepository repository, Clock clock, ZoneId zone, OptionalDouble degradedAboveRatio) {
+        this(repository, clock, zone, () -> Objects.requireNonNull(degradedAboveRatio, "degradedAboveRatio"));
+    }
+
+    RouLedgerCalendar(RouLedgerRepository repository, Clock clock, ZoneId zone, java.util.function.Supplier<OptionalDouble> degradedAboveRatio) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.zone = Objects.requireNonNull(zone, "zone");
-        this.degradedAboveRatio = Objects.requireNonNull(degradedAboveRatio, "degradedAboveRatio");
+        this.degradedAboveRatioSource = Objects.requireNonNull(degradedAboveRatio, "degradedAboveRatio");
     }
 
     /** The requested number of days, kept inside 1 to {@link #MAX_DAYS}; null means the default. */
@@ -78,6 +89,7 @@ public class RouLedgerCalendar {
      */
     public Map<String, Object> calendar(String scope, List<Target> targets, int days) {
         int count = clampDays(days);
+        OptionalDouble degradedAboveRatio = degradedAboveRatioSource.get();
         LocalDate today = clock.instant().atZone(zone).toLocalDate();
         LocalDate oldest = today.minusDays(count - 1L);
 
@@ -139,7 +151,7 @@ public class RouLedgerCalendar {
         out.put("moreGateways", ordered.size() - shown);
         out.put("gateways", gateways);
         out.put("ledgerDays", ledgerDays);
-        // The ratio setting: none exists in the product yet, so no day is ever DEGRADED; the measured ratio is shown instead.
+        // The tolerance setting (D9): null while it is at its default of 0, so no day is DEGRADED and the measured ratio is shown instead.
         out.put("degradedAboveRatio", degradedAboveRatio.isPresent() ? degradedAboveRatio.getAsDouble() : null);
         out.put("timezone", zone.getId());
         return out;

@@ -1381,7 +1381,17 @@ public final class PolicyQueryService {
             }
         }
         return PolicyInsightsObservedNarrowerFacts.build(snapshot, high, PolicyInsightsObservedNarrowerFacts.Ledger.of(reads), valueSetSealers,
-            ledgerRuleKeys, java.time.LocalDate.now(ledgerClock));
+            ledgerRuleKeys, java.time.LocalDate.now(ledgerClock), minValueSetDays.getAsInt());
+    }
+    /** The minimum covered days I14 needs: the operator setting of the usage ledger (default 30), read at each evaluation. */
+    private volatile java.util.function.IntSupplier minValueSetDays = () -> LedgerEvidenceThresholds.DEFAULT_MIN_VALUE_SET_DAYS;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRouLedgerSettings(RouLedgerSettingsService settings) {
+        if (settings != null) this.minValueSetDays = () -> settings.evidence().minValueSetDays();
+    }
+    /** Test seam: the minimum covered days of I14. */
+    void useMinValueSetDays(java.util.function.IntSupplier days) {
+        this.minValueSetDays = Objects.requireNonNull(days);
     }
     /** The artefact-cipher sealer that opens the stored observed value sets; empty (the default) when the pod has no artefact key. */
     private volatile java.util.function.Supplier<Optional<com.securityexpert.nexus.ui2.persistence.rouledger.ObservedValueSetSealer>> valueSetSealers = Optional::empty;

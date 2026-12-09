@@ -126,6 +126,8 @@ public class RouLedgerDayIntake {
     /** The limits are read once at the start of each upload and kept for all of it: a setting changed mid-stream applies to the next upload. */
     private volatile Supplier<LedgerUploadLimits.Current> limits;
     private volatile CoverageRecompute coverage;
+    /** The most ranges one rule x cell x day keeps in an observed value set: the operator setting, read at the start of each day's value sets. */
+    private volatile java.util.function.IntSupplier valueSetMaxEntries = () -> LedgerEvidenceThresholds.DEFAULT_VALUE_SET_MAX_ENTRIES;
     /** The sealer of the observed value sets; empty (the default) means the artefact key is not available and no value set is stored. */
     private volatile Supplier<Optional<ObservedValueSetSealer>> sealers = Optional::empty;
 
@@ -159,6 +161,12 @@ public class RouLedgerDayIntake {
     @Autowired(required = false)
     public void setSettings(RouLedgerSettingsService settings) {
         this.limits = settings;
+        this.valueSetMaxEntries = () -> settings.evidence().valueSetMaxEntries();
+    }
+
+    /** Test seam: the cell cap of the observed value sets. */
+    void useValueSetMaxEntries(java.util.function.IntSupplier maxEntries) {
+        this.valueSetMaxEntries = Objects.requireNonNull(maxEntries, "maxEntries");
     }
 
     /** The artefact-cipher sealer of the observed value sets (D15); without the bean no value set is stored. */
@@ -353,7 +361,7 @@ public class RouLedgerDayIntake {
         Map<String, OfflineAnalysis.Traffic> traffic = new LinkedHashMap<>();
         Set<String> incomplete = new HashSet<>();
         perRule.forEach((key, day) -> { traffic.put(key, day.traffic); if (day.unmatchable) incomplete.add(key); });
-        return RouObservedValueSets.build(traffic, incomplete, sealer.get()).orElse(null);
+        return RouObservedValueSets.build(traffic, incomplete, sealer.get(), valueSetMaxEntries.getAsInt()).orElse(null);
     }
 
     /** The daily rows: one RULE row per rule that carried a row, and one row per USED object of it (7.2; a group is one row, reached twice or not). */

@@ -14,6 +14,8 @@ final class FakeRouLedgerSettingsRepository implements RouLedgerSettingsReposito
     boolean failReads;
     int reads;
     final List<String> writes = new ArrayList<>();
+    /** The three evidence thresholds of each write: tolerance bp, value-set cap, minimum days. */
+    final List<String> evidenceWrites = new ArrayList<>();
 
     FakeRouLedgerSettingsRepository(Clock clock) { this.clock = clock; }
 
@@ -28,9 +30,12 @@ final class FakeRouLedgerSettingsRepository implements RouLedgerSettingsReposito
         return Optional.ofNullable(stored);
     }
 
-    @Override public Settings write(String actorFingerprint, long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays) {
+    @Override public Settings write(String actorFingerprint, long maxRows, long maxBytes, int valueSetRetentionDays, int removalRetentionDays,
+            int unattributableToleranceBp, int valueSetMaxEntries, int minValueSetDays) {
         writes.add(actorFingerprint + ":" + maxRows + ":" + maxBytes + ":" + valueSetRetentionDays + ":" + removalRetentionDays);
-        stored = new Settings(maxRows, maxBytes, valueSetRetentionDays, removalRetentionDays, clock.instant(), actorFingerprint);
+        evidenceWrites.add(unattributableToleranceBp + ":" + valueSetMaxEntries + ":" + minValueSetDays);
+        stored = new Settings(maxRows, maxBytes, valueSetRetentionDays, removalRetentionDays, unattributableToleranceBp, valueSetMaxEntries,
+            minValueSetDays, clock.instant(), actorFingerprint);
         return stored;
     }
 }

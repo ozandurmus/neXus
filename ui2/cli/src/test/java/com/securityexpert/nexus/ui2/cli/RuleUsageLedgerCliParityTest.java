@@ -299,6 +299,17 @@ class RuleUsageLedgerCliParityTest {
             assertEquals("{\"max_rows\":2000000,\"max_bytes\":50000000,\"value_set_retention_days\":7,\"removal_retention_days\":100}",
                     one(cli, seen, "rou-ledger-settings-set", "max_rows=2000000", "max_bytes=50000000", "value_set_retention_days=7", "removal_retention_days=100").body(),
                     "any subset with the limits in one call");
+            // The evidence thresholds: the percent becomes whole basis points by string arithmetic (no float is sent), the long forms are the same words.
+            assertEquals("{\"unattributable_tolerance_bp\":250}", one(cli, seen, "rou-ledger-settings-set", "unattributable_tolerance_percent=2.5").body());
+            assertEquals("{\"unattributable_tolerance_bp\":5}", one(cli, seen, "rou-ledger-settings-set", "unattributable_tolerance_percent=0.05").body());
+            assertEquals("{\"unattributable_tolerance_bp\":10000}", one(cli, seen, "rou-ledger-settings-set", "unattributable_tolerance_percent=100").body());
+            assertEquals("{\"unattributable_tolerance_bp\":0,\"value_set_max_entries\":200,\"min_value_set_days\":30}",
+                    one(cli, seen, "rou-ledger-settings-set", "unattributable_tolerance_percent=default", "value_set_max_entries=default", "min_value_set_days=default").body());
+            assertEquals("{\"unattributable_tolerance_bp\":150,\"value_set_max_entries\":500,\"min_value_set_days\":14}",
+                    one(cli, seen, "rou-ledger-settings-set", "--unattributable-tolerance-percent", "1.5", "--value-set-max-entries=500", "--min-value-set-days", "14").body(),
+                    "the long forms take the value after a space or an equals sign");
+            assertEquals("{\"max_rows\":2000000,\"unattributable_tolerance_bp\":100}",
+                    one(cli, seen, "rou-ledger-settings-set", "max_rows=2000000", "unattributable_tolerance_percent=1").body(), "limits and thresholds in one call");
             assertEquals("", one(cli, seen, "rou-ledger-settings").body());
         });
     }
@@ -322,7 +333,16 @@ class RuleUsageLedgerCliParityTest {
                 new String[] {"rou-ledger-settings-set", "value_set_retention_days=30", "value_set_retention_days=40"},
                 new String[] {"rou-ledger-settings-set", "retention_days=30"},
                 new String[] {"rou-ledger-settings-set", "max_rows=200000", "max_bytes=20000000", "value_set_retention_days=30", "removal_retention_days=150", "max_rows=1"},
-                new String[] {"rou-ledger-settings-set", "default", "extra"});
+                new String[] {"rou-ledger-settings-set", "default", "extra"},
+                new String[] {"rou-ledger-settings-set", "unattributable_tolerance_percent=100.01"},
+                new String[] {"rou-ledger-settings-set", "unattributable_tolerance_percent=1.234"},
+                new String[] {"rou-ledger-settings-set", "unattributable_tolerance_percent=-1"},
+                new String[] {"rou-ledger-settings-set", "unattributable_tolerance_percent=abc"},
+                new String[] {"rou-ledger-settings-set", "unattributable_tolerance_percent=1", "unattributable_tolerance_percent=2"},
+                new String[] {"rou-ledger-settings-set", "value_set_max_entries=1.5"},
+                new String[] {"rou-ledger-settings-set", "min_value_set_days=-3"},
+                new String[] {"rou-ledger-settings-set", "--min-value-set-days"},
+                new String[] {"rou-ledger-settings-set", "--max-rows", "5"});
         PrintStream err = System.err;
         try {
             withServer(home, "{}", (cli, seen) -> {

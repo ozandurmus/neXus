@@ -783,6 +783,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_thresholds_settings",
+      "category": "policy",
+      "title": "ROU ledger: unattributable-row tolerance (D9) and the I14 value-set limits are settings with screen and CLI - done when a security_admin sets all three and the coverage and insights follow",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

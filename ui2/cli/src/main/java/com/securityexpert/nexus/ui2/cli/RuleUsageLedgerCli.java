@@ -58,7 +58,8 @@ final class RuleUsageLedgerCli {
     static final String SETTINGS = "rou-ledger-settings";
     static final String SETTINGS_SET = "rou-ledger-settings-set";
     static final String SETTINGS_SET_USAGE = SETTINGS_SET + " [max_rows=<100000..20000000|default>] [max_bytes=<10000000..1000000000|default>]"
-            + " [value_set_retention_days=<1..90|default>] [removal_retention_days=<100..800|default>] | default";
+            + " [value_set_retention_days=<1..90|default>] [removal_retention_days=<100..800|default>]"
+            + " [unattributable_tolerance_percent=<0..100, two decimals|default>] [value_set_max_entries=<10..1000|default>] [min_value_set_days=<7..90|default>] | default";
     private static final String[] NONE = {};
     private static final String UPLOAD = "rou-ledger-upload";
     private static final String UPLOAD_USAGE = UPLOAD + " <policyId> <file.csv|file.csv.gz> <field=column>...";
@@ -95,8 +96,8 @@ final class RuleUsageLedgerCli {
     static void printUsage() {
         System.out.println("  " + USAGE + "   " + DESCRIPTION);
         for (Command command : COMMANDS) System.out.println("  " + command.usage() + "   " + command.description());
-        System.out.println("  " + SETTINGS + "   the upload limits per file (rows, decompressed bytes) and the retention windows (observed value sets, removed rules and members), their defaults, bounds and sources");
-        System.out.println("  " + SETTINGS_SET_USAGE + "   set any of the limits and retention windows, or default (alone: all four) for the defaults 10 000 000 rows / 1 GB / 90 days / 400 days; lowering a window deletes older rows at the next hourly pass and cannot be undone (security_admin)");
+        System.out.println("  " + SETTINGS + "   the upload limits per file (rows, decompressed bytes), the retention windows (observed value sets, removed rules and members) and the evidence thresholds (unattributable-row tolerance in basis points, value-set cap, Observed narrower minimum days), their defaults, bounds and sources");
+        System.out.println("  " + SETTINGS_SET_USAGE + "   set any of the limits and retention windows, or default (alone: all four) for the defaults 10 000 000 rows / 1 GB / 90 days / 400 days; lowering a window deletes older rows at the next hourly pass and cannot be undone; the evidence thresholds default to 0 % / 200 ranges / 30 days, each with key=default (the bare default leaves them alone); the long forms --unattributable-tolerance-percent, --value-set-max-entries and --min-value-set-days take the same values (security_admin)");
         System.out.println("  " + UPLOAD_USAGE + "   upload one day of an S1 export; the mapping needs rule, device and time (and source, destination, port, protocol, count)");
     }
 
@@ -122,14 +123,16 @@ final class RuleUsageLedgerCli {
     }
 
     /**
-     * Any subset of {@code max_rows}, {@code max_bytes}, {@code value_set_retention_days} and {@code removal_retention_days} as
-     * {@code key=N|default}, each at most once, as the JSON body the screen sends; {@code default} is the default number, so the stored
+     * Any subset of {@code max_rows}, {@code max_bytes}, {@code value_set_retention_days}, {@code removal_retention_days},
+     * {@code unattributable_tolerance_percent} (sent as {@code unattributable_tolerance_bp}), {@code value_set_max_entries} and
+     * {@code min_value_set_days} as {@code key=N|default}, each at most once, as the JSON body the screen sends; {@code default} is the default number, so the stored
      * value ends up at the default. The bare word {@code default} sends all four defaults. The server checks the bounds and answers with
      * the bound it names (and, for a retention window lower than the stored one, a warning that the deletion cannot be undone).
      */
     private int settingsSet(String[] args) throws IOException, InterruptedException {
         String usage = "usage: " + SETTINGS_SET_USAGE;
-        if (args.length < 2 || args.length > 5) throw new IllegalArgumentException(usage);
+        args = longFlagsAsKeys(args, usage);
+        if (args.length < 2 || args.length > 8) throw new IllegalArgumentException(usage);
         if (args.length == 2 && args[1].equals("default")) {
             return NexusSessionCli.print(cli.call("PUT", SETTINGS_ROUTE,
                     "{\"max_rows\":10000000,\"max_bytes\":1000000000,\"value_set_retention_days\":90,\"removal_retention_days\":400}"));
@@ -144,9 +147,17 @@ final class RuleUsageLedgerCli {
                 case "max_bytes" -> "1000000000";
                 case "value_set_retention_days" -> "90";
                 case "removal_retention_days" -> "400";
+                case "unattributable_tolerance_percent" -> "0";
+                case "value_set_max_entries" -> "200";
+                case "min_value_set_days" -> "30";
                 default -> throw new IllegalArgumentException(usage);
             };
-            if (body.containsKey(key)) throw new IllegalArgumentException(usage);
+            if (body.containsKey(key.equals("unattributable_tolerance_percent") ? "unattributable_tolerance_bp" : key)) throw new IllegalArgumentException(usage);
+            if (key.equals("unattributable_tolerance_percent")) {
+                // A percent with at most two decimals becomes whole basis points (hundredths of a percent) by string arithmetic: no float is ever sent.
+                body.put("unattributable_tolerance_bp", value.equals("default") ? defaultValue : basisPoints(value, usage));
+                continue;
+            }
             if (value.equals("default")) value = defaultValue;
             else if (!value.matches("[0-9]{1,12}")) throw new IllegalArgumentException(usage);
             body.put(key, value);
@@ -154,6 +165,36 @@ final class RuleUsageLedgerCli {
         StringBuilder json = new StringBuilder("{");
         body.forEach((key, value) -> json.append(json.length() > 1 ? "," : "").append('"').append(key).append("\":").append(value));
         return NexusSessionCli.print(cli.call("PUT", SETTINGS_ROUTE, json.append('}').toString()));
+    }
+
+    /** {@code 2.5} as {@code 250}: a percent from 0 to 100 with at most two decimals as whole hundredths of a percent. */
+    static String basisPoints(String percent, String usage) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]{1,3})(?:\\.([0-9]{1,2}))?").matcher(percent);
+        if (!m.matches()) throw new IllegalArgumentException(usage);
+        String fraction = m.group(2) == null ? "00" : (m.group(2) + "0").substring(0, 2);
+        int bp = Integer.parseInt(m.group(1)) * 100 + Integer.parseInt(fraction);
+        if (bp > 10_000) throw new IllegalArgumentException(usage);
+        return Integer.toString(bp);
+    }
+
+    /** The long forms {@code --unattributable-tolerance-percent 2.5} / {@code =2.5} (and the two other thresholds) as the {@code key=value} words the verb parses. */
+    private static String[] longFlagsAsKeys(String[] args, String usage) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            if (i == 0 || !arg.startsWith("--")) { out.add(arg); continue; }
+            int eq = arg.indexOf('=');
+            String name = (eq < 0 ? arg.substring(2) : arg.substring(2, eq)).replace('-', '_');
+            if (!name.equals("unattributable_tolerance_percent") && !name.equals("value_set_max_entries") && !name.equals("min_value_set_days")) {
+                throw new IllegalArgumentException(usage);
+            }
+            String value;
+            if (eq >= 0) value = arg.substring(eq + 1);
+            else if (i + 1 < args.length) value = args[++i];
+            else throw new IllegalArgumentException(usage);
+            out.add(name + "=" + value);
+        }
+        return out.toArray(new String[0]);
     }
 
     /** One day: a multipart body of the {@code mapping} JSON object first, then the {@code file}, exactly as the screen sends it. */

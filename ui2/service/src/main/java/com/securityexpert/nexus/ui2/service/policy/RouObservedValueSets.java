@@ -31,10 +31,10 @@ final class RouObservedValueSets {
     private RouObservedValueSets() {}
 
     /**
-     * The most ranges one rule x cell x day keeps; over it the cell is "too diverse". Provisional default: the PO's 2026-12-02 rule
-     * wants this to become a runtime setting, which needs a guarded allowlist edit and is therefore a follow-up of its own.
+     * The default of the most ranges one rule x cell x day keeps; over it the cell is "too diverse". The operator setting
+     * {@code value_set_max_entries} ({@link LedgerEvidenceThresholds}, ROU-L9) replaces it at each upload; this is its default.
      */
-    static final int VALUE_SET_MAX_ENTRIES = 200;
+    static final int VALUE_SET_MAX_ENTRIES = LedgerEvidenceThresholds.DEFAULT_VALUE_SET_MAX_ENTRIES;
     /** The first line of every sealed value set. */
     static final String FORMAT = "v1";
     /** A udp service key is the port plus this offset (the key of {@link OfflineAnalysis.Traffic#service}). */
@@ -46,6 +46,12 @@ final class RouObservedValueSets {
      * stores no value set at all, never a plain one).
      */
     static Optional<List<ValueSetRow>> build(Map<String, OfflineAnalysis.Traffic> perRule, Set<String> incomplete, ObservedValueSetSealer sealer) {
+        return build(perRule, incomplete, sealer, VALUE_SET_MAX_ENTRIES);
+    }
+
+    /** {@link #build(Map, Set, ObservedValueSetSealer)} with the cell cap of the operator setting. */
+    static Optional<List<ValueSetRow>> build(Map<String, OfflineAnalysis.Traffic> perRule, Set<String> incomplete, ObservedValueSetSealer sealer,
+            int maxEntries) {
         List<ValueSetRow> rows = new ArrayList<>();
         try {
             for (var entry : perRule.entrySet()) {
@@ -54,9 +60,9 @@ final class RouObservedValueSets {
                     for (Cell cell : List.of(Cell.SOURCE, Cell.DESTINATION, Cell.SERVICE)) rows.add(new ValueSetRow(entry.getKey(), cell, 0, true, null));
                     continue;
                 }
-                add(rows, entry.getKey(), Cell.SOURCE, addressEntries(traffic.source), sealer);
-                add(rows, entry.getKey(), Cell.DESTINATION, addressEntries(traffic.destination), sealer);
-                add(rows, entry.getKey(), Cell.SERVICE, serviceEntries(traffic.service), sealer);
+                add(rows, entry.getKey(), Cell.SOURCE, addressEntries(traffic.source), sealer, maxEntries);
+                add(rows, entry.getKey(), Cell.DESTINATION, addressEntries(traffic.destination), sealer, maxEntries);
+                add(rows, entry.getKey(), Cell.SERVICE, serviceEntries(traffic.service), sealer, maxEntries);
             }
         } catch (RuntimeException unsealable) {
             return Optional.empty();
@@ -64,9 +70,10 @@ final class RouObservedValueSets {
         return Optional.of(rows);
     }
 
-    private static void add(List<ValueSetRow> rows, String ruleKey, Cell cell, List<String> entries, ObservedValueSetSealer sealer) {
+    private static void add(List<ValueSetRow> rows, String ruleKey, Cell cell, List<String> entries, ObservedValueSetSealer sealer,
+            int maxEntries) {
         if (entries.isEmpty()) return;
-        if (entries.size() > VALUE_SET_MAX_ENTRIES) {
+        if (entries.size() > maxEntries) {
             rows.add(new ValueSetRow(ruleKey, cell, 0, true, null));
             return;
         }

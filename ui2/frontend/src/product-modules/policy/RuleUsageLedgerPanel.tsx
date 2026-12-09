@@ -14,6 +14,7 @@ import {
 } from "./ruleUsageLedgerWords";
 import { policyFailureText } from "./PolicyRuleViewer";
 import { RuleUsageLedgerLimitsControl } from "./RuleUsageLedgerLimitsControl";
+import { RuleUsageLedgerEvidenceControl } from "./RuleUsageLedgerEvidenceControl";
 import { RuleUsageLedgerRetentionControl } from "./RuleUsageLedgerRetentionControl";
 import { RuleUsageLedgerValueSets } from "./RuleUsageLedgerValueSets";
 
@@ -292,6 +293,7 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
           <Typography variant="caption" display="block">Up to {summary.limits.maxRows.toLocaleString("en-US")} rows and {Math.round(summary.limits.maxBytes / 1_000_000).toLocaleString("en-US")} MB after decompression ({Math.round(summary.limits.maxCompressedBytes / 1_000_000).toLocaleString("en-US")} MB compressed). Every row must start and end on one day. The limits apply to each file; a larger day is split by gateway (origin) and the parts are chosen together.</Typography>
           <RuleUsageLedgerLimitsControl onChanged={next => setSummary(held => held && { ...held, limits: { maxRows: next.max_rows, maxBytes: next.max_bytes, maxCompressedBytes: next.max_compressed_bytes, source: next.source } })} />
           <RuleUsageLedgerRetentionControl onChanged={reread} />
+          <RuleUsageLedgerEvidenceControl onChanged={reread} />
           {queue.length > 0 && <Box data-ledger-queue-region sx={{ mt: 1 }}>
             {queue.length > 1 && <Typography variant="caption" display="block" role="note" data-ledger-supersede>{SUPERSEDE_NOTE}</Typography>}
             {shared.map(line => <Alert key={line} severity="warning" sx={{ mt: 0.5 }} data-ledger-shared-gateway>{line}</Alert>)}

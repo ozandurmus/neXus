@@ -427,6 +427,9 @@ class AuditRedactionPolicyTest {
             "log_detection_settings.retention_event_count_days", "log_detection_settings.retention_keep_days",
             // rou_ledger_settings (V357): the two retention windows, day counts on the same row
             "rou_ledger_settings.value_set_retention_days", "rou_ledger_settings.removal_retention_days",
+            // rou_ledger_settings (V365): the three evidence thresholds, whole numbers (a tolerance in basis points, a range cap, days)
+            "rou_ledger_settings.unattributable_tolerance_bp", "rou_ledger_settings.value_set_max_entries",
+            "rou_ledger_settings.min_value_set_days",
             // report_settings: the one settings row (retention days of newly generated report files); a number, a timestamp and
             // the opaque actor fingerprint of the writer (same classification as log_detection_settings.updated_by)
             "report_settings.retention_days", "report_settings.settings_id", "report_settings.updated_at",

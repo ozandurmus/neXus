@@ -78,6 +78,14 @@ class PolicyInsightsObservedNarrowerTest {
         assertEquals(Kind.FINDING, PolicyInsightsObservedNarrower.evaluate(highSource(source(false, WIDE, List.of(host("192.0.2.8")), 30, false, List.of()))).kind());
     }
 
+    @Test void theMinimumDaysIsAParameterTheDefaultStaysThirty() {
+        var facts = highSource(source(false, WIDE, List.of(host("192.0.2.8")), 20, false, List.of()));
+        assertEquals(30, PolicyInsightsObservedNarrower.MIN_VALUE_SET_DAYS);
+        assertEquals(Kind.UNDER_OBSERVATION, PolicyInsightsObservedNarrower.evaluate(facts).kind());
+        assertEquals(Kind.FINDING, PolicyInsightsObservedNarrower.evaluate(facts, 20).kind(), "lowered to 20, a rule with 20 days gets a proposal");
+        assertEquals(Kind.UNDER_OBSERVATION, PolicyInsightsObservedNarrower.evaluate(facts, 21).kind());
+    }
+
     @Test void aTooDiverseSetInTheWindowMakesTheCellUnknownWithNoProposal() {
         var result = PolicyInsightsObservedNarrower.evaluate(highSource(source(false, WIDE, List.of(host("192.0.2.8")), 60, true, List.of())));
         assertEquals(Kind.TOO_DIVERSE, result.kind());

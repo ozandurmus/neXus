@@ -202,6 +202,27 @@ class PolicyInsightsObservedNarrowerWiringTest {
         assertEquals(1, i14(ledgerWith(KEY_R1, 30, sealer), sealer).path("total").asInt(), "30 days is the minimum");
     }
 
+    PolicyQueryService serviceWithMinDays(Fake fake, ObservedValueSetSealer sealer, int minDays) {
+        var query = serviceWith(fake, sealer);
+        query.useMinValueSetDays(() -> minDays);
+        return query;
+    }
+
+    @Test void theMinimumCoveredDaysIsTheOperatorSettingLoweredGivesAProposalRaisedTakesItAway() {
+        var sealer = sealer(7);
+        // 29 covered days: under observation at the default minimum of 30, a proposal once the setting is 20.
+        assertEquals(0, i14(ledgerWith(KEY_R1, 29, sealer), sealer).path("total").asInt());
+        var lowered = json(serviceWithMinDays(ledgerWith(KEY_R1, 29, sealer), sealer, 20).insights(SNAPSHOT, 0, "I14", "", 90).body());
+        assertEquals(1, lowered.path("total").asInt());
+        assertEquals(20, lowered.path("insights").get(0).path("counter").path("minValueSetDays").asInt(), "the proposal names the minimum it was made under");
+        // 40 covered days: a proposal at the default, none and under observation once the setting is 45.
+        assertEquals(1, i14(ledgerWith(KEY_R1, 40, sealer), sealer).path("total").asInt());
+        var raisedService = serviceWithMinDays(ledgerWith(KEY_R1, 40, sealer), sealer, 45);
+        assertEquals(0, json(raisedService.insights(SNAPSHOT, 0, "I14", "", 90).body()).path("total").asInt());
+        var named = notEvaluable(json(raisedService.insights(SNAPSHOT, 0, "", "", 90).body()), "I14");
+        assertEquals(PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, named.path("evidence").get(0).asText());
+    }
+
     @Test void onlyCoveredDaysCountTowardTheMinimum() {
         var sealer = sealer(7);
         var fake = ledgerWith(KEY_R1, 40, sealer);
