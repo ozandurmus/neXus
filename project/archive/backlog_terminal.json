@@ -792,6 +792,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "platform__device_onboarding_https_trust_cli",
+      "category": "platform",
+      "title": "CLI for device add, confirm, onboarding retry and the HTTPS certificate trust - done when the verbs match the Devices screens",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
