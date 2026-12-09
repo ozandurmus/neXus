@@ -51,6 +51,10 @@ class ZoneMatrixServiceTest {
         assertEquals(Set.of("Z-APP", "Z-DB"), Set.copyOf((List<?>) duplicate.details.get("zones")));
         assertEquals("ZONE_NAME_DUPLICATE", assertThrows(Refused.class, () -> create("security-1", rev(first), "z-app")).code);
         assertEquals("INVALID_ZONE_NAME", assertThrows(Refused.class, () -> create("security-1", rev(first), "Unassigned")).code);
+        Refused loneSurrogate = assertThrows(Refused.class, () -> create("security-1", rev(first), "Z-\uD800"));
+        assertEquals("INVALID_ZONE_NAME", loneSurrogate.code);
+        assertEquals(400, loneSurrogate.status);
+        assertEquals("zone name must not contain an unpaired UTF-16 surrogate", loneSurrogate.getMessage());
         assertEquals(2L, store.draft().orElseThrow().revision());
     }
 

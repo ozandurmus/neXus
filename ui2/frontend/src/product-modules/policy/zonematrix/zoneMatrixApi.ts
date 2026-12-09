@@ -604,6 +604,8 @@ export interface SummaryRun {
   readonly snapshot_collected_at: string | null;
   readonly coverage: string | null;
   readonly counts: SummaryRunCounts | null;
+  /** Present on `latest_run` only: true when this run is the one bounded retry of a saturated or interrupted run. */
+  readonly retried_once?: boolean;
 }
 
 export interface SummaryPolicyStaleness {

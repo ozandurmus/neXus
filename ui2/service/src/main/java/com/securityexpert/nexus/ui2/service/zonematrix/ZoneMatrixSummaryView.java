@@ -353,7 +353,9 @@ public final class ZoneMatrixSummaryView {
         out.put("collection_failures", complete == null ? null : p.collectionFailures());
         out.put("has_complete_run", complete != null);
         out.put("latest_complete_run", complete == null ? null : run(complete));
-        out.put("latest_run", p.latestRun() == null ? null : run(p.latestRun()));
+        Map<String, Object> latest = p.latestRun() == null ? null : run(p.latestRun());
+        if (latest != null) latest.put("retried_once", p.latestRunRetriedOnce());
+        out.put("latest_run", latest);
         return out;
     }
 

@@ -141,7 +141,17 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             List<String> coverageItems,
             int collectionFailures,
             ZoneMatrixRunRepository.Run latestCompleteRun,
-            ZoneMatrixRunRepository.Run latestRun) {
+            ZoneMatrixRunRepository.Run latestRun,
+            boolean latestRunRetriedOnce) {
+        /** A coverage row whose latest run is not marked as the one bounded retry. */
+        public PolicyCoverage(String policyId, String policyName, String vendor, String sourceId, String sourceName,
+                String containerId, String containerName, String collectedAt, int ruleCount, PolicyStaleness staleness,
+                String coverage, List<String> coverageItems, int collectionFailures,
+                ZoneMatrixRunRepository.Run latestCompleteRun, ZoneMatrixRunRepository.Run latestRun) {
+            this(policyId, policyName, vendor, sourceId, sourceName, containerId, containerName, collectedAt, ruleCount,
+                    staleness, coverage, coverageItems, collectionFailures, latestCompleteRun, latestRun, false);
+        }
+
         public PolicyCoverage {
             Objects.requireNonNull(policyId, "policyId");
             Objects.requireNonNull(staleness, "staleness");
@@ -694,6 +704,22 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         return runs.finishedRunCount(policy, versionId, snapshotAt) < 2;
     }
 
+    /**
+     * True when {@code latest} is the one bounded retry (section 5.1): an earlier finished run of the same
+     * {@code (policy, version, snapshotCollectedAt)} ended {@code POOL_SATURATED} or {@code INTERRUPTED_AT_STARTUP}.
+     * Read from stored runs only, so it survives a restart; false when the snapshot time is unknown.
+     */
+    private boolean retriedOnce(ZoneMatrixRunRepository.Run latest) {
+        if (latest == null || latest.snapshotCollectedAt() == null) return false;
+        return runs.runs(500).stream().anyMatch(r -> !r.runId().equals(latest.runId())
+                && r.policySourceId().equals(latest.policySourceId())
+                && r.versionId().equals(latest.versionId())
+                && latest.snapshotCollectedAt().equals(r.snapshotCollectedAt())
+                && ZoneMatrixRunRepository.STATE_FAILED.equals(r.state())
+                && (ZoneMatrixRunRepository.FailureReason.POOL_SATURATED.name().equals(r.failureReason())
+                        || ZoneMatrixRunRepository.FailureReason.INTERRUPTED_AT_STARTUP.name().equals(r.failureReason())));
+    }
+
     // ---------------------------------------------------------------- stored projections (step 4b-2a)
 
     /**
@@ -820,7 +846,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                     coverageItems,
                     failures,
                     latestComplete,
-                    latestRun));
+                    latestRun,
+                    retriedOnce(latestRun)));
             coveredForHeadline.add(new CoveredPolicy(staleness, coverage));
 
             if (latestComplete != null) {

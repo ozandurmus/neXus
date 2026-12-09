@@ -28,6 +28,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -539,6 +540,37 @@ class ZoneMatrixRunLifecycleAndTriggersTest {
         env.catalog.putSnapshot(completeLocalPanSnapshot("pol-broken", t3, List.of()));
         assertEquals(1, env.runService.submitCompletedCollections().size());
         assertEquals("COMPLETE", env.runs.latestFinishedForVersion("pol-broken", v1).orElseThrow().state());
+    }
+
+    @Test
+    void aRunRetriedOnceAfterSaturationIsMarkedInTheStoredSummaryAndNoThirdRunFollows() {
+        AtomicBoolean refuse = new AtomicBoolean(true);
+        ExecutorService switchable = new DirectExecutor() {
+            @Override public void execute(Runnable command) {
+                if (refuse.get()) throw new RejectedExecutionException("full");
+                super.execute(command);
+            }
+        };
+        var env = new Env(services, ZoneMatrixStaleness.INTERIM_PO_2026_11_23, switchable);
+        env.catalog.putSnapshot(completeLocalPanSnapshot("pol-sat-2", T0, List.of()));
+        env.publishV1AllowHttpsOnly();
+        assertEquals("POOL_SATURATED", env.runs.latestRun("pol-sat-2").orElseThrow().failureReason());
+        assertFalse(retriedFlag(env, "pol-sat-2"), "the first saturated run is not a retry");
+
+        // the next collection finds the same snapshot: exactly one retry, which is saturated again
+        assertEquals(1, env.runService.submitCompletedCollections().size());
+        assertEquals("POOL_SATURATED", env.runs.latestRun("pol-sat-2").orElseThrow().failureReason());
+        assertTrue(retriedFlag(env, "pol-sat-2"), "the second run of the snapshot is the retry");
+        int rows = env.runs.rows.size();
+        assertEquals(List.of(), env.runService.submitCompletedCollections(), "a second failure is final");
+        assertEquals(rows, env.runs.rows.size());
+        refuse.set(false);
+        assertEquals(List.of(), env.runService.submitCompletedCollections(), "still no third automatic run");
+    }
+
+    private static boolean retriedFlag(Env env, String policyId) {
+        return env.runService.storedSummary().policies().stream()
+                .filter(p -> policyId.equals(p.policyId())).findFirst().orElseThrow().latestRunRetriedOnce();
     }
 
     @Test

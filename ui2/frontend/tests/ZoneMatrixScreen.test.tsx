@@ -219,6 +219,26 @@ describe("Zone matrix: Zones tab", () => {
     expect((sent.find((s) => s.method === "POST")?.body as { revision: unknown }).revision).toBeNull();
   });
 
+  it("shows the closed name refusal in words inside the zone editor dialog", async () => {
+    serve(world({
+      hasDraft: false,
+      writes: {
+        "POST /api/v2/zone-matrix/draft/zones": {
+          status: 400,
+          body: { error: "INVALID_ZONE_NAME", reason: "zone name must not contain an unpaired UTF-16 surrogate" },
+        },
+      },
+    }));
+    render(<ZoneMatrixScreen />);
+    await openZones();
+    fireEvent.click(await screen.findByRole("button", { name: "Add zone" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/Name/), { target: { value: "Z-\uD800" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save to draft" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save to draft" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Zone name must not contain an unpaired UTF-16 surrogate.");
+  });
+
   it("tells the user to check the reloaded draft when the draft changed under an edit", async () => {
     const sent = serve(world({ writes: { "POST /api/v2/zone-matrix/draft/zones/z3/delete": { status: 409,
       body: { error: "REQUEST_CHANGED", reason: "the draft changed since you loaded it; reload and try again" } } } }));

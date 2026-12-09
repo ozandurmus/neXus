@@ -768,7 +768,9 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
             m.put("collection_failures", p.latestCompleteRun() == null ? null : p.collectionFailures());
             m.put("has_complete_run", p.latestCompleteRun() != null);
             m.put("latest_complete_run", p.latestCompleteRun() == null ? null : expRun(p.latestCompleteRun()));
-            m.put("latest_run", p.latestRun() == null ? null : expRun(p.latestRun()));
+            Map<String, Object> latestRun = p.latestRun() == null ? null : expRun(p.latestRun());
+            if (latestRun != null) latestRun.put("retried_once", p.latestRunRetriedOnce());
+            m.put("latest_run", latestRun);
             pol.add(m);
         }
         b.put("policies", pol);

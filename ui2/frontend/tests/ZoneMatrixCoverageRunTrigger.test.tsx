@@ -311,3 +311,25 @@ describe("Zone matrix Coverage tab: on-demand durable run trigger", () => {
     ]);
   });
 });
+
+describe("Coverage tab: retried-once label", () => {
+  const failed = (over: Record<string, unknown>) => makeRun({ state: "FAILED", failure_reason: "POOL_SATURATED", ...over });
+
+  it("shows the closed wording beside the failure reason for a run marked retried_once", () => {
+    const handle = makeHandle(makeSummary({ policies: [makePolicy({ latest_run: failed({ retried_once: true }) as never })] }));
+    render(<CoverageTab summary={handle} />);
+    expect(screen.getByTestId("run-retried-once")).toHaveTextContent("Retried once after an earlier run ended without a result");
+    expect(screen.getByTestId("run-failure")).toBeInTheDocument();
+  });
+
+  it("shows nothing when the flag is false or absent", () => {
+    const handle = makeHandle(makeSummary({
+      policies: [
+        makePolicy({ policy_id: "pol-a", latest_run: failed({ retried_once: false }) as never }),
+        makePolicy({ policy_id: "pol-b", latest_run: failed({}) as never }),
+      ],
+    }));
+    render(<CoverageTab summary={handle} />);
+    expect(screen.queryByTestId("run-retried-once")).toBeNull();
+  });
+});

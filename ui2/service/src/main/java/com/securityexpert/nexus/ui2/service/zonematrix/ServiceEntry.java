@@ -53,6 +53,8 @@ public record ServiceEntry(Kind kind, String text, int low, int high, String tok
             String name = text.substring("app:pan:".length());
             if (name.isEmpty() || name.length() > MAX_APP_NAME || name.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c)))
                 throw new IllegalArgumentException("a Palo Alto application name is 1-" + MAX_APP_NAME + " characters without spaces");
+            if (ZoneMatrixContent.hasUnpairedSurrogate(name))
+                throw new IllegalArgumentException("a Palo Alto application name must not contain an unpaired UTF-16 surrogate");
             return new ServiceEntry(Kind.APP_PAN, text, 0, 0, name);
         }
         if (text.startsWith("set:")) {
@@ -64,6 +66,8 @@ public record ServiceEntry(Kind kind, String text, int low, int high, String tok
     }
 
     static void validateSetName(String name) {
+        if (name != null && ZoneMatrixContent.hasUnpairedSurrogate(name))
+            throw new IllegalArgumentException("a service set name must not contain an unpaired UTF-16 surrogate");
         if (name == null || !SET_NAME.matcher(name).matches())
             throw new IllegalArgumentException("a service set name is 1-" + MAX_SET_NAME + " letters, digits, '_', '.' or '-'");
     }

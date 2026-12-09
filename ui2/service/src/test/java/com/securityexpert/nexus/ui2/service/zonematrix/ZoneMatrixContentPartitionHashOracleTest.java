@@ -899,6 +899,46 @@ class ZoneMatrixContentPartitionHashOracleTest {
         pair.validate();
     }
 
+    /**
+     * Sheet Z-22 (contract 3.1, 3.5): unpaired UTF-16 surrogates cannot be encoded faithfully as UTF-8 and would hash
+     * like {@code ?}, so validation refuses them in every free-text field that enters the canonical content hash except
+     * zone names (refused at the edit boundary only); valid surrogate pairs (such as emojis) are accepted and hash distinctly from
+     * {@code ?}.
+     */
+    @Test void unpairedSurrogatesInFreeTextAreRefusedAtValidationWhileValidSurrogatePairsAreAcceptedAndHashDistinctly() {
+        String id = "00000000-0000-4000-8000-000000000001";
+        var mark = new ZoneMatrixContent(List.of(new ZoneMatrixContent.Zone(id, "x?y", "", null, List.of())));
+        mark.validate();
+        var emoji = new ZoneMatrixContent(List.of(new ZoneMatrixContent.Zone(id, "x\uD83D\uDE00y", "", null, List.of())));
+        emoji.validate();
+        assertNotEquals(mark.canonicalJson(), emoji.canonicalJson());
+        assertNotEquals(mark.sha256(), emoji.sha256());
+
+        // Every other free-text field (not zone names: those are refused at the edit boundary only, so a stored version stays readable)
+        // that enters the canonical content hash also refuses unpaired surrogates and accepts valid surrogate pairs.
+        RZ z = valid().zones().get(0);
+        RC c = cell();
+        RM m = valid().m();
+        for (String bad : List.of("x\uD800y", "x\uDC00y", "x\uDC00\uD800y")) {
+            refuses("INVALID_DESCRIPTION", zone0(new RZ(z.id(), z.name(), bad, z.role(), z.blocks())));
+            refuses("INVALID_SERVICE_SET", new RX(valid().zones(), withSets(m, add(m.sets(), new RS(bad, List.of("tcp/1"))))));
+            refuses("INVALID_SERVICES", new RX(valid().zones(), withSets(m, add(m.sets(), new RS("app", List.of("app:pan:" + bad))))));
+            refuses("INVALID_SERVICES", cell0(new RC(c.src(), c.dst(), "ALLOW_LISTED", List.of("app:pan:" + bad), c.sev(), c.rationale(), c.reg(), c.refStatus(), c.by(), c.at())));
+            refuses("INVALID_RATIONALE", cell0(new RC(c.src(), c.dst(), c.stmt(), c.services(), c.sev(), bad, c.reg(), c.refStatus(), c.by(), c.at())));
+            refuses("INVALID_REFERENCE", cell0(new RC(c.src(), c.dst(), c.stmt(), c.services(), c.sev(), c.rationale(), bad, "PROPOSED", null, null)));
+            refuses("INVALID_TEMPLATE_ORIGIN", new RX(valid().zones(), new RM(m.defStmt(), m.defSev(), bad, m.originRev(), m.sets(), m.cells())));
+            refuses("INVALID_TEMPLATE_ORIGIN", new RX(valid().zones(), new RM(m.defStmt(), m.defSev(), m.originName(), bad, m.sets(), m.cells())));
+            refuses("INVALID_REFERENCE_STATUS", cell0(new RC(c.src(), c.dst(), c.stmt(), c.services(), c.sev(), c.rationale(), c.reg(), "CONFIRMED", bad, "2026-11-29T10:00:00Z")));
+            refuses("INVALID_REFERENCE_STATUS", cell0(new RC(c.src(), c.dst(), c.stmt(), c.services(), c.sev(), c.rationale(), c.reg(), "CONFIRMED", "compliance-1", bad)));
+        }
+
+        String good = "x\uD83D\uDE00y";
+        toContent(zone0(new RZ(z.id(), good, good, z.role(), z.blocks()))).validate();
+        toContent(new RX(valid().zones(), withSets(m, add(m.sets(), new RS("app", List.of("app:pan:" + good)))))).validate();
+        toContent(cell0(new RC(c.src(), c.dst(), "ALLOW_LISTED", List.of("app:pan:" + good), c.sev(), good, good, "PROPOSED", null, null))).validate();
+        toContent(new RX(valid().zones(), new RM(m.defStmt(), m.defSev(), good, good, m.sets(), m.cells()))).validate();
+    }
+
     // ------------------------------------------------------------------------------------------------------------
     // 3c. a change of any single field changes the hash
     // ------------------------------------------------------------------------------------------------------------
