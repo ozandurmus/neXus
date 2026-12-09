@@ -1,0 +1,71 @@
+# Table ownership and grant decision for every table created since V253 (module independence phase 2 step 5, V363).
+# One row per table. unit = a unit of ui2/MODULE_MAP.yaml (failover and diagnostics separate, D2). status: OWNED (the unit owns it; the roles column
+# lists the module roles V363 grants), SHARED (read by several roles, listed in one place), UNKNOWN (no clear owner: no module role is granted).
+# ModuleRoleGrantDecisionFenceTest fails when a table created by any migration from V253 on has no row here.
+# A table created after V363 needs its row here and the grants in its own migration or in the next refresh of ui2_apply_module_role_grants().
+table	unit	status	roles	note
+failover_sequence	failover	OWNED	service,failover,scheduler,worker_general	advanced by the service, read by the failover worker
+failover_actor_authority	failover	OWNED	service,failover,scheduler,worker_general	written by the service, read by the failover worker
+failover_vendor_execution_switch	failover	OWNED	service,failover,worker_general	written by the service, read by the failover worker
+script_run	script	OWNED	service,scheduler	
+script_run_notification	script	OWNED	service,scheduler	
+script_execution_settings	script	OWNED	service,scheduler	
+zone_matrix_finding	policy	OWNED	service	
+zone_matrix_run	policy	OWNED	service	
+pan_policy_json_chunk	policy	OWNED	service,policy,worker_general	written and collected by the policy worker, pruned by the service
+pan_policy_object_inventory	policy	OWNED	service,policy,worker_general	written by the policy worker, read and pruned by the service
+pan_policy_snapshot_scope	policy	OWNED	service,policy,worker_general	written by the policy worker, pruned by the service
+cutover_settings	policy	OWNED	service	
+zone_matrix_settings	policy	OWNED	service	
+policy_change_proposal	policy	OWNED	service	
+policy_change_proposal_event	policy	OWNED	service	
+policy_change_proposal_item	policy	OWNED	service	
+change_feed_settings	policy	OWNED	service	
+policy_schedule_settings	policy	OWNED	service	
+overview_attention_settings	policy	OWNED	service	unit by package only (persistence/changes); Home screen thresholds, service code only
+device_metric_hourly	diagnostics	OWNED	service,diagnostics,worker_general	SNMP poller (worker-operations, unit diagnostics) runs in the general worker today
+device_metric_sample	diagnostics	OWNED	service,diagnostics,worker_general	SNMP poller (worker-operations, unit diagnostics) runs in the general worker today
+snmp_poll_state	diagnostics	OWNED	service,diagnostics,worker_general	SNMP poller (worker-operations, unit diagnostics) runs in the general worker today
+snmp_polling_override	diagnostics	OWNED	service,diagnostics,worker_general	SNMP poller (worker-operations, unit diagnostics) runs in the general worker today
+snmp_polling_settings	diagnostics	OWNED	service,diagnostics,worker_general	SNMP poller (worker-operations, unit diagnostics) runs in the general worker today
+log_coverage	diagnostics	OWNED	service	
+log_detection_settings	diagnostics	OWNED	service	
+log_event_count	diagnostics	OWNED	service	
+log_finding	diagnostics	OWNED	service	
+log_finding_action	diagnostics	OWNED	service	
+log_index_state	diagnostics	OWNED	service	
+log_provisional_template	diagnostics	OWNED	service	
+log_template	diagnostics	OWNED	service	
+log_template_catalog	diagnostics	OWNED	service	
+log_template_count	diagnostics	OWNED	service	
+log_template_device_stat	diagnostics	OWNED	service	
+log_template_device_window	diagnostics	OWNED	service	
+log_template_index_state	diagnostics	OWNED	service	
+log_finding_suppression	diagnostics	OWNED	service	
+log_template_reclassification	diagnostics	OWNED	service	
+rou_ledger_coverage	diagnostics	OWNED	service	
+rou_ledger_cumulative	diagnostics	OWNED	service	
+rou_ledger_daily	diagnostics	OWNED	service	
+rou_ledger_gateway_alias	diagnostics	OWNED	service	
+rou_ledger_rule	diagnostics	OWNED	service	
+rou_ledger_upload	diagnostics	OWNED	service	
+rou_ledger_value_set	diagnostics	OWNED	service	
+log_event_count_daily	diagnostics	OWNED	service	
+log_retention_state	diagnostics	OWNED	service	
+log_review_label	diagnostics	OWNED	service	
+log_review_sample	diagnostics	OWNED	service	
+log_review_sample_item	diagnostics	OWNED	service	
+rou_ledger_settings	diagnostics	OWNED	service	
+device_admin_account	configuration	OWNED	service,configuration,worker_general	written by the configuration collector, read by the service
+backup_deviation_settings	backup	OWNED	service	unit by package only (service/device/backup; repository in the shared core package artefact)
+report_settings	reporting	OWNED	service	
+advisory_fix_rule_decision	platform-shared	OWNED	service	
+event_trigger_settings	platform-shared	SHARED	service,policy,packet_analysis,backup,inventory,diagnostics,failover,configuration,scheduler,worker_general	read by the claim statement of every claiming role; written by the service
+event_intake_counter_hour	platform-shared	OWNED	service	
+event_trigger_scope	platform-shared	OWNED	service	
+policy_change_event	platform-shared	OWNED	service	
+event_intake_limit_setting	platform-shared	OWNED	service	
+event_intake_retention_setting	platform-shared	OWNED	service	
+event_intake_counter_setting	platform-shared	OWNED	service	
+event_intake_listener_setting	platform-shared	OWNED	service	
+event_intake_source	platform-shared	OWNED	service	

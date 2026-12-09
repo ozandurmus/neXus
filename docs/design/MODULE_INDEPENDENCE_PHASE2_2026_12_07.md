@@ -207,6 +207,25 @@ and `frontend_related` (files for `vitest related` when a change sits only in `s
 evaluator change: Gradle tasks 6 (`:worker-configuration`, `:worker-devices`, `:worker-policy`, `:worker-operations`, `:app`,
 `:architecture-tests`) -> 3 (`:worker-compliance`, `:app`, `:architecture-tests`). A policy-only worker change: 4 -> 3.
 
+Step 5 as built, first lane (lane `q-20261209-0025-G2136-D01-mi2-step5-truth-sync-grants-c3`; PO approval 2026-12-09 00:20): `V363` replaces
+`ui2_apply_module_role_grants()` (V261's body plus 103 table rows for the 65 tables created by V256..V362 and nine function rows; a new function name
+was not possible because the in-cluster hook calls the old one) and maps the four `*_support_bundle` types to diagnostics in `ui2_job_module` (C-3: they
+returned NULL, and the claim fence trigger refuses a claim without a module, so a support bundle job could not be claimed). Both replacements need the
+`barrier-release` first line of `MigrationAdditiveFenceTest` (V297 precedent); they only add rows and one branch. Rule R1: a module role gets a table
+when code in its own pod touches it, so a table owned by another unit but used only by service code is granted to `ui2_service` alone; the owning unit of
+every table is in the migration header and in `ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv`, which
+`ModuleRoleGrantDecisionFenceTest` requires for every later table. UNKNOWN owners: none; two placements are by package only (`overview_attention_settings`,
+`backup_deviation_settings`). `JobModuleMappingIntegrationTest` (real PostgreSQL) and `JobTypeModuleMappingTest` (app, no database) fail when a claimable
+job type maps to NULL. Manifests: `57-policy-deployment.yaml` keeps `replicas: 0` (repair lane G2147: a module Deployment is created disabled and only
+`module_deploy.py` or the ownership transfer scales it; live the policy pod runs with one replica and `module_deploy.py` keeps the live count on apply, so
+the 0 applies only to a first creation after a rebuild; only the comment in the file changed);
+`61-script-runner-deployment.yaml` keeps `replicas: 1` with a true-state comment: while the two broker Secrets are missing `ensure_script_runner()` applies
+only the non-Deployment objects ("awaiting-broker-secrets") and `settle_targets()` leaves the absent workload out, so provisioning the Secrets is the
+go-live act (the first ship that targets script-runner afterwards creates it). `CURRENT_STATE.md` no longer says the backup pod is at 0 replicas. Still open
+from step 5: after a rebuild the policy Deployment is first created at `replicas: 0`, so the policy unit must be scaled again by `module_deploy.py` (open item, not
+fixed here); backup B0 (read-only, the orchestrator) then B3; the D4 freeze of the roles design; the `ui2_script_runner` grant function lacks
+`event_trigger_settings` (V363 grants it once when the role exists).
+
 ## 5. Product Owner decisions
 
 The Product Owner answered D1-D7 on 2026-12-07. The engineering session received the answer from the PO assistant

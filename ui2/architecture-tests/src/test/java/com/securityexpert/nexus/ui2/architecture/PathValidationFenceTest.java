@@ -130,11 +130,23 @@ class PathValidationFenceTest {
         // V297 (FortiGate failover execution, PO 2026-12-02) is V258's mapping plus one failover capability and nothing else.
         String v297 = caseBody(Files.readString(migrations.resolve("V297__fgt_failover_execution.sql")));
         assertEquals(v258.replace("'fgt_failover_readiness') THEN 'failover'", "'fgt_failover_readiness','fgt_cluster_failover') THEN 'failover'"), v297);
+        // V363 (module independence phase 2 step 5, C-3) is V297's mapping plus the four support bundle capabilities in the
+        // diagnostics branch (they returned NULL, so the claim fence refused them) and nothing else.
+        String refresh;
+        try (var found = Files.list(migrations)) {
+            // Found by name: the ship may renumber a lane's migration.
+            refresh = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__module_role_grants_since_v253_and_support_bundle_module.sql")).findFirst().orElseThrow();
+        }
+        String v363 = caseBody(Files.readString(migrations.resolve(refresh)));
+        assertEquals(v297.replace("'static_route_preview') THEN 'diagnostics'",
+                "'static_route_preview','cp_support_bundle','pan_support_bundle','asa_support_bundle','fgt_support_bundle') THEN 'diagnostics'"),
+                v363);
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
-                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql"),
+                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

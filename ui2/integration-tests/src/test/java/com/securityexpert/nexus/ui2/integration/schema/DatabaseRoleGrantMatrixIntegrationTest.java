@@ -532,6 +532,55 @@ class DatabaseRoleGrantMatrixIntegrationTest {
         }
     }
 
+    /**
+     * The refresh of V363: ui2_apply_module_role_grants() alone, with every grant on the 65 tables created since V253 taken away first,
+     * gives each table to exactly the module roles the decision file names (module-role-grants/table-ownership.tsv) and to no other. This is
+     * the case the one-off grants of the tables' own migrations never covered: a module role created after them.
+     */
+    @Test
+    void refreshAloneGrantsTheTablesCreatedSinceV253ToExactlyTheirDecidedRoles() throws Exception {
+        java.nio.file.Path file = java.nio.file.Paths.get(System.getProperty("user.dir"))
+                .resolve("../architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv").normalize();
+        Map<String, Set<String>> decided = new LinkedHashMap<>();
+        for (String line : Files.readAllLines(file)) {
+            if (line.isBlank() || line.startsWith("#") || line.startsWith("table\t")) {
+                continue;
+            }
+            String[] cell = line.split("\t", -1);
+            Set<String> roles = new TreeSet<>();
+            for (String role : cell[3].split(",")) {
+                if (!role.isBlank()) {
+                    roles.add("ui2_" + role.strip());
+                }
+            }
+            decided.put(cell[0], roles);
+        }
+        assertTrue(decided.size() >= 65, "the decision file lists the tables created since V253: " + decided.size());
+        List<String> mismatches = new ArrayList<>();
+        try (Connection migrate = fixture.migrateConnection(); Statement statement = migrate.createStatement()) {
+            migrate.setAutoCommit(false);
+            String roleList = String.join(", ", Ui2PostgresFixture.MODULE_ROLES);
+            for (String table : decided.keySet()) {
+                statement.execute("REVOKE ALL ON TABLE public." + table + " FROM " + roleList);
+            }
+            assertEquals(0L, scalarLong(statement, "SELECT ui2_apply_module_role_grants()"));
+            for (Map.Entry<String, Set<String>> entry : decided.entrySet()) {
+                Set<String> actual = new TreeSet<>();
+                for (String role : Ui2PostgresFixture.MODULE_ROLES) {
+                    if (hasAny(statement, role, entry.getKey(), List.of("SELECT", "INSERT", "UPDATE", "DELETE"))) {
+                        actual.add(role);
+                    }
+                }
+                if (!actual.equals(entry.getValue())) {
+                    mismatches.add(entry.getKey() + ": decided " + entry.getValue() + ", granted " + actual);
+                }
+            }
+            migrate.rollback();
+            migrate.setAutoCommit(true);
+        }
+        assertEquals(List.of(), mismatches);
+    }
+
     @Test
     void dryRunInsideARolledBackTransactionLeavesNoTrace() throws SQLException {
         try (Connection migrate = fixture.migrateConnection(); Statement statement = migrate.createStatement()) {
