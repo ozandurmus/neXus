@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OverviewScreen, estateDevicesLabel, relativeAge } from "../src/app-shell/Home/OverviewScreen";
@@ -57,6 +57,12 @@ const HYGIENE_WITH_SPLIT = (ended: number, asOf: string = NOW) => ({
 /** The chips answer while log detection is off: no row, no request beyond the one read (design note rule 20). */
 const LOG_CHIPS_OFF = { enabled: false, shadow: false, shadow_until: null, phase: "OFF", layers: [], time_basis: "UTC", window_days: 7, counts: "", chips: [], truncated: false };
 const logChips = (chips: unknown[], extra: Record<string, unknown> = {}) => ({ ...LOG_CHIPS_OFF, enabled: true, phase: "LIVE", counts: `${chips.length} devices`, chips, ...extra });
+/** The pipeline answer while log detection is off: no row (design note rule 21). */
+const LOG_PIPELINE_OFF = { pass_minutes: 5, enabled: false, shadow: false, state: "OFF", headline: "Log detection is off", chunks: null, newest_indexed_at: null, newest_indexed_age_minutes: null };
+const PIPELINE_STATUSES = (counts: Record<string, number>) => ["MASKING_UNAVAILABLE", "UNREADABLE", "STORE_UNAVAILABLE", "LINE_TOO_LONG", "LINE_COUNT_MISMATCH", "UNSUPPORTED", "PRUNED", "NOT_APPLICABLE"]
+  .map((status) => ({ status, chunks: counts[status] ?? 0, meaning: "synthetic" }));
+const logPipeline = (counts: Record<string, number>) => ({ ...LOG_PIPELINE_OFF, enabled: true, state: "COMPLETE", newest_indexed_age_minutes: 3,
+  chunks: { stored: 40, indexed: 38, pending: 0, not_indexed: 2, statuses: PIPELINE_STATUSES(counts) } });
 const chip = (device_id: string, state: string, severity: string | null, count = 1) =>
   ({ device_id, state, severity, count, text: `${state} ${count}`, coverage: { windows_total: 7, windows_evaluated: 7, by_state: {}, counts: "7 of 7 windows evaluated" } });
 
@@ -64,7 +70,7 @@ function stub(body: OverviewView) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
 }
 
-function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown; logFindings?: unknown } = {}) {
+function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown; logFindings?: unknown; logPipeline?: unknown } = {}) {
   vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
     const payload = url.includes("/compliance/controls") ? { total_controls: controls.length, controls }
@@ -76,6 +82,7 @@ function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: {
       : url.startsWith("/api/v2/cp-failover/incidents") ? (extra.incidents ?? { canRelease: false, roleNote: null, incidents: [] })
       : url.startsWith("/api/v2/policy/hygiene-summary") ? (extra.hygiene ?? HYGIENE_WITH_SPLIT(0))
       : url.startsWith("/api/v2/log-findings/chips") ? (extra.logFindings ?? LOG_CHIPS_OFF)
+      : url.startsWith("/api/v2/log-findings/pipeline") ? (extra.logPipeline ?? LOG_PIPELINE_OFF)
       : body;
     return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
   }));
@@ -238,7 +245,7 @@ describe("Overview stale data and empty state", () => {
     stubWithControls(overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>));
     render(<OverviewScreen />);
     const empty = await screen.findByTestId("attention-empty");
-    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 9 sources\.Log findings: log detection is off, so open log findings are not counted\.$/);
+    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 10 sources\.Log findings: log detection is off, so open log findings are not counted; Log detection pipeline: log detection is off, so the log detection indexer is not checked\.$/);
     expect(screen.queryByRole("status", { name: "Data freshness warning" })).toBeNull();
   });
 
@@ -458,6 +465,57 @@ describe("Overview stale data and empty state", () => {
       await screen.findByText("1 backup target has no stored backup");
       expect(urls().some((u) => u.includes("/log-findings/"))).toBe(false);
       expect(document.querySelector('[data-attention="log-findings-open"]')).toBeNull();
+    });
+  });
+
+  describe("log detection pipeline row (design note rule 21)", () => {
+    const clean = { ...ESTATE, devices: ESTATE.devices.map((x) => ({ ...x, critical_fail: 0, no_archive: false, last_read_at: NOW })) };
+    const quiet = () => overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>);
+    const as = (permissions: readonly string[], entitledModules?: string[], canReadAdministration = false): SessionInfo =>
+      ({ displayName: "TEST-USER-01", roleTokens: [], permissions, entitledModules, canReadAdministration, onSignOut: () => {} });
+    const urls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => String(u));
+    const SENTENCE = "2 log chunks could not be read, so their device-days are not evaluated (statuses: LINE_TOO_LONG 2)";
+
+    it("shows one Review row for refused chunks, linking to the Administration panel for an administrator, with one request", async () => {
+      stubWithControls(quiet(), [], { logPipeline: logPipeline({ LINE_TOO_LONG: 2 }) });
+      render(<SessionContext.Provider value={as(["Admin"], ["operations"], true)}><OverviewScreen /></SessionContext.Provider>);
+      const r = (await screen.findByText(SENTENCE)).closest("[data-attention]") as HTMLElement;
+      expect(r.getAttribute("data-attention")).toBe("log-pipeline-blind");
+      expect(within(r).getByText("Review")).toBeInTheDocument();
+      expect(within(r).getByRole("link", { name: /Open Log detection pipeline/ })).toHaveAttribute("href", "?screen=administration&tab=platform&section=log-detection-pipeline");
+      expect(urls().filter((u) => u.startsWith("/api/v2/log-findings/pipeline"))).toHaveLength(1);
+    });
+
+    it("links a session that is not an administrator to the Devices list", async () => {
+      stubWithControls(quiet(), [], { logPipeline: logPipeline({ LINE_TOO_LONG: 2 }) });
+      render(<SessionContext.Provider value={as(["Devices"], ["operations", "inventory"])}><OverviewScreen /></SessionContext.Provider>);
+      const r = (await screen.findByText(SENTENCE)).closest("[data-attention]") as HTMLElement;
+      expect(within(r).getByRole("link", { name: /Open Devices/ })).toHaveAttribute("href", "?screen=inventory");
+    });
+
+    it("gives no row while detection is off or nothing is wrong, and an UNKNOWN row when the answer cannot be read", async () => {
+      stubWithControls(quiet(), [], { logPipeline: LOG_PIPELINE_OFF });
+      const first = render(<SessionContext.Provider value={as(["Admin"], ["operations"], true)}><OverviewScreen /></SessionContext.Provider>);
+      await screen.findByTestId("attention-empty");
+      expect(document.querySelector('[data-attention="log-pipeline-blind"]')).toBeNull();
+      expect(screen.getByTestId("attention-source-notes").textContent).toContain("log detection is off");
+      first.unmount();
+      stubWithControls(quiet(), [], { logPipeline: { state: "UNKNOWN", enabled: null, shadow: null, chunks: null } });
+      render(<SessionContext.Provider value={as(["Admin"], ["operations"], true)}><OverviewScreen /></SessionContext.Provider>);
+      const r = (await screen.findByText("The log detection indexer state could not be read")).closest("[data-attention]") as HTMLElement;
+      expect(r.getAttribute("data-attention")).toBe("unknown-logpipeline");
+      expect(within(r).getByText("UNKNOWN")).toBeInTheDocument();
+    });
+
+    it("reads nothing for a session that lacks Operations, or has neither Administration nor Inventory", async () => {
+      for (const session of [as(["Admin"], ["recovery", "inventory"], true), as(["Operations"], ["operations"], false)]) {
+        stubWithControls(overview({ estate: ESTATE } as Partial<OverviewView>), [], { logPipeline: logPipeline({ LINE_TOO_LONG: 2 }) });
+        const { unmount } = render(<SessionContext.Provider value={session}><OverviewScreen /></SessionContext.Provider>);
+        await waitFor(() => expect(screen.queryByTestId("attention-list") ?? screen.queryByTestId("attention-empty")).not.toBeNull());
+        expect(urls().some((u) => u.includes("/log-findings/pipeline"))).toBe(false);
+        expect(document.querySelector('[data-attention="log-pipeline-blind"]')).toBeNull();
+        unmount();
+      }
     });
   });
 

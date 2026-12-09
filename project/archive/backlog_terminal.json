@@ -1008,6 +1008,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "overview_attention__log_pipeline_row",
+      "category": "overview",
+      "title": "Home attention list: a row when the log detection indexer has chunks it could not read, is stuck, or cannot be read - done when the row shows on Home and the design note lists rule 21",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
