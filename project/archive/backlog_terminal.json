@@ -990,6 +990,24 @@
       "priority": "P2",
       "target": "PolicyMergeShape builder, design section 8 (PO 2026-12-09); read only, Part W prohibited",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__timing_settings",
+      "category": "policy",
+      "title": "Event trigger timing (blackout, guard, debounce, cooldown, hourly caps) is an audited setting with screen and CLI - done when a security_admin tightens each value and the debounce and the submit decision follow it",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__run_timing_settings",
+      "category": "ui2",
+      "title": "Script Execution: the scheduler catch-up window and the default timeout of a new script are audited operator settings (defaults 3600 s and 300 s) - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

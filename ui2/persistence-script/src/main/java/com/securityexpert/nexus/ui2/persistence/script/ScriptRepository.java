@@ -192,11 +192,18 @@ public interface ScriptRepository {
     }
 
     /**
-     * Audited: stores the output retention in days (1 to 365, checked by the caller and by the table) and returns the row
-     * as stored. The V338 audit trigger records the change with the actor and action id.
+     * Audited: stores any subset of the three settings in one write ({@code null} leaves a value as it is) and returns the
+     * row as stored. Every given value is checked by the caller and by the table. The V338 audit trigger records the
+     * change with the actor and action id.
      */
+    default ScriptExecutionSettings writeExecutionSettings(Integer outputRetentionDays, Integer catchUpWindowSeconds,
+            Integer defaultTimeoutSeconds, String actorFingerprint) {
+        throw new UnsupportedOperationException("writeExecutionSettings");
+    }
+
+    /** Audited: stores only the output retention in days (1 to 365); see {@link #writeExecutionSettings}. */
     default ScriptExecutionSettings writeOutputRetentionDays(int days, String actorFingerprint) {
-        throw new UnsupportedOperationException("writeOutputRetentionDays");
+        return writeExecutionSettings(days, null, null, actorFingerprint);
     }
 
     /** Clears {@code output_artefact_ref}, {@code output_key_id}, {@code output_wrapped_data_key} and {@code output_tail}. */

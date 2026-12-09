@@ -384,8 +384,10 @@ public final class AuditPresentationAllowlist {
             Map.entry("change_feed_settings", Set.of("settings_id", "stale_after_hours", "default_range_hours", "max_range_days",
                     "failure_lookback_days", "updated_at", "updated_by")),
             // V338 (Script Execution settings): the single settings row holds a whole number of retention days, a timestamp and
-            // the writer's opaque actor fingerprint.
-            Map.entry("script_execution_settings", Set.of("output_retention_days", "settings_id", "updated_at", "updated_by")),
+            // the writer's opaque actor fingerprint. V369 adds two whole numbers of seconds: the scheduler catch-up window and
+            // the timeout a new script starts with.
+            Map.entry("script_execution_settings", Set.of("catch_up_window_seconds", "default_timeout_seconds",
+                    "output_retention_days", "settings_id", "updated_at", "updated_by")),
             // V339: the zone matrix settings row: the staleness hours (a count, or null = interim), a timestamp and the actor.
             Map.entry("zone_matrix_settings", Set.of("settings_id", "staleness_hours", "updated_at", "updated_by")),
             // V342/V357/V365: the ledger settings row: two limit counts, two retention day counts, the three evidence thresholds
@@ -402,6 +404,11 @@ public final class AuditPresentationAllowlist {
             Map.entry("report_settings", Set.of("retention_days", "settings_id", "updated_at", "updated_by")),
             // V360 / V364 (policy schedule settings): the singleton row holds the horizon and the unused threshold in days, a timestamp and the writer's opaque fingerprint.
             Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "unused_days", "updated_at", "updated_by")),
+            // V367 (event trigger timing): the singleton row holds eight whole numbers (minutes after local midnight, seconds, counts), a
+            // timestamp and the writer's opaque fingerprint; reason and actor are tier-2 redacted.
+            Map.entry("event_trigger_timing_setting", Set.of("blackout_end_minute", "blackout_start_minute", "fleet_hourly_cap",
+                    "guard_start_minute", "max_debounce_wait_seconds", "quiet_debounce_seconds", "setting_id", "unit_cooldown_seconds",
+                    "unit_hourly_cap", "updated_at")),
             Map.entry("overview_attention_settings", Set.of("backup_stale_days", "license_soon_days", "change_window_days", "settings_id",
                     "updated_at", "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",

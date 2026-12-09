@@ -96,6 +96,14 @@ script is refused with 409 `SCRIPT_DISABLED`
 (`PO_DECISION_RECORD_2026_11_30_SCRIPT_RUN_NOW_OF_A_DISABLED_SCRIPT.md`), and
 the screen and CLI label disabled scripts and their schedule preview as off.
 
+Operator setting (PO rule 2026-12-02 "configurable, not constant"): the 1 h
+catch-up window is the shipped default **and the ceiling** of the stored
+`catch_up_window_seconds` (60 to 3600, `security_admin`, audited, read by the
+scheduler once a minute); an operator can only shorten it, a longer replay of a
+missed run is a Product Owner decision (`CATCH_UP_WINDOW_ABOVE_CONTRACT`). It
+is set in Operations > Script Execution (Run timing) or with
+`nexus-cli script-settings-set catch_up_window_seconds=N`.
+
 ### 3.5 Notifications
 
 - **syslog**: RFC 5424 over UDP or TCP to the host:port in Settings ›
@@ -135,7 +143,7 @@ read everyone with `job_log_read`.
 |---|---|---|
 | 1 | Where do scripts run? | **A new, dedicated pod.** The PO went further: backup, compliance, automation, operations, configuration and inventory each become their own pod (backlog `module_per_pod_split`, major work, PO-requested). |
 | 2 | Whom does a script act as? | **A chosen user/credential.** A security admin says "with this user, go and do this". A script run names a *neXus actor* (whose roles bound what it may do through `nexus-cli`) and, when it must reach a device, a *credential-store reference* (never a literal). Every run is audited under that actor. See §6 for the device-write consequence. |
-| 3 | Output retention | **One month**, on the understanding that a run's record is "which script version ran, when, exit code, captured output". Configurable later; 30 days is the default. |
+| 3 | Output retention | **One month**, on the understanding that a run's record is "which script version ran, when, exit code, captured output". Configurable later; 30 days is the default (`output_retention_days`). The scheduler catch-up window (§3.4, default and ceiling 3600 s) and the timeout a new script starts with (§2, default 300 s, 30 to 3600 s as a setting; an explicit `timeout_s` stays 1 to 3600) are set the same way: Operations > Script Execution, or `nexus-cli script-settings-set output_retention_days=N catch_up_window_seconds=N default_timeout_seconds=N`. |
 | 4 | Languages | **As many industry-standard scripting languages as the runner image can carry.** See §7. `.bat` cannot run on a Linux runner; PowerShell scripts (`.ps1`) can, through PowerShell Core, and that is the offered path for Windows-style scripts. |
 
 ## 6. Scripts that touch devices — contradiction resolved by PO amendment (2026-09-22)

@@ -9,12 +9,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.jooq.DSLContext;
 import org.jooq.Record;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerTiming;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.DeferReason;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.KillSwitchState;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.MatchResult;
@@ -38,9 +40,20 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
             "dirty, first_event_at, last_event_at, last_event_id, trigger_due_at, max_due_at, defer_reason";
 
     private final TransactionBoundary transactions;
+    private final Supplier<EventTriggerTiming> timing;
 
+    /** The shipped timing values. */
     public JooqEventIntakeEventRepository(TransactionBoundary transactions) {
+        this(transactions, () -> EventTriggerTiming.DEFAULTS);
+    }
+
+    /**
+     * @param timing the debounce values in force, read once per event (a supplier that never throws; the service layer's cached
+     *     reader answers the shipped values on any read failure)
+     */
+    public JooqEventIntakeEventRepository(TransactionBoundary transactions, Supplier<EventTriggerTiming> timing) {
         this.transactions = Objects.requireNonNull(transactions, "transactions");
+        this.timing = Objects.requireNonNull(timing, "timing");
     }
 
     @Override
@@ -48,10 +61,12 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
         Objects.requireNonNull(event, "event");
         Objects.requireNonNull(killSwitch, "killSwitch");
         UUID eventId = UUID.randomUUID();
-        return transactions.inTransaction(dsl -> store(dsl, event, killSwitch, eventId));
+        // Read before the transaction opens: the reader may use its own connection once a minute and must not wait for this one.
+        EventTriggerTiming inForce = timingInForce();
+        return transactions.inTransaction(dsl -> store(dsl, event, killSwitch, eventId, inForce));
     }
 
-    private Stored store(DSLContext dsl, EventRecord event, KillSwitchState killSwitch, UUID eventId) {
+    private Stored store(DSLContext dsl, EventRecord event, KillSwitchState killSwitch, UUID eventId, EventTriggerTiming inForce) {
         Instant receivedAt = event.receivedAt();
         OffsetDateTime at = receivedAt.atOffset(ZoneOffset.UTC);
         LocalDate bucket = at.toLocalDate();
@@ -76,7 +91,8 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
                     .onMatchEvent(ScopeState.idle(), eventId.toString(), receivedAt, killSwitch).outcome().name());
         } else {
             ScopeState current = lockScope(dsl, event.sourceId());
-            MatchResult match = EventTriggerScopeStateMachine.onMatchEvent(current, eventId.toString(), receivedAt, killSwitch);
+            MatchResult match = EventTriggerScopeStateMachine.onMatchEvent(
+                    current, eventId.toString(), receivedAt, killSwitch, inForce);
             outcome = TriggerOutcome.valueOf(match.outcome().name());
             next = match.state();
         }
@@ -100,6 +116,11 @@ public final class JooqEventIntakeEventRepository implements EventIntakeEventSto
                     SCOPE_KIND_EVENT_SOURCE, event.sourceId());
         }
         return new Stored(false, eventId, outcome);
+    }
+
+    private EventTriggerTiming timingInForce() {
+        EventTriggerTiming read = timing.get();
+        return read == null ? EventTriggerTiming.DEFAULTS : read;
     }
 
     /** Creates an idle scope when none exists, locks it and returns its state (job columns belong to a later lane). */

@@ -88,7 +88,10 @@ public final class ScriptExecutionService {
     static final int RETENTION_BATCH = 200;
     /** Runs one retention pass attempts at most; a pass that reaches it logs {@code script_output_retention_scan_capped}. */
     static final int RETENTION_PASS_CAP = 5000;
-    public static final int DEFAULT_TIMEOUT_SECONDS = 300;
+    /** The shipped timeout of a new script (contract section 2); the stored default ({@link #defaultTimeoutSeconds(Instant)}) replaces it. */
+    public static final int DEFAULT_TIMEOUT_SECONDS = ScriptExecutionSettings.DEFAULT_DEFAULT_TIMEOUT_SECONDS;
+    /** The shipped scheduler catch-up window (contract section 3.4): 1 h, also the ceiling an operator may not exceed. */
+    public static final int DEFAULT_CATCH_UP_WINDOW_SECONDS = ScriptExecutionSettings.DEFAULT_CATCH_UP_WINDOW_SECONDS;
     public static final int MAX_TIMEOUT_SECONDS = 3600;
     public static final String DEFAULT_NOTIFY = "none";
     public static final String DEFAULT_RUN_AS = ScriptExecutionJob.DEFAULT_RUN_AS;
@@ -226,7 +229,7 @@ public final class ScriptExecutionService {
     private final int maxScriptBytes;
     /** Consecutive failing retention passes per run id (artefact delete only); in memory, reset by a restart. */
     private final Map<String, Integer> deleteFailurePasses = new HashMap<>();
-    private volatile CachedRetention retentionCache;
+    private volatile CachedSettings retentionCache;
     private volatile boolean retentionReadFailureLogged;
     private volatile ScriptCredentialSource credentialSource;
     private volatile BooleanSupplier runnerTokenConfigured = () -> true;
@@ -341,7 +344,7 @@ public final class ScriptExecutionService {
             }
         }
 
-        int timeoutSeconds = command.timeoutSeconds() == null ? DEFAULT_TIMEOUT_SECONDS : command.timeoutSeconds();
+        int timeoutSeconds = command.timeoutSeconds() == null ? defaultTimeoutSeconds(clock.instant()) : command.timeoutSeconds();
         if (timeoutSeconds < 1 || timeoutSeconds > MAX_TIMEOUT_SECONDS) {
             return new Outcome.Refused(400, "INVALID_TIMEOUT",
                     "timeout_s must be between 1 and " + MAX_TIMEOUT_SECONDS + " seconds");
@@ -839,45 +842,92 @@ public final class ScriptExecutionService {
      * a download) and is logged once until a read succeeds again.
      */
     public int outputRetentionDays(Instant now) {
-        CachedRetention cached = retentionCache;
-        if (cached != null && now != null && now.isBefore(cached.readAt.plus(SETTINGS_CACHE_TTL))
-                && !now.isBefore(cached.readAt)) {
-            return cached.days;
-        }
-        int days = readStoredRetentionDays();
-        retentionCache = new CachedRetention(now == null ? clock.instant() : now, days);
-        return days;
+        return cachedSettings(now).outputRetentionDays();
     }
 
-    private int readStoredRetentionDays() {
+    /**
+     * The scheduler catch-up window in seconds at {@code now} (contract section 3.4): the stored setting, 60 to 3600, read
+     * through the same short cache as the output retention. Any read failure, a missing row or an out-of-range value gives
+     * the contract value of {@value #DEFAULT_CATCH_UP_WINDOW_SECONDS} s; a run is never held back by this setting.
+     */
+    public int catchUpWindowSeconds(Instant now) {
+        return cachedSettings(now).catchUpWindowSeconds();
+    }
+
+    /**
+     * The timeout in seconds a new script starts with at {@code now} (contract section 2): the stored setting, 30 to 3600,
+     * through the same cache; the shipped {@value #DEFAULT_TIMEOUT_SECONDS} s on any read failure or out-of-range value.
+     */
+    public int defaultTimeoutSeconds(Instant now) {
+        return cachedSettings(now).defaultTimeoutSeconds();
+    }
+
+    private CachedSettings cachedSettings(Instant now) {
+        CachedSettings cached = retentionCache;
+        if (cached != null && now != null && now.isBefore(cached.readAt.plus(SETTINGS_CACHE_TTL))
+                && !now.isBefore(cached.readAt)) {
+            return cached;
+        }
+        StoredValues values = readStoredValues();
+        CachedSettings fresh = new CachedSettings(now == null ? clock.instant() : now, values.outputRetentionDays(),
+                values.catchUpWindowSeconds(), values.defaultTimeoutSeconds());
+        retentionCache = fresh;
+        return fresh;
+    }
+
+    /** The three values with each one that is missing or out of range replaced by its shipped default; no throw. */
+    private StoredValues readStoredValues() {
         try {
             Optional<ScriptExecutionSettings> stored = scriptRepository.readExecutionSettings();
-            if (stored != null && stored.isPresent()
-                    && ScriptExecutionSettings.isAllowedDays(stored.get().outputRetentionDays())) {
-                retentionReadFailureLogged = false;
-                return stored.get().outputRetentionDays();
+            if (stored != null && stored.isPresent()) {
+                ScriptExecutionSettings row = stored.get();
+                boolean allUsable = ScriptExecutionSettings.isAllowedDays(row.outputRetentionDays())
+                        && ScriptExecutionSettings.isAllowedCatchUpWindowSeconds(row.catchUpWindowSeconds())
+                        && ScriptExecutionSettings.isAllowedDefaultTimeoutSeconds(row.defaultTimeoutSeconds());
+                if (allUsable) {
+                    retentionReadFailureLogged = false;
+                } else {
+                    logRetentionFallback(null);
+                }
+                return new StoredValues(
+                        ScriptExecutionSettings.isAllowedDays(row.outputRetentionDays())
+                                ? row.outputRetentionDays() : DEFAULT_OUTPUT_RETENTION_DAYS,
+                        ScriptExecutionSettings.isAllowedCatchUpWindowSeconds(row.catchUpWindowSeconds())
+                                ? row.catchUpWindowSeconds() : DEFAULT_CATCH_UP_WINDOW_SECONDS,
+                        ScriptExecutionSettings.isAllowedDefaultTimeoutSeconds(row.defaultTimeoutSeconds())
+                                ? row.defaultTimeoutSeconds() : DEFAULT_TIMEOUT_SECONDS,
+                        allUsable, row.updatedAt());
             }
             logRetentionFallback(null);
         } catch (RuntimeException e) {
             logRetentionFallback(e);
         }
-        return DEFAULT_OUTPUT_RETENTION_DAYS;
+        return StoredValues.DEFAULTS;
     }
 
     private void logRetentionFallback(RuntimeException e) {
         if (!retentionReadFailureLogged) {
             retentionReadFailureLogged = true;
-            LOG.log(Level.WARNING, "script_output_retention_setting_unreadable: using the contract default of "
-                    + DEFAULT_OUTPUT_RETENTION_DAYS + " days"
+            LOG.log(Level.WARNING, "script_execution_setting_unreadable: using the contract defaults ("
+                    + DEFAULT_OUTPUT_RETENTION_DAYS + " days output retention, " + DEFAULT_CATCH_UP_WINDOW_SECONDS
+                    + " s catch-up window, " + DEFAULT_TIMEOUT_SECONDS + " s default timeout)"
                     + (e == null ? " (no usable stored value)" : " (" + e.getClass().getSimpleName() + ")"));
         }
     }
 
-    private record CachedRetention(Instant readAt, int days) {
+    private record StoredValues(int outputRetentionDays, int catchUpWindowSeconds, int defaultTimeoutSeconds,
+                                boolean stored, Instant updatedAt) {
+        static final StoredValues DEFAULTS = new StoredValues(DEFAULT_OUTPUT_RETENTION_DAYS,
+                DEFAULT_CATCH_UP_WINDOW_SECONDS, DEFAULT_TIMEOUT_SECONDS, false, null);
     }
 
-    /** The settings as the screen and the CLI show them. {@code stored} is false when the default is in use unread. */
-    public record SettingsView(int outputRetentionDays, boolean stored, Instant updatedAt) {
+    private record CachedSettings(Instant readAt, int outputRetentionDays, int catchUpWindowSeconds,
+                                  int defaultTimeoutSeconds) {
+    }
+
+    /** The settings as the screen and the CLI show them. {@code stored} is false when a default is in use unread. */
+    public record SettingsView(int outputRetentionDays, int catchUpWindowSeconds, int defaultTimeoutSeconds,
+                               boolean stored, Instant updatedAt) {
         public int defaultOutputRetentionDays() {
             return DEFAULT_OUTPUT_RETENTION_DAYS;
         }
@@ -889,23 +939,40 @@ public final class ScriptExecutionService {
         public int maxOutputRetentionDays() {
             return ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS;
         }
-    }
 
-    /** Reads the stored settings fresh (not through the cache); the default, flagged not stored, when it cannot be read. */
-    public SettingsView settings() {
-        try {
-            Optional<ScriptExecutionSettings> stored = scriptRepository.readExecutionSettings();
-            if (stored != null && stored.isPresent()
-                    && ScriptExecutionSettings.isAllowedDays(stored.get().outputRetentionDays())) {
-                return new SettingsView(stored.get().outputRetentionDays(), true, stored.get().updatedAt());
-            }
-        } catch (RuntimeException e) {
-            logRetentionFallback(e);
+        public int defaultCatchUpWindowSeconds() {
+            return ScriptExecutionSettings.DEFAULT_CATCH_UP_WINDOW_SECONDS;
         }
-        return new SettingsView(DEFAULT_OUTPUT_RETENTION_DAYS, false, null);
+
+        public int minCatchUpWindowSeconds() {
+            return ScriptExecutionSettings.MIN_CATCH_UP_WINDOW_SECONDS;
+        }
+
+        public int maxCatchUpWindowSeconds() {
+            return ScriptExecutionSettings.MAX_CATCH_UP_WINDOW_SECONDS;
+        }
+
+        public int defaultDefaultTimeoutSeconds() {
+            return ScriptExecutionSettings.DEFAULT_DEFAULT_TIMEOUT_SECONDS;
+        }
+
+        public int minDefaultTimeoutSeconds() {
+            return ScriptExecutionSettings.MIN_DEFAULT_TIMEOUT_SECONDS;
+        }
+
+        public int maxDefaultTimeoutSeconds() {
+            return ScriptExecutionSettings.MAX_DEFAULT_TIMEOUT_SECONDS;
+        }
     }
 
-    /** Result of {@link #updateOutputRetentionDays}: a stored view, or a refusal with an HTTP status and a closed code. */
+    /** Reads the stored settings fresh (not through the cache); the defaults, flagged not stored, when it cannot be read. */
+    public SettingsView settings() {
+        StoredValues values = readStoredValues();
+        return new SettingsView(values.outputRetentionDays(), values.catchUpWindowSeconds(), values.defaultTimeoutSeconds(),
+                values.stored(), values.updatedAt());
+    }
+
+    /** Result of {@link #updateExecutionSettings}: a stored view, or a refusal with an HTTP status and a closed code. */
     public sealed interface SettingsOutcome {
         record Stored(SettingsView view, boolean changed) implements SettingsOutcome {
         }
@@ -914,45 +981,120 @@ public final class ScriptExecutionService {
         }
     }
 
+    /** The JSON keys of the three settings. */
+    public static final String KEY_OUTPUT_RETENTION_DAYS = "output_retention_days";
+    public static final String KEY_CATCH_UP_WINDOW_SECONDS = "catch_up_window_seconds";
+    public static final String KEY_DEFAULT_TIMEOUT_SECONDS = "default_timeout_seconds";
+
+    /** Closed refusal codes of the settings write. */
+    public static final String INVALID_OUTPUT_RETENTION_DAYS = "INVALID_OUTPUT_RETENTION_DAYS";
+    public static final String INVALID_CATCH_UP_WINDOW_SECONDS = "INVALID_CATCH_UP_WINDOW_SECONDS";
+    public static final String INVALID_DEFAULT_TIMEOUT_SECONDS = "INVALID_DEFAULT_TIMEOUT_SECONDS";
+    /** A catch-up window longer than the contract's 1 h: a longer replay of a missed run is a Product Owner decision. */
+    public static final String CATCH_UP_WINDOW_ABOVE_CONTRACT = "CATCH_UP_WINDOW_ABOVE_CONTRACT";
+    public static final String SETTINGS_REQUIRED = "SETTINGS_REQUIRED";
+
     /** The words of the refusal of a value outside the allowed range or not a whole number. */
     public static final String RETENTION_RANGE_MESSAGE = "output_retention_days must be a whole number of days from "
             + ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS + " to " + ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS;
+    public static final String CATCH_UP_RANGE_MESSAGE = "catch_up_window_seconds must be a whole number of seconds from "
+            + ScriptExecutionSettings.MIN_CATCH_UP_WINDOW_SECONDS + " to " + ScriptExecutionSettings.MAX_CATCH_UP_WINDOW_SECONDS;
+    public static final String CATCH_UP_CEILING_MESSAGE = "catch_up_window_seconds cannot be longer than the contract's "
+            + ScriptExecutionSettings.MAX_CATCH_UP_WINDOW_SECONDS + " seconds: replaying a missed run after a longer outage"
+            + " is a Product Owner decision";
+    public static final String DEFAULT_TIMEOUT_RANGE_MESSAGE = "default_timeout_seconds must be a whole number of seconds from "
+            + ScriptExecutionSettings.MIN_DEFAULT_TIMEOUT_SECONDS + " to " + ScriptExecutionSettings.MAX_DEFAULT_TIMEOUT_SECONDS;
+    public static final String SETTINGS_REQUIRED_MESSAGE = "Name at least one of " + KEY_OUTPUT_RETENTION_DAYS + ", "
+            + KEY_CATCH_UP_WINDOW_SECONDS + " or " + KEY_DEFAULT_TIMEOUT_SECONDS;
+
+    /** Sets only the output retention; see {@link #updateExecutionSettings}. */
+    public SettingsOutcome updateOutputRetentionDays(Object requested, String actorFingerprint) {
+        Map<String, Object> body = new HashMap<>();
+        body.put(KEY_OUTPUT_RETENTION_DAYS, requested);
+        return updateExecutionSettings(body, actorFingerprint);
+    }
+
+    /** A whole JSON number as a long (a number too large for an int is Long.MAX_VALUE), or null when it is not one. */
+    private static Long wholeNumber(Object raw) {
+        if (raw instanceof Integer || raw instanceof Long || raw instanceof Short || raw instanceof Byte) {
+            return ((Number) raw).longValue();
+        }
+        if (raw instanceof java.math.BigInteger big) {
+            return big.bitLength() > 31 ? Long.MAX_VALUE : big.longValue();
+        }
+        return null;
+    }
 
     /**
-     * Sets the output retention (security_admin, audited). {@code requested} is the raw JSON value: only a whole number in
-     * 1..365 is accepted. A value equal to the stored one is a no-op that writes nothing (so no audit row). The cache is
-     * dropped after a write, so this instance applies the new value at once; the pruner uses it at its next hourly pass.
+     * Sets any subset of the three settings in one audited write (security_admin). {@code body} is the raw JSON object; a
+     * key that is present (even as null) must hold a whole number inside its range, a key that is absent stays as it is,
+     * and at least one key is required. The WHOLE body is validated before anything is stored. A catch-up window above the
+     * contract's 3600 s is refused with {@value #CATCH_UP_WINDOW_ABOVE_CONTRACT}. When every given value equals the stored
+     * one nothing is written (so no audit row). The cache is dropped after a write, so this instance applies the new
+     * values at once; the scheduler and the create path read them within {@link #SETTINGS_CACHE_TTL}.
      */
-    public SettingsOutcome updateOutputRetentionDays(Object requested, String actorFingerprint) {
-        if (requested == null) {
-            return new SettingsOutcome.Refused(400, "INVALID_OUTPUT_RETENTION_DAYS",
-                    "output_retention_days is required: " + RETENTION_RANGE_MESSAGE);
+    public SettingsOutcome updateExecutionSettings(Map<String, Object> body, String actorFingerprint) {
+        if (body == null || !(body.containsKey(KEY_OUTPUT_RETENTION_DAYS) || body.containsKey(KEY_CATCH_UP_WINDOW_SECONDS)
+                || body.containsKey(KEY_DEFAULT_TIMEOUT_SECONDS))) {
+            return new SettingsOutcome.Refused(400, SETTINGS_REQUIRED, SETTINGS_REQUIRED_MESSAGE);
         }
-        if (!(requested instanceof Integer || requested instanceof Long || requested instanceof Short
-                || requested instanceof Byte || requested instanceof java.math.BigInteger)) {
-            return new SettingsOutcome.Refused(400, "INVALID_OUTPUT_RETENTION_DAYS", RETENTION_RANGE_MESSAGE);
+        Integer days = null;
+        Integer catchUp = null;
+        Integer timeout = null;
+        if (body.containsKey(KEY_OUTPUT_RETENTION_DAYS)) {
+            Long value = wholeNumber(body.get(KEY_OUTPUT_RETENTION_DAYS));
+            if (value == null || value < ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS
+                    || value > ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS) {
+                return new SettingsOutcome.Refused(400, INVALID_OUTPUT_RETENTION_DAYS,
+                        body.get(KEY_OUTPUT_RETENTION_DAYS) == null
+                                ? KEY_OUTPUT_RETENTION_DAYS + " is required: " + RETENTION_RANGE_MESSAGE
+                                : RETENTION_RANGE_MESSAGE);
+            }
+            days = value.intValue();
         }
-        long value = requested instanceof java.math.BigInteger big
-                ? (big.bitLength() > 31 ? Long.MAX_VALUE : big.longValue()) : ((Number) requested).longValue();
-        if (value < ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS || value > ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS) {
-            return new SettingsOutcome.Refused(400, "INVALID_OUTPUT_RETENTION_DAYS", RETENTION_RANGE_MESSAGE);
+        if (body.containsKey(KEY_CATCH_UP_WINDOW_SECONDS)) {
+            Long value = wholeNumber(body.get(KEY_CATCH_UP_WINDOW_SECONDS));
+            if (value != null && value > ScriptExecutionSettings.MAX_CATCH_UP_WINDOW_SECONDS) {
+                return new SettingsOutcome.Refused(400, CATCH_UP_WINDOW_ABOVE_CONTRACT, CATCH_UP_CEILING_MESSAGE);
+            }
+            if (value == null || value < ScriptExecutionSettings.MIN_CATCH_UP_WINDOW_SECONDS) {
+                return new SettingsOutcome.Refused(400, INVALID_CATCH_UP_WINDOW_SECONDS,
+                        body.get(KEY_CATCH_UP_WINDOW_SECONDS) == null
+                                ? KEY_CATCH_UP_WINDOW_SECONDS + " is required: " + CATCH_UP_RANGE_MESSAGE
+                                : CATCH_UP_RANGE_MESSAGE);
+            }
+            catchUp = value.intValue();
+        }
+        if (body.containsKey(KEY_DEFAULT_TIMEOUT_SECONDS)) {
+            Long value = wholeNumber(body.get(KEY_DEFAULT_TIMEOUT_SECONDS));
+            if (value == null || value < ScriptExecutionSettings.MIN_DEFAULT_TIMEOUT_SECONDS
+                    || value > ScriptExecutionSettings.MAX_DEFAULT_TIMEOUT_SECONDS) {
+                return new SettingsOutcome.Refused(400, INVALID_DEFAULT_TIMEOUT_SECONDS,
+                        body.get(KEY_DEFAULT_TIMEOUT_SECONDS) == null
+                                ? KEY_DEFAULT_TIMEOUT_SECONDS + " is required: " + DEFAULT_TIMEOUT_RANGE_MESSAGE
+                                : DEFAULT_TIMEOUT_RANGE_MESSAGE);
+            }
+            timeout = value.intValue();
         }
         if (actorFingerprint == null || actorFingerprint.isBlank()) {
             return new SettingsOutcome.Refused(403, "AUTHENTICATION_REQUIRED", "An authenticated security_admin is required");
         }
-        int days = (int) value;
         SettingsView current = settings();
-        if (current.stored() && current.outputRetentionDays() == days) {
+        if (current.stored()
+                && (days == null || current.outputRetentionDays() == days)
+                && (catchUp == null || current.catchUpWindowSeconds() == catchUp)
+                && (timeout == null || current.defaultTimeoutSeconds() == timeout)) {
             return new SettingsOutcome.Stored(current, false);
         }
         try {
-            ScriptExecutionSettings written = scriptRepository.writeOutputRetentionDays(days, actorFingerprint);
+            ScriptExecutionSettings written = scriptRepository.writeExecutionSettings(days, catchUp, timeout, actorFingerprint);
             retentionCache = null;
             retentionReadFailureLogged = false;
-            return new SettingsOutcome.Stored(new SettingsView(written.outputRetentionDays(), true, written.updatedAt()), true);
+            return new SettingsOutcome.Stored(new SettingsView(written.outputRetentionDays(), written.catchUpWindowSeconds(),
+                    written.defaultTimeoutSeconds(), true, written.updatedAt()), true);
         } catch (RuntimeException e) {
-            LOG.log(Level.WARNING, "script_output_retention_setting_write_failed: " + e.getClass().getSimpleName());
-            return new SettingsOutcome.Refused(500, "SETTINGS_WRITE_FAILED", "Could not store the output retention");
+            LOG.log(Level.WARNING, "script_execution_setting_write_failed: " + e.getClass().getSimpleName());
+            return new SettingsOutcome.Refused(500, "SETTINGS_WRITE_FAILED", "Could not store the script execution settings");
         }
     }
 

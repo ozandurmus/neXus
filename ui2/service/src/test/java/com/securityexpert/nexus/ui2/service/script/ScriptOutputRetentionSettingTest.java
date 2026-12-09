@@ -217,7 +217,7 @@ class ScriptOutputRetentionSettingTest {
     void aWriteDropsTheCacheSoTheNewValueApplies() {
         ScriptRepository repo = mock(ScriptRepository.class);
         when(repo.readExecutionSettings()).thenReturn(Optional.of(stored(30)));
-        when(repo.writeOutputRetentionDays(7, ACTOR)).thenReturn(new ScriptExecutionSettings(7, T0, ACTOR));
+        when(repo.writeExecutionSettings(7, null, null, ACTOR)).thenReturn(new ScriptExecutionSettings(7, T0, ACTOR));
         ScriptExecutionService service = service(repo, new MovableClock());
         assertThat(service.outputRetentionDays(T0)).isEqualTo(30);
 
@@ -237,7 +237,7 @@ class ScriptOutputRetentionSettingTest {
         SettingsOutcome outcome = service.updateOutputRetentionDays(30, ACTOR);
 
         assertThat(((SettingsOutcome.Stored) outcome).changed()).isFalse();
-        verify(repo, never()).writeOutputRetentionDays(eq(30), any());
+        verify(repo, never()).writeExecutionSettings(eq(30), any(), any(), any());
     }
 
     @Test
@@ -256,9 +256,9 @@ class ScriptOutputRetentionSettingTest {
         }
         SettingsOutcome missing = service.updateOutputRetentionDays(null, ACTOR);
         assertThat(((SettingsOutcome.Refused) missing).message()).contains("required").contains("1 to 365");
-        verify(repo, never()).writeOutputRetentionDays(anyInt(), any());
+        verify(repo, never()).writeExecutionSettings(any(), any(), any(), any());
         // the boundaries themselves are accepted
-        when(repo.writeOutputRetentionDays(anyInt(), any())).thenReturn(new ScriptExecutionSettings(1, T0, ACTOR));
+        when(repo.writeExecutionSettings(any(), any(), any(), any())).thenReturn(new ScriptExecutionSettings(1, T0, ACTOR));
         assertThat(service.updateOutputRetentionDays(1, ACTOR)).isInstanceOf(SettingsOutcome.Stored.class);
         assertThat(service.updateOutputRetentionDays(365L, ACTOR)).isInstanceOf(SettingsOutcome.Stored.class);
     }
@@ -266,7 +266,7 @@ class ScriptOutputRetentionSettingTest {
     @Test
     void aFailingWriteIsRefusedWithoutThrowing() {
         ScriptRepository repo = repoWithDays(30);
-        when(repo.writeOutputRetentionDays(anyInt(), any())).thenThrow(new IllegalStateException("database unavailable"));
+        when(repo.writeExecutionSettings(any(), any(), any(), any())).thenThrow(new IllegalStateException("database unavailable"));
         ScriptExecutionService service = service(repo, new MovableClock());
 
         SettingsOutcome outcome = service.updateOutputRetentionDays(7, ACTOR);
