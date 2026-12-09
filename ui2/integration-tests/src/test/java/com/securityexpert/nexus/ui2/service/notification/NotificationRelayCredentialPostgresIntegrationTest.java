@@ -95,6 +95,19 @@ class NotificationRelayCredentialPostgresIntegrationTest {
     }
 
     @Test
+    void theMailModeRoundTripsAndItsChangeIsAudited() throws SQLException {
+        NotificationSettings base = store.read();
+        assertEquals("combined", base.mailMode(), "a fresh install sends one combined mail");
+        store.save(base.withMailMode("combined"), "actor-fp-5");
+        long before = settingsAudits();
+        store.save(base.withMailMode("per_type"), "actor-fp-6");
+        assertEquals("per_type", store.read().mailMode());
+        assertEquals(before + 1, settingsAudits(), "changing the mail mode is audited");
+        store.save(base.withMailMode("combined"), "actor-fp-7");
+        assertEquals("combined", store.read().mailMode());
+    }
+
+    @Test
     void aBlankReferenceIsStoredAsNull() {
         store.save(with(store.read(), "   ", true), "actor-fp-4");
         assertNull(store.read().smtpCredentialRef());

@@ -1009,15 +1009,6 @@
       "note": ""
     },
     {
-      "id": "notification__combined_alert_digest",
-      "category": "notification",
-      "title": "Notification: one combined alert mail per send cycle and recipient set instead of one mail per type (notification.mail.mode combined|per_type)",
-      "status": "in_progress",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "rule_recertification_campaigns__rou_ledger_l5_s2_collapse_values",
       "category": "policy",
       "title": "ROU ledger L5 follow-up: S2 marginals variant, source collapse prefix, observed value sets, coverage recompute wiring - after the PO's volume method",
