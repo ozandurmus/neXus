@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 
 import { OverviewPreview } from "../src/preview/OverviewPreview";
@@ -12,7 +12,13 @@ it("previews the Overview attention list with the live screen's own rules (OVERV
   expect(screen.getByText("CLS-ROMEO-01")).toBeInTheDocument();
   // eight rows, then "Show all": the Watch rows (ageing read, Live Patch, UNKNOWN readiness, unknown actor) wait behind it
   expect(order).toHaveLength(8);
-  expect(screen.getByText("Show all 12")).toBeInTheDocument();
+  expect(screen.getByText("Show all 13")).toBeInTheDocument();
+  // rule 20: the open log findings row (a Review row behind "Show all"), with the preview's two devices and the Devices link
+  fireEvent.click(screen.getByText("Show all 13"));
+  const log = screen.getByTestId("attention-list").querySelector('[data-attention="log-findings-open"]');
+  expect(log).not.toBeNull();
+  expect(log!.textContent).toContain("2 devices have an open ATTENTION log finding (last 7 days)");
+  expect(log!.querySelector("a")?.getAttribute("href")).toBe("?screen=inventory&log=attention");
   expect(screen.getAllByText(/of evidenced controls pass/)[0].textContent).toBe("37.5% of evidenced controls pass · 19.9% have no evidence");
   expect(document.body.textContent).not.toMatch(/AT RISK|Security posture|Change pulse/);
 });

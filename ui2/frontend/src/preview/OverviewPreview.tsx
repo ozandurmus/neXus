@@ -52,6 +52,9 @@ export function OverviewPreview() {
       life(2, { live_patch: { package_take: null, jumbo: null, read_outcome: "OK", observed_at: ago(6), armed: 0, ready: 0, jumbofix: 0, other: 0, items: [], missing: true } }),
     ] } },
     changes: { state: "ok", value: { events: [{ key: "c1", kind: "USER", actor: null, device_name: fw(11), device_id: "p11", time: ago(14) }] } as unknown as ChangeFeedPage },
+    // Rule 20: two devices with an open ATTENTION log finding (the chips answer the Devices list reads), outside the shadow period.
+    logFindings: { state: "ok", value: { enabled: true, shadow: false, shadow_until: null, phase: "LIVE", window_days: 7, truncated: false, counts: "2 devices with open findings",
+      chips: ["p2", "p6"].map((id) => ({ device_id: id, state: "FINDINGS", severity: "ATTENTION", count: 2, text: "ATTENTION 2", coverage: {} })) } },
     controls: [{ control_id: x.topControl.id, title: x.topControl.title, severity: "CRITICAL", fail_count: 5, target_device_count: 12 }] as never,
   }, undefined);
   const facts = [
