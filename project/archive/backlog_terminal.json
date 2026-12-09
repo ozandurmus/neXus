@@ -639,6 +639,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__rule_usage_deep_link_rule",
+      "category": "policy",
+      "title": "Rule object usage opens on the rule an Insights row links to (rule= in the address) - done when the screen selects it in One rule mode",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

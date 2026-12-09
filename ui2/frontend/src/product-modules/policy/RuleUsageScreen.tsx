@@ -31,8 +31,10 @@ export function RuleUsageScreen() {
   const [failure, setFailure] = useState<unknown>(null);
   const [policy, setPolicy] = useState(() => urlParam("policy_id") ?? "");
   const [mode, setMode] = useState<RuleUsageMode | "auto">(() => ruleUsageModeFromUrl(urlParam("mode")));
+  const [ruleParam, setRuleParam] = useState(() => urlParam("rule") ?? "");
   useUrlParamSync("policy_id", (v) => setPolicy(v ?? ""));
   useUrlParamSync("mode", (v) => setMode(ruleUsageModeFromUrl(v)));
+  useUrlParamSync("rule", (v) => setRuleParam(v ?? ""));
   useEffect(() => {
     let active = true;
     listPolicies()
@@ -41,6 +43,10 @@ export function RuleUsageScreen() {
     return () => { active = false; };
   }, []);
   const known = catalog !== null && catalog.some((p) => p.id === policy) ? policy : "";
+  // A rule belongs to one stored snapshot: `rule=` counts only beside a known policy. A rule named in the address, with no explicit
+  // mode, is a One rule analysis of that rule; an explicit `mode=policy` is honoured and the rule is kept for the switch back.
+  const ruleId = known ? ruleParam : "";
+  const shownMode: RuleUsageMode | "auto" = mode === "auto" && ruleId ? "rule" : mode;
   const label = (id: string) => { const found = (catalog ?? []).find((p) => p.id === id); return found ? policyOptionLabel(found, catalog ?? []) : id; };
   return (
     <ScreenRoot screenType="tool">
@@ -52,11 +58,12 @@ export function RuleUsageScreen() {
           : <StatePanel variant="error" title="Stored policies could not be read" body={policyFailureText(failure, "The policy catalog could not be loaded.")} />)
         : catalog.length === 0 ? <StatePanel variant="empty" title="No stored policy to analyse against"
             body="Rule object usage reads the collected policy snapshots. None is stored yet; collect a management source from Policy first." />
-        : <><PolicyOfflineTab policy={known} mode={mode} policyLabel={label}
+        : <><PolicyOfflineTab policy={known} mode={shownMode} policyLabel={label} ruleId={ruleId || null}
+            onRuleId={(id) => writeUrlParams({ rule: id, mode: shownMode === "auto" ? null : shownMode })}
             onMode={(value) => { setMode(value); writeUrlParams({ mode: value }); }}
             openRule={(ruleId, policyId) => navigateTo(`?screen=policy&policy_id=${encodeURIComponent(policyId)}&rule=${encodeURIComponent(ruleId)}`)}
             policyPicker={<TextField select fullWidth size="small" label="Policy snapshot" value={known}
-              onChange={(e) => { setPolicy(e.target.value); writeUrlParams({ policy_id: e.target.value }); }}>
+              onChange={(e) => { setPolicy(e.target.value); writeUrlParams({ policy_id: e.target.value, rule: null, mode: shownMode === "auto" ? null : shownMode }); }}>
               <MenuItem value="">No policy chosen</MenuItem>
               {catalog.map((p) => <MenuItem key={p.id} value={p.id}>{policyOptionLabel(p, catalog)}</MenuItem>)}
             </TextField>} />

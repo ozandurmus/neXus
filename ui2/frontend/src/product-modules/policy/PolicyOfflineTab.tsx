@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
-import { deleteOfflineAnalysis, getOfflineAnalysis, listOfflineAnalyses, uploadBoundOfflineAnalysis, uploadOfflineAnalysis, type OfflineAnalysisResult, type OfflineAnalysisSummary, type OfflineBoundUpload } from "../../auth/adminApi";
+import { deleteOfflineAnalysis, getOfflineAnalysis, getPolicy, listOfflineAnalyses, uploadBoundOfflineAnalysis, uploadOfflineAnalysis, type OfflineAnalysisResult, type OfflineAnalysisSummary, type OfflineBoundUpload } from "../../auth/adminApi";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, bindingFields, csvText, fields, gzipPreviewText, isCsvName, isGzipName, parsePreview, presetName, headerDigest, rememberMapping, rememberedMapping, required, suggestMapping, type OfflineField } from "./offlineCsv";
 import { RuleUsagePicker, type RuleChoice } from "./RuleUsagePicker";
 import { RuleUsagePolicyResult } from "./RuleUsagePolicyResult";
@@ -46,13 +46,22 @@ export function ruleRefusalText(code: string | undefined): string | null {
  * `auto` lets the file decide (whole policy with a rule column, one rule without). A stored analysis is shown in the view
  * of the mode it was made in, whatever the switch says.
  */
-export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, policyLabel, policyPicker }: {
+export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, policyLabel, policyPicker, ruleId, onRuleId }: {
   policy: string; openRule: (ruleId: string, policyId: string) => void; mode?: RuleUsageMode | "auto"; onMode?: (mode: RuleUsageMode) => void;
   policyLabel?: (policyId: string) => string;
   /** The control that chooses the stored policy; drawn where a policy is needed (an upload that has to name one, the stored list). */
   policyPicker?: ReactNode;
+  /**
+   * The rule the address names (`rule=`), when the screen keeps the rule in its address: the tab starts on it and follows it
+   * (back/forward, a shared link). `undefined` leaves the rule to the picker alone. `onRuleId` reports a rule chosen or cleared in the picker.
+   */
+  ruleId?: string | null; onRuleId?: (ruleId: string | null) => void;
 }) {
   const [rule, setRule] = useState<RuleChoice | null>(null);
+  // The rule id the policy snapshot was asked for and did not hold (a stale link): said plainly, never replaced by a guess.
+  const [ruleMissing, setRuleMissing] = useState<string | null>(null);
+  const ruleRef = useRef(rule), lastPolicy = useRef(policy);
+  ruleRef.current = rule;
   const [analyses, setAnalyses] = useState<OfflineAnalysisSummary[]>([]), [canManage, setCanManage] = useState(false);
   const [page, setPage] = useState(0), [refresh, setRefresh] = useState(0), [loading, setLoading] = useState(true);
   const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState<{ headers: string[]; rows: string[][] } | null>(null), [previewNote, setPreviewNote] = useState("");
@@ -66,7 +75,31 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, po
   const generation = useRef(0), resultRequest = useRef(0), inFlight = useRef(false), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; resultRequest.current++; }; }, []);
   // A rule belongs to one policy snapshot: another policy starts without a chosen rule and at the first page of its list.
-  useEffect(() => { setRule(null); setPage(0); }, [policy]);
+  useEffect(() => { setPage(0); }, [policy]);
+  // The rule of the address is looked up in the chosen snapshot with the same search the picker uses; it is picked only when that
+  // search returns a rule with exactly this id, otherwise it stays an unpicked id that the server resolves or refuses by name (ROU-1).
+  useEffect(() => {
+    const policyChanged = lastPolicy.current !== policy;
+    lastPolicy.current = policy;
+    const current = policyChanged ? null : ruleRef.current;
+    if (policyChanged && ruleRef.current) { ruleRef.current = null; setRule(null); }
+    if (ruleId === undefined) return;
+    if (!policy || !ruleId) { if (ruleRef.current) { ruleRef.current = null; setRule(null); } return; }
+    if (current?.ruleId === ruleId) return;
+    ruleRef.current = { ruleId, picked: false };
+    setRule({ ruleId, picked: false }); setRuleMissing(null);
+    let active = true;
+    getPolicy(policy, 0, ruleId).then((found) => {
+      if (!active) return;
+      for (const section of found.sections ?? []) {
+        const hit = (section.rules ?? []).find((r) => r.id === ruleId);
+        if (hit) { setRule({ ruleId, picked: true, number: hit.number, name: hit.name, sectionName: section.name }); return; }
+      }
+      setRuleMissing(ruleId);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [policy, ruleId]);
+  const chooseRule = (choice: RuleChoice | null) => { setRule(choice); onRuleId?.(choice ? choice.ruleId : null); };
   useEffect(() => {
     let active = true; setLoading(true); setCanManage(false); setError(""); setAnalyses([]);
     if (!policy) { setLoading(false); return; }
@@ -213,7 +246,10 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, po
       {file && effective === "policy" && !hasRuleColumn && <Typography variant="caption" display="block" role="note" sx={{ mt: 1 }}>Map the rule column (Check Point rule UID, Palo Alto Rule UUID) and each row goes to the stored policy that holds that rule; no policy has to be chosen. Without a rule column, choose the policy{policyPicker ? "" : " above"}.</Typography>}
       {mode === "auto" && file && effective === "rule" && <Typography variant="caption" display="block" role="note" sx={{ mt: 1 }}>This file has no rule column, so its rows cannot find their own policy. Choose the policy and the rule to check, or switch to Whole policy and choose only the policy.</Typography>}
       {effective === "rule" && !policy && !policyPicker && <Typography variant="caption" display="block" role="note" sx={{ mt: 1 }}>A One rule analysis names its policy and its rule: select a stored policy first.</Typography>}
-      {effective === "rule" && policy && (file || mode !== "auto") && <RuleUsagePicker policy={policy} value={rule} onChange={setRule} disabled={busy} />}
+      {effective === "rule" && policy && (file || mode !== "auto") && <>
+        <RuleUsagePicker policy={policy} value={rule} onChange={chooseRule} disabled={busy} />
+        {rule && !rule.picked && ruleMissing === rule.ruleId && <Typography variant="caption" display="block" role="note" data-rule-missing sx={{ mt: -1, mb: 1 }}>Rule {rule.ruleId} was not found in this policy snapshot; choose it from the list.</Typography>}
+      </>}
       {preview && editing && <Box data-mapping-editor sx={{ mt: 1 }}>
         <Typography variant="subtitle1">Confirm column mapping · {file?.name}</Typography>
         {previewNote && <Typography variant="caption" display="block" role="status" data-preview-note>{previewNote}. Type the exact header of each column; the server refuses a name the file does not have.</Typography>}
