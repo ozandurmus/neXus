@@ -287,6 +287,52 @@ function TrafficCard({ traffic, now }: { readonly traffic: EventTriggerStatusTra
   );
 }
 
+const OUTCOME_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["SUBMIT", "Submitted for collection"],
+  ["DEFERRED_BACKUP_WINDOW", "Held for the backup window (01:45 to 03:00) or a running backup"],
+  ["DEFERRED_WINDOW_GUARD", "Held before a scheduled 00:00, 06:00, 12:00 or 18:00 run"],
+  ["DEFERRED_SOURCE_BUSY", "Held because the source was busy"],
+  ["DEBOUNCED", "Merged into an earlier event (debounce)"],
+];
+
+function DecisionOutcomesCard({ outcomes, now }: {
+  readonly outcomes: EventTriggerStatus["decisionOutcomes"];
+  readonly now?: Date;
+}) {
+  if (!outcomes) {
+    return (
+      <StatePanel variant="unknown" title="Event decisions not measured" announce="status"
+        body="No decision counts are reported, so none is shown (not zero)." />
+    );
+  }
+  return (
+    <Card role="region" aria-label="Events by decision, last 24 hours" data-testid="event-trigger-decisions" sx={CARD_SX}>
+      <Stack spacing={1}>
+        <Box>
+          <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>Events by decision, last 24 hours</Typography>
+          <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
+            Events decided in the last 24 hours, counted since <Timestamp at={outcomes.countedSince} now={now} /> (in memory;
+            the count restarts with the service). Counts only; a held event is collected later, never dropped.
+          </Typography>
+        </Box>
+        <Stack spacing={0.5}>
+          {OUTCOME_LABELS.map(([key, label]) => {
+            const value = outcomes.last24h[key];
+            return (
+              <Stack key={key} direction="row" spacing={1.5} alignItems="baseline" data-testid={`decision-${key}`}>
+                <Typography sx={{ ...TYPE.mono, fontWeight: 600, color: m3.onSurface, minWidth: 72, textAlign: "right" }}>
+                  {value === undefined ? "UNKNOWN" : countWord(value)}
+                </Typography>
+                <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>{label}</Typography>
+              </Stack>
+            );
+          })}
+        </Stack>
+      </Stack>
+    </Card>
+  );
+}
+
 export function EventTriggerStatusBody({ data, now, onChanged }: {
   readonly data: EventTriggerStatus;
   readonly now?: Date;
@@ -321,6 +367,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
           {unitsMore ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="event-trigger-units-more">{unitsMore}</Typography> : null}
           <EventTriggerPilotCard now={now} />
           <TrafficCard traffic={data.traffic} now={now} />
+          <DecisionOutcomesCard outcomes={data.decisionOutcomes} now={now} />
           <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }} data-testid="event-trigger-fallback">{data.fallbackMessage}</Typography>
         </Stack>
       }

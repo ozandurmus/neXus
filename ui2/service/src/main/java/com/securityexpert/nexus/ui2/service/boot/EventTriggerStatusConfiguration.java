@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.boot;
 
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerDecisionLog;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource;
@@ -24,16 +25,24 @@ public class EventTriggerStatusConfiguration {
     /** The unreadable snapshot: no store is wired, so the kill-switch state is not known. */
     static final Supplier<SettingsSnapshot> UNREADABLE_SETTINGS = () -> null;
 
+    /** In-memory submit-decision counts for the status panel; restarts with the pod. */
+    @Bean
+    public EventTriggerDecisionLog eventTriggerDecisionLog(ObjectProvider<Clock> clock) {
+        return new EventTriggerDecisionLog(clock.getIfAvailable(Clock::systemUTC).instant());
+    }
+
     @Bean
     public EventTriggerStatusService eventTriggerStatusService(
             ObjectProvider<Supplier<SettingsSnapshot>> settings,
             ObjectProvider<EventTriggerStatusSource> source,
             TopologyNamePseudonymizer names,
-            ObjectProvider<Clock> clock) {
+            ObjectProvider<Clock> clock,
+            EventTriggerDecisionLog decisions) {
         return new EventTriggerStatusService(
                 settings.getIfAvailable(() -> UNREADABLE_SETTINGS),
                 source.getIfAvailable(EventTriggerStatusSource::none),
                 names,
-                clock.getIfAvailable(Clock::systemUTC));
+                clock.getIfAvailable(Clock::systemUTC),
+                decisions);
     }
 }

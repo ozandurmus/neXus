@@ -306,4 +306,26 @@ class EventTriggerStatusServiceTest {
         assertThat(response.projection().units().get(0).displayName()).isEqualTo("dom-visible");
         assertThat(response.sources().get(0).sourceRef()).isEqualTo("src-1");
     }
+
+    @Test
+    void decisionOutcomeCountsAreShownIdenticallyMaskedAndUnmaskedAndAbsentWhenNotMeasured() throws Exception {
+        var log = new EventTriggerDecisionLog(NOW.minus(Duration.ofHours(30)));
+        log.record(EventTriggerSubmitDecisionService.Outcome.SUBMIT, NOW.minus(Duration.ofHours(1)));
+        log.record(EventTriggerSubmitDecisionService.Outcome.DEFERRED_BACKUP_WINDOW, NOW.minus(Duration.ofHours(2)));
+        log.record(EventTriggerSubmitDecisionService.Outcome.DEFERRED_BACKUP_WINDOW, NOW.minus(Duration.ofHours(3)));
+        log.record(EventTriggerSubmitDecisionService.Outcome.DEBOUNCED, NOW.minus(Duration.ofHours(25)));
+        var withLog = new EventTriggerStatusService(() -> ALL_ON, EventTriggerStatusSource.none(), pseudonymizer, CLOCK, log);
+
+        var masked = withLog.status(true);
+        var open = withLog.status(false);
+        assertThat(masked.decisionOutcomes().last24h())
+                .containsEntry("SUBMIT", 1L).containsEntry("DEFERRED_BACKUP_WINDOW", 2L).containsEntry("DEBOUNCED", 0L);
+        assertThat(open.decisionOutcomes()).isEqualTo(masked.decisionOutcomes());
+        String body = json.writeValueAsString(masked);
+        assertThat(body).contains("\"decisionOutcomes\"").contains("\"DEFERRED_BACKUP_WINDOW\":2");
+        // counts only: no target, source or event identity can be in the outcome block
+        assertThat(json.writeValueAsString(masked.decisionOutcomes())).doesNotContain("src-").doesNotContain("domain");
+
+        assertThat(service(() -> ALL_ON, EventTriggerStatusSource.none()).status(true).decisionOutcomes()).isNull();
+    }
 }

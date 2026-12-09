@@ -882,6 +882,15 @@
       "priority": "P1",
       "target": "Contract 7.3, ZoneMatrixEvidenceReport/Inputs/Builder, ReportService, ReportsScreen; tests green",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__safeguard3_blackout",
+      "category": "policy",
+      "title": "Event trigger: backup blackout and non-starvation in the submit path (safeguard 3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

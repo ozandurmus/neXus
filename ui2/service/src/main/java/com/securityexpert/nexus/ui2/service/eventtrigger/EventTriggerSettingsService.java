@@ -122,6 +122,15 @@ public final class EventTriggerSettingsService {
         }
     }
 
+    /**
+     * The backup blackout and pre-window guard values read by {@link EventTriggerSubmitDecisionService}. V291's
+     * {@code event_trigger_settings} carries only on/off rows, no value column, so until a migration adds one this answers the
+     * defaults (01:45 to 03:00, guard from minute 45); a configured override supplier replaces them (recorded gap).
+     */
+    public EventTriggerSubmitDecisionService.WindowSettings windowSettings() {
+        return EventTriggerSubmitDecisionService.WindowSettings.DEFAULTS;
+    }
+
     private boolean isSecurityAdmin(String actorFingerprint) {
         if (actorFingerprint == null || actorFingerprint.isBlank()) return false;
         try {
