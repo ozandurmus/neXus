@@ -885,14 +885,18 @@ class ZoneMatrixContentPartitionHashOracleTest {
         assertTrue(probe.canonicalJson().contains("\"name\":\"a\\\"b\\\\c\\nd\\u0009e\\u0001\u007f 😀\""), probe.canonicalJson());
     }
 
-    /** A lone surrogate cannot be written as UTF-8; the hash sees a question mark, so two different names hash alike. */
-    @Test void OBSERVED_aLoneSurrogateHashesLikeAQuestionMark() {
+    /**
+     * A lone surrogate cannot be written as UTF-8, so a name holding one is refused at the edit boundary (reading sheet
+     * Z-22; test in ZoneMatrixDraftEditSequenceOracleTest). A valid surrogate pair is written faithfully: a name with a
+     * supplementary-plane letter never hashes like the same name with a question mark.
+     */
+    @Test void aValidSurrogatePairHashesFaithfully() {
         String id = "00000000-0000-4000-8000-000000000001";
-        var lone = new ZoneMatrixContent(List.of(new ZoneMatrixContent.Zone(id, "x\uD800y", "", null, List.of())));
+        String letter = new String(Character.toChars(0x1D4D0));
+        var pair = new ZoneMatrixContent(List.of(new ZoneMatrixContent.Zone(id, "x" + letter + "y", "", null, List.of())));
         var mark = new ZoneMatrixContent(List.of(new ZoneMatrixContent.Zone(id, "x?y", "", null, List.of())));
-        assertNotEquals(lone.canonicalJson(), mark.canonicalJson());
-        assertEquals(mark.sha256(), lone.sha256());
-        lone.validate();
+        assertNotEquals(mark.sha256(), pair.sha256());
+        pair.validate();
     }
 
     // ------------------------------------------------------------------------------------------------------------

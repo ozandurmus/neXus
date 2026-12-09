@@ -54,11 +54,17 @@ const HYGIENE_WITH_SPLIT = (ended: number, asOf: string = NOW) => ({
   expiredDetailTotals: { ended, expiring: 0, asOf, expiringHorizonDays: 14 },
 });
 
+/** The chips answer while log detection is off: no row, no request beyond the one read (design note rule 20). */
+const LOG_CHIPS_OFF = { enabled: false, shadow: false, shadow_until: null, phase: "OFF", layers: [], time_basis: "UTC", window_days: 7, counts: "", chips: [], truncated: false };
+const logChips = (chips: unknown[], extra: Record<string, unknown> = {}) => ({ ...LOG_CHIPS_OFF, enabled: true, phase: "LIVE", counts: `${chips.length} devices`, chips, ...extra });
+const chip = (device_id: string, state: string, severity: string | null, count = 1) =>
+  ({ device_id, state, severity, count, text: `${state} ${count}`, coverage: { windows_total: 7, windows_evaluated: 7, by_state: {}, counts: "7 of 7 windows evaluated" } });
+
 function stub(body: OverviewView) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
 }
 
-function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown } = {}) {
+function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown; logFindings?: unknown } = {}) {
   vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
     const payload = url.includes("/compliance/controls") ? { total_controls: controls.length, controls }
@@ -69,6 +75,7 @@ function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: {
       : url.startsWith("/api/v2/zone-matrix/summary") ? (extra.zoneMatrix ?? NO_ACTIVE_VERSION)
       : url.startsWith("/api/v2/cp-failover/incidents") ? (extra.incidents ?? { canRelease: false, roleNote: null, incidents: [] })
       : url.startsWith("/api/v2/policy/hygiene-summary") ? (extra.hygiene ?? HYGIENE_WITH_SPLIT(0))
+      : url.startsWith("/api/v2/log-findings/chips") ? (extra.logFindings ?? LOG_CHIPS_OFF)
       : body;
     return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
   }));
@@ -231,7 +238,7 @@ describe("Overview stale data and empty state", () => {
     stubWithControls(overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>));
     render(<OverviewScreen />);
     const empty = await screen.findByTestId("attention-empty");
-    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 8 sources\.$/);
+    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 9 sources\.Log findings: log detection is off, so open log findings are not counted\.$/);
     expect(screen.queryByRole("status", { name: "Data freshness warning" })).toBeNull();
   });
 
@@ -402,6 +409,55 @@ describe("Overview stale data and empty state", () => {
       await screen.findByText("1 backup target has no stored backup");
       expect(urls().some((u) => u.includes("/policy/hygiene-summary"))).toBe(false);
       expect(screen.queryByText(/not in the policy counts/)).toBeNull();
+    });
+  });
+
+  describe("open log findings row (design note rule 20)", () => {
+    const clean = { ...ESTATE, devices: ESTATE.devices.map((x) => ({ ...x, critical_fail: 0, no_archive: false, last_read_at: NOW })) };
+    const quiet = () => overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>);
+    const as = (permissions: readonly string[], entitledModules?: string[]): SessionInfo => ({ displayName: "TEST-USER-01", roleTokens: [], permissions, entitledModules, onSignOut: () => {} });
+    const urls = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => String(u));
+
+    it("lists the devices with an open CRITICAL or ATTENTION log finding as Act now, with masked names and the Devices link", async () => {
+      stubWithControls(quiet(), [], { logFindings: logChips([chip("d1", "FINDINGS", "CRITICAL"), chip("d2", "FINDINGS", "ATTENTION", 3), chip("d3", "NO_FINDINGS", null, 0)]) });
+      render(<SessionContext.Provider value={as(["Devices", "PacketAnalysis"], ["operations", "inventory"])}><OverviewScreen /></SessionContext.Provider>);
+      const r = (await screen.findByText("1 device has an open CRITICAL log finding, 1 an open ATTENTION finding (last 7 days)")).closest("[data-attention]") as HTMLElement;
+      expect(r.getAttribute("data-attention")).toBe("log-findings-open");
+      expect(within(r).getByText("Act now")).toBeInTheDocument();
+      expect(within(r).getByText("FW-TANGO-01, FW-TANGO-02")).toBeInTheDocument();
+      expect(within(r).getByRole("link", { name: /Open Devices/ })).toHaveAttribute("href", "?screen=inventory&log=critical");
+      expect(urls().filter((u) => u.startsWith("/api/v2/log-findings/chips"))).toHaveLength(1);
+    });
+
+    it("gives no row for shadow, off or nothing open, and the status line says which", async () => {
+      for (const [answer, note] of [
+        [logChips([chip("d1", "FINDINGS", "CRITICAL")], { shadow: true, phase: "SHADOW" }), "log findings are in shadow"],
+        [LOG_CHIPS_OFF, "log detection is off"],
+      ] as const) {
+        stubWithControls(quiet(), [], { logFindings: answer });
+        const { unmount } = render(<SessionContext.Provider value={as(["Devices", "PacketAnalysis"], ["operations", "inventory"])}><OverviewScreen /></SessionContext.Provider>);
+        await screen.findByTestId("attention-empty");
+        expect(document.querySelector('[data-attention="log-findings-open"]')).toBeNull();
+        expect(screen.getByTestId("attention-source-notes").textContent).toContain(note);
+        unmount();
+      }
+    });
+
+    it("gives an UNKNOWN row when the chips answer cannot be read", async () => {
+      stubWithControls(quiet(), [], { logFindings: { enabled: true, shadow: false, chips: [{ device_id: "d1" }], truncated: false } });
+      render(<SessionContext.Provider value={as(["Devices", "PacketAnalysis"], ["operations", "inventory"])}><OverviewScreen /></SessionContext.Provider>);
+      const r = (await screen.findByText("The log findings could not be read")).closest("[data-attention]") as HTMLElement;
+      expect(r.getAttribute("data-attention")).toBe("unknown-logfindings");
+      expect(within(r).getByText("UNKNOWN")).toBeInTheDocument();
+      expect(screen.queryByTestId("attention-empty")).toBeNull();
+    });
+
+    it("reads nothing for a session that lacks Operations or Inventory", async () => {
+      stubWithControls(overview({ estate: ESTATE } as Partial<OverviewView>), [], { logFindings: logChips([chip("d1", "FINDINGS", "CRITICAL")]) });
+      render(<SessionContext.Provider value={as(["Admin"], ["recovery", "inventory"])}><OverviewScreen /></SessionContext.Provider>);
+      await screen.findByText("1 backup target has no stored backup");
+      expect(urls().some((u) => u.includes("/log-findings/"))).toBe(false);
+      expect(document.querySelector('[data-attention="log-findings-open"]')).toBeNull();
     });
   });
 

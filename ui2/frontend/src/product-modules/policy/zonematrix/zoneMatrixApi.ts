@@ -259,6 +259,15 @@ export interface ZoneEditResult {
   readonly revision: number;
   readonly content_sha256: string;
   readonly zone_id: string | null;
+  /** Only the zone update answers it: how many CONFIRMED references a change of the zone's role set back to PROPOSED. */
+  readonly references_reset?: number;
+}
+
+/** The notice for a zone update that reset confirmed references; `null` when none were reset or the answer carries no count. */
+export function referencesResetLine(result: Pick<ZoneEditResult, "references_reset"> | null | undefined): string | null {
+  const n = result?.references_reset;
+  if (typeof n !== "number" || !Number.isInteger(n) || n <= 0) return null;
+  return `${n} confirmed ${n === 1 ? "reference was" : "references were"} set back to PROPOSED; a compliance administrator confirms ${n === 1 ? "it" : "them"} again.`;
 }
 
 export type EvaluationOutcome = "VIOLATION" | "COMPLIANT" | "NOT_EVALUABLE" | "UNKNOWN";

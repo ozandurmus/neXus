@@ -78,6 +78,14 @@ describe("zone matrix attention row", () => {
     expect(r.detail).toContain("snapshot older than 24 h (interim value set by the Product Owner, not the bank's)");
   });
 
+  it("reads 'at least N' and names the not-evaluated policy when the server marks the count a lower bound for it alone (Z-16)", () => {
+    const [r] = zoneRows(ok(summary({ distinct_violating_rules: 2, exact: false, not_evaluated_policies: 1,
+      text: "at least 2 rules violate the zone matrix (v4) across 2 zone pairs; 0 critical, of which 0 covered by an earlier rule and 0 conditional (identity / time)" })));
+    expect(r.severity).toBe("serious");
+    expect(r.what).toMatch(/^at least 2 rules violate/);
+    expect(r.detail).toContain("1 policy is not evaluated");
+  });
+
   it("is UNKNOWN, never '0' or green, when nothing is proven and a policy is stale", () => {
     const [r] = zoneRows(ok(summary({ exact: false, stale_policies: 1, text: "no proven violations in evaluated rules" }, { policies: [policy("STALE")] })));
     expect(r.severity).toBe("unknown");

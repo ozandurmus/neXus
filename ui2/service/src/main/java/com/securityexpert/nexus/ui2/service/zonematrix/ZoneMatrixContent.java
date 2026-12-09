@@ -286,6 +286,22 @@ public record ZoneMatrixContent(List<Zone> zones, Matrix matrix) {
         if (name.equalsIgnoreCase("UNASSIGNED")) throw new Invalid("INVALID_ZONE_NAME", "UNASSIGNED is the built-in pseudo-zone");
     }
 
+    /**
+     * Refuses a name that holds an unpaired UTF-16 surrogate: it cannot be written as UTF-8, so the content hash would
+     * see a question mark and two different names would hash alike (technical impossibility, not a policy refusal).
+     * Applied at the edit boundary only ({@code ZoneMatrixService.zone}), not in {@link #validate()}: a stored version
+     * that already holds one must stay readable and evaluable, and is not rewritten.
+     */
+    static void requireFaithfulName(String name) {
+        if (name == null) return;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < name.length() && Character.isLowSurrogate(name.charAt(i + 1))) { i++; continue; }
+            if (Character.isSurrogate(c))
+                throw new Invalid("INVALID_ZONE_NAME", "zone name holds a character that cannot be stored faithfully (an unpaired surrogate)");
+        }
+    }
+
     /** A refused edit, with a stable code for the API and a reason that never echoes the refused value. */
     public static final class Invalid extends IllegalArgumentException {
         public final String code;

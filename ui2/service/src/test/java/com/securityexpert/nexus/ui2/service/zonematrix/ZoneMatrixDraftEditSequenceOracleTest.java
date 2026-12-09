@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
@@ -465,7 +466,21 @@ class ZoneMatrixDraftEditSequenceOracleTest {
             exec(Kind.UPDATE_ZONE, "updateZone(" + (target == null ? "unknown" : target.alias()) + ")", actor, rev, codes,
                     () -> service.updateZone(actor, rev.value(), zoneId, spec.input), "ZONE_UPDATE", result -> {
                         assertEquals(zoneId, result.get("zone_id"), ctx);
-                        // contract silent: a rename or role change keeps the zone id, hence its cells and confirmations (OBSERVED_)
+                        // a rename keeps the zone id, hence its cells and confirmations; a change of role sets that zone's CONFIRMED
+                        // references back to PROPOSED (3.4 "References", reading sheet Z-02)
+                        int expectedReset = 0;
+                        if (!Objects.equals(target.role(), spec.role)) {
+                            for (var e : model.cells.entrySet()) {
+                                String k = e.getKey();
+                                boolean touches = k.startsWith(target.alias() + "->") || k.endsWith("->" + target.alias());
+                                if (touches && e.getValue().status().equals("CONFIRMED")) {
+                                    e.setValue(e.getValue().withStatus("PROPOSED", null));
+                                    tally.resets++;
+                                    expectedReset++;
+                                }
+                            }
+                        }
+                        assertEquals(expectedReset, ((Number) result.get("references_reset")).intValue(), ctx);
                         model.zones.put(target.alias(), new MZone(target.alias(), target.id(), spec.name, spec.description, spec.role, spec.blocks));
                     });
         }
@@ -1118,14 +1133,102 @@ class ZoneMatrixDraftEditSequenceOracleTest {
         assertEquals(1, content().zones().size());
     }
 
-    /** PO question: is renaming a zone, or changing its role, a "change to the cell" (6.1) that resets a CONFIRMED reference? Today the cell and its confirmation survive, and role-seeded cells are not re-seeded. */
-    @Test void OBSERVED_renamingOrReRolingAZoneKeepsItsConfirmedCells() {
+    /** Section 3.4 "References": a rename keeps the zone id, hence its cells and their confirmations (reading sheet Z-02). */
+    @Test void renamingAZoneKeepsItsConfirmedCells() {
         String[] z = new String[2];
         confirmedCellInTwoZones(z);
-        revision = ((Number) service.updateZone("security-1", revision, z[0], new ZoneInput("Z-APP-RENAMED", "synthetic", "USER", List.of("198.51.100.0/28"))).get("revision")).longValue();
+        var result = service.updateZone("security-1", revision, z[0], new ZoneInput("Z-APP-RENAMED", "synthetic", "APPLICATION", List.of("198.51.100.0/28")));
+        revision = ((Number) result.get("revision")).longValue();
+        assertEquals(0, result.get("references_reset"));
         var cell = content().matrix().cell(z[0], z[1]).orElseThrow();
         assertEquals("CONFIRMED", cell.referenceStatus());
+        assertEquals("compliance-1", cell.confirmedBy());
+        assertEquals(NOW, cell.confirmedAt());
         assertEquals("ALLOW_LISTED", cell.statement());
+    }
+
+    /**
+     * Section 3.4 "References" (reading sheet Z-02, orchestrator decision 2026-11-30 22:10, option A of Q11): a change of a
+     * zone's role sets that zone's CONFIRMED references back to PROPOSED, as source and as destination; other zones'
+     * confirmations stay; the edit is accepted and says how many were reset.
+     */
+    @Test void aRoleChangeSetsThatZonesConfirmedReferencesBackToProposed() {
+        String[] z = new String[2];
+        confirmedCellInTwoZones(z);
+        String user = zone("Z-USER", "USER", "198.51.100.32/28");
+        cell(user, z[0], "ALLOW_LISTED", List.of("tcp/443"), "LOW", null, "REF-SYN-2");
+        confirm(user, z[0]);
+        String c = zone("Z-OTHER-A", "PARTNER", "198.51.100.48/28");
+        String d = zone("Z-OTHER-B", "MANAGEMENT", "198.51.100.64/28");
+        cell(c, d, "ALLOW_LISTED", List.of("tcp/22"), "MEDIUM", null, "REF-SYN-3");
+        confirm(c, d);
+        var result = service.updateZone("security-1", revision, z[0], new ZoneInput("Z-APP", "synthetic", "DMZ", List.of("198.51.100.0/28")));
+        revision = ((Number) result.get("revision")).longValue();
+        assertEquals(2, result.get("references_reset"));
+        for (var pair : List.of(List.of(z[0], z[1]), List.of(user, z[0]))) {
+            var cell = content().matrix().cell(pair.get(0), pair.get(1)).orElseThrow();
+            assertEquals("PROPOSED", cell.referenceStatus());
+            assertNull(cell.confirmedBy());
+            assertNull(cell.confirmedAt());
+        }
+        assertEquals("CONFIRMED", content().matrix().cell(c, d).orElseThrow().referenceStatus());
+        assertEquals("compliance-1", content().matrix().cell(c, d).orElseThrow().confirmedBy());
+        assertEquals("DMZ", content().zones().stream().filter(x -> x.id().equals(z[0])).findFirst().orElseThrow().role());
+        assertEquals(List.of("DRAFT_CREATE", "ZONE_CREATE", "ZONE_CREATE", "CELL_SET", "REFERENCE_CONFIRM", "ZONE_CREATE", "CELL_SET",
+                "REFERENCE_CONFIRM", "ZONE_CREATE", "ZONE_CREATE", "CELL_SET", "REFERENCE_CONFIRM", "ZONE_UPDATE"),
+                store.kinds(store.draft().orElseThrow().versionId()));
+        // the draft stays a well-formed version: it validates and hashes
+        content().validate();
+        assertEquals(64, content().sha256().length());
+    }
+
+    /**
+     * Reading sheet Z-22: a lone UTF-16 surrogate cannot be written as UTF-8 (the hash would see a question mark), so the edit
+     * boundary refuses it as a zone name and as a service-set name; a valid surrogate pair is accepted as a zone name; a
+     * stored version that already holds one is not rewritten.
+     */
+    @Test void theEditBoundaryRefusesALoneSurrogateInAName() {
+        for (String name : List.of("x\uD800y", "x\uDC00y", "x\uD800", "\uDC00\uD800")) {
+            assertEquals("INVALID_ZONE_NAME", assertThrows(Refused.class,
+                    () -> service.createZone("security-1", null, new ZoneInput(name, "", null, List.of()))).code, name);
+            assertEquals("INVALID_SERVICE_SET", assertThrows(Refused.class,
+                    () -> service.saveServiceSet("security-1", null, name, List.of("tcp/443"))).code, name);
+        }
+        assertTrue(store.draft().isEmpty(), "a refused first edit creates no draft");
+        String letter = new String(Character.toChars(0x1D4D0)); // a supplementary-plane letter, built at runtime
+        String id = zone("Z-" + letter, null, "198.51.100.0/28");
+        assertEquals("Z-" + letter, content().zones().get(0).name());
+        assertEquals("INVALID_ZONE_NAME", assertThrows(Refused.class,
+                () -> service.updateZone("security-1", revision, id, new ZoneInput("x\uD800y", "", null, List.of("198.51.100.0/28")))).code);
+        // the stored-content rules are unchanged: such a version still validates when read
+        new ZoneMatrixContent(List.of(new ZoneMatrixContent.Zone(id, "x\uD800y", "", null, List.of()))).validate();
+    }
+
+    /** A missing role counts as a role value: null to a role and a role to null reset, null to null does not. */
+    @Test void aRoleChangeFromAndToNoneResetsAndNoneToNoneDoesNot() {
+        String[] z = new String[2];
+        z[0] = zone("Z-A", null, "198.51.100.0/28");
+        z[1] = zone("Z-B", "DATABASE", "198.51.100.16/28");
+        cell(z[0], z[1], "ALLOW_LISTED", List.of("tcp/5432"), "HIGH", null, "REF-SYN-1");
+        confirm(z[0], z[1]);
+        var same = service.updateZone("security-1", revision, z[0], new ZoneInput("Z-A", "synthetic", "  ", List.of("198.51.100.0/28")));
+        revision = ((Number) same.get("revision")).longValue();
+        assertEquals(0, same.get("references_reset"));
+        assertEquals("CONFIRMED", content().matrix().cell(z[0], z[1]).orElseThrow().referenceStatus());
+        var toRole = service.updateZone("security-1", revision, z[0], new ZoneInput("Z-A", "synthetic", "USER", List.of("198.51.100.0/28")));
+        revision = ((Number) toRole.get("revision")).longValue();
+        assertEquals(1, toRole.get("references_reset"));
+        assertEquals("PROPOSED", content().matrix().cell(z[0], z[1]).orElseThrow().referenceStatus());
+        confirm(z[0], z[1]);
+        var toNone = service.updateZone("security-1", revision, z[0], new ZoneInput("Z-A", "synthetic", null, List.of("198.51.100.0/28")));
+        revision = ((Number) toNone.get("revision")).longValue();
+        assertEquals(1, toNone.get("references_reset"));
+        var cell = content().matrix().cell(z[0], z[1]).orElseThrow();
+        assertEquals("PROPOSED", cell.referenceStatus());
+        assertNull(cell.confirmedBy());
+        // PROPOSED and EMPTY cells are untouched by a further role change
+        var again = service.updateZone("security-1", revision, z[0], new ZoneInput("Z-A", "synthetic", "DMZ", List.of("198.51.100.0/28")));
+        assertEquals(0, again.get("references_reset"));
     }
 
     /** PO question: ZM-23 names statement, services and severity; 6.1 says "a change to the cell". Is a rationale-only change meant to keep a CONFIRMED reference? Today it keeps it. */

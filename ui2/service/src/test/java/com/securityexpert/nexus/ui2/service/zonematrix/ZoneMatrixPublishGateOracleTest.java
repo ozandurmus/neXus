@@ -299,10 +299,23 @@ class ZoneMatrixPublishGateOracleTest {
     private record Expected(String publish, String check, boolean zmStricterSamePerson, boolean selfBeforeNameRefusal,
             int applicableRefusals) {}
 
+    private static boolean oddSeparatorEnd(String name) {
+        if (name == null || name.isEmpty()) return false;
+        return isOddSeparator(name.codePointAt(0)) || isOddSeparator(name.codePointBefore(name.length()));
+    }
+
+    private static boolean isOddSeparator(int cp) {
+        int type = Character.getType(cp);
+        return cp != ' ' && (type == Character.SPACE_SEPARATOR || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR);
+    }
+
     private static Expected model(Facts f) {
         boolean pneRole = f.replayViewer || ROOT.equals(f.publisher);
         Set<String> parts = f.participants();
-        boolean pneName = failoverCanonical(f.publisher) == null || parts.stream().anyMatch(x -> failoverCanonical(x) == null);
+        // Reading sheet Z-14/Z-11 (2026-12-09): a name with a separator other than the plain space at either end is also
+        // not comparable (the zone matrix is stricter than the failover approval there).
+        boolean pneName = failoverCanonical(f.publisher) == null || oddSeparatorEnd(f.publisher)
+                || parts.stream().anyMatch(x -> failoverCanonical(x) == null || oddSeparatorEnd(x));
         String me = failoverCanonical(f.publisher);
         // Contract: "two different people, compared by canonical immutable principal id (the same canonicalization the
         // failover approval uses)".
@@ -445,12 +458,14 @@ class ZoneMatrixPublishGateOracleTest {
         bases.add(ROOT);
         for (String base : bases) for (Variant v : Variant.values()) inputs.add(new Input(base, v, v.of(base)));
         Set<String> canonicalAcceptsFailoverRefuses = new TreeSet<>(), zmSameFailoverDifferent = new TreeSet<>(),
-                bothDifferentForOnePerson = new TreeSet<>();
+                bothDifferentForOnePerson = new TreeSet<>(), zmStricter = new TreeSet<>();
         for (Input x : inputs) {
             boolean failoverRefuses = failoverCanonical(x.text()) == null;
             if (failoverRefuses) canonicalAcceptsFailoverRefuses.add(x.variant().name());
-            assertEquals(failoverRefuses, ZoneMatrixService.notComparable(x.text()),
-                    "publish eligibility follows the failover refusal for " + x.variant());
+            boolean separatorEnd = x.variant() == Variant.TRAILING_NO_BREAK_SPACE || x.variant() == Variant.LEADING_EM_SPACE;
+            if (separatorEnd) zmStricter.add(x.variant().name());
+            assertEquals(failoverRefuses || separatorEnd, ZoneMatrixService.notComparable(x.text()),
+                    "publish eligibility follows the failover refusal, plus a separator at either end, for " + x.variant());
         }
         assertTrue(ZoneMatrixService.notComparable(null) && ZoneMatrixService.notComparable(""));
         assertNull(failoverCanonical(""));
@@ -471,9 +486,12 @@ class ZoneMatrixPublishGateOracleTest {
         System.out.println("canonicalization comparison: OBSERVED_ both 'different' for spellings of one synthetic name (PO question): "
                 + bothDifferentForOnePerson);
         assertEquals(Set.of("SURROUNDING_SPACES", "EMBEDDED_CONTROL", "TRAILING_TAB", "LEADING_TAB"), canonicalAcceptsFailoverRefuses);
-        assertEquals(Set.of("EXACT~LEADING_EM_SPACE", "LEADING_EM_SPACE~EXACT", "LEADING_EM_SPACE~LEADING_SPACES",
-                "LEADING_EM_SPACE~UPPER_CASE", "LEADING_SPACES~LEADING_EM_SPACE", "UPPER_CASE~LEADING_EM_SPACE"), zmSameFailoverDifferent);
-        assertTrue(bothDifferentForOnePerson.stream().allMatch(s -> s.contains("TRAILING_NO_BREAK_SPACE")), bothDifferentForOnePerson.toString());
+        assertEquals(Set.of("TRAILING_NO_BREAK_SPACE", "LEADING_EM_SPACE"), zmStricter);
+        assertTrue(zmSameFailoverDifferent.stream().allMatch(v -> v.contains("TRAILING_NO_BREAK_SPACE") || v.contains("LEADING_EM_SPACE")),
+                zmSameFailoverDifferent.toString());
+        assertTrue(zmSameFailoverDifferent.containsAll(Set.of("EXACT~TRAILING_NO_BREAK_SPACE", "TRAILING_NO_BREAK_SPACE~EXACT",
+                "EXACT~LEADING_EM_SPACE", "LEADING_EM_SPACE~EXACT")), zmSameFailoverDifferent.toString());
+        assertEquals(Set.of(), bothDifferentForOnePerson, "no spelling of one name reads as a second person any more");
     }
 
     /**
@@ -859,6 +877,11 @@ class ZoneMatrixPublishGateOracleTest {
         for (List<String> atom : atoms) if (!atom.get(0).equals(U) && !atom.get(0).equals(atom.get(1))) out.add("ADDRESS_LEFT_A_ZONE");
         for (List<String> x : atoms) for (List<String> y : atoms)
             if (!eff(b, x.get(0), y.get(0)).allowed().containsAll(eff(a, x.get(1), y.get(1)).allowed())) out.add("ADDRESS_FLOW_GREW");
+        for (List<String> x : atoms) for (List<String> y : atoms) {
+            boolean leftUnassigned = x.get(0).equals(U) && !x.get(1).equals(U) || y.get(0).equals(U) && !y.get(1).equals(U);
+            if (leftUnassigned && eff(a, x.get(1), y.get(1)).severity() < eff(b, x.get(0), y.get(0)).severity())
+                out.add("ADDRESS_SEVERITY_LOWERED");
+        }
         return out;
     }
 
@@ -1103,13 +1126,6 @@ class ZoneMatrixPublishGateOracleTest {
         raised.defaultSeverity = "CRITICAL";
         observed.put("OBSERVED_DEFAULT_SEVERITY_RAISED", kinds(oneZone(), raised));
 
-        Spec lowSeverity = oneZone();
-        lowSeverity.zones.add(d);
-        lowSeverity.owner.put("198.51.100.0/26", d);
-        lowSeverity.put(new CellSpec(d, U, "DENY_ALL", List.of(), "LOW"));
-        lowSeverity.put(new CellSpec(U, d, "DENY_ALL", List.of(), "LOW"));
-        observed.put("OBSERVED_ADDRESSES_LEAVE_UNASSIGNED_INTO_A_ZONE_AS_STRICT_BUT_WITH_A_LOWER_SEVERITY", kinds(oneZone(), lowSeverity));
-
         Spec towardsEmpty = withEmpty.copy();
         towardsEmpty.cells.clear();
         Spec filled = towardsEmpty.copy();
@@ -1128,8 +1144,48 @@ class ZoneMatrixPublishGateOracleTest {
         assertEquals(List.of(), observed.get("OBSERVED_SERVICE_SET_RENAMED_WITH_THE_SAME_CONTENT"));
         assertEquals(List.of("DEFAULT_CHANGED"), observed.get("OBSERVED_DEFAULT_TIGHTENED_ALLOW_LISTED_TO_DENY_ALL"));
         assertEquals(List.of(), observed.get("OBSERVED_DEFAULT_SEVERITY_RAISED"));
-        assertEquals(List.of(), observed.get("OBSERVED_ADDRESSES_LEAVE_UNASSIGNED_INTO_A_ZONE_AS_STRICT_BUT_WITH_A_LOWER_SEVERITY"));
         assertEquals(List.of("UNASSIGNED_SHRUNK"), observed.get("OBSERVED_UNASSIGNED_SHRUNK_LOOSER_ONLY_TOWARDS_A_ZONE_WITHOUT_ADDRESSES"));
         assertEquals(List.of("STATEMENT_RELAXED"), observed.get("OBSERVED_DENY_ALL_TO_ALLOW_LISTED_WITH_NO_SERVICES"));
+    }
+
+    /** An addressed move out of UNASSIGNED into new zone {@code d}, with the cells given for (d, UNASSIGNED) and (UNASSIGNED, d). */
+    private static Spec movedIntoNewZone(String towardsUnassigned, String fromUnassigned) {
+        String d = ZONE_IDS.get(3);
+        Spec s = oneZone();
+        s.zones.add(d);
+        s.owner.put("198.51.100.0/26", d);
+        if (towardsUnassigned != null) s.put(new CellSpec(d, U, "DENY_ALL", List.of(), towardsUnassigned));
+        if (fromUnassigned != null) s.put(new CellSpec(U, d, "DENY_ALL", List.of(), fromUnassigned));
+        return s;
+    }
+
+    /** Reading sheet Z-14 (Q12 option A): as strict but a lower severity than UNASSIGNED's is an UNASSIGNED shrink. */
+    @Test
+    void addressesLeavingUnassignedIntoAZoneWithALowerSeverityAreAnUnassignedShrink() {
+        assertEquals(List.of("UNASSIGNED_SHRUNK"), kinds(oneZone(), movedIntoNewZone("LOW", "LOW")));
+        assertEquals(List.of("UNASSIGNED_SHRUNK"), kinds(oneZone(), movedIntoNewZone("LOW", null)), "statements from the new zone");
+        assertEquals(List.of("UNASSIGNED_SHRUNK"), kinds(oneZone(), movedIntoNewZone(null, "LOW")), "statements towards the new zone");
+        assertEquals(List.of(), kinds(oneZone(), movedIntoNewZone("MEDIUM", "MEDIUM")), "equal severity and strictness");
+        assertEquals(List.of(), kinds(oneZone(), movedIntoNewZone(null, null)), "no cell: the default applies");
+        assertEquals(List.of(), kinds(oneZone(), movedIntoNewZone("HIGH", "CRITICAL")), "a higher severity");
+        assertEquals(List.of("UNASSIGNED_SHRUNK"), kinds(oneZone(), movedIntoNewZone("HIGH", "LOW")), "one lower direction is enough");
+    }
+
+    /** The lower-severity move needs a rationale before publish; with one it publishes. */
+    @Test
+    void theLowerSeverityMoveIsRefusedWithoutARationaleAndPublishesWithOne() {
+        ZoneMatrixContent before = oneZone().build(null), after = movedIntoNewZone("LOW", "LOW").build(null);
+        assertEquals(List.of(), diffAndPublish(before, after, true));
+        Memory store = new Memory();
+        String activeId = "a0000000-0000-4000-8000-000000000001", draftId = "d0000000-0000-4000-8000-000000000002";
+        store.rows.put(activeId, new Version(activeId, 1, "ACTIVE", 1, before.canonicalJson(), before.sha256(), null, BASE_EDITOR, NOW,
+                BASE_EDITOR, NOW, BASE_PUBLISHER, NOW));
+        store.rows.put(draftId, new Version(draftId, null, "DRAFT", 2, after.canonicalJson(), after.sha256(), activeId, "security-1", NOW,
+                "security-1", NOW, null, null));
+        store.revisions.add(new String[]{draftId, "security-1", "DRAFT_CREATE", "1"});
+        store.revisions.add(new String[]{draftId, "security-1", "ZONE_UPDATE", "2"});
+        var service = new ZoneMatrixService(store, principals(Set.of("compliance-1")), MAPPER, CLOCK);
+        var published = service.publish("compliance-1", false, new PublishRequest(2L, after.sha256(), "synthetic rationale for a lower severity"));
+        assertEquals(2, published.get("number"));
     }
 }
