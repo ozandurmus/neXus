@@ -738,6 +738,15 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "platform__session_device_backup_delete_cli",
+      "category": "platform",
+      "title": "CLI for session revoke, device deletion and orphan backup deletion - done when sessions / session-revoke / device-delete / backup-orphan-delete match the screens",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

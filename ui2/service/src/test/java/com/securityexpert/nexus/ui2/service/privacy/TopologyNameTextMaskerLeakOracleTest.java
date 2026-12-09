@@ -854,26 +854,38 @@ class TopologyNameTextMaskerLeakOracleTest {
         assertThat(p.maskText("synthetic-vs,synthetic-domain,synthetic-managed")).isEqualTo(vs + "," + domain + "," + managed);
     }
 
+    /**
+     * Contract: once {@code maskDeviceName(name)} has returned on a thread, that thread's own next {@code maskText} masks
+     * {@code name}, whatever other threads register at the same moment. 2026-12-09 root cause (a real leak, not a test
+     * defect): the compiled pattern was reused when the dictionary's {@code ConcurrentHashMap.size()} equalled the size
+     * it was built at, but that map counts a key after linking it, so a pattern built while another thread's put was half
+     * done had the same size as a dictionary holding a different key; the thread's own name came out raw. The race is
+     * narrow (about 6 in 1000 single rounds under CPU pressure), so the scenario runs on a fresh masker many times.
+     */
     @Test
     void concurrentRegistrationAndMaskingNeverLeaksAThreadsOwnRegisteredName() throws Exception {
-        TopologyNamePseudonymizer p = new TopologyNamePseudonymizer(KEY_A);
-        for (int i = 0; i < 100; i++) {
-            p.maskDeviceName("pre-host-" + i + ".example.invalid", null);
-        }
         ConcurrentLinkedQueue<String> leaks = new ConcurrentLinkedQueue<>();
         AtomicInteger calls = new AtomicInteger();
-        runThreads(8, t -> {
-            int n = 0;
-            while (n < 25) {
-                String name = "thr" + t + "-node-" + n++;
-                String masked = p.maskDeviceName(name, null);
-                String out = p.maskText("see " + name + " and pre-host-" + (n % 100) + ".example.invalid now");
-                calls.incrementAndGet();
-                if (out.contains(name) || out.contains("pre-host-")) leaks.add("thread " + t + " call " + n);
-                if (!out.startsWith("see " + masked + " and ")) leaks.add("thread " + t + " wrong replacement " + n);
+        int rounds = 40;
+        for (int round = 0; round < rounds; round++) {
+            int r = round;
+            TopologyNamePseudonymizer p = new TopologyNamePseudonymizer(KEY_A);
+            for (int i = 0; i < 100; i++) {
+                p.maskDeviceName("pre-host-" + i + ".example.invalid", null);
             }
-        });
-        assertThat(calls.get()).as("calls made").isEqualTo(8 * 25);
+            runThreads(8, t -> {
+                int n = 0;
+                while (n < 25) {
+                    String name = "thr" + t + "-node-" + n++;
+                    String masked = p.maskDeviceName(name, null);
+                    String out = p.maskText("see " + name + " and pre-host-" + (n % 100) + ".example.invalid now");
+                    calls.incrementAndGet();
+                    if (out.contains(name) || out.contains("pre-host-")) leaks.add("round " + r + " thread " + t + " call " + n);
+                    if (!out.startsWith("see " + masked + " and ")) leaks.add("round " + r + " thread " + t + " wrong replacement " + n);
+                }
+            });
+        }
+        assertThat(calls.get()).as("calls made").isEqualTo(rounds * 8 * 25);
         assertThat(leaks).as("calls whose output still held a registered name").isEmpty();
     }
 

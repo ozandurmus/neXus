@@ -215,6 +215,9 @@ final class NexusSessionCli {
         AdvisoryCli.printUsage();
         SshTrustCli.printUsage();
         JobCancelCli.printUsage();
+        SessionAdminCli.printUsage();
+        DeviceDeleteCli.printUsage();
+        OrphanBackupDeleteCli.printUsage();
         PlatformReadCli.printUsage();
         JobsCli.printUsage();
         LifecycleCli.printUsage();
@@ -581,6 +584,12 @@ final class NexusSessionCli {
                     if (sshTrust != -1) yield sshTrust;
                     int jobCancel = new JobCancelCli(this).run(args);
                     if (jobCancel != -1) yield jobCancel;
+                    int sessionAdmin = new SessionAdminCli(this).run(args);
+                    if (sessionAdmin != -1) yield sessionAdmin;
+                    int deviceDelete = new DeviceDeleteCli(this).run(args);
+                    if (deviceDelete != -1) yield deviceDelete;
+                    int orphanBackupDelete = new OrphanBackupDeleteCli(this).run(args);
+                    if (orphanBackupDelete != -1) yield orphanBackupDelete;
                     int platformReads = new PlatformReadCli(this).run(args);
                     if (platformReads != -1) yield platformReads;
                     int jobsCommands = new JobsCli(this).run(args);
