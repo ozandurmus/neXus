@@ -55,6 +55,12 @@ export function OverviewPreview() {
     // Rule 20: two devices with an open ATTENTION log finding (the chips answer the Devices list reads), outside the shadow period.
     logFindings: { state: "ok", value: { enabled: true, shadow: false, shadow_until: null, phase: "LIVE", window_days: 7, truncated: false, counts: "2 devices with open findings",
       chips: ["p2", "p6"].map((id) => ({ device_id: id, state: "FINDINGS", severity: "ATTENTION", count: 2, text: "ATTENTION 2", coverage: {} })) } },
+    // Rule 21: the log detection indexer refused three chunks (synthetic counts); the session can open Administration.
+    logPipeline: { state: "ok", value: { enabled: true, shadow: false, pass_minutes: 5, state: "COMPLETE", newest_indexed_at: ago(0.2), newest_indexed_age_minutes: 12,
+      chunks: { stored: 480, indexed: 470, pending: 0, not_indexed: 10, statuses: [
+        { status: "LINE_TOO_LONG", chunks: 2, meaning: "synthetic" }, { status: "LINE_COUNT_MISMATCH", chunks: 1, meaning: "synthetic" },
+        { status: "UNSUPPORTED", chunks: 7, meaning: "synthetic" }] } } },
+    canReadAdministration: true,
     controls: [{ control_id: x.topControl.id, title: x.topControl.title, severity: "CRITICAL", fail_count: 5, target_device_count: 12 }] as never,
   }, undefined);
   const facts = [

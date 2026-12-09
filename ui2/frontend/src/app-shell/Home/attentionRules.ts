@@ -10,6 +10,7 @@ import { groupClusters, haReadinessItems } from "../../shared-domain/haReadiness
 import { parseZoneMatrixAttention, type ZoneMatrixAttentionSummary } from "./zoneMatrixAttention";
 import { coverageAsSummaryBlock, parseEndedSchedules, parseGatewayCoverage, parseIncidentsAttention, type EndedScheduleAttention, type GatewayCoverage, type IncidentAttention } from "./incidentScheduleAttention";
 import { parseLogFindingsAttention, type LogFindingsAttention } from "./logFindingsAttention";
+import { parseLogPipelineAttention, type LogPipelineAttention } from "./logPipelineAttention";
 import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
 import { formatStamp } from "../../ui-kit/time";
 
@@ -76,6 +77,9 @@ const PLANE_COMPLIANCE = "Compliance";
 const PLANE_POLICY = "Policy";
 
 const q = (params: Record<string, string>) => `?${new URLSearchParams(params).toString()}`;
+/** Administration > Notifications and logging > Log detection pipeline: the panel with the per-status table (administrator only). */
+const LOG_PIPELINE_ADMIN_HREF = q({ screen: "administration", tab: "platform", section: "log-detection-pipeline" });
+const LOG_PIPELINE_ADMIN_LABEL = "Open Log detection pipeline";
 const LIFECYCLE_HREF = q({ screen: "inventory", view: "lifecycle" });
 /** The Lifecycle view narrowed to what the item names (`focus`: exploited, affected, licenses, live_patch); read by the Lifecycle screen. */
 const lifecycleHref = (focus: string) => q({ screen: "inventory", view: "lifecycle", focus });
@@ -84,9 +88,9 @@ export type RuleKey =
   | "ha-not-ready" | "backup-missing" | "advisory-exploited" | "compliance-critical" | "advisory-critical-high"
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
-  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open";
+  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind";
 
-export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings";
+export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline";
 
 interface RuleSpec {
   readonly rank: number;
@@ -127,6 +131,9 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // Devices with an open CRITICAL / ATTENTION log finding (rule 20), outside the shadow period only. `logFindingsRows` sets Act now
   // (a CRITICAL exists) or Review and the `log=` filter; both are an engineering default awaiting the Product Owner (design note section 3).
   "log-findings-open": { rank: 20, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory", log: "attention" }), linkLabel: "Open Devices" },
+  // The log detection indexer cannot read chunks, or is stuck (rule 21): Review, an engineering default awaiting the Product Owner.
+  // `logPipelineRows` sets the target: the Administration pipeline panel for a session that can open it, else the Devices list.
+  "log-pipeline-blind": { rank: 21, severity: "serious", module: "operations", plane: null, href: LOG_PIPELINE_ADMIN_HREF, linkLabel: LOG_PIPELINE_ADMIN_LABEL },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -149,6 +156,8 @@ const UNKNOWN_SOURCE: Readonly<Record<SourceKey, RuleSpec & { readonly label: st
     label: "Policy hygiene", what: "The policy hygiene summary could not be read", detail: "rules whose schedule has ended are missing from this list" },
   logfindings: { rank: 27, severity: "unknown", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory" }), linkLabel: "Open Devices",
     label: "Log findings", what: "The log findings could not be read", detail: "devices with an open CRITICAL or ATTENTION log finding are missing from this list" },
+  logpipeline: { rank: 28, severity: "unknown", module: "operations", plane: null, href: LOG_PIPELINE_ADMIN_HREF, linkLabel: LOG_PIPELINE_ADMIN_LABEL,
+    label: "Log detection pipeline", what: "The log detection indexer state could not be read", detail: "chunks the indexer could not read, and an indexer that has stopped, are missing from this list" },
 };
 
 /** What a read gave: its value, a refusal for this role, a failure, or "not read" (its target plane is not granted). */
@@ -174,6 +183,10 @@ export interface AttentionInputs {
   readonly schedules?: SourceRead<unknown>;
   /** The per-device log chips body (`GET /api/v2/log-findings/chips`), checked here; absent for a caller that does not read it. */
   readonly logFindings?: SourceRead<unknown>;
+  /** The log detection indexer body (`GET /api/v2/log-findings/pipeline`), checked here; absent for a caller that does not read it. */
+  readonly logPipeline?: SourceRead<unknown>;
+  /** The session can open Administration (`can_read_administration`): the log pipeline row then links to its panel, else to the Devices list. */
+  readonly canReadAdministration?: boolean;
   /** The compliance control list, for the compliance row's detail line (most widespread failing critical control). */
   readonly controls?: readonly ComplianceControlItem[] | null;
 }
@@ -254,6 +267,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "failover-incident-open": "open failover incidents", "policy-schedule-ended": "rules whose schedule has ended",
   "policy-gateway-coverage": "enrolled Cisco ASA / FortiGate gateways missing from the policy counts",
   "log-findings-open": "devices with an open CRITICAL or ATTENTION log finding",
+  "log-pipeline-blind": "log chunks the detection indexer could not read, and an indexer that has stopped",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
@@ -623,6 +637,50 @@ function logFindingsRows(s: LogFindingsAttention, estate: readonly EstateDevice[
   return [{ ...r, severity: c > 0 ? "critical" : "serious", href: q({ screen: "inventory", log: c > 0 ? "critical" : "attention" }) }];
 }
 
+/** The indexer is "stuck" when chunks wait and nothing was indexed for this many of the server's own pass lengths (engineering default; the minutes come from the answer, none are fixed here). */
+export const STUCK_PASS_MULTIPLIER = 12;
+
+/** "5 minutes", "about 3 hours", "about 2 days": the age of the newest indexed chunk in words. */
+function ageWords(minutes: number): string {
+  if (minutes < 90) return plural(Math.round(minutes), "minute");
+  if (minutes < 48 * 60) return `about ${plural(Math.round(minutes / 60), "hour")}`;
+  return `about ${plural(Math.round(minutes / 1440), "day")}`;
+}
+
+/** Where the row sends the reader: the pipeline panel for a session that can open Administration, else the Devices list. */
+function logPipelineTarget(canReadAdministration: boolean | undefined): { href: string; linkLabel: string } {
+  return canReadAdministration ? { href: LOG_PIPELINE_ADMIN_HREF, linkLabel: LOG_PIPELINE_ADMIN_LABEL } : { href: q({ screen: "inventory" }), linkLabel: "Open Devices" };
+}
+
+/** Whether the indexer looks stuck: chunks wait and the newest indexed chunk is older than {@link STUCK_PASS_MULTIPLIER} passes. Never true without an age. */
+export function logPipelineStuck(s: LogPipelineAttention): boolean {
+  return s.pending > 0 && s.newestIndexedAgeMinutes !== null && s.passMinutes !== null && s.newestIndexedAgeMinutes > STUCK_PASS_MULTIPLIER * s.passMinutes;
+}
+
+/**
+ * The log detection pipeline row (design note rule 21): one Review row when chunks sit in a fault status (their device-days are
+ * not evaluated) and/or the indexer looks stuck. Shown in shadow too (said in the row); no row while detection is off, with no
+ * chunks stored, or with nothing wrong. Counts say "chunks", never devices; the row never says the pipeline is fine.
+ */
+function logPipelineRows(s: LogPipelineAttention, canReadAdministration: boolean | undefined): AttentionRow[] {
+  const stuck = logPipelineStuck(s);
+  if (!s.enabled || s.state === "NO_CHUNKS" || (s.faultChunks === 0 && !stuck)) return [];
+  const clauses: string[] = [];
+  if (s.faultChunks > 0) {
+    clauses.push(`${plural(s.faultChunks, "log chunk", "log chunks")} could not be read, so ${s.faultChunks === 1 ? "its device-day is" : "their device-days are"} not evaluated (statuses: ${s.faultStatuses.map((f) => `${f.status} ${f.chunks}`).join(", ")})`);
+  }
+  if (stuck) clauses.push(`the log detection indexer looks stuck: ${plural(s.pending, "chunk is", "chunks are")} waiting and the newest indexed chunk was indexed ${ageWords(s.newestIndexedAgeMinutes!)} ago`);
+  const joined = clauses.join("; ");
+  const what = `${joined.charAt(0).toUpperCase()}${joined.slice(1)}${s.shadow ? " (log detection is in shadow)" : ""}`;
+  const detail = ["Counts chunks, not devices",
+    ...(stuck ? [`stuck means chunks are waiting and nothing was indexed for more than ${STUCK_PASS_MULTIPLIER} times the ${s.passMinutes}-minute pass the server reports`] : []),
+    ...(s.nonFaultChunks > 0 ? [`${plural(s.nonFaultChunks, "chunk")} with the status UNSUPPORTED, PRUNED or NOT_APPLICABLE ${s.nonFaultChunks === 1 ? "is" : "are"} not counted above (the source is not analysed in this phase, the chunk is gone, or the device has no such log)`] : []),
+    ...(canReadAdministration ? [] : ["the per-status table is under Administration, which this session cannot open"]),
+  ].join("; ");
+  const r = row("log-pipeline-blind", [], what, stuck ? s.newestIndexedAt : null, s.newestIndexedAt && stuck ? "newest chunk indexed" : "—", { count: s.faultChunks + (stuck ? s.pending : 0), detail });
+  return [{ ...r, ...logPipelineTarget(canReadAdministration) }];
+}
+
 function unknownRow(source: SourceKey, what?: string): AttentionRow {
   const s = UNKNOWN_SOURCE[source];
   return { key: `unknown-${source}`, module: s.module, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
@@ -664,9 +722,10 @@ export function rowAllowed(
  * checks `entitled_modules` when defined so unentitled module reads are never issued (avoiding 403 refusals).
  */
 export function sourceWanted(
-  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules" | "logfindings",
+  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline",
   permissions: readonly string[] | undefined,
   entitledModules?: readonly string[] | undefined,
+  canReadAdministration?: boolean,
 ): boolean {
   if (entitledModules !== undefined) {
     const entitled = parseEntitledModules(entitledModules);
@@ -674,11 +733,15 @@ export function sourceWanted(
     if (source === "changes" || source === "zonematrix" || source === "schedules") return entitled.includes("policy");
     // The log chips are read from Operations (`SYSTEM_LOG_READ`) and the row links to the Devices list (Inventory): both are needed.
     if (source === "logfindings") return entitled.includes("operations") && entitled.includes("inventory");
+    // The pipeline read is Operations (`SYSTEM_LOG_READ`); the row opens the Administration panel (an administrator) or the Devices
+    // list (Inventory), so a session that can follow neither link is not asked.
+    if (source === "logpipeline") return entitled.includes("operations") && (canReadAdministration === true || entitled.includes("inventory"));
     return entitled.includes("inventory");
   }
   if (source === "failover" || source === "incidents") return true;
   // The Devices list shows the log chips for the Devices plane with the PacketAnalysis plane (`InventoryScreen`); Home follows it.
   if (source === "logfindings") return planeGranted(permissions, PLANE_DEVICES) && planeGranted(permissions, "PacketAnalysis");
+  if (source === "logpipeline") return canReadAdministration === true || (planeGranted(permissions, PLANE_DEVICES) && planeGranted(permissions, "PacketAnalysis"));
   if (source === "compliance") return planeGranted(permissions, PLANE_COMPLIANCE);
   return planeGranted(permissions, source === "changes" || source === "zonematrix" || source === "schedules" ? PLANE_POLICY : PLANE_DEVICES);
 }
@@ -710,7 +773,7 @@ export function buildAttention(
 
   const estate = estateDevices(x.overview);
   const enrolled = estate ? new Set(estate.flatMap((d) => (d ? [d.device_id] : []))) : null;
-  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings">, SourceRead<never>["state"], () => AttentionRow[]]> = [
+  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline">, SourceRead<never>["state"], () => AttentionRow[]]> = [
     ["failover", x.failover.state, () => (x.failover.state === "ok" ? failoverRows(x.failover.value) : [])],
     ["lifecycle", x.lifecycle.state, () => (x.lifecycle.state === "ok" ? lifecycleRows(x.lifecycle.value, enrolled, t) : [])],
     ["changes", x.changes.state, () => (x.changes.state === "ok" ? changeRows(x.changes.value, t) : [])],
@@ -785,6 +848,28 @@ export function buildAttention(
       }
     } else if (read.state === "failed") rows.push(unknownRow("logfindings"));
     sources.push({ key: "logfindings", label: UNKNOWN_SOURCE.logfindings.label, state, ...(note ? { note } : {}) });
+  }
+  if (x.logPipeline) {
+    const read = x.logPipeline;
+    let state: SourceRead<unknown>["state"] = read.state;
+    let note: string | undefined;
+    const target = logPipelineTarget(x.canReadAdministration);
+    if (read.state === "ok") {
+      const pipe = parseLogPipelineAttention(read.value);
+      if (!pipe) {
+        // A body that is not a pipeline answer (state UNKNOWN, a missing field, a word outside the closed lists) is unreadable, not "nothing wrong".
+        state = "failed";
+        rows.push({ ...unknownRow("logpipeline"), ...target });
+      } else if (!pipe.enabled) note = "log detection is off, so the log detection indexer is not checked";
+      else {
+        rows.push(...guarded(["log-pipeline-blind"], () => logPipelineRows(pipe, x.canReadAdministration)));
+        const notes: string[] = [];
+        if (pipe.pending > 0 && pipe.newestIndexedAgeMinutes === null) notes.push("no chunk is indexed yet, so whether the indexer has stopped is not known");
+        if (pipe.shadow) notes.push("log detection is in shadow");
+        if (notes.length > 0) note = notes.join("; ");
+      }
+    } else if (read.state === "failed") rows.push({ ...unknownRow("logpipeline"), ...target });
+    sources.push({ key: "logpipeline", label: UNKNOWN_SOURCE.logpipeline.label, state, ...(note ? { note } : {}) });
   }
   return { rows: rows.filter((r) => rowAllowed(r, permissions, entitledModules)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
 }

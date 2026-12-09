@@ -28,6 +28,7 @@ import { getOverviewAttentionSettings } from "../../auth/overviewAttentionSettin
 import { getZoneMatrixSummaryForOverview } from "./zoneMatrixAttention";
 import { readFailoverIncidentsForOverview, readHygieneSummaryForOverview } from "./incidentScheduleAttention";
 import { readLogFindingChipsForOverview } from "./logFindingsAttention";
+import { readLogPipelineForOverview } from "./logPipelineAttention";
 import { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary } from "../../shared-domain/EstateDetails";
 export { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary };
 import { vendorDisplayName } from "../../ui-kit/States";
@@ -356,6 +357,7 @@ export function OverviewScreen() {
   const session = useSession();
   const permissions = session?.permissions;
   const planesKey = (permissions ?? []).join(",");
+  const canReadAdministration = session?.canReadAdministration === true;
   const hasExplicitEntitled = session?.entitledModules !== undefined;
   const entitledKey = hasExplicitEntitled ? parseEntitledModules(session?.entitledModules).join(",") : null;
   const [ha, setHa] = useState<HaOverview | "loading" | "unknown">("loading");
@@ -369,6 +371,7 @@ export function OverviewScreen() {
   const [incidents, setIncidents] = useState<SourceRead<unknown> | null>(null);
   const [schedules, setSchedules] = useState<SourceRead<unknown> | null>(null);
   const [logFindings, setLogFindings] = useState<SourceRead<unknown> | null>(null);
+  const [logPipeline, setLogPipeline] = useState<SourceRead<unknown> | null>(null);
   useEffect(() => {
     let active = true;
     const settle = <T,>(p: Promise<T>): Promise<SourceRead<T>> => p.then(
@@ -434,8 +437,12 @@ export function OverviewScreen() {
     // The per-device log chips (rule 20): read only for a session entitled to Operations and Inventory, so no refused request is made.
     if (sourceWanted("logfindings", grants, entitled)) settle(readLogFindingChipsForOverview()).then((r) => { if (active) setLogFindings(r); });
     else setLogFindings({ state: "skipped" });
+    // The log detection indexer state (rule 21): Operations, and either an administrator (the row opens the pipeline panel) or Inventory
+    // (it opens the Devices list); one request per load, none for a session that could follow neither link.
+    if (sourceWanted("logpipeline", grants, entitled, canReadAdministration)) settle(readLogPipelineForOverview()).then((r) => { if (active) setLogPipeline(r); });
+    else setLogPipeline({ state: "skipped" });
     return () => { active = false; };
-  }, [planesKey, entitledKey]);
+  }, [planesKey, entitledKey, canReadAdministration]);
 
   const load = useCallback(() => {
     const grants = planesKey ? planesKey.split(",") : undefined;
@@ -462,11 +469,11 @@ export function OverviewScreen() {
 
   // The cross-module attention list, once every source has answered; filtered to the session's entitled modules.
   const attention = useMemo(() => {
-    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !incidents || !schedules || !logFindings || !thresholds) return null;
+    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !incidents || !schedules || !logFindings || !logPipeline || !thresholds) return null;
     const grants = planesKey ? planesKey.split(",") : undefined;
     const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
-    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, controls, thresholds: thresholds.value }, grants, entitled);
-  }, [data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, controls, thresholds, planesKey, entitledKey]);
+    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, logPipeline, canReadAdministration, controls, thresholds: thresholds.value }, grants, entitled);
+  }, [data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, logPipeline, canReadAdministration, controls, thresholds, planesKey, entitledKey]);
 
   if (error) {
     return (
