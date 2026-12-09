@@ -682,6 +682,7 @@
     "policy_collection_gaps__policy_objects_csv": "java_feature",
     "local_password_policy__screen_and_cli": "java_feature",
     "overview_attention__policy_gateway_coverage_row": "java_feature",
+    "platform__device_onboarding_https_trust_cli": "java_feature",
     "policy_insights_p2__rule_usage_deep_link_rule": "java_feature",
     "lifecycle__catalog_and_fix_rule_cli": "java_feature",
     "rule_recertification_campaigns__rou_value_set_delete": "java_feature",
