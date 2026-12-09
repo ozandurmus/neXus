@@ -1607,6 +1607,12 @@ export interface EventTriggerStatusTraffic {
   readonly refusedFloodFuse: number;
 }
 
+/** Events per submit-decision outcome in the last 24 h, counted in memory since `countedSince`; counts only. */
+export interface EventTriggerDecisionOutcomes {
+  readonly countedSince: string;
+  readonly last24h: Readonly<Record<string, number>>;
+}
+
 export interface EventTriggerStatus {
   readonly masked: boolean;
   readonly generatedAt: string;
@@ -1636,6 +1642,8 @@ export interface EventTriggerStatus {
   readonly traffic: EventTriggerStatusTraffic | null;
   /** Absent (older server) or `null`: the receiver state could not be read, which is UNKNOWN, never "not listening". */
   readonly receiver?: EventTriggerReceiver | null;
+  /** Absent or `null`: decision counts are not measured (never zero). */
+  readonly decisionOutcomes?: EventTriggerDecisionOutcomes | null;
 }
 
 export const getEventTriggerStatus = () => call<EventTriggerStatus>("/api/v2/event-trigger/status", "GET");

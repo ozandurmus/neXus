@@ -537,6 +537,7 @@
     "policy_change_event_trigger__intake_pod": "java_feature",
     "policy_change_event_trigger__cp_pilot": "java_feature",
     "policy_change_event_trigger__status_traffic_counters": "java_feature",
+    "policy_change_event_trigger__safeguard3_blackout": "java_feature",
     "script_execution_module__slices_1_2_runner": "java_feature",
     "script_execution_module__create_form_next_fires": "java_feature",
     "script_execution_module__slice3_notify": "java_feature",

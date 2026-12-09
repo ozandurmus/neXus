@@ -207,6 +207,23 @@ describe("Operations > Event trigger", () => {
     expect(screen.getByTestId("traffic-unenrolled-ipv6")).toHaveTextContent("UNKNOWN");
   });
 
+  it("shows the events per decision outcome of the last 24 hours, says what it counts and never shows a missing count as 0", () => {
+    render(withTheme(<EventTriggerStatusBody data={status({ decisionOutcomes: { countedSince: "2026-12-01T06:00:00Z",
+      last24h: { SUBMIT: 4, DEFERRED_BACKUP_WINDOW: 2, DEFERRED_WINDOW_GUARD: 0, DEBOUNCED: 9 } } })} now={NOW} />));
+    expect(screen.getByTestId("event-trigger-decisions")).toHaveTextContent("Events decided in the last 24 hours, counted since");
+    expect(screen.getByTestId("decision-SUBMIT")).toHaveTextContent("4Submitted for collection");
+    expect(screen.getByTestId("decision-DEFERRED_BACKUP_WINDOW")).toHaveTextContent("2Held for the backup window");
+    expect(screen.getByTestId("decision-DEFERRED_WINDOW_GUARD")).toHaveTextContent("0Held before a scheduled");
+    expect(screen.getByTestId("decision-DEFERRED_SOURCE_BUSY")).toHaveTextContent("UNKNOWN");
+    expect(screen.getByTestId("decision-DEBOUNCED")).toHaveTextContent("9Merged into an earlier event");
+  });
+
+  it("says the decision counts are not measured when the server sends none", () => {
+    render(withTheme(<EventTriggerStatusBody data={status()} now={NOW} />));
+    expect(screen.getByText("Event decisions not measured")).toBeInTheDocument();
+    expect(screen.queryByTestId("event-trigger-decisions")).toBeNull();
+  });
+
   it("prints +N more for capped lists and in the halted kill-switch lists", () => {
     expect(moreLine(0, "units")).toBeNull();
     expect(moreLine(null, "units")).toBeNull();

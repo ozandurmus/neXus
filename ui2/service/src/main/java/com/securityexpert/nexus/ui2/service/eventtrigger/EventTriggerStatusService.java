@@ -59,12 +59,24 @@ public final class EventTriggerStatusService {
     private final EventTriggerStatusSource source;
     private final TopologyNamePseudonymizer pseudonymizer;
     private final Clock clock;
+    private final EventTriggerDecisionLog decisions;
 
     public EventTriggerStatusService(
             Supplier<SettingsSnapshot> settings,
             EventTriggerStatusSource source,
             TopologyNamePseudonymizer pseudonymizer,
             Clock clock) {
+        this(settings, source, pseudonymizer, clock, null);
+    }
+
+    /** @param decisions the in-memory submit-decision log; {@code null} = decision counts are not measured */
+    public EventTriggerStatusService(
+            Supplier<SettingsSnapshot> settings,
+            EventTriggerStatusSource source,
+            TopologyNamePseudonymizer pseudonymizer,
+            Clock clock,
+            EventTriggerDecisionLog decisions) {
+        this.decisions = decisions;
         this.settings = settings;
         this.source = Objects.requireNonNull(source, "source");
         this.pseudonymizer = Objects.requireNonNull(pseudonymizer, "pseudonymizer");
@@ -184,7 +196,22 @@ public final class EventTriggerStatusService {
                 shown,
                 unitsMore,
                 traffic.map(EventTriggerStatusService::toTraffic).orElse(null),
-                receiver);
+                receiver,
+                decisionOutcomes(now));
+    }
+
+    /** Counts per decision outcome in the last 24 h (counts only, identical masked and unmasked); null when not measured. */
+    private EventTriggerStatusResponse.DecisionOutcomes decisionOutcomes(Instant now) {
+        if (decisions == null) {
+            return null;
+        }
+        try {
+            return new EventTriggerStatusResponse.DecisionOutcomes(decisions.countedSince(), decisions.countsLast24h(now));
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] decision counts unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); reporting not measured");
+            return null;
+        }
     }
 
     /** The row of one enrolled source by id (an operator's own id, never masked here); empty when it is not enrolled or unreadable. */

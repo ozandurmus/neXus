@@ -33,10 +33,31 @@ public record EventTriggerStatusResponse(
         Projection projection,
         int unitsMore,
         Traffic traffic,
-        Receiver receiver) {
+        Receiver receiver,
+        DecisionOutcomes decisionOutcomes) {
 
     public EventTriggerStatusResponse {
         sources = sources == null ? List.of() : List.copyOf(sources);
+    }
+
+    /** Without decision counts (not measured). */
+    public EventTriggerStatusResponse(
+            boolean masked, Instant generatedAt, Summary killSwitch, boolean sourceStatusAvailable,
+            boolean eventSourceConfigured, String emptyStateMessage, String fallbackMessage, List<SourceRow> sources,
+            int sourcesMore, Projection projection, int unitsMore, Traffic traffic, Receiver receiver) {
+        this(masked, generatedAt, killSwitch, sourceStatusAvailable, eventSourceConfigured, emptyStateMessage,
+                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, null);
+    }
+
+    /**
+     * Events per submit-decision outcome (SUBMIT, DEFERRED_BACKUP_WINDOW, DEFERRED_WINDOW_GUARD, DEFERRED_SOURCE_BUSY,
+     * DEBOUNCED) in the last 24 hours, counted in memory since {@code countedSince} (restarts with the pod). Counts only; no
+     * event, unit or source identity. {@code null} on the response = not measured, never zero.
+     */
+    public record DecisionOutcomes(Instant countedSince, Map<String, Long> last24h) {
+        public DecisionOutcomes {
+            last24h = last24h == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(last24h));
+        }
     }
 
     /** One enrolled event source; {@code sourceRef} is the opaque id, or a keyed token when masked. */

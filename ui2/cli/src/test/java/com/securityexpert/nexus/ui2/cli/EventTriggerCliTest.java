@@ -79,6 +79,34 @@ class EventTriggerCliTest {
     }
 
     @Test
+    void theStatusVerbPrintsTheDecisionOutcomeCountsAsTheServerSendsThem(@TempDir Path home) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] out = ("{\"decisionOutcomes\":{\"last24h\":{\"SUBMIT\":3,\"DEFERRED_BACKUP_WINDOW\":2,"
+                    + "\"DEFERRED_WINDOW_GUARD\":0,\"DEFERRED_SOURCE_BUSY\":1,\"DEBOUNCED\":5}}}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            assertEquals(0, cli.run(new String[] {"event-trigger-status"}));
+        } finally {
+            System.setOut(original);
+            server.stop(0);
+        }
+        String printed = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(printed.contains("decisionOutcomes"), printed);
+        assertTrue(printed.contains("DEFERRED_BACKUP_WINDOW"), printed);
+        assertTrue(printed.contains("DEBOUNCED"), printed);
+    }
+
+    @Test
     void aMalformedCommandIsRefusedBeforeAnyCall(@TempDir Path home) throws Exception {
         List<String> calls = new CopyOnWriteArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
