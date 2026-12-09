@@ -9,6 +9,7 @@ import { failureCauseLabel } from "../../ui-kit/presenters";
 import { groupClusters, haReadinessItems } from "../../shared-domain/haReadinessSummary";
 import { parseZoneMatrixAttention, type ZoneMatrixAttentionSummary } from "./zoneMatrixAttention";
 import { coverageAsSummaryBlock, parseEndedSchedules, parseGatewayCoverage, parseIncidentsAttention, type EndedScheduleAttention, type GatewayCoverage, type IncidentAttention } from "./incidentScheduleAttention";
+import { parseLogFindingsAttention, type LogFindingsAttention } from "./logFindingsAttention";
 import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
 import { formatStamp } from "../../ui-kit/time";
 
@@ -83,9 +84,9 @@ export type RuleKey =
   | "ha-not-ready" | "backup-missing" | "advisory-exploited" | "compliance-critical" | "advisory-critical-high"
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
-  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage";
+  | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open";
 
-export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules";
+export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings";
 
 interface RuleSpec {
   readonly rank: number;
@@ -123,6 +124,9 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   "policy-schedule-ended": { rank: 18, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene" },
   // Enrolled ASA / FortiGate gateways missing from the policy counts (rule 19): Watch, an engineering default awaiting the Product Owner.
   "policy-gateway-coverage": { rank: 19, severity: "warning", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene" },
+  // Devices with an open CRITICAL / ATTENTION log finding (rule 20), outside the shadow period only. `logFindingsRows` sets Act now
+  // (a CRITICAL exists) or Review and the `log=` filter; both are an engineering default awaiting the Product Owner (design note section 3).
+  "log-findings-open": { rank: 20, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory", log: "attention" }), linkLabel: "Open Devices" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -143,6 +147,8 @@ const UNKNOWN_SOURCE: Readonly<Record<SourceKey, RuleSpec & { readonly label: st
     label: "Failover incidents", what: "The failover incidents could not be read", detail: "open failover incidents are missing from this list" },
   schedules: { rank: 26, severity: "unknown", module: "policy", plane: PLANE_POLICY, href: q({ screen: "policy", tab: "hygiene" }), linkLabel: "Open Policy hygiene",
     label: "Policy hygiene", what: "The policy hygiene summary could not be read", detail: "rules whose schedule has ended are missing from this list" },
+  logfindings: { rank: 27, severity: "unknown", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory" }), linkLabel: "Open Devices",
+    label: "Log findings", what: "The log findings could not be read", detail: "devices with an open CRITICAL or ATTENTION log finding are missing from this list" },
 };
 
 /** What a read gave: its value, a refusal for this role, a failure, or "not read" (its target plane is not granted). */
@@ -166,6 +172,8 @@ export interface AttentionInputs {
   readonly incidents?: SourceRead<unknown>;
   /** The stored fleet hygiene summary body (`GET /api/v2/policy/hygiene-summary`), checked here; absent for a caller that does not read it. */
   readonly schedules?: SourceRead<unknown>;
+  /** The per-device log chips body (`GET /api/v2/log-findings/chips`), checked here; absent for a caller that does not read it. */
+  readonly logFindings?: SourceRead<unknown>;
   /** The compliance control list, for the compliance row's detail line (most widespread failing critical control). */
   readonly controls?: readonly ComplianceControlItem[] | null;
 }
@@ -245,6 +253,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "change-unknown-actor": "changes without a known actor", "zone-matrix-violations": "rules that violate the zone matrix",
   "failover-incident-open": "open failover incidents", "policy-schedule-ended": "rules whose schedule has ended",
   "policy-gateway-coverage": "enrolled Cisco ASA / FortiGate gateways missing from the policy counts",
+  "log-findings-open": "devices with an open CRITICAL or ATTENTION log finding",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
@@ -584,6 +593,36 @@ function gatewayCoverageRows(c: Extract<GatewayCoverage, { state: "read" }>): At
   return [r];
 }
 
+/**
+ * The open log findings row (design note rule 20): one row counting the devices whose Devices-list chip is FINDINGS with severity
+ * CRITICAL, and those with ATTENTION; Act now when a CRITICAL exists, else Review (engineering default awaiting the Product Owner).
+ * Names are the hostnames the server sent in the overview's device list, joined on the chip's `device_id` (a device the list does not
+ * carry is counted, not named, and never shown by id). "at least N" when the chips answer was truncated. No "since": the answer
+ * carries no evidence time. Nothing open, or log detection off / in shadow: no row.
+ */
+function logFindingsRows(s: LogFindingsAttention, estate: readonly EstateDevice[] | null): AttentionRow[] {
+  const c = s.criticalDeviceIds.length, a = s.attentionDeviceIds.length;
+  if (s.gate !== "live" || c + a === 0) return [];
+  const hostnameOf = new Map<string, string>();
+  for (const d of estate ?? []) if (d && typeof d.device_id === "string" && d.hostname?.trim()) hostnameOf.set(d.device_id, d.hostname.trim());
+  const ordered = [...s.criticalDeviceIds, ...s.attentionDeviceIds];
+  const named = [...new Set(ordered.flatMap((id) => (hostnameOf.has(id) ? [hostnameOf.get(id)!] : [])))];
+  const unnamed = ordered.length - ordered.filter((id) => hostnameOf.has(id)).length;
+  const n = (v: number) => (s.truncated ? `at least ${v}` : `${v}`);
+  const window = s.windowDays === null ? "" : ` (${s.windowDays === 1 ? "last day" : `last ${s.windowDays} days`})`;
+  const lead = c > 0 ? c : a;
+  const subject = `${n(lead)} ${lead === 1 ? "device has" : "devices have"} an open ${c > 0 ? "CRITICAL" : "ATTENTION"} log finding`;
+  const what = `${s.truncated ? subject.charAt(0).toUpperCase() + subject.slice(1) : subject}${c > 0 && a > 0 ? `, ${n(a)} an open ATTENTION finding` : ""}${window}`;
+  const detail = ["Counts devices, not findings or clusters; a device is counted once, under the severity its chip in the Devices list shows",
+    ...(s.truncated ? ["the findings read reached its limit, so per-device counts are partial and more devices may have open findings"] : []),
+    ...(s.unknownDevices > 0 ? [`${plural(s.unknownDevices, "device has", "devices have")} an UNKNOWN log state (not counted above)`] : []),
+    ...(unnamed > 0 ? [`${plural(unnamed, "device is", "devices are")} not in the overview's device list, so ${unnamed === 1 ? "it has" : "they have"} no name here`] : []),
+  ].join("; ");
+  const r = row("log-findings-open", [], what, null, "—",
+    { count: c + a, names: named.slice(0, MAX_NAMES), more: Math.max(0, named.length - MAX_NAMES), detail });
+  return [{ ...r, severity: c > 0 ? "critical" : "serious", href: q({ screen: "inventory", log: c > 0 ? "critical" : "attention" }) }];
+}
+
 function unknownRow(source: SourceKey, what?: string): AttentionRow {
   const s = UNKNOWN_SOURCE[source];
   return { key: `unknown-${source}`, module: s.module, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
@@ -625,7 +664,7 @@ export function rowAllowed(
  * checks `entitled_modules` when defined so unentitled module reads are never issued (avoiding 403 refusals).
  */
 export function sourceWanted(
-  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules",
+  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules" | "logfindings",
   permissions: readonly string[] | undefined,
   entitledModules?: readonly string[] | undefined,
 ): boolean {
@@ -633,9 +672,13 @@ export function sourceWanted(
     const entitled = parseEntitledModules(entitledModules);
     if (source === "failover" || source === "incidents") return entitled.includes("operations");
     if (source === "changes" || source === "zonematrix" || source === "schedules") return entitled.includes("policy");
+    // The log chips are read from Operations (`SYSTEM_LOG_READ`) and the row links to the Devices list (Inventory): both are needed.
+    if (source === "logfindings") return entitled.includes("operations") && entitled.includes("inventory");
     return entitled.includes("inventory");
   }
   if (source === "failover" || source === "incidents") return true;
+  // The Devices list shows the log chips for the Devices plane with the PacketAnalysis plane (`InventoryScreen`); Home follows it.
+  if (source === "logfindings") return planeGranted(permissions, PLANE_DEVICES) && planeGranted(permissions, "PacketAnalysis");
   if (source === "compliance") return planeGranted(permissions, PLANE_COMPLIANCE);
   return planeGranted(permissions, source === "changes" || source === "zonematrix" || source === "schedules" ? PLANE_POLICY : PLANE_DEVICES);
 }
@@ -667,7 +710,7 @@ export function buildAttention(
 
   const estate = estateDevices(x.overview);
   const enrolled = estate ? new Set(estate.flatMap((d) => (d ? [d.device_id] : []))) : null;
-  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules">, SourceRead<never>["state"], () => AttentionRow[]]> = [
+  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings">, SourceRead<never>["state"], () => AttentionRow[]]> = [
     ["failover", x.failover.state, () => (x.failover.state === "ok" ? failoverRows(x.failover.value) : [])],
     ["lifecycle", x.lifecycle.state, () => (x.lifecycle.state === "ok" ? lifecycleRows(x.lifecycle.value, enrolled, t) : [])],
     ["changes", x.changes.state, () => (x.changes.state === "ok" ? changeRows(x.changes.value, t) : [])],
@@ -723,6 +766,25 @@ export function buildAttention(
       }
     } else if (read.state === "failed") rows.push(unknownRow("schedules"));
     sources.push({ key: "schedules", label: UNKNOWN_SOURCE.schedules.label, state, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) });
+  }
+  if (x.logFindings) {
+    const read = x.logFindings;
+    let state: SourceRead<unknown>["state"] = read.state;
+    let note: string | undefined;
+    if (read.state === "ok") {
+      const logs = parseLogFindingsAttention(read.value);
+      if (!logs) {
+        // A body that is not a chips answer is unreadable, not "nothing open".
+        state = "failed";
+        rows.push(unknownRow("logfindings"));
+      } else if (logs.gate === "off") note = "log detection is off, so open log findings are not counted";
+      else if (logs.gate === "shadow") note = "log findings are in shadow, so open log findings are not counted";
+      else {
+        rows.push(...guarded(["log-findings-open"], () => logFindingsRows(logs, estate)));
+        if (logs.truncated) note = "the open log findings read reached its limit, so devices with open findings may be missing";
+      }
+    } else if (read.state === "failed") rows.push(unknownRow("logfindings"));
+    sources.push({ key: "logfindings", label: UNKNOWN_SOURCE.logfindings.label, state, ...(note ? { note } : {}) });
   }
   return { rows: rows.filter((r) => rowAllowed(r, permissions, entitledModules)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
 }
