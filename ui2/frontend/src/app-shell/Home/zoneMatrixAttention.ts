@@ -52,6 +52,19 @@ export interface ZoneMatrixAttentionSummary {
   readonly headline: ZoneMatrixAttentionHeadline | null;
   readonly staleness_threshold: ZoneMatrixAttentionThreshold | null;
   readonly policies: readonly ZoneMatrixAttentionPolicy[];
+  /**
+   * The days a finding resolved by a version change stays counted (`resolved_by_version_change.window_days`, an operator
+   * setting since Amendment 2026-12-09); absent reads as the shipped default 7. The legacy count name
+   * `resolved_by_version_change_last_7_days` means "in this window".
+   */
+  readonly resolved_window_days?: number;
+}
+
+/** The window the summary names, or `undefined` (read as the default 7 days) when it names none or an unusable one. */
+function windowDaysOf(body: Record<string, unknown>): number | undefined {
+  const r = body.resolved_by_version_change;
+  const d = isObject(r) ? r.window_days : undefined;
+  return typeof d === "number" && Number.isInteger(d) && d >= 1 ? d : undefined;
 }
 
 const HEADLINE_COUNTS = [
@@ -95,7 +108,7 @@ export function parseZoneMatrixAttention(body: unknown): ZoneMatrixAttentionSumm
   const headline = { ...counts, exact: h.exact, text: h.text,
     outside_headline_text: typeof h.outside_headline_text === "string" && h.outside_headline_text.trim() !== "" ? h.outside_headline_text : null,
   } as unknown as ZoneMatrixAttentionHeadline;
-  return { state: body.state, state_text: stateText, headline, staleness_threshold: threshold, policies };
+  return { state: body.state, state_text: stateText, headline, staleness_threshold: threshold, policies, resolved_window_days: windowDaysOf(body) };
 }
 
 /**

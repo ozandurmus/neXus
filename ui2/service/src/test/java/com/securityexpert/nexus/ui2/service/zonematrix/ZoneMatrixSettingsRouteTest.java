@@ -206,6 +206,80 @@ class ZoneMatrixSettingsRouteTest {
         assertEquals(2, store.writes.size());
     }
 
+    // ------------------------------------------------------------------ the resolved-by-version window (Amendment 2026-12-09)
+
+    @Test
+    void getCarriesTheWindowItsDefaultItsRangeAndItsLabel() throws Exception {
+        var body = json(read(RoleToken.SECURITY_ADMIN));
+        assertTrue(body.containsKey("resolved_window_days"));
+        assertNull(body.get("resolved_window_days"));
+        assertEquals(7, body.get("resolved_window_days_in_force"));
+        assertEquals(7, body.get("resolved_window_days_default"));
+        assertEquals(1, body.get("resolved_window_days_min"));
+        assertEquals(90, body.get("resolved_window_days_max"));
+        assertEquals("default", body.get("resolved_window_days_source"));
+        store.days = 30;
+        store.updatedAt = Instant.parse("2026-11-24T10:00:00Z");
+        var set = json(read(RoleToken.VIEWER));
+        assertEquals(30, set.get("resolved_window_days"));
+        assertEquals(30, set.get("resolved_window_days_in_force"));
+        assertEquals("set by an operator", set.get("resolved_window_days_source"));
+        assertEquals(false, set.get("can_set"));
+    }
+
+    @Test
+    void aSecurityAdminSetsTheWindowAloneOrWithTheHoursAndTheBoundsAreAccepted() throws Exception {
+        var alone = write("{\"resolved_window_days\":30}", RoleToken.SECURITY_ADMIN);
+        assertEquals(200, alone.getStatus());
+        var body = json(alone);
+        assertEquals(30, body.get("resolved_window_days"));
+        assertEquals(true, body.get("changed"));
+        assertEquals(true, body.get("can_set"));
+        assertNull(store.hours, "the hours are left as they were");
+        assertEquals(200, write("{\"resolved_window_days\":1}", RoleToken.SECURITY_ADMIN).getStatus());
+        assertEquals(200, write("{\"resolved_window_days\":90}", RoleToken.SECURITY_ADMIN).getStatus());
+        var both = json(write("{\"staleness_hours\":6,\"resolved_window_days\":14}", RoleToken.SECURITY_ADMIN));
+        assertEquals(6, both.get("staleness_hours"));
+        assertEquals(14, both.get("resolved_window_days"));
+        assertEquals("actor-" + RoleToken.SECURITY_ADMIN + ":6:days:14", store.writes.get(store.writes.size() - 1));
+    }
+
+    @Test
+    void nullClearsTheWindowAndTheSameValueIsANoOp() throws Exception {
+        write("{\"resolved_window_days\":30}", RoleToken.SECURITY_ADMIN);
+        assertEquals(false, json(write("{\"resolved_window_days\":30}", RoleToken.SECURITY_ADMIN)).get("changed"));
+        var cleared = json(write("{\"resolved_window_days\":null}", RoleToken.SECURITY_ADMIN));
+        assertEquals(true, cleared.get("changed"));
+        assertNull(cleared.get("resolved_window_days"));
+        assertEquals(7, cleared.get("resolved_window_days_in_force"));
+        assertNull(store.days);
+        assertEquals(2, store.writes.size());
+    }
+
+    @Test
+    void anOutOfRangeOrNonIntegerWindowIsRefusedWithTheRangeInTheWordsAndNothingIsStored() throws Exception {
+        for (String bad : List.of("{\"resolved_window_days\":0}", "{\"resolved_window_days\":91}", "{\"resolved_window_days\":-1}",
+                "{\"resolved_window_days\":\"30\"}", "{\"resolved_window_days\":2.5}", "{\"resolved_window_days\":true}",
+                "{\"resolved_window_days\":30,\"extra\":1}", "{\"staleness_hours\":6,\"resolved_window_days\":91}")) {
+            var response = write(bad, RoleToken.SECURITY_ADMIN);
+            assertEquals(400, response.getStatus(), bad);
+            var body = json(response);
+            assertEquals("INVALID_RESOLVED_WINDOW_DAYS", body.get("error"), bad);
+            assertTrue(String.valueOf(body.get("reason")).contains("1 to 90"), bad);
+        }
+        assertEquals(List.of(), store.writes, "a refused body stores neither value");
+    }
+
+    @Test
+    void aNonWriterCannotSetTheWindow() throws Exception {
+        for (String role : List.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER)) {
+            assertEquals(403, write("{\"resolved_window_days\":30}", role).getStatus(), role);
+        }
+        assertEquals(403, write("{\"resolved_window_days\":30}").getStatus());
+        assertEquals(List.of(), store.writes);
+        assertNull(store.days);
+    }
+
     // ------------------------------------------------------------------ who may write
 
     @Test

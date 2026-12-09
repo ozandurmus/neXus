@@ -308,4 +308,148 @@ class ZoneMatrixStalenessSettingTest {
         assertEquals("source: set by an operator (security_admin) on 2026-11-25; not stated by the bank", set.get("label"));
         assertEquals(NOW.toString(), set.get("updated_at"));
     }
+
+    // ------------------------------------------------------------------ the resolved-by-version window (Amendment 2026-12-09)
+
+    @Test
+    void theResolvedWindowIsTheDefaultSevenWithNothingStoredAndLabelledDefault() {
+        assertEquals(7, settings.resolvedWindowDays());
+        assertEquals(7, settings.getAsInt());
+        Map<String, Object> body = ZoneMatrixSettingsService.describe(settings.read());
+        assertTrue(body.containsKey("resolved_window_days"));
+        assertNull(body.get("resolved_window_days"));
+        assertEquals(7, body.get("resolved_window_days_in_force"));
+        assertEquals(7, body.get("resolved_window_days_default"));
+        assertEquals(1, body.get("resolved_window_days_min"));
+        assertEquals(90, body.get("resolved_window_days_max"));
+        assertEquals("default", body.get("resolved_window_days_source"));
+    }
+
+    @Test
+    void validateWindowAcceptsOneToNinetyAndNullAndRefusesEverythingElseWithTheRange() {
+        assertNull(ZoneMatrixSettingsService.validateWindow(null));
+        assertEquals(1, ZoneMatrixSettingsService.validateWindow(1));
+        assertEquals(90, ZoneMatrixSettingsService.validateWindow(90));
+        assertEquals(30, ZoneMatrixSettingsService.validateWindow(30L));
+        for (Object bad : new Object[] {0, 91, -1, "abc", "30", 1.5, 30.0, true, List.of(30), Map.of()}) {
+            Refused refused = assertThrows(Refused.class, () -> ZoneMatrixSettingsService.validateWindow(bad), String.valueOf(bad));
+            assertEquals(400, refused.status);
+            assertEquals("INVALID_RESOLVED_WINDOW_DAYS", refused.code);
+            assertTrue(refused.getMessage().contains("1 to 90"), refused.getMessage());
+        }
+    }
+
+    @Test
+    void aStoredWindowIsInForceLabelledAsAnOperatorsAndNullClearsItToTheDefault() {
+        Map<String, Object> set = settings.setSettings("actor-1", Map.of("resolved_window_days", 30));
+        assertEquals(30, set.get("resolved_window_days"));
+        assertEquals(30, set.get("resolved_window_days_in_force"));
+        assertEquals("set by an operator", set.get("resolved_window_days_source"));
+        assertEquals(true, set.get("changed"));
+        assertEquals(30, settings.resolvedWindowDays(), "a write is seen by the very next read");
+        assertEquals(List.of("actor-1:days:30"), store.writes);
+
+        java.util.Map<String, Object> clear = new java.util.LinkedHashMap<>();
+        clear.put("resolved_window_days", null);
+        Map<String, Object> cleared = settings.setSettings("actor-1", clear);
+        assertNull(cleared.get("resolved_window_days"));
+        assertEquals(7, cleared.get("resolved_window_days_in_force"));
+        assertEquals("default", cleared.get("resolved_window_days_source"));
+        assertEquals(7, settings.resolvedWindowDays());
+    }
+
+    @Test
+    void boundsOneAndNinetyAreValidAndOneBelowAndOneAboveAreRefusedWithNothingStored() {
+        assertEquals(1, settings.setSettings("actor-1", Map.of("resolved_window_days", 1)).get("resolved_window_days"));
+        assertEquals(90, settings.setSettings("actor-1", Map.of("resolved_window_days", 90)).get("resolved_window_days"));
+        store.writes.clear();
+        for (Object bad : new Object[] {0, 91, "30", 2.5}) {
+            assertThrows(Refused.class, () -> settings.setSettings("actor-1", Map.of("resolved_window_days", bad)));
+        }
+        assertEquals(List.of(), store.writes);
+        assertEquals(90, store.days);
+    }
+
+    @Test
+    void theWholeBodyIsValidatedBeforeAnythingIsStored() {
+        Refused refused = assertThrows(Refused.class, () -> settings.setSettings("actor-1",
+                Map.of("staleness_hours", 6, "resolved_window_days", 91)));
+        assertEquals("INVALID_RESOLVED_WINDOW_DAYS", refused.code);
+        refused = assertThrows(Refused.class, () -> settings.setSettings("actor-1",
+                Map.of("staleness_hours", 721, "resolved_window_days", 30)));
+        assertEquals("INVALID_STALENESS_HOURS", refused.code);
+        assertEquals(List.of(), store.writes, "a body with one bad value stores neither");
+        assertNull(store.hours);
+        assertNull(store.days);
+    }
+
+    @Test
+    void aBodyWithBothKeysIsOneWriteAndAnySubsetButNotNoneOrAnExtraKeyIsAccepted() {
+        Map<String, Object> both = settings.setSettings("actor-1", Map.of("staleness_hours", 6, "resolved_window_days", 14));
+        assertEquals(true, both.get("changed"));
+        assertEquals(6, both.get("staleness_hours"));
+        assertEquals(14, both.get("resolved_window_days"));
+        assertEquals(List.of("actor-1:6:days:14"), store.writes, "one audited write, not two");
+
+        assertEquals(false, settings.setSettings("actor-1", Map.of("staleness_hours", 6, "resolved_window_days", 14)).get("changed"));
+        assertEquals(1, store.writes.size(), "the same values write nothing");
+
+        // only one of the two changes: only that one is written, the other is left as stored
+        assertEquals(true, settings.setSettings("actor-1", Map.of("staleness_hours", 6, "resolved_window_days", 30)).get("changed"));
+        assertEquals("actor-1:days:30", store.writes.get(1));
+        assertEquals(6, store.hours);
+
+        for (Map<String, Object> bad : List.<Map<String, Object>>of(Map.of(), Map.of("hours", 6),
+                Map.of("resolved_window_days", 7, "extra", 1), Map.of("staleness_hours", 6, "extra", 1))) {
+            assertThrows(Refused.class, () -> settings.setSettings("actor-1", bad), String.valueOf(bad));
+        }
+        assertThrows(Refused.class, () -> settings.setSettings("actor-1", null));
+        assertEquals(2, store.writes.size());
+    }
+
+    @Test
+    void settingTheSameWindowWritesNothing() {
+        assertEquals(true, settings.setSettings("actor-1", Map.of("resolved_window_days", 30)).get("changed"));
+        assertEquals(false, settings.setSettings("actor-1", Map.of("resolved_window_days", 30)).get("changed"));
+        java.util.Map<String, Object> clear = new java.util.LinkedHashMap<>();
+        clear.put("resolved_window_days", null);
+        assertEquals(true, settings.setSettings("actor-1", clear).get("changed"));
+        assertEquals(false, settings.setSettings("actor-1", clear).get("changed"), "clearing an already clear window is a no-op");
+        assertEquals(List.of("actor-1:days:30", "actor-1:days:null"), store.writes);
+    }
+
+    @Test
+    void theWindowIsCachedForSixtySecondsAgainstTheInjectedClockAndAFailingReadIsTheDefaultSeven() {
+        store.days = 30;
+        store.updatedAt = NOW;
+        assertEquals(30, settings.resolvedWindowDays());
+        int reads = store.reads;
+        store.days = 45;                       // written by another process
+        clock.now = NOW.plusSeconds(59);
+        assertEquals(30, settings.resolvedWindowDays(), "inside the 60 s cache");
+        assertEquals(reads, store.reads);
+        clock.now = NOW.plusSeconds(61);
+        assertEquals(45, settings.resolvedWindowDays(), "after 60 s the stored value is read");
+
+        clock.now = NOW.plusSeconds(200);
+        store.failReads = true;
+        assertEquals(7, settings.resolvedWindowDays(), "a failing read is the default, never an exception");
+        assertEquals(ZoneMatrixStaleness.INTERIM_PO_2026_11_23, settings.threshold());
+    }
+
+    @Test
+    void theRunServiceReadsTheWindowFromTheSettingsAtTheTimeOfEachCall() {
+        policiesAged(1);
+        ZoneMatrixRunService service = runService();
+        service.setResolvedWindowDays(settings::resolvedWindowDays);
+        assertEquals(Duration.ofDays(7), service.resolvedByVersionWindow());
+        settings.setSettings("actor-1", Map.of("resolved_window_days", 30));
+        assertEquals(Duration.ofDays(30), service.resolvedByVersionWindow());
+        assertEquals(30, service.storedSummary().resolvedWindowDays());
+        store.failReads = true;
+        assertEquals(Duration.ofDays(30), service.resolvedByVersionWindow(), "inside the 60 s cache the stored window still answers");
+        clock.now = NOW.plusSeconds(61);
+        assertEquals(Duration.ofDays(7), service.resolvedByVersionWindow(), "a failing settings read is the default window");
+        assertEquals(7, service.storedSummary().resolvedWindowDays());
+    }
 }

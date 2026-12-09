@@ -9,12 +9,12 @@ unreachable HOST-A sends it back to the Mac. This helper makes that call and pri
 vocabulary the verdict check reads (`java tests N failures F`, `FAIL ...`, `vitest-FAIL ...`), plus ONE carrier line for
 the ship log:
 
-  PRETEST-CARRIER carrier=hosta|mac-fallback duration_s=N [run=<id>] [attempts=2] [reason=...]
+  PRETEST-CARRIER carrier=hosta|infra duration_s=N [run=<id>] [attempts=2] [reason=...]
 
-Exit 0: HOST-A gave a verdict (PASS or FAIL, printed). Exit 10: no verdict -- jt.sh runs the same scope on the Mac,
-holding the Mac Gradle slot (one Gradle at a time). A run that died of infrastructure (pod evicted or lost, unreachable
-host, runner error) is made once more on HOST-A first; a second death or an unreachable host falls back to the Mac. An
-infrastructure death is never printed as a test failure.
+Exit 0: HOST-A gave a verdict (PASS or FAIL, printed). Exit 10: no verdict -- jt.sh prints `FAIL INFRA` and the item
+waits; there is no Mac fallback (PO 2026-12-09: heavy tests never run on the PO's Mac). A run that did not answer (pod
+evicted or lost, unreachable host, image stale, runner error) is made once more on HOST-A first. An infrastructure
+death is never printed as a test failure.
 
 The type check (PO 2026-12-03) is the pod's `tsc` phase (`--tsc`, only when the frontend is in scope): it prints `tsc-ok
 (HOST-A)` or `tsc-FAIL (HOST-A tsc phase ...)` with the failed `file > TSnnnn` names; a runner that answers no tsc phase
@@ -161,7 +161,7 @@ def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=s
     for attempt in (1, 2):
         rc, result, timed_out = call(worktree, base, plan, timeout_s, script)
         problem = classify(rc, result, timed_out)
-        if problem is None or problem["kind"] == "not_configured":
+        if problem is None:
             break
         attempts.append(problem["detail"])
     duration = round(time.time() - started)
@@ -173,7 +173,7 @@ def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=s
         extra = " attempts=%d" % (len(attempts) + 1) if attempts else ""
         print("PRETEST-CARRIER carrier=hosta duration_s=%d run=%s%s" % (duration, result.get("run", "-"), extra), file=out)
         return 0
-    print("PRETEST-CARRIER carrier=mac-fallback duration_s=%d reason=%s" % (
+    print("PRETEST-CARRIER carrier=infra duration_s=%d reason=%s" % (
         duration, "; ".join(attempts or [problem["detail"]]).replace("\n", " ")[:300]), file=out)
     return 10
 

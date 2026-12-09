@@ -910,3 +910,32 @@ the source and destination bounds, the NAT views, the rule outcome, the Violatio
 filter; the evidence report prints it as it prints the other reasons, and the masked projection (aiview) carries it
 unchanged, since it is a fixed sentence and never a name. No device command, gate row, migration or setting is involved.
 Automated validation only (`ZoneMatrixCpGatewayObjectReasonTest`).
+
+## Amendment 2026-12-09 (resolved-window setting)
+
+Ratification source: the Product Owner rule of 2026-12-02 01:00, "configurable, not constant": an operational value an
+operator may need to change is a runtime setting with a screen and a CLI, written by a `security_admin`, audited,
+validated and given a safe default. No earlier text of this contract is changed; the status line stays FROZEN, and the
+frozen text of 3.5 and 7.2 ("findings resolved by a version change are shown on the Overview for 7 days") stays in place
+as the description of the default.
+
+How long a finding resolved by a matrix version change stays listed is now the operator setting `resolved_window_days`
+(a whole number of days from 1 to 90; the range is an engineering range, not a bank value: 90 days is the longest the
+stored resolved findings stay meaningful for a quarter-long look back). No stored value means the shipped default, 7 days,
+so no text, count or list changes until a `security_admin` sets one. It is the second value of the one `zone_matrix_settings`
+row beside the staleness threshold of Amendment 2026-11-23, with the same route (`GET` and `PUT
+/api/v2/zone-matrix/settings`, one more key; a body may name either key or both and is validated whole before anything
+is stored), the same audit trigger, the same 60-second cache against the injected clock, and the same fail-safe: a failing
+read is the default, never a failed summary or run. The run service applies the window in force to the explicit `now` of
+the evaluation, so the boundary is as before (a finding resolved exactly one window before `now` is still listed) and no
+clock is read inside the evaluation.
+
+The Violations tab, the Versions tab, the stored summary (`resolved_by_version_change.window_days`) and the evidence
+report sentence ("... findings resolved by a matrix version change in the last N days") print and use the live number;
+the per-version all-time counts have no window and are unaffected. The stored-summary wire names
+`resolved_by_version_change_last_7_days`, `total_last_7_days` and `last_7_days` keep their names: "last_7_days" is a legacy
+name for "in the window", and renaming a stored-summary key is out of scope. The Violations filter "first observed: last 7
+days" is a different measure (when a finding was first seen) and is not this window. The CLI verbs are
+`zone-matrix-settings` and `zone-matrix-settings-set [staleness_hours=<1..720|interim>] [resolved_window_days=<1..90|default>]`.
+No device command, gate row or frequency is involved. Automated validation only; the dry run of the migration runs on
+PostgreSQL in `ZoneMatrixSettingsRepositoryTest`.

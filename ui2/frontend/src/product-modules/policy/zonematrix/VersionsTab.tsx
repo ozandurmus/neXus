@@ -13,7 +13,7 @@ import type { Tone } from "../../../ui-kit/tone";
 import { m3 } from "../../../theme/m3Theme";
 import { CONFIRM_PARTICIPANT_NOTE, HIDDEN_MASKED_TEXT, StatementShape } from "./MatrixCellDetail";
 import type { ZoneNotice, ZoneTabProps } from "./ZoneMatrixScreen";
-import { Hash, Hint, SectionTitle, knownSeverityWord, knownStatementWord, mono, panelSx } from "./zoneMatrixUi";
+import { Hash, Hint, SectionTitle, daysText, knownSeverityWord, knownStatementWord, mono, panelSx } from "./zoneMatrixUi";
 import { SummaryReadFailure, useEnsureSummary, type ZoneSummaryHandle } from "./zoneMatrixSummaryUi";
 import {
   PUBLISH_FINAL_TEXT, addressCount, confirmCellReference, discardZoneDraft, matrixOf, publishCheckText, publishZoneDraft,
@@ -371,7 +371,7 @@ function ResolvedByVersionLists({ summary }: { readonly summary: ZoneSummaryHand
                   ) : null}
                   {unreturned > 0 ? (
                     <Typography variant="body2" data-testid={`resolved-version-more-${group.versionKey}`} sx={{ color: m3.onSurfaceVar }}>
-                      +{unreturned} more resolved by version {group.versionNumber ?? "UNKNOWN"} (outside the {r.window_days}-day detail window or server cap; individual rows older than {r.window_days} days are not returned by the summary route).
+                      +{unreturned} more resolved by version {group.versionNumber ?? "UNKNOWN"} (outside the {r.window_days}-day detail window or server cap; individual rows older than {daysText(r.window_days)} are not returned by the summary route).
                     </Typography>
                   ) : null}
                 </Box>

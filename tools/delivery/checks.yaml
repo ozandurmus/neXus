@@ -21,7 +21,7 @@
 #   timeout_s   per-step wall limit; a timeout is a failure
 #   hosta_phase pytest | governance (a `cmd` step only): under `--carrier hosta` the step is carried by that phase of the one
 #               HOST-A ui2-test run (hosta_test_run.py --pytest / --governance) and its `cmd` runs on the Mac only when HOST-A
-#               could not (carrier=mac-fallback) or under `--carrier mac`. A builtin names its phase in lane_harness.CARRIED.
+#               could not (no Mac fallback, PO 2026-12-09: the step ends INFRA); it runs only under `--carrier mac`. A builtin names its phase in lane_harness.CARRIED.
 #   group       a heavy step group (tools / java / frontend). Consecutive grouped steps form one block whose groups run at
 #               the same time, up to `--jobs` (default 3); steps inside a group stay in the order written. Ungrouped steps
 #               are barriers: the cheap gates above the block run first and one after another. `--jobs 1` is the plain
@@ -79,7 +79,7 @@ flaky_allowlist: []
 # and live_tooling_regression (PO 2026-12-03: tsc and the Python tooling suite leave the Mac too) run on HOST-A
 # in ONE ui2-test run (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md; docs/design/TEST_SPEED_2026_12_02.md shards it). The
 # harness appends --commit --base --java scoped|full|none [--integration] [--vitest] [--tsc] [--pytest] [--governance] --timeout; exit 0 PASS, 1 FAIL (failed tests named per phase), 2/3 runner error -> the same
-# steps run on the Mac and the report says carrier=mac-fallback.
+# phase ends INFRA (retried once first; no Mac fallback, PO 2026-12-09).
 hosta_carrier_cmd: ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 hosta_carrier_timeout_s: 2700
 
@@ -206,7 +206,7 @@ steps:
     # count is a machine property: {pytest_workers} is 5 on a 10-core Mac at --jobs 3. The governance and budget files
     # already ran as their own steps above (project_state_consistency, project_file_budgets): not run twice.
     # PO 2026-12-03: run only when Python tooling or pytest config changed, not on every Java/UI lane; and (PO 2026-12-03
-    # 09:32) on HOST-A's ui2-test pod (`hosta_phase`), not on the Mac: the `cmd` below is the carrier=mac / mac-fallback run.
+    # 09:32) on HOST-A's ui2-test pod (`hosta_phase`), not on the Mac: the `cmd` below is the explicit `--carrier mac` run only.
     when: '^(tools/|pytest\.ini$|requirements|pyproject\.toml$)'
     hosta_phase: pytest
     cmd: ["{python}", "-m", "pytest", "-q", "-n", "{pytest_workers}", "--dist", "worksteal", "-p", "no:cacheprovider",

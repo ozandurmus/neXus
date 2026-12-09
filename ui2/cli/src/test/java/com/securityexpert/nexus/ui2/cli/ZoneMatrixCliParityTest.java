@@ -184,6 +184,14 @@ class ZonesMatrixCliParityTest {
             assertEquals("{\"staleness_hours\":6}", one(cli, seen, "zone-matrix-settings-set", "staleness_hours=6").body());
             assertEquals("{\"staleness_hours\":720}", one(cli, seen, "zone-matrix-settings-set", "staleness_hours=720").body());
             assertEquals("{\"staleness_hours\":null}", one(cli, seen, "zone-matrix-settings-set", "staleness_hours=interim").body());
+            // Amendment 2026-12-09: the resolved-by-version window in days, alone, cleared with default, or beside the hours.
+            assertEquals("{\"resolved_window_days\":30}", one(cli, seen, "zone-matrix-settings-set", "resolved_window_days=30").body());
+            assertEquals("{\"resolved_window_days\":90}", one(cli, seen, "zone-matrix-settings-set", "resolved_window_days=90").body());
+            assertEquals("{\"resolved_window_days\":null}", one(cli, seen, "zone-matrix-settings-set", "resolved_window_days=default").body());
+            assertEquals("{\"staleness_hours\":6,\"resolved_window_days\":14}",
+                    one(cli, seen, "zone-matrix-settings-set", "staleness_hours=6", "resolved_window_days=14").body());
+            assertEquals("{\"staleness_hours\":null,\"resolved_window_days\":null}",
+                    one(cli, seen, "zone-matrix-settings-set", "resolved_window_days=default", "staleness_hours=interim").body());
             // step 4b-2: the audited witness read of one stored finding is a GET with no query and no body.
             Seen witness = one(cli, seen, "zone-matrix-finding-witness", "4711");
             assertEquals("GET /findings/{id}/witness", witness.route());
@@ -202,6 +210,13 @@ class ZonesMatrixCliParityTest {
                 new String[] {"zone-matrix-settings-set", "staleness_hours=abc"},
                 new String[] {"zone-matrix-settings-set", "staleness_hours=-3"},
                 new String[] {"zone-matrix-settings-set", "staleness_hours=6", "extra"},
+                new String[] {"zone-matrix-settings-set", "resolved_window_days=abc"},
+                new String[] {"zone-matrix-settings-set", "resolved_window_days=-3"},
+                new String[] {"zone-matrix-settings-set", "resolved_window_days=7", "resolved_window_days=8"},
+                new String[] {"zone-matrix-settings-set", "staleness_hours=6", "staleness_hours=7"},
+                new String[] {"zone-matrix-settings-set", "resolved_window_days=interim"},
+                new String[] {"zone-matrix-settings-set", "staleness_hours=default"},
+                new String[] {"zone-matrix-settings-set", "staleness_hours=6", "resolved_window_days=7", "extra"},
                 new String[] {"zone-matrix-version"},
                 new String[] {"zone-matrix-version", "not-an-id"},
                 new String[] {"zone-matrix-version", VERSION, "names"},

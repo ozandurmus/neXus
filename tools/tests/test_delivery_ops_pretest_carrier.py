@@ -195,7 +195,7 @@ def test_a_compile_failure_on_hosta_counts_as_a_failure_without_a_test_name(ops)
     assert "java tests 0 failures 1" in lines and any(l.startswith("FAIL gradle.exit 1") for l in lines)
 
 
-# ---- a death is retried; only an unreachable host sends the pretest to the Mac -------------------------------------------
+# ---- a death is retried; a host that stays down ends the pretest as FAIL INFRA, never a Mac run -------------------------------------------
 
 def test_a_hosta_death_is_retried_once_on_hosta(ops):
     wt = jt_worktree(ops, "exit 0")
@@ -206,32 +206,37 @@ def test_a_hosta_death_is_retried_once_on_hosta(ops):
     assert "carrier=hosta" in carrier_line(lines) and "attempts=2" in carrier_line(lines)
 
 
-def test_an_unreachable_hosta_falls_back_to_the_mac_with_the_reason_in_the_ship_log_line(ops):
+def test_an_unreachable_hosta_is_fail_infra_and_never_runs_on_the_mac(ops):
+    """PO 2026-12-09: no Mac fallback. The Mac's gradle is never invoked; the item waits on a FAIL INFRA line."""
     calls = ops.tmp / "gradle.calls"
     wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
     ops.fake("npx", "exit 0")
     runner(ops, UNREACHABLE)
     lines, text = jt(ops, wt)
-    assert len(runner_calls(ops)) == 2 and calls.exists() and "java tests 0 failures 0" in lines
+    assert len(runner_calls(ops)) == 2 and not calls.exists() and not any(l.startswith("java tests") for l in lines)
+    assert any(l.startswith("FAIL INFRA") and "no Mac fallback" in l for l in lines), text
     line = carrier_line(lines)
-    assert line.startswith("PRETEST-CARRIER carrier=mac-fallback duration_s=") and "reason=HOST-A unreachable" in line
+    assert line.startswith("PRETEST-CARRIER carrier=infra duration_s=") and "reason=HOST-A unreachable" in line
 
 
-def test_a_host_that_cannot_run_the_tree_falls_back_without_a_second_call(ops):
-    wt = jt_worktree(ops, "exit 0")
+def test_a_host_that_cannot_run_the_tree_is_asked_twice_then_fail_infra(ops):
+    calls = ops.tmp / "gradle.calls"
+    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
     ops.fake("npx", "exit 0")
     runner(ops, {"exit": 3, "json": {"status": "IMAGE_STALE", "reason": "image_stale"}})
     lines, _ = jt(ops, wt)
-    assert len(runner_calls(ops)) == 1 and "carrier=mac-fallback" in carrier_line(lines)
+    assert len(runner_calls(ops)) == 2 and not calls.exists()
+    assert any(l.startswith("FAIL INFRA") for l in lines) and "carrier=infra" in carrier_line(lines)
 
 
-def test_two_hosta_deaths_fall_back_to_the_mac_and_are_never_a_test_failure(ops):
-    wt = jt_worktree(ops, "exit 0")
+def test_two_hosta_deaths_are_fail_infra_never_a_mac_run_or_a_test_failure(ops):
+    calls = ops.tmp / "gradle.calls"
+    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
     ops.fake("npx", "exit 0")
     runner(ops, EVICTED)
     lines, _ = jt(ops, wt)
-    assert "carrier=mac-fallback" in carrier_line(lines) and "HOST-A run died (preempted)" in carrier_line(lines)
-    assert not any(l.startswith("FAIL") for l in lines)
+    assert "carrier=infra" in carrier_line(lines) and "HOST-A run died (preempted)" in carrier_line(lines)
+    assert not calls.exists() and not any(l.startswith("FAIL ") and not l.startswith("FAIL INFRA") for l in lines)
 
 
 def test_the_mac_carrier_switch_keeps_the_old_run_and_says_so(ops):
@@ -317,9 +322,9 @@ def record(ops, out_text=None, path="ran"):
 def test_the_ship_log_line_names_the_carrier_and_the_duration(ops):
     assert record(ops, "java tests 3 failures 0\nPRETEST-CARRIER carrier=hosta duration_s=412 run=ui2-test-run-x\n") == \
         "PRETEST carrier=hosta duration_s=412 run=ui2-test-run-x"
-    assert record(ops, "PRETEST-CARRIER carrier=mac-fallback duration_s=90 reason=HOST-A unreachable (x)\n"
-                       "PRETEST-CARRIER carrier=mac-fallback duration_s=95 reason=y\n") == \
-        "PRETEST carrier=mac-fallback duration_s=95 reason=y"          # the last line wins
+    assert record(ops, "PRETEST-CARRIER carrier=infra duration_s=90 reason=HOST-A unreachable (x)\n"
+                       "PRETEST-CARRIER carrier=infra duration_s=95 reason=y\n") == \
+        "PRETEST carrier=infra duration_s=95 reason=y"          # the last line wins
 
 
 def test_a_reused_harness_report_and_an_unknown_pretest_are_named_as_such(ops):

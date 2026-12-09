@@ -599,6 +599,8 @@ Inspection of `PolicyCollectionRepository.enqueue()` (`lines 76–94`) and `Poli
         a durable `pending_scheduled_run (source_id, run_id, mode)` row (`FULL` sticky over `CHANGED_ONLY`, never
         overwritten back to `CHANGED_ONLY`). When the active job finishes, the pending scheduled all-Domains job is
         enqueued **first** (strict priority over any `DEFERRED_SOURCE_BUSY` event scopes, coalescing them automatically).
+        The durable hold now exists for the scheduled path (V377 `policy_scheduled_run_hold`: one row per `source_id`, `FULL` never lowered,
+        started by the worker drain within 30 seconds of the busy job ending, dropped after one job window); it is keyed by the source, not the run id, and the event trigger itself stays OFF and untouched.
 3. **Explicit `01:45–03:00 Europe/Istanbul` Backup & `cp_mds_export` Blackout Guard Band:**
    - Daily fleet backups and Check Point `cp_mds_export` (`mds_backup -b -l`, `02:00–02:59` backup window / `02:30` MDS
      export; Check Point TAC serialization constraint against concurrent MDS sessions, `VENDOR_BACKUP_CONTRACTS_2026_09_22.md`

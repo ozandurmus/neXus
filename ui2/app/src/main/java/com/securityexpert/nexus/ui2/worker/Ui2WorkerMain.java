@@ -662,6 +662,19 @@ public final class Ui2WorkerMain {
             }
         }, 10, 30, java.util.concurrent.TimeUnit.SECONDS);
 
+        // V377: a scheduled policy collection that met a busy source is held durably (policy_scheduled_run_hold) and started here once
+        // the source is free (PO record 2026-11-26 Q6 safeguard 3). The hold is in the table, so a restart loses nothing; this task stops
+        // with the other scheduled tasks when the worker drains.
+        var heldRunDrainer = new com.securityexpert.nexus.ui2.worker.policy.HeldScheduledRunDrainer(policyCollectionRepository, gateRegistry);
+        reconcilerExecutor.scheduleWithFixedDelay(() -> {
+            try {
+                moduleRuntime.runTask(role, instance, "HeldScheduledRunDrainer.drainOnce", () -> heldRunDrainer.drainOnce(java.time.Instant.now()));
+            } catch (Throwable t) {
+                System.getLogger(Ui2WorkerMain.class.getName())
+                        .log(System.Logger.Level.WARNING, "Held scheduled policy run drain error: " + t.getMessage(), t);
+            }
+        }, 25, com.securityexpert.nexus.ui2.worker.policy.HeldScheduledRunDrainer.PERIOD_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+
         // V70: deletion requests for backups whose device no longer exists (Backups screen), carried out every minute.
         com.securityexpert.nexus.ui2.worker.backup.retention.OrphanArtefactPurger orphanPurger =
                 new com.securityexpert.nexus.ui2.worker.backup.retention.OrphanArtefactPurger(

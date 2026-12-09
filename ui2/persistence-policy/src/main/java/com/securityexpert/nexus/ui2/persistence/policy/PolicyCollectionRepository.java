@@ -43,7 +43,14 @@ public class PolicyCollectionRepository {
     public record DomainRun(boolean complete, String signalJson, String snapshotsJson) {}
     public record FirewallEndpoint(String address, String credentialReferenceId) {}
     private final TransactionBoundary tx;
-    public PolicyCollectionRepository(TransactionBoundary tx) { this.tx = tx; }
+    private final com.securityexpert.nexus.ui2.platform.JobWindowPolicy windows;
+    public PolicyCollectionRepository(TransactionBoundary tx) { this(tx, com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM); }
+    /** {@code windows}: the admission window the policy job insert is held to, and the length of a held scheduled run's life. */
+    public PolicyCollectionRepository(TransactionBoundary tx, com.securityexpert.nexus.ui2.platform.JobWindowPolicy windows) {
+        this.tx = tx; this.windows = Objects.requireNonNull(windows);
+    }
+
+    private PolicyCollectionRepository scopedTo(org.jooq.DSLContext db) { return new PolicyCollectionRepository(scoped(db), windows); }
 
     private static TransactionBoundary scoped(org.jooq.DSLContext db) {
         return new TransactionBoundary() {
@@ -83,28 +90,188 @@ public class PolicyCollectionRepository {
     public Optional<String> enqueue(String sourceId, String domainRef, boolean automatic, String actor) {
         return enqueue(sourceId, domainRef, automatic, actor, Mode.CHANGED_ONLY);
     }
+    /**
+     * The job id, or empty. Empty means one of: no such source; an unknown domain; a Palo Alto source inside its automatic
+     * allowance; or the source has an active job. In the last case an automatic request with an empty {@code domainRef} (the
+     * scheduled refresh's, queued by {@code afterDiscovery}) is HELD in {@code policy_scheduled_run_hold} and started by
+     * {@link #drainHeldScheduledRuns}; a manual or domain request holds nothing. {@link #enqueueOrHold} tells the two apart.
+     */
     public Optional<String> enqueue(String sourceId, String domainRef, boolean automatic, String actor, Mode mode) {
+        return enqueueOrHold(sourceId, domainRef, automatic, actor, mode, windows.now()).jobId();
+    }
+
+    /**
+     * Result of {@link #enqueueOrHold}: {@code jobId} is the queued job, or empty. Empty means "held" only when
+     * {@code held} is true (a scheduled automatic root request met an active job and its run is now recorded in
+     * {@code policy_scheduled_run_hold}); every other empty answer (no such source, an unknown domain, an active job on a
+     * request that holds nothing, a Palo Alto domain still inside its automatic allowance) holds nothing.
+     */
+    public record Admission(Optional<String> jobId, boolean held) {
+        static final Admission REFUSED = new Admission(Optional.empty(), false);
+        static final Admission HELD = new Admission(Optional.empty(), true);
+        static Admission queued(String id) { return new Admission(Optional.of(id), false); }
+    }
+
+    /**
+     * As {@link #enqueue(String, String, boolean, String, Mode)} (which calls this with the policy's clock), but the answer says
+     * whether a busy source's request was held: when {@code holdNow} is given, the call is automatic and {@code domainRef} is empty, the active-job branch writes the
+     * durable hold row in the same advisory-locked transaction (a FULL hold is never lowered to CHANGED_ONLY; a hold of an
+     * earlier window is replaced, a hold of this window keeps its {@code held_at}) and answers {@link Admission#held()}. A
+     * manual request, a domain request or a call with a null {@code holdNow} holds nothing.
+     * {@code holdNow} is explicit; no clock is read here.
+     */
+    public Admission enqueueOrHold(String sourceId, String domainRef, boolean automatic, String actor, Mode mode,
+            java.time.Instant holdNow) {
         Objects.requireNonNull(mode);
+        boolean hold = holdNow != null && automatic && domainRef.isEmpty();
         return new AuditedTransactionBoundary(tx).inTransaction(actor, "policy_collect", db -> {
             db.execute("select pg_advisory_xact_lock(hashtextextended({0}, 0))", "policy:" + sourceId);
-            var source = new PolicyCollectionRepository(scoped(db)).sources().stream().filter(s -> s.sourceId().equals(sourceId)).findFirst();
-            if (source.isEmpty()) return Optional.empty();
+            var self = scopedTo(db);
+            var source = self.sources().stream().filter(s -> s.sourceId().equals(sourceId)).findFirst();
+            if (source.isEmpty()) return Admission.REFUSED;
             if (!domainRef.isEmpty() && db.fetch("select 1 from policy_snapshot where metadata->>'sourceId' = {0} "
-                    + "and metadata->>'containerId' = {1}", sourceId, domainRef).isEmpty()) return Optional.empty();
-            var active = db.fetch("select j.job_id from jobs j join policy_collection_request p on p.job_id = j.job_id "
-                + "where p.source_id = {0} and j.state in ('REQUESTED','CLAIMED','EXECUTING','RECONCILING') limit 1", sourceId);
+                    + "and metadata->>'containerId' = {1}", sourceId, domainRef).isEmpty()) return Admission.REFUSED;
             // A domain-only request cannot silently satisfy a different scope.
-            if (!active.isEmpty()) return Optional.empty();
-            if ("palo_alto".equals(source.get().vendor()) && !new PolicyCollectionRepository(scoped(db)).beginDomain(sourceId, "", automatic && mode == Mode.CHANGED_ONLY))
-                return Optional.empty();
-            String capability = "palo_alto".equals(source.get().vendor()) ? "pan_policy_collect" : "cp_policy_collect";
-            String id = UUID.randomUUID().toString();
-            new JooqJobRecordDao(scoped(db)).insertRequestedIfAbsentForRun(id, id, capability, source.get().runId(),
-                    "read", capability, actor, "policy_collect").orElseThrow();
-            db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, mode) values ({0},{1},{2},{3},{4})",
-                    id, sourceId, domainRef, automatic, mode.name());
-            return Optional.of(id);
+            if (self.hasActiveJob(db, sourceId)) {
+                if (!hold) return Admission.REFUSED;
+                self.recordHold(db, sourceId, mode, holdNow);
+                return Admission.HELD;
+            }
+            return self.insertJob(db, source.get(), domainRef, automatic, actor, mode).map(Admission::queued).orElse(Admission.REFUSED);
         });
+    }
+
+    private boolean hasActiveJob(org.jooq.DSLContext db, String sourceId) {
+        return !db.fetch("select j.job_id from jobs j join policy_collection_request p on p.job_id = j.job_id "
+            + "where p.source_id = {0} and j.state in ('REQUESTED','CLAIMED','EXECUTING','RECONCILING') limit 1", sourceId).isEmpty();
+    }
+
+    /** The job and its request row, under the caller's per-source advisory lock; empty when a Palo Alto domain is inside its allowance. */
+    private Optional<String> insertJob(org.jooq.DSLContext db, Source source, String domainRef, boolean automatic, String actor, Mode mode) {
+        if ("palo_alto".equals(source.vendor()) && !scopedTo(db).beginDomain(source.sourceId(), "", automatic && mode == Mode.CHANGED_ONLY))
+            return Optional.empty();
+        String capability = "palo_alto".equals(source.vendor()) ? "pan_policy_collect" : "cp_policy_collect";
+        String id = UUID.randomUUID().toString();
+        new JooqJobRecordDao(scoped(db), windows).insertRequestedIfAbsentForRun(id, id, capability, source.runId(),
+                "read", capability, actor, "policy_collect").orElseThrow();
+        db.execute("insert into policy_collection_request(job_id, source_id, domain_ref, automatic, mode) values ({0},{1},{2},{3},{4})",
+                id, source.sourceId(), domainRef, automatic, mode.name());
+        return Optional.of(id);
+    }
+
+    /** True when a hold written at {@code heldAt} has outlived its job window (the next window's own run supersedes it). */
+    boolean holdExpired(java.time.Instant heldAt, java.time.Instant now) {
+        return !heldAt.plus(java.time.Duration.ofMinutes(windows.windowMinutes())).isAfter(now);
+    }
+
+    /** Under the source's advisory lock: FULL is sticky, a hold of a finished window is replaced, held_at survives a merge. */
+    private void recordHold(org.jooq.DSLContext db, String sourceId, Mode mode, java.time.Instant now) {
+        var existing = db.fetch("select mode, held_at from policy_scheduled_run_hold where source_id = {0} for update", sourceId)
+            .stream().findFirst();
+        var at = java.sql.Timestamp.from(now);
+        if (existing.isEmpty()) {
+            db.execute("insert into policy_scheduled_run_hold(source_id, mode, held_at, merged_at) values ({0},{1},{2},{2})",
+                sourceId, mode.name(), at);
+            return;
+        }
+        var heldAt = existing.get().get("held_at", java.sql.Timestamp.class).toInstant();
+        if (holdExpired(heldAt, now)) {
+            db.execute("update policy_scheduled_run_hold set mode = {1}, held_at = {2}, merged_at = {2} where source_id = {0}",
+                sourceId, mode.name(), at);
+            return;
+        }
+        Mode merged = Mode.valueOf(existing.get().get("mode", String.class)) == Mode.FULL || mode == Mode.FULL ? Mode.FULL : Mode.CHANGED_ONLY;
+        // merged_at never moves back before held_at (a clock step between workers must not break the row's own check).
+        db.execute("update policy_scheduled_run_hold set mode = {1}, merged_at = greatest({2}, held_at) where source_id = {0}",
+            sourceId, merged.name(), at);
+    }
+
+    /** One held scheduled run, as stored. */
+    public record Hold(String sourceId, Mode mode, java.time.Instant heldAt, java.time.Instant mergedAt) {}
+
+    public Optional<Hold> hold(String sourceId) {
+        return tx.inTransaction(db -> db.fetch("select source_id, mode, held_at, merged_at from policy_scheduled_run_hold where source_id = {0}", sourceId)
+            .stream().findFirst().map(r -> new Hold(r.get("source_id", String.class), Mode.valueOf(r.get("mode", String.class)),
+                r.get("held_at", java.sql.Timestamp.class).toInstant(), r.get("merged_at", java.sql.Timestamp.class).toInstant())));
+    }
+
+    /** Counts of one drain pass; sources only, never an id. */
+    public record DrainCounts(int started, int keptBusy, int expired, int dropped) {
+        public boolean any() { return started + keptBusy + expired + dropped > 0; }
+        DrainCounts plus(DrainCounts other) {
+            return new DrainCounts(started + other.started, keptBusy + other.keptBusy, expired + other.expired, dropped + other.dropped);
+        }
+        static final DrainCounts NONE = new DrainCounts(0, 0, 0, 0);
+        static final DrainCounts STARTED = new DrainCounts(1, 0, 0, 0);
+        static final DrainCounts BUSY = new DrainCounts(0, 1, 0, 0);
+        static final DrainCounts EXPIRED = new DrainCounts(0, 0, 1, 0);
+        static final DrainCounts DROPPED = new DrainCounts(0, 0, 0, 1);
+    }
+
+    /**
+     * Starts the held scheduled runs whose source is free. For each held source, in its own transaction under the same
+     * {@code policy:<sourceId>} advisory lock as {@link #enqueueOrHold}: the hold is deleted as EXPIRED when it is older than
+     * one job window (or the admission window is closed at {@code now}); deleted as dropped when the source is gone or no
+     * longer eligible; kept when a job of the source is still active; otherwise the ordinary job is enqueued with the held mode
+     * and the hold is deleted in the same transaction. Running it again, or from two threads, starts one job. {@code now} is
+     * explicit; this method reads no clock. A source whose own transaction fails keeps its hold for the next pass and the
+     * others are still drained; the first failure is rethrown after the pass.
+     */
+    public DrainCounts drainHeldScheduledRuns(java.time.Instant now) {
+        return drainHeldScheduledRuns(now, Set.of("check_point", "palo_alto"));
+    }
+
+    /**
+     * As above for the vendors the caller has just proved the job's gates for: a hold whose source is of another vendor is
+     * still expired or dropped by the rules above, but never started (and stays while it is young), so a missing gate keeps
+     * the hold instead of starting a job that its claim would refuse.
+     */
+    public DrainCounts drainHeldScheduledRuns(java.time.Instant now, Set<String> startableVendors) {
+        Objects.requireNonNull(now);
+        Set<String> vendors = Set.copyOf(startableVendors);
+        var sources = tx.inTransaction(db -> db.fetch("select source_id from policy_scheduled_run_hold order by held_at, source_id")
+            .map(r -> r.get("source_id", String.class)));
+        DrainCounts total = DrainCounts.NONE;
+        RuntimeException failure = null;
+        for (String sourceId : sources) {
+            try { total = total.plus(drainOne(sourceId, now, vendors)); }
+            catch (RuntimeException failed) {
+                if (failure == null) failure = failed; else failure.addSuppressed(failed);
+            }
+        }
+        if (failure != null) throw failure;
+        return total;
+    }
+
+    private DrainCounts drainOne(String sourceId, java.time.Instant now, Set<String> startableVendors) {
+        String actor = com.securityexpert.nexus.ui2.platform.WorkerActor.RESERVED_ACTOR_FINGERPRINT;
+        return new AuditedTransactionBoundary(tx).inTransaction(actor, "policy_collect", db -> {
+            db.execute("select pg_advisory_xact_lock(hashtextextended({0}, 0))", "policy:" + sourceId);
+            var self = scopedTo(db);
+            var row = db.fetch("select mode, held_at from policy_scheduled_run_hold where source_id = {0} for update", sourceId)
+                .stream().findFirst();
+            if (row.isEmpty()) return DrainCounts.NONE; // another pass already started or released it
+            var heldAt = row.get().get("held_at", java.sql.Timestamp.class).toInstant();
+            if (holdExpired(heldAt, now) || !windows.isOpen(now)) { self.deleteHold(db, sourceId); return DrainCounts.EXPIRED; }
+            var source = self.sources().stream().filter(s -> s.sourceId().equals(sourceId)).findFirst();
+            if (source.isEmpty() || !self.eligible(sourceId, source.get().runId())) { self.deleteHold(db, sourceId); return DrainCounts.DROPPED; }
+            if (!startableVendors.contains(source.get().vendor())) return DrainCounts.NONE; // gates not proved: the hold stays
+            if (self.hasActiveJob(db, sourceId)) return DrainCounts.BUSY;
+            Mode mode = Mode.valueOf(row.get().get("mode", String.class));
+            try {
+                if (self.insertJob(db, source.get(), "", true, actor, mode).isEmpty()) { self.deleteHold(db, sourceId); return DrainCounts.DROPPED; }
+            } catch (com.securityexpert.nexus.ui2.platform.JobWindowPolicy.OutsideWindow closed) {
+                // The job insert holds scheduled work to the window by its own clock; a closed window ends the hold like an old one.
+                self.deleteHold(db, sourceId);
+                return DrainCounts.EXPIRED;
+            }
+            self.deleteHold(db, sourceId);
+            return DrainCounts.STARTED;
+        });
+    }
+
+    private void deleteHold(org.jooq.DSLContext db, String sourceId) {
+        db.execute("delete from policy_scheduled_run_hold where source_id = {0}", sourceId);
     }
 
     /** Failed and empty collections also consume the automatic six-hour allowance. */

@@ -308,6 +308,25 @@ class ZoneMatrixEvidenceReportInputsTest {
     }
 
     @Test
+    void theResolvedWindowSentencePrintsTheLiveNumberAndIsByteIdenticalAtTheDefaultSeven() {
+        defaultVersion();
+        policy("P-CUR", "CP", hoursAgo(1));
+        completeRun("P-CUR", "COMPLETE", 0, List.of());
+        ZoneMatrixRunService service = runService();
+        String atDefault = assemble(service.storedSummary(), masked(), request()).summary().headlineText();
+        String shipped = " policies not evaluated; 0 findings resolved by a matrix version change in the last 7 days. The count is exact.";
+        assertTrue(atDefault.endsWith(shipped), atDefault);
+
+        service.setResolvedWindowDays(() -> 30);
+        String at30 = assemble(service.storedSummary(), masked(), request()).summary().headlineText();
+        assertEquals(atDefault.replace("in the last 7 days.", "in the last 30 days."), at30);
+
+        service.setResolvedWindowDays(() -> 1);
+        String at1 = assemble(service.storedSummary(), masked(), request()).summary().headlineText();
+        assertTrue(at1.contains("version change in the last 1 day. The count is exact."), at1);
+    }
+
+    @Test
     void zm31_maskedAndRawInputsDifferAndTheMaskedOneCarriesNoPlantedNameAndNoViewCarriesWitnessData() {
         StoredSummary summary = fullFixture();
         assertTrue(summary.findings().stream().flatMap(f -> f.finding().violatedCells().stream())

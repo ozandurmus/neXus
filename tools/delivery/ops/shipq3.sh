@@ -26,7 +26,7 @@ pretest_decide() {
   fi
 }
 # pretest_record <jt-output>: the line for the ship log (class 21, G1611): where the pretest ran and for how long. jt.sh's
-# last PRETEST-CARRIER line (carrier=hosta | mac-fallback | mac, duration_s=N); no such line = the smoke of a reused
+# last PRETEST-CARRIER line (carrier=hosta | infra | mac, duration_s=N); no such line = the smoke of a reused
 # harness report (the tests ran in the lane harness) or a pretest command that does not say.
 pretest_record() {
   local line; line=$(grep '^PRETEST-CARRIER ' "$1" 2>/dev/null | tail -1)

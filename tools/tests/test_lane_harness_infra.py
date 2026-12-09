@@ -84,8 +84,8 @@ def test_a_failed_hosta_call_is_a_death_or_an_unreachable_host(rc, result, timed
 
 @pytest.mark.parametrize("rc,result", [(3, {"status": "IMAGE_STALE", "reason": "image_stale"}),
                                        (3, {"status": "NOT_CONFIGURED", "reason": "no_host"})])
-def test_a_host_that_cannot_run_this_tree_is_a_configuration_state_not_a_death(rc, result):
-    assert lh._hosta_infra(rc, result, False) is None
+def test_a_host_that_cannot_run_this_tree_is_infra_unavailable_never_a_mac_run(rc, result):
+    assert lh._hosta_infra(rc, result, False)["kind"] == "unavailable"
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -222,65 +222,47 @@ def test_two_hosta_deaths_in_a_row_hold_the_lane_and_name_the_carrier(seq):
     assert "fail" not in statuses(report).values()
 
 
-def test_an_unreachable_hosta_is_asked_twice_then_the_mac_runs_the_step(seq):
+def test_an_unreachable_hosta_is_asked_twice_then_the_step_ends_infra_and_nothing_runs_on_the_mac(seq):
+    """PO 2026-12-09: no Mac fallback. The local runner (the Mac's gradlew) is never invoked."""
     java_change(seq["repo"])
     seq["arrange"]([{"exit": 255, "json": None}], mac_runs=("exit 0",))
     code, report, calls, macs = seq["run"]()
     java = checks_by_id(report)["java_scoped"]
-    assert code == 0 and len(calls) == 2 and len(macs) == 1
-    assert report["carrier"] == "mac-fallback" and java["extra"]["carrier"] == "mac-fallback"
-    assert java["detail"].startswith("carrier=mac-fallback")
+    assert code == 20 and report["result"] == "HELD_FOR_PO" and len(calls) == 2 and macs == []
+    assert java["status"] == "held" and "ALERT infra" in java["detail"] and "carrier=hosta" in java["detail"]
+    assert "carrier=hosta" in report["infra_alert"] and report["carrier"] == "hosta"
+    assert "mac-fallback" not in json.dumps(report) and "fail" not in statuses(report).values()
 
 
-def test_a_host_that_cannot_run_the_tree_goes_straight_to_the_mac_without_a_second_call(seq):
+def test_a_host_that_cannot_run_the_tree_is_retried_once_then_ends_infra_without_a_mac_run(seq):
     java_change(seq["repo"])
     seq["arrange"]([{"exit": 3, "json": {"status": "IMAGE_STALE", "reason": "image_stale"}}])
     code, report, calls, macs = seq["run"]()
-    assert code == 0 and len(calls) == 1 and len(macs) == 1 and report["carrier"] == "mac-fallback"
+    assert code == 20 and len(calls) == 2 and macs == []
+    assert checks_by_id(report)["java_scoped"]["status"] == "held" and "infra_alert" in report
 
 
-def test_a_mac_daemon_death_in_the_fallback_is_retried_and_never_a_lane_failure(seq):
-    """G1607: 374 tests, 0 failures, "Gradle build daemon disappeared unexpectedly" -- counted as a failure of the lane."""
+def test_a_hosta_answer_without_the_asked_phase_ends_infra_without_a_mac_run(seq):
     java_change(seq["repo"])
-    seq["arrange"]([{"exit": 255, "json": None}], mac_runs=("echo '%s'; exit 1" % DAEMON_GONE.splitlines()[-1], "exit 0"))
+    seq["arrange"]([{"exit": 0, "json": host_answer("PASS", [phase("vitest")])}])        # no java phase
     code, report, calls, macs = seq["run"]()
-    java = checks_by_id(report)["java_scoped"]
-    assert code == 0 and java["status"] == "pass" and len(macs) == 2
-    assert "retried on the Mac after an infrastructure death" in java["detail"]
-    assert java["extra"]["retried_after_infra"].startswith("Gradle build daemon disappeared")
-    assert [e["carrier"] for e in report["infra"]] == ["hosta", "hosta", "mac"]
+    assert code == 20 and macs == [] and checks_by_id(report)["java_scoped"]["status"] == "held"
 
 
-def test_two_mac_deaths_hold_the_lane_naming_the_carrier(seq):
+def test_the_local_runner_is_not_called_when_hosta_fails(seq, monkeypatch):
     java_change(seq["repo"])
-    seq["arrange"]([{"exit": 255, "json": None}], mac_runs=("echo '%s'; exit 1" % DAEMON_GONE.splitlines()[-1],))
+    seq["arrange"]([{"exit": 255, "json": None}])
+    called = []
+    monkeypatch.setattr(lh, "step_java_scoped", lambda ctx, step: called.append(step["id"]))
     code, report, calls, macs = seq["run"]()
-    java = checks_by_id(report)["java_scoped"]
-    assert code == 20 and java["status"] == "held" and len(macs) == 2
-    assert "carrier=mac" in report["infra_alert"] and "daemon disappeared" in report["infra_alert"]
-    assert "fail" not in statuses(report).values()
+    assert code == 20 and called == [] and macs == []
 
 
-def test_a_mac_death_while_hosta_is_reachable_is_retried_on_hosta(seq):
-    """HOST-A answered but left the java phase out: the Mac runs it, dies, and the one retry goes to HOST-A."""
+def test_a_hosta_failure_then_pass_on_the_one_retry_is_a_pass(seq):
     java_change(seq["repo"])
-    seq["arrange"]([{"exit": 0, "json": host_answer("PASS", [phase("vitest")])},          # no java phase
-                    {"exit": 0, "json": host_answer("PASS", [phase("java", tests=77)])}],  # the retry
-                   mac_runs=("echo 'Killed: 9'; exit 137",))
+    seq["arrange"]([{"exit": 255, "json": None}, {"exit": 0, "json": host_answer("PASS", [phase("java", tests=5)])}])
     code, report, calls, macs = seq["run"]()
-    java = checks_by_id(report)["java_scoped"]
-    assert code == 0 and java["status"] == "pass" and len(macs) == 1 and len(calls) == 2
-    assert "--java" in calls[1] and calls[1][calls[1].index("--java") + 1] == "full"
-    assert "--vitest" not in calls[1] and "--integration" not in calls[1]          # only the phase that died
-    assert "retried on HOST-A after an infrastructure death on the Mac" in java["detail"]
-
-
-def test_a_mac_death_and_a_dead_hosta_retry_hold_naming_both_carriers(seq):
-    java_change(seq["repo"])
-    seq["arrange"]([{"exit": 0, "json": host_answer("PASS", [phase("vitest")])}, {"exit": 2, "json": EVICTED}],
-                   mac_runs=("echo 'Killed: 9'; exit 137",))
-    code, report, calls, macs = seq["run"]()
-    assert code == 20 and "carrier=mac+hosta" in report["infra_alert"]
+    assert code == 0 and len(calls) == 2 and macs == [] and checks_by_id(report)["java_scoped"]["extra"]["carrier"] == "hosta"
 
 
 def test_carrier_mac_retries_once_on_the_mac_and_holds_on_a_second_death(seq):
@@ -296,8 +278,8 @@ def test_carrier_mac_retries_once_on_the_mac_and_holds_on_a_second_death(seq):
 
 def test_a_real_test_failure_on_the_mac_is_still_a_lane_failure(seq):
     java_change(seq["repo"])
-    seq["arrange"]([{"exit": 255, "json": None}], mac_runs=("echo 'FooTest > bar() FAILED'; exit 1",))
-    code, report, calls, macs = seq["run"]()
+    seq["arrange"]([{"exit": 0, "json": None}], mac_runs=("echo 'FooTest > bar() FAILED'; exit 1",))
+    code, report, calls, macs = seq["run"]("--carrier", "mac")        # the explicit, person-set Mac run
     assert code == 10 and checks_by_id(report)["java_scoped"]["status"] == "fail" and len(macs) == 1
     assert "infra_alert" not in report
 

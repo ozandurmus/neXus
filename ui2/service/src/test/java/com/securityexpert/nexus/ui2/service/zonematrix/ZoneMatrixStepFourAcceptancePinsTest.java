@@ -333,6 +333,70 @@ class ZoneMatrixStepFourAcceptancePinsTest {
         assertEquals("ver-1", summary.resolvedByVersionChangeLast7Days().get(0).resolvedFromVersionId());
     }
 
+    @Test
+    @DisplayName("Amendment 2026-12-09: the window in force is the operator setting; resolved 10 days ago is absent at 7 and present at 14; the boundary stays inclusive")
+    void zm36_theResolvedWindowFollowsTheSettingAndTheBoundaryStaysInclusive() {
+        var env = new Env(services, true);
+        Instant first = NOW.minus(Duration.ofDays(60));
+        Instant tenDaysAgo = NOW.minus(Duration.ofDays(10));
+        Instant exactlySevenDaysAgo = NOW.minus(Duration.ofDays(7));
+        Instant justOutsideSeven = exactlySevenDaysAgo.minusSeconds(1);
+
+        completeRun(env, "pol-a", "ver-1", first, "COMPLETE", 0, List.of(
+                stored("pol-a", "uid-1", List.of(), "VIOLATION", List.of(), first, tenDaysAgo, "MATRIX_VERSION_CHANGED")));
+        completeRun(env, "pol-a", "ver-2", tenDaysAgo, "COMPLETE", 0, List.of());
+        completeRun(env, "pol-b", "ver-1", first, "COMPLETE", 0, List.of(
+                stored("pol-b", "uid-2", List.of(), "VIOLATION", List.of(), first, exactlySevenDaysAgo, "MATRIX_VERSION_CHANGED")));
+        completeRun(env, "pol-b", "ver-3", exactlySevenDaysAgo, "COMPLETE", 0, List.of());
+        completeRun(env, "pol-c", "ver-1", first, "COMPLETE", 0, List.of(
+                stored("pol-c", "uid-3", List.of(), "VIOLATION", List.of(), first, justOutsideSeven, "MATRIX_VERSION_CHANGED")));
+        completeRun(env, "pol-c", "ver-4", justOutsideSeven, "COMPLETE", 0, List.of());
+
+        // No source wired: the default 7 days, the boundary instant is inside, one second older is outside.
+        StoredSummary atDefault = env.runService.storedSummary();
+        assertEquals(7, atDefault.resolvedWindowDays());
+        assertEquals(Duration.ofDays(7), env.runService.resolvedByVersionWindow());
+        assertEquals(List.of("ver-3"), atDefault.resolvedByVersionChangeLast7Days().stream()
+                .map(ZoneMatrixRunRepository.ResolvedByVersionFinding::resolvedInVersionId).toList());
+
+        env.runService.setResolvedWindowDays(() -> 14);
+        StoredSummary at14 = env.runService.storedSummary();
+        assertEquals(14, at14.resolvedWindowDays());
+        assertEquals(Set.of("ver-2", "ver-3", "ver-4"), at14.resolvedByVersionChangeLast7Days().stream()
+                .map(ZoneMatrixRunRepository.ResolvedByVersionFinding::resolvedInVersionId).collect(java.util.stream.Collectors.toSet()));
+
+        env.runService.setResolvedWindowDays(() -> 9);
+        assertEquals(List.of("ver-3", "ver-4"), env.runService.storedSummary().resolvedByVersionChangeLast7Days().stream()
+                .map(ZoneMatrixRunRepository.ResolvedByVersionFinding::resolvedInVersionId).sorted().toList(),
+                "at 9 days the one resolved 10 days ago is still outside");
+
+        env.runService.setResolvedWindowDays(() -> 10);
+        assertEquals(3, env.runService.storedSummary().resolvedByVersionChangeLast7Days().size(), "10 days is the boundary of the oldest, inclusive");
+
+        env.runService.setResolvedWindowDays(() -> 1);
+        assertEquals(0, env.runService.storedSummary().resolvedByVersionChangeLast7Days().size());
+        assertEquals(3, env.runService.storedSummary().resolvedByVersionChangeByVersion().size(),
+                "the per-version history has no window and is not affected by it");
+    }
+
+    @Test
+    @DisplayName("Amendment 2026-12-09: a failing, null-valued or out-of-range window source is the default 7 days, never a failed summary")
+    void zm36_aBadWindowSourceIsTheDefaultSevenDays() {
+        var env = new Env(services, true);
+        env.runService.setResolvedWindowDays(() -> { throw new IllegalStateException("settings store down"); });
+        assertEquals(Duration.ofDays(7), env.runService.resolvedByVersionWindow());
+        assertEquals(7, env.runService.storedSummary().resolvedWindowDays());
+        for (int bad : new int[] {0, -3, 91, Integer.MAX_VALUE}) {
+            env.runService.setResolvedWindowDays(() -> bad);
+            assertEquals(Duration.ofDays(7), env.runService.resolvedByVersionWindow(), "window " + bad);
+        }
+        env.runService.setResolvedWindowDays(() -> 90);
+        assertEquals(Duration.ofDays(90), env.runService.resolvedByVersionWindow());
+        env.runService.setResolvedWindowDays(null);
+        assertEquals(Duration.ofDays(7), env.runService.resolvedByVersionWindow());
+        assertEquals(ZoneMatrixRunService.RESOLVED_BY_VERSION_OVERVIEW_WINDOW, ZoneMatrixRunService.DEFAULT_RESOLVED_BY_VERSION_WINDOW);
+    }
+
     // ------------------------------------------------------------------------------------------ ZM-39
 
     @Test
