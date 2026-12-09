@@ -57,7 +57,7 @@ export const INSTALL_CAVEAT = "Proven for the stored management policy, not for 
 export const TYPE_LABEL: Readonly<Record<InsightType, string>> = {
   I1: "Fully shadowed, same action", I2: "Fully shadowed, different action", I3: "Shadowed by several rules together", I4: "Partly shadowed",
   I5: "Merge candidate (adjacent rules)", I6: "Overly broad", I7: "Promote (proven reorder)",
-  I8: "Disabled rule", I9: "Expired or expiring schedule", I10: "Zero or old hits", I11: "Unused object", I12: "Duplicate objects", I13: "Unused member inside a used rule", I14: "Observed narrower",
+  I8: "Disabled rule", I9: "Expired or expiring schedule", I10: "No recent hit", I11: "Unused object", I12: "Duplicate objects", I13: "Unused member inside a used rule", I14: "Observed narrower",
 };
 /** What the user does, one sentence per type; a grade other than PROVEN adds its own limit below the sentence. */
 export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
@@ -70,7 +70,7 @@ export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
   I7: "Promote this rule above the broad rule it overlaps. Stage 1 of the reorganisation; no command is generated.",
   I8: "Remove after your team's holding period.",
   I9: "Remove or renew the rule.",
-  I10: "Review: the stored counters show no recent use. This does not prove the rule is unused.",
+  I10: "Review: the manager reports no hit within the unused threshold. Disable it, delete it, or keep it with a reason.",
   I11: "Remove the object or tighten the group that holds it.",
   I12: "Consolidate: these objects have the same type and the same values.",
   I13: "Review: remove the member from the rule's cell (or from the group, when the group is used only by this rule). Not seen in the covered period; this is not proof that the object is unused.",
@@ -246,12 +246,12 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
         ? `${Subject} is limited to a schedule that ends within ${endsWithin}.`
         : `${Subject} is limited to a schedule that has already ended.`;
     case "I10": {
-      const zero = insight.counter?.hits === 0;
-      const seen = zero ? "has zero hits in the stored counters" : "has no recent hit in the stored counters";
-      const window = insight.counter?.windowKnown === true
-        ? `The counters cover a measured window of ${insight.counter.windowDays} days.`
-        : "The counter window is unknown, so this does not prove the rule is unused.";
-      return `${Subject} ${seen}. ${window}`;
+      // The manager's counter as returned: its hit count, its last-hit date, and the time it was collected. Nothing is inferred about a window.
+      const counter = insight.counter ?? {};
+      const hits = typeof counter.hits === "number" ? counter.hits : null, last = typeof counter.lastHit === "string" ? counter.lastHit : null;
+      const collected = typeof counter.hitsCollectedAt === "string" ? ` (collected ${formatTimestamp(counter.hitsCollectedAt)})` : "";
+      if (last) return `${Subject} has had no hit within the unused threshold: the manager's last hit is ${formatTimestamp(last)}${collected}.`;
+      return `${Subject} has had no hit: the manager reports ${hits === null ? "no hit count" : `${formatCount(hits)} ${hits === 1 ? "hit" : "hits"}`} and no last-hit date${collected}.`;
     }
     case "I11": {
       const object = names.length === 1 ? `Object ${names[0]}` : "This object";
@@ -601,7 +601,6 @@ export type PolicyWarningCode =
   | "SCHEDULE_NOT_YET_EXPIRED"
   | "EXPIRED_SCHEDULE_RENEWAL_CHECK"
   | "HOLDING_PERIOD_CHECK"
-  | "COUNTER_WINDOW_DOES_NOT_PROVE_UNUSED"
   | "BROAD_RULE_TRAFFIC_UNKNOWN";
 
 export const POLICY_WARNING_WORDS: Readonly<Record<PolicyWarningCode, string>> = {
@@ -613,7 +612,6 @@ export const POLICY_WARNING_WORDS: Readonly<Record<PolicyWarningCode, string>> =
   SCHEDULE_NOT_YET_EXPIRED: "Stored schedule has not ended yet (expires within the expiring horizon).",
   EXPIRED_SCHEDULE_RENEWAL_CHECK: "Stored schedule ended; confirm no recurring window renewal is planned.",
   HOLDING_PERIOD_CHECK: "Confirm your team's disabled-rule holding period before deletion.",
-  COUNTER_WINDOW_DOES_NOT_PROVE_UNUSED: "Stored hit counters do not prove zero seasonal need.",
   BROAD_RULE_TRAFFIC_UNKNOWN: "Residual live traffic is unknown from stored policy alone.",
 };
 
@@ -637,7 +635,7 @@ export const FINDING_SHORT_NOUN: Readonly<Record<InsightType, string>> = {
   I7: "proven reorder",
   I8: "disabled state",
   I9: "expired schedule",
-  I10: "zero or old hits",
+  I10: "no recent hit",
   I11: "unused object",
   I12: "duplicate objects",
   I13: "unused cell member",
@@ -767,7 +765,8 @@ export function shadowSubKind(insight: PolicyInsight): ShadowSubKind {
 export type UnusedSubKind = "OLD_LAST_HIT" | "ZERO_HITS" | "NOT_EVALUABLE";
 export function unusedSubKind(insight: PolicyInsight): UnusedSubKind {
   if (insight.evidenceGrade === "NOT_EVALUABLE") return "NOT_EVALUABLE";
-  if (insight.counter?.hits === 0 || insight.counter?.level === "zero") return "ZERO_HITS";
+  // The manager's own counter: zero hits and no last-hit date is "zero hits"; any rule with a last-hit date is judged by that date.
+  if (!insight.counter?.lastHit && (insight.counter?.hits === 0 || insight.counter?.level === "zero")) return "ZERO_HITS";
   return "OLD_LAST_HIT";
 }
 
@@ -797,12 +796,13 @@ export interface QueueSubFilterOption {
 
 export function defaultSubFilter(queue: ActionQueueSlug): string {
   switch (queue) {
-    case "expired": return "expired";
+    // The default view of every queue is its whole actionable set: the card count is the number of rows this view lists.
+    case "expired": return "all";
     case "disabled": return "all";
-    case "shadowed": return "redundant";
+    case "shadowed": return "all";
     case "unused": return "all_unused";
     case "broad": return "all_broad";
-    case "reorder": return "safe_no_change";
+    case "reorder": return "all_candidates";
   }
 }
 
@@ -814,10 +814,11 @@ export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueue
       if (subFilter === "expired") return sk === "EXPIRED";
       if (subFilter === "expiring_14d") return sk === "EXPIRING_14D";
       if (subFilter === "schedule_unknown") return sk === "SCHEDULE_UNKNOWN";
-      return true;
+      return sk !== "SCHEDULE_UNKNOWN";
     }
     case "disabled": {
-      if (subFilter === "all") return true;
+      if (subFilter === "all") return insight.evidenceGrade !== "NOT_EVALUABLE";
+      if (subFilter === "not_evaluable") return insight.evidenceGrade === "NOT_EVALUABLE";
       const obs = disabledObservation(insight, snapshotCollectedAt);
       if (obs.kind !== "TRANSITION" || obs.days === null) return false;
       if (subFilter === "gte_30d") return obs.days >= 30;
@@ -831,7 +832,7 @@ export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueue
       if (subFilter === "conflict") return sk === "CONFLICT";
       if (subFilter === "partial") return sk === "PARTIAL";
       if (subFilter === "not_evaluable") return sk === "NOT_EVALUABLE";
-      return true;
+      return sk !== "NOT_EVALUABLE";
     }
     case "unused": {
       const sk = unusedSubKind(insight);
@@ -859,7 +860,8 @@ export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueue
       if (subFilter === "inspection_changes") {
         return insight.insightType === "I7" && insight.evidenceGrade === "PROVEN" && insight.counter?.reorderResult === "SAFE_INSPECTION_CHANGES";
       }
-      return true;
+      if (subFilter === "not_evaluable") return insight.evidenceGrade === "NOT_EVALUABLE";
+      return insight.evidenceGrade !== "NOT_EVALUABLE";
     }
   }
 }
@@ -873,7 +875,7 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
         { id: "expired", label: "Already expired", count: countFor("expired"), whatItCounts: "already-expired rules" },
         { id: "expiring_14d", label: `Expiring ${horizonShort(pageHorizonDays(allInsights, pageData))}`, count: countFor("expiring_14d"), whatItCounts: `rules expiring within ${horizonWordsOrNeutral(pageHorizonDays(allInsights, pageData))}` },
         { id: "schedule_unknown", label: "Schedule unknown", count: countFor("schedule_unknown"), whatItCounts: "rules with incomplete schedule evidence" },
-        { id: "all", label: "All time-limited", count: countFor("all"), whatItCounts: "time-limited rules" },
+        { id: "all", label: "Expired or expiring", count: countFor("all"), whatItCounts: "rules whose stored schedule has ended or ends within the expiring horizon" },
       ];
     case "disabled":
       return [
@@ -881,14 +883,15 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
         { id: "gte_30d", label: "Observed ≥ 30 d", count: countFor("gte_30d"), whatItCounts: "rules observed disabled ≥ 30 days" },
         { id: "gte_90d", label: "Observed ≥ 90 d", count: countFor("gte_90d"), whatItCounts: "rules observed disabled ≥ 90 days" },
         { id: "gte_180d", label: "Observed ≥ 180 d", count: countFor("gte_180d"), whatItCounts: "rules observed disabled ≥ 180 days" },
+        { id: "not_evaluable", label: "Not evaluable", count: countFor("not_evaluable"), whatItCounts: "disabled-rule findings with incomplete evidence" },
       ];
     case "shadowed":
       return [
+        { id: "all", label: "All shadowed", count: countFor("all"), whatItCounts: "shadowed, conflicting and partly shadowed rules" },
         { id: "redundant", label: "Redundant (same action)", count: countFor("redundant"), whatItCounts: "redundant shadowed rules (same action)" },
         { id: "conflict", label: "Conflict (different action / inline)", count: countFor("conflict"), whatItCounts: "conflicting shadowed rules" },
         { id: "partial", label: "Partly shadowed", count: countFor("partial"), whatItCounts: "partly shadowed rules" },
         { id: "not_evaluable", label: "Not evaluable", count: countFor("not_evaluable"), whatItCounts: "shadow findings with incomplete proof" },
-        { id: "all", label: "All shadowed", count: countFor("all"), whatItCounts: "shadowed and conflicting findings" },
       ];
     case "unused": {
       const hitsMissing = Math.max(
@@ -898,10 +901,10 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
       );
       const noHitsAtAll = (pageData?.counts?.hitsCollected ?? 0) === 0 && hitsMissing > 0;
       return [
-        { id: "all_unused", label: "All unused", count: noHitsAtAll ? null : countFor("all_unused"), whatItCounts: "rules with zero or old hits" },
-        { id: "old_last_hit", label: "Known old last hit", count: noHitsAtAll ? null : countFor("old_last_hit"), whatItCounts: "rules with old last-hit timestamps" },
-        { id: "zero_hits", label: "Zero hits", count: noHitsAtAll ? null : countFor("zero_hits"), whatItCounts: "zero-hit rules" },
-        { id: "hits_missing", label: "Hits missing / not evaluable", count: hitsMissing, whatItCounts: "rules missing hit-counter evidence" },
+        { id: "all_unused", label: "All unused", count: noHitsAtAll ? null : countFor("all_unused"), whatItCounts: "rules with no hit within the threshold by the manager's last-hit date" },
+        { id: "old_last_hit", label: "Last hit older than the threshold", count: noHitsAtAll ? null : countFor("old_last_hit"), whatItCounts: "rules whose last-hit date, as the manager reports it, is older than the threshold" },
+        { id: "zero_hits", label: "Zero hits, no last-hit date", count: noHitsAtAll ? null : countFor("zero_hits"), whatItCounts: "rules the manager reports with zero hits and no last-hit date" },
+        { id: "hits_missing", label: "No counter returned", count: hitsMissing, whatItCounts: "rules for which the manager returned no counter" },
       ];
     }
     case "broad":
@@ -914,9 +917,10 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
       ];
     case "reorder":
       return [
+        { id: "all_candidates", label: "All candidates", count: countFor("all_candidates"), whatItCounts: "reorder and merge candidates" },
         { id: "safe_no_change", label: "Proven no-change (SAFE + I5)", count: countFor("safe_no_change"), whatItCounts: "proven no-behaviour-change moves and merges" },
         { id: "inspection_changes", label: "Verdict-safe, inspection changes", count: countFor("inspection_changes"), whatItCounts: "verdict-safe moves with profile or log differences" },
-        { id: "all_candidates", label: "All candidates", count: countFor("all_candidates"), whatItCounts: "reorder and merge candidates" },
+        { id: "not_evaluable", label: "Not evaluable", count: countFor("not_evaluable"), whatItCounts: "reorder and merge findings with incomplete proof" },
       ];
   }
 }
@@ -933,6 +937,8 @@ export interface QueueCardSummary {
   readonly title: string;
   /** Primary actionable count; null when the whole queue is unevaluable (rendered as UNKNOWN, never 0). */
   readonly count: number | null;
+  /** The rows the card opens, always a number: the partition the All insights total sums (`count` is null when the whole queue is unevaluable). */
+  readonly rowCount: number;
   readonly countBadge?: string;
   readonly breakdown: string;
   readonly whatItCounts: string;
@@ -1065,64 +1071,69 @@ export function queueNotEvaluable(queue: ActionQueueSlug | "all", allInsights: r
   return { wholePackage: false, count: 0, reasons, text: `NOT_EVALUABLE: 0 items in this queue${suffix}` };
 }
 
+/** The rows a queue's card counts: the rows its default view lists (one definition, so a card count is the number of rows it opens). */
+export const queueRows = (queue: ActionQueueSlug, allInsights: readonly PolicyInsight[], at: string | null): PolicyInsight[] =>
+  allInsights.filter(i => matchesQueueSubFilter(i, queue, defaultSubFilter(queue), at));
+
 export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageData: PolicyInsightsPage | null, days: number): QueueCardSummary[] {
   const rulesTotal = pageData?.counts?.rules;
   const denom = typeof rulesTotal === "number" ? `of ${formatCount(rulesTotal)} enabled security rules` : "in stored snapshot";
   const at = pageData?.collectedAt ?? null;
+  const rows = (queue: ActionQueueSlug) => queueRows(queue, allInsights, at);
 
-  // 1. Expired
-  const i9All = allInsights.filter(i => i.insightType === "I9");
-  const expiredCount = i9All.filter(i => i9SubKind(i) === "EXPIRED").length;
-  const expiring14Count = i9All.filter(i => i9SubKind(i) === "EXPIRING_14D").length;
-  const schedUnknownCount = i9All.filter(i => i9SubKind(i) === "SCHEDULE_UNKNOWN").length;
+  // 1. Expired or expiring: schedules that ended or end within the horizon (schedule evidence that is incomplete is not evaluated, counted apart).
+  const expiredRows = rows("expired");
+  const expiredCount = expiredRows.filter(i => i9SubKind(i) === "EXPIRED").length;
+  const expiring14Count = expiredRows.length - expiredCount;
+  const schedUnknownCount = allInsights.filter(i => i.insightType === "I9" && i9SubKind(i) === "SCHEDULE_UNKNOWN").length;
   const expiringShort = `expiring ${horizonShort(pageHorizonDays(allInsights, pageData))}`;
   const expiredNe = queueNotEvaluable("expired", allInsights, pageData);
 
   // 2. Disabled
-  const i8All = allInsights.filter(i => i.insightType === "I8");
+  const i8All = rows("disabled");
   const disabled90 = i8All.filter(i => { const o = disabledObservation(i, at); return o.kind === "TRANSITION" && o.days !== null && o.days >= 90; }).length;
   const disabledRest = i8All.length - disabled90;
   const disabledNe = queueNotEvaluable("disabled", allInsights, pageData);
 
-  // 3. Shadowed
-  const shadowAll = allInsights.filter(i => belongsToQueue(i, "shadowed"));
+  // 3. Shadowed: redundant + conflict + partly shadowed, one definition for the card, its rows and the sub-filter counts
+  const shadowAll = rows("shadowed");
   const redundantCount = shadowAll.filter(i => shadowSubKind(i) === "REDUNDANT").length;
   const conflictCount = shadowAll.filter(i => shadowSubKind(i) === "CONFLICT").length;
   const partialCount = shadowAll.filter(i => shadowSubKind(i) === "PARTIAL").length;
-  const shadowActionable = redundantCount + conflictCount + partialCount;
+  const shadowActionable = shadowAll.length;
   const shadowNe = queueNotEvaluable("shadowed", allInsights, pageData);
 
-  // 4. Unused N days
-  const i10Actionable = allInsights.filter(i => i.insightType === "I10" && i.evidenceGrade !== "NOT_EVALUABLE");
+  // 4. Unused N days: the manager's own counter, no window guessed
+  const i10Actionable = rows("unused");
   const unusedNe = queueNotEvaluable("unused", allInsights, pageData);
   const noHitsCollected = (pageData?.counts?.hitsCollected ?? 0) === 0 && (pageData?.counts?.hitsMissing ?? 0) > 0;
-  const hasSupportedUnused = i10Actionable.length > 0 && i10Actionable.every(i => i.evidenceGrade === "SUPPORTED");
-  const unusedGradeWord = i10Actionable.length > 0 ? (hasSupportedUnused ? "SUPPORTED" : "INDICATED") : undefined;
 
   // 5. Broad scope
-  const i6Actionable = allInsights.filter(i => i.insightType === "I6" && i.evidenceGrade !== "NOT_EVALUABLE");
-  const i13Actionable = allInsights.filter(i => i.insightType === "I13" && i.evidenceGrade !== "NOT_EVALUABLE");
-  const i14Actionable = allInsights.filter(i => i.insightType === "I14" && i.evidenceGrade !== "NOT_EVALUABLE");
+  const broadRows = rows("broad");
+  const i6Actionable = broadRows.filter(i => i.insightType === "I6");
+  const i13Actionable = broadRows.filter(i => i.insightType === "I13");
+  const i14Actionable = broadRows.filter(i => i.insightType === "I14");
   const broadNe = queueNotEvaluable("broad", allInsights, pageData);
 
   // 6. Reorder & merge
-  const i7Proven = allInsights.filter(i => i.insightType === "I7" && i.evidenceGrade === "PROVEN");
-  const i5Proven = allInsights.filter(i => i.insightType === "I5" && i.evidenceGrade === "PROVEN");
+  const reorderRows = rows("reorder");
+  const i7Proven = reorderRows.filter(i => i.insightType === "I7");
+  const i5Proven = reorderRows.filter(i => i.insightType === "I5");
   const reorderNe = queueNotEvaluable("reorder", allInsights, pageData);
 
   return [
     {
       slug: "expired",
-      title: "Expired",
-      count: expiredNe.wholePackage ? null : expiredCount,
-      breakdown: `+${formatCount(expiring14Count)} ${expiringShort} · +${formatCount(schedUnknownCount)} schedule unknown`,
-      whatItCounts: `${formatCount(expiredCount)} already-expired ${expiredCount === 1 ? "rule" : "rules"} (${denom}; +${formatCount(expiring14Count)} ${expiringShort}; +${formatCount(schedUnknownCount)} schedule evidence incomplete)`,
+      title: "Expired or expiring",
+      count: expiredNe.wholePackage ? null : expiredRows.length, rowCount: expiredRows.length,
+      breakdown: `${formatCount(expiredCount)} ended · ${formatCount(expiring14Count)} ${expiringShort}${schedUnknownCount > 0 ? ` · +${formatCount(schedUnknownCount)} schedule unknown` : ""}`,
+      whatItCounts: `${formatCount(expiredRows.length)} ${expiredRows.length === 1 ? "rule" : "rules"} whose stored schedule has ended or ends within the expiring horizon (${denom}: ${formatCount(expiredCount)} ended, ${formatCount(expiring14Count)} ${expiringShort}; +${formatCount(schedUnknownCount)} schedule evidence incomplete, not counted)`,
       notEvaluable: expiredNe,
     },
     {
       slug: "disabled",
       title: "Disabled",
-      count: disabledNe.wholePackage ? null : i8All.length,
+      count: disabledNe.wholePackage ? null : i8All.length, rowCount: i8All.length,
       breakdown: `${formatCount(disabled90)} ≥ 90 d · ${formatCount(disabledRest)} < 90 d or first-collection`,
       whatItCounts: `${formatCount(i8All.length)} disabled ${i8All.length === 1 ? "rule" : "rules"} (${formatCount(disabled90)} observed ≥ 90 d; ${formatCount(disabledRest)} < 90 d or without transition timestamp)`,
       notEvaluable: disabledNe,
@@ -1130,7 +1141,7 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
     {
       slug: "shadowed",
       title: "Shadowed",
-      count: shadowNe.wholePackage ? null : shadowActionable,
+      count: shadowNe.wholePackage ? null : shadowActionable, rowCount: shadowActionable,
       breakdown: `${formatCount(redundantCount)} redundant · ${formatCount(conflictCount)} conflict · ${formatCount(partialCount)} partial${(shadowNe.count ?? 0) > 0 ? ` · +${formatCount(shadowNe.count)} not evaluable` : ""}`,
       whatItCounts: `${formatCount(shadowActionable)} shadowed or conflicting ${shadowActionable === 1 ? "finding" : "findings"} (${denom}: ${formatCount(redundantCount)} redundant, ${formatCount(conflictCount)} conflict, ${formatCount(partialCount)} partly shadowed)`,
       notEvaluable: shadowNe,
@@ -1138,20 +1149,19 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
     {
       slug: "unused",
       title: `Unused ${days} d`,
-      count: noHitsCollected ? null : i10Actionable.length,
-      countBadge: noHitsCollected ? undefined : unusedGradeWord,
+      count: noHitsCollected ? null : i10Actionable.length, rowCount: i10Actionable.length,
       breakdown: noHitsCollected
-        ? `Hit counters not collected (${formatCount(unusedNe.count ?? 0)} missing)`
-        : `${unusedGradeWord ?? "INDICATED"} · +${formatCount(unusedNe.count ?? 0)} hits missing`,
+        ? `No counter returned by the manager (${formatCount(unusedNe.count ?? 0)} ${(unusedNe.count ?? 0) === 1 ? "rule" : "rules"})`
+        : `by the manager's last-hit date · +${formatCount(unusedNe.count ?? 0)} no counter returned`,
       whatItCounts: noHitsCollected
-        ? `Hit counters not collected for ${formatCount(unusedNe.count ?? 0)} enabled security rules (UNKNOWN unused count)`
-        : `${formatCount(i10Actionable.length)} ${i10Actionable.length === 1 ? "rule" : "rules"} with zero or old hits ≥ ${days} d (of ${formatCount(pageData?.counts?.hitsCollected ?? 0)} rules with stored counters; +${formatCount(unusedNe.count ?? 0)} hits missing)`,
+        ? `The manager returned no counter for ${formatCount(unusedNe.count ?? 0)} enabled security rules, so no rule is judged unused`
+        : `${formatCount(i10Actionable.length)} ${i10Actionable.length === 1 ? "rule" : "rules"} with no hit in ${days} d by the manager's last-hit date (zero hits and no last-hit date counts as unused; of ${formatCount(pageData?.counts?.hitsCollected ?? 0)} rules with a counter from the manager; +${formatCount(unusedNe.count ?? 0)} no counter returned)`,
       notEvaluable: unusedNe,
     },
     {
       slug: "broad",
       title: "Broad scope",
-      count: broadNe.wholePackage && i6Actionable.length === 0 && i13Actionable.length === 0 && i14Actionable.length === 0 ? null : i6Actionable.length + i13Actionable.length + i14Actionable.length,
+      count: broadNe.wholePackage && broadRows.length === 0 ? null : broadRows.length, rowCount: broadRows.length,
       breakdown: `${formatCount(i6Actionable.length)} broad (I6) · +${formatCount(i13Actionable.length)} I13 members${i14Actionable.length > 0 ? ` · +${formatCount(i14Actionable.length)} I14 observed narrower` : ""}${(broadNe.count ?? 0) > 0 ? ` · +${formatCount(broadNe.count)} not evaluable` : ""}`,
       whatItCounts: `${formatCount(i6Actionable.length)} high-permissiveness ${i6Actionable.length === 1 ? "rule" : "rules"} (${denom}) and ${formatCount(i13Actionable.length)} unused cell-member ${i13Actionable.length === 1 ? "finding" : "findings"}${i14Actionable.length > 0 ? ` and ${formatCount(i14Actionable.length)} observed-narrower ${i14Actionable.length === 1 ? "finding" : "findings"}` : ""}`,
       notEvaluable: broadNe,
@@ -1159,13 +1169,30 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
     {
       slug: "reorder",
       title: "Reorder & merge",
-      count: reorderNe.wholePackage ? null : i7Proven.length + i5Proven.length,
+      count: reorderNe.wholePackage ? null : reorderRows.length, rowCount: reorderRows.length,
       breakdown: `${formatCount(i7Proven.length)} ${i7Proven.length === 1 ? "move" : "moves"} · ${formatCount(i5Proven.length)} ${i5Proven.length === 1 ? "merge" : "merges"}${(reorderNe.count ?? 0) > 0 ? ` · +${formatCount(reorderNe.count)} not evaluable` : ""}`,
       whatItCounts: `${formatCount(i7Proven.length)} proven promote ${i7Proven.length === 1 ? "move" : "moves"} and ${formatCount(i5Proven.length)} adjacent ${i5Proven.length === 1 ? "merge" : "merges"} (${denom})`,
       notEvaluable: reorderNe,
     },
   ];
 }
+
+/**
+ * The two rows of the Insights screen that no queue owns, counted from the same loaded rows: the object findings (I11 unused objects, I12
+ * duplicate objects) and the findings that could not be evaluated (any type, grade NOT_EVALUABLE). The six queue cards, these two cards and the
+ * All insights total are one partition of the loaded rows, so the total is the sum of the cards (PO 2026-12-09, design section 9 item 3).
+ */
+export interface ExtraCardCounts { readonly objects: number; readonly notEvaluable: number }
+export const isObjectInsight = (insight: PolicyInsight): boolean => insight.insightType === "I11" || insight.insightType === "I12";
+export function extraCardCounts(allInsights: readonly PolicyInsight[]): ExtraCardCounts {
+  return {
+    objects: allInsights.filter(i => isObjectInsight(i) && i.evidenceGrade !== "NOT_EVALUABLE").length,
+    notEvaluable: allInsights.filter(i => i.evidenceGrade === "NOT_EVALUABLE").length,
+  };
+}
+/** The All insights total: the sum of the queue cards' counts (the rows each card opens) and the two extra cards. */
+export const allInsightsTotal = (cards: readonly QueueCardSummary[], extra: ExtraCardCounts): number =>
+  cards.reduce((sum, card) => sum + card.rowCount, 0) + extra.objects + extra.notEvaluable;
 
 /** Capped list formatter (UI Design Language v2 §6.3): prints the first `cap` items and `+N more` when truncated. */
 export function formatCappedItems<T>(items: readonly T[], cap: number, extraUnlisted = 0): { readonly shown: T[]; readonly hiddenCount: number; readonly moreLabel: string | null } {
@@ -1352,11 +1379,9 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
       if (opts.vendor === "CP") caveat = "Check Point schedule expiry includes a 26 h timezone buffer.";
     } else if (insight.insightType === "I10") {
       effect = "Behaviour may change";
-      addWarn("COUNTER_WINDOW_DOES_NOT_PROVE_UNUSED");
       plan = optionKind === "DISABLE_RULE"
         ? `Disable ${ruleLabel} for one observation window with logging on.`
-        : `Delete ${ruleLabel} based on zero or old stored hit counters.`;
-      caveat = "Stored hit counters do not prove zero seasonal need.";
+        : `Delete ${ruleLabel}: the manager reports no hit within the unused threshold.`;
     } else if (insight.insightType === "I6" || insight.insightType === "I13") {
       effect = "Behaviour may change";
       addWarn("BROAD_RULE_TRAFFIC_UNKNOWN");

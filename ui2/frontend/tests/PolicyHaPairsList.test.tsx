@@ -103,12 +103,12 @@ it("states a zero pair count as a count", async () => {
 
 it("mounts under the divergent sentence of the fleet view and fetches ha-pairs only after opening", async () => {
   const counts = { shadowed: 0, conflict: 0, disabled: 0, unused: 0, expired: 0, broad: 0, unknown: 0 };
-  const summary = { containers: [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", snapshotAt: "2026-11-23T08:00:00Z", state: "READY", rules: 9, counts }],
+  const summary = { containers: [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c1", containerName: "DOM-TANGO-01", snapshotAt: "2026-11-23T08:00:00Z", state: "READY", rules: 9, counts }],
     totals: counts, rules: 9, pending: 0, days: 90, haPairsCountedOnce: 0, haPairsDivergent: 1, haPairsUnknown: 0 };
   const pairs = { pairCount: 1, contextRowCount: 1, contextRowsByOutcome: { SAME: 0, HA_POLICY_DIVERGENT: 1, UNKNOWN: 0 }, contextRows: [row(1, { haOutcome: "HA_POLICY_DIVERGENT" })] };
   const fetchMock = vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(String(url).includes("ha-pairs") ? pairs : summary), { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
-  const rows = [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", collectedAt: "2026-11-23T08:00:00Z", policyIds: ["p1"], gateways: ["FW-TANGO-04"] }] as unknown as ContainerSummary[];
+  const rows = [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c1", containerName: "DOM-TANGO-01", collectedAt: "2026-11-23T08:00:00Z", policyIds: ["p1"], gateways: ["FW-TANGO-04"] }] as unknown as ContainerSummary[];
   render(<ThemeProvider theme={m3Theme}><PolicyHygieneFleet rows={rows} now={new Date("2026-11-23T10:00:00Z")} /></ThemeProvider>);
   const open = await screen.findByRole("button", { name: "Show HA pair details" });
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes("ha-pairs"))).toBe(false);

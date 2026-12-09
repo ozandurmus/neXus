@@ -15,10 +15,11 @@ const container = (n: number, extra: Partial<ContainerSummary> = {}): ContainerS
   containerName: `DG-ALPHA-0${n}`, policyIds: [`p${n}`], counts: { access: 10 * n, inlineLayer: 0, nat: n, other: 0, inheritedAccess: 0, inheritedNat: 0 }, gateways: n === 3 ? [] : ["FW-TANGO-04"], collectedAt: "2026-10-18T03:00:00Z", syncStates: n === 3 ? [] : ["IN_SYNC"], ...extra });
 
 describe("Policy tab slugs (C2)", () => {
-  it("maps the four slugs, defaulting to Rules & Containers", () => {
+  it("maps the slugs, defaulting to Rules & Containers", () => {
     expect(policyTabFromSlug("rules")).toBe("Rules & Containers");
     expect(policyTabFromSlug("objects")).toBe("Objects");
-    expect(policyTabFromSlug("hygiene")).toBe("Hygiene");
+    // Hygiene was merged into Insights: the old address lands on the one screen.
+    expect(policyTabFromSlug("hygiene")).toBe("Insights");
     // The retired fifth tab: its slug is rewritten to Changes and install in legacyRoutes, and falls back here if it ever arrives.
     expect(policyTabFromSlug("changes")).toBe("Rules & Containers");
     expect(policyTabFromSlug(null)).toBe("Rules & Containers");
@@ -92,12 +93,12 @@ describe("Hygiene: the fleet summary while no container is open (C2)", () => {
     expect(card("Findings")).not.toHaveTextContent(/\b0\b/);
   });
 
-  it("shows the fleet summary table from the background summary: per container counts, snapshot time, UNKNOWN separate, pending not zero", async () => {
+  it("shows the fleet summary table from the background summary (a Cisco ASA row, which the hygiene engine alone covers): per container counts, snapshot time, UNKNOWN separate, pending not zero", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       days: 90, rules: 30, pending: 1,
       totals: { shadowed: 2, conflict: 1, disabled: 3, unused: 4, expired: 0, broad: 5, unknown: 6 },
       containers: [
-        { sourceId: "s1", sourceName: "MGR-ALPHA-01", vendor: "PAN", containerId: "c1", containerName: "DG-ALPHA-01", snapshotAt: "2026-10-18T03:00:00Z", state: "READY", rules: 30,
+        { sourceId: "s1", sourceName: "MGR-ALPHA-01", vendor: "ASA", containerId: "c1", containerName: "DG-ALPHA-01", snapshotAt: "2026-10-18T03:00:00Z", state: "READY", rules: 30,
           counts: { shadowed: 2, conflict: 1, disabled: 3, unused: 4, expired: 0, broad: 5, unknown: 6 } },
         { sourceId: "s1", sourceName: "MGR-ALPHA-01", vendor: "PAN", containerId: "c2", containerName: "DG-ALPHA-02", snapshotAt: "2026-10-18T03:00:00Z", state: "PENDING" },
       ],

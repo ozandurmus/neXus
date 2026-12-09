@@ -5,7 +5,7 @@ import type { PolicyHygieneSummary, PolicyHygieneSummaryRow } from "../../auth/a
 import { formatStamp } from "../../ui-kit/time";
 import { plural } from "../../ui-kit/plural";
 import { m3 } from "../../theme/m3Theme";
-import { OPEN_IN_INSIGHTS, fleetCountCell } from "./policyInsightsDeepLink";
+import { OPEN_IN_INSIGHTS, fleetCountCell, insightsLink } from "./policyInsightsDeepLink";
 import type { ActionQueueSlug } from "./policyInsightActions";
 
 export type HaPairOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN";
@@ -34,6 +34,28 @@ export const HYGIENE_SUMMARY_COLUMNS: readonly (readonly [string, string])[] = [
   ["shadowed", "Shadowed"], ["conflict", "Conflicting"], ["disabled", "Disabled"], ["unused", "Unused"], ["expired", "Expired or expiring"], ["broad", "Broad"], ["unknown", "UNKNOWN"],
 ];
 
+/**
+ * One definition per finding (PO 2026-12-09, design section 9 item 3): Check Point and Palo Alto containers are judged by the Insights
+ * engine, whose shadowed, conflicting, broad and not-evaluated counts are not the hygiene engine's. Those four columns therefore carry no
+ * number for such a container (it says "In Insights" and the container's own screen has the count); only Cisco ASA and FortiGate, which the
+ * Insights engine does not cover, show the hygiene count. Disabled, unused and expired are the same finding in both and stay numbers.
+ */
+export const INSIGHTS_ENGINE_VENDORS: ReadonlySet<string> = new Set(["CP", "PAN"]);
+export const INSIGHTS_OWNED_COLUMNS: ReadonlySet<string> = new Set(["shadowed", "conflict", "broad", "unknown"]);
+export const IN_INSIGHTS_WORD = "In Insights";
+export const IN_INSIGHTS_TITLE = "Counted by the Insights engine for Check Point and Palo Alto: open the container for the number, so one finding has one count.";
+export const isInsightsOwned = (row: PolicyHygieneSummaryRowWithHa, key: string): boolean => INSIGHTS_OWNED_COLUMNS.has(key) && INSIGHTS_ENGINE_VENDORS.has(row.vendor);
+/**
+ * The fleet total of one column: the summary's own total for a column both engines count; for a column the Insights engine owns, the sum
+ * over the containers it does not cover (plus those members' own hit-derived peer counts), or null when there is no such container; undefined when the answer carries no total.
+ */
+export function fleetColumnTotal(summary: PolicyHygieneSummaryWithHa, key: string): number | null | undefined {
+  if (!INSIGHTS_OWNED_COLUMNS.has(key)) return summary.totals[key];
+  const own = summary.containers.filter(row => !INSIGHTS_ENGINE_VENDORS.has(row.vendor));
+  if (own.length === 0) return null;
+  return own.reduce((sum, row) => sum + (row.state === "READY" ? (row.counts?.[key] ?? 0) + ((row as { peerMemberSpecific?: Record<string, number> }).peerMemberSpecific?.[key] ?? 0) : 0), 0);
+}
+
 /** Hover text per class key (kept out of the `[key, label]` tuples): the column header names both facts; each cell then splits its number (see `expiredSplit`). */
 export const hygieneSummaryColumnTitles = (horizonDays: number = DEFAULT_EXPIRING_HORIZON_DAYS): Readonly<Record<string, string>> => ({
   expired: `Rules whose stored schedule has ended, and rules whose schedule ends within ${horizonDaysWords(horizonDays)}. A rule counted here may still be active.`,
@@ -61,6 +83,15 @@ function CountLink({ count, queue, policyId, label }: { readonly count: number |
   if (!cell.href) return <span title={cell.reason}>{cell.text}</span>;
   return <a href={cell.href} onClick={event => event.stopPropagation()} aria-label={`${cell.text} ${label}: ${OPEN_IN_INSIGHTS}`} title={OPEN_IN_INSIGHTS}
     style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>{cell.text}</a>;
+}
+
+/** The queue of the package that holds an Insights-owned class (shadowed and conflicting are one queue; UNKNOWN is the not-evaluated rows of every queue). */
+const INSIGHT_QUEUE_OF_OWNED: Readonly<Record<string, ActionQueueSlug | undefined>> = { shadowed: "shadowed", conflict: "shadowed", broad: "broad" };
+/** "In Insights": a link to the package's queue (or its overview) when the container is one package, plain words otherwise. */
+function InInsights({ queue, policyId }: { readonly queue: ActionQueueSlug | undefined; readonly policyId: string | null }) {
+  if (!policyId) return <span>{IN_INSIGHTS_WORD}</span>;
+  return <a href={insightsLink(policyId, queue ? { queue } : {})} onClick={event => event.stopPropagation()} aria-label={`${IN_INSIGHTS_WORD}: ${OPEN_IN_INSIGHTS}`}
+    style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>{IN_INSIGHTS_WORD}</a>;
 }
 
 function ExpiredCell({ count, detail, bold, policyId = null }: { readonly count: number | undefined; readonly detail?: ExpiredDetail; readonly bold?: boolean; readonly policyId?: string | null }) {
@@ -141,7 +172,10 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
               {row.state === "READY" && row.counts
                 ? <>
                   <TableCell align="right" sx={cell}>{row.rules ?? 0}</TableCell>
-                  {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => key === "expired"
+                  {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => isInsightsOwned(row, key)
+                    ? <TableCell key={key} align="right" sx={{ ...cell, color: "text.secondary" }} title={IN_INSIGHTS_TITLE} data-in-insights={key}>
+                      <InInsights queue={INSIGHT_QUEUE_OF_OWNED[key]} policyId={policyIdOf ? policyIdOf(row.containerId, row.sourceId) : null} /></TableCell>
+                    : key === "expired"
                     ? <ExpiredCell key={key} count={policyIdOf ? row.counts![key] : row.counts![key] ?? 0} detail={row.expiredDetail} policyId={policyIdOf ? policyIdOf(row.containerId, row.sourceId) : null} />
                     : policyIdOf && INSIGHT_QUEUES[key]
                       ? <TableCell key={key} align="right" sx={cell}><CountLink count={row.counts![key]} queue={INSIGHT_QUEUES[key]} policyId={policyIdOf(row.containerId, row.sourceId)} label={label.toLowerCase()} /></TableCell>
@@ -154,9 +188,13 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
             <TableCell sx={{ ...cell, fontWeight: 600 }}>Total · {plural(summary.containers.length - summary.pending, "container")}</TableCell>
             <TableCell sx={cell} />
             <TableCell align="right" sx={{ ...cell, fontWeight: 600 }}>{summary.rules}</TableCell>
-            {HYGIENE_SUMMARY_COLUMNS.map(([key]) => key === "expired"
-              ? <ExpiredCell key={key} count={summary.totals[key] ?? 0} detail={summary.expiredDetailTotals} bold />
-              : <TableCell key={key} align="right" sx={{ ...cell, fontWeight: 600 }}>{summary.totals[key] ?? 0}</TableCell>)}
+            {HYGIENE_SUMMARY_COLUMNS.map(([key]) => {
+              if (key === "expired") return <ExpiredCell key={key} count={summary.totals[key] ?? 0} detail={summary.expiredDetailTotals} bold />;
+              const total = fleetColumnTotal(summary, key);
+              return total === null
+                ? <TableCell key={key} align="right" sx={{ ...cell, color: "text.secondary" }} title={IN_INSIGHTS_TITLE}>{IN_INSIGHTS_WORD}</TableCell>
+                  : <TableCell key={key} align="right" sx={{ ...cell, fontWeight: 600 }} title={INSIGHTS_OWNED_COLUMNS.has(key) ? "Cisco ASA and FortiGate containers only; Check Point and Palo Alto are counted in Insights." : undefined}>{total ?? 0}</TableCell>;
+            })}
           </TableRow>
         </TableBody>
       </Table>

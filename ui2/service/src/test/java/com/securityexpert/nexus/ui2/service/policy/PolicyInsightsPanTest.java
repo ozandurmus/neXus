@@ -284,10 +284,10 @@ class PolicyInsightsPanTest {
         var report = report(stored, Map.of());
         var i10 = of(report, "I10");
         assertEquals(List.of("all"), i10.stream().map(i -> i.rules().get(0).ruleId()).toList(), "a missing target answer is never a zero");
-        assertEquals(PolicyInsights.INDICATED, i10.get(0).grade(), "the counter window is unknown");
+        assertEquals(PolicyInsights.SUPPORTED, i10.get(0).grade(), "zero hits and no last-hit date, as every target of the device group reports them");
         assertEquals("device", i10.get(0).counter().get("hitSource"));
         assertEquals(0L, ((Number) i10.get(0).counter().get("hits")).longValue());
-        // A measured window on every target raises it to SUPPORTED (the tested condition phase P3 feeds).
+        // A measured window changes nothing: the verdict is the manager's own counter.
         assertEquals(PolicyInsights.SUPPORTED, of(report(stored, Map.of("all", 120)), "I10").get(0).grade());
         assertEquals(3, report.counts().hitsMissing()); assertEquals(1, report.counts().hitsCollected());
         Map<String, Integer> named = new TreeMap<>();

@@ -157,8 +157,8 @@ describe("ended schedule row", () => {
     expect(r.at).toBe(ago(6));
     expect(r.atLabel).toBe("analysed");
     expect(r.module).toBe("policy");
-    expect(r.href).toBe("?screen=policy&tab=hygiene");
-    expect(r.linkLabel).toBe("Open Policy hygiene");
+    expect(r.href).toBe("?screen=policy&tab=insights");
+    expect(r.linkLabel).toBe("Open Policy insights");
     expect(r.names).toEqual([]);
   });
 

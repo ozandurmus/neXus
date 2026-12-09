@@ -1,5 +1,5 @@
 import { toCsv } from "../../ui-kit/csv";
-import { HYGIENE_SUMMARY_COLUMNS, expiredSplit, type ExpiredDetail, type PolicyHygieneSummaryRowWithHa, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
+import { HYGIENE_SUMMARY_COLUMNS, expiredSplit, fleetColumnTotal, isInsightsOwned, type ExpiredDetail, type PolicyHygieneSummaryRowWithHa, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
 
 /**
  * Fleet hygiene summary as CSV (Policy > Hygiene, no container open): the rows of the table on screen, one per stored container,
@@ -9,6 +9,8 @@ import { HYGIENE_SUMMARY_COLUMNS, expiredSplit, type ExpiredDetail, type PolicyH
  */
 export const NOT_ANALYSED = "NOT ANALYSED YET";
 const UNKNOWN = "UNKNOWN";
+/** The cell of a count the Insights engine owns for this container (Check Point, Palo Alto): the number is on the container's own screen. */
+const IN_INSIGHTS = "IN INSIGHTS";
 /** The ended / ending-soon split of the "expired" class is its own pair of columns; the combined class keeps its label from the table, plus the unit. */
 const EXPIRED_LABEL = "Expired or expiring (rules)";
 
@@ -52,7 +54,7 @@ export function buildHygieneFleetCsv(summary: PolicyHygieneSummaryWithHa, nowIso
     rows.push([
       row.containerName, row.sourceName, text(row.snapshotAt), analysed ? "READY" : NOT_ANALYSED,
       analysed ? count(row.rules) : NOT_ANALYSED,
-      ...HYGIENE_SUMMARY_COLUMNS.map(([key]) => (analysed ? count(counts?.[key]) : NOT_ANALYSED)),
+      ...HYGIENE_SUMMARY_COLUMNS.map(([key]) => (!analysed ? NOT_ANALYSED : isInsightsOwned(row, key) ? IN_INSIGHTS : count(counts?.[key]))),
       ...(analysed ? splitCells(row.expiredDetail) : [NOT_ANALYSED, NOT_ANALYSED, NOT_ANALYSED]),
       ...haCells(row), ...envelope,
     ]);
@@ -60,7 +62,7 @@ export function buildHygieneFleetCsv(summary: PolicyHygieneSummaryWithHa, nowIso
   const analysedCount = summary.containers.length - summary.pending;
   rows.push([
     `TOTAL - ${analysedCount} analysed of ${summary.containers.length}`, "", "", "", count(summary.rules),
-    ...HYGIENE_SUMMARY_COLUMNS.map(([key]) => count(summary.totals?.[key])),
+    ...HYGIENE_SUMMARY_COLUMNS.map(([key]) => { const total = summary.totals ? fleetColumnTotal(summary, key) : undefined; return total === null ? IN_INSIGHTS : count(total); }),
     ...splitCells(summary.expiredDetailTotals), "", "", ...envelope,
   ]);
   if (summary.pending > 0) {

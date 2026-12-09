@@ -68,8 +68,8 @@ describe("the queue words at a non-default horizon", () => {
   const all = [soon30, soon30Counter, ended, unknown];
   it("names the page's horizon in the sub-filter and puts the row under it, not under Already expired", () => {
     const options = queueSubFilters("expired", all, page(all, { expiringHorizonDays: 30 }));
-    expect(options.map(o => o.label)).toEqual(["Already expired", "Expiring ≤ 30 d", "Schedule unknown", "All time-limited"]);
-    expect(options.map(o => o.count)).toEqual([1, 2, 1, 4]);
+    expect(options.map(o => o.label)).toEqual(["Already expired", "Expiring ≤ 30 d", "Schedule unknown", "Expired or expiring"]);
+    expect(options.map(o => o.count)).toEqual([1, 2, 1, 3]);
     expect(options[1].whatItCounts).toBe("rules expiring within 30 days");
     expect(matchesQueueSubFilter(soon30, "expired", "expired", SNAPSHOT_AT)).toBe(false);
     expect(matchesQueueSubFilter(soon30, "expired", "expiring_14d", SNAPSHOT_AT)).toBe(true);
@@ -86,8 +86,9 @@ describe("the queue words at a non-default horizon", () => {
   });
   it("names the horizon on the queue card", () => {
     const card = queueCardSummaries(all, page(all, { expiringHorizonDays: 30 }), 180).find(c => c.slug === "expired")!;
-    expect(card.breakdown).toBe("+2 expiring ≤ 30 d · +1 schedule unknown");
-    expect(card.whatItCounts).toContain("+2 expiring ≤ 30 d;");
+    expect(card.breakdown).toBe("1 ended · 2 expiring ≤ 30 d · +1 schedule unknown");
+    expect(card.count).toBe(3);
+    expect(card.whatItCounts).toContain("2 expiring ≤ 30 d;");
     expect(card.whatItCounts).not.toContain("14");
   });
   it("keeps today's words at the default horizon", () => {
@@ -137,8 +138,11 @@ describe("the Insights tab at horizon 30", () => {
     const rows = [soon30, ended];
     mount(page(rows, { expiringHorizonDays: 30 }));
     const strip = await screen.findByRole("region", { name: "Action queues" });
-    expect(strip.querySelector('[data-queue-card="expired"]')).toHaveTextContent("+1 expiring ≤ 30 d");
+    expect(strip.querySelector('[data-queue-card="expired"]')).toHaveTextContent("1 expiring ≤ 30 d");
     fireEvent.click(strip.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+    // The card opens every row its count counts: the ended rule and the expiring one.
+    expect(screen.getByRole("table", { name: "Policy insights" })).toHaveTextContent("#120 RULE-ALPHA-120");
+    fireEvent.click(document.querySelector<HTMLElement>('[data-subfilter="expired"]')!);
     const expiredTable = screen.getByRole("table", { name: "Policy insights" });
     expect(expiredTable).toHaveTextContent("#42 RULE-ALPHA-042");
     expect(expiredTable).not.toHaveTextContent("#120 RULE-ALPHA-120");

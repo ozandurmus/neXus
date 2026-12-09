@@ -29,6 +29,7 @@ import { PolicyReportButtons } from "./PolicyReportButtons";
 import type { PolicyReportTarget } from "./policyReportRun";
 import { BasketDrawerPanel, ChangeListPanel, InsightDetail, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
+import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import {
   LegacyChangeListImportBanner,
   PolicySavedProposalsDrawer,
@@ -47,7 +48,7 @@ import {
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
   deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
-  expiringChipLabel, formatProposalTitle, i9HorizonDays, i9SubKind, pageHorizonDays, insightGradeColor, insightParties, insightSuggestion,
+  allInsightsTotal, expiringChipLabel, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
@@ -169,8 +170,8 @@ function PackageOverview({ counts, complete, collectedAt }: { counts: PolicyInsi
         +{n(restWaitingRules)} {restWaitingRules === 1 ? "rule" : "rules"} readable, waiting behind {n(restWaiting.length)} other {restWaiting.length === 1 ? "rule" : "rules"}</Box>}
     </Box>}
     <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>
-      Over {n(counts.rules)} enabled security rules. {n(counts.disabledRules)} disabled and {n(counts.outsideSecurityRules)} NAT rules are left out; the Hygiene tab counts all of them.
-      "Up to" is a ceiling: it is known before any log exists. Hit counters: {n(counts.hitsCollected)} stored · {n(counts.hitsMissing)} not collected.</Typography>
+      Over {n(counts.rules)} enabled security rules. {n(counts.disabledRules)} disabled and {n(counts.outsideSecurityRules)} NAT rules are left out of the decided counts (disabled rules are listed under Disabled).
+      "Up to" is a ceiling: it is known before any log exists. Hit counters from the manager: {n(counts.hitsCollected)} returned · {n(counts.hitsMissing)} no counter returned.</Typography>
   </Box>;
 }
 
@@ -300,6 +301,8 @@ export function PolicyInsightsTab({
     reorder: defaultSubFilter("reorder"),
   });
   const [queuePage, setQueuePage] = useState(0);
+  // Which part of the loaded report the All insights view opens: every row, the object findings (I11, I12), or the findings that could not be evaluated.
+  const [allScope, setAllScope] = useState<"" | "objects" | "ne">("");
 
   const [type, setType] = useState(""), [grade, setGrade] = useState("");
   // PO Q-R1: Unused queue defaults to 180 days, with one-click pills 90 / 180 / 365 / Custom.
@@ -1159,6 +1162,9 @@ export function PolicyInsightsTab({
   };
 
   const cards = useMemo(() => queueCardSummaries(fullInsights, baseData, days), [fullInsights, baseData, days]);
+  const extraCounts = useMemo(() => extraCardCounts(fullInsights), [fullInsights]);
+  // One partition of the loaded rows: the six queue cards, the Objects card and the Not evaluated card. The All insights total is their sum.
+  const allTotal = useMemo(() => allInsightsTotal(cards, extraCounts), [cards, extraCounts]);
   const allNeSummary = useMemo(() => queueNotEvaluable("all", fullInsights, baseData), [fullInsights, baseData]);
 
   // The chip names the rule as the loaded rows name it (already masked); a rule with no insight has no row to name it.
@@ -1223,16 +1229,26 @@ export function PolicyInsightsTab({
     ),
     [fullInsights, type, grade, keptIndex],
   );
-  const totalMatchingAllFilter = data?.total ?? fullInsights.length;
-  const unreviewedAllCount = Math.max(0, totalMatchingAllFilter - keptAllInsights.length);
+  const scopedAllRows = useMemo(() => {
+    if (allScope === "") return null;
+    return fullInsights.filter(i => (allScope === "objects" ? isObjectInsight(i) && i.evidenceGrade !== "NOT_EVALUABLE" : i.evidenceGrade === "NOT_EVALUABLE")
+      && (type === "" || i.insightType === type) && (grade === "" || i.evidenceGrade === grade));
+  }, [allScope, fullInsights, type, grade]);
+  const totalMatchingAllFilter = scopedAllRows ? scopedAllRows.length : (data?.total ?? fullInsights.length);
+  const keptAllCount = scopedAllRows ? scopedAllRows.filter(i => matchesReviewFilter(i, "kept", keptIndex)).length : keptAllInsights.length;
+  const unreviewedAllCount = Math.max(0, totalMatchingAllFilter - keptAllCount);
   const displayedAllInsights = useMemo(() => {
+    if (scopedAllRows) {
+      const size = data?.pageSize ?? 200;
+      return filterInsightsByRule(scopedAllRows, ruleFilter).filter(i => matchesReviewFilter(i, reviewFilter, keptIndex)).slice(page * size, (page + 1) * size);
+    }
     // One rule: the rows of the whole loaded report that are about it (the page is not a rule's boundary), by the review filter.
     if (ruleFilter !== "") return filterInsightsByRule(fullInsights, ruleFilter).filter(i => type === "" || i.insightType === type).filter(i => grade === "" || i.evidenceGrade === grade).filter(i => matchesReviewFilter(i, reviewFilter, keptIndex));
     if (reviewFilter === "kept") return keptAllInsights;
     const pageRows = data?.insights ?? [];
     if (reviewFilter === "all" || keptIndex.byRuleId.size === 0 && keptIndex.byRuleKey.size === 0) return pageRows;
     return pageRows.filter(i => matchesReviewFilter(i, "unreviewed", keptIndex));
-  }, [reviewFilter, keptAllInsights, data?.insights, keptIndex, ruleFilter, fullInsights, type, grade]);
+  }, [reviewFilter, keptAllInsights, data?.insights, data?.pageSize, keptIndex, ruleFilter, fullInsights, type, grade, scopedAllRows, page]);
 
   const proposalCallbacks: ProposalActionCallbacks = useMemo(() => ({
     mayWrite,
@@ -1610,20 +1626,21 @@ export function PolicyInsightsTab({
         </>;
       }
       case "unused": {
-        const hits = typeof c.hits === "number" ? formatCount(c.hits) : "UNKNOWN";
-        const lastHit = typeof c.lastHit === "string" && c.lastHit ? formatStamp(c.lastHit) : "None recorded";
-        const collected = typeof c.hitsCollectedAt === "string" && c.hitsCollectedAt ? formatStamp(c.hitsCollectedAt) : "UNKNOWN";
-        const winText = c.windowKnown === true && typeof c.windowDays === "number" ? `Measured ${formatCount(c.windowDays)} d` : "Window unknown";
+        // The values and dates exactly as the manager returned them; a missing last-hit date is said plainly, never filled in.
+        const hits = typeof c.hits === "number" ? formatCount(c.hits) : "no hit count returned";
+        const lastHit = typeof c.lastHit === "string" && c.lastHit ? formatStamp(c.lastHit) : "no last-hit date returned";
+        const collected = typeof c.hitsCollectedAt === "string" && c.hitsCollectedAt ? formatStamp(c.hitsCollectedAt) : "collection time not recorded";
+        const sourceWord = c.hitSource === "mds" ? "Management server counter" : c.hitSource === "device" ? "Firewall counters, summed over the targets" : "Source not recorded";
         const sub = primaryRuleRef(insight);
         const coveredDays = typeof c.coveredDays === "number" ? `${formatCount(c.coveredDays)} log d` : null;
         return <>
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>
-            <Typography variant="body2">Hits: {hits} · Last: {lastHit}</Typography>
+            <Typography variant="body2">Hits: {hits} · Last hit: {lastHit}</Typography>
           </TableCell>
           <TableCell>
-            <Typography variant="caption" display="block">Collected {collected}</Typography>
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{winText}</Typography>
+            <Typography variant="caption" display="block">{sourceWord}</Typography>
+            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Collected {collected}</Typography>
           </TableCell>
           <TableCell onClick={e => e.stopPropagation()}>
             <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
@@ -1719,7 +1736,7 @@ export function PolicyInsightsTab({
         case "expired": return ["Rule", "Layer / section", "Schedule & evidence", "Status"];
         case "disabled": return ["Rule", "Layer / section", "Observed disabled since", "Last modifier"];
         case "shadowed": return ["Rule", "Sub-kind", "Covering / overlapping", "Reorder status"];
-        case "unused": return ["Rule", "Hits & last hit", "Counter age & window", "Grade & usage"];
+        case "unused": return ["Rule", "Hits & last hit, as the manager reports them", "Source & collection time", "Grade & usage"];
         case "broad": return ["Rule", "Breadth / member evidence", "Grade & usage"];
         case "reorder": return ["Candidate & target", "Proof / differing cell", "Effect"];
       }
@@ -1734,11 +1751,12 @@ export function PolicyInsightsTab({
   return <Box role="tabpanel" aria-label="Insights">
     {data && !data.supported
       ? <Typography variant="body2" data-insights-intro="not-evaluated">Insights are not evaluated for {vendorWord(data.vendor)} policies in this phase. Nothing below is a result of nothing found.</Typography>
-      : <Typography variant="body2">Insights read the stored policy and its stored hit counters. Each one carries an evidence grade, never a percentage: <b>PROVEN</b> follows from the policy, <b>SUPPORTED</b> adds dated runtime evidence, <b>INDICATED</b> rests on evidence whose window is unknown, <b>NOT_EVALUABLE</b> could not be read. No device is contacted.</Typography>}
+      : <Typography variant="body2">Insights read the stored policy and the hit counters the management server returned, shown as it returned them (value, last-hit date, collection time). Each insight carries an evidence grade, never a percentage: <b>PROVEN</b> follows from the policy, <b>SUPPORTED</b> adds dated runtime evidence, <b>INDICATED</b> is a lower bound with no report behind it, <b>NOT_EVALUABLE</b> could not be read. One screen, one count per finding: every card counts the rows it opens, and All insights is the sum of the cards. No device is contacted.</Typography>}
     {error && <Box role="alert">{error}<Button onClick={() => setRevision(r => r + 1)}>Retry insights</Button></Box>}
     {!data && !error && validDays && <Typography role="status">Loading insights…</Typography>}
     {data && !data.supported && <Typography role="status" data-insights-supported="false" sx={{ my: 2 }}>
-      Insights are available for Check Point and Palo Alto packages in this phase; this package's vendor is not covered, so there is nothing to show; this is not a result of "nothing found".</Typography>}
+      Insights are available for Check Point and Palo Alto packages in this phase; this package's vendor is not covered, so the Insights catalogue shows nothing; this is not a result of "nothing found". The findings below are the stored-policy findings for this vendor, from the one engine that covers it.</Typography>}
+    {data && !data.supported && <PolicyHygieneTab policy={policy} vendor={data.vendor} openRule={openRule} openObject={openObject} />}
     {data && data.supported && data.counts && <>
       <PackageOverview counts={data.counts} complete={data.complete} collectedAt={data.collectedAt} />
       {data.unionCover && <Typography variant="caption" display="block" aria-label="Union cover analysis" sx={{ color: m3.onSurfaceVar }}>
@@ -1774,24 +1792,22 @@ export function PolicyInsightsTab({
       <Box role="region" aria-label="Action queues" data-action-queues
         sx={{ my: 2, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(168px, 1fr))", gap: 1 }}>
         <Box component="button" type="button" data-queue-card="all" aria-pressed={activeView === "all"}
-          onClick={() => { setActiveView("all"); setQueuePage(0); }}
+          onClick={() => { setActiveView("all"); setAllScope(""); setPage(0); setQueuePage(0); }}
           sx={{
             textAlign: "left", p: 1.25, borderRadius: `${RADIUS.card}px`, cursor: "pointer", minHeight: 72,
-            border: `1px solid ${activeView === "all" ? m3.primary : m3.outlineVar}`,
-            bgcolor: activeView === "all" ? m3.primaryContainer : m3.scLowest,
+            border: `1px solid ${activeView === "all" && allScope === "" ? m3.primary : m3.outlineVar}`,
+            bgcolor: activeView === "all" && allScope === "" ? m3.primaryContainer : m3.scLowest,
             color: m3.onSurface,
             "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 },
           }}>
-          <Typography variant="caption" display="block" sx={{ fontWeight: 600, color: activeView === "all" ? m3.onPrimaryContainer : m3.onSurfaceVar }}>
+          <Typography variant="caption" display="block" sx={{ fontWeight: 600, color: activeView === "all" && allScope === "" ? m3.onPrimaryContainer : m3.onSurfaceVar }}>
             All insights
           </Typography>
-          <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>
-            {formatCount(baseData?.total ?? fullInsights.length)}
+          <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }} data-all-insights-total>
+            {formatCount(allTotal)}
           </Typography>
           <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
-            {(allNeSummary.count ?? 0) > 0 || allNeSummary.wholePackage
-              ? `+${allNeSummary.count === null ? "whole pkg" : formatCount(allNeSummary.count)} not evaluable`
-              : "0 not evaluable"}
+            the sum of the cards
           </Typography>
         </Box>
 
@@ -1799,7 +1815,7 @@ export function PolicyInsightsTab({
           const card = cards.find(c => c.slug === slug)!;
           const isActive = activeView === slug;
           return <Box key={slug} component="button" type="button" data-queue-card={slug} aria-pressed={isActive}
-            onClick={() => { setActiveView(slug); setQueuePage(0); }}
+            onClick={() => { setActiveView(slug); setAllScope(""); setQueuePage(0); }}
             sx={{
               textAlign: "left", p: 1.25, borderRadius: `${RADIUS.card}px`, cursor: "pointer", minHeight: 72,
               border: `1px solid ${isActive ? m3.primary : m3.outlineVar}`,
@@ -1819,6 +1835,26 @@ export function PolicyInsightsTab({
             <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
               {card.breakdown}
             </Typography>
+          </Box>;
+        })}
+
+        {([
+          { slug: "objects", title: "Objects", value: extraCounts.objects, note: "unused and duplicate objects (I11, I12)" },
+          { slug: "ne", title: "Not evaluated", value: extraCounts.notEvaluable, note: "findings the evidence could not decide" },
+        ] as const).map(extraCard => {
+          const isActive = activeView === "all" && allScope === extraCard.slug;
+          return <Box key={extraCard.slug} component="button" type="button" data-queue-card={extraCard.slug === "ne" ? "not-evaluated" : extraCard.slug} aria-pressed={isActive}
+            onClick={() => { setActiveView("all"); setAllScope(extraCard.slug); setPage(0); setQueuePage(0); }}
+            sx={{
+              textAlign: "left", p: 1.25, borderRadius: `${RADIUS.card}px`, cursor: "pointer", minHeight: 72,
+              border: `1px solid ${isActive ? m3.primary : m3.outlineVar}`,
+              bgcolor: isActive ? m3.primaryContainer : m3.scLowest,
+              color: m3.onSurface,
+              "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 },
+            }}>
+            <Typography variant="caption" display="block" sx={{ fontWeight: 600, color: isActive ? m3.onPrimaryContainer : m3.onSurfaceVar }}>{extraCard.title}</Typography>
+            <Typography sx={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: "24px" }}>{formatCount(extraCard.value)}</Typography>
+            <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{extraCard.note}</Typography>
           </Box>;
         })}
 
@@ -1997,7 +2033,7 @@ export function PolicyInsightsTab({
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
               <StatusPill dense tone="unknown" word="Not evaluated" count={activeSubFilterMeta?.count ?? 0} />
               <Typography variant="body2">
-                {formatCount(activeSubFilterMeta?.count ?? 0)} enabled security {(activeSubFilterMeta?.count ?? 0) === 1 ? "rule lacks" : "rules lack"} complete hit-counter evidence and are never counted as unused.
+                {formatCount(activeSubFilterMeta?.count ?? 0)} enabled security {(activeSubFilterMeta?.count ?? 0) === 1 ? "rule has" : "rules have"} no counter from the manager: no counter returned. {(activeSubFilterMeta?.count ?? 0) === 1 ? "It is" : "They are"} never counted as unused.
                 {activeQueueCard.notEvaluable.reasons.length > 0 ? ` Reason: ${activeQueueCard.notEvaluable.reasons.join(" · ")}` : ""}
               </Typography>
             </Stack>
@@ -2104,7 +2140,7 @@ export function PolicyInsightsTab({
             <ReviewFilterPills
               value={reviewFilter}
               unreviewedCount={unreviewedAllCount}
-              keptCount={keptAllInsights.length}
+              keptCount={keptAllCount}
               totalCount={totalMatchingAllFilter}
               onChange={setReviewFilter}
             />
@@ -2185,8 +2221,8 @@ export function PolicyInsightsTab({
           })}</TableBody>
         </Table></Box>}
         <Stack direction="row" alignItems="center"><Button disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous insights page</Button>
-          <Typography variant="caption">{n(data.total ?? 0)} matching insights · Page {page + 1}</Typography>
-          <Button disabled={(page + 1) * (data.pageSize ?? 200) >= (data.total ?? 0)} onClick={() => setPage(p => p + 1)}>Next insights page</Button></Stack>
+          <Typography variant="caption">{n(scopedAllRows ? scopedAllRows.length : data.total ?? 0)} matching insights · Page {page + 1}</Typography>
+          <Button disabled={(page + 1) * (data.pageSize ?? 200) >= (scopedAllRows ? scopedAllRows.length : data.total ?? 0)} onClick={() => setPage(p => p + 1)}>Next insights page</Button></Stack>
         <PolicyProposalPanel policy={policy} days={days} />
       </>}
 

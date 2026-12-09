@@ -259,9 +259,9 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
       {insight.evidence.length === 0 && <li><Typography variant="body2">Derived from the stored object inventory and where-used counts.</Typography></li>}
     </Box>
     {insight.insightType === "I10" && <Box aria-label="Counter evidence" sx={{ mt: 1 }}>
-      <Typography variant="body2">Hits: {counter.hits ?? "UNKNOWN"} · First hit: {formatStamp(counter.firstHit as string | null)} · Last hit: {formatStamp(counter.lastHit as string | null)}</Typography>
-      <Typography variant="body2">Source: {String(counter.hitSource ?? "UNKNOWN")} · Collected: {formatStamp(counter.hitsCollectedAt as string | null)}</Typography>
-      <Typography variant="body2">{String(counter.counterWindow ?? "Counter window unknown.")}{counter.windowKnown === true ? ` Measured window: ${counter.windowDays} days.` : " No measured window; hit counters carry no window start."}</Typography>
+      <Typography variant="body2">Hits: {counter.hits ?? "no hit count returned"} · First hit: {counter.firstHit ? formatStamp(counter.firstHit as string) : "no date returned"} · Last hit: {counter.lastHit ? formatStamp(counter.lastHit as string) : "no date returned"}</Typography>
+      <Typography variant="body2">Source: {counter.hitSource === "mds" ? "management server" : counter.hitSource === "device" ? "firewalls (summed over every target)" : "not recorded"} · Collected: {counter.hitsCollectedAt ? formatStamp(counter.hitsCollectedAt as string) : "not recorded"}</Typography>
+      <Typography variant="body2">Values and dates are exactly as the manager returned them; unused means no hit within {typeof counter.thresholdDays === "number" ? `${counter.thresholdDays} days` : "the threshold"} by the manager's last-hit date, or zero hits and no last-hit date.</Typography>
     </Box>}
     {insight.insightType === "I3" && <Box aria-label="Union cover evidence" sx={{ mt: 1 }}>
       {typeof counter.coveringRules === "number" && <Typography variant="body2">Covered together by {counter.coveringRules} earlier rules of the same layer. {COVER_ACTION_WORDS[String(counter.coverAction)] ?? "Action relation UNKNOWN."}</Typography>}

@@ -55,8 +55,8 @@ const i3Same = make("I3", "PROVEN", { evidence: ["Earlier enabled rules together
 const i3Diff = make("I3", "PROVEN", { evidence: ["Earlier enabled rules together cover this match; at least one has a different action."], counter: { coveringRules: 2, coverAction: "DIFFERENT" } });
 const i4 = make("I4", "PROVEN", { evidence: ["Part of this match is proven to overlap earlier enabled rules of the same layer; every overlapping earlier rule has the same action."],
   counter: { overlappingRules: 12, moreOverlapping: 2 } });
-const i10 = make("I10", "INDICATED", { evidence: ["Zero collected hits; counter reset/window is unknown."], raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "COUNTER_SAMPLES" },
-  counter: { hits: 0, firstHit: null, lastHit: null, hitSource: "mds", hitsCollectedAt: "2026-11-23T08:00:00Z", counterWindow: "Counter window unknown.", windowDays: null, windowKnown: false } });
+const i10 = make("I10", "SUPPORTED", { evidence: ["The manager reports zero hits and no last-hit date."], raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "NONE" },
+  counter: { hits: 0, firstHit: null, lastHit: null, hitSource: "mds", hitsCollectedAt: "2026-11-23T08:00:00Z", thresholdDays: 90 } });
 const d1 = detailOf(i1, shadowRules("Accept")), d2 = detailOf(i2, shadowRules("Drop"));
 const d3Same = detailOf(i3Same, unionRules("Accept")), d3Diff = detailOf(i3Diff, unionRules("Drop"));
 const d4 = detailOf(i4, unionRules("Accept"));
@@ -127,9 +127,9 @@ it("words the headline for every insight type", () => {
   expect(insightHeadline(make("I9", "PROVEN", { evidence: ["Stored schedule has expired."] }))).toBe("Rule #3 (RULE-ALPHA-03) is limited to a schedule that has already ended.");
   expect(insightHeadline(make("I9", "PROVEN", { evidence: ["Stored schedule expires within 14 days."] }))).toBe("Rule #3 (RULE-ALPHA-03) is limited to a schedule that ends within 14 days.");
   expect(insightHeadline(make("I9", "NOT_EVALUABLE", { evidence: ["Schedule evidence is incomplete."] }))).toContain("whether its schedule has ended is UNKNOWN");
-  expect(insightHeadline(i10, d10)).toBe("Rule #3 (RULE-ALPHA-03) has zero hits in the stored counters. The counter window is unknown, so this does not prove the rule is unused.");
-  expect(insightHeadline(make("I10", "SUPPORTED", { counter: { hits: 4, windowKnown: true, windowDays: 120 } })))
-    .toBe("Rule #3 (RULE-ALPHA-03) has no recent hit in the stored counters. The counters cover a measured window of 120 days.");
+  expect(insightHeadline(i10, d10)).toContain("Rule #3 (RULE-ALPHA-03) has had no hit: the manager reports 0 hits and no last-hit date");
+  expect(insightHeadline(make("I10", "SUPPORTED", { counter: { hits: 4, lastHit: "2026-01-01T00:00:00Z" } })))
+    .toContain("Rule #3 (RULE-ALPHA-03) has had no hit within the unused threshold: the manager's last hit is");
   const object = { id: "o1", uid: "u1", name: "OBJ-HOST-07", type: "host" }, twin = { id: "o2", uid: "u2", name: "OBJ-HOST-09", type: "host" };
   const unused = make("I11", "PROVEN", { objectIds: ["u1"] });
   expect(insightHeadline(unused, detailOf(unused, [], [object]))).toBe("Object OBJ-HOST-07 is unused: the management's unused-object report lists it and no stored rule or group refers to it.");
@@ -308,14 +308,14 @@ it("grades the actions: PROVEN carries no warning, a weaker grade carries its ow
   expect(suggestedActions(make("I4", "NOT_EVALUABLE", { rules: [subject], counter: { partialReason: "analysis budget" } }))[0])
     .toMatchObject({ effect: "Behaviour may change", warning: gradeWarning("NOT_EVALUABLE") });
   expect(suggestedActions(make("I8", "PROVEN"))[0]).toMatchObject({ effect: "Behaviour may change", warning: "" });
-  expect(suggestedActions(i10)[0]).toMatchObject({ strong: true, warning: gradeWarning("INDICATED") });
+  expect(suggestedActions(i10)[0]).toMatchObject({ strong: true, warning: gradeWarning("SUPPORTED") });
   expect(gradeWarning("INDICATED")).toContain("INDICATED only");
   expect(suggestedActions(make("I9", "NOT_EVALUABLE"))[0].warning).toContain("NOT_EVALUABLE");
   expect(suggestedActions(make("I11", "INDICATED"))[0].warning).toBe(gradeWarning("INDICATED"));
   expect(suggestedActions(make("I11", "PROVEN"))[0].warning).toBe("");
   expect(suggestedActions(make("I1", "INDICATED"))[0].effect).toBe("Behaviour may change");
 });
-it("shows the strong action as the main button when PROVEN and with a warning when only INDICATED", async () => {
+it("shows the strong action as the main button when PROVEN and with a warning when the grade is below PROVEN", async () => {
   const view = mount([i1], [d1]);
   const proven = within(await openPanel("I1")).getByLabelText("Suggested actions");
   expect(within(proven).getByRole("button", { name: "Remove shadowed rule" })).toHaveClass("MuiButton-contained");
@@ -327,7 +327,7 @@ it("shows the strong action as the main button when PROVEN and with a warning wh
   const indicated = within(await openPanel("I10")).getByLabelText("Suggested actions");
   const button = within(indicated).getByRole("button", { name: "Disable for one window with logging on" });
   expect(button).toBeEnabled(); expect(button).toHaveClass("MuiButton-outlinedWarning");
-  expect(indicated.querySelector("[data-action-warning]")).toHaveTextContent(gradeWarning("INDICATED"));
+  expect(indicated.querySelector("[data-action-warning]")).toHaveTextContent(gradeWarning("SUPPORTED"));
 });
 it("shows the move of a conflict with its verdict-safety caveat and no remove button", async () => {
   mount([i2], [d2]);
@@ -371,7 +371,7 @@ it("lists the planned changes in plain words, says nothing is sent to the firewa
   expect(items[0]).toHaveTextContent("1. Remove shadowed rule");
   expect(items[0]).toHaveTextContent("Remove rule #3 (RULE-ALPHA-03): rule #2 (RULE-ALPHA-02) already decides every packet it matches, with the same action.");
   expect(items[1]).toHaveTextContent("Disable rule #3 (RULE-ALPHA-03) for one observation window with logging on");
-  expect(items[1]).toHaveTextContent(gradeWarning("INDICATED"));
+  expect(items[1]).toHaveTextContent(gradeWarning("SUPPORTED"));
   await waitFor(() => expect(within(panel).getByRole("button", { name: "Export change list (text)" })).toBeEnabled());
   fireEvent.click(within(panel).getByRole("button", { name: "Export change list (text)" }));
   await waitFor(() => expect(within(panel).getByRole("button", { name: "Export change list (CSV)" })).toBeEnabled());

@@ -56,7 +56,7 @@ describe("headline lines (review 4.3): number · noun · denominator · age, UNK
 
   it("has four Policy tabs, grouped Browse · Judge; Changes moved to Changes and install (module step 8b)", () => {
     expect(POLICY_TAB_GROUPS.map((g) => g.group)).toEqual(["Browse", "Judge"]);
-    expect(POLICY_TAB_GROUPS.flatMap((g) => g.tabs)).toEqual(["Rules & Containers", "Objects", "Hygiene", "Insights"]);
+    expect(POLICY_TAB_GROUPS.flatMap((g) => g.tabs)).toEqual(["Rules & Containers", "Objects", "Insights"]);
   });
 });
 

@@ -45,26 +45,25 @@ class PolicyInsightsTest {
         assertEquals(List.of("PROVEN"), of(report, "I2").stream().map(PolicyInsights.Insight::grade).toList());
         assertEquals(List.of(PolicyInsights.INSTALL_STATE_NOT_VERIFIED), of(report, "I2").get(0).caveats());
     }
-    @Test void zeroHitsWithAnUnknownWindowIsIndicatedAndNeedsCounterSamples() {
+    @Test void zeroHitsAndNoLastHitDateAsTheManagerReportsThemIsUnusedAndNeedsNothingMore() {
         var snapshot = cpSnapshot(cpSection("s1", null, withHits(cp("r1", 1, "Accept", "host", "any"), 0L, null)));
         var i10 = of(report(snapshot), "I10");
         assertEquals(1, i10.size());
-        assertEquals("INDICATED", i10.get(0).grade());
-        assertEquals("SUPPORTED", i10.get(0).raiseGrade()); assertEquals(PolicyInsights.COUNTER_SAMPLES, i10.get(0).needs());
-        assertEquals(false, i10.get(0).counter().get("windowKnown"));
+        assertEquals("SUPPORTED", i10.get(0).grade());
+        assertEquals("SUPPORTED", i10.get(0).raiseGrade()); assertEquals(PolicyInsights.NONE, i10.get(0).needs());
+        assertEquals(List.of(PolicyHygiene.ZERO_HITS_NO_LAST_HIT), i10.get(0).evidence());
+        assertFalse(i10.get(0).counter().containsKey("windowKnown"), "no counter window is measured or guessed");
+        assertEquals(90, i10.get(0).counter().get("thresholdDays"));
         assertTrue(i10.get(0).caveats().isEmpty(), "only a PROVEN insight carries the install-state caveat");
     }
-    @Test void zeroHitsWithAKnownWindowAtLeastTheThresholdIsSupported() {
+    @Test void aMeasuredWindowDoesNotChangeTheManagerReportedVerdict() {
         var snapshot = cpSnapshot(cpSection("s1", null, withHits(cp("r1", 1, "Accept", "host", "any"), 0L, null)));
-        var supported = of(report(snapshot, null, Map.of("r1", 120)), "I10").get(0);
-        assertEquals("SUPPORTED", supported.grade()); assertEquals(PolicyInsights.NONE, supported.needs());
-        assertEquals(120, supported.counter().get("windowDays")); assertEquals(true, supported.counter().get("windowKnown"));
-        // A window shorter than the threshold establishes nothing: still INDICATED.
-        assertEquals("INDICATED", of(report(snapshot, null, Map.of("r1", 30)), "I10").get(0).grade());
+        assertEquals("SUPPORTED", of(report(snapshot, null, Map.of("r1", 120)), "I10").get(0).grade());
+        assertEquals("SUPPORTED", of(report(snapshot, null, Map.of("r1", 30)), "I10").get(0).grade());
     }
-    @Test void anOldLastHitIsIndicatedAndMissingCountersProduceNoUnusedInsight() {
+    @Test void anOldLastHitIsUnusedByTheManagersDateAndMissingCountersProduceNoUnusedInsight() {
         var old = cpSnapshot(cpSection("s1", null, withHits(cp("r1", 1, "Accept", "host", "any"), 4L, "2026-01-01T00:00:00Z")));
-        assertEquals("INDICATED", of(report(old), "I10").get(0).grade());
+        assertEquals("SUPPORTED", of(report(old), "I10").get(0).grade());
         var none = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "host", "any")));
         var report = report(none);
         assertTrue(of(report, "I10").isEmpty(), "no counters is a collection gap, never an unused rule");

@@ -259,20 +259,24 @@ class PolicyHygieneTest {
         var missing = new PolicySnapshot(cp.metadata(), List.of(new Section("s", "OBJ-LAYER-01", "CP access layer", null, List.of(noTime))), cp.objects());
         assertEquals("UNKNOWN", PolicyHygiene.analyze(missing, 90, NOW, 250000).rules().get("r2").shadowStatus());
     }
-    @Test void unusedUsesCollectionTimeAndKeepsCounterWindowUncertainty() {
+    @Test void unusedIsJudgedFromTheManagersOwnLastHitDateAndNeverFromAGuessedWindow() {
         Rule base = rule("r1", "host", "port", "allow", true);
         assertTrue(analyze(List.of(base), objects()).rules().get("r1").findings().stream().anyMatch(f -> f.evidence().contains("Hit counts were not collected")));
         var zero = base.withHitCounts(new HitCounts(0L, null, null, "mds", NOW.toString(), "zero", List.of()));
         assertTrue(unused(zero));
+        assertTrue(analyze(List.of(zero), objects()).rules().get("r1").findings().stream().anyMatch(f -> f.evidence().equals(PolicyHygiene.ZERO_HITS_NO_LAST_HIT)));
         var old = base.withHitCounts(new HitCounts(4L, null, "2026-01-01T00:00:00Z", "mds", NOW.toString(), null, List.of()));
         assertTrue(unused(old));
-        var shortWindow = zero.withHitCounts(new HitCounts(0L, null, null, "device", NOW.toString(), "zero", List.of(
+        // A young counter (the rule is a day old) is not a reason to withhold the manager's zero: no window is inferred from rule age.
+        var young = zero.withHitCounts(new HitCounts(0L, null, null, "device", NOW.toString(), "zero", List.of(
             new FirewallHits("d1", "ctx1", 0L, null, null, NOW.minusSeconds(86400).toString(), null, NOW.toString()))));
-        assertFalse(unused(shortWindow));
-        assertTrue(analyze(List.of(shortWindow), objects()).rules().get("r1").findings().stream().anyMatch(f -> f.evidence().contains("shorter than")));
+        assertTrue(unused(young));
+        // Zero hits with a recorded last hit: the last-hit date decides (recent: not unused; old: unused).
+        assertFalse(unused(base.withHitCounts(new HitCounts(0L, null, NOW.minusSeconds(86400).toString(), "mds", NOW.toString(), null, List.of()))));
+        assertTrue(unused(base.withHitCounts(new HitCounts(0L, null, "2026-01-01T00:00:00Z", "mds", NOW.toString(), null, List.of()))));
         var recentAtCollection = base.withHitCounts(new HitCounts(4L, null, "2026-01-01T00:00:00Z", "mds", "2026-01-02T00:00:00Z", null, List.of()));
         assertFalse(unused(recentAtCollection));
-        assertTrue(analyze(List.of(zero), objects()).rules().get("r1").counterWindow().contains("unknown"));
+        assertEquals(PolicyHygiene.COUNTERS_AS_REPORTED, analyze(List.of(zero), objects()).rules().get("r1").counterWindow());
     }
     private boolean unused(Rule r) { return analyze(List.of(r), objects()).rules().get("r1").findings().stream().anyMatch(f -> f.findingClass().equals("unused")); }
     @Test void missingTargetCountersAndInvalidTimesStayUnknown() {

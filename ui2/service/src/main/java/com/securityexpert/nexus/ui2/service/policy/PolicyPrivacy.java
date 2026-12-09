@@ -224,8 +224,7 @@ public final class PolicyPrivacy {
         if (key.equals("findingClass")) return PolicyHygiene.CLASSES.contains(text) ? text : "unknown";
         if (key.equals("severity")) return PolicyHygiene.SEVERITIES.contains(text) ? text : "LOW";
         if (key.equals("hitSource")) return Set.of("device", "mds").contains(text) ? text : "UNKNOWN";
-        if (key.equals("counterWindow")) return text.equals("Counter window unknown; first hit is not a counter start.")
-            || text.matches("Counter window unknown; bounded above by rule age: [0-9]+ days\\.") ? text : "Counter window unknown.";
+        if (key.equals("counterWindow")) return text.equals(PolicyHygiene.COUNTERS_AS_REPORTED) ? text : "Counter window unknown.";
         if (key.equals("narrowState")) return java.util.Arrays.stream(PolicyInsightsObservedNarrower.CellState.values()).anyMatch(w -> w.name().equals(text)) ? text : "UNKNOWN";
         if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";

@@ -514,8 +514,8 @@ it("keeps the snapshot age and its warning visible on every tab, stronger past a
   expect(header.querySelector("[data-freshness]")).toHaveAttribute("data-freshness", "old");
   expect(within(header).getByText("Collected 29 d ago (1 Oct 2026, 15:00 GMT+3)")).toBeInTheDocument();
   expect(within(header).getByRole("status")).toHaveTextContent(/^Snapshot is 29 days old: the scheduled refresh .* has not updated it\./);
-  // The same line stays above the Hygiene tab: its coverage numbers are read against the same age.
-  fireEvent.click(screen.getByRole("tab", { name: "Hygiene" }));
+  // The same line stays above the Insights tab: its numbers are read against the same age.
+  fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
   expect(screen.getByRole("region", { name: "Snapshot" })).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Snapshot" })).getByRole("status")).toHaveTextContent("29 days old");
 });
