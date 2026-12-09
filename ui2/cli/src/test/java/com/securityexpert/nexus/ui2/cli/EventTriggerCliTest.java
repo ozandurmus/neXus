@@ -218,4 +218,79 @@ class EventTriggerCliTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void theTimingCommandsCallTheTimingRouteWithThePinnedBodies(@TempDir Path home) throws Exception {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        List<String> bodies = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] out = "{\"timing\":{\"source\":\"SETTING\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            assertEquals(0, cli.run(new String[] {"event-trigger-timing"}));
+            assertEquals(0, cli.run(new String[] {"event-trigger-timing-set", "blackout_start_minute=60", "unit_hourly_cap=3",
+                    "reason=tighten", "during", "the", "pilot"}));
+            assertEquals(0, cli.run(new String[] {"event-trigger-timing-set", "fleet_hourly_cap=10", "quiet_debounce_seconds=120",
+                    "max_debounce_wait_seconds=900", "unit_cooldown_seconds=1200", "blackout_end_minute=240", "guard_start_minute=30",
+                    "reason=all", "the", "rest"}));
+            assertEquals(0, cli.run(new String[] {"event-trigger-timing-set", "default", "reason=back", "to", "shipped", "values"}));
+
+            assertEquals(List.of(
+                    "GET /api/v2/event-trigger/timing",
+                    "PUT /api/v2/event-trigger/timing",
+                    "PUT /api/v2/event-trigger/timing",
+                    "PUT /api/v2/event-trigger/timing"), calls);
+            assertEquals("{\"blackout_start_minute\":60,\"unit_hourly_cap\":3,\"reason\":\"tighten during the pilot\"}", bodies.get(1));
+            assertEquals("{\"blackout_end_minute\":240,\"guard_start_minute\":30,\"quiet_debounce_seconds\":120,"
+                    + "\"max_debounce_wait_seconds\":900,\"unit_cooldown_seconds\":1200,\"fleet_hourly_cap\":10,"
+                    + "\"reason\":\"all the rest\"}", bodies.get(2));
+            assertEquals("{\"default\":true,\"reason\":\"back to shipped values\"}", bodies.get(3));
+        } finally {
+            System.setOut(original);
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void aMalformedTimingCommandIsRefusedBeforeAnyCall(@TempDir Path home) throws Exception {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            // no value, no reason, an empty reason, a fraction, text, a negative, an unknown key, a repeated key, default with a value
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "reason=tighten the timing"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "unit_hourly_cap=3"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "unit_hourly_cap=3", "reason="}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "unit_hourly_cap=3.5", "reason=tighten the timing"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "unit_hourly_cap=few", "reason=tighten the timing"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "unit_hourly_cap=-3", "reason=tighten the timing"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "queue_slots=3", "reason=tighten the timing"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "unit_hourly_cap=3", "unit_hourly_cap=4", "reason=tighten the timing"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "default", "unit_hourly_cap=3", "reason=tighten the timing"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing-set", "default"}));
+            assertEquals(2, cli.run(new String[] {"event-trigger-timing", "extra"}));
+            assertTrue(calls.isEmpty(), calls.toString());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

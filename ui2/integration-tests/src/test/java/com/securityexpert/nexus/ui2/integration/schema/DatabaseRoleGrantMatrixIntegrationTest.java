@@ -560,6 +560,15 @@ class DatabaseRoleGrantMatrixIntegrationTest {
         try (Connection migrate = fixture.migrateConnection(); Statement statement = migrate.createStatement()) {
             migrate.setAutoCommit(false);
             String roleList = String.join(", ", Ui2PostgresFixture.MODULE_ROLES);
+            // A table created after the refresh (V363) is granted by its own migration until the next refresh lists it (the decision file
+            // and ModuleRoleGrantDecisionFenceTest allow that); only the tables the refresh function names are proved here.
+            String refreshBody;
+            try (java.sql.ResultSet body = statement.executeQuery(
+                    "SELECT prosrc FROM pg_proc WHERE proname = 'ui2_apply_module_role_grants'")) {
+                body.next();
+                refreshBody = body.getString(1);
+            }
+            decided.keySet().removeIf(table -> !refreshBody.contains("'" + table + "'"));
             for (String table : decided.keySet()) {
                 statement.execute("REVOKE ALL ON TABLE public." + table + " FROM " + roleList);
             }

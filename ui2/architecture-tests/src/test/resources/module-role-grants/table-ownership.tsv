@@ -65,6 +65,7 @@ event_intake_counter_hour	platform-shared	OWNED	service
 event_trigger_scope	platform-shared	OWNED	service	
 policy_change_event	platform-shared	OWNED	service	
 event_intake_limit_setting	platform-shared	OWNED	service	
+event_trigger_timing_setting	platform-shared	OWNED	service	V367; granted by its own migration (after the V363 refresh)
 event_intake_retention_setting	platform-shared	OWNED	service	
 event_intake_counter_setting	platform-shared	OWNED	service	
 event_intake_listener_setting	platform-shared	OWNED	service	

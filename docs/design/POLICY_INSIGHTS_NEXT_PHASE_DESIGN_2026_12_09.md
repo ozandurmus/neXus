@@ -114,3 +114,25 @@ identity; names and comments are listed, not concatenated silently". Eligibility
 6. **Read-only now (Part R).** The proposal preview, the `POL-01` change list, the screen and the CLI show these
    steps for a person to apply. Execution through the vendor API is Part W: recorded here as the PO's target behaviour,
    and prohibited until the W-G1..W-G10 gates, the network-device command gate and a PO decision.
+
+## 9. PO amendment 2026-12-09 (afternoon) -- rule labels, counters as the manager reports them, one screen
+
+PO APPROVED 2026-12-09 in chat after reviewing the live Insights and Hygiene screens. Supersedes the conflicting parts
+of sections 3 and 4 and of `POLICY_INSIGHTS_DESIGN_2026_11_24.md` for presentation:
+
+1. **Rule label (all vendors, every screen, CSV, report, CLI).** A rule is shown by its rule number, followed by its
+   name when the name is not empty, otherwise its comment when not empty, otherwise the number alone. The text
+   "Unnamed rule" is never shown.
+2. **Hit counters are shown as the management server reports them.** The product reads the counters from the
+   manager (Check Point SmartConsole/management API, Panorama); it keeps no traffic log of its own. The value is shown
+   with its source and collection time, and a rule with zero hits and no last-hit date as reported is "unused" under
+   the installation threshold. The wording "counter window unknown", "not proven", "INDICATED" and similar hedges are
+   removed from the unused presentation. A rule whose counter was not returned by the manager is shown as "no counter
+   returned" (a collection fact, not a guess). The counter-samples work (D2) continues only as history for the trend.
+3. **One screen.** Hygiene is merged into Policy > Insights: one screen, one set of counts, one definition per finding
+   type; every count on the screen is the count of the list it opens. The separate Hygiene tab is removed after the
+   merge ships.
+4. **Rule count completeness first.** The PO reports a rule-count difference against the bank's policy-management
+   tool. Before the real-environment run (S2), an investigation establishes which rulebases are collected per vendor
+   (Check Point access layers, inline layers, NAT; Palo Alto pre/post/default/shared security and NAT), how they are
+   counted on screen, and closes any collection gap. Screens count access/security rules and NAT rules separately.

@@ -1745,6 +1745,47 @@ export const getEventTriggerLimits = () =>
 export const putEventTriggerLimits = (body: EventTriggerLimitsPut) =>
   call<{ readonly limits: EventTriggerLimits }>("/api/v2/event-trigger/receiver-limits", "PUT", body);
 
+// Event trigger timing (`GET` and `PUT /api/v2/event-trigger/timing`, PO rule 2026-12-02 01:00): the backup blackout, the pre-window
+// guard, the debounce, the cooldown and the hourly caps. Each key lists the value in force, the shipped value (the loosest allowed) and
+// the bounds; a PUT can only make a value stricter, and `{ default: true }` writes the shipped values back.
+
+export type EventTriggerTimingKey =
+  | "blackout_start_minute" | "blackout_end_minute" | "guard_start_minute" | "quiet_debounce_seconds"
+  | "max_debounce_wait_seconds" | "unit_cooldown_seconds" | "unit_hourly_cap" | "fleet_hourly_cap";
+export type EventTriggerTimingSource = "SETTING" | "DEFAULT" | "UNKNOWN";
+
+export interface EventTriggerTimingSetting {
+  /** `null` when the stored value could not be read: unknown, never the shipped value. */
+  readonly value: number | null;
+  readonly shipped: number;
+  readonly min: number;
+  readonly max: number;
+  readonly unit: string;
+  /** Which way a value gets stricter. */
+  readonly stricter: "LOWER" | "HIGHER";
+  readonly source: "DEFAULT" | "SETTING" | "UNKNOWN";
+}
+
+export interface EventTriggerTiming {
+  readonly source: EventTriggerTimingSource;
+  readonly settings: Readonly<Record<EventTriggerTimingKey, EventTriggerTimingSetting>>;
+  readonly updated_at: string | null;
+  readonly may_write: boolean;
+  /** Only on a PUT answer. */
+  readonly changed?: boolean;
+  /** Only on a PUT answer after a stricter write; never a refusal. */
+  readonly warning?: string | null;
+}
+
+export type EventTriggerTimingPut =
+  | (Partial<Record<EventTriggerTimingKey, number>> & { readonly reason: string })
+  | { readonly default: true; readonly reason: string };
+
+export const getEventTriggerTiming = () =>
+  call<{ readonly timing: EventTriggerTiming }>("/api/v2/event-trigger/timing", "GET");
+export const putEventTriggerTiming = (body: EventTriggerTimingPut) =>
+  call<{ readonly timing: EventTriggerTiming }>("/api/v2/event-trigger/timing", "PUT", body);
+
 export const putEventTriggerReceiver = (body: EventTriggerReceiverPut) =>
   call<{ readonly receiver: EventTriggerReceiver }>("/api/v2/event-trigger/receiver", "PUT", body);
 export const postEventTriggerSource = (body: EventTriggerSourcePost) =>

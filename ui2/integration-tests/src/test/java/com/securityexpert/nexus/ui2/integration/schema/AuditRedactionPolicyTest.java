@@ -437,6 +437,13 @@ class AuditRedactionPolicyTest {
             // policy_schedule_settings (V360, V364): the singleton row; the horizon and the unused threshold in days, a timestamp, the opaque actor fingerprint
             "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.settings_id",
             "policy_schedule_settings.unused_days", "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
+            // event_trigger_timing_setting (V367): the singleton row; eight whole numbers (minutes after local midnight, seconds, counts), a
+            // timestamp; the reason and the actor fingerprint are tier-2 redacted
+            "event_trigger_timing_setting.blackout_end_minute", "event_trigger_timing_setting.blackout_start_minute",
+            "event_trigger_timing_setting.fleet_hourly_cap", "event_trigger_timing_setting.guard_start_minute",
+            "event_trigger_timing_setting.max_debounce_wait_seconds", "event_trigger_timing_setting.quiet_debounce_seconds",
+            "event_trigger_timing_setting.setting_id", "event_trigger_timing_setting.unit_cooldown_seconds",
+            "event_trigger_timing_setting.unit_hourly_cap", "event_trigger_timing_setting.updated_at",
             // overview_attention_settings (V362): the singleton row; three whole-day thresholds, a timestamp, the opaque actor fingerprint
             "overview_attention_settings.backup_stale_days", "overview_attention_settings.change_window_days",
             "overview_attention_settings.license_soon_days", "overview_attention_settings.settings_id",
@@ -1024,6 +1031,8 @@ class AuditRedactionPolicyTest {
             "event_intake_retention_setting.reason", 2, "event_intake_retention_setting.updated_by", 2,
             // V324: the receiver's rate caps (the four numbers are audited in full; reason and actor are redacted).
             "event_intake_limit_setting.reason", 2, "event_intake_limit_setting.updated_by", 2,
+            // V367: the event trigger timing setting (the numbers are audited in full; reason and actor are redacted).
+            "event_trigger_timing_setting.reason", 2, "event_trigger_timing_setting.updated_by", 2,
             // V327: the counter retention setting (the reason and the actor are redacted; the number of days is audited in full).
             "event_intake_counter_setting.reason", 2, "event_intake_counter_setting.updated_by", 2,
             // V297: the FortiGate failover execution switch reason and actor.

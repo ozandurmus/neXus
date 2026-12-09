@@ -433,7 +433,8 @@ final class NexusSessionCli {
                 }
                 case "log-suppress", "log-suppressions", "log-unsuppress" -> new LogSuppressionCli(this).run(args);
                 case "event-trigger-status", "event-trigger-receiver", "event-trigger-source-add", "event-trigger-source-remove",
-                        "event-trigger-kill-switch", "event-trigger-limits", "event-trigger-limits-set" -> new EventTriggerCli(this).run(args);
+                        "event-trigger-kill-switch", "event-trigger-limits", "event-trigger-limits-set", "event-trigger-timing",
+                        "event-trigger-timing-set" -> new EventTriggerCli(this).run(args);
                 case "event-trigger-event-retention", "event-trigger-event-retention-set" -> new EventTriggerRetentionCli(this).run(args);
                 case "event-trigger-pilot", "event-trigger-counter-retention", "event-trigger-counter-retention-set"
                         -> new EventTriggerPilotCli(this).run(args);

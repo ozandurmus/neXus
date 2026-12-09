@@ -402,6 +402,11 @@ public final class AuditPresentationAllowlist {
             Map.entry("report_settings", Set.of("retention_days", "settings_id", "updated_at", "updated_by")),
             // V360 / V364 (policy schedule settings): the singleton row holds the horizon and the unused threshold in days, a timestamp and the writer's opaque fingerprint.
             Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "unused_days", "updated_at", "updated_by")),
+            // V367 (event trigger timing): the singleton row holds eight whole numbers (minutes after local midnight, seconds, counts), a
+            // timestamp and the writer's opaque fingerprint; reason and actor are tier-2 redacted.
+            Map.entry("event_trigger_timing_setting", Set.of("blackout_end_minute", "blackout_start_minute", "fleet_hourly_cap",
+                    "guard_start_minute", "max_debounce_wait_seconds", "quiet_debounce_seconds", "setting_id", "unit_cooldown_seconds",
+                    "unit_hourly_cap", "updated_at")),
             Map.entry("overview_attention_settings", Set.of("backup_stale_days", "license_soon_days", "change_window_days", "settings_id",
                     "updated_at", "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",

@@ -87,9 +87,15 @@ public final class EventTriggerWindowGuard {
 
     /** Returns {@code true} if {@code instant} falls in {@code [01:45, 03:00) Europe/Istanbul}. */
     public static boolean isInBackupBlackout(Instant instant) {
+        return isInBackupBlackout(instant, EventTriggerTiming.DEFAULTS);
+    }
+
+    /** Returns {@code true} if {@code instant} falls in the blackout of {@code timing} (start inclusive, end exclusive, Europe/Istanbul). */
+    public static boolean isInBackupBlackout(Instant instant, EventTriggerTiming timing) {
         Objects.requireNonNull(instant, "instant");
+        Objects.requireNonNull(timing, "timing");
         LocalTime localTime = instant.atZone(ZONE_ID).toLocalTime();
-        return !localTime.isBefore(BACKUP_BLACKOUT_START) && localTime.isBefore(BACKUP_BLACKOUT_END);
+        return !localTime.isBefore(timing.blackoutStart()) && localTime.isBefore(timing.blackoutEnd());
     }
 
     /**
@@ -98,10 +104,16 @@ public final class EventTriggerWindowGuard {
      * {@code Europe/Istanbul}).
      */
     public static boolean isInPreWindowGuard(Instant instant) {
+        return isInPreWindowGuard(instant, EventTriggerTiming.DEFAULTS);
+    }
+
+    /** As {@link #isInPreWindowGuard(Instant)}, with the guard starting at the minute of {@code timing}. */
+    public static boolean isInPreWindowGuard(Instant instant, EventTriggerTiming timing) {
         Objects.requireNonNull(instant, "instant");
+        Objects.requireNonNull(timing, "timing");
         ZonedDateTime local = instant.atZone(ZONE_ID);
         return PRE_WINDOW_GUARD_HOURS.contains(local.getHour())
-                && local.getMinute() >= PRE_WINDOW_GUARD_START_MINUTE;
+                && local.getMinute() >= timing.guardStartMinute();
     }
 
     /** Returns {@code true} if any supplied backup / {@code cp_mds_export} job state is non-terminal. */
@@ -146,15 +158,26 @@ public final class EventTriggerWindowGuard {
             boolean hasNonTerminalBackupOrMdsExport,
             boolean sourceBusy,
             boolean hasBaselineSnapshot) {
-        Objects.requireNonNull(now, "now");
+        return evaluate(now, hasNonTerminalBackupOrMdsExport, sourceBusy, hasBaselineSnapshot, EventTriggerTiming.DEFAULTS);
+    }
 
-        boolean fixedBlackout = isInBackupBlackout(now);
+    /** As the four-argument form, with the blackout and the guard start of {@code timing}. */
+    public GuardResult evaluate(
+            Instant now,
+            boolean hasNonTerminalBackupOrMdsExport,
+            boolean sourceBusy,
+            boolean hasBaselineSnapshot,
+            EventTriggerTiming timing) {
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(timing, "timing");
+
+        boolean fixedBlackout = isInBackupBlackout(now, timing);
         if (fixedBlackout || hasNonTerminalBackupOrMdsExport) {
-            Instant earliestRelease = fixedBlackout ? backupBlackoutReleaseAt(now) : null;
+            Instant earliestRelease = fixedBlackout ? backupBlackoutReleaseAt(now, timing) : null;
             return new GuardResult(GuardDecision.DEFERRED_BACKUP_WINDOW, true, earliestRelease);
         }
 
-        if (isInPreWindowGuard(now)) {
+        if (isInPreWindowGuard(now, timing)) {
             return new GuardResult(
                     GuardDecision.DEFERRED_WINDOW_GUARD, true, nextScheduledSlotStart(now));
         }
@@ -170,9 +193,9 @@ public final class EventTriggerWindowGuard {
         return new GuardResult(GuardDecision.ALLOWED, false, now);
     }
 
-    private static Instant backupBlackoutReleaseAt(Instant instant) {
+    private static Instant backupBlackoutReleaseAt(Instant instant, EventTriggerTiming timing) {
         ZonedDateTime local = instant.atZone(ZONE_ID);
-        return local.toLocalDate().atTime(BACKUP_BLACKOUT_END).atZone(ZONE_ID).toInstant();
+        return local.toLocalDate().atTime(timing.blackoutEnd()).atZone(ZONE_ID).toInstant();
     }
 
     private static Instant nextScheduledSlotStart(Instant instant) {

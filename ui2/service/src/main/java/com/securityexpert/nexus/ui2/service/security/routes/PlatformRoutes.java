@@ -98,6 +98,10 @@ public final class PlatformRoutes {
             // the write only tightens, is security_admin only and audited.
             Map.entry("GET /api/v2/event-trigger/receiver-limits", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("PUT /api/v2/event-trigger/receiver-limits", ActionRegistry.EVENT_TRIGGER_RECEIVER_LIMITS_SET),
+            // The timing of event-triggered collection (PO rule 2026-12-02 01:00): the read is the status route's read action (aiview
+            // masked); the write only makes a value stricter, is security_admin only and audited.
+            Map.entry("GET /api/v2/event-trigger/timing", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/timing", ActionRegistry.EVENT_TRIGGER_TIMING_SET),
             Map.entry("GET /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
             Map.entry("PUT /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
             // Log detection engine P2 (design sections 6.5 and 9): the template catalog under the same two settings actions.
