@@ -11,7 +11,7 @@ import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { responsesAreMasked } from "../auth/adminApi";
+import { getLogSuppressions, responsesAreMasked, type LogSuppressionsAnswer } from "../auth/adminApi";
 import { getLogFleetFindings, type LogFleetFinding, type LogFleetFindingsAnswer } from "../auth/logFleetFindingsApi";
 import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
 import { downloadText } from "../ui-kit/csv";
@@ -21,6 +21,8 @@ import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
 import { describeApiError } from "../ui-kit/apiErrorText";
 import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
 import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { LogFleetSuppressControl } from "./LogFleetSuppressControl";
+import { suppressedUntilByDevice, suppressedWord } from "./logSuppressionModel";
 import { MONO, m3 } from "../theme/m3Theme";
 
 const VENDOR_WORDS: Record<string, string> = { check_point: "Check Point", palo_alto: "Palo Alto" };
@@ -36,7 +38,45 @@ export function trendLine(f: Pick<LogFleetFinding, "trend">): string {
   return days.length === 0 ? "UNKNOWN (no counted day)" : days.map((d) => `${d.day.slice(5)}: ${d.lines} lines / ${d.devices} devices`).join(" · ");
 }
 
-function FleetRow({ f }: { readonly f: LogFleetFinding }) {
+/**
+ * The expanded row: the devices that first counted the template, each with the closed word of an active suppression that names it.
+ * The suppression list is read when the row opens; whether this session may suppress is the server's `may_write` (a failed read
+ * only means the action is not offered, and the devices then say "suppression state UNKNOWN", never "not suppressed").
+ */
+function FleetDetail({ f, masked }: { readonly f: LogFleetFinding; readonly masked: boolean }) {
+  const suppressions = useFetchOnMount<LogSuppressionsAnswer>(() => getLogSuppressions(), describeApiError);
+  const readable = suppressions.data !== null && suppressions.error === null;
+  const until = readable && suppressions.data ? suppressedUntilByDevice(suppressions.data.suppressions, f.template_id, Date.now()) : null;
+  const mayWrite = readable && suppressions.data?.may_write === true && !masked;
+  return (
+    <Stack spacing={1} data-testid={`fleet-detail-${f.template_id}`}>
+      <Typography variant="caption" data-testid="fleet-models">
+        {`Models of the ${f.devices} devices: ${f.models.map((m) => `${m.model} ${m.devices}`).join(", ")}`}
+      </Typography>
+      <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }}>
+        {`Devices that first counted it in the window (${f.devices_total})`}
+      </Typography>
+      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap alignItems="center" data-testid="fleet-devices">
+        {f.device_list.map((d) => {
+          const word = until ? suppressedWord(d, until) : null;
+          return (
+            <Stack key={d.device_id} direction="row" spacing={0.5} alignItems="center" data-testid={`fleet-device-${d.device_id}`}>
+              <StatusChip tone="neutral" dense label={`${d.hostname ?? d.device_id} · ${d.first_day}`} title={`${d.device_id} · ${d.model}`} />
+              {word && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }} data-testid="fleet-device-suppressed">{word}</Typography>}
+            </Stack>
+          );
+        })}
+        {f.devices_more > 0 && <Typography variant="caption" data-testid="fleet-devices-more">{f.devices_more_text ?? `+${f.devices_more} more`}</Typography>}
+      </Stack>
+      {suppressions.error && (
+        <Typography variant="caption" sx={{ color: m3.onSurfaceVar }} data-testid="fleet-suppression-unknown">suppression state UNKNOWN</Typography>
+      )}
+      {mayWrite && <LogFleetSuppressControl finding={f} onDone={suppressions.refresh} />}
+    </Stack>
+  );
+}
+
+function FleetRow({ f, masked }: { readonly f: LogFleetFinding; readonly masked: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Fragment>
@@ -68,20 +108,7 @@ function FleetRow({ f }: { readonly f: LogFleetFinding }) {
       {open && (
         <TableRow>
           <TableCell colSpan={7} sx={{ bgcolor: m3.scLow }}>
-            <Stack spacing={1} data-testid={`fleet-detail-${f.template_id}`}>
-              <Typography variant="caption" data-testid="fleet-models">
-                {`Models of the ${f.devices} devices: ${f.models.map((m) => `${m.model} ${m.devices}`).join(", ")}`}
-              </Typography>
-              <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }}>
-                {`Devices that first counted it in the window (${f.devices_total})`}
-              </Typography>
-              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap data-testid="fleet-devices">
-                {f.device_list.map((d) => (
-                  <StatusChip key={d.device_id} tone="neutral" dense label={`${d.hostname ?? d.device_id} · ${d.first_day}`} title={`${d.device_id} · ${d.model}`} />
-                ))}
-                {f.devices_more > 0 && <Typography variant="caption" data-testid="fleet-devices-more">{f.devices_more_text ?? `+${f.devices_more} more`}</Typography>}
-              </Stack>
-            </Stack>
+            <FleetDetail f={f} masked={masked} />
           </TableCell>
         </TableRow>
       )}
@@ -92,7 +119,8 @@ function FleetRow({ f }: { readonly f: LogFleetFinding }) {
 /**
  * Administration > Notifications and logging > Fleet log findings (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 3.4 and 9;
  * `GET /api/v2/log-templates/fleet-findings`). The same new template first counted on several devices of one vendor in one
- * window, as one finding next to the rare events. Read-only; nothing here acts and no log line is shown.
+ * window, as one finding next to the rare events. The only action is the suppression of the template on the listed devices
+ * (section 7.3), offered to a session the server says may write and never to the aiview persona; no log line is shown.
  *
  *  - The threshold is PROVISIONAL (PO 2026-12-01) and says so; every figure says what it counts.
  *  - A state that cannot judge, or a source that could not be judged, says why and is never "no finding".
@@ -118,7 +146,7 @@ function FleetFindings({ source, onSource }: { readonly source: string; readonly
   return (
     <Stack spacing={2} sx={{ maxWidth: 1100 }} data-testid="log-fleet-findings-panel">
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-        One finding when the same new log template appears on several devices of one vendor in one window, such as a vendor update service failing everywhere. Read-only.
+        One finding when the same new log template appears on several devices of one vendor in one window, such as a vendor update service failing everywhere. The only action is suppressing the template on the listed devices, offered to a writer only.
       </Typography>
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
         <TextField select size="small" label="Source" value={source} onChange={(e) => onSource(e.target.value)} sx={{ minWidth: 190 }}
@@ -192,7 +220,7 @@ function FleetFindings({ source, onSource }: { readonly source: string; readonly
                 </TableRow>
               </TableHead>
               <TableBody>
-                {data.fleet_findings.map((f) => <FleetRow key={`${f.source_key}|${f.template_id}`} f={f} />)}
+                {data.fleet_findings.map((f) => <FleetRow key={`${f.source_key}|${f.template_id}`} f={f} masked={masked} />)}
               </TableBody>
             </Table>
           )}

@@ -234,8 +234,7 @@ export function logRetentionNote(kept: string | null | undefined): string {
   return typeof kept === "string" && kept.trim() !== "" ? kept : LOG_RETENTION_FALLBACK_NOTE;
 }
 
-export const SUPPRESSION_MAX_DAYS = 90;
-export const SUPPRESSION_MAX_REASON = 500;
+export { SUPPRESSION_MAX_DAYS, SUPPRESSION_MAX_REASON, suppressionInputError } from "../../shared-domain/logSuppressionModel";
 
 /** The rule key a suppression of this finding names: the marker id (layer A) or the template id (layer B). */
 export function suppressionRuleKey(f: LogFinding): string {
@@ -251,18 +250,6 @@ export function suppressionNotOffered(f: LogFinding): string | null {
   if (f.layer !== "B" && f.score.s >= 1) {
     return "Suppress is not offered: this marker has severity weight 1.0. It can be acknowledged, but never suppressed by rule.";
   }
-  return null;
-}
-
-/** A days field and a reason field as typed: null when both are valid, else the sentence that says what is wrong. */
-export function suppressionInputError(daysText: string, reason: string): string | null {
-  const days = Number(daysText);
-  if (daysText.trim() === "" || !Number.isInteger(days) || days < 1 || days > SUPPRESSION_MAX_DAYS) {
-    return `The expiry is a whole number of days from 1 to ${SUPPRESSION_MAX_DAYS}.`;
-  }
-  const r = reason.trim();
-  if (r.length === 0) return "A reason is required.";
-  if (r.length > SUPPRESSION_MAX_REASON) return `The reason is at most ${SUPPRESSION_MAX_REASON} characters.`;
   return null;
 }
 

@@ -639,6 +639,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__fleet_suppress_devices",
+      "category": "policy",
+      "title": "Fleet log findings: suppress a template on the listed devices - done when the fleet row offers the design 7.3 device-list suppression and shows which listed devices are already suppressed",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
