@@ -765,6 +765,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "platform__discovery_runs_cli",
+      "category": "platform",
+      "title": "CLI for discovery runs: discovery-run, discovery-run-read, discovery-import - done when the verbs match the Add device discovery screen",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
