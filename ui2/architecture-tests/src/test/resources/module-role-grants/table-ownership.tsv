@@ -70,3 +70,4 @@ event_intake_retention_setting	platform-shared	OWNED	service
 event_intake_counter_setting	platform-shared	OWNED	service	
 event_intake_listener_setting	platform-shared	OWNED	service	
 event_intake_source	platform-shared	OWNED	service	
+policy_scheduled_run_hold	policy	OWNED	service,policy,worker_general	V377: written by the worker code that queues the scheduled policy job, read by the service

@@ -45,8 +45,8 @@ final class ZonesMatrixCli {
         System.out.println("  zone-matrix-evaluate [policyId|-] [versionId|-] [witnesses]   evaluate a version against the policies; witnesses adds witness data");
         System.out.println("  zone-matrix-summary [policyId|-] [outcome|-] [limit]   stored summary of the latest complete run of each policy");
         System.out.println("  zone-matrix-run <policyId> [--version <versionId>]   start a stored run of one policy (active version unless named); prints run_id, already_running, state");
-        System.out.println("  zone-matrix-settings                            the snapshot staleness threshold setting: hours (null = interim 24 h), range, label");
-        System.out.println("  zone-matrix-settings-set staleness_hours=<1..720|interim>   set the threshold in hours, or interim to clear it back to 24 h (security_admin)");
+        System.out.println("  zone-matrix-settings                            the zone matrix settings: staleness threshold hours (null = interim 24 h), resolved-by-version window days (null = default 7), ranges, labels");
+        System.out.println("  zone-matrix-settings-set [staleness_hours=<1..720|interim>] [resolved_window_days=<1..90|default>]   set either or both, or interim / default to clear back to 24 h / 7 days (security_admin)");
         System.out.println("  zone-matrix-finding-witness <findingId>         stored witness tuples of one finding (finding_id from zone-matrix-summary); needs zone_matrix_zones_read, audited, not for aiview");
     }
 
@@ -127,9 +127,10 @@ final class ZonesMatrixCli {
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/settings", null));
             }
             case "zone-matrix-settings-set" -> {
-                String usage = "zone-matrix-settings-set staleness_hours=<1..720|interim>";
-                requireExactly(args, 2, usage);
-                yield NexusSessionCli.print(cli.call("PUT", BASE + "/settings", "{\"staleness_hours\":" + stalenessHours(args[1], usage) + "}"));
+                String usage = "zone-matrix-settings-set [staleness_hours=<1..720|interim>] [resolved_window_days=<1..90|default>]"
+                        + " (at least one, each at most once)";
+                if (args.length < 2 || args.length > 3) throw new IllegalArgumentException("usage: " + usage);
+                yield NexusSessionCli.print(cli.call("PUT", BASE + "/settings", settingsBody(args, usage)));
             }
             case "zone-matrix-finding-witness" -> {
                 requireExactly(args, 2, "zone-matrix-finding-witness <findingId>");
@@ -164,6 +165,39 @@ final class ZonesMatrixCli {
 
     private static boolean present(String[] args, int index) {
         return args.length > index && !args[index].equals("-");
+    }
+
+    /**
+     * The settings body of {@code zone-matrix-settings-set}: {@code staleness_hours=} and / or {@code resolved_window_days=},
+     * each at most once, in the order {@code staleness_hours} then {@code resolved_window_days}; the server checks the ranges
+     * and validates the whole body before it stores anything.
+     */
+    private static String settingsBody(String[] args, String usage) {
+        String hours = null;
+        String days = null;
+        for (int i = 1; i < args.length; i++) {
+            if (args[i].startsWith("staleness_hours=") && hours == null) {
+                hours = stalenessHours(args[i], usage);
+            } else if (args[i].startsWith("resolved_window_days=") && days == null) {
+                days = resolvedWindowDays(args[i], usage);
+            } else {
+                throw new IllegalArgumentException("usage: " + usage);
+            }
+        }
+        List<String> fields = new ArrayList<>();
+        if (hours != null) fields.add("\"staleness_hours\":" + hours);
+        if (days != null) fields.add("\"resolved_window_days\":" + days);
+        return "{" + String.join(",", fields) + "}";
+    }
+
+    /** {@code resolved_window_days=N} as a JSON number, or {@code resolved_window_days=default} as {@code null}; the server checks the range. */
+    private static String resolvedWindowDays(String argument, String usage) {
+        String prefix = "resolved_window_days=";
+        if (!argument.startsWith(prefix)) throw new IllegalArgumentException("usage: " + usage);
+        String value = argument.substring(prefix.length());
+        if (value.equals("default")) return "null";
+        if (!value.matches("[0-9]{1,9}")) throw new IllegalArgumentException("usage: " + usage);
+        return value;
     }
 
     /** {@code staleness_hours=N} as a JSON number, or {@code staleness_hours=interim} as {@code null}; the server checks the range. */

@@ -575,7 +575,9 @@ public final class ZoneMatrixSummaryView {
             byVersion.add(row);
         });
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("window_days", ZoneMatrixRunService.RESOLVED_BY_VERSION_OVERVIEW_WINDOW.toDays());
+        // The wire names total_last_7_days / last_7_days / resolved_by_version_change_last_7_days are legacy: since Amendment
+        // 2026-12-09 "last_7_days" means "in the window" and window_days carries the live number of days.
+        out.put("window_days", (long) summary.resolvedWindowDays());
         out.put("total_last_7_days", recent.size());
         out.put("returned", rows.size());
         out.put("more", recent.size() - rows.size());

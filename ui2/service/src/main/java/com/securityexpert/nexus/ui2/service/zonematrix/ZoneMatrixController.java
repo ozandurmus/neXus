@@ -263,8 +263,10 @@ public final class ZoneMatrixController {
     }
 
     /**
-     * Sets the staleness threshold: {@code {"staleness_hours": N}} with N from 1 to 720, or {@code null} to clear back to the
-     * interim 24 h. security_admin only (a compliance_admin passes the gate action but not this check) and never the masked
+     * Sets the staleness threshold ({@code {"staleness_hours": N}}, N from 1 to 720, or {@code null} to clear back to the
+     * interim 24 h), the days a finding resolved by a version change stays listed ({@code {"resolved_window_days": N}}, N
+     * from 1 to 90, or {@code null} for the default 7; Amendment 2026-12-09), or both in one body (the whole body is
+     * validated before anything is stored). security_admin only (a compliance_admin passes the gate action but not this check) and never the masked
      * persona. A value outside the range or not an integer is refused with the range in the words; the same value is a no-op
      * 200. The audit row is written by the table's trigger.
      */
@@ -274,9 +276,7 @@ public final class ZoneMatrixController {
             writable(request);
             if (!canSet(request)) throw new Refused(403, "SECURITY_ADMIN_REQUIRED", "the staleness threshold is set by a security_admin");
             ZoneMatrixSettingsService store = settingsService();
-            if (body == null || !body.containsKey(ZoneMatrixSettingsService.FIELD) || body.size() != 1)
-                throw new Refused(400, "INVALID_STALENESS_HOURS", ZoneMatrixSettingsService.RANGE_WORDS);
-            Map<String, Object> out = new LinkedHashMap<>(store.set(actor(request), body.get(ZoneMatrixSettingsService.FIELD)));
+            Map<String, Object> out = new LinkedHashMap<>(store.setSettings(actor(request), body));
             out.put("can_set", true);
             return with(out, request);
         });

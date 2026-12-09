@@ -13,7 +13,7 @@ import type { Tone } from "../../../ui-kit/tone";
 import { parseTraceTuple, traceTupleHref } from "../../../contracts/traceTupleLink";
 import { m3 } from "../../../theme/m3Theme";
 import { FlagChips } from "./zoneMatrixFlagChips";
-import { Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
+import { Hint, SectionTitle, daysText, mono, panelSx } from "./zoneMatrixUi";
 import {
   BECAME_UNDECIDED, SummaryReadFailure, ThresholdNote, ageText, flagWords, summaryGate, useEnsureSummary,
   type ZoneSummaryHandle,
@@ -212,11 +212,11 @@ function ResolvedPanel({ data }: { readonly data: ZoneMatrixSummaryResponse }) {
   return (
     <Box sx={panelSx} data-testid="resolved-by-version">
       <SectionTitle note="Findings that stopped being a finding because the zone matrix changed, not because the policy did.">
-        Resolved by a version change in the last {r.window_days} days
+        Resolved by a version change in the last {daysText(r.window_days)}
       </SectionTitle>
       <Typography variant="body2" data-testid="resolved-count">
         {r.total_last_7_days === 0
-          ? `No finding was resolved by a version change in the last ${r.window_days} days.`
+          ? `No finding was resolved by a version change in the last ${daysText(r.window_days)}.`
           : `${r.total_last_7_days} finding${r.total_last_7_days === 1 ? "" : "s"} resolved by a version change; ${r.returned} shown${r.capped ? `, +${r.more} more not shown` : ""}.`}
       </Typography>
       {r.last_7_days.length > 0 ? (

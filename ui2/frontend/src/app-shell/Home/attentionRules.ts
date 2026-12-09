@@ -534,7 +534,7 @@ function zoneMatrixDetail(s: ZoneMatrixAttentionSummary, staleCount: number): st
   if (h.not_evaluated_policies > 0) parts.push(`${plural(h.not_evaluated_policies, "policy is", "policies are")} not evaluated`);
   if (h.older_version_policies > 0) parts.push(`${plural(h.older_version_policies, "policy is", "policies are")} still on an older matrix version`);
   if (h.resolved_by_version_change_last_7_days > 0) {
-    parts.push(`${plural(h.resolved_by_version_change_last_7_days, "finding", "findings")} resolved by a version change in the last 7 days`);
+    parts.push(`${plural(h.resolved_by_version_change_last_7_days, "finding", "findings")} resolved by a version change in the last ${plural(s.resolved_window_days ?? 7, "day", "days")}`);
   }
   return parts;
 }

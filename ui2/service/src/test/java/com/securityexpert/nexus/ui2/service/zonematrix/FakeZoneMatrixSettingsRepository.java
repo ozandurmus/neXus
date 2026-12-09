@@ -10,6 +10,7 @@ import java.util.List;
 final class FakeZoneMatrixSettingsRepository implements ZoneMatrixSettingsRepository {
     private final Clock clock;
     Integer hours;
+    Integer days;
     Instant updatedAt;
     String updatedBy;
     boolean failReads;
@@ -28,12 +29,29 @@ final class FakeZoneMatrixSettingsRepository implements ZoneMatrixSettingsReposi
     @Override public Settings read() {
         reads++;
         if (failReads) throw new IllegalStateException("settings store down");
-        return new Settings(hours, updatedAt, updatedBy);
+        return new Settings(hours, updatedAt, updatedBy, days);
     }
 
     @Override public Settings writeStalenessHours(String actorFingerprint, Integer newHours) {
         writes.add(actorFingerprint + ":" + newHours);
         hours = newHours;
+        updatedAt = clock.instant();
+        updatedBy = actorFingerprint;
+        return read();
+    }
+
+    @Override public Settings writeResolvedWindowDays(String actorFingerprint, Integer newDays) {
+        writes.add(actorFingerprint + ":days:" + newDays);
+        days = newDays;
+        updatedAt = clock.instant();
+        updatedBy = actorFingerprint;
+        return read();
+    }
+
+    @Override public Settings writeBoth(String actorFingerprint, Integer newHours, Integer newDays) {
+        writes.add(actorFingerprint + ":" + newHours + ":days:" + newDays);
+        hours = newHours;
+        days = newDays;
         updatedAt = clock.instant();
         updatedBy = actorFingerprint;
         return read();

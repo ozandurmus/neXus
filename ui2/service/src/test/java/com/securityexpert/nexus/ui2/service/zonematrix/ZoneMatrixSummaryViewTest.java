@@ -453,6 +453,21 @@ class ZoneMatrixSummaryViewTest {
     }
 
     @Test
+    void windowDaysPrintsTheWindowInForceAndTheLegacyKeysKeepTheirNames() {
+        activeVersion();
+        var withWindow = new StoredSummary(NOW, ZoneMatrixStaleness.INTERIM_PO_2026_11_23, versions.rows.get(activeId), List.of(),
+                List.of(), List.of(), null, List.of(), Map.of(), null, List.of(), 30);
+        Map<String, Object> r = get(ZoneMatrixSummaryView.project(withWindow, masked(), ZoneMatrixSummaryView.Query.defaults()),
+                "resolved_by_version_change");
+        assertEquals(30L, r.get("window_days"));
+        assertTrue(r.containsKey("total_last_7_days") && r.containsKey("last_7_days"), "legacy wire names stay");
+        var atDefault = new StoredSummary(NOW, ZoneMatrixStaleness.INTERIM_PO_2026_11_23, versions.rows.get(activeId), List.of(),
+                List.of(), List.of(), null, List.of(), Map.of(), null);
+        assertEquals(7L, this.<Map<String, Object>>get(ZoneMatrixSummaryView.project(atDefault, masked(),
+                ZoneMatrixSummaryView.Query.defaults()), "resolved_by_version_change").get("window_days"));
+    }
+
+    @Test
     void resolvedByVersionChangeRowsAreMaskedWithTheResolvingVersionsCited() throws Exception {
         activeVersion();
         var f = new Finding("P-CUR", "u-gone", List.of(), List.of(zoneB + "->" + zoneA), "rule-id-gone", 9, RULE_NAME, "sec-1",

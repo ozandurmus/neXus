@@ -414,6 +414,8 @@ class AuditRedactionPolicyTest {
             // timestamp and the opaque actor fingerprint of the writer (same classification as log_detection_settings)
             "zone_matrix_settings.settings_id", "zone_matrix_settings.staleness_hours", "zone_matrix_settings.updated_at",
             "zone_matrix_settings.updated_by",
+            // zone_matrix_settings (V374): the days a version-change resolution stays listed (a count, or null = default 7)
+            "zone_matrix_settings.resolved_window_days",
             // log_detection_settings (V340): the fleet finding device threshold and the three alert budget targets, whole numbers
             "log_detection_settings.fleet_finding_min_devices", "log_detection_settings.budget_median_device_week",
             "log_detection_settings.budget_p95_device_week", "log_detection_settings.budget_fleet_day",
@@ -448,6 +450,9 @@ class AuditRedactionPolicyTest {
             "event_trigger_timing_setting.max_debounce_wait_seconds", "event_trigger_timing_setting.quiet_debounce_seconds",
             "event_trigger_timing_setting.setting_id", "event_trigger_timing_setting.unit_cooldown_seconds",
             "event_trigger_timing_setting.unit_hourly_cap", "event_trigger_timing_setting.updated_at",
+            // policy_scheduled_run_hold (V377): opaque source id, closed mode word (CHANGED_ONLY or FULL), two timestamps
+            "policy_scheduled_run_hold.held_at", "policy_scheduled_run_hold.merged_at", "policy_scheduled_run_hold.mode",
+            "policy_scheduled_run_hold.source_id",
             // overview_attention_settings (V362): the singleton row; three whole-day thresholds, a timestamp, the opaque actor fingerprint
             "overview_attention_settings.backup_stale_days", "overview_attention_settings.change_window_days",
             "overview_attention_settings.license_soon_days", "overview_attention_settings.settings_id",

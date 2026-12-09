@@ -122,6 +122,18 @@ describe("zone matrix attention row", () => {
     expect(r.detail).toContain("4 findings resolved by a version change in the last 7 days");
   });
 
+  it("prints the live resolved-by-version window the summary names (Amendment 2026-12-09), the default 7 when it names none", () => {
+    const window = (days: unknown) => ({ resolved_by_version_change: { window_days: days, total_last_7_days: 0, returned: 0, more: 0 } });
+    const [thirty] = zoneRows(ok(summary({ resolved_by_version_change_last_7_days: 4 }, window(30))));
+    expect(thirty.detail).toContain("4 findings resolved by a version change in the last 30 days");
+    const [one] = zoneRows(ok(summary({ resolved_by_version_change_last_7_days: 1 }, window(1))));
+    expect(one.detail).toContain("1 finding resolved by a version change in the last 1 day");
+    for (const unusable of [undefined, null, 0, -2, 1.5, "30"]) {
+      const [r] = zoneRows(ok(summary({ resolved_by_version_change_last_7_days: 4 }, window(unusable))));
+      expect(r.detail).toContain("4 findings resolved by a version change in the last 7 days");
+    }
+  });
+
   it("is not silent when the server says exact but a policy of the body is not CURRENT", () => {
     const [r] = zoneRows(ok(summary({}, { policies: [policy("STALE")] })));
     expect(r.severity).toBe("unknown");

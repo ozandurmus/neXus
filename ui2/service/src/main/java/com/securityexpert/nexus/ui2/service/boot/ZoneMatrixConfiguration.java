@@ -106,9 +106,13 @@ public class ZoneMatrixConfiguration {
         if (heapCeilingMb < 1L) {
             throw new IllegalArgumentException("ui2.zone-matrix.run-heap-ceiling-mb must be at least 1");
         }
-        return new ZoneMatrixRunService(runs, versions, ZoneMatrixRunService.catalogOf(policies.getIfAvailable()),
+        ZoneMatrixRunService service = new ZoneMatrixRunService(runs, versions,
+                ZoneMatrixRunService.catalogOf(policies.getIfAvailable()),
                 new ObjectMapper(), Clock.systemUTC(), Duration.ofSeconds(timeLimitSeconds),
                 Math.multiplyExact(heapCeilingMb, 1024L * 1024L), settings::threshold);
+        // Amendment 2026-12-09: the days a finding resolved by a version change stays listed (default 7) is an operator setting.
+        service.setResolvedWindowDays(settings::resolvedWindowDays);
+        return service;
     }
 
     /**

@@ -57,6 +57,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntSupplier;
 import java.util.function.LongUnaryOperator;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -110,8 +111,15 @@ public final class ZoneMatrixRunService implements AutoCloseable {
     public static final long DEFAULT_HEAP_CEILING_BYTES = 512L * 1024L * 1024L;
     /** Default interval between watchdog heap-ceiling samples during a run. */
     public static final Duration DEFAULT_HEAP_SAMPLE_INTERVAL = Duration.ofMillis(25);
-    /** Section 3.5 & 7.2: findings resolved by a version change are shown on the Overview for 7 days. */
-    public static final Duration RESOLVED_BY_VERSION_OVERVIEW_WINDOW = Duration.ofDays(7);
+    /**
+     * Section 3.5 & 7.2: findings resolved by a version change are shown on the Overview for 7 days. Since Amendment
+     * 2026-12-09 this is the default of the operator setting {@code resolved_window_days} (1 to 90), not the value in force:
+     * {@link #resolvedByVersionWindow()} is. The stored-summary keys {@code total_last_7_days}, {@code last_7_days} and
+     * {@code resolved_by_version_change_last_7_days} keep their legacy names: "last_7_days" now means "in the window".
+     */
+    public static final Duration DEFAULT_RESOLVED_BY_VERSION_WINDOW = Duration.ofDays(7);
+    /** The shipped default window under its former name (the default of the setting; see {@link #DEFAULT_RESOLVED_BY_VERSION_WINDOW}). */
+    public static final Duration RESOLVED_BY_VERSION_OVERVIEW_WINDOW = DEFAULT_RESOLVED_BY_VERSION_WINDOW;
     /**
      * Section 5.8: fixed reason for a non-evaluated policy source whose vendor has no policy collection. Stored ASA / FGT
      * policies carry {@link ZoneMatrixEvaluator#VENDOR_NOT_EVALUATED_IN_PHASE_REASON} instead (Amendment 2026-11-30);
@@ -293,8 +301,10 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             List<ResolvedByVersionFinding> resolvedByVersionChangeLast7Days,
             Map<String, List<ResolvedByVersionFinding>> resolvedByVersionChangeByVersion,
             List<CellCount> cellCounts,
-            List<StoredZoneDefinitionGap> zoneDefinitionGaps) {
+            List<StoredZoneDefinitionGap> zoneDefinitionGaps,
+            int resolvedWindowDays) {
         public StoredSummary {
+            if (resolvedWindowDays < 1) throw new IllegalArgumentException("resolvedWindowDays must be at least 1");
             Objects.requireNonNull(evaluatedAt, "evaluatedAt");
             Objects.requireNonNull(stalenessThreshold, "stalenessThreshold");
             policies = List.copyOf(policies);
@@ -345,6 +355,24 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             this(evaluatedAt, stalenessThreshold, activeVersion, policies, notEvaluated, findings, headline,
                     resolvedByVersionChangeLast7Days, resolvedByVersionChangeByVersion, cellCounts, List.of());
         }
+
+        /** The window in force is the default 7 days: what every summary was before the setting existed. */
+        public StoredSummary(
+                Instant evaluatedAt,
+                StalenessThreshold stalenessThreshold,
+                Version activeVersion,
+                List<PolicyCoverage> policies,
+                List<NotEvaluatedPolicy> notEvaluated,
+                List<StoredFinding> findings,
+                StoredHeadline headline,
+                List<ResolvedByVersionFinding> resolvedByVersionChangeLast7Days,
+                Map<String, List<ResolvedByVersionFinding>> resolvedByVersionChangeByVersion,
+                List<CellCount> cellCounts,
+                List<StoredZoneDefinitionGap> zoneDefinitionGaps) {
+            this(evaluatedAt, stalenessThreshold, activeVersion, policies, notEvaluated, findings, headline,
+                    resolvedByVersionChangeLast7Days, resolvedByVersionChangeByVersion, cellCounts, zoneDefinitionGaps,
+                    (int) DEFAULT_RESOLVED_BY_VERSION_WINDOW.toDays());
+        }
     }
 
     private record HeadlineRuleKey(String policySourceId, String ruleUid) {}
@@ -375,6 +403,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
     private final Duration heapSampleInterval;
     private final LongUnaryOperator threadAllocatedBytes;
     private final Supplier<StalenessThreshold> stalenessThreshold;
+    /** The days a version-change resolution stays listed (Amendment 2026-12-09); {@code null} until wired = the default 7. */
+    private volatile IntSupplier resolvedWindowDays;
     private final ExecutorService pool;
     private final ScheduledExecutorService watchdog;
     private final Map<String, String> inFlight = new ConcurrentHashMap<>();
@@ -497,6 +527,32 @@ public final class ZoneMatrixRunService implements AutoCloseable {
      */
     public void setHaPairResults(Supplier<List<HaPolicyPairing.Result>> source) {
         this.haPairResults = source;
+    }
+
+    /**
+     * Wires the operator setting for the days a finding resolved by a version change stays listed (Amendment 2026-12-09),
+     * read at every summary. Without a source, or when it fails or answers a value outside 1 to 90, the window is the
+     * default {@link #DEFAULT_RESOLVED_BY_VERSION_WINDOW}: a settings problem never fails a summary or a run.
+     */
+    public void setResolvedWindowDays(IntSupplier source) {
+        this.resolvedWindowDays = source;
+    }
+
+    /** The resolved-by-version window in force at this call (the stored operator value, else the default 7 days). */
+    public Duration resolvedByVersionWindow() {
+        IntSupplier source = resolvedWindowDays;
+        if (source != null) {
+            try {
+                int days = source.getAsInt();
+                if (days >= ZoneMatrixSettingsService.MIN_RESOLVED_WINDOW_DAYS
+                        && days <= ZoneMatrixSettingsService.MAX_RESOLVED_WINDOW_DAYS) {
+                    return Duration.ofDays(days);
+                }
+            } catch (RuntimeException e) {
+                LOG.warn("zone_matrix_resolved_window_read_failed error_class={}", e.getClass().getSimpleName());
+            }
+        }
+        return DEFAULT_RESOLVED_BY_VERSION_WINDOW;
     }
 
     /**
@@ -1003,7 +1059,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         }
 
         List<ResolvedByVersionFinding> allResolvedByVersion = runs.resolvedByVersionChange(null);
-        Instant cutoff = now.minus(RESOLVED_BY_VERSION_OVERVIEW_WINDOW);
+        Duration window = resolvedByVersionWindow();
+        Instant cutoff = now.minus(window);
         List<ResolvedByVersionFinding> recentResolved = allResolvedByVersion.stream()
                 .filter(r -> !r.resolvedAt().isBefore(cutoff) && !r.resolvedAt().isAfter(now))
                 .toList();
@@ -1020,7 +1077,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                 recentResolved,
                 byVersion,
                 cellCounts,
-                storedGaps);
+                storedGaps,
+                (int) window.toDays());
     }
 
     /** One unit and context of a stored ASA / FortiGate policy, as {@link HaPolicyPairing} names it (vendor, device, context). */

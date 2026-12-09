@@ -1019,6 +1019,15 @@
       "note": ""
     },
     {
+      "id": "policy_collection_gaps__scheduled_run_held_when_busy",
+      "category": "collection",
+      "title": "A scheduled policy collection that finds its source busy is held durably and started when the source is free - done when the 00/06/12/18 run is no longer dropped and a FULL hold is never lowered",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
       "id": "log_detection_tuning__fleet_finding_spread_setting",
       "category": "engineering",
       "title": "Log detection fleet findings: the first-seen spread in days (default 1, today's 24 h reading) is an audited operator setting used by the fleet findings list and its label - done when screen, CLI and tests are on main",
@@ -1033,6 +1042,15 @@
       "title": "Rule label everywhere: number, then name or comment, never Unnamed rule (PI amendment 9.1)",
       "status": "automated_validated",
       "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__resolved_window_setting",
+      "category": "policy",
+      "title": "Zone matrix: the resolved-by-version window in days (default 7) is an audited operator setting used by the Violations and Versions tabs, the stored summary and the evidence report text - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
       "target": "",
       "note": ""
     }

@@ -556,6 +556,9 @@ class DatabaseRoleGrantMatrixIntegrationTest {
             decided.put(cell[0], roles);
         }
         assertTrue(decided.size() >= 65, "the decision file lists the tables created since V253: " + decided.size());
+        // A table created after the refresh is granted by its own migration (the decision file's header), which the lane's own test proves;
+        // the refresh function is replaced only by the next refresh.
+        decided.keySet().retainAll(tablesCreatedUpToRefresh());
         List<String> mismatches = new ArrayList<>();
         try (Connection migrate = fixture.migrateConnection(); Statement statement = migrate.createStatement()) {
             migrate.setAutoCommit(false);
@@ -588,6 +591,35 @@ class DatabaseRoleGrantMatrixIntegrationTest {
             migrate.setAutoCommit(true);
         }
         assertEquals(List.of(), mismatches);
+    }
+
+    private static final String REFRESH_MIGRATION_SUFFIX = "__module_role_grants_since_v253_and_support_bundle_module.sql";
+
+    /** Tables created by the migrations from V253 up to and including the V363 refresh (the ones its function covers). */
+    private static Set<String> tablesCreatedUpToRefresh() throws IOException {
+        java.util.regex.Pattern file = java.util.regex.Pattern.compile("V(\\d+)__.*\\.sql");
+        java.util.regex.Pattern create = java.util.regex.Pattern.compile(
+                "(?im)^\\s*create\\s+(?:unlogged\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?(?:public\\.)?([a-z0-9_]+)");
+        List<java.nio.file.Path> files;
+        try (java.util.stream.Stream<java.nio.file.Path> stream = Files.list(Ui2PostgresFixture.migrationDirectory())) {
+            files = stream.toList();
+        }
+        int refresh = -1;
+        for (java.nio.file.Path path : files) {
+            var m = file.matcher(path.getFileName().toString());
+            if (m.matches() && path.getFileName().toString().endsWith(REFRESH_MIGRATION_SUFFIX)) refresh = Integer.parseInt(m.group(1));
+        }
+        assertTrue(refresh > 0, "the refresh migration must exist");
+        Set<String> tables = new TreeSet<>();
+        for (java.nio.file.Path path : files) {
+            var m = file.matcher(path.getFileName().toString());
+            if (!m.matches() || Integer.parseInt(m.group(1)) < 253 || Integer.parseInt(m.group(1)) > refresh) continue;
+            StringBuilder code = new StringBuilder();
+            for (String line : Files.readString(path).split("\n")) if (!line.stripLeading().startsWith("--")) code.append(line).append('\n');
+            var found = create.matcher(code);
+            while (found.find()) tables.add(found.group(1));
+        }
+        return tables;
     }
 
     @Test

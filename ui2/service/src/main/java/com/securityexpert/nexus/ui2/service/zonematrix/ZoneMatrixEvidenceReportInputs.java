@@ -232,7 +232,7 @@ public final class ZoneMatrixEvidenceReportInputs {
                 displayThreshold(summary.stalenessThreshold()),
                 policies,
                 notEvaluated,
-                summary(summary.headline(), summary.resolvedByVersionChangeLast7Days().size()),
+                summary(summary.headline(), summary.resolvedByVersionChangeLast7Days().size(), summary.resolvedWindowDays()),
                 rows,
                 gapRows,
                 summary.zoneDefinitionGapsComplete(filter.policyId()));
@@ -414,7 +414,12 @@ public final class ZoneMatrixEvidenceReportInputs {
 
     // ------------------------------------------------------------------ summary
 
-    private static Summary summary(StoredHeadline h, int resolvedLast7Days) {
+    /** "7 days" at the default; "1 day" for a one-day window (Amendment 2026-12-09). */
+    private static String windowText(int days) {
+        return days == 1 ? "1 day" : days + " days";
+    }
+
+    private static Summary summary(StoredHeadline h, int resolvedInWindow, int windowDays) {
         if (h == null) {
             return new Summary(null, null);
         }
@@ -429,8 +434,8 @@ public final class ZoneMatrixEvidenceReportInputs {
                 + h.becameUndecidedFindings() + " findings became undecided; " + h.stalePolicies() + " stale policies; "
                 + h.incompletePolicies() + " incomplete policies; " + h.olderVersionPolicies()
                 + " policies evaluated against an older version; " + h.notEvaluatedPolicies()
-                + " policies not evaluated; " + resolvedLast7Days
-                + " findings resolved by a matrix version change in the last 7 days. The count is "
+                + " policies not evaluated; " + resolvedInWindow
+                + " findings resolved by a matrix version change in the last " + windowText(windowDays) + ". The count is "
                 + (h.exact() ? "exact" : "a lower bound") + ".";
         return new Summary(text, h.outsideHeadlineText());
     }

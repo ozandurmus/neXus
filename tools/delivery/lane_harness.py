@@ -21,11 +21,12 @@ HOST-A hand-off (`--integration hosta`) runs that runner and nothing else.
 
 `--carrier hosta` (PO 2026-11-25, option A: the laptop keeps only agents and runners) carries java_scoped, integration
 and frontend_vitest to HOST-A's ui2-test namespace in ONE tools/delivery/hosta_test_run.py call with the scope the Mac
-would have used; every other step stays on the Mac. A runner error (exit 2/3, no answer, a timeout) never blocks
-delivery: the same steps run on the Mac and the report says `carrier: mac-fallback`.
+would have used; every other step stays on the Mac. The Mac fallback is gone (PO 2026-12-09: heavy tests never run on
+the PO's Mac): a runner error (exit 2/3, no answer, a timeout, a stale image) is retried once on HOST-A and a second
+failure ends the phase as INFRA (exit 20, `infra_alert`), so the item waits. Only `--carrier mac` runs on the Mac.
 
 Failure class 21 (G1611): the carrier is HOST-A by default (`--carrier hosta`; `NEXUS_HARNESS_CARRIER=mac` or `--carrier
-mac` is the deliberate Mac run), the Mac is only the fallback for an unreachable HOST-A and runs ONE Gradle at a time
+mac` is the deliberate, person-set Mac run; there is no automatic fallback) and a Mac run takes ONE Gradle at a time
 (`mac_gradle_slot`, a lock every Mac Gradle command of this harness and of jt.sh takes). A step that dies of
 infrastructure -- Gradle daemon gone, OOM kill, evicted pod, unreachable carrier -- is classified INFRA, never a test
 failure of the lane: it is retried once on HOST-A (on the Mac for `--carrier mac`), and a second infra death holds the
@@ -1327,7 +1328,7 @@ def step_integration(ctx: Context, step: dict) -> Out:
         if rc in (2, 3) or timed_out:  # 3: the host cannot run this tree yet (no image, image stale)
             return Out("error", "HOST-A integration runner failed to run (exit %s); not a test result" % rc, tail)
         return Out("fail", "HOST-A integration job reported test failures", tail, {"carrier": "hosta"})
-    return _local_with_retry(ctx, step, "integration", _integration_local, hosta_ok=False)
+    return _local_with_retry(ctx, step, "integration", _integration_local)
 
 
 def _integration_local(ctx: Context, step: dict) -> Out:
@@ -1469,13 +1470,13 @@ def _last_json(text: str) -> dict | None:
 
 
 def _hosta_infra(rc: int, result: dict, timed_out: bool) -> dict | None:
-    """Class 21: {"kind": "death" | "unreachable", "detail"} when a failed HOST-A call is an infrastructure problem; None
-    for the host being unable to run this tree at all (exit 3: NOT_CONFIGURED, IMAGE_STALE), which is a configuration
-    state with its own Mac fallback, not a death."""
+    """Class 21: {"kind": "death" | "unreachable" | "unavailable", "detail"} when a failed HOST-A call is an infrastructure
+    problem. "unavailable" is the host being unable to run this tree (exit 3: NOT_CONFIGURED, IMAGE_STALE); like every
+    other kind it is retried once and then held -- there is no Mac fallback (PO 2026-12-09)."""
     status, reason = result.get("status"), str(result.get("reason") or "")
-    if rc == 3 or status in ("NOT_CONFIGURED", "IMAGE_STALE"):
-        return None
     summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+    if rc == 3 or status in ("NOT_CONFIGURED", "IMAGE_STALE"):
+        return {"kind": "unavailable", "detail": "HOST-A cannot run this tree (%s/%s)" % (status or "exit 3", reason or "-")}
     errored = [str(p.get("name")) for p in summary.get("phases") or [] if isinstance(p, dict) and p.get("status") == "ERROR"]
     if errored:
         return {"kind": "death", "detail": "HOST-A phase %s ended in ERROR (%s)" % (", ".join(errored), reason or "-")}
@@ -1524,7 +1525,7 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     elif summary is None or not isinstance(summary.get("phases"), list) or HOSTA_EXIT.get(status) != rc:
         run["reason"] = "HOST-A runner exit %s without a matching JSON summary" % rc
     if run["reason"]:
-        run["used"] = "mac-fallback"
+        run["used"] = "hosta-failed"
         run["tail"] = tail
         run["infra"] = _hosta_infra(rc, result, timed_out)
         return run
@@ -1555,8 +1556,8 @@ def _infra_hold(ctx: Context, step: dict, carriers: str, details: list) -> Out:
 
 def hosta_run(ctx: Context) -> dict:
     """The one shared HOST-A run of this harness run (made on first use; a cancelled call is not remembered). A run that
-    died of infrastructure is made once more; a second death on a reachable host sets `hold` (the steps hold the lane),
-    a host that stays unreachable falls back to the Mac (one Gradle at a time)."""
+    that did not answer (death, unreachable, stale image) is made once more; a second failure sets `hold` and the steps
+    end as INFRA (exit 20). There is no Mac fallback (PO 2026-12-09)."""
     with ctx.hosta_lock:
         if ctx.hosta is None:
             run = _call_hosta(ctx)
@@ -1570,22 +1571,20 @@ def hosta_run(ctx: Context) -> dict:
                 if again.get("infra"):
                     _record_infra(ctx, "hosta", again["infra"]["detail"], 2)
                     again["attempts"].append(again["infra"]["detail"])
-                    if again["infra"]["kind"] == "death":
-                        again["hold"] = {"carrier": "hosta", "details": list(again["attempts"])}
+                    again["hold"] = {"carrier": "hosta", "details": list(again["attempts"])}
                 run = again
             ctx.hosta = run
             if run.get("tested_commit"):
                 ctx.tested_commit = run["tested_commit"]
                 ctx.tested_tree = run.get("tested_tree", "")
-            ctx.extras["carrier"] = "mac" if run["used"] == "none" else run["used"]
+            ctx.extras["carrier"] = "mac" if run["used"] == "none" else ("hosta" if run["used"] == "hosta-failed" else run["used"])
             ctx.extras["hosta_run"] = {k: v for k, v in run.items() if k not in ("phases", "tail")}
-            if run["used"] == "mac-fallback":
-                ctx.notes.append("carrier=mac-fallback: %s; %s ran on the Mac instead" % (run["reason"],
-                                                                                     ", ".join(run["asked"])))
+            if run["used"] == "hosta-failed":
+                ctx.notes.append("carrier=hosta failed twice: %s; %s held as INFRA, nothing ran on the Mac (PO 2026-12-09)" % (
+                    run["reason"], ", ".join(run["asked"])))
                 if run.get("status") == "IMAGE_STALE" and run.get("host_reason", "").startswith(LANE_IMAGE_PREFIX):
                     ctx.notes.append("class 41: no HOST-A lane test image for this tree's dependency files (%s); "
-                                     "the phases ran on the Mac instead (reason is in lane-image.log on HOST-A)"
-                                     % run["host_reason"])
+                                     "the phases are held (reason is in lane-image.log on HOST-A)" % run["host_reason"])
                 elif run.get("status") == "IMAGE_STALE" and run.get("merged_with_base"):
                     ctx.notes.append(IMAGE_STALE_MAIN_NOTE)
         return ctx.hosta
@@ -1639,27 +1638,16 @@ def _phase_out(name: str, phase: dict, run: dict, ctx: Context | None = None) ->
     return Out("fail", detail, "\n".join("FAIL " + n for n in failed[:30]), extra, duration)
 
 
-def _local_with_retry(ctx: Context, step: dict, phase_name: str, local, hosta_ok: bool) -> Out:
-    """Run `local` (the Mac); an infrastructure death there (Out status "infra") is retried once -- on HOST-A when it is
-    reachable (`hosta_ok`), else on the Mac again -- and a second death holds the lane naming both carriers."""
+def _local_with_retry(ctx: Context, step: dict, phase_name: str, local) -> Out:
+    """Run `local` on the Mac -- only the deliberate `--carrier mac` run, or a step with nothing to carry. An infrastructure
+    death there (Out status "infra") is retried once on the Mac; a second death holds the lane. Never a HOST-A fallback
+    target and never reached from a failed HOST-A call (PO 2026-12-09)."""
     out = local(ctx, step)
     if out.status != "infra":
         return out
     first = out.extra["infra"]
     detail = "%s on the Mac: %s" % (step["id"], first["kind"])
     _record_infra(ctx, "mac", detail, 1)
-    if hosta_ok:
-        ctx.say("[carrier] %s; retrying once on HOST-A" % detail)
-        retry = _call_hosta(ctx, only=[phase_name])
-        phase = retry["phases"].get(phase_name) if retry["used"] == "hosta" else None
-        if phase is not None and phase.get("status") in ("PASS", "FAIL"):
-            done = _phase_out(phase_name, phase, retry, ctx)
-            done.extra = dict(done.extra, retried_after_infra=first["kind"])
-            done.detail = "retried on HOST-A after an infrastructure death on the Mac (%s): %s" % (first["kind"], done.detail)
-            return done
-        again = (retry.get("infra") or {}).get("detail") or retry.get("reason") or "no %s phase" % phase_name
-        _record_infra(ctx, "hosta", again, 2)
-        return _infra_hold(ctx, step, "mac+hosta", [detail, again])
     ctx.say("[carrier] %s; retrying once on the Mac" % detail)
     second = local(ctx, step)
     if second.status != "infra":
@@ -1672,27 +1660,21 @@ def _local_with_retry(ctx: Context, step: dict, phase_name: str, local, hosta_ok
 
 
 def on_carrier(ctx: Context, step: dict, phase_name: str, local) -> Out:
-    """Satisfy a carried step from the shared HOST-A run, or run it on the Mac (`local`) when the host could not."""
+    """Satisfy a carried step from the shared HOST-A run. When HOST-A could not (after its one retry) the step ends as INFRA
+    (held, exit 20); `local` (the Mac) runs only under an explicit `--carrier mac` (PO 2026-12-09: no Mac fallback)."""
     if ctx.args.carrier != "hosta":
-        return _local_with_retry(ctx, step, phase_name, local, hosta_ok=False)
+        return _local_with_retry(ctx, step, phase_name, local)
     run = hosta_run(ctx)
     if phase_name not in run["asked"]:
-        return _local_with_retry(ctx, step, phase_name, local, hosta_ok=False)    # nothing to carry: the step skips or runs locally
+        return _local_with_retry(ctx, step, phase_name, local)    # nothing to carry: the step skips
     if run.get("hold"):
         return _infra_hold(ctx, step, run["hold"]["carrier"], run["hold"]["details"])
     phase = run["phases"].get(phase_name)
     if run["used"] == "hosta" and phase is not None and phase.get("status") in ("PASS", "FAIL"):
         return _phase_out(phase_name, phase, run, ctx)
-    why = run["reason"] if run["used"] == "mac-fallback" else "the HOST-A run reported no %s phase" % phase_name
-    out = _local_with_retry(ctx, step, phase_name, local, hosta_ok=run["used"] != "mac-fallback")
-    if out.status == "held" or (out.extra or {}).get("carrier") == "hosta":
-        return out
-    out.detail = "carrier=mac-fallback (%s): %s" % (why, out.detail)
-    out.extra = dict(out.extra, carrier="mac-fallback")
-    if run["used"] == "hosta":
-        with ctx.lock:
-            ctx.notes.append("carrier=mac-fallback for %s: %s" % (step["id"], why))
-    return out
+    why = run["reason"] if run["used"] == "hosta-failed" else "the HOST-A run reported no %s phase" % phase_name
+    _record_infra(ctx, "hosta", why, 2)
+    return _infra_hold(ctx, step, "hosta", [why])
 
 
 def step_java(ctx: Context, step: dict) -> Out:
@@ -1760,7 +1742,7 @@ def step_migration_integration(ctx: Context, step: dict) -> Out:
         return Out("skipped", "skipped by --integration skip; this report is not complete", extra={"skipped_by_flag": True})
     if mode == "hosta" and ctx.args.carrier == "hosta":
         return on_carrier(ctx, step, "integration", _migration_local)
-    return _local_with_retry(ctx, step, "integration", _migration_local, hosta_ok=False)
+    return _local_with_retry(ctx, step, "integration", _migration_local)
 
 
 # -- ship failure classes 1, 8, 11, 17, 18 and the per-lane security scan (G1599) ---------------------------------------
@@ -2328,8 +2310,7 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
                         help="auto: hosta with --carrier hosta, else local")
     parser.add_argument("--carrier", choices=("mac", "hosta"), default=os.environ.get("NEXUS_HARNESS_CARRIER") or "hosta",
                         help="hosta (default; PO 2026-11-25: HOST-A carries all test load): java_scoped, integration and "
-                        "frontend_vitest run in one HOST-A ui2-test pod; an unreachable HOST-A runs them on the Mac instead, "
-                        "one Gradle at a time (carrier=mac-fallback). mac: the deliberate Mac run "
+                        "frontend_vitest run in one HOST-A ui2-test pod; an unreachable HOST-A is retried once, then the phase ends INFRA (no Mac fallback, PO 2026-12-09). mac: the deliberate Mac run "
                         "(NEXUS_HARNESS_CARRIER=mac sets the default)")
     parser.add_argument("--reuse-report", help="a harness-report.json whose PASS may be reused for the exact same tree")
     parser.add_argument("--agent-log", type=Path)

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CoverageTab } from "../src/product-modules/policy/zonematrix/CoverageTab";
-import { parseHours } from "../src/product-modules/policy/zonematrix/StalenessThresholdControl";
+import { RESOLVED_WINDOW_SENTENCE, parseHours } from "../src/product-modules/policy/zonematrix/StalenessThresholdControl";
 import type { ZoneMatrixSettings } from "../src/product-modules/policy/zonematrix/zoneMatrixSettingsApi";
 import type { SummaryPolicy, ZoneMatrixCan, ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 import type { ZoneSummaryHandle } from "../src/product-modules/policy/zonematrix/zoneMatrixSummaryUi";
@@ -23,6 +23,12 @@ const settings = (over: Partial<ZoneMatrixSettings> = {}): ZoneMatrixSettings =>
   max_hours: 720,
   interim: true,
   label: INTERIM,
+  resolved_window_days: null,
+  resolved_window_days_in_force: 7,
+  resolved_window_days_default: 7,
+  resolved_window_days_min: 1,
+  resolved_window_days_max: 90,
+  resolved_window_days_source: "default",
   updated_at: null,
   can_set: true,
   ...over,
@@ -68,7 +74,7 @@ function handle(data: ZoneMatrixSummaryResponse): ZoneSummaryHandle & { readonly
 const jsonReply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-/** A stub of the settings route: GET answers `stored`, PUT stores the body's hours and answers the new settings. */
+/** A stub of the settings route: GET answers `stored`, PUT stores the body's hours and / or days and answers the new settings. */
 function stubSettings(stored: ZoneMatrixSettings, puts: unknown[] = []) {
   let current = stored;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,9 +82,19 @@ function stubSettings(stored: ZoneMatrixSettings, puts: unknown[] = []) {
     if (url === "/session/status") return jsonReply(200, { csrf_token: "synthetic-token" });
     if (url === "/api/v2/zone-matrix/settings" && (init?.method ?? "GET") === "GET") return jsonReply(200, current);
     if (url === "/api/v2/zone-matrix/settings" && init?.method === "PUT") {
-      const body = JSON.parse(String(init.body)) as { staleness_hours: number | null };
+      const body = JSON.parse(String(init.body)) as { staleness_hours?: number | null; resolved_window_days?: number | null };
       puts.push(body);
-      const hours = body.staleness_hours;
+      if ("resolved_window_days" in body) {
+        const days = body.resolved_window_days ?? null;
+        if (days !== null && (days < 1 || days > 90)) {
+          return jsonReply(400, { error: "INVALID_RESOLVED_WINDOW_DAYS", reason: "resolved_window_days must be a whole number of days from 1 to 90, or null to use the default 7 days" });
+        }
+        const unchanged = days === current.resolved_window_days;
+        current = { ...current, resolved_window_days: days, resolved_window_days_in_force: days ?? 7,
+          resolved_window_days_source: days === null ? "default" : "set by an operator", changed: !unchanged };
+        return jsonReply(200, current);
+      }
+      const hours = body.staleness_hours ?? null;
       if (hours !== null && (hours < 1 || hours > 720)) {
         return jsonReply(400, { error: "INVALID_STALENESS_HOURS", reason: "staleness_hours must be a whole number of hours from 1 to 720, or null to use the interim 24 hours" });
       }
@@ -196,6 +212,96 @@ describe("Zone matrix Coverage tab: staleness threshold setting", () => {
     expect(parseHours("1", 1, 720)).toBe(1);
     expect(parseHours(" 720 ", 1, 720)).toBe(720);
     for (const bad of ["", "0", "721", "-1", "1.5", "abc", "1e2", "0012345678"]) expect(parseHours(bad, 1, 720)).toBeNull();
+  });
+});
+
+describe("Zone matrix Coverage tab: resolved-by-version window setting (Amendment 2026-12-09)", () => {
+  it("shows the default 7 days with the 'default' label and the one sentence when no value is stored", async () => {
+    stubSettings(settings());
+    render(<CoverageTab summary={handle(summaryData())} />);
+    expect(await screen.findByTestId("resolved-window-current")).toHaveTextContent("Resolved findings stay listed for: 7 days (default)");
+    expect(screen.getByTestId("resolved-window-setting")).toHaveTextContent(RESOLVED_WINDOW_SENTENCE);
+    expect(screen.getByTestId("resolved-window-input")).toHaveValue(7);
+    expect(screen.getByTestId("resolved-window-clear")).toBeDisabled();
+    expect(screen.getByTestId("resolved-window-clear")).toHaveTextContent("Use the default 7 days");
+  });
+
+  it("shows a stored value as set by an operator", async () => {
+    stubSettings(settings({ resolved_window_days: 90, resolved_window_days_in_force: 90, resolved_window_days_source: "set by an operator" }));
+    render(<CoverageTab summary={handle(summaryData())} />);
+    expect(await screen.findByTestId("resolved-window-current")).toHaveTextContent("Resolved findings stay listed for: 90 days (set by an operator)");
+    expect(screen.getByTestId("resolved-window-input")).toHaveValue(90);
+    expect(screen.getByTestId("resolved-window-clear")).toBeEnabled();
+  });
+
+  it("saves a new window, sends only that key as an integer, and reads the summary again", async () => {
+    const puts: unknown[] = [];
+    stubSettings(settings(), puts);
+    const h = handle(summaryData());
+    render(<CoverageTab summary={h} />);
+    const input = await screen.findByTestId("resolved-window-input");
+    fireEvent.change(input, { target: { value: "30" } });
+    fireEvent.click(screen.getByTestId("resolved-window-save"));
+    await waitFor(() => expect(puts).toEqual([{ resolved_window_days: 30 }]));
+    expect(await screen.findByTestId("staleness-setting-notice")).toHaveTextContent("Saved.");
+    expect(h.reloadMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("resolved-window-current")).toHaveTextContent("Resolved findings stay listed for: 30 days (set by an operator)");
+    expect(screen.getByTestId("staleness-setting-current")).toHaveTextContent("Staleness threshold: 24 h (INTERIM)");
+  });
+
+  it("clears back to the default with null and reads the summary again", async () => {
+    const puts: unknown[] = [];
+    stubSettings(settings({ resolved_window_days: 14, resolved_window_days_in_force: 14, resolved_window_days_source: "set by an operator" }), puts);
+    const h = handle(summaryData());
+    render(<CoverageTab summary={h} />);
+    const clear = await screen.findByTestId("resolved-window-clear");
+    await waitFor(() => expect(clear).toBeEnabled());
+    fireEvent.click(clear);
+    await waitFor(() => expect(puts).toEqual([{ resolved_window_days: null }]));
+    await waitFor(() => expect(screen.getByTestId("resolved-window-current")).toHaveTextContent("7 days (default)"));
+    expect(h.reloadMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Save off for a value outside 1 to 90 and says the range; sends nothing", async () => {
+    const puts: unknown[] = [];
+    stubSettings(settings(), puts);
+    render(<CoverageTab summary={handle(summaryData())} />);
+    const input = await screen.findByTestId("resolved-window-input");
+    for (const bad of ["0", "91", "-3", "1.5"]) {
+      fireEvent.change(input, { target: { value: bad } });
+      expect(screen.getByTestId("resolved-window-save")).toBeDisabled();
+    }
+    expect(screen.getByText(/Use a whole number of days from 1 to 90\./)).toBeInTheDocument();
+    for (const good of ["1", "90"]) {
+      fireEvent.change(input, { target: { value: good } });
+      expect(screen.getByTestId("resolved-window-save")).toBeEnabled();
+    }
+    expect(puts).toEqual([]);
+  });
+
+  it("says the server's refusal, with the range, when a write is refused", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/session/status") return jsonReply(200, { csrf_token: "synthetic-token" });
+      if (init?.method === "PUT") return jsonReply(400, { error: "INVALID_RESOLVED_WINDOW_DAYS", reason: "resolved_window_days must be a whole number of days from 1 to 90, or null to use the default 7 days" });
+      return jsonReply(200, settings());
+    }));
+    const h = handle(summaryData());
+    render(<CoverageTab summary={h} />);
+    fireEvent.change(await screen.findByTestId("resolved-window-input"), { target: { value: "5" } });
+    fireEvent.click(screen.getByTestId("resolved-window-save"));
+    expect(await screen.findByTestId("staleness-setting-error")).toHaveTextContent("from 1 to 90");
+    expect(h.reloadMock).not.toHaveBeenCalled();
+  });
+
+  it("is read-only text for a caller who may not set it", async () => {
+    stubSettings(settings({ resolved_window_days: 30, resolved_window_days_in_force: 30, resolved_window_days_source: "set by an operator", can_set: false }));
+    render(<CoverageTab summary={handle(summaryData())} />);
+    expect(await screen.findByTestId("resolved-window-current")).toHaveTextContent("30 days (set by an operator)");
+    expect(screen.getByTestId("resolved-window-readonly")).toHaveTextContent("Only a security_admin can change this value.");
+    expect(screen.queryByTestId("resolved-window-input")).toBeNull();
+    expect(screen.queryByTestId("resolved-window-save")).toBeNull();
+    expect(screen.queryByTestId("resolved-window-clear")).toBeNull();
   });
 });
 

@@ -390,7 +390,7 @@ public final class AuditPresentationAllowlist {
             Map.entry("script_execution_settings", Set.of("catch_up_window_seconds", "default_timeout_seconds",
                     "output_retention_days", "settings_id", "updated_at", "updated_by")),
             // V339: the zone matrix settings row: the staleness hours (a count, or null = interim), a timestamp and the actor.
-            Map.entry("zone_matrix_settings", Set.of("settings_id", "staleness_hours", "updated_at", "updated_by")),
+            Map.entry("zone_matrix_settings", Set.of("settings_id", "staleness_hours", "resolved_window_days", "updated_at", "updated_by")),
             // V342/V357/V365: the ledger settings row: two limit counts, two retention day counts, the three evidence thresholds
             // (a tolerance in basis points, a range cap, a minimum number of days), a timestamp and the actor.
             Map.entry("rou_ledger_settings", Set.of("max_bytes", "max_rows", "min_value_set_days", "removal_retention_days",
@@ -410,6 +410,8 @@ public final class AuditPresentationAllowlist {
             Map.entry("event_trigger_timing_setting", Set.of("blackout_end_minute", "blackout_start_minute", "fleet_hourly_cap",
                     "guard_start_minute", "max_debounce_wait_seconds", "quiet_debounce_seconds", "setting_id", "unit_cooldown_seconds",
                     "unit_hourly_cap", "updated_at")),
+            // V377: a scheduled policy collection held while its source was busy: opaque source id, closed mode word, two timestamps.
+            Map.entry("policy_scheduled_run_hold", Set.of("held_at", "merged_at", "mode", "source_id")),
             Map.entry("overview_attention_settings", Set.of("backup_stale_days", "license_soon_days", "change_window_days", "settings_id",
                     "updated_at", "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",

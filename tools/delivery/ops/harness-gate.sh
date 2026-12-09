@@ -18,9 +18,9 @@
 #   other            -> queued with harness=ERROR (same: the pretest gates it)
 # Harness runs that test on the Mac are serialized (one mkdir lock); runs carried to HOST-A use up to three slots.
 # Class 21 (G1611): HOST-A carries all test load by default (the harness's own default carrier is hosta; the off switch
-# below now says `--carrier mac` explicitly). A fallback to the Mac inside a carried run takes the Mac Gradle slot, so
-# at most one Gradle runs on the Mac whatever the number of lanes; an infrastructure death is retried once by the
-# harness and a second one ends as exit 20 with `infra_alert` in the report (logged here as ALERT naming the carrier).
+# below now says `--carrier mac` explicitly). The Mac fallback is gone (PO 2026-12-09): a failed HOST-A call is retried
+# once by the harness and a second failure ends as INFRA, never a Mac run; only `--carrier mac` (a person's choice) runs
+# on the Mac, one Gradle at a time (Mac Gradle slot); an infrastructure death is retried once and a second one ends as exit 20 with `infra_alert` in the report (logged here as ALERT naming the carrier).
 # Class 22 (G1611): a report that is a HARNESS_ERROR or belongs to another head than the lane's is deleted before the
 # harness runs again (gate_clean_report); only a report that passed for this very head is offered for reuse.
 # Versioned copy (tools/delivery/ops) of the live 2026-11-25 script; paths come from ops_lib.sh. Differences: the ship

@@ -863,30 +863,29 @@ def test_carrier_hosta_test_failure_names_the_failed_tests_in_the_step(carrier):
     (255, None),                                                     # ssh: no connection, no answer at all
     (0, {"status": "FAIL", "reason": "ok"}),                         # an answer that contradicts its exit code
 ])
-def test_carrier_hosta_runner_error_falls_back_to_the_mac(carrier, exit_code, answer):
+def test_carrier_hosta_runner_error_ends_infra_and_never_runs_on_the_mac(carrier, exit_code, answer, monkeypatch):
+    # PO 2026-12-09: no Mac fallback. HOST-A is asked once more, then the phases end held (exit 20, infra_alert).
     repo = carrier["repo"]
-    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")      # frontend only: no integration step
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
     commit(repo)
-    code, report, calls = carrier["run"](exit_code, answer, "--jobs", "1")
+    local = []
+    monkeypatch.setattr(lh, "step_java_scoped", lambda ctx, step: local.append("java"))
+    monkeypatch.setattr(lh, "step_frontend_vitest", lambda ctx, step: local.append("vitest"))
+    code, report, calls = carrier["run"](exit_code, answer, "--jobs", "1", "--keep-going")
     checks = checks_by_id(report)
-    # class 21: an unreachable or erroring runner is asked once more; a host that cannot run this tree (3) is not
-    assert code == 0 and len(calls) == (1 if exit_code == 3 else 2)
-    assert report["carrier"] == "mac-fallback" and report["hosta_run"]["used"] == "mac-fallback"
-    assert any(note.startswith("carrier=mac-fallback") for note in report["notes"])
+    assert code == 20 and len(calls) == 2 and local == []
+    assert report["carrier"] == "hosta" and "infra_alert" in report
+    assert "mac-fallback" not in json.dumps(report)
     for step_id in ("java_scoped", "frontend_vitest"):
-        assert checks[step_id]["status"] == "pass"
-        assert checks[step_id]["detail"].startswith("carrier=mac-fallback")
-        assert checks[step_id]["extra"]["carrier"] == "mac-fallback"
-    assert "Test Files  2 passed" in checks["frontend_vitest"]["detail"]       # the Mac's own vitest ran
-    assert statuses(report)["integration"] == "skipped"
+        assert checks[step_id]["status"] == "held" and "ALERT infra" in checks[step_id]["detail"]
 
 
-def test_carrier_hosta_runner_that_cannot_start_falls_back(carrier, tmp_path):
+def test_carrier_hosta_runner_that_cannot_start_ends_infra(carrier, tmp_path):
     repo = carrier["repo"]
     write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
     commit(repo)
     code, report, _ = carrier["run"](0, None, "--jobs", "1", cmd=[str(tmp_path / "no-such-runner")])
-    assert code == 0 and report["carrier"] == "mac-fallback" and "exit 127" in report["hosta_run"]["reason"]
+    assert code == 20 and report["carrier"] == "hosta" and "infra_alert" in report
 
 
 def test_carrier_hosta_passes_the_mac_scope(carrier):
@@ -989,13 +988,13 @@ def test_carrier_hosta_image_stale_on_current_main_reports_rebuild_line(carrier,
     stale = {"status": "IMAGE_STALE", "reason": "dependency_files_changed"}
     code, report, calls = carrier["run"](3, stale, "--jobs", "1")
     out = capsys.readouterr().out
-    assert code == 0 and len(calls) == 1 and report["carrier"] == "mac-fallback"
+    assert code == 20 and len(calls) == 2 and report["carrier"] == "hosta"
     assert report["tested_commit"] != lane_head and report["lane_head"] == lane_head
     assert lh.IMAGE_STALE_MAIN_NOTE in report["notes"]
     assert lh.IMAGE_STALE_MAIN_NOTE in out
 
 
-def test_carrier_hosta_lane_image_failure_falls_back_to_the_mac_with_a_class_41_note(carrier, capsys):
+def test_carrier_hosta_lane_image_failure_ends_infra_with_a_class_41_note(carrier, capsys):
     # Failure class 41: the lane's own dependency change is answered by a HOST-A lane image; only when that build is
     # impossible does IMAGE_STALE reach the Mac, with a lane_image_* reason that the report names (not the "rebuild main" line).
     repo = carrier["repo"]
@@ -1004,7 +1003,7 @@ def test_carrier_hosta_lane_image_failure_falls_back_to_the_mac_with_a_class_41_
     stale = {"status": "IMAGE_STALE", "reason": "lane_image_build_failed"}
     code, report, calls = carrier["run"](3, stale, "--jobs", "1")
     out = capsys.readouterr().out
-    assert code == 0 and len(calls) == 1 and report["carrier"] == "mac-fallback"
+    assert code == 20 and len(calls) == 2 and report["carrier"] == "hosta"
     assert report["hosta_run"]["host_reason"] == "lane_image_build_failed"
     assert any(n.startswith("class 41:") and "lane_image_build_failed" in n for n in report["notes"])
     assert lh.IMAGE_STALE_MAIN_NOTE not in report["notes"] and lh.IMAGE_STALE_MAIN_NOTE not in out
@@ -1032,7 +1031,7 @@ def test_carrier_hosta_conflict_stops_at_main_conflict_and_keep_going_does_not_c
     # the "IMAGE_STALE on current main" notice.
     stale = {"status": "IMAGE_STALE", "reason": "dependency_files_changed"}
     code, report, calls = carrier["run"](3, stale, "--keep-going", "--jobs", "1", steps=steps)
-    assert code == 12 and len(calls) == 1
+    assert code == 12 and len(calls) == 2
     assert calls[0][calls[0].index("--commit") + 1] == lane_head
     assert report["hosta_run"]["merged_with_base"] is False
     assert lh.IMAGE_STALE_MAIN_NOTE not in report["notes"]
@@ -1580,20 +1579,18 @@ def test_carrier_hosta_does_not_ask_for_the_tooling_regression_when_no_tooling_p
     assert statuses(report)["live_tooling_regression"] == "skipped"
 
 
-def test_carrier_hosta_that_cannot_run_the_tree_runs_tsc_and_the_tooling_regression_on_the_mac(carrier, tmp_path):
+def test_carrier_hosta_that_cannot_run_the_tree_holds_tsc_and_the_tooling_regression_without_a_mac_run(carrier, tmp_path):
     repo = carrier["repo"]
     write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
     write(repo, "tools/delivery/x.py", "x = 1\n")
     commit(repo)
     ran = tmp_path / "pytest-ran"
     steps = [dict(real_step("frontend_tsc"), group=None), pytest_step(ran)]
-    code, report, calls = carrier["run"](3, {"status": "IMAGE_STALE", "reason": "image_stale"}, "--jobs", "1", steps=steps)
+    code, report, calls = carrier["run"](3, {"status": "IMAGE_STALE", "reason": "image_stale"}, "--jobs", "1", "--keep-going", steps=steps)
     checks = checks_by_id(report)
-    assert code == 0 and len(calls) == 1 and report["carrier"] == "mac-fallback"
-    assert ran.read_text() == "ran"
-    assert checks["live_tooling_regression"]["detail"].startswith("carrier=mac-fallback")
-    assert checks["live_tooling_regression"]["extra"]["carrier"] == "mac-fallback"
-    assert checks["frontend_tsc"]["status"] == "pass" and checks["frontend_tsc"]["detail"].startswith("carrier=mac-fallback")
+    assert code == 20 and len(calls) == 2 and report["carrier"] == "hosta"
+    assert not ran.exists()                                       # the Mac cmd never ran
+    assert checks["live_tooling_regression"]["status"] == "held" and checks["frontend_tsc"]["status"] == "held"
 
 
 def test_carrier_mac_runs_the_tooling_regression_cmd_itself(repo, tmp_path):

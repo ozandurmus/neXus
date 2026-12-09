@@ -48,3 +48,8 @@ export function knownStatementWord(value: string | null | undefined): string {
 export function knownSeverityWord(value: string | null | undefined): string {
   return MATRIX_SEVERITIES.find((s) => s.value === value)?.label ?? "UNKNOWN";
 }
+
+/** "7 days" at the default window, "1 day" for a one-day window (Amendment 2026-12-09: the window is an operator setting). */
+export function daysText(days: number): string {
+  return days === 1 ? "1 day" : `${days} days`;
+}
