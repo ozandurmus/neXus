@@ -747,6 +747,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "platform__device_credential_binding_cli",
+      "category": "platform",
+      "title": "CLI for device credential and second-secret binding - done when credentials / device-credential-set / device-secret-set match the device screen",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
