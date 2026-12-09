@@ -1,4 +1,5 @@
 import { getPolicyHygieneSummary, listFailoverIncidents } from "../../auth/adminApi";
+import type { PolicyHygieneSummary } from "../../auth/adminApi";
 
 /**
  * The two Home attention sources added on 2026-12-08 (docs/design/OVERVIEW_ATTENTION_LIST_DESIGN_2026_11_13.md section 3, rules 17
@@ -53,6 +54,52 @@ export function parseEndedSchedules(body: unknown): EndedScheduleAttention | nul
   const t = b.expiredDetailTotals;
   if (!t || typeof t !== "object" || !wholeCount(t.ended)) return { ended: null, asOf: null };
   return { ended: t.ended, asOf: typeof t.asOf === "string" ? t.asOf : null };
+}
+
+/** The four integers the hygiene summary carries per local-gateway vendor. */
+export interface GatewayVendorCounts {
+  readonly enrolled: number;
+  readonly listed: number;
+  readonly noStoredConfiguration: number;
+  readonly notReadable: number;
+}
+
+/**
+ * What the hygiene summary says about enrolled Cisco ASA / FortiGate gateways (`localGateways`, design note rule 19):
+ * - `read`: the coverage block is present and every vendor in it is well formed (a vendor the block does not carry is `null`: no claim);
+ * - `not_read`: the block is absent (the service has not read the coverage): UNKNOWN, never zero;
+ * - `unreadable`: the block or a vendor in it is malformed (wrong type, negative, fractional): a status note, never a count.
+ */
+export type GatewayCoverage =
+  | { readonly state: "read"; readonly cisco_asa: GatewayVendorCounts | null; readonly fortinet: GatewayVendorCounts | null }
+  | { readonly state: "not_read" }
+  | { readonly state: "unreadable" };
+
+const VENDOR_COUNT_FIELDS = ["enrolled", "listed", "noStoredConfiguration", "notReadable"] as const;
+
+/** One vendor's counts, `null` when the vendor is not in the block, `undefined` when it is there but malformed. */
+function vendorCounts(raw: unknown): GatewayVendorCounts | null | undefined {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const c = raw as Record<string, unknown>;
+  if (!VENDOR_COUNT_FIELDS.every((f) => wholeCount(c[f]))) return undefined;
+  return { enrolled: c.enrolled as number, listed: c.listed as number, noStoredConfiguration: c.noStoredConfiguration as number, notReadable: c.notReadable as number };
+}
+
+/** The gateway coverage of a hygiene summary body (call it only for a body `parseEndedSchedules` accepted). */
+export function parseGatewayCoverage(body: unknown): GatewayCoverage {
+  const block = (body as { localGateways?: unknown } | null | undefined)?.localGateways;
+  if (block === undefined || block === null) return { state: "not_read" };
+  if (typeof block !== "object" || Array.isArray(block)) return { state: "unreadable" };
+  const b = block as { cisco_asa?: unknown; fortinet?: unknown };
+  const cisco = vendorCounts(b.cisco_asa), forti = vendorCounts(b.fortinet);
+  if (cisco === undefined || forti === undefined) return { state: "unreadable" };
+  return { state: "read", cisco_asa: cisco, fortinet: forti };
+}
+
+/** The coverage in the shape the Policy hygiene screen reads, so both use `missingGateways` for who is missing. */
+export function coverageAsSummaryBlock(c: Extract<GatewayCoverage, { state: "read" }>): PolicyHygieneSummary["localGateways"] {
+  return { ...(c.cisco_asa ? { cisco_asa: c.cisco_asa } : {}), ...(c.fortinet ? { fortinet: c.fortinet } : {}) };
 }
 
 /** The two reads, as the Home screen issues them (each only for a session entitled to the owning module). */

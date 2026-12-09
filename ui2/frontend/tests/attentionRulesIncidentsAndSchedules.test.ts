@@ -34,7 +34,7 @@ const incident = (name: string | undefined, blocksEstate: boolean, openedAt: str
 });
 const incidentsBody = (...incidents: unknown[]) => ({ canRelease: false, roleNote: null, incidents });
 const hygiene = (detail: Record<string, unknown> | undefined) => ({
-  containers: [{ sourceId: "s1", state: "READY" }], totals: { expired: 0 }, rules: 10, pending: 0, days: 90,
+  containers: [{ sourceId: "s1", state: "READY" }], totals: { expired: 0 }, rules: 10, pending: 0, days: 90, localGateways: {},
   ...(detail ? { expiredDetailTotals: detail } : {}),
 });
 

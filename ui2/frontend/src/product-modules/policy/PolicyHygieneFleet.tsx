@@ -7,6 +7,7 @@ import { PolicyLocalGatewayList } from "./PolicyLocalGatewayList";
 import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
 import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "./policyHygieneFleetCsv";
 import { downloadText } from "../../ui-kit/csv";
+import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
 
 import { KpiCard, KpiRow } from "../../ui-kit/KpiCard";
 import { plural } from "../../ui-kit/plural";
@@ -21,17 +22,9 @@ import { snapshotFreshness } from "./PolicyRuleViewer";
  * coverage is absent (unknown is not a claim) or no gateway is missing.
  */
 export function missingGatewaysSentence(coverage: PolicyHygieneSummary["localGateways"]): string | null {
-  const whole = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : 0);
-  const vendors = ([["Cisco ASA", coverage?.cisco_asa], ["FortiGate", coverage?.fortinet]] as const)
-    .map(([word, c]) => ({ word, none: whole(c?.noStoredConfiguration), unread: whole(c?.notReadable) }))
-    .filter(v => v.none + v.unread > 0);
-  if (vendors.length === 0) return null;
-  const none = vendors.reduce((sum, v) => sum + v.none, 0), unread = vendors.reduce((sum, v) => sum + v.unread, 0), total = none + unread;
-  const reasons = [
-    none > 0 ? `${none} ${none === 1 ? "has" : "have"} no stored configuration yet` : null,
-    unread > 0 ? `${unread} ${unread === 1 ? "has" : "have"} a stored configuration that could not be read` : null,
-  ].filter(Boolean).join(", ");
-  return `${total} enrolled ${vendors.map(v => v.word).join(" / ")} ${total === 1 ? "gateway is" : "gateways are"} not in these counts: ${reasons}. Their policy is UNKNOWN here, not 'no findings'.`;
+  const m = missingGateways(coverage);
+  if (m.vendors.length === 0) return null;
+  return `${m.total} enrolled ${m.vendors.map(v => v.word).join(" / ")} ${m.total === 1 ? "gateway is" : "gateways are"} not in these counts: ${missingGatewayReasons(m)}. Their policy is UNKNOWN here, not 'no findings'.`;
 }
 
 /** Reason -> rule count as ranked list text: the largest `limit` entries ("reason (N rules)"), "+N more" for the rest; empty when the service sent no map. */

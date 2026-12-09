@@ -621,6 +621,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "overview_attention__policy_gateway_coverage_row",
+      "category": "policy",
+      "title": "Home attention list: row for enrolled ASA / FortiGate gateways missing from the policy counts - done when the row reads the stored hygiene summary and opens Policy hygiene",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
