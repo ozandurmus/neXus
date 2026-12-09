@@ -5,6 +5,8 @@ import type { PolicyHygieneSummary, PolicyHygieneSummaryRow } from "../../auth/a
 import { formatStamp } from "../../ui-kit/time";
 import { plural } from "../../ui-kit/plural";
 import { m3 } from "../../theme/m3Theme";
+import { OPEN_IN_INSIGHTS, fleetCountCell } from "./policyInsightsDeepLink";
+import type { ActionQueueSlug } from "./policyInsightActions";
 
 export type HaPairOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN";
 
@@ -50,12 +52,23 @@ export function expiredSplit(detail: ExpiredDetail | undefined): { readonly text
   };
 }
 
-function ExpiredCell({ count, detail, bold }: { readonly count: number; readonly detail?: ExpiredDetail; readonly bold?: boolean }) {
+/** The classes whose count opens the matching Insights queue of the package (design 2026-11-24 section 8). */
+const INSIGHT_QUEUES: Readonly<Record<string, ActionQueueSlug>> = { expired: "expired", disabled: "disabled", shadowed: "shadowed", unused: "unused" };
+
+/** A count of a class that has an Insights queue: a link when the container is one package and the count is known, plain text otherwise. */
+function CountLink({ count, queue, policyId, label }: { readonly count: number | undefined; readonly queue: ActionQueueSlug; readonly policyId: string | null; readonly label: string }) {
+  const cell = fleetCountCell(count, queue, policyId);
+  if (!cell.href) return <span title={cell.reason}>{cell.text}</span>;
+  return <a href={cell.href} onClick={event => event.stopPropagation()} aria-label={`${cell.text} ${label}: ${OPEN_IN_INSIGHTS}`} title={OPEN_IN_INSIGHTS}
+    style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>{cell.text}</a>;
+}
+
+function ExpiredCell({ count, detail, bold, policyId = null }: { readonly count: number | undefined; readonly detail?: ExpiredDetail; readonly bold?: boolean; readonly policyId?: string | null }) {
   const split = expiredSplit(detail);
   const cell = { px: 1, py: 0.75, ...(bold ? { fontWeight: 600 } : {}) };
   return (
     <TableCell align="right" sx={cell} title={split?.title}>
-      {count}
+      {policyId !== null || count === undefined ? <CountLink count={count} queue="expired" policyId={policyId} label="expired or expiring" /> : count}
       {split && <Typography component="span" variant="caption" sx={{ display: "block", color: "text.secondary", fontWeight: 400, whiteSpace: "nowrap" }}>{split.text}</Typography>}
     </TableCell>
   );
@@ -100,7 +113,11 @@ function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
  * findings counts once in each column), so the columns are not additive per rule. The "Expired or expiring" cell keeps that
  * number and, when the answer carries the split, says under it how many of those rules have ended and how many only end within the horizon the answer names.
  */
-export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary: PolicyHygieneSummaryWithHa; readonly open?: (containerId: string, sourceId: string) => void }) {
+export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
+  readonly summary: PolicyHygieneSummaryWithHa; readonly open?: (containerId: string, sourceId: string) => void;
+  /** The one package of a container (null when it holds several or none): the count links need a package. */
+  readonly policyIdOf?: (containerId: string, sourceId: string) => string | null;
+}) {
   const cell = { px: 1, py: 0.75 } as const;
   const titles = hygieneSummaryColumnTitles(expiringHorizonDays(summary.expiredDetailTotals ?? summary));
   return (
@@ -124,9 +141,11 @@ export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary:
               {row.state === "READY" && row.counts
                 ? <>
                   <TableCell align="right" sx={cell}>{row.rules ?? 0}</TableCell>
-                  {HYGIENE_SUMMARY_COLUMNS.map(([key]) => key === "expired"
-                    ? <ExpiredCell key={key} count={row.counts![key] ?? 0} detail={row.expiredDetail} />
-                    : <TableCell key={key} align="right" sx={cell}>{row.counts![key] ?? 0}</TableCell>)}
+                  {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => key === "expired"
+                    ? <ExpiredCell key={key} count={policyIdOf ? row.counts![key] : row.counts![key] ?? 0} detail={row.expiredDetail} policyId={policyIdOf ? policyIdOf(row.containerId, row.sourceId) : null} />
+                    : policyIdOf && INSIGHT_QUEUES[key]
+                      ? <TableCell key={key} align="right" sx={cell}><CountLink count={row.counts![key]} queue={INSIGHT_QUEUES[key]} policyId={policyIdOf(row.containerId, row.sourceId)} label={label.toLowerCase()} /></TableCell>
+                      : <TableCell key={key} align="right" sx={cell}>{row.counts![key] ?? 0}</TableCell>)}
                 </>
                 : <TableCell colSpan={HYGIENE_SUMMARY_COLUMNS.length + 1} sx={{ ...cell, color: "text.secondary" }}>Not analysed yet</TableCell>}
             </TableRow>

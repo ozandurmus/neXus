@@ -127,7 +127,10 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
           <Typography variant="caption" sx={{ color: "text.secondary" }}>One row per container, counts of rules per class as shown; containers still being analysed are marked, not zero.</Typography>
         </Box>
       )}
-      {summary && <PolicyHygieneSummaryTable summary={summary} open={open} />}
+      {summary && <PolicyHygieneSummaryTable summary={summary} open={open} policyIdOf={(containerId, sourceId) => {
+        const ids = rows.find(row => row.containerId === containerId && row.sourceId === sourceId)?.policyIds ?? [];
+        return ids.length === 1 ? ids[0] : null;
+      }} />}
     </Box>
   );
 }

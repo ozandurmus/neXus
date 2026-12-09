@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { INSIGHTS_FOR_THIS_RULE, insightsLink } from "./policyInsightsDeepLink";
 import { Alert, Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 
 import type { OfflineAnalysisResult, OfflineRule, RuleObjectDimension, RuleObjectUsage } from "../../auth/adminApi";
@@ -213,6 +214,7 @@ export function RuleUsageResult({ result, openRule, onExport, onDelete, busy = f
     <Stack direction="row" gap={1} flexWrap="wrap" alignItems="baseline">
       <Typography variant="h6" component="h2">Rule {rule.number} · {rule.name || "Unnamed rule"}</Typography>
       <Button size="small" onClick={() => openRule(rule.ruleId)}>Open rule in Policy</Button>
+      {result.policyId && rule.ruleId && <Button size="small" component="a" href={insightsLink(result.policyId, { ruleKey: rule.ruleId })}>{INSIGHTS_FOR_THIS_RULE}</Button>}
     </Stack>
     <Typography data-fact="rule-header">Section {rule.sectionName || "UNKNOWN"} · Action {rule.action || "UNKNOWN"}</Typography>
     <Typography data-fact="period">Period covered by the file: {result.periodStart || "UNKNOWN"} – {result.periodEnd || "UNKNOWN"}</Typography>

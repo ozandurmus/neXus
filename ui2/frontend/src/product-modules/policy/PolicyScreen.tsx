@@ -43,12 +43,13 @@ import { expiringHorizonDays } from "../../auth/policyScheduleSettingsApi";
 import { SCHEDULE_PRESETS, schedulePresetLabels, schedulePresetSentences, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightsTab } from "./PolicyInsightsTab";
+import { parseInsightRuleKey, parseInsightsQueue } from "./policyInsightsDeepLink";
 import { PolicyDomainTab } from "./PolicyDomainTabs";
 import { PolicyContainerPrompt } from "./PolicyContainerPrompt";
 import { PolicyHygieneFleet } from "./PolicyHygieneFleet";
 import { PolicyObjectSearch } from "./PolicyObjectSearch";
 import { policyRevisionsHref, lookupInPolicyHref } from "../../app-shell/legacyRoutes";
-import { useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { statusWord } from "../../ui-kit/presenters";
 import { csvCell } from "./offlineCsv";
 import { DEFAULT_THRESHOLD_NOTE, UnusedDaysContext, unusedDaysShort, useUnusedDaysSetting } from "./unusedDaysSetting";
@@ -384,7 +385,12 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [tab, setTabState] = useState<PolicyTab>(() => policyTabFromSlug(new URLSearchParams(window.location.search).get("tab")));
   useUrlParamSync("tab", useCallback((next: string | null) => setTabState(policyTabFromSlug(next)), []));
   // The tab is part of the address (a shared link opens on it); replaced, never pushed.
-  const setTab = useCallback((next: PolicyTab) => { setTabState(next); writeUrlParams({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next] }); }, []);
+  const setTab = useCallback((next: PolicyTab) => { setTabState(next); writeUrlParams({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next], ...(next === "Insights" ? {} : { queue: null, insightRule: null }) }); }, []);
+  // The Insights queue and rule filter are part of the address too (`queue=`, `insightRule=`); an unknown value is ignored, the tab opens on all insights.
+  const [insightsQueue] = useState(() => parseInsightsQueue(urlParam("queue")));
+  const [insightsRuleKey] = useState(() => parseInsightRuleKey(urlParam("insightRule")));
+  const setInsightsQueue = useCallback((next: string) => writeUrlParams({ queue: next === "all" ? null : next }), []);
+  const setInsightsRuleKey = useCallback((next: string) => writeUrlParams({ insightRule: next === "" ? null : next }), []);
   const [installationOpen, setInstallationOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false), [gatewaysOpen, setGatewaysOpen] = useState(false);
   const pickerAnchor = useRef<HTMLButtonElement>(null), gatewayAnchor = useRef<HTMLButtonElement>(null);
@@ -914,7 +920,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             <PolicyContainerPrompt tab="Hygiene" now={now} open={openContainer} rows={policyRows} />
           </>)}
         {tab === "Insights" && (selected || loadingTree || error
-          ? <PolicyInsightsTab key={`${selected}:${revision}`} policy={selected} policyName={selectedMetadata?.name} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
+          ? <PolicyInsightsTab key={`${selected}:${revision}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
           : <PolicyContainerPrompt tab="Insights" now={now} open={openContainer} rows={policyRows} />)}
         <Box role="tabpanel" aria-label="Rules & Containers" hidden={tab !== "Rules & Containers"} sx={{ display: tab === "Rules & Containers" ? "contents" : "none" }}>
         {/* Installation (C2): the old tab is a section of this one, opened on demand so its read is made only when asked for. */}

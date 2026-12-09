@@ -465,6 +465,7 @@
     "policy_gaps_engine_attribution_harness_run": "java_feature",
     "hosta_test_namespace_apply": "agent_operations",
     "policy_insights_p2": "java_feature",
+    "policy_insights_p2__deep_links": "java_feature",
     "policy_insights_p2__proposal_vendor_words": "java_feature",
     "policy_insights_p2__i9_schedule_state_surfaces": "java_feature",
     "policy_insights_p2__section_crossing_choice": "java_feature",
