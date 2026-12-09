@@ -61,6 +61,12 @@ export function OverviewPreview() {
         { status: "LINE_TOO_LONG", chunks: 2, meaning: "synthetic" }, { status: "LINE_COUNT_MISMATCH", chunks: 1, meaning: "synthetic" },
         { status: "UNSUPPORTED", chunks: 7, meaning: "synthetic" }] } } },
     canReadAdministration: true,
+    // Rule 22: the script list (synthetic): one FAILURE, one TIMED_OUT, one SUCCESS and a disabled FAILURE that is not counted; the runner is there.
+    scriptRuns: { state: "ok", value: { runner_available: true, scripts: [
+      { script_id: "s1", name: "SCRIPT-ALPHA", enabled: true, schedule: "0 2 * * *", last_run_outcome: "FAILURE", last_run_at: ago(30) },
+      { script_id: "s2", name: "SCRIPT-BRAVO", enabled: true, schedule: null, last_run_outcome: "TIMED_OUT", last_run_at: ago(80) },
+      { script_id: "s3", name: "SCRIPT-CHARLIE", enabled: true, schedule: "30 3 * * 1", last_run_outcome: "SUCCESS", last_run_at: ago(10) },
+      { script_id: "s4", name: "SCRIPT-DELTA", enabled: false, schedule: null, last_run_outcome: "FAILURE", last_run_at: ago(200) }] } },
     controls: [{ control_id: x.topControl.id, title: x.topControl.title, severity: "CRITICAL", fail_count: 5, target_device_count: 12 }] as never,
   }, undefined);
   const facts = [

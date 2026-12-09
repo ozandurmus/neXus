@@ -1527,6 +1527,12 @@ export async function listScripts(): Promise<ScriptListResponse> {
   };
 }
 
+/**
+ * The script list answer exactly as the server sent it, with nothing defaulted (`listScripts` turns a missing `scripts` into an
+ * empty list): the Home attention row (design note rule 22) must see a body that lacks a field as unreadable, never as "no scripts".
+ */
+export const getScriptsAnswerRaw = (): Promise<unknown> => call<unknown>("/api/v2/scripts", "GET");
+
 export function getScript(scriptId: string): Promise<ScriptSummary> {
   return call(`/api/v2/scripts/${encodeURIComponent(scriptId)}`, "GET");
 }
