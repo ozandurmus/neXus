@@ -388,9 +388,11 @@ public final class AuditPresentationAllowlist {
             Map.entry("script_execution_settings", Set.of("output_retention_days", "settings_id", "updated_at", "updated_by")),
             // V339: the zone matrix settings row: the staleness hours (a count, or null = interim), a timestamp and the actor.
             Map.entry("zone_matrix_settings", Set.of("settings_id", "staleness_hours", "updated_at", "updated_by")),
-            // V342/V357: the ledger settings row: two limit counts, two retention day counts, a timestamp and the actor.
-            Map.entry("rou_ledger_settings", Set.of("max_bytes", "max_rows", "removal_retention_days", "settings_id", "updated_at",
-                    "updated_by", "value_set_retention_days")),
+            // V342/V357/V365: the ledger settings row: two limit counts, two retention day counts, the three evidence thresholds
+            // (a tolerance in basis points, a range cap, a minimum number of days), a timestamp and the actor.
+            Map.entry("rou_ledger_settings", Set.of("max_bytes", "max_rows", "min_value_set_days", "removal_retention_days",
+                    "settings_id", "unattributable_tolerance_bp", "updated_at", "updated_by", "value_set_max_entries",
+                    "value_set_retention_days")),
             // V313: the cutover runtime settings row (flow retention days and its switch); numbers and a switch, no identity.
             Map.entry("cutover_settings", Set.of("flow_retention_days", "retention_enabled", "settings_id", "updated_at",
                     "updated_by")),

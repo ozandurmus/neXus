@@ -68,10 +68,14 @@ class RuleUsageLedgerSettingsControllerTest {
         assertEquals(10_000_000L, body.get("max_rows")); assertEquals(1_000_000_000L, body.get("max_bytes")); assertEquals(250_000_000L, body.get("max_compressed_bytes"));
         assertEquals("DEFAULT", body.get("source"));
         assertEquals(Map.of("max_rows", 10_000_000L, "max_bytes", 1_000_000_000L, "max_compressed_bytes", 250_000_000L,
-            "value_set_retention_days", 90, "removal_retention_days", 400), body.get("defaults"));
-        assertEquals(Map.of("min_rows", 100_000L, "max_rows", 20_000_000L, "min_bytes", 10_000_000L, "max_bytes", 1_000_000_000L,
-            "min_value_set_retention_days", 1, "max_value_set_retention_days", 90,
-            "min_removal_retention_days", 100, "max_removal_retention_days", 800), body.get("bounds"));
+            "value_set_retention_days", 90, "removal_retention_days", 400,
+            "unattributable_tolerance_bp", 0, "value_set_max_entries", 200, "min_value_set_days", 30), body.get("defaults"));
+        assertEquals(Map.ofEntries(Map.entry("min_rows", 100_000L), Map.entry("max_rows", 20_000_000L), Map.entry("min_bytes", 10_000_000L),
+            Map.entry("max_bytes", 1_000_000_000L), Map.entry("min_value_set_retention_days", 1), Map.entry("max_value_set_retention_days", 90),
+            Map.entry("min_removal_retention_days", 100), Map.entry("max_removal_retention_days", 800),
+            Map.entry("min_unattributable_tolerance_bp", 0), Map.entry("max_unattributable_tolerance_bp", 10_000),
+            Map.entry("min_value_set_max_entries", 10), Map.entry("max_value_set_max_entries", 1000),
+            Map.entry("min_min_value_set_days", 7), Map.entry("max_min_value_set_days", 90)), body.get("bounds"));
         assertEquals(90, body.get("value_set_retention_days")); assertEquals(400, body.get("removal_retention_days")); assertEquals("DEFAULT", body.get("retention_source"));
         assertNull(body.get("updated_at")); assertEquals(true, body.get("can_set"));
     }
@@ -95,6 +99,24 @@ class RuleUsageLedgerSettingsControllerTest {
         assertEquals(clock.instant().toString(), body.get("updated_at"));
         assertEquals(java.util.List.of("synthetic-actor:2000000:50000000:90:400"), store.writes, "the signed-in actor reaches the audited write");
         assertEquals(2_000_000L, body(controller.read(request(false))).get("max_rows"));
+    }
+
+    @Test void theEvidenceThresholdsAreWrittenAndAnAboveRetentionMinimumIsA400WithItsNamedCode() {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("unattributable_tolerance_bp", 250); body.put("value_set_max_entries", 400); body.put("min_value_set_days", 21);
+        var ok = controller.write(body, request(false));
+        assertEquals(200, ok.getStatusCode().value());
+        assertEquals(250, body(ok).get("unattributable_tolerance_bp")); assertEquals("SETTING", body(ok).get("evidence_source"));
+        assertEquals(java.util.List.of("250:400:21"), store.evidenceWrites, "the signed-in actor's write carries the three thresholds");
+        var tooMany = new LinkedHashMap<String, Object>();
+        tooMany.put("value_set_retention_days", 14); tooMany.put("min_value_set_days", 30);
+        var refused = controller.write(tooMany, request(false));
+        assertEquals(400, refused.getStatusCode().value());
+        assertTrue(((String) body(refused).get("error")).startsWith("MIN_VALUE_SET_DAYS_ABOVE_RETENTION"));
+        var outside = new LinkedHashMap<String, Object>();
+        outside.put("unattributable_tolerance_bp", 10_001);
+        assertTrue(((String) body(controller.write(outside, request(false))).get("error")).startsWith("INVALID_UNATTRIBUTABLE_TOLERANCE_BP"));
+        assertEquals(1, store.writes.size(), "a refused write changes nothing");
     }
 
     @Test void eitherKeyAloneIsAccepted() {

@@ -15,7 +15,7 @@ import java.util.Set;
  *
  * <p>A rule is a candidate only when its permissiveness verdict is High (I6, PO 2026-10-20) and its ledger state is {@link
  * LedgerState#LOGGED}: {@code UNKNOWN}, {@code NOT_AUDITABLE}, {@code NOT_LOGGED}, {@code LOG_UNKNOWN} and {@code ASA} never
- * produce I14 (ROU-L9). Per cell (source, destination, service): fewer than {@link #MIN_VALUE_SET_DAYS} days of observed values is
+ * produce I14 (ROU-L9). Per cell (source, destination, service): fewer than the minimum days (default {@link #MIN_VALUE_SET_DAYS}, an operator setting) of observed values is
  * "under observation", never an insight; any set that was too diverse to keep inside the window makes the cell "too diverse"
  * (UNKNOWN, no proposal); otherwise the proposal is the existing objects that cover the observed values (design 6.2 step 2, greedy,
  * only objects inside the cell and strictly narrower than it), then the smallest prefixes or port ranges for what no object
@@ -31,10 +31,10 @@ final class PolicyInsightsObservedNarrower {
 
     static final String TYPE = "I14", GRADE = "SUPPORTED";
     /**
-     * Distinct days of observed values a cell needs before a proposal is offered. Provisional default (the amendment names the 90-day
-     * window and no minimum); a runtime setting is a follow-up that needs a guarded allowlist edit.
+     * Distinct days of observed values a cell needs before a proposal is offered: the default of the operator setting
+     * {@code min_value_set_days} ({@link LedgerEvidenceThresholds}, ROU-L9); the evaluation takes the stored value as a parameter.
      */
-    static final int MIN_VALUE_SET_DAYS = 30;
+    static final int MIN_VALUE_SET_DAYS = LedgerEvidenceThresholds.DEFAULT_MIN_VALUE_SET_DAYS;
     /** The window of the observed value sets in days (D15). */
     static final int WINDOW_DAYS = com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.VALUE_SET_RETENTION_DAYS;
     /** Design 6.2 step 5: a cell is replaced by at most this many entries (the default of the per-proposal setting). */
@@ -50,8 +50,8 @@ final class PolicyInsightsObservedNarrower {
     static boolean isWindowSentence(String text) { return text.matches("Observed on [0-9]{1,3} days of the last " + WINDOW_DAYS + "\\."); }
 
     /** Why a package says "not evaluated" for some rules (closed texts; the package's counts say how many rules). */
-    static final String UNDER_OBSERVATION_REASON = "These High-permissiveness rules have fewer than " + MIN_VALUE_SET_DAYS
-        + " days of observed values in the usage ledger; observed-narrower is not evaluated yet (under observation).";
+    static final String UNDER_OBSERVATION_REASON = "These High-permissiveness rules have fewer days of observed values in the usage ledger"
+        + " than the minimum set for observed-narrower; observed-narrower is not evaluated yet (under observation).";
     static final String TOO_DIVERSE_REASON = "The observed values of these rules were too diverse to keep, or included flows the ledger cannot match,"
         + " on some day of the window; no narrowing is proposed.";
     static final String TOO_DIVERSE_TO_REPLACE_REASON = "The observed values of these rules need more than " + MAX_REPLACEMENT_RULES
@@ -142,10 +142,15 @@ final class PolicyInsightsObservedNarrower {
     }
 
     static Result evaluate(RuleFacts rule) {
+        return evaluate(rule, MIN_VALUE_SET_DAYS);
+    }
+
+    /** {@link #evaluate(RuleFacts)} with the minimum days of the operator setting. */
+    static Result evaluate(RuleFacts rule, int minValueSetDays) {
         if (rule == null) throw new IllegalArgumentException("rule is required");
         if (!"High".equals(rule.permissiveness()) || rule.state() != LedgerState.LOGGED) return Result.NONE;
         List<CellResult> cells = new ArrayList<>();
-        for (CellFacts cell : rule.cells()) cells.add(evaluate(cell));
+        for (CellFacts cell : rule.cells()) cells.add(evaluate(cell, minValueSetDays));
         List<CellResult> narrowable = cells.stream().filter(c -> c.state() == CellState.NARROWABLE).toList();
         if (!narrowable.isEmpty()) {
             int days = narrowable.stream().mapToInt(CellResult::observedDays).min().orElse(0);
@@ -158,9 +163,9 @@ final class PolicyInsightsObservedNarrower {
         return Result.NONE;
     }
 
-    private static CellResult evaluate(CellFacts cell) {
+    private static CellResult evaluate(CellFacts cell, int minValueSetDays) {
         if (!cell.cellResolved()) return result(cell, CellState.CELL_NOT_RESOLVED, 0);
-        if (cell.observedDays() < MIN_VALUE_SET_DAYS) return result(cell, CellState.UNDER_OBSERVATION, 0);
+        if (cell.observedDays() < minValueSetDays) return result(cell, CellState.UNDER_OBSERVATION, 0);
         if (cell.tooDiverse()) return result(cell, CellState.TOO_DIVERSE, 0);
         List<Range> universe = cell.any() ? List.of(new Range(0, cell.dimension() == Dimension.SERVICE ? SERVICE_MAX : ADDRESS_MAX)) : cell.content();
         // Never wider than the cell: what was observed outside the cell's current content is dropped (an older, wider cell).

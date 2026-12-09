@@ -138,10 +138,14 @@ class RouLedgerSettingsServiceTest {
     @Test void theReadAnswerHasTheDefaultsAndTheBounds() {
         var read = service.read();
         assertEquals(Map.of("max_rows", 10_000_000L, "max_bytes", 1_000_000_000L, "max_compressed_bytes", 250_000_000L,
-            "value_set_retention_days", 90, "removal_retention_days", 400), read.get("defaults"));
-        assertEquals(Map.of("min_rows", 100_000L, "max_rows", 20_000_000L, "min_bytes", 10_000_000L, "max_bytes", 1_000_000_000L,
-            "min_value_set_retention_days", 1, "max_value_set_retention_days", 90,
-            "min_removal_retention_days", 100, "max_removal_retention_days", 800), read.get("bounds"));
+            "value_set_retention_days", 90, "removal_retention_days", 400,
+            "unattributable_tolerance_bp", 0, "value_set_max_entries", 200, "min_value_set_days", 30), read.get("defaults"));
+        assertEquals(Map.ofEntries(Map.entry("min_rows", 100_000L), Map.entry("max_rows", 20_000_000L), Map.entry("min_bytes", 10_000_000L),
+            Map.entry("max_bytes", 1_000_000_000L), Map.entry("min_value_set_retention_days", 1), Map.entry("max_value_set_retention_days", 90),
+            Map.entry("min_removal_retention_days", 100), Map.entry("max_removal_retention_days", 800),
+            Map.entry("min_unattributable_tolerance_bp", 0), Map.entry("max_unattributable_tolerance_bp", 10_000),
+            Map.entry("min_value_set_max_entries", 10), Map.entry("max_value_set_max_entries", 1000),
+            Map.entry("min_min_value_set_days", 7), Map.entry("max_min_value_set_days", 90)), read.get("bounds"));
         assertEquals("DEFAULT", read.get("source"));
         assertEquals(90, read.get("value_set_retention_days")); assertEquals(400, read.get("removal_retention_days"));
         assertEquals("DEFAULT", read.get("retention_source"));

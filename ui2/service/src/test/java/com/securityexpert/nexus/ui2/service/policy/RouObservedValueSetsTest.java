@@ -129,6 +129,20 @@ class RouObservedValueSetsTest {
         assertEquals(0, over.get(0).entryCount());
     }
 
+    @Test void theCellCapIsTheOperatorSettingLoweredMakesTheSameFixtureTooDiverseRaisedKeepsIt() {
+        var traffic = traffic();
+        for (int i = 0; i < 12; i++) traffic.source.put(ip("198.51.100.0") + 2L * i, 1L);
+        var kept = RouObservedValueSets.build(Map.of("k", traffic), Set.of(), sealer(), 12).orElseThrow();
+        assertFalse(kept.get(0).tooDiverse(), "12 ranges at a cap of 12 are kept");
+        assertEquals(12, kept.get(0).entryCount());
+        var lowered = RouObservedValueSets.build(Map.of("k", traffic), Set.of(), sealer(), 11).orElseThrow();
+        assertTrue(lowered.get(0).tooDiverse(), "12 ranges over a cap of 11 are too diverse");
+        assertNull(lowered.get(0).sealed());
+        assertEquals(0, lowered.get(0).entryCount());
+        var raised = RouObservedValueSets.build(Map.of("k", traffic), Set.of(), sealer(), 1000).orElseThrow();
+        assertFalse(raised.get(0).tooDiverse());
+    }
+
     @Test void theSealedBytesNeverHoldAPlainEntry() {
         var traffic = traffic();
         traffic.source.put(ip("192.0.2.8"), 1L);

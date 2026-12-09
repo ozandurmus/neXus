@@ -857,7 +857,7 @@ public final class PolicyInsights {
             var f = item.finding();
             Map<String, Object> counter = new LinkedHashMap<>();
             counter.put("observedDays", f.observedDays()); counter.put("windowDays", f.windowDays());
-            counter.put("minValueSetDays", PolicyInsightsObservedNarrower.MIN_VALUE_SET_DAYS);
+            counter.put("minValueSetDays", narrower.minValueSetDays());
             counter.put("maxReplacementEntries", PolicyInsightsObservedNarrower.MAX_REPLACEMENT_RULES);
             List<Map<String, Object>> cells = new ArrayList<>();
             Map<String, Object> narrowTo = new LinkedHashMap<>();

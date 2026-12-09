@@ -82,8 +82,12 @@ final class PolicyInsightsObservedNarrowerFacts {
      * The findings; whether the ledger could not be read (then no item is returned); and the closed reasons I14 is not evaluated
      * for some rules, each with the number of rules it holds (ordered). An empty item list alone means "evaluated, nothing found".
      */
-    record Result(List<Item> items, boolean unreadable, Map<String, Integer> notEvaluable) {
+    record Result(List<Item> items, boolean unreadable, Map<String, Integer> notEvaluable, int minValueSetDays) {
         static final Result NONE = new Result(List.of(), false, Map.of());
+        /** A result at the default minimum days. */
+        Result(List<Item> items, boolean unreadable, Map<String, Integer> notEvaluable) {
+            this(items, unreadable, notEvaluable, PolicyInsightsObservedNarrower.MIN_VALUE_SET_DAYS);
+        }
         Result {
             items = List.copyOf(items);
             notEvaluable = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(notEvaluable));
@@ -96,6 +100,12 @@ final class PolicyInsightsObservedNarrowerFacts {
      */
     static Result build(PolicySnapshot snapshot, Set<String> highRuleIds, Ledger ledger, Supplier<Optional<ObservedValueSetSealer>> sealers,
             RuleKeys keys, LocalDate today) {
+        return build(snapshot, highRuleIds, ledger, sealers, keys, today, PolicyInsightsObservedNarrower.MIN_VALUE_SET_DAYS);
+    }
+
+    /** {@link #build(PolicySnapshot, Set, Ledger, Supplier, RuleKeys, LocalDate)} with the minimum covered days of the operator setting. */
+    static Result build(PolicySnapshot snapshot, Set<String> highRuleIds, Ledger ledger, Supplier<Optional<ObservedValueSetSealer>> sealers,
+            RuleKeys keys, LocalDate today, int minValueSetDays) {
         var meta = snapshot.metadata();
         if (!PolicyInsights.VENDORS.contains(meta.vendor()) || highRuleIds.isEmpty()) return Result.NONE;
         record Keyed(PolicySnapshot.Rule rule, String key) {}
@@ -125,14 +135,14 @@ final class PolicyInsightsObservedNarrowerFacts {
             for (Keyed k : keyed) {
                 // A key two rules of the snapshot share cannot be told apart: neither rule gives an I14 (the writer drops it from both).
                 if (occurrences.get(k.key()) > 1) continue;
-                judge(snapshot, k.rule(), k.key(), ledger, sealers, uploadDays, from, today, expansion, items, reasons);
+                judge(snapshot, k.rule(), k.key(), ledger, sealers, uploadDays, from, today, expansion, items, reasons, minValueSetDays);
             }
         } catch (RuntimeException unreadable) {
             // A failed read gives no findings at all: partial items next to a failure would read as a complete answer.
-            return new Result(List.of(), true, Map.of());
+            return new Result(List.of(), true, Map.of(), minValueSetDays);
         }
         if (keyless > 0) reasons.merge(PolicyInsightsObservedNarrower.RULE_KEY_MISSING, keyless, Integer::sum);
-        return new Result(items, false, ordered(reasons));
+        return new Result(items, false, ordered(reasons), minValueSetDays);
     }
 
     private static final List<String> ORDER = List.of(PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
@@ -147,7 +157,7 @@ final class PolicyInsightsObservedNarrowerFacts {
 
     private static void judge(PolicySnapshot snapshot, PolicySnapshot.Rule rule, String key, Ledger ledger,
             Supplier<Optional<ObservedValueSetSealer>> sealers, Supplier<Map<String, LocalDate>> uploadDays, LocalDate from, LocalDate today,
-            Expansion expansion, List<Item> items, Map<String, Integer> reasons) {
+            Expansion expansion, List<Item> items, Map<String, Integer> reasons, int minValueSetDays) {
         String scope = snapshot.metadata().id();
         List<CoverageRow> coverage = ledger.coverage(scope, key);
         if (coverage == null || coverage.isEmpty()) { count(reasons, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON); return; }
@@ -159,7 +169,7 @@ final class PolicyInsightsObservedNarrowerFacts {
         }
         // NOT_LOGGED and LOG_UNKNOWN never produce I14 (ROU-L5, ROU-L9): nothing is proposed from a log that may not exist.
         if (latest.word() == CoverageWord.NOT_LOGGED || latest.word() == CoverageWord.LOG_UNKNOWN) return;
-        if (coveredDays.size() < PolicyInsightsObservedNarrower.MIN_VALUE_SET_DAYS) { count(reasons, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON); return; }
+        if (coveredDays.size() < minValueSetDays) { count(reasons, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON); return; }
         List<StoredValueSet> stored = ledger.valueSets(scope, key);
         Opened opened;
         try {
@@ -170,7 +180,7 @@ final class PolicyInsightsObservedNarrowerFacts {
         }
         List<CellFacts> cells = new ArrayList<>();
         for (Dimension dimension : Dimension.values()) cells.add(cell(snapshot, rule, dimension, opened, expansion));
-        var result = PolicyInsightsObservedNarrower.evaluate(new RuleFacts(key, "High", LedgerState.LOGGED, cells));
+        var result = PolicyInsightsObservedNarrower.evaluate(new RuleFacts(key, "High", LedgerState.LOGGED, cells), minValueSetDays);
         switch (result.kind()) {
             case FINDING -> items.add(new Item(rule.id(), result.finding()));
             case UNDER_OBSERVATION -> count(reasons, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON);

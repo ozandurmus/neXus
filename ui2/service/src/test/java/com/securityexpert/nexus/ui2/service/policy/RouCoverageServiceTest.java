@@ -227,6 +227,47 @@ class RouCoverageServiceTest {
     }
 
     @Test
+    void theToleranceIsTheOperatorSettingAtZeroOneRowDegradesAboveTheRatioNotAndExactlyAtItNot() {
+        // 1 of 400 rows (0.25 %): tolerance 0 is today's behaviour, the day is DEGRADED.
+        var zero = new Fake();
+        zero.upload(DAY, List.of("dev-1", "dev-2"), 400, 1);
+        toleranceService(zero, () -> 0).recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.DEGRADED, word(zero, DAY, "uid-a"));
+        // The tolerance above the measured ratio (50 bp = 0.5 % > 0.25 %): not degraded.
+        var above = new Fake();
+        above.upload(DAY, List.of("dev-1", "dev-2"), 400, 1);
+        toleranceService(above, () -> 50).recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.COVERED, word(above, DAY, "uid-a"));
+        // Exactly at the ratio (25 bp = 0.25 %): not above it, so not degraded; one more row is.
+        var exact = new Fake();
+        exact.upload(DAY, List.of("dev-1", "dev-2"), 400, 1);
+        toleranceService(exact, () -> 25).recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.COVERED, word(exact, DAY, "uid-a"), "a share exactly at the tolerance is not above it");
+        var over = new Fake();
+        over.upload(DAY, List.of("dev-1", "dev-2"), 400, 2);
+        toleranceService(over, () -> 25).recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.DEGRADED, word(over, DAY, "uid-a"));
+    }
+
+    @Test
+    void aChangedSettingAppliesToTheNextRecomputeOfTheSameServiceInstance() {
+        var fake = new Fake();
+        fake.upload(DAY, List.of("dev-1", "dev-2"), 100, 4);
+        int[] tolerance = {0};
+        var service = toleranceService(fake, () -> tolerance[0]);
+        service.recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.DEGRADED, word(fake, DAY, "uid-a"));
+        tolerance[0] = 400;
+        assertEquals(CoverageWord.DEGRADED, word(fake, DAY, "uid-a"), "a stored day is never rewritten by the setting alone");
+        service.recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.COVERED, word(fake, DAY, "uid-a"), "4 of 100 rows at a 4 % tolerance is not above it");
+    }
+
+    private static RouCoverageService toleranceService(Fake fake, java.util.function.IntSupplier toleranceBp) {
+        return new RouCoverageService(fake.port(), id -> Optional.of(SNAPSHOT), (id, from, to) -> List.of(), TABLE, toleranceBp);
+    }
+
+    @Test
     void theBasisIsInForceFromTheCollectionDayAndNearestBefore() {
         var fake = new Fake();
         LocalDate before = LocalDate.parse("2026-10-15");

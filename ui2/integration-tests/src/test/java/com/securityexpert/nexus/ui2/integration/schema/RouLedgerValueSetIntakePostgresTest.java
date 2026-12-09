@@ -125,7 +125,8 @@ class RouLedgerValueSetIntakePostgresTest {
         assertEquals(Outcome.ACCEPTED, first.outcome());
         assertTrue(first.valueSetsStored());
         var stored = repo.valueSets(POLICY, key());
-        assertEquals(List.of(Cell.DESTINATION, Cell.SERVICE, Cell.SOURCE), stored.stream().map(s -> s.cell()).sorted().toList());
+        // Sort by name: Cell.sorted() would order by enum ordinal (SOURCE, DESTINATION, SERVICE), not alphabetically.
+        assertEquals(List.of(Cell.DESTINATION, Cell.SERVICE, Cell.SOURCE), stored.stream().map(s -> s.cell()).sorted(java.util.Comparator.comparing(Cell::name)).toList());
         var source = stored.stream().filter(s -> s.cell() == Cell.SOURCE).findFirst().orElseThrow();
         assertFalse(source.tooDiverse());
         assertEquals(2, source.entryCount());
