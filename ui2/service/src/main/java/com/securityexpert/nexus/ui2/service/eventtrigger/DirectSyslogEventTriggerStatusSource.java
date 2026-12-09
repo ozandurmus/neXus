@@ -34,8 +34,9 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProf
  *
  * <p>Read-only. A plain syslog source has no heartbeat, so its liveness is at best {@code PASSIVE_NO_HEARTBEAT} (never green);
  * the existing {@link EventSourceLivenessClassifier} turns observed drops into {@code DEGRADED}. Counts are frames since the pod
- * started, kept in memory; with no receiver (no dedupe key) they are {@code null}, not zero. No units are tracked here and no
- * traffic counters are published (the unit scope store is a later lane). An unreadable store throws, which the status service
+ * started, kept in memory; with no receiver (no dedupe key) they are {@code null}, not zero. No units are tracked here (the unit
+ * scope store is a later lane). Traffic counters are published from the receiver: frames of unenrolled senders by address
+ * class and the frames the rate cap, the queue and the flood fuse refused, since the receiver started; no address is kept. An unreadable store throws, which the status service
  * reports as UNKNOWN.</p>
  */
 public final class DirectSyslogEventTriggerStatusSource implements EventTriggerStatusSource {
@@ -139,7 +140,15 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
 
     @Override
     public Optional<TrafficCounters> traffic() {
-        return Optional.empty();
+        // No receiver (no dedupe key) = not measured: empty, never a zero count.
+        return service.runtime().trafficTotals().map(totals -> new TrafficCounters(
+                totals.countedSince(),
+                totals.unenrolledRfc1918(),
+                totals.unenrolledOtherIpv4(),
+                totals.unenrolledIpv6(),
+                totals.refusedRateLimited(),
+                totals.refusedQueueFull(),
+                totals.refusedFloodFuse()));
     }
 
     @Override

@@ -39,7 +39,7 @@ final class EventTriggerCli {
     }
 
     static void printUsage() {
-        System.out.println("  event-trigger-status                           Operations > Event trigger: kill switch, the direct syslog receiver (setting, listening, problem), enrolled sources (last event, counts since pod start)");
+        System.out.println("  event-trigger-status                           Operations > Event trigger: kill switch, the direct syslog receiver (setting, listening, problem), enrolled sources (last event, counts since pod start), unenrolled and refused traffic counts");
         System.out.println("  event-trigger-receiver transport=UDP|TCP|NONE [port=N] reason=<text>   security_admin: the direct Check Point syslog listener (NONE = not listening; applies at once; audited)");
         System.out.println("  event-trigger-limits                           Operations > Event trigger: the receiver's rate caps (per-source and global rate per second and burst): stored, in force, ceilings");
         System.out.println("  event-trigger-limits-set [per_source_rate_per_sec=N] [per_source_burst=N] [global_rate_per_sec=N] [global_burst=N] reason=<text>   security_admin: tighten the receiver's rate caps (never above the shipped values; applies at once; audited)");

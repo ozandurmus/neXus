@@ -104,6 +104,7 @@ final class NexusSessionCli {
         System.out.println("                                                 never a secret); none = no login. A login needs STARTTLS on");
         System.out.println("  notifications-mail-mode [combined|per_type]    show or set notification.mail.mode: one combined alert mail per cycle and");
         System.out.println("                                                 recipient set (default), or one mail per notification type");
+        NotificationRoutesCli.printUsage();
         System.out.println("  ldap                                           LDAP (Active Directory) settings; never the bind password");
         System.out.println("  ldap-set <settings.json> [--password-file <f>] save LDAP settings; the bind password is prompted");
         System.out.println("                                                 (blank keeps the stored one for the same servers)");
@@ -262,10 +263,7 @@ final class NexusSessionCli {
                 case "saml" -> print(call("GET", SAML_SETTINGS, null));
                 case "saml-set" -> samlSet(args);
                 case "saml-off" -> print(call("PUT", SAML_SETTINGS, "{\"enabled\":false}"));
-                case "notifications-test" -> {
-                    require(args, 2, "notifications-test <syslog|mail>");
-                    yield print(call("POST", "/api/v2/config/notifications/test-" + ("mail".equals(args[1]) ? "mail" : "syslog"), "{}"));
-                }
+                case "notifications-routes", "notifications-route", "notifications-test" -> new NotificationRoutesCli(this).run(args);
                 case "backups" -> print(call("GET", args.length > 1 ? "/devices/" + args[1] + "/backups" : "/backups", null));
                 case "backup-run" -> {
                     require(args, 3, "backup-run <deviceId> <reason> [backup|snapshot]");

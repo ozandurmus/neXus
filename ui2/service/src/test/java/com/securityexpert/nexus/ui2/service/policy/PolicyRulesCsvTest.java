@@ -14,6 +14,7 @@ import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 
 /**
@@ -23,6 +24,8 @@ import java.util.*;
  */
 class PolicyRulesCsvTest {
     static final String NOW = "2026-11-30T08:00:00Z";
+    /** The 22 counter columns and the three schedule columns (the file without a ledger). */
+    static final String FILE_HEADER = PolicyRulesCsv.HEADER + PolicyRulesCsv.SCHEDULE_HEADER;
     final ObjectMapper mapper = new ObjectMapper();
     final TopologyNamePseudonymizer names = new TopologyNamePseudonymizer(new byte[32]);
     final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker(new byte[32]);
@@ -72,9 +75,10 @@ class PolicyRulesCsvTest {
     @Test void checkPointFileHasTheHeaderAndOneRowPerRuleWithEveryCellNamed() {
         String csv = text(query.rulesCsv(checkPoint(), "", false, "", 90, "", ""));
         var rows = lines(csv);
-        assertEquals(PolicyRulesCsv.HEADER.trim(), rows.get(0));
+        assertEquals(FILE_HEADER, rows.get(0));
         assertEquals(5, rows.size());
-        assertEquals(22, PolicyRulesCsv.HEADER.trim().split(",").length);
+        assertEquals(25, FILE_HEADER.split(",").length);
+        assertEquals(22, PolicyRulesCsv.HEADER.split(",").length, "the counter columns did not move");
         var one = cells(rows.get(1));
         assertEquals("POLICY-PLANT-ALPHA", one.get(0));
         assertEquals("1", one.get(1));
@@ -141,7 +145,7 @@ class PolicyRulesCsvTest {
         for (String plant : List.of("HOST-PLANT-ALPHA", "COMMENT-PLANT-ONE", "USER-PLANT-DELTA", "POLICY-PLANT-ALPHA")) assertTrue(raw.contains(plant), plant);
         var rows = lines(masked);
         assertEquals(5, rows.size(), "one row per rule, as for the unmasked file");
-        assertEquals(PolicyRulesCsv.HEADER.trim(), rows.get(0));
+        assertEquals(FILE_HEADER, rows.get(0));
         assertEquals("Withheld in AIView", cells(rows.get(1)).get(17), "comments are withheld, as the list withholds them");
         assertEquals("12", cells(rows.get(1)).get(18), "counts are evidence, not identity");
         assertEquals(cells(rows.get(1)).get(6).split(" \\| ").length, 2);
@@ -195,11 +199,11 @@ class PolicyRulesCsvTest {
         assertTrue(rules > 3);
         String raw = text(query.rulesCsv(asa, "", false, "", 90, "", ""));
         var rows = lines(raw);
-        assertEquals(PolicyRulesCsv.HEADER.trim(), rows.get(0));
+        assertEquals(FILE_HEADER, rows.get(0));
         assertEquals(rules + 1, rows.size());
         for (String row : rows.subList(1, rows.size())) {
             var cells = cells(row);
-            assertEquals(22, cells.size(), row);
+            assertEquals(25, cells.size(), row);
             assertEquals("UNKNOWN", cells.get(18), "ASA hit counters are not collected: UNKNOWN, never 0");
             assertEquals("UNKNOWN", cells.get(19));
             assertFalse(cells.get(5).isEmpty());
@@ -258,7 +262,7 @@ class PolicyRulesCsvTest {
 
     // ---------------------------------------------------------------------------------------------------------------- seen in logs (usage ledger)
 
-    static final int LEDGER_FIRST = 22, LEDGER_COLUMNS = 11;
+    static final int LEDGER_FIRST = 22, LEDGER_COLUMNS = 11, SCHEDULE_COLUMNS = 3;
     static final String LEDGER_HEADER_TEXT = "Seen in logs state,Seen in logs last day (UTC),Seen in logs first day (UTC),Log days with traffic,"
         + "Log flows counted,Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only";
 
@@ -301,14 +305,14 @@ class PolicyRulesCsvTest {
     static String ledgerFile(PolicyQueryService service, PolicySnapshot snapshot, boolean masked, java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
         return text(service.rulesCsv(snapshot, "", masked, "", 90, "", "", ledger));
     }
-    static List<String> ledgerCellsOf(String line) { var cells = parse(line); return cells.subList(LEDGER_FIRST, cells.size()); }
+    static List<String> ledgerCellsOf(String line) { var cells = parse(line); return cells.subList(LEDGER_FIRST, LEDGER_FIRST + LEDGER_COLUMNS); }
 
     @Test void theLedgerColumnsFollowTheCountersAndEveryStateHasItsCells() {
         String csv = ledgerFile(query, checkPoint(), false, ids -> fourStates());
         var rows = lines(csv);
-        assertEquals(PolicyRulesCsv.HEADER + "," + LEDGER_HEADER_TEXT, rows.get(0), "the counter header is unchanged and the ledger header is appended");
-        assertEquals(LEDGER_FIRST + LEDGER_COLUMNS, parse(rows.get(0)).size());
-        for (String row : rows.subList(1, rows.size())) assertEquals(LEDGER_FIRST + LEDGER_COLUMNS, parse(row).size(), row);
+        assertEquals(PolicyRulesCsv.HEADER + "," + LEDGER_HEADER_TEXT + PolicyRulesCsv.SCHEDULE_HEADER, rows.get(0), "the counter header is unchanged, the ledger header follows and the schedule columns close the file");
+        assertEquals(LEDGER_FIRST + LEDGER_COLUMNS + SCHEDULE_COLUMNS, parse(rows.get(0)).size());
+        for (String row : rows.subList(1, rows.size())) assertEquals(LEDGER_FIRST + LEDGER_COLUMNS + SCHEDULE_COLUMNS, parse(row).size(), row);
         // The counters did not move and are not merged with the ledger.
         assertEquals("12", parse(rows.get(1)).get(18));
         assertEquals("UNKNOWN", parse(rows.get(2)).get(18));
@@ -338,10 +342,10 @@ class PolicyRulesCsvTest {
         }
     }
 
-    @Test void theOldOverloadStillWritesTheTwentyTwoCounterColumnsOnly() {
+    @Test void theOldOverloadStillWritesTheTwentyTwoCounterColumnsAndTheThreeScheduleColumnsOnly() {
         var rows = lines(text(query.rulesCsv(checkPoint(), "", false, "", 90, "", "")));
-        assertEquals(22, parse(rows.get(0)).size());
-        for (String row : rows) assertEquals(22, parse(row).size());
+        assertEquals(22 + SCHEDULE_COLUMNS, parse(rows.get(0)).size());
+        for (String row : rows) assertEquals(22 + SCHEDULE_COLUMNS, parse(row).size());
         assertFalse(rows.get(0).contains("Seen in logs"));
     }
 
@@ -435,5 +439,100 @@ class PolicyRulesCsvTest {
         var spied = spy(service);
         doReturn(Optional.of(snapshot)).when(spied).find("p1");
         return new PolicyController(spied, new PolicyBulkhead(), new PolicyHygieneFleetSummary(spied), null, view);
+    }
+
+    // ---- the schedule judgement columns (PO 2026-12-01 decision 8, "print 'as of'") ----
+    static final Instant FIXED = Instant.parse(NOW);
+    static final List<String> SCHEDULE_NAMES = List.of("Schedule days left", "Schedule time zone known", "Schedule evaluated at");
+    final PolicyQueryService fixedQuery = new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips, java.time.Clock.fixed(FIXED, java.time.ZoneOffset.UTC));
+
+    static String endsIn(int days) { return FIXED.plus(days, java.time.temporal.ChronoUnit.DAYS).toString(); }
+    /** Rules by schedule: five days, recurring weekdays, five and three days, no zone, and no schedule at all; every date comes from the fixed clock. */
+    PolicySnapshot scheduled() {
+        Map<String, PolicyObject> objects = objects();
+        objects.put("t-five", new PolicyObject("t-five", "SCHEDULE-PLANT-FIVE", "time", List.of(), List.of(), "RESOLVED", new PolicySchedule("one-time", null, endsIn(5), List.of(), "UTC", true)));
+        objects.put("t-three", new PolicyObject("t-three", "SCHEDULE-PLANT-THREE", "time", List.of(), List.of(), "RESOLVED", new PolicySchedule("one-time", null, endsIn(3), List.of(), "UTC", true)));
+        objects.put("t-rec", new PolicyObject("t-rec", "SCHEDULE-PLANT-WEEKDAYS", "time", List.of(), List.of(), "RESOLVED",
+            new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(1, 2, 3, 4, 5), List.of(), "08:00", "18:00", List.of())), "UTC", true)));
+        objects.put("t-nozone", new PolicyObject("t-nozone", "SCHEDULE-PLANT-NOZONE", "time", List.of(), List.of(), "RESOLVED",
+            new PolicySchedule("one-time", null, FIXED.plus(2, java.time.temporal.ChronoUnit.DAYS).toString().replace("Z", ""), List.of(), null, false)));
+        var five = rule("s1", 1, "Rule PLANT five", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of("time", List.of("t-five")));
+        var recurring = rule("s2", 2, "Rule PLANT recurring", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of("time", List.of("t-rec")));
+        var two = rule("s3", 3, "Rule PLANT two alternatives", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of("time", List.of("t-five", "t-three")));
+        var mixed = rule("s4", 4, "Rule PLANT mixed", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of("time", List.of("t-five", "t-rec")));
+        var none = rule("s5", 5, "Rule PLANT none", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of("time", List.of("any")));
+        var nozone = rule("s6", 6, "Rule PLANT no zone", true, cell("host-a"), "Accept", "", hits(1L, null), Map.of("time", List.of("t-nozone")));
+        var metadata = new Metadata("p1", "s1", "MGR-PLANT-01", "CP", "c1", "DOM-PLANT-01", "POLICY-PLANT-ALPHA", NOW, "a1", List.of());
+        return new PolicySnapshot(metadata, List.of(new Section("sec1", "SECTION-PLANT-ONE", "CP access layer", null, List.of(five, recurring, two, mixed, none, nozone))), objects);
+    }
+    static List<String> scheduleTail(String line) { var cells = parse(line); return cells.subList(cells.size() - 3, cells.size()); }
+
+    @Test void theFileEndsWithTheThreeScheduleColumnsWithAndWithoutTheLedger() {
+        var without = parse(lines(text(fixedQuery.rulesCsv(scheduled(), "", false, "", 90, "", ""))).get(0));
+        assertEquals(SCHEDULE_NAMES, without.subList(without.size() - 3, without.size()));
+        assertEquals("Evidence collected at", without.get(21), "no existing column moved");
+        var with = parse(lines(ledgerFile(fixedQuery, scheduled(), false, ids -> List.of())).get(0));
+        assertEquals(SCHEDULE_NAMES, with.subList(with.size() - 3, with.size()));
+        assertEquals("Rule identified by name only", with.get(with.size() - 4), "the ledger block is unchanged and ends right before the schedule columns");
+        assertEquals(22 + LEDGER_COLUMNS + 3, with.size());
+    }
+
+    @Test void daysLeftComeFromTheJudgementPerAlternativeAndTheInstantIsTheRequestsOne() {
+        var rows = lines(text(fixedQuery.rulesCsv(scheduled(), "", false, "", 90, "", "")));
+        assertEquals(7, rows.size());
+        assertEquals(List.of("5", "YES", NOW), scheduleTail(rows.get(1)), "a one-time schedule ending in five days");
+        assertEquals(List.of("", "YES", NOW), scheduleTail(rows.get(2)), "a recurring schedule has no days left, never 0");
+        assertEquals(List.of("5 | 3", "YES | YES", NOW), scheduleTail(rows.get(3)), "two alternatives, in the order of the Schedule cell");
+        assertEquals(List.of("5 | ", "YES | YES", NOW), scheduleTail(rows.get(4)), "an alternative that is not expiring has an empty place");
+        assertEquals(List.of("", "", ""), scheduleTail(rows.get(5)), "no schedule, nothing to judge: empty, not UNKNOWN");
+        assertEquals(List.of("2", "NO", NOW), scheduleTail(rows.get(6)), "an unknown device time zone is said");
+        assertEquals(cells(rows.get(1)).get(14).split(" \\| ").length, 1);
+        assertEquals(2, cells(rows.get(3)).get(14).split(" \\| ").length, "the Schedule cell has the same alternatives as the new cells");
+        for (String row : rows.subList(1, 5)) assertEquals(NOW, scheduleTail(row).get(2), "one instant on every row");
+        assertTrue(cells(rows.get(6)).get(14).contains("(device timezone unknown)"), "the existing zone label stays");
+    }
+
+    @Test void theScheduleStatusKeepsItsWordsAndNoClockIsReadByTheCsvClass() throws Exception {
+        var rows = lines(text(fixedQuery.rulesCsv(scheduled(), "", false, "", 90, "", "")));
+        assertEquals("active · expiring", cells(rows.get(1)).get(15));
+        assertEquals("active", cells(rows.get(2)).get(15));
+        var source = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyRulesCsv.java"));
+        assertFalse(source.contains("Instant.now") || source.contains("Clock"), "the instant arrives in the rule data");
+    }
+
+    @Test void aScheduleRuleWithoutAJudgementSaysUnknownThreeTimesAndANoScheduleRuleStaysEmpty() {
+        Map<String, Object> judged = new LinkedHashMap<>();
+        judged.put("metadata", Map.of("name", "POLICY-PLANT-ALPHA", "collectedAt", NOW));
+        Map<String, Object> bare = new LinkedHashMap<>(Map.of("id", "x1", "number", 1, "timeStatus", "active", "schedules", List.of(Map.of("kind", "one-time", "end", endsIn(5), "timezoneKnown", true, "timezone", "UTC"))));
+        Map<String, Object> noSchedule = new LinkedHashMap<>(Map.of("id", "x2", "number", 2, "timeStatus", "always"));
+        Map<String, Object> asked = new LinkedHashMap<>(bare); asked.put("id", "x3");
+        asked.put("scheduleStates", List.of(Map.of("status", "active", "expiring", true, "daysLeft", 5, "timezoneKnown", true, "asOf", NOW)));
+        Map<String, Object> noNumber = new LinkedHashMap<>(bare); noNumber.put("id", "x4");
+        noNumber.put("scheduleStates", List.of(Map.of("status", "active", "expiring", true, "timezoneKnown", true, "asOf", NOW)));
+        judged.put("sections", List.of(Map.of("name", "S", "rules", List.of(bare, noSchedule, asked, noNumber))));
+        var rows = lines(new String(PolicyRulesCsv.render(judged, 4, 100).body(), StandardCharsets.UTF_8));
+        assertEquals(List.of("UNKNOWN", "UNKNOWN", "UNKNOWN"), scheduleTail(rows.get(1)));
+        assertEquals(List.of("", "", ""), scheduleTail(rows.get(2)));
+        assertEquals(List.of("5", "YES", NOW), scheduleTail(rows.get(3)));
+        assertEquals(List.of("UNKNOWN", "YES", NOW), scheduleTail(rows.get(4)), "expiring with no number is UNKNOWN, never 0");
+        assertEquals(List.of("", "", ""), List.of(PolicyRulesCsv.scheduleCells(Map.of())));
+    }
+
+    @Test void aMaskedFileCarriesTheSameScheduleCells() {
+        var unmasked = lines(text(fixedQuery.rulesCsv(scheduled(), "", false, "", 90, "", "")));
+        var masked = lines(text(fixedQuery.rulesCsv(scheduled(), "", true, "", 90, "", "")));
+        for (int i = 1; i < unmasked.size(); i++) assertEquals(scheduleTail(unmasked.get(i)), scheduleTail(masked.get(i)), "row " + i);
+    }
+
+    @Test void theListBodyCarriesTheScheduleStatesOfTheRequestInstant() {
+        JsonNode body = mapper.valueToTree(fixedQuery.page(scheduled(), 0, "", false, "", 90, "", "").body());
+        var rules = body.path("sections").get(0).path("rules");
+        assertEquals(6, rules.size());
+        assertEquals(1, rules.get(0).path("scheduleStates").size());
+        assertEquals(2, rules.get(2).path("scheduleStates").size());
+        assertEquals(0, rules.get(4).path("scheduleStates").size());
+        assertEquals(FIXED.toString(), rules.get(0).path("scheduleStates").get(0).path("asOf").asText());
+        assertEquals(5, rules.get(0).path("scheduleStates").get(0).path("daysLeft").asInt());
+        assertTrue(rules.get(1).path("scheduleStates").get(0).path("daysLeft").isNull());
     }
 }

@@ -191,6 +191,11 @@ public final class DirectSyslogReceiverRuntime implements Closeable {
         return receiver == null ? Map.of() : receiver.unenrolledCounts();
     }
 
+    /** The refused and unenrolled traffic since the receiver started; empty when no receiver exists (not measured, never zero). */
+    public Optional<DirectSyslogReceiver.TrafficTotals> trafficTotals() {
+        return receiver == null ? Optional.empty() : Optional.of(receiver.trafficTotals());
+    }
+
     /** {@code false} when no receiver exists: counters are then not measured. */
     public boolean measuresCounters() {
         return receiver != null;
