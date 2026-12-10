@@ -597,6 +597,7 @@
     "verify_first_scheduled_mds_export_and_asa_saved_state__mds_export": "agent_operations",
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_mask_pins": "agent_operations",
     "policy_change_event_trigger__intake_security": "java_feature",
+    "policy_change_event_trigger__home_source_row": "java_feature",
     "policy_change_event_trigger__killswitch_panel": "java_feature",
     "policy_change_event_trigger__operator_status_view": "java_feature",
     "policy_change_event_trigger__collector_bounds": "java_feature",

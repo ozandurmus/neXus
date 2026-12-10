@@ -12,6 +12,7 @@ import { coverageAsSummaryBlock, parseEndedSchedules, parseGatewayCoverage, pars
 import { parseLogFindingsAttention, type LogFindingsAttention } from "./logFindingsAttention";
 import { parseLogPipelineAttention, type LogPipelineAttention } from "./logPipelineAttention";
 import { parseScriptRunsAttention, type ScriptRunsAttention } from "./scriptRunsAttention";
+import { parseEventFeedAttention, type EventFeedAttention } from "./eventFeedAttention";
 import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
 import { formatStamp } from "../../ui-kit/time";
 
@@ -83,6 +84,8 @@ const LOG_PIPELINE_ADMIN_HREF = q({ screen: "administration", tab: "platform", s
 const LOG_PIPELINE_ADMIN_LABEL = "Open Log detection pipeline";
 /** Operations > Automation and routes > Script execution (the leaf `operations-script-execution` of the nav model; the legacy address resolves to it). */
 const SCRIPTS_HREF = q({ screen: "operations", tab: "script-execution" });
+/** Operations > Fleet setup > Event trigger (the leaf `operations-event-trigger` of the nav model; the legacy address resolves to it). */
+const EVENT_FEED_HREF = q({ screen: "operations", tab: "event-trigger" });
 const LIFECYCLE_HREF = q({ screen: "inventory", view: "lifecycle" });
 /** The Lifecycle view narrowed to what the item names (`focus`: exploited, affected, licenses, live_patch); read by the Lifecycle screen. */
 const lifecycleHref = (focus: string) => q({ screen: "inventory", view: "lifecycle", focus });
@@ -92,9 +95,9 @@ export type RuleKey =
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
   | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind"
-  | "script-runs-runner" | "script-runs";
+  | "script-runs-runner" | "script-runs" | "event-feed-dead";
 
-export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns";
+export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns" | "eventfeed";
 
 interface RuleSpec {
   readonly rank: number;
@@ -143,6 +146,9 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // scripts whose latest finished run failed or timed out.
   "script-runs-runner": { rank: 22, severity: "serious", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution" },
   "script-runs": { rank: 22, severity: "serious", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution" },
+  // The policy-change event feed is configured but not delivering (rule 23): Review, an engineering default awaiting the Product Owner.
+  // One row, never split by vendor; scheduled collection stays the fallback and the row says so.
+  "event-feed-dead": { rank: 23, severity: "serious", module: "operations", plane: null, href: EVENT_FEED_HREF, linkLabel: "Open Event trigger" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -169,6 +175,8 @@ const UNKNOWN_SOURCE: Readonly<Record<SourceKey, RuleSpec & { readonly label: st
     label: "Log detection pipeline", what: "The log detection indexer state could not be read", detail: "chunks the indexer could not read, and an indexer that has stopped, are missing from this list" },
   scriptruns: { rank: 29, severity: "unknown", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution",
     label: "Script runs", what: "The script run state could not be read", detail: "enabled scripts whose latest run failed or timed out, and an unavailable script runner, are missing from this list" },
+  eventfeed: { rank: 30, severity: "unknown", module: "operations", plane: null, href: EVENT_FEED_HREF, linkLabel: "Open Event trigger",
+    label: "Event feed", what: "The event feed state could not be read", detail: "a receiver that is not listening, and enrolled event sources that are disconnected, stale or degraded, are missing from this list" },
 };
 
 /** What a read gave: its value, a refusal for this role, a failure, or "not read" (its target plane is not granted). */
@@ -200,6 +208,8 @@ export interface AttentionInputs {
   readonly canReadAdministration?: boolean;
   /** The script list body (`GET /api/v2/scripts`), checked here; absent for a caller that does not read it. */
   readonly scriptRuns?: SourceRead<unknown>;
+  /** The event trigger status body (`GET /api/v2/event-trigger/status`), checked here; absent for a caller that does not read it. */
+  readonly eventFeed?: SourceRead<unknown>;
   /** The compliance control list, for the compliance row's detail line (most widespread failing critical control). */
   readonly controls?: readonly ComplianceControlItem[] | null;
 }
@@ -285,6 +295,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "log-pipeline-blind": "log chunks the detection indexer could not read, and an indexer that has stopped",
   "script-runs-runner": "enabled scheduled scripts while the script runner is not available",
   "script-runs": "enabled scripts whose latest finished run failed or timed out",
+  "event-feed-dead": "an event feed receiver that is not listening, and enrolled event sources that are not delivering",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
@@ -722,6 +733,41 @@ function scriptRunsRows(s: ScriptRunsAttention): AttentionRow[] {
   return rows;
 }
 
+/** "at least 3" while the answer did not list every source (its cap), else "3". */
+const atLeast = (n: number, partial: boolean): string => (partial ? `at least ${n}` : `${n}`);
+
+/** What the server did not say although the status was read: the reasons the feed state is not fully known. */
+function eventFeedUnknowns(s: EventFeedAttention): string[] {
+  return [
+    ...(s.statusReadable ? [] : ["the server could not read the enrolled event sources"]),
+    ...(s.receiverKnown ? [] : ["the server did not report the receiver"]),
+    ...(s.unknownSources > 0 ? [`${plural(s.unknownSources, "enrolled event source has", "enrolled event sources have")} UNKNOWN liveness`] : []),
+  ];
+}
+
+/**
+ * The event feed row (design note rule 23): one Review row when the receiver is configured but not listening (or reports a bind or
+ * dedupe-key problem) and/or an enrolled source is DISCONNECTED, HEARTBEAT_STALE or DEGRADED. Never split by vendor, never says the
+ * feed is fine, and always says that scheduled collection continues. PASSIVE_NO_HEARTBEAT sources are not faults (their liveness is
+ * not measurable); the counts are counts of sources read from the answer, no number comes from a timestamp here.
+ */
+function eventFeedRows(s: EventFeedAttention): AttentionRow[] {
+  const faulty = s.faultySources > 0;
+  if (!s.receiverFault && !faulty) return [];
+  const partial = s.sourcesMore > 0;
+  const clauses: string[] = [];
+  if (s.receiverNotListening) clauses.push(`the receiver is not listening${s.receiverProblem ? ` (${s.receiverProblem})` : ""}`);
+  else if (s.receiverProblem) clauses.push(`the receiver reports ${s.receiverProblem}`);
+  if (faulty) clauses.push(`${atLeast(s.faultySources, partial)} of ${atLeast(s.totalSources, partial)} enrolled event sources not delivering (disconnected, stale or degraded)`);
+  const joined = clauses.join("; ");
+  const what = `Event feed: ${joined}. Policy collection continues on its schedule (6-hourly policy, daily configuration)`;
+  const detail = ["Counts enrolled event sources, not devices; the liveness words come from the server and no number is derived from a time here",
+    ...(partial ? ["the status lists only part of the sources, so the counts are at least these numbers"] : []),
+    ...(s.notMeasurable > 0 ? [`${plural(s.notMeasurable, "source has", "sources have")} liveness not measurable (PASSIVE_NO_HEARTBEAT), not counted as faults`] : []),
+  ].join("; ");
+  return [row("event-feed-dead", [], what, s.generatedAt, "status read", { count: (s.receiverFault ? 1 : 0) + s.faultySources, detail })];
+}
+
 function unknownRow(source: SourceKey, what?: string): AttentionRow {
   const s = UNKNOWN_SOURCE[source];
   return { key: `unknown-${source}`, module: s.module, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
@@ -763,7 +809,7 @@ export function rowAllowed(
  * checks `entitled_modules` when defined so unentitled module reads are never issued (avoiding 403 refusals).
  */
 export function sourceWanted(
-  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns",
+  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns" | "eventfeed",
   permissions: readonly string[] | undefined,
   entitledModules?: readonly string[] | undefined,
   canReadAdministration?: boolean,
@@ -778,10 +824,12 @@ export function sourceWanted(
     // list (Inventory), so a session that can follow neither link is not asked.
     // The script list read is Operations (`script_read`) and the row opens an Operations screen: Operations alone is enough.
     if (source === "scriptruns") return entitled.includes("operations");
+    // The event trigger status read is Operations (`SYSTEM_LOG_READ`) and the row opens an Operations screen: Operations alone is enough.
+    if (source === "eventfeed") return entitled.includes("operations");
     if (source === "logpipeline") return entitled.includes("operations") && (canReadAdministration === true || entitled.includes("inventory"));
     return entitled.includes("inventory");
   }
-  if (source === "failover" || source === "incidents" || source === "scriptruns") return true;
+  if (source === "failover" || source === "incidents" || source === "scriptruns" || source === "eventfeed") return true;
   // The Devices list shows the log chips for the Devices plane with the PacketAnalysis plane (`InventoryScreen`); Home follows it.
   if (source === "logfindings") return planeGranted(permissions, PLANE_DEVICES) && planeGranted(permissions, "PacketAnalysis");
   if (source === "logpipeline") return canReadAdministration === true || (planeGranted(permissions, PLANE_DEVICES) && planeGranted(permissions, "PacketAnalysis"));
@@ -816,7 +864,7 @@ export function buildAttention(
 
   const estate = estateDevices(x.overview);
   const enrolled = estate ? new Set(estate.flatMap((d) => (d ? [d.device_id] : []))) : null;
-  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns">, SourceRead<never>["state"], () => AttentionRow[]]> = [
+  const reads: Array<[Exclude<SourceKey, "overview" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns" | "eventfeed">, SourceRead<never>["state"], () => AttentionRow[]]> = [
     ["failover", x.failover.state, () => (x.failover.state === "ok" ? failoverRows(x.failover.value) : [])],
     ["lifecycle", x.lifecycle.state, () => (x.lifecycle.state === "ok" ? lifecycleRows(x.lifecycle.value, enrolled, t) : [])],
     ["changes", x.changes.state, () => (x.changes.state === "ok" ? changeRows(x.changes.value, t) : [])],
@@ -934,6 +982,34 @@ export function buildAttention(
       }
     } else if (read.state === "failed") rows.push(unknownRow("scriptruns"));
     sources.push({ key: "scriptruns", label: UNKNOWN_SOURCE.scriptruns.label, state, ...(note ? { note } : {}) });
+  }
+  if (x.eventFeed) {
+    const read = x.eventFeed;
+    let state: SourceRead<unknown>["state"] = read.state;
+    let note: string | undefined;
+    if (read.state === "ok") {
+      const feed = parseEventFeedAttention(read.value);
+      if (!feed) {
+        // A body that is not a status answer (a missing field, a word outside the closed lists) is unreadable, not "nothing wrong".
+        state = "failed";
+        rows.push(unknownRow("eventfeed"));
+      } else {
+        const feedRows = guarded(["event-feed-dead"], () => eventFeedRows(feed));
+        rows.push(...feedRows);
+        const unknowns = eventFeedUnknowns(feed);
+        const notes: string[] = [];
+        if (feedRows.length === 0 && unknowns.length > 0) {
+          // Nothing proven wrong, but part of the feed could not be read: UNKNOWN, never "all well".
+          state = "failed";
+          rows.push(unknownRow("eventfeed", `The event feed state could not be fully read: ${unknowns.join("; ")}`));
+        } else notes.push(...unknowns);
+        if (!feed.inUse && unknowns.length === 0) notes.push("no event receiver is configured and no source is enrolled, so the event feed is not checked");
+        if (feed.notMeasurable > 0) notes.push(`${plural(feed.notMeasurable, "enrolled event source")} ${feed.notMeasurable === 1 ? "has" : "have"} liveness not measurable (PASSIVE_NO_HEARTBEAT), not counted as faults`);
+        if (feed.sourcesMore > 0 && feed.faultySources === 0) notes.push("the status lists only part of the sources, so sources that are not delivering may be missing");
+        if (notes.length > 0) note = notes.join("; ");
+      }
+    } else if (read.state === "failed") rows.push(unknownRow("eventfeed"));
+    sources.push({ key: "eventfeed", label: UNKNOWN_SOURCE.eventfeed.label, state, ...(note ? { note } : {}) });
   }
   return { rows: rows.filter((r) => rowAllowed(r, permissions, entitledModules)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
 }
