@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.policy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
+import com.securityexpert.nexus.ui2.policy.PolicyDistinctRules;
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
@@ -852,6 +853,11 @@ public final class PolicyQueryService {
         });
         return views;
     }
+    /**
+     * Distinct rules per management server and rulebase kind (PO 2026-12-09, section 9 item 4; see {@link PolicyDistinctRules}).
+     * Read after {@link #catalogViews()}, which tells the counting which snapshot versions are current; never waits for a count.
+     */
+    public Map<String, Object> distinctRules() { return PolicyDistinctRules.view(repository.distinctRules()); }
     /**
      * The rule counts of one policy by rulebase (PO 2026-12-09, section 9 item 4): access/security rules, of which in inline
      * layers, NAT rules, other (default, implicit, not-evaluated) rules, and of access and NAT (apart) the part a Palo Alto

@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.Objects;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
+import com.securityexpert.nexus.ui2.policy.PolicyDistinctRules;
 
 /** One latest parsed snapshot per management policy; no raw vendor response or HTTP write surface. */
 public final class PolicySnapshotRepository {
@@ -27,7 +28,22 @@ public final class PolicySnapshotRepository {
         public CatalogEntry(String metadataJson, int ruleCount) { this(metadataJson, ruleCount, null); }
     }
     private final TransactionBoundary transactions;
-    public PolicySnapshotRepository(TransactionBoundary transactions) { this.transactions = transactions; }
+    private final PolicyDistinctRuleCache distinctRules;
+    private java.util.concurrent.ExecutorService countingThread;
+    public PolicySnapshotRepository(TransactionBoundary transactions) { this(transactions, null, java.time.Clock.systemUTC()); }
+    /** {@code executor} runs the distinct-rule counting passes (null: one lazily started daemon thread); {@code clock} stamps them. */
+    public PolicySnapshotRepository(TransactionBoundary transactions, java.util.concurrent.Executor executor, java.time.Clock clock) {
+        this.transactions = transactions;
+        this.distinctRules = new PolicyDistinctRuleCache(this::countDistinctRules, executor != null ? executor : this::onCountingThread, clock);
+    }
+    private synchronized void onCountingThread(Runnable pass) {
+        if (countingThread == null) countingThread = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+            var thread = new Thread(task, "policy-distinct-rules");
+            thread.setDaemon(true);
+            return thread;
+        });
+        countingThread.execute(pass);
+    }
 
     public List<String> catalog() {
         return transactions.inTransaction(db -> db.fetch("select metadata::text as metadata from policy_snapshot order by policy_id")
@@ -90,6 +106,64 @@ public final class PolicySnapshotRepository {
             ruleCounts.keySet().retainAll(present);
             return List.copyOf(entries);
         });
+    }
+    /**
+     * The set of snapshot versions the distinct-rule count depends on: the (policy id, version) pairs of the management-vendor
+     * snapshots, hashed. It changes exactly when a counted snapshot is added, removed or replaced.
+     */
+    private static String distinctFingerprint(org.jooq.Result<org.jooq.Record> rows) {
+        var digest = sha256();
+        for (var row : rows) {
+            // a row without a vendor (or a result that does not carry the column) is not a management-vendor snapshot
+            String vendor = row.field("vendor") == null ? null : row.get("vendor", String.class);
+            if (vendor == null || !PolicyDistinctRules.VENDORS.contains(vendor)) continue;
+            digest.update(row.get("policy_id", String.class).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            digest.update(row.get("version", String.class).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            digest.update((byte) 1);
+        }
+        return java.util.HexFormat.of().formatHex(digest.digest());
+    }
+    private static java.security.MessageDigest sha256() {
+        try { return java.security.MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException missing) { throw new IllegalStateException(missing); }
+    }
+    /**
+     * Rules per management server by rulebase kind, distinct by the rule's own stored id (see {@link PolicyDistinctRules}); never
+     * waits for a counting pass: NOT_COUNTED_YET before the first, the last good summary (with its time) while a newer one is counted.
+     * Reading the current snapshot versions (a few rows, no document) is what tells the counting whether the stored count is still current.
+     */
+    public PolicyDistinctRules.Answer distinctRules() {
+        String fingerprint;
+        try {
+            fingerprint = transactions.inTransaction(db -> distinctFingerprint(db.fetch("select policy_id, " + VERSION + " as version, "
+                    + "metadata->>'vendor' as vendor from policy_snapshot order by policy_id")));
+        } catch (RuntimeException unreadable) {
+            return distinctRules.unreadable();
+        }
+        if (fingerprint == null) return distinctRules.unreadable();
+        distinctRules.want(fingerprint);
+        return distinctRules.answer();
+    }
+    /**
+     * One pass: the database groups the rules of every management-vendor snapshot by (source, vendor, section source, Palo Alto
+     * section name, rule id) and returns one count per group, so no document and no rule content leaves it; the kind of each group
+     * is decided in Java by the one classifier. The rule ids of the pass live in sets that are dropped with it.
+     */
+    private PolicyDistinctRules.Summary countDistinctRules(java.time.Instant countedAt) {
+        var counter = new PolicyDistinctRules.Counter();
+        transactions.inTransaction(db -> {
+            db.fetch("select metadata->>'sourceId' as source_id, metadata->>'vendor' as vendor, "
+                    + "case when metadata->>'vendor' = 'PAN' then s->>'name' end as name, s->>'source' as source, r->>'uuid' as rule_id, "
+                    + "count(*)::int as rules from policy_snapshot "
+                    + "cross join lateral jsonb_array_elements(coalesce(snapshot->'sections', '[]'::jsonb)) s "
+                    + "cross join lateral jsonb_array_elements(coalesce(s->'rules', '[]'::jsonb)) r "
+                    + "where metadata->>'vendor' in ('CP', 'PAN') and metadata->>'sourceId' is not null "
+                    + "group by 1, 2, 3, 4, 5").forEach(row -> counter.add(row.get("source_id", String.class), row.get("vendor", String.class),
+                        row.get("name", String.class), row.get("source", String.class), row.get("rule_id", String.class), row.get("rules", Integer.class)));
+            return Boolean.TRUE;
+        });
+        return counter.finish(countedAt);
     }
     /** One stored Palo Alto device-group snapshot of a source, without its document: the container and the row version. */
     public record SourceSnapshot(String policyId, String containerId, String collectedAt, String version) {}

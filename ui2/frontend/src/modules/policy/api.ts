@@ -20,6 +20,21 @@ export interface PolicyMetadata {
   accessRuleCount?: number; inlineLayerRuleCount?: number; natRuleCount?: number; otherRuleCount?: number; inheritedAccessRuleCount?: number; inheritedNatRuleCount?: number;
 }
 
+/**
+ * Distinct rules per management server and rulebase (`distinctRules` of the catalog answer): the rules themselves, where the per-policy
+ * counts add a rule once per package. `distinct` counts rules by their own stored id; `withoutRuleId` rules have none and are never merged.
+ * `state` is COUNTED, NOT_COUNTED_YET or UNKNOWN (with a closed `reason`); an entry whose counts disagree is UNKNOWN and carries no counts.
+ */
+export interface PolicyDistinctRuleEntry {
+  sourceId: string; vendor: string; rulebase: "ACCESS" | "NAT" | "OTHER"; state: "COUNTED" | "NOT_COUNTED_YET" | "UNKNOWN"; reason: string | null;
+  distinct: number | null; stored: number | null; withoutRuleId: number | null;
+}
+export interface PolicyDistinctRules {
+  state: "COUNTED" | "NOT_COUNTED_YET" | "UNKNOWN"; reason: string | null;
+  /** When the counting pass ran: the age of the evidence. `stale` = the snapshots changed since; `lastPassFailed` = the latest recount failed. */
+  countedAt: string | null; stale: boolean; lastPassFailed: boolean; sources: PolicyDistinctRuleEntry[];
+}
+
 export interface PolicySchedule {
   kind: "one-time" | "recurring" | "unknown"; start: string | null; end: string | null;
   windows: { days: number[]; monthDays: number[]; months?: number[]; start: string; end: string }[];
@@ -643,7 +658,7 @@ export interface PolicyPage { failures?: { layerRef: string; reason: string; lay
 /** The answer's account of the "Seen in logs" filter: the state asked for, the rules that matched it, the rules looked at, and whether the ledger could be read. */
 export interface PolicyLogFilter { state: RuleLedgerState; matched: number; evaluated: number; unreadable: boolean }
 
-export const listPolicies = () => call<{ policies: PolicyMetadata[]; devices: PolicyTarget[] }>("/api/v2/policy/devices", "GET");
+export const listPolicies = () => call<{ policies: PolicyMetadata[]; devices: PolicyTarget[]; distinctRules?: PolicyDistinctRules }>("/api/v2/policy/devices", "GET");
 
 const policySortParam = (sort = "", order = "") =>
   sort ? `&sort=${encodeURIComponent(sort)}${order ? `&order=${encodeURIComponent(order)}` : ""}` : "";
