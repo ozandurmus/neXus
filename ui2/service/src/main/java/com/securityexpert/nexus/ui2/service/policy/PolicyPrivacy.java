@@ -188,6 +188,9 @@ public final class PolicyPrivacy {
                 names.maskPolicyName("last-modifier",
                     com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.extractPendingOutcomeAdmin(text)));
         if (key.equals("attributionState")) return PolicyChangesService.ATTRIBUTION_STATES.contains(text) ? text : "UNKNOWN";
+        // Insight change trace (PolicyInsightChangeTrace): closed words only; a rule's own text never travels with it.
+        if (key.equals("traceState")) return PolicyInsightChangeTrace.TRACE_STATES.contains(text) ? text : PolicyInsightChangeTrace.UNKNOWN;
+        if (key.equals("ruleTraceState")) return PolicyInsightChangeTrace.RULE_STATES.contains(text) ? text : PolicyInsightChangeTrace.ID_NOT_COMPARABLE;
         if (key.equals("actorReason")) return PolicyChangesService.ACTOR_REASONS.contains(text) ? text : "UNCLASSIFIED";
         if (key.equals("changedAtBasis")) return PolicyChangesService.TIME_BASES.contains(text) ? text : "OBSERVED_AT_COLLECTION";
         if (key.equals("changedAt") || key.equals("observedAt")) {

@@ -190,6 +190,18 @@ export interface PolicyInsightsPage {
   recertification?: RecertificationSeamInfo;
 }
 
+/** One involved rule's newest recorded change (Policy Insights S9), or the closed reason there is none. Closed words; no rule text. */
+export type InsightChangeTraceRuleState = "CHANGE_RECORDED" | "NO_CHANGE_SINCE_FIRST_COLLECTION" | "NO_HISTORY" | "ID_NOT_COMPARABLE";
+export interface InsightChangeTraceRule {
+  ruleId: string; ruleTraceState: InsightChangeTraceRuleState;
+  changeType?: "added" | "modified" | "removed" | "UNKNOWN"; changedAt?: string | null; changedAtBasis?: ChangedAtBasis; changedFields?: string[];
+  actorName?: string | null; attributionState?: AttributionState; actorReason?: string | null;
+  /** NO_CHANGE_SINCE_FIRST_COLLECTION: when the rule's history starts. */
+  firstCollectionAt?: string | null;
+}
+/** `traceState` UNKNOWN: the history could not be read; the list is then empty and says nothing. `moreRules`: rules beyond the 20 traced. */
+export interface InsightChangeTrace { traceState: "READ" | "UNKNOWN"; rules: InsightChangeTraceRule[]; moreRules: number }
+
 export interface PolicyInsightDetail {
   insight: PolicyInsight; rules: PolicyRuleDetail["rule"][]; objects: { id: string; uid: string; name: string; type: string; values?: string[]; members?: string[]; memberCount?: number; ruleCount?: number; groupCount?: number }[];
   /** The objects the involved rules' cells and reference extras name (id, name, type, status), for the cell-by-cell comparison. Absent from an older service. */
@@ -198,6 +210,8 @@ export interface PolicyInsightDetail {
   /** The instant the I9 schedule state of this insight was evaluated at (ISO, UTC); null or absent when the service does not know it. */
   schedulesAsOf?: string | null;
   recertification?: RecertificationSeamInfo;
+  /** The newest recorded change of each involved rule, from the stored rule history. Absent from an older service. */
+  changeTrace?: InsightChangeTrace;
 }
 
 export const getPolicyInsights = (id: string, page = 0, type = "", grade = "", days = 90) =>

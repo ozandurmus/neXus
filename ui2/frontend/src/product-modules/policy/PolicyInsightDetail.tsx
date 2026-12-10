@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { getPolicyInsight, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../../auth/adminApi";
+import { getPolicyInsight, type InsightChangeTrace, type InsightChangeTraceRule, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
 import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, buildBasketItem, coverReasons,
   i9ScheduleStateWords, i9SubKind, insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
@@ -11,6 +11,8 @@ import { formatStamp } from "../../ui-kit/time";
 import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
+import { ActorBadge } from "./changeProvenance";
+import { policyRevisionsHref } from "../../app-shell/legacyRoutes";
 
 /**
  * Policy Insights detail panel (PO 2026-11-25): what the insight says in one sentence, the involved rules side by side
@@ -277,7 +279,63 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
       Stored permissiveness: {String(counter.permissivenessLevel ?? "UNKNOWN")}, score {counter.permissivenessScore}. The reasons above are the ones the Hygiene view shows.</Typography>}
     {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}
+    <InsightChangeTraceBlock trace={detail.changeTrace} refs={insight.rules} rules={detail.rules} policy={policy} />
   </>;
+}
+
+/** The one sentence under the change trace: what the list is, and that it does not prove a cause (AGENTS.md evidence laws). */
+export const CHANGE_TRACE_NOTE = "This is the newest recorded change to each rule. Changes to objects, to other rules and to rule order are not part of this list, so it does not prove what caused the finding.";
+export const CHANGE_TRACE_TITLE = "Last recorded change of the rules involved";
+const CHANGE_TYPE_WORD: Readonly<Record<string, string>> = { added: "Added", modified: "Modified", removed: "Removed" };
+/** A stored instant as a UTC time, written with its zone; the stored value is only formatted, never compared with the clock. */
+const utcTime = (iso: string | null | undefined) => {
+  const at = iso ? new Date(iso) : null;
+  return at && !Number.isNaN(at.getTime()) ? `${at.toISOString().slice(0, 16).replace("T", " ")} UTC` : "UNKNOWN";
+};
+const utcDay = (iso: string | null | undefined) => {
+  const at = iso ? new Date(iso) : null;
+  return at && !Number.isNaN(at.getTime()) ? at.toISOString().slice(0, 10) : "an unknown date";
+};
+/** What one rule's trace row says, in words. */
+export function changeTraceWords(entry: InsightChangeTraceRule): string {
+  switch (entry.ruleTraceState) {
+    case "CHANGE_RECORDED": {
+      const basis = entry.changedAtBasis === "VENDOR_STAMP" ? "as recorded by the vendor" : "first seen by a collection";
+      const fields = entry.changedFields?.length ? `fields: ${entry.changedFields.join(", ")}` : "no field names stored";
+      return `${CHANGE_TYPE_WORD[entry.changeType ?? ""] ?? "Changed"} at ${utcTime(entry.changedAt)} (${basis}); ${fields}.`;
+    }
+    case "NO_CHANGE_SINCE_FIRST_COLLECTION": return `No change recorded since the first collection on ${utcDay(entry.firstCollectionAt)}.`;
+    case "NO_HISTORY": return "No history stored.";
+    case "ID_NOT_COMPARABLE": return "Cannot be compared for this vendor.";
+    default: return "Could not be read.";
+  }
+}
+/**
+ * Policy Insights S9: the newest recorded change of each rule the insight names, from the stored rule history. It never says a
+ * change caused the finding: objects, other rules and rule order are outside this history. Rendered only when the service sent it.
+ */
+export function InsightChangeTraceBlock({ trace, refs, rules, policy }: { trace: InsightChangeTrace | undefined; refs: readonly InsightRuleRef[]; rules: readonly PolicyRule[]; policy: string }) {
+  if (!trace) return null;
+  const label = (id: string) => {
+    const ref = refs.find(r => r.ruleId === id), rule = rules.find(r => r.id === id);
+    return ruleLabel(rule?.number ?? ref?.number, rule?.name ?? ref?.name, rule?.comment, { hash: true });
+  };
+  const unread = trace.traceState !== "READ";
+  return <Box data-change-trace aria-label={CHANGE_TRACE_TITLE}>
+    <Typography component="h3" sx={sectionTitle}>{CHANGE_TRACE_TITLE}</Typography>
+    {unread && <Typography role="status" variant="body2" data-change-trace-state="UNKNOWN">The rule history could not be read, so nothing is said about earlier changes.</Typography>}
+    {!unread && <Box component="ul" aria-label="Last recorded change per rule" sx={{ m: 0, p: 0, listStyle: "none", display: "grid", gap: 0.75 }}>
+      {trace.rules.map(entry => <Box component="li" key={entry.ruleId} data-trace-rule={entry.ruleId} data-trace-state={entry.ruleTraceState}>
+        <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{label(entry.ruleId)}</Typography>
+        <Typography variant="body2">{changeTraceWords(entry)}</Typography>
+        {entry.ruleTraceState === "CHANGE_RECORDED" && <Box sx={{ mt: 0.25 }}><ActorBadge name={entry.actorName} state={entry.attributionState} reason={entry.actorReason} /></Box>}
+      </Box>)}
+    </Box>}
+    {!unread && trace.moreRules > 0 && <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>+{formatCount(trace.moreRules)} more {trace.moreRules === 1 ? "rule" : "rules"} not listed.</Typography>}
+    <Typography variant="caption" display="block" data-change-trace-note sx={{ mt: 0.75, color: m3.onSurfaceVar }}>{CHANGE_TRACE_NOTE}</Typography>
+    <Button size="small" component="a" href={policyRevisionsHref(policy)} sx={{ mt: 0.5, px: 0, textTransform: "none" }}>
+      Open this policy's rule revisions (all rules, no rule filter)</Button>
+  </Box>;
 }
 
 /** I4: per listed overlapping rule, in which cells it covers all of the rule's match, part of it, or could not be judged. Words only. */

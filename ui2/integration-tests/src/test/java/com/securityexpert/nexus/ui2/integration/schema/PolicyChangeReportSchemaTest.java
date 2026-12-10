@@ -71,6 +71,41 @@ class PolicyChangeReportSchemaTest {
             }
         }
     }
+    @Test void latestPerRuleReadsTheNewestRealChangeOfEachKeyInOneStatementAndNeverABaseline() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_changes_latest_per_rule")) {
+            fixture.runFlyway();
+            try (var db = fixture.appConnection(); var sql = db.createStatement()) {
+                sql.execute("insert into policy_snapshot values ('p1', '2026-10-09T00:00:00Z', '{\"vendor\":\"CP\",\"name\":\"POL-ALPHA-01\",\"targets\":[]}', '{\"sections\":[],\"objects\":{},\"failures\":[]}')");
+                sql.execute("insert into policy_snapshot values ('p2', '2026-10-09T00:00:00Z', '{\"vendor\":\"CP\",\"name\":\"POL-BRAVO-02\",\"targets\":[]}', '{\"sections\":[],\"objects\":{},\"failures\":[]}')");
+                sql.execute("insert into policy_rule_history(policy_id,rule_key,rule_id,identity_fallback,change_type,collected_at,changed_on,changed_by,changes,initial_capture) values "
+                    + "('p1','uuid:r1','r1',false,'added','2026-10-01T06:00:00Z',null,null,'[]',true),"
+                    + "('p1','uuid:r2','r2',false,'added','2026-10-01T06:00:00Z',null,null,'[]',true),"
+                    + "('p1','uuid:r1','r1',false,'modified','2026-10-05T06:00:00Z','2026-10-05T05:00:00Z','Synthetic actor','[{\"field\":\"action\",\"before\":\"Accept\",\"after\":\"Drop\"}]',false),"
+                    + "('p1','uuid:r1','r1',false,'modified','2026-10-07T06:00:00Z',null,null,'[{\"field\":\"enabled\",\"before\":true,\"after\":false}]',false),"
+                    + "('p2','uuid:r1','r1',false,'modified','2026-10-08T06:00:00Z',null,'Other policy actor','[{\"field\":\"log\",\"before\":\"a\",\"after\":\"b\"}]',false)");
+                var repository = new PolicyChangeRepository(new JooqTransactionBoundary(DSL.using(db, SQLDialect.POSTGRES)));
+                var traces = repository.latestPerRule("p1", List.of("uuid:r1", "uuid:r2", "uuid:r3"));
+                // The newest real change of r1 is the later one (observed at collection); the other policy's rule of the same key is not read.
+                var r1 = traces.get("uuid:r1");
+                assertEquals(3, r1.seen()); assertNotNull(r1.newest());
+                assertEquals("p1", r1.newest().policy()); assertEquals("modified", r1.newest().changeType());
+                assertTrue(r1.newest().observed()); assertEquals("2026-10-07T06:00:00.000000Z", r1.newest().time());
+                assertTrue(r1.newest().changes().contains("enabled")); assertNull(r1.newest().actor());
+                assertEquals("2026-10-01T06:00:00.000000Z", r1.firstCollectedAt());
+                // A rule with only its baseline capture has no change; its first collection time is carried.
+                var r2 = traces.get("uuid:r2");
+                assertEquals(1, r2.seen()); assertNull(r2.newest()); assertEquals("2026-10-01T06:00:00.000000Z", r2.firstCollectedAt());
+                // A key with no revision at all is absent: the caller reads that as no history.
+                assertFalse(traces.containsKey("uuid:r3"));
+                // The lookup is an equality probe on (policy_id, rule_key, revision_id): no scan of the policy's history is planned.
+                sql.execute("set enable_seqscan=off");
+                try (var plan = sql.executeQuery("explain select revision_id from policy_rule_history where policy_id = 'p1' and rule_key = 'uuid:r1' order by revision_id desc")) {
+                    var lines = new ArrayList<String>(); while (plan.next()) lines.add(plan.getString(1));
+                    assertTrue(String.join("\n", lines).contains("policy_changes_rule_revision"));
+                }
+            }
+        }
+    }
     private static String natRule(String id) {
         return "{\"id\":\"" + id + "\",\"uuid\":\"" + id + "\",\"name\":\"OBJ-RULE-" + id + "\",\"number\":1,\"enabled\":true,"
             + "\"source\":{\"refs\":[],\"negated\":false},\"destination\":{\"refs\":[],\"negated\":false},\"service\":{\"refs\":[],\"negated\":false},"

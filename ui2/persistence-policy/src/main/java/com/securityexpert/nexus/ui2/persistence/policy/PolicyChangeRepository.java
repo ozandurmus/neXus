@@ -156,6 +156,58 @@ public final class PolicyChangeRepository {
         });
     }
 
+    /**
+     * What the history holds for one rule key: how many revisions of it exist ({@code seen}, 0 = none), when its baseline
+     * capture was collected ({@code firstCollectedAt}, null when none of its revisions is an initial capture) and its newest
+     * revision that is not an initial capture ({@code newest}, null when there is none). The row carries no label.
+     */
+    public record RuleTrace(int seen, String firstCollectedAt, Row newest) {}
+
+    /**
+     * The newest recorded change of each requested rule of one policy, in a single statement (Policy Insights S9). The
+     * keys are history rule keys, matched by exact equality on the {@code (policy_id, rule_key, revision_id)} index; no
+     * other row of the policy is read. A revision counts as a baseline capture when it is marked so or is the first
+     * appearance of a Palo Alto NAT or default-rules section ({@link #FIRST_APPEARANCES}); neither is a change anybody made.
+     * "Newest" is the highest revision id, which only grows with each collection. A key with no revision is absent from the map.
+     */
+    public Map<String, RuleTrace> latestPerRule(String policyId, Collection<String> ruleKeys) {
+        var keys = new ArrayList<>(new LinkedHashSet<>(ruleKeys));
+        if (keys.isEmpty()) return Map.of();
+        String json;
+        try { json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(keys); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException impossible) { throw new IllegalStateException(impossible); }
+        String sql = "with req as materialized (select k as rule_key from jsonb_array_elements_text({1}::jsonb) k), "
+            + "cand as materialized (select h.revision_id, h.policy_id, h.collected_at, h.rule_key, h.initial_capture, "
+            + "case when h.initial_capture then null else " + CANDIDATE_KIND + " end as kind "
+            + "from req join policy_rule_history h on h.policy_id = {0} and h.rule_key = req.rule_key "
+            + "join policy_snapshot s on s.policy_id = h.policy_id), "
+            + FIRST_APPEARANCES + ", "
+            + "cls as materialized (select c.revision_id, c.rule_key, c.collected_at, (c.initial_capture or f.revision_id is not null) as baseline "
+            + "from cand c left join first_rev f on f.revision_id = c.revision_id), "
+            + "newest as materialized (select distinct on (c.rule_key) c.rule_key, c.revision_id from cls c where not c.baseline "
+            + "order by c.rule_key, c.revision_id desc), "
+            + "seen as materialized (select c.rule_key, count(*)::int as n, min(c.collected_at) filter (where c.baseline) as first_at from cls c group by c.rule_key) "
+            + "select sn.rule_key as req_key, sn.n as seen, to_char(sn.first_at" + UTC_ISO + " as first_at, "
+            + "h.revision_id, h.policy_id, h.rule_id, h.rule_key, h.change_type, "
+            + "to_char(" + TIME + UTC_ISO + " as time, to_char(h.collected_at" + UTC_ISO + " as collected_at, "
+            + "fn_policy_change_time(h.changed_on) is null as observed, h.changed_by, h.changes::text as changes, s.metadata::text as metadata "
+            + "from seen sn left join newest nw on nw.rule_key = sn.rule_key "
+            + "left join policy_rule_history h on h.revision_id = nw.revision_id left join policy_snapshot s on s.policy_id = h.policy_id";
+        return transactions.inTransaction(db -> {
+            Map<String, RuleTrace> out = new LinkedHashMap<>();
+            for (var r : db.fetch(sql, policyId, json)) {
+                Row row = r.get("revision_id", Long.class) == null ? null : new Row(
+                    r.get("revision_id", Long.class), r.get("policy_id", String.class), r.get("rule_id", String.class), r.get("rule_key", String.class),
+                    r.get("change_type", String.class), r.get("time", String.class), Boolean.TRUE.equals(r.get("observed", Boolean.class)),
+                    r.get("changed_by", String.class), r.get("changes", String.class), r.get("metadata", String.class), null, null, false,
+                    r.get("collected_at", String.class), false);
+                Integer seen = r.get("seen", Integer.class);
+                out.put(r.get("req_key", String.class), new RuleTrace(seen == null ? 0 : seen, r.get("first_at", String.class), row));
+            }
+            return out;
+        });
+    }
+
     /** The snapshot row's version without reading the document (collected_at only grows on replace; the size comes from the TOAST pointer). */
     private static final String SNAPSHOT_VERSION = "to_char(s.collected_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') "
         + "|| '|' || pg_column_size(s.snapshot)::text";
