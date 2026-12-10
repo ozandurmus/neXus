@@ -702,6 +702,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__home_source_row",
+      "category": "policy",
+      "title": "Event trigger: Home attention row when the feed is configured but the receiver is not listening or an enrolled source is disconnected, stale or degraded - done when Home shows it from the status read and says UNKNOWN when the read fails",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

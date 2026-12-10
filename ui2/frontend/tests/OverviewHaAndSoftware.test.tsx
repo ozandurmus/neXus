@@ -53,6 +53,7 @@ function stub(devices: DeviceSummary[], summary: unknown, summaryStatus = 200) {
     if (url.startsWith("/api/v2/lifecycle")) return json(200, { as_of: NOW, devices: [], summary: {} });
     if (url.startsWith("/api/v2/changes/feed")) return json(200, { events: [] });
     if (url.startsWith("/api/v2/scripts")) return json(200, { runner_available: true, scripts: [] });
+    if (url.startsWith("/api/v2/event-trigger/status")) return json(200, { sourceStatusAvailable: true, sources: [], sourcesMore: 0, receiver: { configured: { transport: null, port: null }, listening: false, problem: "NOT_CONFIGURED" } });
     return json(200, {});
   }));
 }
