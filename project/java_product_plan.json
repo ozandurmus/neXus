@@ -488,6 +488,7 @@
     "policy_insights_schedule_object_state": "java_feature",
     "policy_insights_p3_counter_samples_contract_review": "java_feature",
     "policy_insights_p3__s9_change_trace": "java_feature",
+    "policy_insights_p3__export_one_label_and_columns": "java_feature",
     "policy_change_event_trigger": "java_feature",
     "script_execution_module__s35c_wording": "java_feature",
     "script_execution_module__run_now_disabled_refusal": "java_feature",

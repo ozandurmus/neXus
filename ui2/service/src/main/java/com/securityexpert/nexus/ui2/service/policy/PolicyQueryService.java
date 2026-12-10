@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.policy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
+import com.securityexpert.nexus.ui2.platform.RuleLabel;
 import com.securityexpert.nexus.ui2.policy.PolicyDistinctRules;
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
@@ -1688,20 +1689,39 @@ public final class PolicyQueryService {
         try { out.put("split", PolicyBlockerSplit.split(snapshot, blocked)); } catch (RuntimeException diagnosticFailed) { /* split is optional */ }
         return out;
     }
+    private static String shown(String stored, Object projected) {
+        return stored == null || stored.isBlank() || projected == null ? "" : String.valueOf(projected);
+    }
+    /** Header of {@link #hygieneCsv}: the original nine columns in their original order, then the rule's time status and expiring flag. */
+    static final String HYGIENE_CSV_HEADER = "Rule,Number,Class,Severity,Evidence,Covering rule,Counter window,Hit source,Collected at,Time status,Expiring\r\n";
+    /**
+     * The hygiene findings as CSV, one row per finding that matches the class and severity filters. The {@code Rule} column is
+     * the one rule label ({@link RuleLabel#of}: the number, then the name, else the comment, else the number alone; the same
+     * label as every screen and report), built from the masked projection's name and comment for a masked caller, so no
+     * unmasked text leaves for aiview. {@code Number} and every other original column keep their place; the last two columns,
+     * {@code Time status} and {@code Expiring}, are the assessment's own {@code timeStatus} word and {@code expiring} flag
+     * (empty when the rule has no assessment, never a guessed "active"). Nothing here reads the clock.
+     */
     public byte[] hygieneCsv(PolicySnapshot snapshot, String cls, String severity, int days, boolean masked) {
         var analysis = analysis(snapshot, days);
-        StringBuilder csv = new StringBuilder("Rule,Number,Class,Severity,Evidence,Covering rule,Counter window,Hit source,Collected at\r\n");
+        StringBuilder csv = new StringBuilder(HYGIENE_CSV_HEADER);
         for (var section : snapshot.sections()) for (var rule : section.rules()) {
             var assessment = analysis.rules().get(rule.id());
-            var identity = searchable(Map.of("name", rule.name(), "number", rule.number()), masked);
+            var identityFields = new LinkedHashMap<String, Object>();
+            identityFields.put("name", rule.name() == null ? "" : rule.name()); identityFields.put("comment", rule.comment() == null ? "" : rule.comment());
+            identityFields.put("number", rule.number());
+            var identity = searchable(identityFields, masked);
+            // Whether a name or comment exists is read from the stored text; the words printed are the projection's (a masked caller never sees the stored text).
+            String label = RuleLabel.of(String.valueOf(rule.number()), shown(rule.name(), identity.get("name")), shown(rule.comment(), identity.get("comment")));
             var safe = searchable(map(assessment), masked);
             List<?> safeFindings = safe.get("findings") instanceof List<?> list ? list : List.of();
             for (int i = 0; i < assessment.findings().size(); i++) {
                 var finding = assessment.findings().get(i);
                 if ((!cls.isEmpty() && !cls.equals(finding.findingClass())) || (!severity.isEmpty() && !severity.equals(finding.severity()))) continue;
                 Map<?, ?> projected = i < safeFindings.size() && safeFindings.get(i) instanceof Map<?, ?> m ? m : Map.of();
-                var fields = Arrays.asList(identity.get("name"), rule.number(), projected.get("findingClass"), projected.get("severity"), projected.get("evidence"),
-                    safe.get("coveringRuleId"), safe.get("counterWindow"), safe.get("hitSource"), safe.get("hitsCollectedAt"));
+                var fields = Arrays.asList(label, rule.number(), projected.get("findingClass"), projected.get("severity"), projected.get("evidence"),
+                    safe.get("coveringRuleId"), safe.get("counterWindow"), safe.get("hitSource"), safe.get("hitsCollectedAt"),
+                    safe.get("timeStatus"), safe.get("expiring"));
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
         }
