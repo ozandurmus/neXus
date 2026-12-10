@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventintake.liveness;
 
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSilenceDays;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -27,7 +28,7 @@ public final class EventPipelineLivenessEvaluator {
     public static final Duration HEARTBEAT_FRESHNESS_THRESHOLD = Duration.ofMinutes(15);
 
     /** Default quiet-period window (days) for the informational {@code NO_CHANGE_EVENTS_N_DAYS} notice. */
-    public static final int DEFAULT_NO_CHANGE_EVENTS_DAYS = 14;
+    public static final int DEFAULT_NO_CHANGE_EVENTS_DAYS = EventSilenceDays.SHIPPED_DAYS;
 
     /** Enrolled transport profile for an {@code event_source}. */
     public enum TransportKind {

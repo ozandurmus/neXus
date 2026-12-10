@@ -29,7 +29,8 @@ log() { ops_log "$@"; }
 GUARD='^(\.github/|\.githooks/|deploy/|scripts/|tools/delivery/|security/|ui2/service/src/main/resources/db/migration/|ui2/capability-registry/src/main/resources/capabilities/|ui2/sanitizer/)|^ui2/[^/]+/src/main/java/.*/(transport|credential|failover|authz|redaction|security|lease|admission)/|Allowlist\.java$|GateRegistry'
 # Rendered files: on conflict take the current tree's copy and re-render after all lanes are applied.
 GEN='^(docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|ui2/service/src/test/resources/authorization/route-authorization-[a-z0-9-]+\.golden\.txt|tools/security/aiview_leak_audit/routes\.json|project/QUEUE\.md)$'
-PROJECT_JSON='^project/(backlog\.json|archive/backlog_terminal\.json|java_product_plan\.json)$'
+# Class 51 (2026-12-10): the monthly archives (archive/backlog_terminal_<yyyy>_<mm><x>.json) merge by id like the main archive.
+PROJECT_JSON='^project/(backlog\.json|archive/backlog_terminal[^/]*\.json|java_product_plan\.json)$'
 # AGY_ONLY mode (PO decision record 2026-11-26): while lane-queue/AGY_ONLY exists a held guarded-path item gets an external
 # Neon review (scripts/consult_argon.py) instead of waiting for the Claude PO session.
 agy_only() { [ -e "$LQ/AGY_ONLY" ]; }

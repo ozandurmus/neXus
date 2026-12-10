@@ -21,7 +21,7 @@ public final class EventSourceLiveness {
     public static final Duration HEARTBEAT_THRESHOLD = Duration.ofMinutes(15);
 
     /** Default informational silence threshold in days ({@code NO_CHANGE_EVENTS_N_DAYS}). */
-    public static final int DEFAULT_SILENCE_DAYS = 14;
+    public static final int DEFAULT_SILENCE_DAYS = EventSilenceDays.SHIPPED_DAYS;
 
     private final Clock clock;
 

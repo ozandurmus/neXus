@@ -702,6 +702,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__silence_days_setting",
+      "category": "policy",
+      "title": "Event trigger status: the silent-source notice day count is an audited operator setting (default 14) used by the one live projection, with screen and CLI - done when a security_admin changes it and the status rows follow",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

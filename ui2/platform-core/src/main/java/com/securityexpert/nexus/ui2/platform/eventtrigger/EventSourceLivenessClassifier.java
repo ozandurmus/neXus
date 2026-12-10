@@ -15,7 +15,7 @@ public final class EventSourceLivenessClassifier {
 
     public static final Duration DISCONNECT_GRACE = Duration.ofMinutes(5);
     public static final Duration HEARTBEAT_STALE_THRESHOLD = Duration.ofMinutes(15);
-    public static final int DEFAULT_NO_CHANGE_EVENTS_DAYS = 14;
+    public static final int DEFAULT_NO_CHANGE_EVENTS_DAYS = EventSilenceDays.SHIPPED_DAYS;
 
     public enum LivenessState {
         CONNECTED,

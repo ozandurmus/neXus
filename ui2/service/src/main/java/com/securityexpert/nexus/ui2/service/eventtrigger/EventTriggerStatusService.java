@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSilenceDays;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitchSummarizer.Summary;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorProjection.PendingDeferState;
@@ -18,6 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -60,6 +62,7 @@ public final class EventTriggerStatusService {
     private final TopologyNamePseudonymizer pseudonymizer;
     private final Clock clock;
     private final EventTriggerDecisionLog decisions;
+    private final IntSupplier silenceDays;
 
     public EventTriggerStatusService(
             Supplier<SettingsSnapshot> settings,
@@ -76,6 +79,21 @@ public final class EventTriggerStatusService {
             TopologyNamePseudonymizer pseudonymizer,
             Clock clock,
             EventTriggerDecisionLog decisions) {
+        this(settings, source, pseudonymizer, clock, decisions, () -> EventSilenceDays.SHIPPED_DAYS);
+    }
+
+    /**
+     * @param silenceDays the stored day count of the informational silent-source notice ({@code EventTriggerSilenceSettingsService::effectiveDays});
+     *                    it never throws and falls back to the shipped 14, so the status read never depends on it
+     */
+    public EventTriggerStatusService(
+            Supplier<SettingsSnapshot> settings,
+            EventTriggerStatusSource source,
+            TopologyNamePseudonymizer pseudonymizer,
+            Clock clock,
+            EventTriggerDecisionLog decisions,
+            IntSupplier silenceDays) {
+        this.silenceDays = Objects.requireNonNull(silenceDays, "silenceDays");
         this.decisions = decisions;
         this.settings = settings;
         this.source = Objects.requireNonNull(source, "source");
@@ -170,7 +188,7 @@ public final class EventTriggerStatusService {
         int sourcesMore = Math.max(0, sourceRows.size() - MAX_SOURCE_ROWS);
         List<SourceRow> shownSources = sourceRows.subList(0, Math.min(sourceRows.size(), MAX_SOURCE_ROWS));
 
-        Projection full = EventTriggerOperatorProjection.project(units, now, masked, pseudonymizer);
+        Projection full = EventTriggerOperatorProjection.project(units, now, masked, pseudonymizer, silenceDaysNow());
         List<ProjectedUnitRow> ordered = new ArrayList<>(full.units());
         ordered.sort(Comparator
                 .comparing((ProjectedUnitRow row) -> row.pendingDeferState() == PendingDeferState.NONE)
@@ -181,7 +199,8 @@ public final class EventTriggerStatusService {
                 full.masked(),
                 full.projectedAt(),
                 ordered.subList(0, Math.min(ordered.size(), MAX_UNIT_ROWS)),
-                full.fleetCoverageByVendor());
+                full.fleetCoverageByVendor(),
+                full.silenceThresholdDays());
 
         return new EventTriggerStatusResponse(
                 masked,
@@ -198,6 +217,18 @@ public final class EventTriggerStatusService {
                 traffic.map(EventTriggerStatusService::toTraffic).orElse(null),
                 receiver,
                 decisionOutcomes(now));
+    }
+
+    /** The stored threshold; the shipped value when it cannot be read or is out of range, so a settings failure never breaks the status read. */
+    private int silenceDaysNow() {
+        try {
+            int days = silenceDays.getAsInt();
+            return days >= EventSilenceDays.MIN_DAYS && days <= EventSilenceDays.MAX_DAYS ? days : EventSilenceDays.SHIPPED_DAYS;
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] silence day count unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); the shipped value applies");
+            return EventSilenceDays.SHIPPED_DAYS;
+        }
     }
 
     /** Counts per decision outcome in the last 24 h (counts only, identical masked and unmasked); null when not measured. */

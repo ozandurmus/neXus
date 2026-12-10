@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSilenceDays;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -20,7 +21,7 @@ import java.util.Set;
  * <ul>
  *   <li>Per-vendor fleet coverage counts units in {@code CONNECTED} or {@code HEARTBEAT_OK}
  *       out of total enrolled/tracked units for that vendor.</li>
- *   <li>{@code NO_CHANGE_EVENTS_N_DAYS} ({@code N = 14}) is strictly informational (never an
+ *   <li>{@code NO_CHANGE_EVENTS_N_DAYS} ({@code N} = the stored silence setting, shipped as 14) is strictly informational (never an
  *       alarm when liveness is {@code CONNECTED} or {@code HEARTBEAT_OK}), always worded
  *       {@code "No policy-install events received for N days"} (never {@code "no changes"}), and
  *       never fabricated when {@code lastReceivedAt} is missing or the unit is
@@ -36,10 +37,10 @@ import java.util.Set;
  */
 public final class EventTriggerOperatorProjection {
 
-    /** Informational silence threshold in days (§7.2). */
-    public static final int NO_CHANGE_EVENTS_THRESHOLD_DAYS = 14;
+    /** The shipped informational silence threshold in days (§7.2); the stored setting replaces it ({@code event_trigger_silence_setting}). */
+    public static final int NO_CHANGE_EVENTS_THRESHOLD_DAYS = EventSilenceDays.SHIPPED_DAYS;
 
-    /** Informational code emitted when no policy-install events were received in >= 14 days. */
+    /** Informational code emitted when no policy-install events were received for the threshold days (default 14). */
     public static final String NO_CHANGE_EVENTS_CODE = "NO_CHANGE_EVENTS_N_DAYS";
 
     private static final String UNKNOWN_LIVENESS = "UNKNOWN";
@@ -136,7 +137,17 @@ public final class EventTriggerOperatorProjection {
             boolean masked,
             Instant projectedAt,
             List<ProjectedUnitRow> units,
-            Map<String, VendorFleetCoverage> fleetCoverageByVendor) {
+            Map<String, VendorFleetCoverage> fleetCoverageByVendor,
+            int silenceThresholdDays) {
+
+        /** A projection made with the shipped silence threshold. */
+        public Projection(
+                boolean masked,
+                Instant projectedAt,
+                List<ProjectedUnitRow> units,
+                Map<String, VendorFleetCoverage> fleetCoverageByVendor) {
+            this(masked, projectedAt, units, fleetCoverageByVendor, EventSilenceDays.SHIPPED_DAYS);
+        }
 
         public Projection {
             Objects.requireNonNull(projectedAt, "projectedAt");
@@ -159,12 +170,29 @@ public final class EventTriggerOperatorProjection {
             Instant now,
             boolean masked,
             TopologyNamePseudonymizer pseudonymizer) {
+        return project(activities, now, masked, pseudonymizer, EventSilenceDays.SHIPPED_DAYS);
+    }
+
+    /**
+     * As {@link #project(List, Instant, boolean, TopologyNamePseudonymizer)} with the stored silence threshold: a unit that is
+     * not {@code NOT_ENROLLED}, has a last-received time and has been silent for at least {@code silenceDays} days carries the
+     * informational notice. The threshold is part of the answer ({@link Projection#silenceThresholdDays()}).
+     */
+    public static Projection project(
+            List<UnitActivity> activities,
+            Instant now,
+            boolean masked,
+            TopologyNamePseudonymizer pseudonymizer,
+            int silenceDays) {
+        if (silenceDays < 1) {
+            throw new IllegalArgumentException("silenceDays must be at least 1");
+        }
         Objects.requireNonNull(now, "now");
         if (masked) {
             Objects.requireNonNull(pseudonymizer, "pseudonymizer is required when masked is true");
         }
         if (activities == null || activities.isEmpty()) {
-            return new Projection(masked, now, List.of(), Map.of());
+            return new Projection(masked, now, List.of(), Map.of(), silenceDays);
         }
 
         List<ProjectedUnitRow> projectedRows = new ArrayList<>(activities.size());
@@ -184,7 +212,7 @@ public final class EventTriggerOperatorProjection {
             Instant triggerDueAt = pendingState == PendingDeferState.NONE ? null : activity.triggerDueAt();
             String pendingStatusText = pendingStatusWording(pendingState, triggerDueAt);
 
-            SilenceStatus silence = evaluateSilence(liveness, activity.lastReceivedAt(), now);
+            SilenceStatus silence = evaluateSilence(liveness, activity.lastReceivedAt(), now, silenceDays);
 
             projectedRows.add(new ProjectedUnitRow(
                     activity.unitKind(),
@@ -214,7 +242,7 @@ public final class EventTriggerOperatorProjection {
         vendorCounts.forEach((vendor, counts) ->
                 coverage.put(vendor, new VendorFleetCoverage(vendor, counts[0], counts[1])));
 
-        return new Projection(masked, now, projectedRows, coverage);
+        return new Projection(masked, now, projectedRows, coverage, silenceDays);
     }
 
     private static String projectUnitName(
@@ -294,12 +322,12 @@ public final class EventTriggerOperatorProjection {
     private record SilenceStatus(boolean flagged, String code, String message) {
     }
 
-    private static SilenceStatus evaluateSilence(String liveness, Instant lastReceivedAt, Instant now) {
+    private static SilenceStatus evaluateSilence(String liveness, Instant lastReceivedAt, Instant now, int silenceDays) {
         if ("NOT_ENROLLED".equals(liveness) || lastReceivedAt == null) {
             return new SilenceStatus(false, null, null);
         }
         long elapsedDays = ChronoUnit.DAYS.between(lastReceivedAt, now);
-        if (elapsedDays >= NO_CHANGE_EVENTS_THRESHOLD_DAYS) {
+        if (elapsedDays >= silenceDays) {
             return new SilenceStatus(
                     true,
                     NO_CHANGE_EVENTS_CODE,

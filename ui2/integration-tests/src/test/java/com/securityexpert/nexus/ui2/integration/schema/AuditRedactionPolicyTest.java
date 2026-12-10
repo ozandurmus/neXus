@@ -440,6 +440,8 @@ class AuditRedactionPolicyTest {
             // the opaque actor fingerprint of the writer (same classification as log_detection_settings.updated_by)
             "report_settings.retention_days", "report_settings.settings_id", "report_settings.updated_at",
             "report_settings.updated_by",
+            // event_trigger_silence_setting (V380): the singleton marker, the number of silent days and a timestamp; the reason and the actor are tier-2 redacted
+            "event_trigger_silence_setting.silence_days", "event_trigger_silence_setting.singleton", "event_trigger_silence_setting.updated_at",
             // policy_schedule_settings (V360, V364): the singleton row; the horizon and the unused threshold in days, a timestamp, the opaque actor fingerprint
             "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.settings_id",
             "policy_schedule_settings.unused_days", "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
@@ -1044,6 +1046,8 @@ class AuditRedactionPolicyTest {
             "event_trigger_timing_setting.reason", 2, "event_trigger_timing_setting.updated_by", 2,
             // V327: the counter retention setting (the reason and the actor are redacted; the number of days is audited in full).
             "event_intake_counter_setting.reason", 2, "event_intake_counter_setting.updated_by", 2,
+            // V380: the silent-source notice setting (the reason and the actor are redacted; the number of days is audited in full).
+            "event_trigger_silence_setting.reason", 2, "event_trigger_silence_setting.updated_by", 2,
             // V297: the FortiGate failover execution switch reason and actor.
             "failover_vendor_execution_switch.reason", 2, "failover_vendor_execution_switch.updated_by", 2,
             // V161: keyed content identities are redacted like the anchors.

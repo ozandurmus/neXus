@@ -24,6 +24,7 @@ import { EventTriggerLimitsCard } from "./EventTriggerLimitsCard";
 import { EventTriggerTimingCard } from "./EventTriggerTimingCard";
 import { EventTriggerPilotCard } from "./EventTriggerPilotCard";
 import { EventTriggerReceiverCard } from "./EventTriggerReceiverCard";
+import { EventTriggerSilenceCard } from "./EventTriggerSilenceCard";
 import { EnrollSourceDialog, RemoveSourceDialog } from "./EventTriggerSourceDialogs";
 import { EventTriggerStatusPanel } from "./EventTriggerStatusPanel";
 import { describeEventsStored, describeScope, NOT_REPORTED } from "./eventTriggerPilotModel";
@@ -362,6 +363,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
           {receiverListening ? <EventTriggerLimitsCard now={now} /> : null}
           <EventTriggerTimingCard now={now} />
           <SourcesCard data={data} now={now} onChanged={onChanged} />
+          <EventTriggerSilenceCard now={now} />
         </Stack>
       }
       footerSlot={

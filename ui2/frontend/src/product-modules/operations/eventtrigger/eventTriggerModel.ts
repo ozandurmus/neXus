@@ -34,7 +34,6 @@ export type KnownLivenessState =
 export type LivenessState = KnownLivenessState | "UNKNOWN";
 
 export const NO_CHANGE_EVENTS_CODE = "NO_CHANGE_EVENTS_N_DAYS";
-export const NO_CHANGE_EVENTS_THRESHOLD_DAYS = 14;
 export const GAP_DISPLAY_NAME = "GAP";
 
 export interface ProjectedUnitRow {
@@ -66,6 +65,11 @@ export interface EventTriggerProjection {
   readonly projectedAt: string;
   readonly units: readonly ProjectedUnitRow[];
   readonly fleetCoverageByVendor: Readonly<Record<string, VendorFleetCoverage>>;
+  /**
+   * After how many silent days the informational notice appears: the server's stored setting (default 14). The browser holds no
+   * number of its own; an older answer without it simply has no "(after N days)" in the tooltip.
+   */
+  readonly silenceThresholdDays?: number;
 }
 
 export interface EventTriggerKillSwitchSettingsSnapshot {
@@ -316,6 +320,17 @@ export function describeNoChangeEvents(row: ProjectedUnitRow): NoChangeEventsNot
     tone: "neutral",
     alarm: false,
   };
+}
+
+/**
+ * The tooltip of the notice: its code and, when the server said so, "(after N days)" - the stored setting of
+ * `projection.silenceThresholdDays`. Only a whole number from 1 to 90 is printed; the browser holds no number of its own, so an
+ * answer without it has the code alone.
+ */
+export function describeSilenceTooltip(thresholdDays: number | null | undefined): string {
+  return typeof thresholdDays === "number" && Number.isInteger(thresholdDays) && thresholdDays >= 1 && thresholdDays <= 90
+    ? `${NO_CHANGE_EVENTS_CODE} (after ${thresholdDays} days)`
+    : NO_CHANGE_EVENTS_CODE;
 }
 
 /**
