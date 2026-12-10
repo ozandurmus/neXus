@@ -26,6 +26,8 @@ from pathlib import Path
 state = Path(os.environ["STUB_STATE"])
 with open(state / "calls", "a") as handle:
     handle.write(json.dumps(sys.argv[1:]) + "\\n")
+with open(state / "origins", "a") as handle:
+    handle.write(os.environ.get("NEXUS_TEST_ORIGIN", "-") + "\\n")
 seq = json.loads((state / "seq.json").read_text())
 step = seq.pop(0) if len(seq) > 1 else seq[0]
 (state / "seq.json").write_text(json.dumps(seq))
@@ -104,6 +106,8 @@ def test_the_pretest_runs_java_and_vitest_on_hosta_and_not_on_the_mac(ops):
     call = runner_calls(ops)[0]
     assert call[call.index("--java") + 1] == "scoped" and "--vitest" in call and "--integration" not in call
     assert call[call.index("--tasks") + 1] == ":service:test" and call[call.index("--base") + 1] == "refs/shipq/x"
+    # class 52: the ship pretest's Jobs are `pretest` (higher PriorityClass, never held back by the lane pod limit)
+    assert (ops.runner_state / "origins").read_text().split() == ["pretest"]
 
 
 def test_a_scope_that_is_not_scoped_asks_for_the_full_suite():

@@ -1,5 +1,10 @@
 # PO 2026-11-24: HOST-A has 16 cores (~30 % used) and 60 GiB (48 GiB free). The test namespace may take at most half
 # of the cores and 24 GiB, and at most three test pods at a time (a fourth Job's pod waits until one ends).
+# Ship failure class 52 (2026-12-10): four pods, every dimension scaled by 4/3 (the pod maximum in 20-limit-range.yaml is
+# unchanged, so four of the largest pods still fit). One pod is held back for the ship pretest: lane and harness runs
+# (label nexus-test/origin lane|harness) never hold more than two pods at a time (tools/delivery/hosta_test_run_remote.py
+# create_job), so a pretest always finds at least two free. HOST-A headroom: 16 cores and ~40 GB memory free; the
+# requests (10.7 cores, 32 GiB) stay under that, the limits are burst ceilings as before.
 # No Secret, Service, PersistentVolumeClaim or NodePort/LoadBalancer can exist here: the test database password is
 # generated inside the pod, PostgreSQL is a loopback sidecar, and the dependency cache is part of the image.
 apiVersion: v1
@@ -9,13 +14,13 @@ metadata:
   namespace: ui2-test
 spec:
   hard:
-    requests.cpu: "8"
-    limits.cpu: "39"
-    requests.memory: 24Gi
-    limits.memory: 45Gi
-    requests.ephemeral-storage: 30Gi
-    limits.ephemeral-storage: 30Gi
-    pods: "3"
+    requests.cpu: "10667m"
+    limits.cpu: "52"
+    requests.memory: 32Gi
+    limits.memory: 60Gi
+    requests.ephemeral-storage: 40Gi
+    limits.ephemeral-storage: 40Gi
+    pods: "4"
     count/jobs.batch: "6"
     secrets: "0"
     services: "0"

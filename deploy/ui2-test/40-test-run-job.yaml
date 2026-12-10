@@ -16,6 +16,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: nexus-ui2
     app.kubernetes.io/component: test-run
+    nexus-test/origin: lane  # lane | harness | pretest; the host side sets it per run (class 52)
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 2700
@@ -26,6 +27,7 @@ spec:
         app.kubernetes.io/part-of: nexus-ui2
         app.kubernetes.io/component: test-run
         nexus-test-run: TEST_RUN
+        nexus-test/origin: lane
     spec:
       priorityClassName: ui2-test
       serviceAccountName: ui2-test-runner

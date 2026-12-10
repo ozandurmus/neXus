@@ -19,7 +19,13 @@ NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
 
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
                     [--tasks :<module>:test,...] [--integration] [--vitest] [--tsc] [--pytest] [--governance]
-                    [--timeout 2700]
+                    [--timeout 2700] [--origin lane|harness|pretest]
+
+Origin (ship failure class 52, 2026-12-10): `--origin` (or NEXUS_TEST_ORIGIN; default `lane`) labels every Job of the run
+`nexus-test/origin=<origin>` so the pods in use can be counted by who asked. `pretest` (the ship pretest, jt_hosta.py) runs
+at the higher PriorityClass `ui2-test-ship` and may use every pod of the quota; `lane` and `harness` keep `ui2-test` and
+together hold at most two pods (hosta_test_run_remote.py create_job waits otherwise), so a pretest never starves behind them.
+A lane or harness run is also planned for those two pods, not for the whole quota.
 
 The phases beyond Java, integration and vitest (PO 2026-12-03: no heavy suite on the Mac): `--tsc` the frontend type check
 (`tsc --noEmit -p .`), `--pytest` the Python tooling regression (checks.yaml live_tooling_regression), `--governance` the
@@ -35,6 +41,7 @@ always removed. Nothing is ever applied to the cluster beyond the one Job.
 """
 import argparse
 import base64
+import functools
 import json
 import os
 from pathlib import Path
@@ -112,11 +119,18 @@ def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None
     return remote.validate_scope(scope), (task_scope or {}).get("why", "")
 
 
-def payload(scope):
+def origin_of(value=None, env=None):
+    """The run's origin: the argument, else NEXUS_TEST_ORIGIN, else `lane`; anything else is a ValueError."""
+    env = os.environ if env is None else env
+    return remote.validate_origin(value or env.get("NEXUS_TEST_ORIGIN") or "lane")
+
+
+def payload(scope, origin="lane"):
     import yaml  # the repository's test and tooling dependency (requirements-dev.txt)
     job, = [d for d in yaml.safe_load_all(JOB_TEMPLATE.read_text()) if d]
     files = {name: (HERE / name).read_text() for name in remote.RUNNER_FILES}
-    return base64.b64encode(json.dumps({"job": job, "files": files, "scope": scope}).encode()).decode()
+    return base64.b64encode(json.dumps({"job": job, "files": files, "scope": scope,
+                                        "origin": remote.validate_origin(origin)}).encode()).decode()
 
 
 def remote_command(name, commit, tree, deadline_s, data):
@@ -199,7 +213,7 @@ class _SignalsHeld:
         return False
 
 
-def session(repo, commit, tree, scope, timeout_s, host, cancel=None, clock=time.monotonic):
+def session(repo, commit, tree, scope, timeout_s, host, cancel=None, clock=time.monotonic, origin="lane"):
     """One Job on HOST-A for one scope: streams the candidate, waits for the host's RESULT line, cleans up. Returns the
     result dict (never writes it). `cancel` (a threading.Event) ends the wait early as `interrupted`."""
     name = "ui2-test-run-" + uuid.uuid4().hex[:12]
@@ -213,7 +227,7 @@ def session(repo, commit, tree, scope, timeout_s, host, cancel=None, clock=time.
     try:
         bundle = subprocess.Popen(["git", "-C", str(repo), "bundle", "create", "-", ref], stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, start_new_session=True)
-        command = remote_command(name, commit, tree, timeout_s - HOST_MARGIN_S, payload(scope))
+        command = remote_command(name, commit, tree, timeout_s - HOST_MARGIN_S, payload(scope, origin))
         ssh = subprocess.Popen(["ssh", *SSH_OPTIONS, host, command], stdin=bundle.stdout, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, start_new_session=True)
         bundle.stdout.close()
@@ -266,13 +280,22 @@ def candidate_modules(repo, commit):
                    if re.fullmatch(r"ui2/[a-z0-9-]+/build\.gradle\.kts", p)})
 
 
-def shard_plan(repo, commit, scope, env=None):
+def shard_quota(origin="lane", quota=None):
+    """The quota a run of this origin is planned for: the namespace quota, with `pods` cut to the lane pod maximum for a
+    lane or harness run (the host side holds them to it anyway; planning for it avoids a shard that only waits)."""
+    quota = dict(test_shards.load_quota() if quota is None else quota)
+    if origin != "pretest" and "pods" in quota:
+        quota["pods"] = str(min(int(quota["pods"]), remote.lane_pod_max()))
+    return quota
+
+
+def shard_plan(repo, commit, scope, env=None, origin="lane"):
     """The shard plan of this run (test_shards.py), or the one-Job plan when the settings, the durations or the quota
     files cannot be read: sharding is a speed-up, never a reason for a run to fail."""
     try:
         conf = test_shards.settings(env)
         return test_shards.plan(scope, candidate_modules(repo, commit), test_shards.load_durations(conf["durations"]),
-                                conf["default_s"], conf["shards"], test_shards.load_quota(),
+                                conf["default_s"], conf["shards"], shard_quota(origin),
                                 test_shards.load_pod_max(), test_shards.load_template(), conf["vitest_pod"])
     except (OSError, ValueError, KeyError, TypeError) as error:
         return {"shards": [scope], "java_pods": 1, "vitest_pod": False, "loads": [],
@@ -321,11 +344,13 @@ def _shard_report(result, scope):
     return report
 
 
-def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic, runner=None):
+def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic, runner=None, origin="lane"):
     """The shards side by side, one session each; returns (merged result, per-shard reports). A shard that ends without
     a test verdict (ERROR, TIMEOUT, NOT_CONFIGURED, IMAGE_STALE) cancels the others: the run cannot pass any more.
     HUP/INT/TERM (Stop in the main thread) cancels every shard and waits for their cleanups before it propagates."""
     runner = runner or session
+    if origin != "lane":
+        runner = functools.partial(runner, origin=origin)
     cancel = threading.Event()
     results = [None] * len(shards)
 
@@ -352,19 +377,20 @@ def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic
     return merge_results(results, commit, tree), [_shard_report(r, s) for r, s in zip(results, shards)]
 
 
-def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monotonic, plan=None):
+def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monotonic, plan=None, origin="lane"):
     tree = git(repo, "rev-parse", commit + "^{tree}").stdout.strip()
     if not remote.SHA.fullmatch(tree):
         raise ValueError("tree")
     started = clock()
-    plan = plan or shard_plan(repo, commit, scope)
+    plan = plan or shard_plan(repo, commit, scope, origin=origin)
     if len(plan["shards"]) <= 1:
-        result = session(repo, commit, tree, scope, timeout_s, host, clock=clock)
+        result = session(repo, commit, tree, scope, timeout_s, host, clock=clock, origin=origin)
     else:
-        result, reports = run_shards(repo, commit, tree, plan["shards"], timeout_s, host, clock=clock)
+        result, reports = run_shards(repo, commit, tree, plan["shards"], timeout_s, host, clock=clock, origin=origin)
         result["shards"] = reports
     result["shard_plan"] = {"java_pods": plan["java_pods"], "vitest_pod": plan["vitest_pod"], "why": plan["why"]}
     result["scope"] = scope
+    result["origin"] = origin
     result["wall_s"] = round(clock() - started)
     out.write(json.dumps(result, sort_keys=True) + "\n")
     out.flush()
@@ -385,6 +411,9 @@ def main(argv=None):
     parser.add_argument("--pytest", action="store_true", help="run the Python tooling regression (live_tooling_regression)")
     parser.add_argument("--governance", action="store_true", help="run the project-state, budget and cold-start tests")
     parser.add_argument("--timeout", type=int, default=2700, help="whole-run bound in seconds (300..3600)")
+    parser.add_argument("--origin", choices=remote.ORIGINS, default=None,
+                        help="who asked: lane (default; NEXUS_TEST_ORIGIN), harness, or pretest (the ship pretest: higher "
+                        "PriorityClass, may use every pod of the quota)")
     args = parser.parse_args(argv)
 
     def fail(reason, code=2):
@@ -402,6 +431,10 @@ def main(argv=None):
                                governance=args.governance)
     except ValueError:
         return fail("empty_scope")
+    try:
+        origin = origin_of(args.origin)
+    except ValueError:
+        return fail("bad_origin")
     host = host_name()
     if not host:
         return fail("no_host", 3)
@@ -411,7 +444,7 @@ def main(argv=None):
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
     try:
-        return run(args.repo, commit, scope, args.timeout, host)
+        return run(args.repo, commit, scope, args.timeout, host, origin=origin)
     except Stop as stopped:
         print(json.dumps({"status": "ERROR", "reason": "interrupted"}))
         return stopped.code

@@ -77,7 +77,7 @@ def test_every_object_is_in_the_test_namespace_or_cluster_scoped_priority():
 
 
 def test_priority_is_below_every_production_class_and_the_default_and_never_preempts():
-    test_class = one("PriorityClass")
+    test_class = one("PriorityClass", "ui2-test")
     production = [d for d in docs_in(ROOT / "deploy" / "ui2" / "01-priority-classes.yaml") if d["kind"] == "PriorityClass"]
     assert production, "the production classes must be readable"
     for path in (ROOT / "deploy").rglob("*.yaml"):
@@ -93,27 +93,30 @@ def test_priority_is_below_every_production_class_and_the_default_and_never_pree
     assert template()["spec"]["template"]["spec"]["priorityClassName"] == test_class["metadata"]["name"]
 
 
-def test_quota_is_8_cpu_requested_39_cpu_burst_24_gib_3_pods_and_forbids_secrets_services_and_claims():
+def test_quota_is_four_pods_with_every_dimension_scaled_by_four_thirds_and_forbids_secrets_services_and_claims():
     # PO 2026-11-25: the host is half idle; pods request little (priority -1000 keeps production first) and may burst
-    # into idle CPU: the runner up to 8 cores, the database sidecar up to 4 (13 per pod, three pods).
+    # into idle CPU: the runner up to 8 cores, the database sidecar up to 4 (13 per pod). Class 52 (2026-12-10): four
+    # pods instead of three, requests and limits x 4/3 (8 -> 10.667 cores, 24 -> 32 GiB, 39 -> 52 cores, 45 -> 60 GiB).
     hard = one("ResourceQuota")["spec"]["hard"]
-    assert quantity(hard["requests.cpu"]) == 8000
-    assert quantity(hard["limits.cpu"]) == 39000
-    # 2026-11-25: java and integration side by side were OOMKilled at 6.75 GiB; requests stay 24 GiB, limits burst to 45.
-    assert quantity(hard["requests.memory"]) == 24 * 1024 ** 3
-    assert quantity(hard["limits.memory"]) == 45 * 1024 ** 3
-    assert hard["pods"] == "3"
+    assert quantity(hard["requests.cpu"]) == 10667
+    assert quantity(hard["limits.cpu"]) == 52000
+    # 2026-11-25: java and integration side by side were OOMKilled at 6.75 GiB; requests 32 GiB, limits burst to 60.
+    assert quantity(hard["requests.memory"]) == 32 * 1024 ** 3
+    assert quantity(hard["limits.memory"]) == 60 * 1024 ** 3
+    assert quantity(hard["requests.ephemeral-storage"]) == quantity(hard["limits.ephemeral-storage"]) == 40 * 1024 ** 3
+    assert hard["pods"] == "4" and hard["count/jobs.batch"] == "6"
     for key in ("secrets", "services", "persistentvolumeclaims", "services.nodeports", "services.loadbalancers"):
         assert hard[key] == "0", key
 
 
-def test_limit_range_lets_exactly_three_largest_pods_fit_the_quota():
+def test_limit_range_lets_exactly_four_largest_pods_fit_the_quota():
     hard = one("ResourceQuota")["spec"]["hard"]
     limits = {item["type"]: item for item in one("LimitRange")["spec"]["limits"]}
     pod_max = limits["Pod"]["max"]
-    assert 3 * quantity(pod_max["cpu"]) <= quantity(hard["limits.cpu"])
-    assert 3 * quantity(pod_max["memory"]) <= quantity(hard["limits.memory"])
-    assert 3 * quantity(pod_max["ephemeral-storage"]) <= quantity(hard["limits.ephemeral-storage"])
+    assert quantity(pod_max["cpu"]) == 13000 and quantity(pod_max["memory"]) == 15 * 1024 ** 3  # unchanged by class 52
+    assert 4 * quantity(pod_max["cpu"]) <= quantity(hard["limits.cpu"])
+    assert 4 * quantity(pod_max["memory"]) <= quantity(hard["limits.memory"])
+    assert 4 * quantity(pod_max["ephemeral-storage"]) <= quantity(hard["limits.ephemeral-storage"])
     container = limits["Container"]
     for key in ("default", "defaultRequest", "max"):
         assert {"cpu", "memory"} <= set(container[key]), key
@@ -396,6 +399,8 @@ elif args[:1] == ["exec"]:
             archive.extractall(target, filter="data")
     elif command[0] == "touch":
         open(ready, "w").write("")
+elif args[:2] == ["get", "priorityclass"]:
+    print("priorityclass/" + args[2])
 elif args[:2] == ["get", "job"]:
     conditions = []
     if os.path.exists(ready) and mode != "hang":
@@ -568,37 +573,46 @@ def sharded_repo(tmp):
                                 text=True).stdout.strip()
 
 
-def test_a_sharded_run_creates_one_job_per_shard_merges_their_summaries_and_cleans_everything(host, tmp_path):
+@pytest.mark.parametrize("origin,java_pods,priority", [(None, 1, "ui2-test"), ("harness", 1, "ui2-test"),
+                                                        ("pretest", 3, "ui2-test-ship")])
+def test_a_sharded_run_creates_one_job_per_shard_merges_their_summaries_and_cleans_everything(
+        host, tmp_path, origin, java_pods, priority):
     repo, commit = sharded_repo(tmp_path / "sharded")
     durations = tmp_path / "durations.json"
     durations.write_text(json.dumps({"tasks": {":service:test": 300, ":worker-operations:test": 200, ":cli:test": 50,
                                                ":integration-tests:test": 250}}))
     command = [sys.executable, str(ROOT / "tools" / "delivery" / "hosta_test_run.py"), "--repo", str(repo),
-               "--java", "full", "--integration", "--vitest"]
+               "--java", "full", "--integration", "--vitest"] + (["--origin", origin] if origin else [])
     env = dict(host["env"], NEXUS_TEST_SHARDS="3", NEXUS_TEST_VITEST_POD="1", NEXUS_TEST_SHARD_DURATIONS=str(durations))
     done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=180)
     lines = done.stdout.strip().splitlines()
     assert len(lines) == 1, done.stdout
     result = json.loads(lines[0])
     assert done.returncode == 0 and result["status"] == "PASS", result
-    # pods: 3 in the quota -> two java pods and the vitest pod, whatever NEXUS_TEST_SHARDS asks for
-    assert result["shard_plan"]["java_pods"] == 2 and result["shard_plan"]["vitest_pod"] is True
-    assert [s["scope"] for s in result["shards"]] == [
-        # longest first onto the lighter pod: service 300 | integration 250, worker 200 -> 450 | cli 50 -> 350
-        {"java": "scoped", "tasks": [":cli:test", ":service:test"], "integration": False, "vitest": False},
-        {"java": "scoped", "tasks": [":worker-operations:test"], "integration": True, "vitest": False},
-        {"java": "none", "tasks": [], "integration": False, "vitest": True}]
+    # pods: 4 in the quota (class 52): a pretest gets three java pods and the vitest pod whatever NEXUS_TEST_SHARDS asks
+    # for; a lane or harness run is planned for two pods, so one java pod and the vitest pod
+    assert result["shard_plan"]["java_pods"] == java_pods and result["shard_plan"]["vitest_pod"] is True
+    assert result["origin"] == (origin or "lane")
+    assert len(result["shards"]) == java_pods + 1
+    assert result["shards"][-1]["scope"] == {"java": "none", "tasks": [], "integration": False, "vitest": True}
+    java_scopes = [s["scope"] for s in result["shards"][:-1]]
+    assert sum(1 for s in java_scopes if s["integration"]) == 1
+    assert sorted(t for s in java_scopes for t in s["tasks"]) == [":cli:test", ":service:test", ":worker-operations:test"]
     assert result["scope"] == {"java": "full", "tasks": [], "integration": True, "vitest": True}
     jobs = sorted(host["state"].glob("job-ui2-test-run-*.json"))
-    assert len(jobs) == 3
+    assert len(jobs) == java_pods + 1
     rendered = [json.loads(p.read_text()) for p in jobs]
+    for job in rendered:
+        assert job["metadata"]["labels"]["nexus-test/origin"] == (origin or "lane")
+        assert job["spec"]["template"]["metadata"]["labels"]["nexus-test/origin"] == (origin or "lane")
+        assert job["spec"]["template"]["spec"]["priorityClassName"] == priority
     with_db = [j for j in rendered if j["spec"]["template"]["spec"]["initContainers"]]
     assert len(with_db) == 1, "only the integration shard carries the database"
     deleted = (host["state"] / "deleted").read_text().split()
     assert sorted(deleted) == sorted(s["run"] for s in result["shards"])
     assert result["run"] == result["shards"][0]["run"]
-    # every shard answered the fake one-phase java summary: 3 x 40 tests in one merged java phase
-    assert [(p["name"], p["tests"]) for p in result["summary"]["phases"]] == [("java", 120)]
+    # every shard answered the fake one-phase java summary: 40 tests each, in one merged java phase
+    assert [(p["name"], p["tests"]) for p in result["summary"]["phases"]] == [("java", 40 * (java_pods + 1))]
     assert subprocess.run(["git", "-C", str(repo), "for-each-ref", "refs/test-run"], capture_output=True,
                           text=True).stdout == ""
 
