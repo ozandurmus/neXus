@@ -786,12 +786,33 @@ it("shows the latest source job after refresh without leaking previous totals", 
   expect(screen.queryByText(/60 of 60/)).toBeNull();
 });
 
-it("selects containers and policies and exports all masked pages without collection permission", async () => {
-  const fetch = mockFetch({ ...page, total: 201 });
-  const blob = vi.fn((_blob: Blob) => "blob:synthetic-export");
-  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: blob });
-  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
-  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+const readBlob = (blob: Blob) => typeof blob.text === "function" ? blob.text() : new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(blob); });
+const RULES_HEADER = "Policy,Rule number,Rule,RuleLabel,Hit count\r\n";
+const csvOf = (policy: string, ...rows: string[]) => RULES_HEADER + rows.map(row => `"${policy}",${row}\r\n`).join("");
+const secondPolicy = { ...metadata, id: "policy-2", name: "OBJ-POLICY-02" };
+/** Two policies in one container; each rules.csv answer comes from `answers` by policy id (a Response or a function making one). */
+function mockTwoPolicies(answers: Record<string, () => Response>) {
+  const fetch = vi.fn(async (input: string, _init?: RequestInit) => {
+    const csv = /\/policies\/([^/]+)\/rules\.csv/.exec(input);
+    if (csv) return answers[csv[1]]();
+    const body = input === "/api/v2/policy/devices" ? { policies: [metadata, secondPolicy], devices: metadata.targets }
+      : input.startsWith("/api/v2/policy/tree") && new URL(input, "https://example.invalid").searchParams.get("container") ? { policies: [metadata, secondPolicy] }
+      : treeBody(input) ?? (input === "/api/v2/policy/sources" ? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: metadata.vendor }], canCollect: false } : page);
+    return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+async function selectContainerAndExport() {
+  await openPicker();
+  const menu = await screen.findByRole("button", { name: "Selection actions" });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: `Select ${metadata.containerName}` })).toBeEnabled());
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${metadata.containerName}` }));
+  await pickItem(menu, "Export selected rules (CSV)");
+}
+it("selects containers and policies and exports the server rules file without collection permission", async () => {
+  const fetch = mockFetchWithRulesCsv(new Response(csvOf("OBJ-POLICY-01", '1,"OBJ-RULE-01","1 · OBJ-RULE-01",42'), { status: 200, headers: { "Content-Type": "text/csv" } }));
+  const download = stubDownload();
   mount(); await navigate();
   await screen.findByRole("region", { name: "Policy rulebase" });
   await openPicker();
@@ -803,18 +824,60 @@ it("selects containers and policies and exports all masked pages without collect
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${metadata.containerName}` }));
   expect(screen.getByRole("checkbox", { name: `Select ${metadata.name}` })).toBeChecked();
   await pickItem(menu, "Export selected rules (CSV)");
-  await screen.findByText("Exported 2 rules.");
-  expect(fetch.mock.calls.some(([url]) => url.includes("page=1&q="))).toBe(true);
-  expect(blob).toHaveBeenCalledOnce();
-  const text = await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(blob.mock.calls[0][0]); });
-  expect(text).toContain("Withheld in AIView");
-  expect(text).toContain("OBJ-POLICY-01");
-  expect(click).toHaveBeenCalledOnce();
-  expect(fetch.mock.calls.some(([url]) => url.endsWith("/collect"))).toBe(false);
+  await screen.findByText("Exported 1 rules.");
+  // The server's file, unfiltered, and no client-built row: no page read of the policy for the export.
+  expect(fetch.mock.calls.filter(([url]) => String(url).includes("/rules.csv")).map(([url]) => String(url))).toEqual([`/api/v2/policy/policies/${metadata.id}/rules.csv?q=`]);
+  expect(download.created).toHaveLength(1);
+  expect(await readBlob(download.created[0])).toBe(csvOf("OBJ-POLICY-01", '1,"OBJ-RULE-01","1 · OBJ-RULE-01",42'));
+  expect(download.click).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/collect"))).toBe(false);
   await waitFor(() => expect(screen.getByRole("checkbox", { name: `Select ${metadata.name}` })).toBeEnabled());
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${metadata.name}` }));
   fireEvent.click(menu);
   expect(await screen.findByRole("menuitem", { name: "Export selected rules (CSV)" })).toHaveAttribute("aria-disabled", "true");
+});
+it("joins the server files of several selected policies under the first header and counts rows, not lines", async () => {
+  const first = csvOf("OBJ-POLICY-01", '1,"OBJ-RULE-01","1 · OBJ-RULE-01",42');
+  // A quoted cell holds a line break: that is one row, not two.
+  const next = csvOf("OBJ-POLICY-02", '1,"OBJ-RULE-02","1 · line one\r\nline two",7', '2,"OBJ-RULE-03","2",UNKNOWN');
+  mockTwoPolicies({ "policy-1": () => new Response(first, { status: 200 }), "policy-2": () => new Response("\ufeff" + next, { status: 200 }) });
+  const download = stubDownload();
+  mount(); await selectContainerAndExport();
+  await screen.findByText("Exported 3 rules.");
+  expect(download.created).toHaveLength(1);
+  const text = await readBlob(download.created[0]);
+  expect(text).toBe(first + next.slice(RULES_HEADER.length));
+  expect(text.split(RULES_HEADER)).toHaveLength(2);
+  expect(text).not.toContain("\ufeff");
+});
+it("writes no file when the selected policies' files have different columns", async () => {
+  mockTwoPolicies({ "policy-1": () => new Response(csvOf("OBJ-POLICY-01", '1,"OBJ-RULE-01","1 · OBJ-RULE-01",42'), { status: 200 }),
+    "policy-2": () => new Response('Policy,Rule number,Rule,RuleLabel\r\n"OBJ-POLICY-02",1,"OBJ-RULE-02","1"\r\n', { status: 200 }) });
+  const download = stubDownload();
+  mount(); await selectContainerAndExport();
+  await screen.findByText("The files of the selected policies have different columns and were not merged.");
+  expect(download.created).toHaveLength(0);
+  expect(download.click).not.toHaveBeenCalled();
+});
+it("says when a policy's file holds only the first 20000 rules, and keeps the cap line at the end of the joined file", async () => {
+  const cap = '"capped at 20000 rules; narrow the query"\r\n';
+  mockTwoPolicies({ "policy-1": () => new Response(csvOf("OBJ-POLICY-01", '1,"OBJ-RULE-01","1",42') + cap, { status: 200, headers: { "X-Rows-Capped": "true" } }),
+    "policy-2": () => new Response(csvOf("OBJ-POLICY-02", '1,"OBJ-RULE-02","1",7'), { status: 200 }) });
+  const download = stubDownload();
+  mount(); await selectContainerAndExport();
+  await screen.findByText("Exported 2 rules. A file holds only the first 20000 rules of a policy.");
+  const text = await readBlob(download.created[0]);
+  expect(text).toBe(RULES_HEADER + '"OBJ-POLICY-01",1,"OBJ-RULE-01","1",42\r\n"OBJ-POLICY-02",1,"OBJ-RULE-02","1",7\r\n' + cap);
+});
+it("shows the failure sentence and writes no file when one selected policy's export fails", async () => {
+  mockTwoPolicies({ "policy-1": () => new Response(csvOf("OBJ-POLICY-01", '1,"OBJ-RULE-01","1",42'), { status: 200 }),
+    "policy-2": () => new Response(JSON.stringify({ error: "POLICY_BUSY" }), { status: 503 }) });
+  const download = stubDownload();
+  mount(); await selectContainerAndExport();
+  await screen.findByText("Rule export is temporarily unavailable. No file was created.");
+  expect(download.created).toHaveLength(0);
+  expect(download.click).not.toHaveBeenCalled();
+  expect(screen.queryByText(/^Exported/)).toBeNull();
 });
 
 it("deduplicates selected PAN policies into one authorized source collection", async () => {

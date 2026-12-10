@@ -11,11 +11,11 @@ import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useServerTableSort } from "../../ui-kit/tableSort";
 import { JobTranscriptDrawer } from "../../shared-domain/JobTranscriptDrawer";
 import { m3 } from "../../theme/m3Theme";
-import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
+import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
 
 import { useRuleLedger } from "./useRuleLedger";
 import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, hasRuleLedger, logFilterSentence, logStateRequest, type LogStateChoice } from "./ruleLedgerWords";
-import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
+import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
 import { distinctRuleLines, ruleCountsBrief, ruleCountsOf, ruleCountsText, SHARED_RULES_SENTENCE, sumRuleCounts, type RuleCountTotals } from "./policyRuleCounts";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
@@ -52,6 +52,7 @@ import { policyRevisionsHref, lookupInPolicyHref } from "../../app-shell/legacyR
 import { urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { statusWord } from "../../ui-kit/presenters";
 import { csvCell } from "./offlineCsv";
+import { joinRuleFiles, readBlobText } from "./selectedRulesCsv";
 import { DEFAULT_THRESHOLD_NOTE, UnusedDaysContext, unusedDaysShort, useUnusedDaysSetting } from "./unusedDaysSetting";
 import { plural } from "../../ui-kit/plural";
 import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailure } from "./policyCollectionFailureWords";
@@ -638,29 +639,22 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     ...linkedDomain, id: "", sourceName: "", containerName: "", name: "", vendor: "CP",
     collectedAt: "", artefactRef: "", targets: [],
   } : null);
+  /** The server's rules CSV of every selected policy (the file the one-policy export writes, unfiltered), joined into one download. */
   const exportSelected = async () => {
+    if (selectedPolicies.length === 0) return;
     setExporting(true); setCollectionStatus("");
     try {
-      const rows: unknown[][] = [["Policy", "Snapshot", "Section", "No", "Name", "UUID", "Enabled", "Source", "Destination", "Service", "Application", "Action", "Log", "Comment", "Extras"]];
-      // Fetch every page through the existing masked API, independent of the table's search/page.
+      const answers = [];
       for (const policy of selectedPolicies) {
-        let index = 0, total = 1;
-        do {
-          const snapshot = await getPolicy(policy.id, index, ""); total = snapshot.total;
-          const names = new Map(snapshot.objects.map(object => [object.id, object.name]));
-          const text = (value: PolicyCell) => `${value.negated ? "NOT " : ""}${value.refs.map(id => names.get(id) ?? "Unresolved object").join("; ")}`;
-          snapshot.sections.forEach(section => section.rules.forEach(rule => rows.push([
-            snapshot.metadata.name, snapshot.metadata.collectedAt, sectionLabel(snapshot.metadata, section), rule.number, rule.name, rule.uuid, rule.enabled ?? "UNKNOWN",
-            text(rule.source), text(rule.destination), text(rule.service), text(rule.application), rule.action, rule.log, rule.comment, JSON.stringify(rule.extras),
-          ])));
-          index++;
-        } while (index * 200 < total);
+        const { blob, capped } = await downloadPolicyRules(policy.id, "", "", unusedDays, "", "", "");
+        answers.push({ blob, capped, text: await readBlobText(blob) });
       }
-      const csv = rows.map(row => row.map(csvCell).join(",")).join("\r\n");
-      const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+      const joined = joinRuleFiles(answers);
+      if (!joined.ok) { setCollectionStatus("The files of the selected policies have different columns and were not merged."); return; }
+      const url = URL.createObjectURL(answers.length === 1 ? answers[0].blob : new Blob([joined.text], { type: "text/csv;charset=utf-8" }));
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = "selected-policy-rules.csv";
       anchor.click(); URL.revokeObjectURL(url);
-      setCollectionStatus(`Exported ${rows.length - 1} rules.`);
+      setCollectionStatus(`Exported ${joined.rows} rules.${joined.capped ? " A file holds only the first 20000 rules of a policy." : ""}`);
     } catch { setCollectionStatus("Rule export is temporarily unavailable. No file was created."); }
     finally { setExporting(false); }
   };

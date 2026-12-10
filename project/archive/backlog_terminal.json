@@ -729,6 +729,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p3__export_one_label_and_columns",
+      "category": "policy",
+      "title": "Policy exports: Export selected rules uses the server rules CSV; hygiene CSV carries the rule label and time status - done when both files match the screens and the tests pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -150,7 +150,8 @@ class PolicyHygieneQueryTest {
         var r = PolicyHygieneTest.rule("r1", "any", "any", "allow", false);
         r = new Rule(r.id(), r.uuid(), 1, " =1+1", false, r.source(), r.destination(), r.service(), r.application(), r.action(), r.log(), "", r.extras());
         String csv = new String(query.hygieneCsv(PolicyHygieneTest.snapshot(List.of(r), PolicyHygieneTest.objects()), "disabled", "LOW", 90, false), StandardCharsets.UTF_8);
-        assertTrue(csv.contains("\"' =1+1\"")); assertTrue(csv.contains("Rule is disabled.")); assertFalse(csv.contains("counter reset"));
+        // The Rule cell is the label (number, then name), so it starts with the number and the name's own text is kept verbatim.
+        assertTrue(csv.contains("\"1 · =1+1\",")); assertTrue(csv.contains("Rule is disabled.")); assertFalse(csv.contains("counter reset"));
     }
     @Test void hygieneCsvFailsClosedOnNonAllowlistedFindingFieldsInAiviewAndPreservesRawForAdmin() {
         var service = new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips);
@@ -171,18 +172,18 @@ class PolicyHygieneQueryTest {
         assertFalse(maskedCsv.contains("192.0.2.44"));
         assertFalse(maskedCsv.contains("custom_class"));
         assertFalse(maskedCsv.contains("CRITICAL"));
-        assertTrue(maskedCsv.contains("\"" + names.maskPolicyName("rule", r.name())
-            + "\",\"7\",\"unknown\",\"LOW\",\"Evidence withheld in AIView.\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\"\r\n"));
-        assertTrue(maskedCsv.contains("\"" + names.maskPolicyName("rule", r.name())
-            + "\",\"7\",\"unused\",\"LOW\",\"" + PolicyHygiene.ASA_ACL_NOT_REFERENCED + "\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\"\r\n"));
+        assertTrue(maskedCsv.contains("\"7 · " + names.maskPolicyName("rule", r.name())
+            + "\",\"7\",\"unknown\",\"LOW\",\"Evidence withheld in AIView.\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\",\"unknown\",\"false\"\r\n"));
+        assertTrue(maskedCsv.contains("\"7 · " + names.maskPolicyName("rule", r.name())
+            + "\",\"7\",\"unused\",\"LOW\",\"" + PolicyHygiene.ASA_ACL_NOT_REFERENCED + "\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\",\"unknown\",\"false\"\r\n"));
 
         String filteredMaskedCsv = new String(service.hygieneCsv(snapshot, "unused", "LOW", 90, true), StandardCharsets.UTF_8);
         assertFalse(filteredMaskedCsv.contains("Evidence withheld in AIView."));
         assertTrue(filteredMaskedCsv.contains(PolicyHygiene.ASA_ACL_NOT_REFERENCED));
 
         String adminCsv = new String(service.hygieneCsv(snapshot, "", "", 90, false), StandardCharsets.UTF_8);
-        assertTrue(adminCsv.contains("\"Synthetic rule 192.0.2.44\",\"7\",\"custom_class\",\"CRITICAL\",\"Synthetic raw leak 192.0.2.44\","
-            + "\"r-cover-1\",\"Synthetic window 192.0.2.44\",\"Synthetic source\",\"not-a-timestamp\"\r\n"));
+        assertTrue(adminCsv.contains("\"7 · Synthetic rule 192.0.2.44\",\"7\",\"custom_class\",\"CRITICAL\",\"Synthetic raw leak 192.0.2.44\","
+            + "\"r-cover-1\",\"Synthetic window 192.0.2.44\",\"Synthetic source\",\"not-a-timestamp\",\"unknown\",\"false\"\r\n"));
     }
     @Test void hygieneCsvPreservesAllowlistedEvidenceAndShadowReasonsAndMasksAsaUnboundAclNames() {
         String asaConfig = """
