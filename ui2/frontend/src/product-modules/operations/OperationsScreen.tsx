@@ -5,7 +5,6 @@ import { readyBreakdownLine, rowState, segmentCounts } from "./failover/failover
 import { CpFailoverPanel } from "./CpFailoverPanel";
 import { FailoverIncidentsPanel } from "./FailoverIncidentsPanel";
 import { useState, useEffect, useRef, useCallback } from "react";
-import Card from "@mui/material/Card";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Drawer from "@mui/material/Drawer";
@@ -14,6 +13,7 @@ import { Icon } from "../../ui-kit/Icon";
 
 import { ScreenHeader, MetricGrid, MetricCard, ScreenRoot } from "../../ui-kit/ScreenLayout";
 import { M3Button, M3Tabs } from "../../ui-kit/M3Widgets";
+import { StatStrip } from "../../ui-kit/StatStrip";
 import { StatePanel } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { JobLogsPanel, type JobPill } from "./JobLogsPanel";
@@ -358,34 +358,26 @@ function OperationsTabsScreen() {
 
   const reloadSummary = useCallback(() => { loadSummary(); }, [loadSummary]);
   // UI review 2026-11-05, B3: the job figures belong to the Jobs tab, the readiness figure to HA and failover.
+  const jobsFinished = jobStats ? jobStats.completed24h + jobStats.failed24h : 0;
   const jobKpis = (
-    <MetricGrid>
-      {/* One window with the Overview: jobs FINISHED in 24 h, every terminal state counted (review 2026-09-23). */}
-      <MetricCard title="Jobs finished (24 h)" value={jobStats ? jobStats.total24h : null}
-        note={jobStats
+    <StatStrip ariaLabel="Job summary" cells={[
+      // One window with the Overview: jobs FINISHED in 24 h, every terminal state counted (review 2026-09-23).
+      { label: "Finished (24 h)", value: jobStats ? jobStats.total24h : null,
+        title: jobStats
           ? `${jobStats.completed24h} completed · ${jobStats.failed24h} failed${jobStats.otherLabel ? ` · ${jobStats.otherLabel}` : ""} · ${jobStats.running} in flight`
-          : "read failed"} />
-      <MetricCard
-        title="Success rate (24 h)"
-        value={jobStats && jobStats.completed24h + jobStats.failed24h > 0 ? `${Math.round((100 * jobStats.completed24h) / (jobStats.completed24h + jobStats.failed24h))}%` : null}
-        note={jobStats
-          ? jobStats.completed24h + jobStats.failed24h === 0
+          : "read failed" },
+      { label: "Completed of completed or failed (24 h)", value: jobStats && jobsFinished > 0 ? `${Math.round((100 * jobStats.completed24h) / jobsFinished)}%` : null,
+        title: jobStats
+          ? jobsFinished === 0
             ? "no finished run in 24 h"
-            : `completed of ${jobStats.completed24h + jobStats.failed24h} completed or failed${jobStats.otherTerminal24h ? `; ${jobStats.otherTerminal24h} other outcome${jobStats.otherTerminal24h === 1 ? "" : "s"} not counted` : ""}`
-          : "read failed"}
-      />
-      <Card sx={{ bgcolor: m3.scLowest, boxShadow: "none", border: `1px solid ${m3.outlineVar}`, borderRadius: "10px", p: 2.25,
-                  display: "flex", flexDirection: "column", gap: 1 }}>
-        <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: m3.onSurfaceVar }}>Failed (24 h)</Typography>
-        <Typography variant="h1">{jobStats ? jobStats.failed24h : "—"}</Typography>
-        <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{jobStats ? (jobStats.failed24h === 0 ? "none" : `${jobStats.failed24h} failed jobs`) : "read failed"}</Typography>
-        {/* The card's one link opens the Jobs table on its Failed pill (review §5: the team lead's shift triage). */}
-        <Box component="button" onClick={() => openJobs("failed")}
-          sx={{ all: "unset", cursor: "pointer", color: m3.primary, fontSize: 13, fontWeight: 500 }}>
-          Open failed jobs
-        </Box>
-      </Card>
-    </MetricGrid>
+            : `completed of ${jobsFinished} completed or failed${jobStats.otherTerminal24h ? `; ${jobStats.otherTerminal24h} other outcome${jobStats.otherTerminal24h === 1 ? "" : "s"} not counted` : ""}`
+          : "read failed" },
+      // The cell's one link opens the Jobs table on its Failed pill (review §5: the team lead's shift triage).
+      { label: "Failed (24 h)", value: jobStats ? jobStats.failed24h : null,
+        title: jobStats ? (jobStats.failed24h === 0 ? "none" : `${jobStats.failed24h} failed jobs`) : "read failed",
+        linkLabel: "Open failed jobs", onLinkClick: () => openJobs("failed") },
+      { label: "In flight", value: jobStats ? jobStats.running : null, title: jobStats ? undefined : "read failed" },
+    ]} />
   );
   const readinessDetail = clusters
     ? (readyBreakdown

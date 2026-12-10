@@ -44,6 +44,12 @@ export const LABEL_UPPER: TypeSpec = { ...TYPE.label, fontWeight: 600, letterSpa
 /** The one numeric display size (a KPI figure): tabular, semibold. Not a text step -- only a number ever uses it. */
 export const KPI_FIGURE = { fontSize: 28, lineHeight: "32px", fontWeight: 600, fontVariantNumeric: "tabular-nums" } as const;
 
+/** The figure inside a stat strip cell (design language v2 section 12): 15/20 semibold, tabular, inline after its label. */
+export const STAT_FIGURE = { fontSize: 15, lineHeight: "20px", fontWeight: 600, fontVariantNumeric: "tabular-nums" } as const;
+
+/** The height of one stat strip row, in px (design language v2 section 12, UD-3). */
+export const STAT_STRIP_HEIGHT = 40;
+
 // -------------------------------------------------------------------------------------------------------------------
 // Spacing and radius
 // -------------------------------------------------------------------------------------------------------------------

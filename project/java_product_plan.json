@@ -724,7 +724,8 @@
     "zone_matrix_delivery__zone_delete_confirmed_count": "java_feature",
     "script_execution_module__egress_embedded_ipv4": "java_feature",
     "script_execution_module__withhold_unresolved_credential_output": "java_feature",
-    "zone_matrix_delivery__evidence_period_reversed": "java_feature"
+    "zone_matrix_delivery__evidence_period_reversed": "java_feature",
+    "ui_design_language_v2__operations_stat_strip": "java_feature"
   },
   "converted_lessons": [
     {

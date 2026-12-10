@@ -85,10 +85,13 @@ describe("SystemHealthPanel", () => {
 
     const kpis = screen.getByLabelText("Device health summary");
     expect(within(kpis).getByText("Monitored devices")).toBeInTheDocument();
-    expect(within(kpis).getByText("Check Point 3 · Palo Alto 1")).toBeInTheDocument();
+    expect(within(kpis).getByTitle(/Check Point 3 · Palo Alto 1/)).toBeInTheDocument();
     expect(within(kpis).getByText("CPU p95 above 85 %")).toBeInTheDocument();
-    expect(within(kpis).getByText("of 2 evidenced · 1 UNKNOWN · 1 no source")).toBeInTheDocument();
-    expect(within(kpis).getByText("1 collection failed · 1 not collected yet")).toBeInTheDocument();
+    expect(within(kpis).getByTitle(/of 2 evidenced · 1 UNKNOWN · 1 no source/)).toBeInTheDocument();
+    expect(within(kpis).getByTitle(/1 collection failed · 1 not collected yet/)).toBeInTheDocument();
+    // One 40 px strip of four cells, not four cards.
+    expect(kpis.querySelectorAll("[data-stat]")).toHaveLength(4);
+    expect(kpis.querySelector("[data-kpi]")).toBeNull();
     expect(within(kpis).getByText("Review")).toBeInTheDocument();
     expect(screen.getByTestId("health-rules").textContent).toContain("cpwd-restart-v1 (PROVISIONAL)");
     expect(screen.getByTestId("health-rules").textContent).toContain("CRITICAL › ATTENTION › UNKNOWN › NORMAL");
