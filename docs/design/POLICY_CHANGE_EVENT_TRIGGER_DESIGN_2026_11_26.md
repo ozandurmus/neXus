@@ -691,7 +691,9 @@ displays **two separate, orthogonal facts** per Domain / device group / device:
   14:04)"*, *"deferred: MDS busy (`DEFERRED_SOURCE_BUSY`)"*, or *"held for 02:00–03:00 backup window"*).
 - **`NO_CHANGE_EVENTS_N_DAYS` (`N = 14`, informational only, never an alarm when liveness is `CONNECTED`/`HEARTBEAT_OK`):**
   worded strictly as *"No policy-install events received for N days"* (never *"no changes"* when liveness is
-  `DISCONNECTED`, `HEARTBEAT_STALE`, or `PASSIVE_NO_HEARTBEAT`).
+  `DISCONNECTED`, `HEARTBEAT_STALE`, or `PASSIVE_NO_HEARTBEAT`). `N` is the audited operator setting
+  `event_trigger_silence_setting` (1 to 90, shipped 14; Operations > Event trigger > Silent source notice or
+  `nexus-cli event-trigger-silence-days-set`), read by the one live projection and returned as `silenceThresholdDays`.
 - **Fleet coverage** on the policy overview: units with healthy live event coverage (`CONNECTED` or `HEARTBEAT_OK`) /
   total policy units per vendor.
 - **Mandatory `aiview` masking (`AGENTS.md`):** `aiview` (`role:replay_viewer`) sees the exact same states, counts and

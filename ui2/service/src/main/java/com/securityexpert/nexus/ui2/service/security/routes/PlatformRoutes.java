@@ -84,6 +84,9 @@ public final class PlatformRoutes {
             // How long the hourly receiver counters are kept (PO rule 2026-12-02 01:00): the read is the status route's read action (aiview masked); the write is security_admin only.
             Map.entry("GET /api/v2/event-trigger/counter-retention", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("PUT /api/v2/event-trigger/counter-retention", ActionRegistry.EVENT_TRIGGER_COUNTER_RETENTION_SET),
+            // After how many silent days the status shows its informational notice (PO record 2026-11-26 Q4): the read is the status route's read action (aiview masked); the write is security_admin only.
+            Map.entry("GET /api/v2/event-trigger/silence-days", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/silence-days", ActionRegistry.EVENT_TRIGGER_SILENCE_SET),
             // Event trigger writes (PO 2026-12-02 sections 2 and 2.1): the receiver's transport and port, the enrolled sources and the
             // kill switch; security_admin only, audited, never aiview and never a machine session.
             Map.entry("PUT /api/v2/event-trigger/receiver", ActionRegistry.EVENT_TRIGGER_RECEIVER_SET),

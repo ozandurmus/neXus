@@ -68,6 +68,7 @@ event_intake_limit_setting	platform-shared	OWNED	service
 event_trigger_timing_setting	platform-shared	OWNED	service	V367; granted by its own migration (after the V363 refresh)
 event_intake_retention_setting	platform-shared	OWNED	service	
 event_intake_counter_setting	platform-shared	OWNED	service	
+event_trigger_silence_setting	platform-shared	OWNED	service	V380; granted by its own migration (after the V363 refresh)
 event_intake_listener_setting	platform-shared	OWNED	service	
 event_intake_source	platform-shared	OWNED	service	
 policy_scheduled_run_hold	policy	OWNED	service,policy,worker_general	V377: written by the worker code that queues the scheduled policy job, read by the service

@@ -155,6 +155,8 @@ server session and deletes the file.
 | `security-scan-summary` | The latest daily security scan summary: `GET /api/v2/security/scan-summary/latest`, printed as received |
 | `local-password-policy` | Administration > Access and identity > Password policy: the local-account password policy and its bounds (`security_admin`; off by default) |
 | `local-password-policy-set key=value …` | Password policy: Save; keys `enabled`, `min_length`, `require_upper`, `require_lower`, `require_digit`, `require_symbol`, `history_count`, `max_age_days` (booleans `true\|false`, integers whole); only the named keys are sent, the server's refusal code, sentence and `problems` are printed |
+| `event-trigger-silence-days` | Operations > Event trigger > Silent source notice: `GET /api/v2/event-trigger/silence-days`, after how many days without a policy-install event a source gets the informational notice (`silence_days`, `default`, bounds, `source`) and `may_write` |
+| `event-trigger-silence-days-set days=N\|default reason=<text>` | Silent source notice: Save (`event_trigger_silence_set`, security_admin, never aiview; audited): N is 1 to 90, `default` sends 14, the reason is 8 to 500 characters and is the last argument; a value above 30 answers with a plain warning and is never refused; the notice stays informational |
 | `api GET\|POST\|PUT <path> [json\|@file]` | anything else |
 
 Exit codes: 0 success, 1 the service refused or failed, 2 usage / not logged

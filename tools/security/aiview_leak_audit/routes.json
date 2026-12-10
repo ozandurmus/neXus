@@ -42,6 +42,7 @@
   "/api/v2/event-trigger/event-retention",
   "/api/v2/event-trigger/pilot-measurement",
   "/api/v2/event-trigger/receiver-limits",
+  "/api/v2/event-trigger/silence-days",
   "/api/v2/event-trigger/status",
   "/api/v2/event-trigger/timing",
   "/api/v2/fgt-failover/approvals",

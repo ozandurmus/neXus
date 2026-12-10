@@ -1,6 +1,10 @@
 package com.securityexpert.nexus.ui2.service.boot;
 
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventTriggerSilenceSettingStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSilenceSettingRepository;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerDecisionLog;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSilenceSettingsService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource;
@@ -32,17 +36,30 @@ public class EventTriggerStatusConfiguration {
     }
 
     @Bean
+    public EventTriggerSilenceSettingStore eventTriggerSilenceSettingStore(TransactionBoundary transactions) {
+        return new JooqEventTriggerSilenceSettingRepository(transactions);
+    }
+
+    @Bean
+    public EventTriggerSilenceSettingsService eventTriggerSilenceSettingsService(
+            EventTriggerSilenceSettingStore store, ObjectProvider<Clock> clock) {
+        return new EventTriggerSilenceSettingsService(store, clock.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean
     public EventTriggerStatusService eventTriggerStatusService(
             ObjectProvider<Supplier<SettingsSnapshot>> settings,
             ObjectProvider<EventTriggerStatusSource> source,
             TopologyNamePseudonymizer names,
             ObjectProvider<Clock> clock,
-            EventTriggerDecisionLog decisions) {
+            EventTriggerDecisionLog decisions,
+            EventTriggerSilenceSettingsService silence) {
         return new EventTriggerStatusService(
                 settings.getIfAvailable(() -> UNREADABLE_SETTINGS),
                 source.getIfAvailable(EventTriggerStatusSource::none),
                 names,
                 clock.getIfAvailable(Clock::systemUTC),
-                decisions);
+                decisions,
+                silence::effectiveDays);
     }
 }

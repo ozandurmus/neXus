@@ -19,6 +19,7 @@ import {
   describeKillSwitchBanner,
   describeLiveness,
   describeNoChangeEvents,
+  describeSilenceTooltip,
   describePendingDefer,
   eventTriggerVendorLabel,
   formatCoverageRatio,
@@ -343,8 +344,9 @@ export function EventTriggerStatusPanel({
                                 alignItems="flex-start"
                                 data-testid="no-change-events-info"
                                 data-informational="true"
+                                title={describeSilenceTooltip(projection?.silenceThresholdDays)}
                               >
-                                <StatusPill tone={silence.tone} word={silence.code} dense />
+                                <StatusPill tone={silence.tone} word={silence.code} title={describeSilenceTooltip(projection?.silenceThresholdDays)} dense />
                                 <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 260 }}>
                                   {silence.message}
                                 </Typography>

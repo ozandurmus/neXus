@@ -76,7 +76,8 @@ class SystemLogReadSecurityRouteTest {
             "GET /api/v2/event-trigger/pilot-measurement",
             "GET /api/v2/event-trigger/receiver-limits",
             "GET /api/v2/event-trigger/timing",
-            "GET /api/v2/event-trigger/counter-retention");
+            "GET /api/v2/event-trigger/counter-retention",
+            "GET /api/v2/event-trigger/silence-days");
 
     @Test
     void theTwoActionsAreRegisteredWithTheirRoles() {

@@ -159,6 +159,7 @@ final class NexusSessionCli {
         LogSuppressionCli.printUsage();
         EventTriggerCli.printUsage();
         EventTriggerRetentionCli.printUsage();
+        EventTriggerSilenceCli.printUsage();
         EventTriggerPilotCli.printUsage();
         LogReviewSampleCli.printUsage();
         System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [fleet_spread_days=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3), fleet finding first-seen spread in days (1-7, default 1 = within 24 hours) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20) and the retention ages in days: event counts rolled up to days after retention_event_count_days (14-90, default 30), findings, roll-ups and coverage kept retention_keep_days (90-730, default 180; an open finding is kept; lowering removes rows at the next daily pass and cannot be undone); security_admin, audited; the output lists the five numbers");
@@ -436,6 +437,7 @@ final class NexusSessionCli {
                         "event-trigger-kill-switch", "event-trigger-limits", "event-trigger-limits-set", "event-trigger-timing",
                         "event-trigger-timing-set" -> new EventTriggerCli(this).run(args);
                 case "event-trigger-event-retention", "event-trigger-event-retention-set" -> new EventTriggerRetentionCli(this).run(args);
+                case "event-trigger-silence-days", "event-trigger-silence-days-set" -> new EventTriggerSilenceCli(this).run(args);
                 case "event-trigger-pilot", "event-trigger-counter-retention", "event-trigger-counter-retention-set"
                         -> new EventTriggerPilotCli(this).run(args);
                 case "log-review-sample-draw", "log-review-sample-list", "log-review-sample", "log-review-sample-label",

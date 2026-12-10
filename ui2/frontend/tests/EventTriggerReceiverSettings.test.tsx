@@ -67,7 +67,7 @@ function stubServer(statuses: readonly unknown[], writes: Readonly<Record<string
     const json = (body: unknown, code = 200) => Promise.resolve(new Response(JSON.stringify(body), { status: code }));
     if (url === "/session/status") return json({ csrf_token: "csrf-test" });
     // The pilot table and the rate caps read their own routes (own tests): a server without them answers 404, not recorded here.
-    if (method === "GET" && (url.startsWith("/api/v2/event-trigger/pilot-measurement") || url === "/api/v2/event-trigger/receiver-limits" || url === "/api/v2/event-trigger/timing")) return json({}, 404);
+    if (method === "GET" && (url.startsWith("/api/v2/event-trigger/pilot-measurement") || url === "/api/v2/event-trigger/receiver-limits" || url === "/api/v2/event-trigger/timing" || url === "/api/v2/event-trigger/silence-days")) return json({}, 404);
     if (url === "/api/v2/event-trigger/status") { calls.push({ url, method, body: undefined }); return json(statuses[Math.min(reads++, statuses.length - 1)]); }
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = writes[`${method} ${url}`];
