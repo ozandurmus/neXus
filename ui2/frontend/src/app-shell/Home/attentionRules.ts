@@ -14,6 +14,7 @@ import { parseLogPipelineAttention, type LogPipelineAttention } from "./logPipel
 import { parseScriptRunsAttention, type ScriptRunsAttention } from "./scriptRunsAttention";
 import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
 import { formatStamp } from "../../ui-kit/time";
+import { automaticReadWords } from "../../shared-domain/automaticReadWords";
 
 /**
  * The Overview attention list: "what should I look at today" (PO direction 2026-11-13). Every rule, threshold,
@@ -92,7 +93,7 @@ export type RuleKey =
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
   | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind"
-  | "script-runs-runner" | "script-runs";
+  | "script-runs-runner" | "script-runs" | "automatic-reads-off";
 
 export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns";
 
@@ -143,6 +144,9 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // scripts whose latest finished run failed or timed out.
   "script-runs-runner": { rank: 22, severity: "serious", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution" },
   "script-runs": { rank: 22, severity: "serious", module: "operations", plane: null, href: SCRIPTS_HREF, linkLabel: "Open Script execution" },
+  // Scheduled configuration / discovery (policy) reads switched off or locked (rule 24): Review, an engineering default awaiting the
+  // Product Owner. Read from the change feed's `automatic_reads` block (the `changes` source, no new request); one row, never split.
+  "automatic-reads-off": { rank: 24, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -285,6 +289,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "log-pipeline-blind": "log chunks the detection indexer could not read, and an indexer that has stopped",
   "script-runs-runner": "enabled scheduled scripts while the script runner is not available",
   "script-runs": "enabled scripts whose latest finished run failed or timed out",
+  "automatic-reads-off": "scheduled configuration and policy reads that are switched off or locked",
 };
 
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
@@ -521,6 +526,53 @@ export function actorUnknown(actor: string | null | undefined): boolean {
 }
 
 function changeRows(page: ChangeFeedPage, t: AttentionThresholds): AttentionRow[] {
+  return [...changeActorRows(page, t), ...guarded(["automatic-reads-off"], () => automaticReadsRows(page), t)];
+}
+
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+/**
+ * The scheduled reads row (design note rule 24), from the change feed's optional `automatic_reads` block. One row, never split per
+ * family. A block that is absent or null (an older service, or no schedule service wired) says nothing; a block with zero items says
+ * nothing and is never "all on". A family whose state is OFF or LOCKED is named by the server's `label` and `feeds`; a family whose
+ * state is UNKNOWN or any other word is counted as unknown: with no OFF/LOCKED family it is the one UNKNOWN row, otherwise a tail on
+ * the OFF/LOCKED row. A block that is not an object with an `items` array is unreadable: the UNKNOWN row, never "all on". No time is
+ * printed for a family, and none is computed here; the block's own `as_of` is printed as the server sent it.
+ */
+function automaticReadsRows(page: ChangeFeedPage): AttentionRow | null {
+  const block = (page as { automatic_reads?: unknown }).automatic_reads;
+  if (block === undefined || block === null) return null;
+  const spec = RULES["automatic-reads-off"];
+  const switchesUnreadable = (): AttentionRow => ({ ...row("automatic-reads-off", [], "The scheduled read switches could not be read", null, "—",
+    { count: 0, detail: "whether the scheduled configuration and policy reads are on is not known; nothing here says they are" }), severity: "unknown" });
+  if (typeof block !== "object" || Array.isArray(block)) return switchesUnreadable();
+  const b = block as { items?: unknown; as_of?: unknown };
+  if (!Array.isArray(b.items)) return switchesUnreadable();
+  const off: Array<{ label: string; feeds: string | null; locked: boolean; words: string }> = [];
+  let unknown = 0;
+  for (const raw of b.items) {
+    const it = raw as Record<string, unknown> | null;
+    const state = it && typeof it === "object" && !Array.isArray(it) ? it.state : null;
+    if (state === "ON") continue;
+    if (state !== "OFF" && state !== "LOCKED") { unknown += 1; continue; }
+    const label = nonEmpty(it!.label) ? it!.label.trim() : nonEmpty(it!.family) ? it!.family.trim() : "A scheduled read";
+    const feeds = nonEmpty(it!.feeds) ? it!.feeds.trim() : null;
+    const words = automaticReadWords({ state, will_run: null, next_window_at: null, next_window_reads: null }).text;
+    off.push({ label, feeds, locked: state === "LOCKED", words });
+  }
+  if (off.length === 0) return unknown > 0 ? switchesUnreadable() : null;
+  const named = off.map((f) => (f.feeds ? `${f.label} (${f.feeds})` : f.label)).join("; ");
+  const tail = unknown > 0 ? ` and ${unknown} unknown` : "";
+  const detail = [
+    ...off.map((f) => `${f.label}: ${f.words}`),
+    "nothing is pulled automatically for these until they are switched on; manual collection still works",
+    ...(unknown > 0 ? [`${plural(unknown, "scheduled read has", "scheduled reads have")} a switch state that could not be read`] : []),
+    ...(nonEmpty(b.as_of) ? [`as of ${b.as_of}`] : []),
+  ].join("; ");
+  return { ...row("automatic-reads-off", [], `Scheduled reads are switched off: ${named}${tail}`, null, "—", { count: off.length, detail }), href: spec.href };
+}
+
+function changeActorRows(page: ChangeFeedPage, t: AttentionThresholds): AttentionRow[] {
   return guarded(["change-unknown-actor"], () => {
     const events = page.events.filter((e) => e.kind === "USER" && actorUnknown(e.actor));
     if (events.length === 0) return null;
