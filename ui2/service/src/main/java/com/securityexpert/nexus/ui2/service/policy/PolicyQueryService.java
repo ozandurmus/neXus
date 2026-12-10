@@ -133,6 +133,20 @@ public final class PolicyQueryService {
         this.recertification = bridge == null ? PolicyRecertificationBridge.UNWIRED : bridge;
     }
 
+    /** Reads the stored rule history for the insight change trace (S9); absent in unit tests that set none: the trace then reads UNKNOWN. */
+    private volatile PolicyChangesService changeTrace;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setChangeTrace(PolicyChangesService changes) {
+        this.changeTrace = changes;
+    }
+
+    /** Test seam for {@link #setChangeTrace}. */
+    public PolicyQueryService useChangeTrace(PolicyChangesService changes) {
+        setChangeTrace(changes);
+        return this;
+    }
+
     /** Seam for wiring Rule Recertification when available (or in tests); null resets to {@link PolicyRecertificationBridge#UNWIRED}. */
     public PolicyQueryService useRecertificationBridge(PolicyRecertificationBridge bridge) {
         setRecertificationBridge(bridge);
@@ -1356,6 +1370,9 @@ public final class PolicyQueryService {
         body.put("days", days); body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
         body.put("schedulesAsOf", analysisInstant(snapshot));
         body.put("recertification", bridge.seamView());
+        // The newest recorded change of each rule the insight names: stored history, one read (S9). Not a cause of the finding.
+        body.put("changeTrace", changeTrace == null ? PolicyInsightChangeTrace.unknown()
+            : PolicyInsightChangeTrace.build(changeTrace, snapshot, insight.rules()));
         return Optional.of(new PolicyResponse(body));
     }
     private PolicyInsights.Report insightReport(PolicySnapshot snapshot, int days) {

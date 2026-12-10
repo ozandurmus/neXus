@@ -101,6 +101,8 @@ public final class PolicyChangesService {
         out.put("changedAtBasis", row.observed() ? "OBSERVED_AT_COLLECTION" : "VENDOR_STAMP");
         out.put("observedAt", row.collectedAt());
     }
+    /** One read of the newest recorded change of each rule key of a policy (Policy Insights S9); see {@link PolicyChangeRepository#latestPerRule}. */
+    Map<String, RuleTrace> latestPerRule(String policyId, Collection<String> ruleKeys) { return repository.latestPerRule(policyId, ruleKeys); }
     /** The candidate administrators of one change, for authorised (non-replay-viewer) callers only; empty when none are linked. */
     public List<String> actorCandidates(long revision) { return actors == null ? List.of() : actors.candidates(revision); }
     record Cursor(Instant from, Instant to, long ceiling, Position position) {}

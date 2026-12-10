@@ -65,6 +65,35 @@ class PolicyChangeRepositoryTest {
         assertTrue(sql.get(0).contains("count(*)::bigint as total"));
         assertTrue(sql.get(0).contains("count(*) filter (where h.initial_capture or fr.revision_id is not null)::bigint as initial_captures"));
     }
+    @Test void latestPerRuleIsOneIndexedStatementForAllKeysAndReadsBaselinesAsNoChange() {
+        var sql = new ArrayList<String>(); var bindings = new ArrayList<Object>();
+        var create = DSL.using(SQLDialect.POSTGRES);
+        var columns = new String[] { "req_key", "seen", "first_at", "revision_id", "policy_id", "rule_id", "rule_key", "change_type", "time", "collected_at",
+            "observed", "changed_by", "changes", "metadata" };
+        var repository = new PolicyChangeRepository(new JooqTransactionBoundary(DSL.using(new MockConnection(context -> {
+            sql.add(context.sql()); bindings.addAll(Arrays.asList(context.bindings()));
+            return new MockResult[] { new MockResult(2, create.fetchFromStringData(columns,
+                new String[] { "uuid:a", "3", "2026-10-01T06:00:00.000000Z", "40", "p1", "r-a", "uuid:a", "modified", "2026-11-20T08:30:00.000000Z", "2026-11-20T09:00:00.000000Z",
+                    "false", "adm.synthetic", "[{\"field\":\"action\"}]", "{}" },
+                new String[] { "uuid:b", "1", "2026-10-01T06:00:00.000000Z", null, null, null, null, null, null, null, null, null, null, null })) };
+        }), SQLDialect.POSTGRES)));
+        var traces = repository.latestPerRule("p1", List.of("uuid:a", "uuid:b", "uuid:a"));
+        // One statement for every key; the policy id and the key list are bound values, the keys are matched by equality on the key index.
+        assertEquals(1, sql.size());
+        assertTrue(sql.get(0).contains("h.policy_id = ? and h.rule_key = req.rule_key"));
+        assertTrue(sql.get(0).contains("distinct on (c.rule_key)")); assertTrue(sql.get(0).contains("order by c.rule_key, c.revision_id desc"));
+        assertTrue(sql.get(0).contains("where not c.baseline"));
+        assertFalse(sql.get(0).toLowerCase().contains("offset"));
+        assertEquals("[\"uuid:a\",\"uuid:b\"]", bindings.get(0)); assertEquals("p1", bindings.get(1));
+        assertEquals(3, traces.get("uuid:a").seen()); assertEquals(40L, traces.get("uuid:a").newest().revision());
+        assertEquals("modified", traces.get("uuid:a").newest().changeType()); assertFalse(traces.get("uuid:a").newest().observed());
+        assertFalse(traces.get("uuid:a").newest().initialCapture());
+        assertEquals(1, traces.get("uuid:b").seen()); assertNull(traces.get("uuid:b").newest());
+        assertEquals("2026-10-01T06:00:00.000000Z", traces.get("uuid:b").firstCollectedAt());
+        sql.clear();
+        assertTrue(repository.latestPerRule("p1", List.of()).isEmpty());
+        assertTrue(sql.isEmpty(), "no keys, no read");
+    }
     @Test void v149MarkerAndRenumberFilterAreIdempotentTransactionalAndKeepHistory() throws Exception {
         String sql = java.nio.file.Files.readString(java.nio.file.Path.of(
             "../service/src/main/resources/db/migration/V150__policy_history_initial_capture_and_renumbering.sql"));
