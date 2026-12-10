@@ -11,13 +11,13 @@ import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { useServerTableSort } from "../../ui-kit/tableSort";
 import { JobTranscriptDrawer } from "../../shared-domain/JobTranscriptDrawer";
 import { m3 } from "../../theme/m3Theme";
-import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
+import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyDistinctRules, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../../auth/adminApi";
 
 import { useRuleLedger } from "./useRuleLedger";
 import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, hasRuleLedger, logFilterSentence, logStateRequest, type LogStateChoice } from "./ruleLedgerWords";
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
-import { ruleCountsBrief, ruleCountsOf, ruleCountsText, sumRuleCounts, type RuleCountTotals } from "./policyRuleCounts";
+import { distinctRuleLines, ruleCountsBrief, ruleCountsOf, ruleCountsText, SHARED_RULES_SENTENCE, sumRuleCounts, type RuleCountTotals } from "./policyRuleCounts";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
 import { TableFooterBar } from "../../ui-kit/DataTable";
 
@@ -364,6 +364,7 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
 
 export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [catalog, setCatalog] = useState<PolicyMetadata[]>([]);
+  const [distinctRules, setDistinctRules] = useState<PolicyDistinctRules | undefined>(undefined);
   const [sources, setSources] = useState<PolicyCollectionSource[]>([]);
   const [expandedSources, setExpandedSources] = useState<Set<string>>(new Set());
   const [expandedContainers, setExpandedContainers] = useState<Set<string>>(new Set());
@@ -482,6 +483,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         setExpandedSources(current => new Set(current).add(first));
       }
       setCatalog(policies);
+      setDistinctRules(stored.distinctRules);
       setTargets(stored.devices ?? []);
       setCanCollect(admission.canCollect === true);
       setEligibleSources(new Set(admitted.map(source => source.sourceId)));
@@ -774,6 +776,13 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
       </>}
       facts={<>
         {!headerMetadata && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{policyHeadline({ catalog, sources: sources.length, loading: loadingTree, now })}</Typography>}
+        {/* The distinct rules per management server, beside the stored per-rulebase counts: the stored total adds a shared rule once per package. */}
+        {!headerMetadata && !loadingTree && <Box component="section" aria-label="Distinct rules per management server" sx={{ display: "flex", flexDirection: "column" }}>
+          {distinctRuleLines(distinctRules, now).map(line => <Box key={line.vendor || "all"}>
+            <Typography variant="caption" component="p" sx={{ color: m3.onSurfaceVar, m: 0 }}>{line.text}</Typography>
+            {line.shared && <Typography variant="caption" component="p" sx={{ color: m3.onSurfaceVar, m: 0 }}>{SHARED_RULES_SENTENCE}</Typography>}
+          </Box>)}
+        </Box>}
         {headerMetadata && <Box component="section" aria-label="Snapshot" sx={{ display: "contents" }}>
           {data?.policyKind === "LOCAL_FIREWALL" && <Chip size="small" label="local firewall policy" />}
           <SnapshotFreshnessChip at={headerMetadata.collectedAt} now={now} sentence={false} />

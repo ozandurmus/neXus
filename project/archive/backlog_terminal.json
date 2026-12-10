@@ -720,6 +720,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "log_detection_p2__ha_role_history_source",
+      "category": "engineering",
+      "title": "Log detection HA role: DRAFT amendment naming the role-change event source and the role segment storage - done when the draft is committed with options, a recommendation and its UNKNOWN list",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

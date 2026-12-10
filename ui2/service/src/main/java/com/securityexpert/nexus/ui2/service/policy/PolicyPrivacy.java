@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
 import java.util.*;
+import com.securityexpert.nexus.ui2.policy.PolicyDistinctRules;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 
@@ -61,6 +62,7 @@ public final class PolicyPrivacy {
         if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
         if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
+        if (key.equals("distinctRules")) return maskDistinctRules(value);
         if (key.equals("byScheduleSubKind")) return maskScheduleSubKindCounts(value);
         if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
         // One closed-word state per schedule alternative of a rule (rule detail); no schedule text passes.
@@ -393,6 +395,41 @@ public final class PolicyPrivacy {
     }
 
     /** Rule detail word histogram: only the closed words are keys, each count clamped to a non-negative int. */
+    /**
+     * The distinct-rule summary of the catalog (PolicyDistinctRules.view): states, closed reason words, counts, an ISO time and the
+     * opaque source id pass; any other field is dropped. It holds no name, so aiview sees the same counts.
+     */
+    private static Map<String, Object> maskDistinctRules(Object value) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> view)) return out;
+        out.put("state", closedWord(view.get("state"), DISTINCT_STATES));
+        out.put("reason", closedWord(view.get("reason"), DISTINCT_REASONS));
+        out.put("countedAt", instantText(view.get("countedAt")));
+        out.put("stale", Boolean.TRUE.equals(view.get("stale")));
+        out.put("lastPassFailed", Boolean.TRUE.equals(view.get("lastPassFailed")));
+        var sources = new java.util.ArrayList<Map<String, Object>>();
+        if (view.get("sources") instanceof List<?> rows) for (Object item : rows) {
+            if (!(item instanceof Map<?, ?> row)) continue;
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("sourceId", row.get("sourceId") instanceof String id ? id : null);
+            one.put("vendor", closedWord(row.get("vendor"), Set.of("CP", "PAN")));
+            one.put("rulebase", closedWord(row.get("rulebase"), Set.of("ACCESS", "NAT", "OTHER")));
+            one.put("state", closedWord(row.get("state"), DISTINCT_STATES));
+            one.put("reason", closedWord(row.get("reason"), DISTINCT_REASONS));
+            for (String count : List.of("distinct", "stored", "withoutRuleId"))
+                one.put(count, row.get(count) instanceof Number n ? (int) Math.max(0L, Math.min(Integer.MAX_VALUE, n.longValue())) : null);
+            sources.add(one);
+        }
+        out.put("sources", sources);
+        return out;
+    }
+    private static final Set<String> DISTINCT_STATES = Set.of("COUNTED", "NOT_COUNTED_YET", "UNKNOWN");
+    private static final Set<String> DISTINCT_REASONS = Set.of(PolicyDistinctRules.COUNT_FAILED, PolicyDistinctRules.INCONSISTENT);
+    private static String instantText(Object value) {
+        if (!(value instanceof String text)) return null;
+        try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+    }
+
     private static Map<String, Object> maskCoverageWordCounts(Object value) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (!(value instanceof Map<?, ?> counts)) return out;

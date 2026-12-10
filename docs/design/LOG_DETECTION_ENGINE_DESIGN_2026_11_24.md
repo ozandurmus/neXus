@@ -429,6 +429,8 @@ never display names.
 
 Duration: 30 minutes after the event (PO 2026-11-30); the HA role change window is not built until a role-history source exists.
 
+Amendment draft: [LOG_DETECTION_HA_ROLE_AMENDMENT_DRAFT_2026_12_10.md](LOG_DETECTION_HA_ROLE_AMENDMENT_DRAFT_2026_12_10.md); not authority until FROZEN.
+
 ## 5. Layer C — scenario cards
 
 A card is a versioned rule over layer A and B evidence. It adds a name, an action text, evidence fields and a severity
@@ -525,6 +527,7 @@ version, masking rule set).
 - **HA role segments.** An active and a standby member write different templates at different rates. Baselines are
   kept per role, where cluster state history gives the role. Where it does not, the baseline is pooled and the
   finding carries `HA_ROLE_UNKNOWN`. A role change is an expected window (§4.6).
+  Amendment draft: [LOG_DETECTION_HA_ROLE_AMENDMENT_DRAFT_2026_12_10.md](LOG_DETECTION_HA_ROLE_AMENDMENT_DRAFT_2026_12_10.md); not authority until FROZEN.
 - **Cohort.** Prevalence is computed per vendor and source. A finer cohort (model family or version) is PO question
   10.
 

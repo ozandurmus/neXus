@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.integration.schema;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -50,6 +51,69 @@ class PolicySnapshotVersionCacheSchemaTest {
                 var entries = repository.catalogEntries();
                 assertEquals(1, entries.size());
                 assertTrue(entries.get(0).metadataJson().contains("POL-ALPHA-01"));
+            }
+        }
+    }
+
+    private static String sections(String source, String name, String... rules) {
+        return "{\"source\":\"" + source + "\",\"name\":\"" + name + "\",\"parentRuleId\":null,\"rules\":[" + String.join(",", rules) + "]}";
+    }
+
+    private static String document(String... sections) {
+        return "{\"sections\":[" + String.join(",", sections) + "],\"objects\":{},\"failures\":[]}";
+    }
+
+    @Test
+    void distinctRulesAreCountedOffTheRequestPathAndFollowTheSnapshotVersions() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_distinct_rule_count")) {
+            fixture.runFlyway();
+            try (var db = fixture.appConnection(); var sql = db.createStatement()) {
+                String cp = "\"vendor\":\"CP\"";
+                String layer = sections("CP access layer", "SHARED-LAYER", rule("u1", "R1", 1), rule("u2", "R2", 2), rule("u3", "R3", 3));
+                String nat = sections("CP NAT rulebase", "NAT", rule("n1", "N1", 1));
+                // one synthetic Check Point server: three packages share one layer, one rule has no stored id, one more has an empty id
+                for (String pkg : java.util.List.of("p1", "p2", "p3"))
+                    sql.execute("insert into policy_snapshot values ('" + pkg + "', '2026-12-09T00:00:00Z', '{\"name\":\"POL-" + pkg + "\",\"sourceId\":\"src-1\"," + cp + "}', '"
+                            + document(layer, sections("CP access layer", "OWN-" + pkg, rule("own-" + pkg, "RO", 1), rule("", "RE", 2)), nat) + "')");
+                // a second server uses the same rule ids: never merged with the first
+                sql.execute("insert into policy_snapshot values ('p4', '2026-12-09T00:00:00Z', '{\"name\":\"POL-p4\",\"sourceId\":\"src-2\"," + cp + "}', '"
+                        + document(layer) + "')");
+                // a local firewall snapshot is not summarised
+                sql.execute("insert into policy_snapshot values ('p5', '2026-12-09T00:00:00Z', '{\"name\":\"POL-p5\",\"sourceId\":\"src-3\",\"vendor\":\"ASA\"}', '"
+                        + document(layer) + "')");
+                // the passes are queued here and run by the test, so the one connection is never used by two threads
+                var passes = new java.util.ArrayDeque<Runnable>();
+                var repository = new PolicySnapshotRepository(new JooqTransactionBoundary(DSL.using(db, SQLDialect.POSTGRES)), passes::add, java.time.Clock.systemUTC());
+                assertEquals(com.securityexpert.nexus.ui2.policy.PolicyDistinctRules.State.NOT_COUNTED_YET, repository.distinctRules().state(), "the request is answered before any count");
+                assertEquals(1, passes.size());
+                passes.remove().run();
+                var counted = repository.distinctRules();
+                assertEquals(com.securityexpert.nexus.ui2.policy.PolicyDistinctRules.State.COUNTED, counted.state());
+                var byKey = new java.util.HashMap<String, com.securityexpert.nexus.ui2.policy.PolicyDistinctRules.Entry>();
+                counted.summary().entries().forEach(entry -> byKey.put(entry.sourceId() + ":" + entry.rulebase(), entry));
+                assertEquals(3, byKey.size(), "an ASA snapshot is not counted");
+                var access = byKey.get("src-1:ACCESS");
+                assertEquals(6, access.distinct(), "three shared rules once and one own rule per package");
+                assertEquals(15, access.stored(), "five rules per package (three shared, two own, one of them without an id), in three packages");
+                assertEquals(3, access.withoutRuleId(), "a rule without a stored id is never merged");
+                assertEquals(1, byKey.get("src-1:NAT").distinct());
+                assertEquals(3, byKey.get("src-1:NAT").stored());
+                assertEquals(3, byKey.get("src-2:ACCESS").distinct());
+                assertFalse(counted.stale());
+                // the same versions: no new count, the same answer
+                assertEquals(counted.summary().countedAt(), repository.distinctRules().summary().countedAt());
+                assertTrue(passes.isEmpty());
+                // a replaced snapshot has a new version, so the next catalog read starts a recount
+                sql.execute("update policy_snapshot set collected_at = '2026-12-10T00:00:00Z', snapshot = '"
+                        + document(layer, sections("CP access layer", "OWN-p1", rule("own-p1", "RO", 1), rule("extra", "RX", 2)), nat) + "' where policy_id = 'p1'");
+                var meanwhile = repository.distinctRules();
+                assertTrue(meanwhile.stale(), "the old count is answered, marked not current, while the new one is counted");
+                assertEquals(1, passes.size());
+                passes.remove().run();
+                var recounted = repository.distinctRules();
+                assertFalse(recounted.stale());
+                assertEquals(7, recounted.summary().entries().stream().filter(e -> e.sourceId().equals("src-1")
+                        && e.rulebase() == com.securityexpert.nexus.ui2.policy.PolicySnapshot.RulebaseKind.ACCESS).findFirst().orElseThrow().distinct());
             }
         }
     }

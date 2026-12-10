@@ -156,6 +156,10 @@ None of these is needed to remove the mixed total, and none is requested until t
 - Section 6 counts are needed to turn the Palo Alto inheritance explanation from consistent-with to measured, and to find the NAT cause.
 - A de-duplicated total (distinct rules per management server) is not shown anywhere yet; it would need the shared-layer identity on
   Check Point (the layer uid is not stored on the section) and the owning scope on Palo Alto (stored as the section source).
+- **Update 2026-12-10 (backlog `policy_insights_p2__distinct_rule_count`):** the de-duplicated count is now shown. The rule's own stored id
+  (`uuid` on the snapshot rule: the Check Point rule `uid`, the Palo Alto `uuid` attribute, both copied by the mapper) is compared by exact string
+  equality inside one management server, vendor and rulebase kind; a rule without a stored id is counted apart and never merged. It is counted
+  off the request path per set of snapshot versions and answered under `distinctRules` of the policy catalog; Check Point and Palo Alto only.
 - The zone-matrix summary `rule_count` and the hygiene fleet summary `rules` still count every rulebase (the latter is labelled so in its CSV).
 
 ## 9. Test record (HOST-A ui2-test, scoped runs; automated validation only)

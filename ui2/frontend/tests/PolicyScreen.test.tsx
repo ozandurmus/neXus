@@ -1106,3 +1106,21 @@ it("a failed ledger call leaves the rule table intact and says Log evidence unav
   expect(await within(table).findByText("Log evidence unavailable")).toBeInTheDocument();
   expect(within(table).getByRole("row", { name: /Rule 1:/ })).toBeInTheDocument();
 });
+
+it("states the distinct rules per management server beside the stored counts, and the shared-rules sentence when they are fewer", async () => {
+  const counted = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  const fetch = vi.fn(async (input: string) => {
+    const body = input === "/api/v2/policy/devices"
+      ? { policies: [{ ...metadata, vendor: "CP", ruleCount: 300, accessRuleCount: 300 }], devices: metadata.targets,
+        distinctRules: { state: "COUNTED", reason: null, countedAt: counted, stale: false, lastPassFailed: false,
+          sources: [{ sourceId: "source-1", vendor: "CP", rulebase: "ACCESS", state: "COUNTED", reason: null, distinct: 120, stored: 300, withoutRuleId: 0 }] } }
+      : treeBody(input, "CP") ?? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: "CP" }], canCollect: false };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
+  });
+  vi.stubGlobal("fetch", fetch);
+  mount();
+  const region = await screen.findByRole("region", { name: "Distinct rules per management server" });
+  await waitFor(() => expect(region.textContent).toContain("Check Point: 120 distinct access rules · 0 distinct NAT rules on 1 management server (counted 3 h ago)"));
+  expect(region.textContent).toContain("stored once per package, so the stored total is higher than the number of distinct rules.");
+  expect(screen.getAllByText(/300 access rules/).length).toBeGreaterThan(0);
+});

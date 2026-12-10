@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComplianceScreen, complianceHeadline } from "../src/product-modules/inventory/ComplianceScreen";
 import { backupsHeadline } from "../src/product-modules/recovery/BackupScreen";
 import { policyHeadline, POLICY_TAB_GROUPS } from "../src/product-modules/policy/PolicyScreen";
+import { distinctRuleLines } from "../src/product-modules/policy/policyRuleCounts";
 import type { PolicyMetadata } from "../src/auth/adminApi";
 
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
@@ -52,6 +53,15 @@ describe("headline lines (review 4.3): number · noun · denominator · age, UNK
     expect(policyHeadline({ catalog: [...catalog, policy("e", "c4", 5, 0, "2026-09-19T06:00:00Z")], sources: 2, loading: false, now })).toBe("3 containers · 2 sources · 975 access rules · 35 NAT rules · newest snapshot 4 h ago · oldest 29 d ago");
     expect(policyHeadline({ catalog: [], sources: 0, loading: true, now })).toBe("Reading stored policy snapshots…");
     expect(policyHeadline({ catalog: [], sources: 0, loading: false, now })).toBe("0 containers · 0 sources · 0 access rules · 0 NAT rules · collected UNKNOWN");
+  });
+
+  it("Policy: the headline sentence is unchanged by the distinct rules, which are stated beside it per vendor group", () => {
+    const now = new Date("2026-12-10T12:00:00Z");
+    const distinct = { state: "COUNTED" as const, reason: null, countedAt: "2026-12-10T11:00:00Z", stale: false, lastPassFailed: false,
+      sources: [{ sourceId: "src-1", vendor: "CP", rulebase: "ACCESS" as const, state: "COUNTED" as const, reason: null, distinct: 68, stored: 100, withoutRuleId: 0 },
+        { sourceId: "src-1", vendor: "CP", rulebase: "NAT" as const, state: "COUNTED" as const, reason: null, distinct: 5, stored: 5, withoutRuleId: 0 }] };
+    expect(distinctRuleLines(distinct, now)).toEqual([{ vendor: "CP", shared: true, text: "Check Point: 68 distinct access rules · 5 distinct NAT rules on 1 management server (counted 1 h ago)" }]);
+    expect(distinctRuleLines({ ...distinct, state: "NOT_COUNTED_YET", sources: [] }, now)[0].text).toBe("Distinct rules: distinct count being prepared");
   });
 
   it("has four Policy tabs, grouped Browse · Judge; Changes moved to Changes and install (module step 8b)", () => {
