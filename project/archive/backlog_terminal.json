@@ -711,6 +711,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "overview_attention__automatic_reads_row",
+      "category": "policy",
+      "title": "Home attention row when the scheduled configuration or discovery (policy) reads are switched off or locked - done when Home shows it from the change feed's automatic_reads block and says UNKNOWN when the block is unreadable",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
