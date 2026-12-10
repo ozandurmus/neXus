@@ -12,3 +12,19 @@ value: -1000
 globalDefault: false
 preemptionPolicy: Never
 description: "neXus HOST-A test runs: below every production class and the default; never preempts."
+---
+# The ship pretest's own class (ship failure class 52, 2026-12-10): above the lane/harness class ui2-test (-1000), still
+# below the default (0), ui2-low (-100) and every production class, and it never preempts (preemptionPolicy Never). It
+# orders the scheduler's queue and the eviction order under node pressure only: the namespace quota is checked when a pod
+# is created, so a pod waiting for quota is not helped by priority; that is what the lane pod reserve is for
+# (10-resource-quota.yaml). Cluster-scoped; `value` is immutable.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: ui2-test-ship
+  labels:
+    app.kubernetes.io/part-of: nexus-ui2
+value: -500
+globalDefault: false
+preemptionPolicy: Never
+description: "neXus HOST-A ship pretest runs: above lane/harness test runs, below every production class; never preempts."

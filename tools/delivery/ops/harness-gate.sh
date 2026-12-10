@@ -97,7 +97,8 @@ gate_run_harness() {
   grep -q '^allow_paths=1' "$meta" 2>/dev/null && allow=--allow-paths
   # Class 22: never an ERROR report, never one older than the lane head; what survives may be reused step by step.
   [ "$(gate_clean_report "$report" "$wt")" = kept ] && reuse="--reuse-report $report"
-  python3 "$harness" --worktree "$wt" --fetch --meta "$meta" --lane-name "$n" --queue-dir "$SQ" --report "$report" \
+  # Class 52: this harness's HOST-A Jobs are labelled origin=harness (lane runs, made by the lane itself, are `lane`).
+  NEXUS_TEST_ORIGIN=harness python3 "$harness" --worktree "$wt" --fetch --meta "$meta" --lane-name "$n" --queue-dir "$SQ" --report "$report" \
     --log-dir "$L/harness-$n" --jobs 3 --integration "$(gate_integration "$wt")" $(gate_carrier "$wt") $(gate_profile) $reuse --keep-going $allow > "$L/harness-$n.out" 2>&1
   echo $?
 }

@@ -23,6 +23,7 @@ the recorded image of main. A build that is impossible or fails answers IMAGE_ST
 falls back to the Mac, as before) and the reason is logged beside the cache.
 """
 import base64
+import contextlib
 import fcntl
 import hashlib
 import io
@@ -83,6 +84,13 @@ MIN_DEADLINE_S, MAX_DEADLINE_S = 120, 3600
 # sharded runs at once can ask for more Jobs than the quota allows (docs/design/TEST_SPEED_2026_12_02.md). Such a Job
 # waits for room, bounded by the run's deadline, instead of failing the run.
 QUOTA_REFUSED = re.compile(rb"exceeded quota")
+# Ship failure class 52 (2026-12-10): who a Job is for. The pretest of a ship runs at the higher PriorityClass and may use
+# every pod of the namespace quota; lane and harness runs share LANE_POD_MAX of them, so a pretest never starves behind them.
+ORIGINS = ("lane", "harness", "pretest")
+ORIGIN_LABEL = "nexus-test/origin"
+PRIORITY_CLASS = {"pretest": "ui2-test-ship"}  # every other origin keeps the template's class (ui2-test)
+LANE_POD_MAX = 2
+LANE_GATE_LOCK = Path.home() / ".config" / "nexus" / "test-origin-gate.lock"
 
 
 class Cancelled(Exception):
@@ -168,10 +176,18 @@ def summary_from_logs(text):
     return validate_summary(json.loads(lines[0]))
 
 
-def render_job(template, name, image, scope, deadline_s):
-    """The Job object for one run, from the template document (dict) of deploy/ui2-test/40-test-run-job.yaml."""
+def validate_origin(origin):
+    if origin not in ORIGINS:
+        raise ValueError("origin")
+    return origin
+
+
+def render_job(template, name, image, scope, deadline_s, origin="lane"):
+    """The Job object for one run, from the template document (dict) of deploy/ui2-test/40-test-run-job.yaml. `origin`
+    (lane | harness | pretest) is labelled on the Job and its pod; a pretest run also takes the higher PriorityClass."""
     if not RUN.fullmatch(name) or not IMAGE.fullmatch(image):
         raise ValueError("run name or image")
+    validate_origin(origin)
     validate_scope(scope)
     deadline_s = int(deadline_s)
     if not MIN_DEADLINE_S <= deadline_s <= MAX_DEADLINE_S:
@@ -183,7 +199,11 @@ def render_job(template, name, image, scope, deadline_s):
     job["spec"]["activeDeadlineSeconds"] = deadline_s
     pod = job["spec"]["template"]
     pod["metadata"]["labels"]["nexus-test-run"] = name
+    pod["metadata"]["labels"][ORIGIN_LABEL] = origin
+    job["metadata"].setdefault("labels", {})[ORIGIN_LABEL] = origin
     spec = pod["spec"]
+    if origin in PRIORITY_CLASS:
+        spec["priorityClassName"] = PRIORITY_CLASS[origin]
     runner, = [c for c in spec["containers"] if c["name"] == "runner"]
     runner["image"] = image
     values = {"TEST_JAVA": scope["java"], "TEST_GRADLE_TASKS": " ".join(scope["tasks"]),
@@ -492,17 +512,91 @@ def pod_state(name):
     return pod["metadata"]["name"], "pending"
 
 
+def settle_priority(job, template):
+    """A pretest Job names the PriorityClass ui2-test-ship; the class is cluster-scoped and applied by the orchestrator, so on a
+    host where it does not exist yet (the change ships before it is applied) the Job keeps the template's class instead of
+    having its pod refused: a pretest at the lane class is slower, never lost."""
+    spec = job["spec"]["template"]["spec"]
+    fallback = template["spec"]["template"]["spec"].get("priorityClassName")
+    wanted = spec.get("priorityClassName")
+    if wanted and wanted != fallback:
+        try:
+            kubectl("get", "priorityclass", wanted, "-o", "name")
+        except (RuntimeError, subprocess.SubprocessError, OSError):
+            spec["priorityClassName"] = fallback
+    return job
+
+
+def lane_pod_max():
+    """Pods lane and harness runs may hold together (NEXUS_TEST_LANE_PODS, 1..8; default LANE_POD_MAX)."""
+    try:
+        return max(1, min(8, int(os.environ.get("NEXUS_TEST_LANE_PODS", LANE_POD_MAX))))
+    except ValueError:
+        return LANE_POD_MAX
+
+
+def count_unfinished(jobs, own=None):
+    """How many of the Job objects (kubectl `items`) are still running or waiting: neither Complete nor Failed."""
+    count = 0
+    for job in jobs:
+        if own and job.get("metadata", {}).get("name") == own:
+            continue
+        done = {c.get("type") for c in job.get("status", {}).get("conditions", []) or [] if c.get("status") == "True"}
+        if not done & {"Complete", "Failed"}:
+            count += 1
+    return count
+
+
+def lane_pods_in_use():
+    """Unfinished test Jobs of a lane or harness origin. A Job without the origin label (made before class 52) counts as
+    a lane's: the selector `!=pretest` matches an absent label too. Fail open: a count that cannot be read is 0, the
+    namespace quota still bounds the run."""
+    try:
+        listed = json.loads(kubectl("get", "jobs", "-l", "app.kubernetes.io/component=test-run,%s!=pretest" % ORIGIN_LABEL,
+                                    "-o", "json"))
+        return count_unfinished(listed.get("items", []))
+    except (RuntimeError, ValueError, subprocess.SubprocessError, OSError):
+        return 0
+
+
+class lane_gate:
+    """Serializes the count and the create of lane/harness Jobs between the host-side sessions of one account, so two
+    sessions cannot both pass the check for the last lane slot. Best effort: no lock file, no serialization."""
+
+    def __enter__(self):
+        self.handle = None
+        try:
+            LANE_GATE_LOCK.parent.mkdir(parents=True, exist_ok=True)
+            self.handle = open(LANE_GATE_LOCK, "a")
+            fcntl.flock(self.handle, fcntl.LOCK_EX)
+        except OSError:
+            if self.handle:
+                self.handle.close()
+            self.handle = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.handle:
+            self.handle.close()  # closing releases the flock
+        return False
+
+
 def create_job(job, deadline, state):
     """Create the Job; while the namespace quota refuses it, heartbeat and retry until the deadline. True when created,
-    False when the deadline passed first. Any other refusal raises."""
+    False when the deadline passed first. Any other refusal raises. A lane or harness Job (origin label not `pretest`)
+    is also held back while lane_pod_max() such Jobs are unfinished, so the last pods of the quota stay free for the
+    ship pretest (class 52); a pretest Job is never held back by that rule."""
     data = json.dumps(job).encode()
+    gated = job["metadata"].get("labels", {}).get(ORIGIN_LABEL) != "pretest"
     while True:
-        result = subprocess.run(["kubectl", "-n", NAMESPACE, "create", "-f", "-"], input=data, capture_output=True,
-                                timeout=60)
-        if result.returncode == 0:
-            return True
-        if not QUOTA_REFUSED.search(result.stderr or b""):
-            raise RuntimeError("kubectl failed")
+        with lane_gate() if gated else contextlib.nullcontext():
+            if not gated or lane_pods_in_use() < lane_pod_max():
+                result = subprocess.run(["kubectl", "-n", NAMESPACE, "create", "-f", "-"], input=data,
+                                        capture_output=True, timeout=60)
+                if result.returncode == 0:
+                    return True
+                if not QUOTA_REFUSED.search(result.stderr or b""):
+                    raise RuntimeError("kubectl failed")
         if time.monotonic() >= deadline:
             return False
         heartbeat()
@@ -516,7 +610,8 @@ def job_conditions(name):
 
 def execute(name, commit, repo, template, files, scope, image, started, deadline, deadline_s, state):
     """One Job from `image` for the candidate at `commit`, to its answer: the result dict of run()."""
-    job = render_job(template, name, image, scope, max(MIN_DEADLINE_S, int(deadline_s) - 30))
+    job = settle_priority(render_job(template, name, image, scope, max(MIN_DEADLINE_S, int(deadline_s) - 30),
+                                     state.get("origin", "lane")), template)
     state["job"] = name
     if not create_job(job, deadline, state):
         return {"status": "TIMEOUT", "reason": "quota_wait"}
@@ -579,6 +674,7 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
         shutil.copyfileobj(stdin, out)
     data = json.loads(base64.b64decode(payload, validate=True))
     scope = validate_scope(data["scope"])
+    state["origin"] = validate_origin(data.get("origin", "lane"))
     try:
         image = IMAGE_RECORD.read_text().splitlines()[0].strip()
     except (OSError, IndexError):

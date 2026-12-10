@@ -49,10 +49,10 @@ from a failed assertion.
 
 | Limit | Value | Where |
 |---|---|---|
-| Namespace CPU (requests = limits) | 8 cores, half of HOST-A | `10-resource-quota.yaml` |
-| Namespace memory | 24 GiB, half of the free 48 GiB | same |
-| Concurrent test pods | 3. A fourth Job's pod waits for quota | same, `pods: "3"` |
-| One pod, maximum | 13 CPU burst (runner 8 + database 4), 8 GiB, 10 GiB ephemeral. Three always fit | `20-limit-range.yaml`, `10-resource-quota.yaml` (`limits.cpu` 39) |
+| Namespace CPU requests | 10.667 cores (8 before class 52) | `10-resource-quota.yaml` |
+| Namespace memory requests | 32 GiB (24 before class 52), under the ~40 GB HOST-A has free | same |
+| Concurrent test pods | 4 (3 before class 52). A fifth Job's pod waits for quota. Lane and harness runs hold at most 2 of them (see the amendment below) | same, `pods: "4"` |
+| One pod, maximum | 13 CPU burst (runner 8 + database 4), 8 GiB, 10 GiB ephemeral. Four always fit | `20-limit-range.yaml`, `10-resource-quota.yaml` (`limits.cpu` 52) |
 | Runner container | request 1 CPU / 6.75 GiB, limit 8 CPU / 6.75 GiB. The java, integration and vitest phases share it (see "Phases run side by side") | `40-test-run-job.yaml` |
 | PostgreSQL sidecar (integration only) | request 500m / 1 GiB, limit 4 CPU / 1 GiB. Measured 2026-11-25: 681 s at 0.5 core, 321 s at 4 cores (Mac 296 s) | same |
 | Time | `--timeout` 300 to 3600 s, default 2700. The host side stops 60 s earlier and the Job's `activeDeadlineSeconds` 30 s before that | `hosta_test_run.py` |
@@ -243,3 +243,52 @@ be answered `IMAGE_STALE` every time and ran on the loaded Mac.
 - **Not done**: a `package.json` change outside the dependency blocks still changes the fingerprint (it hashes the raw
   file). An exact exclusion would change the fingerprint text the existing image was seeded with and make every run stale
   until a rebuild, and lifecycle scripts (`postinstall`) live in the same `scripts` block as the build scripts.
+
+## Amendment 2026-12-10: ship pretest priority and the lane pod reserve (ship failure class 52)
+
+Status: IMPLEMENTED, tests on HOST-A. The namespace objects are applied by the orchestrator after the ship; nothing here is
+applied by the lane.
+
+**Problem.** D20261210-05's pretest waited 68 minutes with `pod_not_started` and the ship failed INFRA: lane runs, harness
+gates and the pretest competed for three pods, and nothing ranked them.
+
+**Why a PriorityClass alone cannot fix it.** The namespace ResourceQuota is checked when a pod is created. A pod the quota
+refuses does not exist, so it is not in the scheduler's queue and no priority or preemption can move it ahead of the pods
+that hold the quota. Priority only orders the scheduler's queue and the eviction order of pods that already exist. So the
+fix has two parts: the class (below) for what priority can do, and a reserve (next) for what it cannot.
+
+**Origin.** Every Job and its pod carry `nexus-test/origin: lane | harness | pretest` (`40-test-run-job.yaml` ships `lane`;
+`hosta_test_run_remote.py render_job` sets the run's value). `hosta_test_run.py --origin` (or `NEXUS_TEST_ORIGIN`; default
+`lane`) chooses it and the result line repeats it as `origin`. The callers set it by environment, so a candidate tree that
+predates the label ignores it instead of failing on an unknown argument: `jt_hosta.py` (the ship pretest) sets `pretest`,
+`harness-gate.sh` sets `harness` for its harness run, everything else is a `lane`. The orchestrator counts pods with
+`kubectl -n ui2-test get jobs -l nexus-test/origin=<origin>`; a Job from before the label has none and counts as a lane's.
+
+**Priority.** `01-priority-class.yaml` adds `ui2-test-ship` at -500: above `ui2-test` (-1000) and below `ui2-low` (-100), the
+default (0) and every production class. `preemptionPolicy` stays `Never`: a preempted lane run dies mid-way and is only
+repeated, so nothing is gained by it. A `pretest` Job names `ui2-test-ship`; `lane` and `harness` Jobs keep `ui2-test`.
+The class is cluster-scoped and not applied until the orchestrator does it, so before that the host side checks that the
+class exists (`settle_priority`) and a pretest Job falls back to `ui2-test` (its label is kept): the pretest is slower for
+that window, never refused.
+
+**Reserve.** `create_job` holds a `lane` or `harness` Job back while two such Jobs are unfinished (`LANE_POD_MAX`,
+`NEXUS_TEST_LANE_PODS`, 1..8). The count is the unfinished Jobs by label, taken under a file lock
+(`~/.config/nexus/test-origin-gate.lock`) that also covers the create, so two host-side sessions cannot both take the last
+slot; without the lock file the check still runs, only unserialized. A count that cannot be read counts as 0 (fail open:
+the namespace quota still bounds the run). A `pretest` Job is never held back by this rule. With four pods, a pretest
+therefore always finds at least two free and gets the rest as lane runs finish. `hosta_test_run.py` also plans a lane or
+harness run for those two pods (`shard_quota`), so it does not ask for shards it would have to wait for: a lane run with
+vitest is one Java pod plus the vitest pod, a pretest keeps three Java pods plus the vitest pod.
+
+**Quota 3 -> 4.** `pods` 4; `requests.cpu` 8 -> 10667m, `limits.cpu` 39 -> 52, `requests.memory` 24 -> 32 Gi, `limits.memory`
+45 -> 60 Gi, ephemeral 30 -> 40 Gi (all x 4/3). The LimitRange pod maximum is unchanged (13 CPU, 15 GiB, 10 GiB), so four of
+the largest pods still fit. Headroom: HOST-A has 16 cores and about 40 GB of memory free; the requests (10.7 cores, 32 GiB)
+stay under that, and the limits are burst ceilings as before (production keeps winning through the priority classes).
+`count/jobs.batch` stays 6 (the host side deletes its Job when the run ends), the default-deny NetworkPolicies, the zero
+Secret/Service/claim limits and the pod security settings are unchanged.
+
+**Applying it (orchestrator, after the ship).** `kubectl apply -f deploy/ui2-test/01-priority-class.yaml
+deploy/ui2-test/10-resource-quota.yaml deploy/ui2-test/20-limit-range.yaml`.
+
+**Not done.** No preemption of a running lane Job by a waiting pretest. The cap is soft in one way: a lane Job already
+running when the cap is reached is never stopped.

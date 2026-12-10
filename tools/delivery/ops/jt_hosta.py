@@ -26,6 +26,10 @@ test cases failed, test_runner_pod.sh; PO 2026-12-03) arrives as the java phase'
 
 Integration is not part of the pretest (the ship's own integration step runs it). A project/ change adds :service:test
 to a scoped run (ProjectPlanReaderTest; the pod cannot filter tests).
+Priority (ship failure class 52, 2026-12-10): the call carries NEXUS_TEST_ORIGIN=pretest, so its Jobs are labelled
+`nexus-test/origin=pretest`, run at the PriorityClass `ui2-test-ship` and are never held back by the two-pod limit of lane and
+harness runs. An environment variable, not a flag: a candidate tree whose hosta_test_run.py predates the origin simply ignores it
+instead of failing on an unknown argument.
 Seam: NEXUS_HOSTA_TEST_RUN names the runner script (default: the worktree's tools/delivery/hosta_test_run.py)."""
 from __future__ import annotations
 
@@ -39,6 +43,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_TIMEOUT_S = 2700
+PRETEST_ENV = {"NEXUS_TEST_ORIGIN": "pretest"}
 DEATH_REASONS = ("preempted", "pod_not_started", "runner_ended_early", "no_summary", "deadline", "session_deadline")
 
 
@@ -102,7 +107,8 @@ def call(worktree: Path, base: str, plan: dict, timeout_s: int, script: Path | N
     if plan.get("tsc"):
         argv.append("--tsc")
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s + 120, stdin=subprocess.DEVNULL)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s + 120, stdin=subprocess.DEVNULL,
+                              env={**os.environ, **PRETEST_ENV})
     except subprocess.TimeoutExpired:
         return 124, {}, True
     except OSError:
