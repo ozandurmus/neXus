@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "policy_change_event_trigger__halt_controls": "java_feature",
     "notification__routes_cli": "java_feature",
     "platform__device_credential_binding_cli": "java_feature",
     "platform__discovery_runs_cli": "java_feature",
