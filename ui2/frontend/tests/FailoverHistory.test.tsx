@@ -117,6 +117,46 @@ it("keeps an unknown or unreadable outcome apart from Completed and Failed", () 
   expect(runOutcomeFilterValue(run(1, { outcome: "FAILED", state: "STOPPED" }))).toBe("Failed");
 });
 
+const wordy = () => [run(1, { outcome: "FAILED_PRECHECK", state: "STOPPED", message: "ANSWERED_BY_SECONDARY" }),
+  run(2, { outcome: "OUTCOME_UNKNOWN", state: "STOPPED", message: "SENT_NOT_CONFIRMED" }), run(3, { outcome: "ODD_NEW_CODE", state: "STOPPED" }), run(4)];
+
+it("words a run that stopped at the pre-checks and a run with an unknown outcome in the row, never as a raw code", () => {
+  render(<FailoverHistory runs={wordy()} unit={unit} />);
+  expect(rowText(1)).toContain("Stopped at the pre-checks");
+  expect(rowText(1)).not.toContain("FAILED_PRECHECK");
+  expect(rowText(2)).toContain("Outcome UNKNOWN");
+  expect(rowText(2)).not.toContain("OUTCOME_UNKNOWN");
+  expect(runOutcomeWord(run(1, { outcome: "FAILED_PRECHECK" }))).toBe("Stopped at the pre-checks");
+  expect(runOutcomeWord(run(1, { outcome: "OUTCOME_UNKNOWN" }))).toBe("Outcome UNKNOWN");
+  expect(runOutcomeWord(run(1, { outcome: "FAILED" }))).toBe("Failed");
+});
+
+it("files those runs under their own filter chips; only a truly unknown word is Outcome not recognised", () => {
+  render(<FailoverHistory runs={wordy()} unit={unit} />);
+  expect(filterButtons()).toEqual(["Completed (1)", "Stopped at the pre-checks (1)", "Outcome UNKNOWN (1)", `${UNRECOGNISED_OUTCOME} (1)`]);
+  expect(runOutcomeFilterValue(run(1, { outcome: "FAILED_PRECHECK" }))).toBe("Stopped at the pre-checks");
+  expect(runOutcomeFilterValue(run(1, { outcome: "OUTCOME_UNKNOWN" }))).toBe("Outcome UNKNOWN");
+  expect(runOutcomeFilterValue(run(1, { outcome: "ODD_NEW_CODE" }))).toBe(UNRECOGNISED_OUTCOME);
+  fireEvent.click(document.querySelector("[data-outcome-filter='Stopped at the pre-checks']") as HTMLElement);
+  expect(listedRuns()).toEqual(["run-1"]);
+  fireEvent.click(document.querySelector(`[data-outcome-filter="${UNRECOGNISED_OUTCOME}"]`) as HTMLElement);
+  expect(listedRuns()).toEqual(["run-3"]);
+});
+
+it("writes those outcomes and the FortiGate stop code as words in the CSV", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-05T10:30:00Z"));
+  try {
+    render(<FailoverHistory runs={wordy()} unit={unit} />);
+    fireEvent.click(screen.getByRole("button", { name: "Export failover history as CSV" }));
+    const body = (csv.download.mock.calls[0] as [string, string])[1];
+    expect(body).toContain("Stopped at the pre-checks");
+    expect(body).toContain("Outcome UNKNOWN");
+    expect(body).not.toMatch(/FAILED_PRECHECK|OUTCOME_UNKNOWN|ANSWERED_BY_SECONDARY/);
+    expect(body).toContain("The unit answering on the cluster address is the secondary");
+  } finally { vi.useRealTimers(); }
+});
+
 it("prints '+N more' past the cap and counts the filtered list, with Show all", () => {
   const runs = [...Array.from({ length: 12 }, (_, i) => run(i + 1)), run(20, { outcome: "FAILED", state: "STOPPED" })];
   render(<FailoverHistory runs={runs} unit={unit} />);

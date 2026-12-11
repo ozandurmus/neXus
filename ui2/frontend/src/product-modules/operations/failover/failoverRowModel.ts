@@ -319,6 +319,19 @@ export function vsWindowWord(row: CpFailoverSummary | undefined): string {
 }
 
 /**
+ * The words of a failover run's outcome code that `jobOutcomeWord` returns as it came (`FAILED_PRECHECK` -> "Stopped at the
+ * pre-checks", `OUTCOME_UNKNOWN` -> "Outcome UNKNOWN"), shared by the readiness list and the History; null when the code has no
+ * words, so a caller can keep a truly unknown code apart.
+ */
+export function failoverOutcomeCodeWord(outcome: string | null | undefined): string | null {
+  const code = (outcome ?? "").trim().toUpperCase();
+  if (!code) return null;
+  if (code === "OUTCOME_UNKNOWN") return statusWord(code);
+  const label = readinessReasonLabel(code);
+  return label !== code ? label : null;
+}
+
+/**
  * The last-run word of one unit's summary row, from that row's own `lastRun*` fields. The server's last run is the unit's newest
  * run of any kind (a readiness check or a failover: the summary read has no kind), so the words never call it a failover run.
  * A row the server returned with no run state means the unit has no run on record (the summary read succeeded: a failed read
@@ -331,11 +344,8 @@ export function vsLastRunWord(row: CpFailoverSummary | undefined, now: Date): st
   const stateWord = statusWord(state);
   const parts = [stateWord];
   let outcomeWord = jobOutcomeWord(outcome);
-  if (outcomeWord && outcomeWord === outcome?.trim()) {
-    // A code with no outcome word: its reason label when it has one, else its words.
-    const label = readinessReasonLabel(outcomeWord);
-    outcomeWord = label !== outcomeWord ? label : statusWord(outcomeWord);
-  }
+  // A code with no outcome word: its label when it has one, else its words.
+  if (outcomeWord && outcomeWord === outcome?.trim()) outcomeWord = failoverOutcomeCodeWord(outcome) ?? statusWord(outcomeWord);
   if (outcomeWord && outcomeWord !== stateWord) parts.push(outcomeWord);
   parts.push(at ? relativeAge(at, now) : "time not read");
   return `Last run (check or failover): ${parts.join(" · ")}`;

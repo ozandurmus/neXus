@@ -7,6 +7,7 @@ import { jobOutcomeWord, readinessReasonLabel, requestFailure, statusWord } from
 import { m3 } from "../../../theme/m3Theme";
 import { formatStamp } from "../../../ui-kit/time";
 import { FailoverRunView } from "./FailoverRunView";
+import { failoverOutcomeCodeWord } from "./failoverRowModel";
 import { resumeHistoryShort } from "./resumeHistoryLine";
 import { failoverHistoryCsv } from "./failoverHistoryCsv";
 import { downloadText, toCsv } from "../../../ui-kit/csv";
@@ -15,7 +16,8 @@ const PAGE = 10;
 /** The run's end in words: the outcome when the server recorded one, else its state; a stop code is shown as its label. */
 export function runOutcomeWord(run: CpFailoverRun): string {
   const word = jobOutcomeWord(run.outcome);
-  if (word) return word;
+  // An outcome code with no outcome word (FAILED_PRECHECK, OUTCOME_UNKNOWN) reads as the readiness list reads it.
+  if (word) return word === run.outcome?.trim() ? failoverOutcomeCodeWord(run.outcome) ?? word : word;
   if (run.message && run.state === "STOPPED") return readinessReasonLabel(run.message);
   return statusWord(run.state);
 }
@@ -32,7 +34,7 @@ export function runOutcomeFilterValue(run: CpFailoverRun): string {
 }
 /** Filter values in the order the chips are drawn: the readable words alphabetically, UNKNOWN then the unrecognised value last. */
 function filterOrder(a: string, b: string): number {
-  const rank = (value: string) => value === UNRECOGNISED_OUTCOME ? 2 : value === "UNKNOWN" ? 1 : 0;
+  const rank = (value: string) => value === UNRECOGNISED_OUTCOME ? 2 : value === "UNKNOWN" || value === statusWord("OUTCOME_UNKNOWN") ? 1 : 0;
   return rank(a) - rank(b) || a.localeCompare(b);
 }
 
