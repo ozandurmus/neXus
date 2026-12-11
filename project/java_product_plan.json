@@ -725,7 +725,11 @@
     "zone_matrix_delivery__zone_delete_confirmed_count": "java_feature",
     "script_execution_module__egress_embedded_ipv4": "java_feature",
     "script_execution_module__withhold_unresolved_credential_output": "java_feature",
-    "zone_matrix_delivery__evidence_period_reversed": "java_feature"
+    "zone_matrix_delivery__evidence_period_reversed": "java_feature",
+    "policy_insights_p3__s4_count_storage_contract": "java_feature",
+    "policy_insights_p3__s4_count_storage_build": "java_feature",
+    "policy_insights_p3__s5_fleet_insights_overview": "java_feature",
+    "policy_insights_p3__s6_package_trend": "java_feature"
   },
   "converted_lessons": [
     {
