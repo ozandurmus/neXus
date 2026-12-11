@@ -1,5 +1,5 @@
 import { toCsv } from "../../ui-kit/csv";
-import { HYGIENE_SUMMARY_COLUMNS, expiredSplit, fleetColumnTotal, isInsightsOwned, type ExpiredDetail, type PolicyHygieneSummaryRowWithHa, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
+import { HYGIENE_SUMMARY_COLUMNS, expiredSplit, fleetColumnTotal, fleetRuleCounts, isInsightsOwned, type ExpiredDetail, type PolicyHygieneSummaryRowWithHa, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
 
 /**
  * Fleet hygiene summary as CSV (Policy > Hygiene, no container open): the rows of the table on screen, one per stored container,
@@ -18,8 +18,11 @@ const isCount = (n: unknown): n is number => typeof n === "number" && Number.isF
 const count = (n: unknown): string | number => (isCount(n) ? n : UNKNOWN);
 const text = (s: unknown): string => (typeof s === "string" && s.trim() !== "" ? s : UNKNOWN);
 
+/** The rules by rulebase, never one mixed number (PO 2026-12-09, section 9 item 4); the all-rulebase number is not in the file. */
+const RULE_COUNT_HEADER: readonly string[] = ["Access rules", "Inline-layer access rules", "NAT rules", "Other rules"];
+
 export const HYGIENE_FLEET_CSV_HEADER: readonly string[] = [
-  "Container", "Source", "Snapshot at", "State", "Rules (all rulebases)",
+  "Container", "Source", "Snapshot at", "State", ...RULE_COUNT_HEADER,
   ...HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => (key === "expired" ? EXPIRED_LABEL : label)),
   "Ended", "Ending soon", "Time split as of", "HA outcome", "HA reason",
   "Summary pending containers", "Exported at",
@@ -53,15 +56,16 @@ export function buildHygieneFleetCsv(summary: PolicyHygieneSummaryWithHa, nowIso
     const counts = row.counts;
     rows.push([
       row.containerName, row.sourceName, text(row.snapshotAt), analysed ? "READY" : NOT_ANALYSED,
-      analysed ? count(row.rules) : NOT_ANALYSED,
+      ...(analysed ? [count(row.accessRules), count(row.inlineLayerRules), count(row.natRules), count(row.otherRules)] : RULE_COUNT_HEADER.map(() => NOT_ANALYSED)),
       ...HYGIENE_SUMMARY_COLUMNS.map(([key]) => (!analysed ? NOT_ANALYSED : isInsightsOwned(row, key) ? IN_INSIGHTS : count(counts?.[key]))),
       ...(analysed ? splitCells(row.expiredDetail) : [NOT_ANALYSED, NOT_ANALYSED, NOT_ANALYSED]),
       ...haCells(row), ...envelope,
     ]);
   }
   const analysedCount = summary.containers.length - summary.pending;
+  const ruleTotals = fleetRuleCounts(summary);
   rows.push([
-    `TOTAL - ${analysedCount} analysed of ${summary.containers.length}`, "", "", "", count(summary.rules),
+    `TOTAL - ${analysedCount} analysed of ${summary.containers.length}`, "", "", "", count(ruleTotals.access), count(ruleTotals.inlineLayer), count(ruleTotals.nat), count(ruleTotals.other),
     ...HYGIENE_SUMMARY_COLUMNS.map(([key]) => { const total = summary.totals ? fleetColumnTotal(summary, key) : undefined; return total === null ? IN_INSIGHTS : count(total); }),
     ...splitCells(summary.expiredDetailTotals), "", "", ...envelope,
   ]);

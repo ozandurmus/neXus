@@ -21,6 +21,7 @@ const run = (over: Record<string, unknown> = {}) => ({
 const policy = (over: Partial<SummaryPolicy> = {}): SummaryPolicy => ({
   policy_id: "pol-1", policy_name: "POLICY-ALFA", vendor: "check_point", source_id: "src-1", source_name: "FW-TANGO-04",
   container_id: null, container_name: null, collected_at: "2026-11-25T06:00:00Z", rule_count: 12,
+  access_rule_count: 10, nat_rule_count: 2, other_rule_count: 0,
   staleness: { verdict: "CURRENT", reasons: [], snapshot_age_seconds: 5400, snapshot_age_known: true },
   coverage: "COMPLETE", coverage_items: [], collection_failures: 0, has_complete_run: true,
   latest_complete_run: run(), latest_run: run(), ...over,
