@@ -963,6 +963,61 @@ export const getLogRareTemplates = (days = 7, source = "", limit = 50) =>
 export const getLogRareTemplate = (templateId: string, days = 7) =>
   call<LogRareDetailAnswer>(`/api/v2/log-templates/${encodeURIComponent(templateId)}?days=${days}`, "GET");
 
+// One device's own template list ("Templates seen"; `GET /api/v2/log-templates?device_id=`, CLI `log-templates device=<id>`; design
+// section 3.3: an evidence row that does not become a finding stays countable and visible). Counts, vocabulary forms and ids only.
+
+/**
+ * What an empty or missing list means: OK (rows); NO_TEMPLATES_IN_WINDOW (read succeeded, the device has indexed days and no count
+ * row); NOT_INDEXED (no indexed day: UNKNOWN, not "no templates"); NOT_MEASURED (the read failed: UNKNOWN, never an empty list);
+ * P2_OFF and NO_FROZEN_CATALOG (nothing is matched).
+ */
+export type LogDeviceTemplatesState = "OK" | "NO_TEMPLATES_IN_WINDOW" | "NOT_INDEXED" | "NOT_MEASURED" | "P2_OFF" | "NO_FROZEN_CATALOG";
+
+export interface LogDeviceTemplate {
+  readonly template_id: string;
+  readonly template_text: string | null;
+  readonly source_key: string;
+  readonly provenance: string;
+  readonly template_class: string;
+  /** Counted lines of THIS device in the window. */
+  readonly lines: number;
+  /** Distinct device-local days with a count row of the template. */
+  readonly days_seen: number;
+  readonly first_seen: string | null;
+  readonly last_seen: string | null;
+  /** The fleet view's rare flag; null = UNKNOWN (the source is not judged). */
+  readonly rare: boolean | null;
+  readonly rare_reason: string | null;
+  readonly fleet_devices: number | null;
+  readonly cohort_devices: number | null;
+  /** Whether a layer B finding of this device cites the template; null = UNKNOWN. */
+  readonly evidence: boolean | null;
+  readonly evidence_finding_id: string | null;
+}
+
+export interface LogDeviceTemplatesAnswer {
+  readonly state: LogRareState | "NOT_MEASURED";
+  readonly device_state: LogDeviceTemplatesState;
+  readonly p2_enabled?: boolean;
+  readonly catalog_version?: string | null;
+  readonly newest_indexed_day?: string | null;
+  readonly indexed_days_of_device?: number;
+  readonly window: { readonly days: number; readonly from: string; readonly to: string; readonly basis: string };
+  readonly time_basis: string;
+  readonly device: LogRareDevice;
+  readonly counts?: string;
+  readonly total: number | null;
+  readonly shown: number | null;
+  readonly more: number | null;
+  readonly more_text: string | null;
+  readonly templates: readonly LogDeviceTemplate[];
+  readonly summary: string;
+}
+
+export const getLogDeviceTemplates = (deviceId: string, days = 7, limit = 50) =>
+  call<LogDeviceTemplatesAnswer>(
+    `/api/v2/log-templates?device_id=${encodeURIComponent(deviceId)}&days=${days}&limit=${limit}`, "GET");
+
 // ---------------------------------------------------------------------------------------------------------------
 // Operations › Device health (`GET /api/v2/system-logs/health`, `syslog-health`; docs/design/SYSTEM_HEALTH_SCREEN_2026_10_20.md).
 // Counters and state words over what the system-log programme already stores; the server computes a snapshot in the

@@ -819,6 +819,33 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_nat_where_used_parity",
+      "category": "policy",
+      "title": "PAN object where-used counts translated-source-fallback and translated-destination-dynamic NAT references (PANINV-21)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__state_uses_expiring_horizon",
+      "category": "policy",
+      "title": "Rule schedule state lines and rules CSV days-left use the configured expiring horizon (not a fixed 14 days)",
+      "status": "done",
+      "priority": "P1",
+      "target": "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyQueryService.java",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__device_templates",
+      "category": "policy",
+      "title": "Log detection: per-device template list (evidence kept visible) and the four versions on each finding card",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

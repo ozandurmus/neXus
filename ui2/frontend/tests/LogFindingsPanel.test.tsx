@@ -9,7 +9,7 @@ import { InventoryScreen } from "../src/product-modules/inventory/InventoryScree
 import { LogFindingChip } from "../src/product-modules/inventory/LogFindingChip";
 import { LogFindingsPanel, chipFromAnswers } from "../src/product-modules/inventory/LogFindingsPanel";
 import { formatStamp } from "../src/ui-kit/time";
-import type { LogCoverageAnswer, LogFinding, LogScenarioCard, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
+import type { LogCoverageAnswer, LogDeviceTemplate, LogDeviceTemplatesAnswer, LogFinding, LogScenarioCard, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
 
 /**
  * The log findings panel and chip of the detection engine's phase P1. Masked synthetic state only (FW-TANGO-04): the
@@ -17,7 +17,7 @@ import type { LogCoverageAnswer, LogFinding, LogScenarioCard, LogFindingChipData
  */
 const DEVICE = "FW-TANGO-04";
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-afterEach(() => { vi.unstubAllGlobals(); retentionKept = undefined; });
+afterEach(() => { vi.unstubAllGlobals(); retentionKept = undefined; deviceTemplates = undefined; deviceTemplatesUrls = []; });
 
 const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
 const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
@@ -42,9 +42,16 @@ const coverage = (total: number, evaluated: number, by: Record<string, number> =
 
 /** The `kept` sentence the stubbed retention read answers; undefined: the read fails (the default text is shown). */
 let retentionKept: string | undefined;
+/** The answer the stubbed "Templates seen" read gives (a number is an HTTP error status); undefined: 404. The urls it was asked for. */
+let deviceTemplates: LogDeviceTemplatesAnswer | number | undefined;
+let deviceTemplatesUrls: string[] = [];
 function stub(f: LogFindingsAnswer | number, c: LogCoverageAnswer | number, ack?: (init?: RequestInit) => Promise<Response>) {
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     if (url.includes("/acknowledge")) return ack ? ack(init) : json({ ...envelope, finding: finding({ review_state: "ACKNOWLEDGED" }) });
+    if (url.startsWith("/api/v2/log-templates")) {
+      deviceTemplatesUrls.push(url);
+      return deviceTemplates === undefined ? json({}, 404) : typeof deviceTemplates === "number" ? json({ error: "X" }, deviceTemplates) : json(deviceTemplates);
+    }
     if (url.startsWith("/api/v2/log-findings/retention")) return retentionKept === undefined ? json({}, 404) : json({ kept: retentionKept });
     if (url.startsWith("/api/v2/log-findings/coverage")) return typeof c === "number" ? json({ error: "X" }, c) : json(c);
     if (url.startsWith("/api/v2/log-findings?")) return typeof f === "number" ? json({ error: "X" }, f) : json(f);
@@ -638,5 +645,133 @@ describe("InventoryScreen Devices-list LogFindingChip", () => {
     view();
     await screen.findByTestId("log-findings-analysed-coverage");
     expect(screen.queryByTestId("log-findings-layer-b-status")).toBeNull();
+  });
+});
+
+describe("finding cards: the four versions", () => {
+  it("prints one Versions line on every card, layer A and layer B, and 'unknown' for a version the answer does not carry", async () => {
+    stub(findings([
+      finding(),
+      finding({
+        finding_id: "e".repeat(32), layer: "B", phase: "P2", rule_id: "layer-b-statistics", kind: "FLEET_RARE", marker_id: "tpl.cp_messages",
+        key_token: "t-synth-versions", severity: "ATTENTION", severity_rule: "B_FLEET_RARE_S_AT_LEAST_0_3", coverage_state: "EVALUATED",
+        score: { s: 0.5, r: 0.7, c: 1.0, score: 35, note: "" },
+        versions: { masking_rule_set: "", marker_list: "markers-p1-1", config: "p2-config-1", catalog: "cat-1", normaliser: "norm-p2-1" },
+      }),
+    ], { phase: "P2", layers: ["A", "B"], p2_enabled: true }), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    const lines = screen.getAllByTestId("finding-versions").map((n) => n.textContent);
+    expect(lines).toHaveLength(2);
+    expect(lines).toContain("Versions: masking logmask-v8 · markers markers-p1-1 · config p1-config-1 · catalog unknown · normaliser unknown");
+    expect(lines).toContain("Versions: masking unknown · markers markers-p1-1 · config p2-config-1 · catalog cat-1 · normaliser norm-p2-1");
+  });
+});
+
+describe("Templates seen: one device's own template list", () => {
+  const tid = (n: number) => `t${String(n).padStart(31, "0")}`;
+  const row = (over: Partial<LogDeviceTemplate> = {}): LogDeviceTemplate => ({
+    template_id: tid(1), template_text: "kernel: <*> link is down", source_key: "cp_messages", provenance: "PROVISIONAL", template_class: "UNCLASSED",
+    lines: 35, days_seen: 7, first_seen: "2026-11-13T03:00:00", last_seen: "2026-11-19T03:05:00", rare: true, rare_reason: null, fleet_devices: 1,
+    cohort_devices: 20, evidence: true, evidence_finding_id: "f".repeat(32), ...over,
+  });
+  const answer = (templates: LogDeviceTemplate[], over: Partial<LogDeviceTemplatesAnswer> = {}): LogDeviceTemplatesAnswer => ({
+    state: "OK", device_state: "OK", p2_enabled: true, catalog_version: "cat-1", newest_indexed_day: "2026-11-19", indexed_days_of_device: 7,
+    window: { days: 7, from: "2026-11-13", to: "2026-11-19", basis: "closed device-local days; today is not indexed yet" }, time_basis: "DEVICE_LOCAL",
+    device: { device_id: DEVICE, hostname: DEVICE }, counts: "lines = counted log lines of this device in the window", total: templates.length,
+    shown: templates.length, more: 0, more_text: null, templates, summary: `${templates.length} templates on this device in the window; 7 indexed days of the device`, ...over,
+  });
+  const open = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /show templates seen/i }));
+  };
+
+  it("is collapsed and reads nothing until opened, then lists the rows with what each count counts, and closes again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-20T09:00:00Z"));
+    try {
+      deviceTemplates = answer([
+        row(),
+        row({ template_id: tid(2), template_text: null, lines: 1, days_seen: 1, rare: false, fleet_devices: 4, evidence: false, evidence_finding_id: null }),
+      ]);
+      stub(findings([finding()]), coverage(4, 4));
+      view();
+      await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+      expect(screen.queryByTestId("device-templates-body")).toBeNull();
+      expect(deviceTemplatesUrls).toEqual([]);
+      await open();
+      const table = await screen.findByTestId("device-templates-table");
+      expect(deviceTemplatesUrls).toEqual([`/api/v2/log-templates?device_id=${DEVICE}&days=7&limit=50`]);
+      expect(screen.getByRole("button", { name: /hide templates seen/i }).getAttribute("aria-expanded")).toBe("true");
+      const first = screen.getByTestId(`device-template-${tid(1)}`);
+      expect(first.textContent).toContain("kernel: <*> link is down");
+      expect(first.textContent).toContain("35 lines on 7 of 7 days");
+      expect(screen.getAllByTestId("device-template-seen")[0].textContent).toBe("first 2026-11-13 03:00 · last 2026-11-19 03:05 (device-local)");
+      expect(screen.getAllByTestId("device-template-rare")[0].textContent).toBe("rare (0 other devices of 20 carried it)");
+      expect(screen.getAllByTestId("device-template-evidence")[0].textContent).toBe(`finding ${"f".repeat(32)}`);
+      const second = screen.getByTestId(`device-template-${tid(2)}`);
+      expect(second.textContent).toContain("UNKNOWN (not in the frozen catalog or the provisional forms)");
+      expect(second.textContent).toContain("1 line on 1 of 7 days");
+      expect(second.textContent).toContain("not rare (3 other devices of 20 carried it)");
+      expect(second.textContent).toContain("no finding cites it");
+      expect(screen.getByTestId("device-templates-age").textContent).toBe("Evidence: catalog cat-1; newest indexed day 2026-11-19; window 2026-11-13 to 2026-11-19 (device-local days).");
+      expect(table).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /hide templates seen/i }));
+      expect(screen.queryByTestId("device-templates-body")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("prints '+N more' when the list is capped, and UNKNOWN for rarity and evidence that could not be judged", async () => {
+    deviceTemplates = answer([row({ rare: null, rare_reason: "NOT_ENOUGH_COVERAGE", fleet_devices: null, cohort_devices: null, evidence: null, evidence_finding_id: null })],
+      { total: 4, shown: 1, more: 3, more_text: "+3 more" });
+    stub(findings([finding()]), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await open();
+    expect((await screen.findByTestId("device-templates-more")).textContent).toBe("+3 more (1 of 4 shown)");
+    expect(screen.getByTestId("device-template-rare").textContent).toBe("rarity UNKNOWN (not enough coverage)");
+    expect(screen.getByTestId("device-template-evidence").textContent).toBe("finding state UNKNOWN");
+  });
+
+  it("says 'no templates in the window' only for a successful read, and UNKNOWN for an unindexed device", async () => {
+    deviceTemplates = answer([], { device_state: "NO_TEMPLATES_IN_WINDOW", summary: "No templates in the window: the device has 7 indexed days and no template count row." });
+    stub(findings([finding()]), coverage(4, 4));
+    const first = view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await open();
+    expect((await screen.findByTestId("device-templates-summary")).textContent).toContain("No templates in the window");
+    expect(screen.queryByTestId("device-templates-table")).toBeNull();
+    first.unmount();
+    deviceTemplates = answer([], { device_state: "NOT_INDEXED", indexed_days_of_device: 0, summary: "UNKNOWN: this device has no indexed day in the window, so its templates cannot be listed (not the same as no templates)." });
+    stub(findings([finding()]), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await open();
+    expect((await screen.findByTestId("device-templates-summary")).textContent).toContain("UNKNOWN: this device has no indexed day");
+    expect(document.body.textContent).not.toContain("No templates in the window");
+  });
+
+  it("shows an unreadable list as UNKNOWN, never as an empty list: a failed request and a NOT_MEASURED answer", async () => {
+    deviceTemplates = 500;
+    stub(findings([finding()]), coverage(4, 4));
+    const first = view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await open();
+    await screen.findByText("Templates seen: UNKNOWN");
+    expect(document.body.textContent).toContain("this is not an empty list");
+    expect(screen.queryByTestId("device-templates-table")).toBeNull();
+    first.unmount();
+    deviceTemplates = {
+      state: "NOT_MEASURED", device_state: "NOT_MEASURED", window: { days: 7, from: "2026-11-13", to: "2026-11-19", basis: "" }, time_basis: "DEVICE_LOCAL",
+      device: { device_id: DEVICE, hostname: null }, total: null, shown: null, more: null, more_text: null, templates: [],
+      summary: "UNKNOWN: the templates of this device could not be read; this is not an empty list.",
+    };
+    stub(findings([finding()]), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await open();
+    expect((await screen.findByTestId("device-templates-unknown")).textContent).toContain("this is not an empty list");
+    expect(document.body.textContent).not.toContain("No templates in the window");
   });
 });

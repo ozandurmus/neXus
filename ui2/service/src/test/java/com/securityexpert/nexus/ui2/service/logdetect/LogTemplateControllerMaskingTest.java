@@ -118,4 +118,38 @@ class LogTemplateControllerMaskingTest {
         assertEquals(HttpStatus.NOT_FOUND, missing.getStatusCode());
         assertEquals("TEMPLATE_NOT_FOUND", missing.getBody().get("code"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theDeviceRouteListsOneDevicesTemplatesMaskedForAiviewAndTheRouteWithoutItIsUnchanged() {
+        fixture();
+        var response = controller.list(null, 7, null, null, "dev-1");
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        Map<String, Object> raw = response.getBody();
+        assertEquals("OK", raw.get("device_state"));
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) raw.get("templates");
+        assertEquals(1, rows.size());
+        assertEquals(TID, rows.get(0).get("template_id"));
+        assertEquals(15L, rows.get(0).get("lines"));
+        assertEquals(RAW_NAME, ((Map<String, Object>) raw.get("device")).get("hostname"));
+
+        Map<String, Object> masked = (Map<String, Object>) advice().maskObject(raw, null);
+        Map<String, Object> maskedDevice = (Map<String, Object>) masked.get("device");
+        assertEquals("dev-1", maskedDevice.get("device_id"), "opaque ids are unchanged");
+        assertTrue(String.valueOf(maskedDevice.get("hostname")).startsWith("FW-"), String.valueOf(maskedDevice.get("hostname")));
+        assertFalse(masked.toString().contains(RAW_NAME), "the raw device name appears nowhere in the masked body");
+        List<Map<String, Object>> maskedRows = (List<Map<String, Object>>) masked.get("templates");
+        assertEquals(TID, maskedRows.get(0).get("template_id"));
+        assertEquals(15L, maskedRows.get(0).get("lines"), "counts are untouched");
+
+        var fleet = controller.list(true, 7, null, null, null);
+        assertEquals("OK", fleet.getBody().get("state"));
+        assertFalse(fleet.getBody().containsKey("device_state"), "without device_id the answer is the fleet view");
+        assertEquals(controller.rare(true, 7, null, null).getBody(), fleet.getBody());
+
+        var refused = controller.list(null, 7, null, null, "../x");
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatusCode());
+        assertEquals("DEVICE_ID_INVALID", refused.getBody().get("code"));
+        assertFalse(refused.getBody().toString().contains("../x"), "the input is not echoed");
+    }
 }

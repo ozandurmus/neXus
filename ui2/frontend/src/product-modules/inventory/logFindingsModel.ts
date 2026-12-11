@@ -156,6 +156,15 @@ export function scoreLine(f: LogFinding): string {
   return `S ${f.score.s} (severity weight, ${f.provenance.toLowerCase()}) · rarity and change arrive with layer B · coverage: ${coverageWord(f.coverage_state)}`;
 }
 
+/**
+ * The four versions that produced the finding (design sections 6.3 and 7.2: a finding records its masking rule set, marker list,
+ * config, and catalog + normaliser). A version the answer does not carry prints "unknown", never hidden.
+ */
+export function versionsLine(f: LogFinding): string {
+  const v = (x: string | null | undefined) => (x ? x : "unknown");
+  return `Versions: masking ${v(f.versions.masking_rule_set)} · markers ${v(f.versions.marker_list)} · config ${v(f.versions.config)} · catalog ${v(f.versions.catalog)} · normaliser ${v(f.versions.normaliser)}`;
+}
+
 /** Learning is claimed only when the evaluator labelled it or the usable baseline days sit in the 7 to 13 day window. */
 function baselineLearning(f: LogFinding): boolean {
   return f.labels.includes("BASELINE_LEARNING") || (f.counts.baseline_days >= 7 && f.counts.baseline_days < 14);

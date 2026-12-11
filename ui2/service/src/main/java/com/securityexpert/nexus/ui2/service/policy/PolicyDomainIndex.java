@@ -102,7 +102,7 @@ final class PolicyDomainIndex {
         for (var snapshot : snapshots) for (var section : snapshot.sections()) for (var rule : section.rules()) {
             var refs = new ArrayDeque<String>();
             for (var cell : List.of(rule.source(), rule.destination(), rule.service(), rule.application())) refs.addAll(cell.refs());
-            for (String field : List.of("time", "schedule", "install-on", "vpn", "content", "inline-layer", "translated-source", "translated-destination", "translated-service")) refs.addAll(rule.extras().getOrDefault(field, List.of()));
+            for (String field : List.of("time", "schedule", "install-on", "vpn", "content", "inline-layer", "translated-source", "translated-source-fallback", "translated-destination", "translated-destination-dynamic", "translated-service")) refs.addAll(rule.extras().getOrDefault(field, List.of()));
             var visited = new HashSet<String>();
             while (!refs.isEmpty()) {
                 String id = refs.removeFirst();

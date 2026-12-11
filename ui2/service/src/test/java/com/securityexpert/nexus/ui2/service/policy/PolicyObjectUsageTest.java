@@ -192,6 +192,35 @@ class PolicyObjectUsageTest {
         assertEquals(false, byName.get("ADDR-SHARED-01").get("usageComplete"));
         assertNull(byName.get("ADDR-SHARED-01").get("unused"), "Unused stays UNKNOWN without the management report");
     }
+    @Test void panNatFallbackSourceAndDynamicDestinationReferencesCountAndAgreeWithInsightsAfterAJsonRoundTrip() throws Exception {
+        String xml = "<config><shared><address>"
+            + "<entry name='ADDR-NAT-FALLBACK-01'><ip-netmask>192.0.2.21/32</ip-netmask></entry>"
+            + "<entry name='ADDR-NAT-DYNDST-01'><ip-netmask>198.51.100.22/32</ip-netmask></entry>"
+            + "<entry name='ADDR-UNUSED-01'><ip-netmask>198.51.100.23/32</ip-netmask></entry></address></shared>"
+            + "<devices><entry><device-group><entry name='DG-TANGO-04'><pre-rulebase><nat><rules>"
+            + "<entry name='NAT-01' uuid='uuid-n1'><source><member>any</member></source><destination><member>any</member></destination>"
+            + "<service>any</service><source-translation><dynamic-ip><fallback><translated-address><member>ADDR-NAT-FALLBACK-01</member></translated-address></fallback></dynamic-ip></source-translation></entry>"
+            + "<entry name='NAT-02' uuid='uuid-n2'><source><member>any</member></source><destination><member>any</member></destination>"
+            + "<service>any</service><dynamic-destination-translation><translated-address><member>ADDR-NAT-DYNDST-01</member></translated-address>"
+            + "<translated-port>8443</translated-port></dynamic-destination-translation></entry>"
+            + "</rules></nat></pre-rulebase></entry></device-group></entry></devices></config>";
+        var snapshot = new PanoramaPolicyMapper().mapUnverifiedPrecedence(pan(), PolicyXml.parse(xml).getDocumentElement(), "DG-TANGO-04", Map.of());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var stored = json.readValue(json.writeValueAsString(snapshot), PolicySnapshot.class);
+        var index = new PolicyDomainIndex(List.of(), List.of(stored));
+        var byName = new HashMap<String, Map<String, Object>>();
+        index.objects.forEach(o -> byName.put((String) o.get("name"), o));
+        assertEquals(1, byName.get("ADDR-NAT-FALLBACK-01").get("ruleCount"), "a NAT fallback source is a stored reference");
+        assertEquals(1, byName.get("ADDR-NAT-DYNDST-01").get("ruleCount"), "a dynamic destination translation is a stored reference");
+        assertEquals(0, byName.get("ADDR-UNUSED-01").get("ruleCount"), "an address no field names stays at zero");
+        assertEquals(false, byName.get("ADDR-NAT-FALLBACK-01").get("usageComplete"), "a where-used count stays a lower bound");
+        // The Objects list and Insights I11 read the same stored references: the same used / not-used partition.
+        var insightKeys = PanObjectInsights.references(stored);
+        for (String name : List.of("ADDR-NAT-FALLBACK-01", "ADDR-NAT-DYNDST-01", "ADDR-UNUSED-01")) {
+            boolean usedInList = ((Number) byName.get(name).get("ruleCount")).intValue() > 0;
+            assertEquals(usedInList, insightKeys.contains("address:" + name), name + " is used in the Objects list exactly when I11 sees a reference");
+        }
+    }
     @Test void derivedPoliciesAreFoundByTheirSourceAndContainer() {
         var inDomain = new PolicySnapshot(pan(), List.of(), Map.of());
         var otherMeta = new Metadata("policy-other", "source-1", "Synthetic", "FGT", "domain-2", "VDOM-TANGO-04", "VDOM-TANGO-04",
