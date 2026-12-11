@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,6 +11,28 @@ import sys
 import time
 
 NAME = "ui2-e2e-image-build"
+
+# Shared with hosta_preview_e2e: kaniko keys a RUN layer by its build args and env, so the deploy's runner image
+# build must keep the host builder template's args and use the same cache flags as the preview build to hit the same
+# cache (and to get the proxy, which reaches RUN steps through those build args). The 12 h TTL bounds the age of a
+# reused layer; NEXUS_PREVIEW_KANIKO_CACHE=0 switches the cache off.
+KANIKO_CACHE_REPO = "registry.kube-system.svc.cluster.local/nexus-ui2-build-cache"
+KANIKO_CACHE_TTL = "12h"
+_REPLACED_ARGS = ("--context=", "--dockerfile=", "--destination=", "--digest-file=", "--cache=", "--cache-repo=",
+                  "--cache-ttl=", "--image-download-retry=")
+
+
+def kaniko_cache_args(cache=True):
+    if not cache or os.environ.get("NEXUS_PREVIEW_KANIKO_CACHE", "1").strip() == "0":
+        return ["--cache=false"]
+    return ["--cache=true", "--cache-repo=" + KANIKO_CACHE_REPO, "--cache-ttl=" + KANIKO_CACHE_TTL]
+
+
+def builder_args(template_args, context, dockerfile, destination, cache=True):
+    """Host template args (build args, --cache-copy-layers, ...) kept; only the per-image flags are replaced."""
+    return [a for a in template_args if not a.startswith(_REPLACED_ARGS)] + [
+        "--context=" + context, "--dockerfile=" + dockerfile, "--destination=" + destination,
+        *kaniko_cache_args(cache), "--image-download-retry=5", "--digest-file=/dev/termination-log"]
 
 
 def kubectl(*args, **kwargs):
@@ -66,13 +89,9 @@ def start(commit, repo):
     pod = build["spec"]["template"]
     pod["metadata"] = dict(labels={"app.kubernetes.io/component": "e2e-image-build"})
     builder = pod["spec"]["containers"][0]
-    runner_args = [a for a in runner["spec"]["template"]["spec"]["containers"][0]["args"]
-                   if not a.startswith(("--digest-file=", "--image-download-retry="))]
-    if "--cache=false" in runner_args:
-        runner_args.insert(runner_args.index("--cache=false") + 1, "--image-download-retry=5")
-    else:
-        runner_args.append("--image-download-retry=5")
-    builder["args"] = runner_args + ["--digest-file=/dev/termination-log"]
+    runner_args = runner["spec"]["template"]["spec"]["containers"][0]["args"]
+    flags = {a.split("=", 1)[0]: a.split("=", 1)[1] for a in runner_args if a.startswith(("--context=", "--dockerfile=", "--destination="))}
+    builder["args"] = builder_args(builder.get("args", []), flags["--context"], flags["--dockerfile"], flags["--destination"])
     builder["terminationMessagePath"] = "/dev/termination-log"
     builder["terminationMessagePolicy"] = "File"
     # Freeze the tag too: a later ConfigMap update cannot retag this build.

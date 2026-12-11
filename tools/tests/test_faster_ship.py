@@ -105,7 +105,7 @@ def test_runner_build_inherits_proxy_ca_and_freezes_commit(monkeypatch):
         volumeMounts=[dict(name="corp-ca", mountPath="/kaniko/ssl/certs")])],
         volumes=[dict(name="corp-ca", configMap=dict(name="corp-ca"))]))))
     e2e = copy.deepcopy(template)
-    e2e["spec"]["template"]["spec"]["containers"][0]["args"] = ["--dockerfile=/workspace/ui2/frontend/Dockerfile.e2e", "--digest-file=/workspace/old.txt"]
+    e2e["spec"]["template"]["spec"]["containers"][0]["args"] = ["--context=dir:///workspace/ui2/frontend", "--dockerfile=/workspace/ui2/frontend/Dockerfile.e2e", "--destination=registry.example.invalid/e2e:$(UI2_IMAGE_TAG)", "--digest-file=/workspace/old.txt"]
     created = []
     def fake(*args, **kwargs):
         if args[:2] == ("get", "configmap"):
@@ -127,6 +127,46 @@ def test_runner_build_inherits_proxy_ca_and_freezes_commit(monkeypatch):
     assert builder["args"][-1] == "--digest-file=/dev/termination-log"
     assert "--image-download-retry=5" in builder["args"]
     assert "--digest-file=/workspace/old.txt" not in builder["args"]
+
+
+def test_runner_build_args_mirror_the_preview_builder(monkeypatch):
+    import hosta_preview_e2e as preview
+    monkeypatch.delenv("NEXUS_PREVIEW_KANIKO_CACHE", raising=False)
+    build_args = ["--build-arg=SYNTHETIC_ONE=a", "--build-arg=SYNTHETIC_TWO=b", "--build-arg=SYNTHETIC_THREE=c"]
+    template_args = ["--context=dir:///workspace", "--dockerfile=/workspace/x", "--destination=old", "--insecure",
+                     *build_args, "--cache-copy-layers", "--cache=false", "--image-download-retry=1",
+                     "--digest-file=/workspace/old.txt"]
+    template = dict(metadata={}, spec=dict(template=dict(metadata={}, spec=dict(containers=[dict(
+        name="builder", args=template_args, env=[], volumeMounts=[])], volumes=[dict(name="context")]))))
+    e2e = copy.deepcopy(template)
+    destination = "registry.example.invalid/nexus-ui2-e2e:$(UI2_IMAGE_TAG)"
+    e2e["spec"]["template"]["spec"]["containers"][0]["args"] = [
+        "--context=dir:///workspace/ui2/frontend", "--dockerfile=/workspace/ui2/frontend/Dockerfile.e2e",
+        "--destination=" + destination, "--digest-file=/workspace/e2e-image-digest.txt"]
+    created = []
+    def fake(*args, **kwargs):
+        if args[:2] == ("get", "configmap"):
+            return json.dumps(dict(data=dict(commit=COMMIT)))
+        if "--dry-run=client" in args:
+            return json.dumps(e2e if "32-e2e-build-job.yaml" in str(args) else template)
+        if args[0] == "create":
+            created.append(json.loads(kwargs["input"]))
+        return ""
+    monkeypatch.setattr(runner, "kubectl", fake)
+    runner.start(COMMIT, ROOT)
+    deploy_args = created[0]["spec"]["template"]["spec"]["containers"][0]["args"]
+    for arg in build_args + ["--cache-copy-layers", "--insecure"]:
+        assert arg in deploy_args
+    assert sum(a.startswith("--image-download-retry=") for a in deploy_args) == 1
+    loader = dict(spec=dict(containers=[dict(name="x", securityContext={})]))
+    preview_args = preview.build_manifest(
+        template, loader, "synthetic", COMMIT, "owner", "ui2/frontend/Dockerfile.e2e", destination,
+    )["spec"]["template"]["spec"]["containers"][0]["args"]
+    per_image = ("--destination=", "--digest-file=")
+    assert sorted(a for a in deploy_args if not a.startswith(per_image)) == sorted(
+        a for a in preview_args if not a.startswith(per_image))
+    assert [a for a in deploy_args if a.startswith("--destination=")] == ["--destination=" + destination]
+    assert [a for a in deploy_args if a.startswith("--cache")] == [a for a in preview_args if a.startswith("--cache")]
 
 
 def test_context_mismatch_refuses_before_build_mutation(monkeypatch):
