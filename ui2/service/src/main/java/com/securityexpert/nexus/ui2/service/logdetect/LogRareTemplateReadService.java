@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CatalogRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CountRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.ProvisionalTemplate;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateDayRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateExamplePointer;
@@ -359,6 +360,218 @@ public final class LogRareTemplateReadService {
                         : total + " rare templates; " + devices.size() + " devices over " + days.size() + " indexed days";
             }
         }
+    }
+
+    // ------------------------------------------------------------------ one device
+
+    /** The device read succeeded and the device has no count row of any template in the window (it has indexed days). */
+    public static final String NO_TEMPLATES_IN_WINDOW = "NO_TEMPLATES_IN_WINDOW";
+    /** The device has no indexed day in the window: the absence of rows says nothing about its templates. */
+    public static final String NOT_INDEXED = "NOT_INDEXED";
+    /** The read failed: UNKNOWN, never an empty list. */
+    public static final String NOT_MEASURED = "NOT_MEASURED";
+    private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
+
+    /**
+     * The templates ONE device produced in the window ("Templates seen", design section 3.3: an evidence row that does not
+     * become a finding stays countable and visible in the device's template list). Same shape, window, masking and closed words
+     * as {@link #rare}: template id, vocabulary form (never a log line), counts, the rare flag the fleet view uses, and the
+     * id of a finding that cites the template. {@code device_state} says what an empty list means.
+     */
+    public Answer deviceTemplates(String deviceId, Integer days, String source, Integer limit) {
+        if (deviceId == null || !DEVICE_ID.matcher(deviceId).matches()) {
+            return Answer.refused(400, "DEVICE_ID_INVALID", "The device id is not a valid opaque identifier.");
+        }
+        int window = days == null ? DEFAULT_DAYS : days;
+        if (window < 1 || window > MAX_DAYS) {
+            return Answer.refused(400, "DAYS_INVALID", "Days is 1 to " + MAX_DAYS + ".");
+        }
+        int cap = limit == null ? DEFAULT_LIMIT : limit;
+        if (cap < 1 || cap > MAX_LIMIT) {
+            return Answer.refused(400, "LIMIT_INVALID", "Limit is 1 to " + MAX_LIMIT + ".");
+        }
+        String src = source == null || source.isBlank() ? null : source;
+        if (src != null && !LogEvidenceExtractor.ANALYSED_SOURCES.contains(src)) {
+            return Answer.refused(400, "SOURCE_INVALID", "Source is one of the analysed source keys.");
+        }
+        LocalDate today = today();
+        LocalDate from = today.minusDays(window);
+        try {
+            return Answer.ok(deviceBody(deviceId, window, src, cap, from, today));
+        } catch (RuntimeException e) {
+            return Answer.ok(deviceNotMeasured(deviceId, window, from, today));
+        }
+    }
+
+    private Map<String, Object> deviceNotMeasured(String deviceId, int window, LocalDate from, LocalDate today) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("state", NOT_MEASURED);
+        m.put("device_state", NOT_MEASURED);
+        Map<String, Object> w = new LinkedHashMap<>();
+        w.put("days", window);
+        w.put("from", from.toString());
+        w.put("to", today.minusDays(1).toString());
+        w.put("basis", "closed device-local days; today is not indexed yet");
+        m.put("window", w);
+        m.put("time_basis", "DEVICE_LOCAL");
+        m.put("device", device(deviceId, null));
+        m.put("total", null);
+        m.put("shown", null);
+        m.put("more", null);
+        m.put("more_text", null);
+        m.put("templates", new ArrayList<>());
+        m.put("summary", "UNKNOWN: the templates of this device could not be read; this is not an empty list.");
+        return m;
+    }
+
+    /** What one device carried of one template in the window, before ordering. */
+    private static final class DeviceTemplate {
+        final String sourceKey;
+        final String id;
+        long lines;
+        final Set<LocalDate> days = new TreeSet<>();
+        java.time.LocalDateTime first;
+        java.time.LocalDateTime last;
+        boolean provisional;
+
+        DeviceTemplate(String sourceKey, String id) {
+            this.sourceKey = sourceKey;
+            this.id = id;
+        }
+    }
+
+    private Map<String, Object> deviceBody(String deviceId, int window, String src, int cap, LocalDate from, LocalDate today) {
+        Situation sit = situation(src, from, today);
+        Map<String, Object> body = envelope(sit, window, from, today);
+        Map<String, String> names = deviceNames.names(List.of(deviceId));
+        body.put("device", device(deviceId, names.get(deviceId)));
+        body.put("counts", "lines = counted log lines of this device in the window; days seen = distinct device-local days with a count"
+                + " row of the template; fleet devices = distinct devices with a count row of the template in the window; rare = the"
+                + " other devices over the cohort at most 5 % (UNKNOWN when the source is not judged); evidence = a layer B finding of"
+                + " this device cites the template in the window");
+        if (sit.catalog() == null) {
+            body.put("device_state", sit.state());
+            body.put("indexed_days_of_device", 0);
+            putList(body, List.of(), 0);
+            body.put("summary", summary(sit, 0));
+            return body;
+        }
+        String version = sit.catalog().catalogVersion();
+        Map<String, DeviceTemplate> found = new TreeMap<>();
+        Set<LocalDate> indexed = new TreeSet<>();
+        for (String s : sources(src)) {
+            indexed.addAll(templates.indexedDays(version, deviceId, s, from, today));
+            for (CountRow c : templates.counts(version, deviceId, s, from, today)) {
+                DeviceTemplate t = found.computeIfAbsent(s + "|" + c.templateId(), k -> new DeviceTemplate(s, c.templateId()));
+                t.lines += c.lineCount();
+                t.days.add(c.bucketStart().toLocalDate());
+                if (c.firstLineTime() != null && (t.first == null || c.firstLineTime().isBefore(t.first))) t.first = c.firstLineTime();
+                if (c.lastLineTime() != null && (t.last == null || c.lastLineTime().isAfter(t.last))) t.last = c.lastLineTime();
+                t.provisional |= c.provisional();
+            }
+        }
+        body.put("indexed_days_of_device", indexed.size());
+        if (found.isEmpty()) {
+            body.put("device_state", indexed.isEmpty() ? NOT_INDEXED : NO_TEMPLATES_IN_WINDOW);
+            putList(body, List.of(), 0);
+            body.put("summary", indexed.isEmpty()
+                    ? "UNKNOWN: this device has no indexed day in the window, so its templates cannot be listed (not the same as no templates)."
+                    : "No templates in the window: the device has " + indexed.size() + " indexed days and no template count row.");
+            return body;
+        }
+        Map<String, TemplateRow> catalog = new HashMap<>();
+        for (TemplateRow t : templates.templates(version)) catalog.put(t.templateId(), t);
+        Set<String> provisionalIds = new TreeSet<>();
+        for (DeviceTemplate t : found.values()) if (t.id.startsWith("p")) provisionalIds.add(t.id);
+        Map<String, ProvisionalTemplate> provisional = templates.provisionalTemplates(provisionalIds);
+        Map<String, SourceCoverage> judged = new HashMap<>();
+        for (SourceCoverage c : sit.sources()) if (c.judged()) judged.put(c.sourceKey(), c);
+        Map<String, Map<String, Set<String>>> carriers = new HashMap<>();
+        for (String s : judged.keySet()) {
+            Set<String> ids = new TreeSet<>();
+            for (DeviceTemplate t : found.values()) if (t.sourceKey.equals(s)) ids.add(t.id);
+            if (!ids.isEmpty()) carriers.put(s, templates.templateDevices(version, s, ids, from, today.minusDays(1)));
+        }
+        List<Map<String, Object>> all = new ArrayList<>();
+        for (DeviceTemplate t : found.values()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            TemplateRow known = catalog.get(t.id);
+            ProvisionalTemplate prov = provisional.get(t.id);
+            m.put("template_id", t.id);
+            m.put("template_text", known != null ? known.templateText() : prov != null ? prov.templateText() : null);
+            m.put("source_key", t.sourceKey);
+            m.put("provenance", known != null ? known.provenance() : prov != null ? LogProvenance.PROVISIONAL.name() : "UNKNOWN");
+            m.put("template_class", known != null ? known.templateClass() : prov != null ? "UNCLASSED" : "UNKNOWN");
+            m.put("lines", t.lines);
+            m.put("days_seen", t.days.size());
+            m.put("first_seen", t.first == null ? null : t.first.toString());
+            m.put("last_seen", t.last == null ? null : t.last.toString());
+            SourceCoverage cov = judged.get(t.sourceKey);
+            Set<String> carrying = cov == null ? null : carriers.getOrDefault(t.sourceKey, Map.of()).getOrDefault(t.id, Set.of());
+            Boolean rare = null;
+            if (carrying != null) {
+                Set<String> others = new TreeSet<>(carrying);
+                others.remove(deviceId);
+                rare = LayerBEvaluator.fleetRare(cov.cohortDevices(), others.size());
+            }
+            m.put("rare", rare);
+            m.put("rare_reason", cov == null ? NOT_ENOUGH_COVERAGE : null);
+            m.put("fleet_devices", carrying == null ? null : Math.max(carrying.size(), 1));
+            m.put("cohort_devices", cov == null ? null : cov.cohortDevices());
+            all.add(m);
+        }
+        all.sort((a, b) -> {
+            int c = Integer.compare(rareRank(a), rareRank(b));
+            if (c != 0) return c;
+            c = Long.compare((Long) b.get("lines"), (Long) a.get("lines"));
+            if (c != 0) return c;
+            return ((String) a.get("template_id")).compareTo((String) b.get("template_id"));
+        });
+        List<Map<String, Object>> shown = new ArrayList<>(all.subList(0, Math.min(cap, all.size())));
+        for (Map<String, Object> m : shown) putEvidence(m, deviceId, from, today);
+        body.put("device_state", OK);
+        putList(body, shown, all.size());
+        body.put("summary", all.size() + " templates on this device in the window; " + indexed.size() + " indexed days of the device");
+        return body;
+    }
+
+    /** Rare first, then UNKNOWN, then not rare: an unjudged template is never pushed below the ones known not to be rare. */
+    private static int rareRank(Map<String, Object> row) {
+        Object rare = row.get("rare");
+        return rare == null ? 1 : Boolean.TRUE.equals(rare) ? 0 : 2;
+    }
+
+    private static void putList(Map<String, Object> body, List<Map<String, Object>> shown, int total) {
+        body.put("total", total);
+        body.put("shown", shown.size());
+        body.put("more", total - shown.size());
+        body.put("more_text", total > shown.size() ? "+" + (total - shown.size()) + " more" : null);
+        body.put("templates", new ArrayList<>(shown));
+    }
+
+    /**
+     * Whether a layer B finding of this device cites the template in the window, by finding id only. UNKNOWN ({@code null}) when
+     * the read fails or the template has more findings than one read returns and none of them is this device's.
+     */
+    private void putEvidence(Map<String, Object> row, String deviceId, LocalDate from, LocalDate today) {
+        Boolean evidence = null;
+        String findingId = null;
+        try {
+            List<TemplateFindingRow> fs = templates.templateFindings((String) row.get("template_id"), from, today, FINDINGS_FETCH);
+            for (TemplateFindingRow f : fs) {
+                if (f.deviceId().equals(deviceId)) {
+                    findingId = f.findingId();
+                    evidence = true;
+                    break;
+                }
+            }
+            if (evidence == null && fs.size() < FINDINGS_FETCH) evidence = false;
+        } catch (RuntimeException e) {
+            evidence = null;
+            findingId = null;
+        }
+        row.put("evidence", evidence);
+        row.put("evidence_finding_id", findingId);
     }
 
     // ------------------------------------------------------------------ one template

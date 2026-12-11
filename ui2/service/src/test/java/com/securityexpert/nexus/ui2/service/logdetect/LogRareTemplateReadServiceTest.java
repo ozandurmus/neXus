@@ -548,4 +548,147 @@ class LogRareTemplateReadServiceTest {
         carried(tid(1), 1, 1);
         assertFalse(rows(service.rare(true, 7, null, null)).stream().anyMatch(r -> r.containsKey("examples") || r.containsKey("examples_state")));
     }
+
+    // ------------------------------------------------------------------ one device: "Templates seen"
+
+    private static final Set<String> DEVICE_ROW_FIELDS = Set.of("template_id", "template_text", "source_key", "provenance",
+            "template_class", "lines", "days_seen", "first_seen", "last_seen", "rare", "rare_reason", "fleet_devices", "cohort_devices",
+            "evidence", "evidence_finding_id");
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> deviceOf(Answer a) {
+        return (Map<String, Object>) a.body().get("device");
+    }
+
+    @Test
+    void aDeviceListsItsOwnTemplatesWithCountsTheRareFlagAndTheEvidenceIdAndNeverAnotherDevicesRows() {
+        freeze();
+        indexed(20, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        catalogTemplate(2, 0.3, "UNCLASSED", null);
+        catalogTemplate(3, 0.3, "UNCLASSED", null);
+        carried(tid(1), 1, 5); // only dev-001: 7 days x 5 lines, rare
+        carried(tid(3), 3, 2); // dev-001..003: two other devices of 20 = 10 %, not rare
+        count(tid(2), 2, TODAY.minusDays(1), 9); // dev-002 only: never in dev-001's list
+        p1.findings.put("f1", finding("f1", 1, tid(1), 40.0, "OPEN"));
+        p1.findings.put("f2", finding("f2", 2, tid(3), 12.5, "OPEN"));
+        Answer a = service.deviceTemplates(dev(1), 7, null, null);
+        assertTrue(a.isOk(), String.valueOf(a.refusal()));
+        assertEquals("OK", a.body().get("state"));
+        assertEquals("OK", a.body().get("device_state"));
+        assertEquals(dev(1), deviceOf(a).get("device_id"));
+        assertEquals("FW-TANGO-001", deviceOf(a).get("hostname"));
+        assertEquals(2, a.body().get("total"));
+        assertEquals(2, a.body().get("shown"));
+        assertEquals(0, a.body().get("more"));
+        assertNull(a.body().get("more_text"));
+        assertEquals(7, a.body().get("indexed_days_of_device"), "the indexed days of the device inside the window");
+        List<Map<String, Object>> rows = rows(a);
+        assertEquals(List.of(tid(1), tid(3)), ids(a), "rare first, then the others by lines");
+        Map<String, Object> rare = rows.get(0);
+        assertEquals(DEVICE_ROW_FIELDS, rare.keySet(), "a closed row: ids, vocabulary form, counts and words, no line text");
+        assertEquals(35L, rare.get("lines"));
+        assertEquals(7, rare.get("days_seen"));
+        assertEquals(TODAY.minusDays(7).atTime(3, 0).toString(), rare.get("first_seen"));
+        assertEquals(TODAY.minusDays(1).atTime(3, 5).toString(), rare.get("last_seen"));
+        assertEquals(true, rare.get("rare"));
+        assertNull(rare.get("rare_reason"));
+        assertEquals(1, rare.get("fleet_devices"));
+        assertEquals(20, rare.get("cohort_devices"));
+        assertEquals("kernel: <*> link is down 1", rare.get("template_text"));
+        assertEquals(true, rare.get("evidence"));
+        assertEquals("f1", rare.get("evidence_finding_id"));
+        Map<String, Object> common = rows.get(1);
+        assertEquals(14L, common.get("lines"));
+        assertEquals(false, common.get("rare"));
+        assertEquals(3, common.get("fleet_devices"));
+        assertEquals(false, common.get("evidence"), "the finding of dev-002 is not evidence of dev-001");
+        assertNull(common.get("evidence_finding_id"));
+        assertFalse(a.body().toString().contains(tid(2)), "no row of another device");
+    }
+
+    @Test
+    void anEmptyWindowOfASuccessfulReadSaysNoTemplatesAnUnindexedDeviceAndAnUnreadableReadAreUnknown() {
+        freeze();
+        indexed(20, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        carried(tid(1), 2, 1);
+        Answer none = service.deviceTemplates(dev(5), 7, null, null);
+        assertEquals("NO_TEMPLATES_IN_WINDOW", none.body().get("device_state"));
+        assertEquals(List.of(), rows(none));
+        assertEquals(0, none.body().get("total"));
+        assertTrue(String.valueOf(none.body().get("summary")).startsWith("No templates in the window"), String.valueOf(none.body().get("summary")));
+
+        Answer unindexed = service.deviceTemplates(dev(99), 7, null, null);
+        assertEquals("NOT_INDEXED", unindexed.body().get("device_state"));
+        assertEquals(List.of(), rows(unindexed));
+        assertTrue(String.valueOf(unindexed.body().get("summary")).startsWith("UNKNOWN"), String.valueOf(unindexed.body().get("summary")));
+
+        InMemoryLogTemplateRepository failing = new InMemoryLogTemplateRepository(p1) {
+            @Override
+            public List<CountRow> counts(String version, String deviceId, String sourceKey, LocalDate from, LocalDate toExclusive) {
+                throw new IllegalStateException("database unavailable");
+            }
+        };
+        failing.catalogs.putAll(repo.catalogs);
+        failing.templates.putAll(repo.templates);
+        failing.states.putAll(repo.states);
+        failing.counts.addAll(repo.counts);
+        LogRareTemplateReadService broken = new LogRareTemplateReadService(p1, failing, ids -> Map.of(), Clock.fixed(NOW, ZoneOffset.UTC));
+        Answer unreadable = broken.deviceTemplates(dev(1), 7, null, null);
+        assertTrue(unreadable.isOk());
+        assertEquals("NOT_MEASURED", unreadable.body().get("device_state"));
+        assertEquals("NOT_MEASURED", unreadable.body().get("state"));
+        assertNull(unreadable.body().get("total"), "an unreadable read has no count, not zero");
+        assertTrue(String.valueOf(unreadable.body().get("summary")).startsWith("UNKNOWN"));
+        assertFalse(unreadable.body().toString().contains("database unavailable"), "the failure text is not echoed");
+    }
+
+    @Test
+    void theDeviceListIsCappedAndPrintsHowManyAreNotShown() {
+        freeze();
+        indexed(20, 19);
+        for (int n = 1; n <= 5; n++) {
+            catalogTemplate(n, 0.3, "UNCLASSED", null);
+            carried(tid(n), 1, n);
+        }
+        Answer a = service.deviceTemplates(dev(1), 7, null, 2);
+        assertEquals(5, a.body().get("total"));
+        assertEquals(2, a.body().get("shown"));
+        assertEquals(3, a.body().get("more"));
+        assertEquals("+3 more", a.body().get("more_text"));
+        assertEquals(List.of(tid(5), tid(4)), ids(a), "all rare: the most lines first");
+        assertEquals(5, ids(service.deviceTemplates(dev(1), 7, null, 200)).size());
+    }
+
+    @Test
+    void withoutEnoughCoverageTheRareFlagIsUnknownAndWithoutAnEngineThereIsNothingToList() {
+        freeze();
+        indexed(3, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        carried(tid(1), 1, 1);
+        Answer a = service.deviceTemplates(dev(1), 7, null, null);
+        assertEquals("NOT_ENOUGH_COVERAGE", a.body().get("state"));
+        assertEquals("OK", a.body().get("device_state"));
+        assertNull(rows(a).get(0).get("rare"), "an unjudged source is UNKNOWN, never not rare");
+        assertEquals("NOT_ENOUGH_COVERAGE", rows(a).get(0).get("rare_reason"));
+        assertNull(rows(a).get(0).get("fleet_devices"));
+
+        repo.catalogs.clear();
+        p1.settings = new Settings(false, null, null, null, false);
+        Answer off = service.deviceTemplates(dev(1), 7, null, null);
+        assertEquals("P2_OFF", off.body().get("device_state"));
+        assertEquals(List.of(), rows(off));
+    }
+
+    @Test
+    void theDeviceReadRefusesAMalformedDeviceIdDaysLimitOrSourceWithAClosedCode() {
+        freeze();
+        assertEquals("DEVICE_ID_INVALID", service.deviceTemplates("../x", 7, null, null).refusal().code());
+        assertEquals("DEVICE_ID_INVALID", service.deviceTemplates(null, 7, null, null).refusal().code());
+        assertEquals("DAYS_INVALID", service.deviceTemplates(dev(1), 0, null, null).refusal().code());
+        assertEquals("DAYS_INVALID", service.deviceTemplates(dev(1), 29, null, null).refusal().code());
+        assertEquals("LIMIT_INVALID", service.deviceTemplates(dev(1), 7, null, 201).refusal().code());
+        assertEquals("SOURCE_INVALID", service.deviceTemplates(dev(1), 7, "<script>", null).refusal().code());
+    }
 }

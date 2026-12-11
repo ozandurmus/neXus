@@ -11,7 +11,8 @@ import java.util.regex.Pattern;
 
 /**
  * CLI parity for Administration > Notifications and logging > Rare log events (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md
- * section 9): {@code log-templates [--rare] [days=N] [source=S] [limit=N]} and {@code log-template <templateId> [days=N]}, plus the
+ * section 9): {@code log-templates [--rare] [days=N] [source=S] [limit=N]}, {@code log-templates device=<id> [days=N] [source=S] [limit=N]}
+ * (the templates ONE device produced, "Templates seen") and {@code log-template <templateId> [days=N]}, plus the
  * Fleet log findings tab: {@code log-fleet-findings [source=S] [limit=N]}. All three are reads of {@code system_log_read}; nothing
  * is written. The server validates every value again; this class only turns a
  * malformed word into a usage error before a request is sent.
@@ -19,8 +20,9 @@ import java.util.regex.Pattern;
 final class LogTemplateCli {
     static final String BASE_PATH = "/api/v2/log-templates";
     private static final Pattern TEMPLATE_ID = Pattern.compile("[tp][0-9a-f]{31}");
+    private static final Pattern DEVICE = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final Pattern SOURCE = Pattern.compile("[a-z][a-z0-9_]{1,39}");
-    private static final String LIST_USAGE = "log-templates [--rare] [days=1..28] [source=<source key>] [limit=1..200]";
+    private static final String LIST_USAGE = "log-templates [--rare | device=<device id>] [days=1..28] [source=<source key>] [limit=1..200]";
     private static final String FLEET_USAGE = "log-fleet-findings [source=<source key>] [limit=1..200]";
     private static final String ONE_USAGE = "log-template <templateId> [days=1..28]";
 
@@ -32,6 +34,7 @@ final class LogTemplateCli {
 
     static void printUsage() {
         System.out.println("  log-templates [--rare] [days=N] [source=S] [limit=N]   fleet rare log events: templates only a few devices carried in the last N days (default 7), worst score first");
+        System.out.println("  log-templates device=<id> [days=N] [source=S] [limit=N]   Templates seen: the templates ONE device produced in the last N days (default 7): lines, days seen, first/last seen, rare, evidence finding id");
         System.out.println("  log-fleet-findings [source=S] [limit=N]        fleet log findings: the same new template on several devices of one vendor in one window (default limit 50, at most 200)");
         System.out.println("  log-template <templateId> [days=N]             one template: per-day counts, devices carrying it (capped), the findings that cite it and up to 3 example pointers with their syslog-view command");
     }
@@ -156,11 +159,18 @@ final class LogTemplateCli {
 
     private static String listQuery(String[] args) {
         List<String> pairs = new ArrayList<>();
-        pairs.add("rare=true");
+        boolean device = false;
+        boolean rare = false;
         for (int i = 1; i < args.length; i++) {
-            if ("--rare".equals(args[i])) continue; // the only view built; accepted for the design's spelling
-            pairs.add(pair(args[i], LIST_USAGE, "days", "source", "limit"));
+            if ("--rare".equals(args[i])) { // the fleet view; accepted for the design's spelling
+                rare = true;
+                continue;
+            }
+            if (args[i].startsWith("device=")) device = true;
+            pairs.add(pair(args[i], LIST_USAGE, "days", "source", "limit", "device"));
         }
+        if (device && rare) throw new IllegalArgumentException("usage: " + LIST_USAGE);
+        if (!device) pairs.add(0, "rare=true");
         return query(pairs);
     }
 
@@ -173,10 +183,11 @@ final class LogTemplateCli {
         boolean ok = switch (key) {
             case "days" -> number(value, 1, 28);
             case "limit" -> number(value, 1, 200);
+            case "device" -> DEVICE.matcher(value).matches();
             default -> SOURCE.matcher(value).matches();
         };
         if (!ok) throw new IllegalArgumentException("usage: " + usage + ", got: " + arg);
-        return URLEncoder.encode(key, StandardCharsets.UTF_8) + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8);
+        return URLEncoder.encode("device".equals(key) ? "device_id" : key, StandardCharsets.UTF_8) + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     private static boolean number(String value, int min, int max) {

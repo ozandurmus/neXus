@@ -19,11 +19,12 @@ import { LogFindingCards } from "../../shared-domain/LogFindingCards";
 import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import { LogFindingPeerLine } from "./LogFindingPeerLine";
+import { LogDeviceTemplates } from "./LogDeviceTemplates";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
   acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
-  logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
+  logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine,
 } from "./logFindingsModel";
 import { cardsOf } from "../../shared-domain/logFindingCardsModel";
 import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
@@ -103,6 +104,9 @@ function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false 
       )}
       <Typography data-testid="finding-score" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>
         {scoreLine(finding)}
+      </Typography>
+      <Typography data-testid="finding-versions" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5, fontFamily: MONO }}>
+        {versionsLine(finding)}
       </Typography>
       {finding.labels.length > 0 && (
         <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
@@ -243,6 +247,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           {f.truncated && <Typography variant="caption">list truncated: narrow with the CLI (log-findings)</Typography>}
         </Stack>
       )}
+      <LogDeviceTemplates deviceId={deviceId} />
     </Stack>
   );
 }

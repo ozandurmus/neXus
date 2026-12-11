@@ -40,9 +40,13 @@ class LogTemplateCliTest {
             assertEquals(0, cli.run(new String[] {"log-templates", "--rare", "days=14", "source=cp_messages", "limit=20"}));
             assertEquals(0, cli.run(new String[] {"log-template", id}));
             assertEquals(0, cli.run(new String[] {"log-template", id, "days=3"}));
+            assertEquals(0, cli.run(new String[] {"log-templates", "device=dev-001"}));
+            assertEquals(0, cli.run(new String[] {"log-templates", "device=dev-001", "days=14", "source=cp_messages", "limit=20"}));
             assertEquals(List.of("GET /api/v2/log-templates?rare=true",
                     "GET /api/v2/log-templates?rare=true&days=14&source=cp_messages&limit=20",
-                    "GET /api/v2/log-templates/" + id, "GET /api/v2/log-templates/" + id + "?days=3"), calls);
+                    "GET /api/v2/log-templates/" + id, "GET /api/v2/log-templates/" + id + "?days=3",
+                    "GET /api/v2/log-templates?device_id=dev-001",
+                    "GET /api/v2/log-templates?device_id=dev-001&days=14&source=cp_messages&limit=20"), calls);
             assertTrue(bodies.stream().allMatch(String::isEmpty), "reads carry no body: " + bodies);
             calls.clear();
             assertEquals(2, cli.run(new String[] {"log-template"}));
@@ -51,7 +55,10 @@ class LogTemplateCliTest {
             assertEquals(2, cli.run(new String[] {"log-templates", "days=0"}));
             assertEquals(2, cli.run(new String[] {"log-templates", "limit=201"}));
             assertEquals(2, cli.run(new String[] {"log-templates", "source=../x"}));
-            assertEquals(2, cli.run(new String[] {"log-templates", "device=dev-1"}));
+            assertEquals(2, cli.run(new String[] {"log-templates", "device=../x"}));
+            assertEquals(2, cli.run(new String[] {"log-templates", "device="}));
+            assertEquals(2, cli.run(new String[] {"log-templates", "--rare", "device=dev-1"}), "the fleet view and one device are two views");
+            assertEquals(2, cli.run(new String[] {"log-templates", "host=dev-1"}));
             assertEquals(2, cli.run(new String[] {"log-templates", "days"}));
             assertTrue(calls.isEmpty(), calls.toString());
         } finally {

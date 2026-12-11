@@ -1202,7 +1202,7 @@ public final class PolicyQueryService {
         rule.put("expiringHorizonDays", analysis.expiringHorizonDays());
         if ("unknown".equals(time.status()) && time.zoneUnknown()) rule.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
         rule.put("schedules", time.schedules().stream().map(this::map).toList());
-        rule.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now)).toList());
+        rule.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now, analysis.expiringHorizon())).toList());
         rule.put("permissiveness", assessment.permissiveness());
         // PAN target selectors are firewall serials; each carries the enrolled firewall's hostname when one matches exactly.
         var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(r.extras());
@@ -1858,7 +1858,7 @@ public final class PolicyQueryService {
             view.put("expiringHorizonDays", hygiene.expiringHorizonDays());
             if ("unknown".equals(time.status()) && time.zoneUnknown()) view.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
             view.put("schedules", time.schedules().stream().map(this::map).toList());
-            view.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now)).toList());
+            view.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now, hygiene.expiringHorizon())).toList());
             var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(rule.extras());
             if (!selectors.isEmpty()) view.put("targetDevices", selectors);
             currentRules.add(view);
