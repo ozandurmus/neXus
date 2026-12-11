@@ -19,6 +19,7 @@ NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
 
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
                     [--tasks :<module>:test,...] [--integration] [--vitest] [--tsc] [--pytest] [--governance]
+                    [--build] [--time-shift tests/a.test.tsx,... [--time-shift-days 30]]
                     [--timeout 2700] [--origin lane|harness|pretest]
 
 Origin (ship failure class 52, 2026-12-10): `--origin` (or NEXUS_TEST_ORIGIN; default `lane`) labels every Job of the run
@@ -33,6 +34,12 @@ project-state, size-budget and cold-start budget tests. Each answers as its own 
 `governance`); a failed tsc phase names `file > TSnnnn`, a failed pytest phase `module > function`, never a message. They
 ride in the vitest pod of a sharded run (or the first Java pod when vitest has none): the namespace quota has no room for
 a pod of their own.
+
+Class 53 (2026-12-11: no check of any kind runs on the Mac, the lane harness's builds included): `--build` the frontend
+production build (`npm run build`, the harness's frontend_build) as phase `build`; `--time-shift FILES` (ui2/frontend
+relative vitest files, comma-separated) with `--time-shift-days N` (default 30) runs those files once more with the clock N
+days ahead (NEXUS_TEST_CLOCK_SHIFT_DAYS, the harness's time_shift, ship failure class 1) as phase `time_shift`, whose failed
+names use the vitest phase's `file > test` form so the caller can tell a time bomb from a test that fails today too.
 
 Bounded: --timeout (300..3600 s) ends the session; the host side has its own deadline 60 s earlier and the Job its own
 activeDeadlineSeconds. On HUP/INT/TERM, a timeout or a missing answer the session is closed (the host side deletes its
@@ -91,14 +98,20 @@ def git(repo, *args, **kwargs):
 
 
 def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None, tsc=False, pytest_phase=False,
-                governance=False):
+                governance=False, build=False, time_shift=None, pytest_targets=None):
     """The host-side scope object. `java scoped` follows pretest_scope.py and falls back to full exactly as it says;
     its frontend verdict turns vitest on (never off). `tasks` (the lane harness's module_tests check) names the Gradle
     test tasks outright: pretest_scope.py is not asked and the scope check below still refuses anything but
     `:<module>:test` and `:integration-tests:test`. `tsc`, `pytest_phase` and `governance` are never derived: the caller
-    asks for them, and a scope without them keeps exactly its former four keys."""
+    asks for them, and a scope without them keeps exactly its former four keys; so are `build` and `time_shift`
+    ({"days", "files"}, class 53)."""
     task_scope = None
-    extras = {k: True for k, on in (("tsc", tsc), ("pytest", pytest_phase), ("governance", governance)) if on}
+    extras = {k: True for k, on in (("tsc", tsc), ("pytest", pytest_phase), ("governance", governance), ("build", build))
+              if on}
+    if pytest_targets:
+        extras["pytest_targets"] = list(pytest_targets)
+    if time_shift:
+        extras[remote.TIME_SHIFT_KEY] = time_shift
     if tasks:
         if java != "scoped":
             raise ValueError("explicit tasks need a scoped java run")
@@ -117,6 +130,12 @@ def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None
     tasks = list(task_scope["gradle_tasks"]) if java == "scoped" else []
     scope = {"java": java, "tasks": tasks, "integration": bool(integration), "vitest": bool(vitest), **extras}
     return remote.validate_scope(scope), (task_scope or {}).get("why", "")
+
+
+def time_shift_of(files, days):
+    """The scope's time_shift entry for a comma-separated file list (None when empty); a bad entry is a ValueError."""
+    names = [f for f in (files or "").split(",") if f]
+    return remote.validate_time_shift({"days": days, "files": names}) if names else None
 
 
 def origin_of(value=None, env=None):
@@ -409,7 +428,12 @@ def main(argv=None):
     parser.add_argument("--vitest", action="store_true", help="run vitest even when the scope has no frontend change")
     parser.add_argument("--tsc", action="store_true", help="run the frontend type check (tsc --noEmit -p .)")
     parser.add_argument("--pytest", action="store_true", help="run the Python tooling regression (live_tooling_regression)")
+    parser.add_argument("--pytest-targets", default="", help="comma-separated tools/test files for a bounded HOST-A pytest diagnostic")
     parser.add_argument("--governance", action="store_true", help="run the project-state, budget and cold-start tests")
+    parser.add_argument("--build", action="store_true", help="run the frontend production build (npm run build) as a phase")
+    parser.add_argument("--time-shift", default="", help="comma-separated ui2/frontend vitest files to run once more with "
+                        "the clock shifted (phase time_shift)")
+    parser.add_argument("--time-shift-days", type=int, default=30, help="days the time_shift phase moves the clock ahead")
     parser.add_argument("--timeout", type=int, default=2700, help="whole-run bound in seconds (300..3600)")
     parser.add_argument("--origin", choices=remote.ORIGINS, default=None,
                         help="who asked: lane (default; NEXUS_TEST_ORIGIN), harness, or pretest (the ship pretest: higher "
@@ -428,7 +452,9 @@ def main(argv=None):
     try:
         scope, _ = build_scope(args.repo, args.base, args.java, args.integration, args.vitest,
                                tasks=[t for t in args.tasks.split(",") if t], tsc=args.tsc, pytest_phase=args.pytest,
-                               governance=args.governance)
+                               governance=args.governance, build=args.build,
+                               time_shift=time_shift_of(args.time_shift, args.time_shift_days),
+                               pytest_targets=[x for x in args.pytest_targets.split(",") if x])
     except ValueError:
         return fail("empty_scope")
     try:

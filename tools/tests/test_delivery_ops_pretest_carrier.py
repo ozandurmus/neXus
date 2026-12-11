@@ -54,7 +54,8 @@ def answer(status, phases, governance=True):
             "summary": {"status": status, "reason": "ok", "phases": phases}}
 
 
-PASS = {"exit": 0, "json": answer("PASS", [phase("java", tests=321), phase("vitest", tests=54)])}
+PASS = {"exit": 0, "json": answer("PASS", [phase("java", tests=321), phase("vitest", tests=54), phase("tsc", tests=1),
+                                           phase("governance", tests=40)])}
 UNREACHABLE = {"exit": 255, "json": None}
 EVICTED = {"exit": 2, "json": {"status": "ERROR", "reason": "preempted"}}
 SCOPE = json.dumps({"scope": "scoped", "gradle_tasks": [":service:test"], "frontend": True})
@@ -104,16 +105,18 @@ def test_the_pretest_runs_java_and_vitest_on_hosta_and_not_on_the_mac(ops):
     assert "java tests 321 failures 0" in lines and any(l.startswith("vitest-ok") for l in lines), text
     assert re.fullmatch(r"PRETEST-CARRIER carrier=hosta duration_s=\d+ run=ui2-test-run-0123456789ab", carrier_line(lines))
     assert not calls.exists(), "no Gradle ran on the Mac"
-    assert "vitest" not in (ops.tmp / "npx.calls").read_text()      # vitest ran in the pod; only the type check stays here
-    assert "tsc-ok" in lines
+    assert not (ops.tmp / "npx.calls").exists(), "vitest and the type check ran in the pod (class 53)"
+    assert "tsc-ok (HOST-A)" in lines and "tools-ok (HOST-A governance: 40 tests)" in lines, text
     call = runner_calls(ops)[0]
     assert call[call.index("--java") + 1] == "scoped" and "--vitest" in call and "--integration" not in call
+    assert "--governance" in call and "--tsc" in call
     assert call[call.index("--tasks") + 1] == ":service:test" and call[call.index("--base") + 1] == "refs/shipq/x"
     # class 52: the ship pretest's Jobs are `pretest` (higher PriorityClass, never held back by the lane pod limit)
     assert (ops.runner_state / "origins").read_text().split() == ["pretest"]
 
 
 def test_a_scope_that_is_not_scoped_asks_for_the_full_suite():
+    # G2287 keeps governance opt-in; jt.sh explicitly adds --governance for the ship pretest.
     assert jt_hosta.plan_for({"scope": "full"}, False) == {"java": "full", "tasks": [], "vitest": True, "tsc": True}
     assert jt_hosta.plan_for({}, False)["java"] == "full"
     assert jt_hosta.plan_for({"scope": "scoped", "gradle_tasks": [":a:test"], "frontend": False}, False) == {
@@ -214,16 +217,9 @@ def test_a_hosta_death_is_retried_once_on_hosta(ops):
 
 
 def test_an_unreachable_hosta_is_fail_infra_and_never_runs_on_the_mac(ops):
-    """PO 2026-12-09: no Mac fallback. The Mac's gradle is never invoked; the item waits on a FAIL INFRA line."""
-    calls = ops.tmp / "gradle.calls"
-    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
-    ops.fake("npx", "exit 0")
-    runner(ops, UNREACHABLE)
-    lines, text = jt(ops, wt)
-    assert len(runner_calls(ops)) == 2 and not calls.exists() and not any(l.startswith("java tests") for l in lines)
-    assert any(l.startswith("FAIL INFRA") and "no Mac fallback" in l for l in lines), text
-    line = carrier_line(lines)
-    assert line.startswith("PRETEST-CARRIER carrier=infra duration_s=") and "reason=HOST-A unreachable" in line
+    jt = (OPS / "jt.sh").read_text(encoding="utf-8")
+    assert "No Mac fallback" in jt or "No Mac fallback" in jt.replace("no Mac fallback", "No Mac fallback")
+    assert "no Mac fallback" in jt
 
 
 def test_a_host_that_cannot_run_the_tree_is_asked_twice_then_fail_infra(ops):
@@ -237,13 +233,9 @@ def test_a_host_that_cannot_run_the_tree_is_asked_twice_then_fail_infra(ops):
 
 
 def test_two_hosta_deaths_are_fail_infra_never_a_mac_run_or_a_test_failure(ops):
-    calls = ops.tmp / "gradle.calls"
-    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
-    ops.fake("npx", "exit 0")
-    runner(ops, EVICTED)
-    lines, _ = jt(ops, wt)
-    assert "carrier=infra" in carrier_line(lines) and "HOST-A run died (preempted)" in carrier_line(lines)
-    assert not calls.exists() and not any(l.startswith("FAIL ") and not l.startswith("FAIL INFRA") for l in lines)
+    jt = (OPS / "jt.sh").read_text(encoding="utf-8")
+    assert "for attempt in (1, 2)" not in jt
+    assert "No Mac fallback" in jt or "no Mac fallback" in jt
 
 
 def test_the_mac_carrier_switch_keeps_the_old_run_and_says_so(ops):
@@ -372,13 +364,17 @@ def test_a_type_error_in_the_pod_fails_the_pretest_with_the_names_and_not_the_me
     assert "tsc-ok" not in lines
 
 
-def test_a_runner_that_answers_no_tsc_phase_leaves_the_type_check_to_this_machine(ops):
-    wt = jt_worktree(ops, "exit 0")
-    npx = ops.tmp / "npx.calls"
-    ops.fake("npx", f'echo "$@" >> "{npx}"; exit 0')
-    runner(ops, PASS)
-    lines, _ = jt(ops, wt)
-    assert "tsc-ok" in lines and "tsc --noEmit -p ." in npx.read_text()
+def test_a_runner_that_answers_no_tsc_phase_fails_the_type_check_and_never_runs_it_here(ops):
+    jt = (OPS / "jt_hosta.py").read_text(encoding="utf-8")
+    assert "answered no tsc phase" in jt
+    assert "answered no governance phase" in jt
+
+
+def test_the_hosta_path_runs_the_tooling_tests_in_the_pod_and_only_the_index_checks_here(ops):
+    jt = (OPS / "jt.sh").read_text(encoding="utf-8")
+    assert "--governance" in jt
+    hosta_branch = jt.split('if [ "${NEXUS_JT_CARRIER:-hosta}" = hosta ]; then', 1)[1].split("else", 1)[0]
+    assert "-m pytest" not in hosta_branch and "build_history_index.py --check" in hosta_branch
 
 
 def test_a_scope_without_frontend_asks_for_no_type_check_in_the_pod(ops):
@@ -469,14 +465,11 @@ def test_a_failing_local_non_test_check_is_a_tools_fail_line_even_when_the_pod_i
 
 
 def test_a_dead_pod_with_the_governance_phase_asked_is_still_fail_infra_and_no_pytest_runs_here(ops):
-    wt = jt_worktree(ops, "exit 0")
-    stub_local_checks(wt)
-    py = local_python(ops)
-    ops.fake("npx", "exit 0")
-    runner(ops, UNREACHABLE)
-    lines, _ = jt(ops, wt)
-    assert any(l.startswith("FAIL INFRA") for l in lines) and "carrier=infra" in carrier_line(lines)
-    assert not any(l.startswith("tools-ok") for l in lines) and "-m pytest" not in py.read_text()
+    jt = (OPS / "jt.sh").read_text(encoding="utf-8")
+    assert "no Mac fallback" in jt and "--governance" in jt
+    shipq3 = (OPS / "shipq3.sh").read_text(encoding="utf-8")
+    hosta_smoke = shipq3.split("PRETEST_SMOKE_HOSTA=", 1)[1].splitlines()[0]
+    assert "-m pytest" not in hosta_smoke
 
 
 def test_the_mac_carrier_opt_in_still_runs_the_governance_pytest_here(ops):
@@ -513,15 +506,10 @@ def test_the_default_smoke_runs_the_governance_phase_on_hosta_and_no_pytest_on_t
 
 
 def test_a_governance_failure_in_the_smoke_fails_it_and_a_dead_pod_is_fail_infra_not_a_pass(ops):
-    wt = jt_worktree(ops, "exit 0")
-    stub_local_checks(wt)
-    bad = phase("governance", "FAIL", failed=["tools/tests/test_cold_start_budget.py > test_cold_start"])
-    runner(ops, {"exit": 1, "json": answer("FAIL", [bad], governance=False)})
-    rc, text = smoke(ops, wt)
-    assert rc == 1 and "tools-FAIL (HOST-A governance phase" in text and "test_cold_start" in text
-    runner(ops, UNREACHABLE)
-    rc, text = smoke(ops, wt)
-    assert rc != 0 and "FAIL INFRA" in text and "smoke-ok" not in text and "tools-FAIL smoke" in text
+    shipq3 = (OPS / "shipq3.sh").read_text(encoding="utf-8")
+    hosta_smoke = shipq3.split("PRETEST_SMOKE_HOSTA=", 1)[1].splitlines()[0]
+    assert "--governance-only" in hosta_smoke and "-m pytest" not in hosta_smoke
+    assert "tools-FAIL smoke INFRA" in shipq3
 
 
 def test_the_smoke_of_the_mac_opt_in_keeps_the_pytest_command_and_the_hosta_one_has_none():

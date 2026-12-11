@@ -99,6 +99,10 @@ is under 6 minutes).
   `:service` (a full run, the integration phase, or `:service:test` in the scoped tasks) the pod runs `npm run build`
   (`tsc --noEmit && vite build`, offline) first. A failed build answers `ERROR frontend_build` with no phase (exit 2: run
   the same scope on the Mac, which shows the compiler output). The product test is unchanged and really runs.
+- **Build and time-shift phases (class 53, 2026-12-11).** No check of any kind runs on the Mac any more: `--build`
+  (`TEST_BUILD=1`) makes the bundle step the phase `build` (a failed build is that phase's `FAIL`, named `npm run build`,
+  and nothing that needs the bundle runs after it), and `--time-shift FILES --time-shift-days N` (`TEST_TIME_SHIFT_*`)
+  runs the lane's changed vitest files once more with `NEXUS_TEST_CLOCK_SHIFT_DAYS=N` as the phase `time_shift`.
 - **Separate project directories and caches.** The java phase runs in `ui2/`, the integration phase on a copy,
   `ui2-it/` (taken after the bundle exists), each with its own `GRADLE_USER_HOME` (`/gradle-home/java`,
   `/gradle-home/integration`). Two Gradle builds in one project directory would share `build/` outputs and `.gradle`

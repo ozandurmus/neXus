@@ -19,7 +19,9 @@ import org.w3c.dom.*;
  * without a single diagnostic line (a crash, an out-of-memory kill) is an ERROR, never a pass and never a test failure. A Java
  * failure also carries the simple name of its exception class, "Class.method (AssertionFailedError)": a code identifier,
  * never a message, so a run can tell a timeout, a bind error or a missing file from a failed assertion (2026-11-25).
- * Exit 0 PASS, 1 FAIL, 2 ERROR.
+ * The build phase (class 53) is the frontend production build: one check, its path the raw build log (never read here);
+ * a failed build is named "npm run build". The time_shift phase is vitest's JUnit report of the lane's changed test files
+ * run with the clock shifted, its failed names in the vitest form. Exit 0 PASS, 1 FAIL, 2 ERROR.
  *
  * Single re-run of a flaky Java phase (PO 2026-12-03): {@code --failed-classes <results dir>...} lists the failed test
  * classes of the java phase when it is eligible for ONE re-run -- one or two failed test cases in all, no class
@@ -29,7 +31,7 @@ import org.w3c.dom.*;
  * phase as {@code "flaky":[...]} (the key is absent otherwise); the phase itself is judged on its reports and exit code.
  */
 class TestRunSummary {
-    static final Set<String> NAMES = Set.of("java", "integration", "vitest", "tsc", "pytest", "governance");
+    static final Set<String> NAMES = Set.of("java", "integration", "vitest", "tsc", "pytest", "governance", "build", "time_shift");
     static final Set<String> REASONS = Set.of("none", "compile", "offline_miss");
     static final int MAX_FAILED = 40;
     static final String IDENT = "[A-Za-z_$][A-Za-z0-9_$]*";
@@ -97,6 +99,7 @@ class TestRunSummary {
         String reason = parts[2];
         if (exitCode < 0 || exitCode > 255 || seconds < 0 || !REASONS.contains(reason)) throw new IllegalArgumentException();
         if (name.equals("tsc")) return tscPhase(exitCode, seconds, reason, parts[3]);
+        if (name.equals("build")) return buildPhase(exitCode, seconds, reason);
         boolean javaPhase = name.equals("java");
         var factory = DocumentBuilderFactory.newInstance();
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
@@ -130,7 +133,7 @@ class TestRunSummary {
                     for (int i = 0; i < cases.getLength(); i++) {
                         var c = (Element) cases.item(i);
                         if (c.getElementsByTagName("failure").getLength() + c.getElementsByTagName("error").getLength() == 0) continue;
-                        failed.add(name.equals("vitest") ? vitestName(c)
+                        failed.add(name.equals("vitest") || name.equals("time_shift") ? vitestName(c)
                                 : name.equals("pytest") || name.equals("governance") ? pytestName(c) : javaName(c));
                     }
                 } catch (Exception unreadable) {
@@ -179,6 +182,17 @@ class TestRunSummary {
         String status = !readable ? "ERROR" : errors > 0 ? "FAIL" : exitCode != 0 ? "ERROR" : "PASS";
         return new Phase("tsc", status, readable ? reason : "invalid_report", exitCode, seconds,
                 Math.max(1, errors), errors, 0, 0, failed.stream().limit(MAX_FAILED).toList(), List.of());
+    }
+
+    /**
+     * The frontend production build (class 53): one check. Exit 0 is a pass; a kill (137, 143) is an ERROR, never a
+     * failure of the candidate; any other exit is a FAIL named "npm run build" (the compiler output stays in the pod).
+     */
+    static Phase buildPhase(int exitCode, long seconds, String reason) {
+        boolean killed = exitCode == 137 || exitCode == 143;
+        String status = exitCode == 0 ? "PASS" : killed ? "ERROR" : "FAIL";
+        return new Phase("build", status, reason, exitCode, seconds, 1, status.equals("FAIL") ? 1 : 0, 0, 0,
+                status.equals("FAIL") ? List.of("npm run build") : List.of(), List.of());
     }
 
     /** module > test function for a pytest case: the dotted classname as a path-like token, parameters dropped. */

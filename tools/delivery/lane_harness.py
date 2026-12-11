@@ -25,6 +25,15 @@ would have used; every other step stays on the Mac. The Mac fallback is gone (PO
 the PO's Mac): a runner error (exit 2/3, no answer, a timeout, a stale image) is retried once on HOST-A and a second
 failure ends the phase as INFRA (exit 20, `infra_alert`), so the item waits. Only `--carrier mac` runs on the Mac.
 
+Class 53 (2026-12-11: no check of any kind runs on the PO's Mac): under `--carrier hosta` EVERY test or build execution is a
+phase of that one HOST-A run -- java_scoped and project_plan_reader (its :service:test joins the java phase),
+frontend_build (`build`), frontend_tsc, frontend_vitest, time_shift (`time_shift`, the changed vitest files with the clock
+moved ahead), integration and migration_integration, the governance and budget tests (`governance`), the tooling suite
+(`pytest`) and the accept= commands that run a test or a build (accept_route). What stays here is static: git checks,
+manifest and derived-file scripts, the privacy and secret scans of the commit. A phase HOST-A was not asked for skips, a
+Gradle render of a derived file is not made here, `--integration local` needs `--carrier mac`, and a test that no phase
+can carry is held for the PO -- never a Mac run.
+
 Failure class 21 (G1611): the carrier is HOST-A by default (`--carrier hosta`; `NEXUS_HARNESS_CARRIER=mac` or `--carrier
 mac` is the deliberate, person-set Mac run; there is no automatic fallback) and a Mac run takes ONE Gradle at a time
 (`mac_gradle_slot`, a lock every Mac Gradle command of this harness and of jt.sh takes). A step that dies of
@@ -729,8 +738,12 @@ def _porcelain_paths(ctx: Context) -> list:
     return [entry[3:] for entry in out.split("\0") if len(entry) > 3]
 
 
+def _gradle_argv(argv: list) -> bool:
+    return bool(argv) and Path(str(argv[0])).name in ("gradlew", "gradle")
+
+
 def step_derived_files(ctx: Context, step: dict) -> Out:
-    done, stale_check_only, skipped = [], [], []
+    done, stale_check_only, skipped, not_here = [], [], [], []
     for entry in ctx.manifest.get("derived", []):
         if entry.get("when") and not ctx.any_changed(entry["when"]):
             continue
@@ -750,6 +763,11 @@ def step_derived_files(ctx: Context, step: dict) -> Out:
                     continue
             elif ctx.args.no_commit_derived:
                 skipped.append(ident)
+                continue
+            if _gradle_argv(entry["render"]) and getattr(ctx.args, "carrier", "hosta") == "hosta":
+                # Class 53: a Gradle render is a test run in record mode; it never runs on this machine. The scoped Java
+                # run on HOST-A still fails a stale file, and the author re-renders it there.
+                not_here.append(ident)
                 continue
             if ctx.args.no_commit_derived:
                 stale_check_only.append(ident)
@@ -785,7 +803,10 @@ def step_derived_files(ctx: Context, step: dict) -> Out:
     detail = "re-rendered and committed: %s" % ", ".join(done) if done else "all derived files current"
     if skipped:
         detail += "; not checkable without rendering: %s" % ", ".join(skipped)
-    return Out("pass", detail, extra={"committed": done})
+    if not_here:
+        detail += ("; not re-rendered here (a Gradle render never runs on this machine under --carrier hosta, class 53; "
+                   "the HOST-A java phase fails a stale one): %s" % ", ".join(not_here))
+    return Out("pass", detail, extra={"committed": done, "not_rendered": not_here} if not_here else {"committed": done})
 
 
 # -- static checks -----------------------------------------------------------------------------------------------------
@@ -1357,12 +1378,121 @@ def _integration_local(ctx: Context, step: dict) -> Out:
                {"carrier": "embedded", "tests": total})
 
 
+# Class 53 (2026-12-11): an accept= command that runs a test or a build is never run on this machine under --carrier hosta.
+# accept_route maps it onto the phases of the one HOST-A run (a whole-task or whole-suite superset of the command's own
+# filter); what no phase can carry is held for the Product Owner. Anything else (grep, a static script) runs here.
+ACCEPT_GRADLE = re.compile(r"(?:^|[\s/;&|(])gradlew?(?=[\s;&|)]|$)")
+ACCEPT_GRADLE_TASK = re.compile(r"(?<![\w:-]):([a-z0-9-]+):test(?![\w:-])")
+ACCEPT_UNCARRIED = re.compile(r"\b(?:psql|pg_ctl|initdb|postgres|playwright)\b")
+ACCEPT_PHASES = (("pytest", re.compile(r"\bpytest\b")),
+                 ("vitest", re.compile(r"\bvitest\b|\bnpm\s+(?:run\s+)?test\b")),
+                 ("tsc", re.compile(r"(?<![\w-])tsc\b")),
+                 ("build", re.compile(r"\bnpm\s+run\s+build\b|\bvite\s+build\b")))
+ACCEPT_PY_FILE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*test_[\w-]+\.py)\b")
+GOVERNANCE_TEST_FILES = ("tools/tests/test_live_project_governance.py", "tools/tests/test_project_files_budget.py",
+                         "tools/tests/test_cold_start_budget.py")
+BROWSER_TEST_FILE = "tools/tests/test_orchestrator_dashboard_browser.py"
+
+
+def accept_route(command: str, frontend: bool = True) -> dict:
+    """{"kind": "local"} | {"kind": "hosta", "phases": [...], "tasks": [...]} | {"kind": "uncarried", "why": ...} for one
+    accept= command. Gradle `:<module>:test` tasks join the java phase (:integration-tests:test is the integration phase);
+    pytest is the pytest phase (governance for the governance files, which that phase leaves out); vitest, tsc and the
+    production build are the frontend phases."""
+    if ACCEPT_UNCARRIED.search(command):
+        return {"kind": "uncarried", "why": "runs %s, which no HOST-A phase carries" % ACCEPT_UNCARRIED.search(command).group(0)}
+    phases, tasks = [], []
+    if ACCEPT_GRADLE.search(command):
+        for module in ACCEPT_GRADLE_TASK.findall(command):
+            if module == "integration-tests":
+                phases.append("integration")
+            elif ":%s:test" % module not in tasks:
+                tasks.append(":%s:test" % module)
+        if not tasks and not phases:
+            return {"kind": "uncarried", "why": "runs Gradle without a :<module>:test task a HOST-A phase can carry"}
+        if tasks:
+            phases.insert(0, "java")
+    for name, pattern in ACCEPT_PHASES:
+        if pattern.search(command) and name not in phases:
+            if name != "pytest" and not frontend:
+                return {"kind": "uncarried", "why": "runs %s but this tree has no ui2/frontend" % name}
+            phases.append(name)
+    if "pytest" in phases:
+        files = ACCEPT_PY_FILE.findall(command)
+        if BROWSER_TEST_FILE in files:
+            return {"kind": "uncarried", "why": "runs the browser test, which the HOST-A pytest phase leaves out"}
+        if any(not f.startswith("tools/tests/") for f in files):
+            return {"kind": "uncarried", "why": "runs a pytest file outside tools/tests, which the HOST-A pytest phase does not collect"}
+        governance = [f for f in files if f in GOVERNANCE_TEST_FILES]
+        if governance:
+            phases.append("governance")
+            if len(governance) == len(files):
+                phases.remove("pytest")
+    if not phases:
+        return {"kind": "local"}
+    return {"kind": "hosta", "phases": phases, "tasks": tasks}
+
+
+def accept_needs(ctx: Context) -> dict:
+    """What the accept commands ask of the one HOST-A run: {"phases": set, "tasks": [...]} (nothing unless the accept step
+    runs in this profile under --carrier hosta)."""
+    needs = {"phases": set(), "tasks": []}
+    if getattr(ctx.args, "carrier", "hosta") != "hosta":
+        return needs
+    if not any(s.get("builtin") == "accept" and step_selected(ctx, s, ctx.args.profile) is None for s in ctx.manifest["steps"]):
+        return needs
+    frontend = _frontend(ctx) is not None
+    for command in (ctx.meta or {}).get("accept") or []:
+        route = accept_route(command, frontend)
+        if route["kind"] == "hosta":
+            needs["phases"].update(route["phases"])
+            needs["tasks"] += [t for t in route["tasks"] if t not in needs["tasks"]]
+    return needs
+
+
+def _accept_on_hosta(ctx: Context, step: dict, index: int, route: dict) -> tuple:
+    """(status, detail) of one carried accept command from the shared HOST-A run's phases."""
+    outs = []
+    for phase_name in route["phases"]:
+        phase, run, out = carried_phase(ctx, step, phase_name)
+        if phase is None:
+            if out.status == "skipped":      # never asked: the run's plan did not hold this phase
+                why = "the HOST-A run was not asked for its %s phase" % phase_name
+                _record_infra(ctx, "hosta", why, 2)
+                out = _infra_hold(ctx, step, "hosta", [why])
+            return out.status, "#%d %s" % (index, out.detail)
+        outs.append((phase_name, phase))
+    bad = [(n, p) for n, p in outs if p["status"] != "PASS"]
+    covered = ", ".join(n + (" (%s)" % ",".join(route["tasks"]) if n == "java" else "") for n, _ in outs)
+    if bad:
+        names = [str(x) for _, p in bad for x in p.get("failed") or []]
+        return "fail", "#%d failed on HOST-A in phase(s) %s%s" % (index, ", ".join(n for n, _ in bad),
+                                                                  ": " + ", ".join(names[:8]) if names else "")
+    return "pass", "#%d passed on HOST-A (phase(s) %s; whole tasks, a superset of the command's own filter)" % (index, covered)
+
+
 def step_accept(ctx: Context, step: dict) -> Out:
     commands = ctx.meta["accept"]
     if not commands:
         return Out("skipped", "no accept= commands in the lane meta")
-    results, failed = [], []
+    hosta = getattr(ctx.args, "carrier", "hosta") == "hosta"
+    frontend = _frontend(ctx) is not None
+    results, failed, held, carried = [], [], [], []
     for index, command in enumerate(commands, start=1):
+        route = accept_route(command, frontend) if hosta else {"kind": "local"}
+        if route["kind"] == "uncarried":
+            results.append({"n": index, "carrier": "none", "held": True})
+            held.append("#%d %s" % (index, route["why"]))
+            continue
+        if route["kind"] == "hosta":
+            status, detail = _accept_on_hosta(ctx, step, index, route)
+            results.append({"n": index, "carrier": "hosta", "phases": route["phases"], "status": status})
+            carried.append(detail)
+            if status == "held":
+                held.append(detail)
+            elif status != "pass":
+                failed.append((index, detail))
+            continue
         rc, tail, timed_out = ctx.run(["/bin/bash", "-c", command], step_id="accept-%d" % index,
                                       timeout=step.get("timeout_s", 1800))
         results.append({"n": index, "exit": rc, "timed_out": timed_out})
@@ -1371,7 +1501,13 @@ def step_accept(ctx: Context, step: dict) -> Out:
     if failed:
         return Out("fail", "accept command(s) failed: %s" % ", ".join("#%d" % n for n, _ in failed), failed[0][1],
                    {"accept": results})
-    return Out("pass", "%d accept command(s) passed" % len(commands), extra={"accept": results})
+    if held:
+        return Out("held", "ALERT class 53: accept command(s) not run -- a test or build that HOST-A cannot carry never runs "
+                   "on this machine; held for the PO: %s" % "; ".join(held), extra={"accept": results})
+    detail = "%d accept command(s) passed" % len(commands)
+    if carried:
+        detail += "; " + "; ".join(carried)
+    return Out("pass", detail, extra={"accept": results})
 
 
 # -- the HOST-A carrier (--carrier hosta) ------------------------------------------------------------------------------
@@ -1379,11 +1515,17 @@ def step_accept(ctx: Context, step: dict) -> Out:
 # builtin -> the hosta_test_run.py phase that carries it. A `cmd` step carries a phase by naming it in `hosta_phase` (PO
 # 2026-12-03: live_tooling_regression -> pytest, the project-state and budget checks -> governance); its `cmd` is what the
 # Mac runs when HOST-A could not.
-CARRIED = {"java_scoped": "java", "integration": "integration", "migration_integration": "integration",
-           "frontend_vitest": "vitest", "frontend_tsc": "tsc"}
+# Class 53 (2026-12-11: no check of any kind runs on the Mac): project_plan_reader rides in the java phase (its
+# :service:test task joins the scoped task list), frontend_build is the pod's `build` phase and time_shift its `time_shift`
+# phase; the accept commands of the lane meta are routed by accept_route.
+CARRIED = {"java_scoped": "java", "project_plan_reader": "java", "integration": "integration",
+           "migration_integration": "integration", "frontend_vitest": "vitest", "frontend_tsc": "tsc",
+           "frontend_build": "build", "time_shift": "time_shift"}
 CMD_PHASES = ("pytest", "governance")
-# Phases that need only the flag, no scope logic of their own (tsc also needs the frontend to be in scope).
-FLAG_PHASES = ("tsc", "pytest", "governance")
+# Phases that need only the flag, no scope logic of their own (tsc and build also need the frontend to be in scope).
+FLAG_PHASES = ("build", "tsc", "pytest", "governance")
+# The Gradle task that holds ProjectPlanReaderTest; the pod runs whole test tasks only (a superset of the --tests filter).
+PROJECT_PLAN_READER_TASK = ":service:test"
 HOSTA_CARRIER_CMD = ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
 # hosta_test_run.py reasons that mean the work on HOST-A died (a pod lost, never started or ended without a verdict): the
@@ -1437,24 +1579,48 @@ def _reusable(ctx: Context, step: dict) -> dict | None:
 def hosta_plan(ctx: Context) -> dict:
     """The phases the Mac would run itself, as hosta_test_run.py flags: Java scoped or full exactly as pretest_scope.py
     says (the host recomputes the same tasks from the same base), integration when its path rule selects it and
-    `--integration` hands it over, vitest only when the frontend changed. A step not selected or reused is not asked."""
+    `--integration` hands it over, vitest only when the frontend changed. A step not selected or reused is not asked.
+    Class 53: a scoped Java run gets :service:test added for project_plan_reader and the `:<module>:test` tasks of the
+    accept commands (explicit tasks then); the production build and the clock-shifted vitest run are phases of their own."""
     by_phase: dict = {}
     for step in ctx.manifest["steps"]:
         phase_name = CARRIED.get(step.get("builtin")) or (step.get("hosta_phase") if step.get("cmd") else None)
         if phase_name:
             by_phase.setdefault(phase_name, []).append(step)
 
-    def wanted(phase_name: str) -> bool:
-        return any(step_selected(ctx, s, ctx.args.profile) is None and not _reusable(ctx, s)
-                   for s in by_phase.get(phase_name, []))
+    def wanted_steps(phase_name: str) -> list:
+        return [s for s in by_phase.get(phase_name, [])
+                if step_selected(ctx, s, ctx.args.profile) is None and not _reusable(ctx, s)]
 
+    def wanted(phase_name: str) -> bool:
+        return bool(wanted_steps(phase_name))
+
+    accept = accept_needs(ctx)
+    java_steps = wanted_steps("java")
+    extra_tasks = [PROJECT_PLAN_READER_TASK] if any(s.get("builtin") == "project_plan_reader" for s in java_steps) else []
+    extra_tasks += [t for t in accept["tasks"] if t not in extra_tasks]
     java, tasks = "none", []
-    if wanted("java") and (ctx.worktree / "ui2" / "gradlew").exists():
-        java = "scoped" if get_scope(ctx)["scope"] == "scoped" else "full"
-    integration = wanted("integration") and ctx.args.integration == "hosta"
+    if (ctx.worktree / "ui2" / "gradlew").exists():
+        if any(s.get("builtin") != "project_plan_reader" for s in java_steps):
+            java = "scoped" if get_scope(ctx)["scope"] == "scoped" else "full"
+            scoped_tasks = list(get_scope(ctx).get("gradle_tasks") or [])
+            if java == "scoped" and [t for t in extra_tasks if t not in scoped_tasks]:
+                tasks = scoped_tasks + [t for t in extra_tasks if t not in scoped_tasks]
+        elif extra_tasks:
+            java, tasks = "scoped", extra_tasks
+    integration = (wanted("integration") or "integration" in accept["phases"]) and ctx.args.integration == "hosta"
     front = _frontend(ctx) is not None and _frontend_needed(ctx)
-    return {"java": java, "integration": integration, "vitest": wanted("vitest") and front, "tasks": tasks,
-            "tsc": wanted("tsc") and front, "pytest": wanted("pytest"), "governance": wanted("governance")}
+    shift = None
+    if wanted("time_shift") and _frontend(ctx) is not None:
+        files = time_shift_files(ctx)
+        if files:
+            shift = {"days": int(wanted_steps("time_shift")[0].get("shift_days", 30)), "files": files}
+    return {"java": java, "integration": integration, "tasks": tasks,
+            "vitest": (wanted("vitest") and front) or "vitest" in accept["phases"],
+            "build": (wanted("build") and front) or "build" in accept["phases"],
+            "tsc": (wanted("tsc") and front) or "tsc" in accept["phases"],
+            "pytest": wanted("pytest") or "pytest" in accept["phases"],
+            "governance": wanted("governance") or "governance" in accept["phases"], "time_shift": shift}
 
 
 def _last_json(text: str) -> dict | None:
@@ -1495,9 +1661,11 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
         plan["vitest"] = plan["vitest"] and "vitest" in only
         for name in FLAG_PHASES:
             plan[name] = plan[name] and name in only
+        plan["time_shift"] = plan["time_shift"] if "time_shift" in only else None
     asked = [name for name, on in (("java", plan["java"] != "none"), ("integration", plan["integration"]),
-                                   ("vitest", plan["vitest"]), ("tsc", plan["tsc"]), ("pytest", plan["pytest"]),
-                                   ("governance", plan["governance"])) if on]
+                                   ("vitest", plan["vitest"]), ("build", plan["build"]), ("tsc", plan["tsc"]),
+                                   ("pytest", plan["pytest"]), ("governance", plan["governance"]),
+                                   ("time_shift", bool(plan["time_shift"]))) if on]
     run = {"plan": plan, "asked": asked, "used": "none", "reason": "", "phases": {}}
     if not asked:
         return run
@@ -1511,6 +1679,8 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     argv += ["--integration"] if plan["integration"] else []
     argv += ["--vitest"] if plan["vitest"] else []
     argv += ["--" + name for name in FLAG_PHASES if plan[name]]
+    if plan["time_shift"]:
+        argv += ["--time-shift", ",".join(plan["time_shift"]["files"]), "--time-shift-days", str(plan["time_shift"]["days"])]
     ctx.say("[carrier] HOST-A run: %s" % ", ".join(asked))
     rc, tail, timed_out = ctx.run(argv, step_id="hosta-tests", timeout=timeout + 120)
     result = _last_json(read_tail(ctx.log_dir / "hosta-tests.log", 1 << 20)) or {}
@@ -1608,8 +1778,8 @@ def _record_flaky(ctx: Context, phase_name: str, names: list) -> None:
 def _phase_out(name: str, phase: dict, run: dict, ctx: Context | None = None) -> Out:
     counts = "%d tests, %d failure(s), %d error(s), %d skipped" % (phase["tests"], phase["failures"], phase["errors"],
                                                                    phase["skipped"])
-    if name == "tsc":
-        counts = "%d type error(s)" % phase["failures"]       # one check; a diagnostic is a failure, never a test
+    if name in ("tsc", "build"):
+        counts = "%d type error(s)" % phase["failures"] if name == "tsc" else "npm run build"   # one check, never a test
     if name == "java":
         counts = ("module tests (%s): %s" % (", ".join(run["plan"]["tasks"]), counts) if run["plan"]["tasks"]
                   else "%s scope: %s" % (run["plan"]["java"], counts))
@@ -1625,8 +1795,8 @@ def _phase_out(name: str, phase: dict, run: dict, ctx: Context | None = None) ->
             suffix = "; flaky, passed on the single re-run: " + ", ".join(flaky)
             if ctx is not None:
                 _record_flaky(ctx, name, flaky)
-        return Out("pass", "HOST-A %s phase: %s%s" % (name, "tsc clean" if name == "tsc" else counts, suffix), extra=extra,
-                   duration_s=duration)
+        clean = {"tsc": "tsc clean", "build": "production bundle builds"}.get(name, counts)
+        return Out("pass", "HOST-A %s phase: %s%s" % (name, clean, suffix), extra=extra, duration_s=duration)
     failed = [str(n) for n in phase.get("failed") or []]
     extra["failed"] = failed
     detail = "HOST-A %s phase failed (%s): %s" % (name, phase["reason"], counts)
@@ -1635,6 +1805,8 @@ def _phase_out(name: str, phase: dict, run: dict, ctx: Context | None = None) ->
     else:
         detail += "; no %s named (exit %s: a compile or task failure)" % ("diagnostic" if name == "tsc" else "test",
                                                                           phase.get("exit_code"))
+    if name == "build":
+        detail += "; the compiler output stays in the HOST-A pod: run `npm run build` there (hosta_test_run.py --build)"
     return Out("fail", detail, "\n".join("FAIL " + n for n in failed[:30]), extra, duration)
 
 
@@ -1659,26 +1831,57 @@ def _local_with_retry(ctx: Context, step: dict, phase_name: str, local) -> Out:
     return _infra_hold(ctx, step, "mac", [detail, again])
 
 
-def on_carrier(ctx: Context, step: dict, phase_name: str, local) -> Out:
-    """Satisfy a carried step from the shared HOST-A run. When HOST-A could not (after its one retry) the step ends as INFRA
-    (held, exit 20); `local` (the Mac) runs only under an explicit `--carrier mac` (PO 2026-12-09: no Mac fallback)."""
-    if ctx.args.carrier != "hosta":
-        return _local_with_retry(ctx, step, phase_name, local)
+NOTHING_TO_CARRY = ("nothing for HOST-A to carry: no %s phase in this tree's scope; nothing runs on this machine "
+                    "(class 53)")
+
+
+def carried_phase(ctx: Context, step: dict, phase_name: str) -> tuple:
+    """(phase, run, None) when the shared HOST-A run answered this phase with PASS or FAIL, else (None, run, Out) with the
+    step's answer: skipped (no such phase asked), cancelled (the build phase failed first, so the pod ran nothing that
+    needs the bundle) or INFRA held. Never a Mac run (class 53)."""
     run = hosta_run(ctx)
     if phase_name not in run["asked"]:
-        return _local_with_retry(ctx, step, phase_name, local)    # nothing to carry: the step skips
+        return None, run, Out("skipped", NOTHING_TO_CARRY % phase_name)
     if run.get("hold"):
-        return _infra_hold(ctx, step, run["hold"]["carrier"], run["hold"]["details"])
+        return None, run, _infra_hold(ctx, step, run["hold"]["carrier"], run["hold"]["details"])
     phase = run["phases"].get(phase_name)
     if run["used"] == "hosta" and phase is not None and phase.get("status") in ("PASS", "FAIL"):
-        return _phase_out(phase_name, phase, run, ctx)
+        return phase, run, None
+    build = run["phases"].get("build") if run["used"] == "hosta" else None
+    if phase is None and build is not None and build.get("status") == "FAIL":
+        return None, run, Out("cancelled", "not run on HOST-A: the frontend production build failed first (frontend_build "
+                                           "names it)", extra={"carrier": "hosta"})
     why = run["reason"] if run["used"] == "hosta-failed" else "the HOST-A run reported no %s phase" % phase_name
     _record_infra(ctx, "hosta", why, 2)
-    return _infra_hold(ctx, step, "hosta", [why])
+    return None, run, _infra_hold(ctx, step, "hosta", [why])
+
+
+def on_carrier(ctx: Context, step: dict, phase_name: str, local) -> Out:
+    """Satisfy a carried step from the shared HOST-A run. When HOST-A could not (after its one retry) the step ends as INFRA
+    (held, exit 20); `local` (the Mac) runs only under an explicit `--carrier mac` (PO 2026-12-09: no Mac fallback; class
+    53: a phase HOST-A was not asked for skips, it never runs here either)."""
+    if ctx.args.carrier != "hosta":
+        return _local_with_retry(ctx, step, phase_name, local)
+    phase, run, out = carried_phase(ctx, step, phase_name)
+    return out if phase is None else _phase_out(phase_name, phase, run, ctx)
 
 
 def step_java(ctx: Context, step: dict) -> Out:
     return on_carrier(ctx, step, "java", step_java_scoped)
+
+
+def step_project_plan_reader(ctx: Context, step: dict) -> Out:
+    """ProjectPlanReaderTest for a project/ change: under --carrier hosta its :service:test task rides in the java phase
+    of the one HOST-A run (a whole-task superset of the `cmd` filter); the `cmd` runs only under --carrier mac."""
+    out = on_carrier(ctx, step, "java", step_command)
+    if ctx.args.carrier == "hosta" and out.status in ("pass", "fail"):
+        out.detail = "%s in the java phase: %s" % (PROJECT_PLAN_READER_TASK, out.detail)
+    return out
+
+
+def step_frontend_build_carried(ctx: Context, step: dict) -> Out:
+    """The frontend production build: the `build` phase of the one HOST-A run; on this machine only under --carrier mac."""
+    return on_carrier(ctx, step, "build", step_frontend_build)
 
 
 def step_vitest(ctx: Context, step: dict) -> Out:
@@ -1876,10 +2079,56 @@ def _vitest_results(ctx: Context, front: Path, files: list, step_id: str, env: d
     return results
 
 
-def step_time_shift(ctx: Context, step: dict) -> Out:
-    front = _frontend(ctx)
+def time_shift_files(ctx: Context) -> list:
+    """The lane's changed and added vitest files, relative to ui2/frontend."""
     added = ctx.git("diff", "--name-only", "--diff-filter=AM", "--no-renames", "-z", ctx.merge_base, "HEAD").stdout
-    files = sorted(m.group(1) for m in map(VITEST_FILE.match, added.split("\0")) if m)
+    return sorted(m.group(1) for m in map(VITEST_FILE.match, added.split("\0")) if m)
+
+
+def _time_bombs_out(bombs: list, days: int, extra: dict) -> Out:
+    return Out("fail", "%d test(s) pass today and fail with the clock +%d days (date-bound fixture, ship failure class 1;"
+               " build dates relative to the test's clock or pin it with vi.setSystemTime): %s"
+               % (len(bombs), days, "; ".join(bombs[:8]) + (" (+%d more)" % (len(bombs) - 8) if len(bombs) > 8 else "")),
+               "\n".join(bombs[:30]), dict(extra, failed=bombs[:50]))
+
+
+def step_time_shift(ctx: Context, step: dict) -> Out:
+    """Class 1: the changed vitest files once more with the clock moved ahead. Under --carrier hosta (class 53) that is the
+    `time_shift` phase of the one HOST-A run, judged against the same run's vitest phase; on this machine only under
+    --carrier mac."""
+    if ctx.args.carrier != "hosta":
+        return _time_shift_local(ctx, step)
+    if _frontend(ctx) is None or not time_shift_files(ctx):
+        return Out("skipped", "no changed or added vitest file")
+    phase, run, out = carried_phase(ctx, step, "time_shift")
+    if phase is None:
+        return out
+    days, files = run["plan"]["time_shift"]["days"], run["plan"]["time_shift"]["files"]
+    extra = {"carrier": "hosta", "run": run.get("run", ""), "files": files, "shift_days": days, "tests": phase["tests"]}
+    duration = float(phase.get("duration_s") or 0)
+    if phase["status"] == "PASS":
+        return Out("pass", "HOST-A time_shift phase: %d test(s) in %d changed vitest file(s) also pass with the clock +%d days"
+                   % (phase["tests"], len(files), days), extra=extra, duration_s=duration)
+    shifted = [str(n) for n in phase.get("failed") or []]
+    today = run["phases"].get("vitest")
+    failing_today = {str(n) for n in (today or {}).get("failed") or []}
+    bombs = [n for n in shifted if n not in failing_today]
+    if bombs:
+        out = _time_bombs_out(bombs, days, extra)
+        if today is None:
+            out.detail += " (this HOST-A run has no vitest phase to compare with: every shifted failure is listed)"
+        out.duration_s = duration
+        return out
+    if shifted:
+        return Out("pass", "HOST-A time_shift phase: the %d shifted failure(s) fail today too (frontend_vitest names them); "
+                   "no date-bound test" % len(shifted), extra=dict(extra, also_failing_today=shifted[:50]), duration_s=duration)
+    return Out("fail", "HOST-A time_shift phase failed with no test named (exit %s): the shifted vitest run itself broke"
+               % phase.get("exit_code"), extra=extra, duration_s=duration)
+
+
+def _time_shift_local(ctx: Context, step: dict) -> Out:
+    front = _frontend(ctx)
+    files = time_shift_files(ctx)
     if front is None or not files:
         return Out("skipped", "no changed or added vitest file")
     problem = _ensure_modules(ctx, front)
@@ -1894,10 +2143,7 @@ def step_time_shift(ctx: Context, step: dict) -> Out:
     bombs = sorted("%s > %s" % key for key, status in today.items() if status == "passed" and shifted.get(key) != "passed")
     extra = {"files": files, "shift_days": days, "tests": len(today)}
     if bombs:
-        return Out("fail", "%d test(s) pass today and fail with the clock +%d days (date-bound fixture, ship failure class 1;"
-                   " build dates relative to the test's clock or pin it with vi.setSystemTime): %s"
-                   % (len(bombs), days, "; ".join(bombs[:8]) + (" (+%d more)" % (len(bombs) - 8) if len(bombs) > 8 else "")),
-                   "\n".join(bombs[:30]), dict(extra, failed=bombs[:50]))
+        return _time_bombs_out(bombs, days, extra)
     return Out("pass", "%d test(s) in %d changed vitest file(s) also pass with the clock +%d days" % (len(today), len(files), days),
                extra=extra)
 
@@ -1980,6 +2226,10 @@ def step_screen_smoke(ctx: Context, step: dict) -> Out:
         ctx.extras["screen_smoke"]["gap"] = SCREEN_SMOKE_GAP
         return Out("warn", "changed screen route(s) %s NOT rendered here: %s" % (", ".join(screens), SCREEN_SMOKE_GAP),
                    extra=dict(extra, gap=True))
+    if getattr(ctx.args, "carrier", "hosta") == "hosta":
+        return Out("warn", "changed screen route(s) %s NOT rendered: the screen smoke has no HOST-A carrier and never runs "
+                   "on this machine under --carrier hosta (class 53); the preview e2e still runs it" % ", ".join(screens),
+                   extra=dict(extra, gap=True))
     built = _build_frontend(ctx, front, 900)
     if built.status != "pass":
         return built
@@ -1998,11 +2248,27 @@ BUILTINS = {
     "whitespace": step_whitespace, "secret_scan": step_secret_scan, "forbidden_tokens": step_forbidden_tokens,
     "migration_rule": step_migration_rule, "test_integrity": step_test_integrity, "queue_overlap": step_queue_overlap,
     "java_scoped": step_java, "frontend_tsc": step_frontend_tsc, "frontend_vitest": step_vitest,
-    "frontend_build": step_frontend_build, "integration": step_integration, "accept": step_accept,
+    "frontend_build": step_frontend_build_carried, "integration": step_integration, "accept": step_accept,
+    "project_plan_reader": step_project_plan_reader,
     "migration_integration": step_migration_integration,
     "wall_clock_asserts": step_wall_clock_asserts, "test_shape_rules": step_test_shape_rules,
     "security_diff_scan": step_security_diff_scan, "time_shift": step_time_shift, "screen_smoke": step_screen_smoke,
 }
+
+
+TEST_RUNNERS = ("gradlew", "gradle", "npx", "npm", "vitest", "tsc", "pytest", "psql", "playwright")
+
+
+def test_argv(argv: list) -> str:
+    """The test or build runner a manifest `cmd` starts ("" for a static command): class 53 keeps these off the Mac."""
+    words = [str(a) for a in argv]
+    if not words:
+        return ""
+    if Path(words[0]).name in TEST_RUNNERS:
+        return Path(words[0]).name
+    if "-m" in words[:-1] and words[words.index("-m") + 1] in ("pytest", "unittest"):
+        return "-m " + words[words.index("-m") + 1]
+    return ""
 
 
 def step_command(ctx: Context, step: dict) -> Out:
@@ -2107,6 +2373,9 @@ def execute_step(ctx: Context, step: dict) -> dict:
                 out = BUILTINS[step["builtin"]](ctx, step)
             elif step.get("hosta_phase"):
                 out = step_command_on_carrier(ctx, step)
+            elif getattr(ctx.args, "carrier", "hosta") == "hosta" and test_argv(step["cmd"]):
+                out = Out("held", "ALERT class 53: %s runs a test or build (%s) and names no hosta_phase; it never runs on "
+                          "this machine under --carrier hosta; held for the PO" % (step["id"], test_argv(step["cmd"])))
             else:
                 out = step_command(ctx, step)
         except Cancelled as error:
@@ -2307,7 +2576,7 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
     parser.add_argument("--profile", choices=("lane", "pretest", "quick"), default="lane")
     parser.add_argument("--integration", choices=("auto", "local", "hosta", "skip"), default="auto",
-                        help="auto: hosta with --carrier hosta, else local")
+                        help="auto: hosta with --carrier hosta, else local (local needs --carrier mac: class 53)")
     parser.add_argument("--carrier", choices=("mac", "hosta"), default=os.environ.get("NEXUS_HARNESS_CARRIER") or "hosta",
                         help="hosta (default; PO 2026-11-25: HOST-A carries all test load): java_scoped, integration and "
                         "frontend_vitest run in one HOST-A ui2-test pod; an unreachable HOST-A is retried once, then the phase ends INFRA (no Mac fallback, PO 2026-12-09). mac: the deliberate Mac run "
@@ -2330,7 +2599,9 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.carrier not in ("mac", "hosta"):
         args.carrier = "hosta"
-    if args.integration == "auto":
+    args.integration_coerced = args.integration == "local" and args.carrier == "hosta"
+    if args.integration == "auto" or args.integration_coerced:
+        # Class 53: the embedded PostgreSQL run is a Mac test run; only `--carrier mac` may ask for it.
         args.integration = "hosta" if args.carrier == "hosta" else "local"
     args.jobs = max(1, args.jobs)
     return args
@@ -2364,6 +2635,9 @@ def main(argv: list | None = None) -> int:
         ctx = Context(worktree=worktree, manifest=manifest, manifest_sha=manifest_sha, args=args, meta=meta, base_ref=args.base)
         holder["ctx"] = ctx
         ctx.extras["carrier"] = "mac"
+        if getattr(args, "integration_coerced", False):
+            ctx.notes.append("--integration local needs --carrier mac (class 53: no test on this machine); the integration "
+                             "suite runs on HOST-A")
         report_path = args.report or worktree / ".." / ("harness-report-%s.json" % worktree.name)
         report_path = Path(os.path.abspath(report_path))
         ctx.log_dir = args.log_dir or report_path.with_suffix("").with_name(report_path.stem + "-logs")
