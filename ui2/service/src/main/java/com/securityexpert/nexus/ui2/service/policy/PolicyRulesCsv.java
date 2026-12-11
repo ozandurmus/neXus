@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
  * without a ledger. They are read from the rule's {@code scheduleStates} (one judgement per schedule alternative at the request's
  * one instant), so a saved file says when "active" or "expired" was true.</p>
  *
- * <p>The route's file has, before them, eleven "Seen in logs" columns (the usage ledger's evidence of the rule, {@link #LEDGER_HEADER}),
+ * <p>The route's file has, before them, twelve "Seen in logs" columns (the usage ledger's evidence of the rule, {@link #LEDGER_HEADER}),
  * a second kind of evidence beside the firewall's counters and never merged with them. This class takes the ledger entries as a
  * plain map and reads no repository; a rule without an entry is UNKNOWN / LEDGER_UNREADABLE, and numbers are empty (never 0) for
  * NO_LEDGER_DAYS and UNKNOWN.</p>
@@ -35,7 +35,7 @@ final class PolicyRulesCsv {
      * second kind of evidence and is never merged with the hit counters: only closed words, UTC calendar days and counts.
      */
     static final String LEDGER_HEADER = ",Seen in logs state,Seen in logs last day (UTC),Seen in logs first day (UTC),Log days with traffic,Log flows counted,"
-        + "Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only";
+        + "Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only,Never in an upload";
     /**
      * The schedule judgement's own columns (PO 2026-12-01 decision 8, "print 'as of'"), the last three of every file, after the
      * ledger columns when there are any, so no existing column moves: the days left per schedule alternative, whether the device
@@ -113,12 +113,12 @@ final class PolicyRulesCsv {
     }
 
     /**
-     * The eleven ledger cells of one rule. Dates are UTC calendar days (never "N days ago"). Numbers and dates print for SEEN,
+     * The twelve ledger cells of one rule. Dates are UTC calendar days (never "N days ago"). Numbers and dates print for SEEN,
      * NOT_SEEN_IN_COVERED_PERIOD and NOT_EVALUABLE; for NO_LEDGER_DAYS and UNKNOWN they are empty, never 0 ("nothing uploaded" and
      * "could not read" must not read as "no traffic"). A missing entry is UNKNOWN / LEDGER_UNREADABLE.
      */
     static String[] ledgerCells(RouRuleLedgerView.RuleLedger entry) {
-        if (entry == null) return new String[] {"UNKNOWN", "", "", "", "", "", "", "", "", RouRuleLedgerView.Reason.LEDGER_UNREADABLE.name(), ""};
+        if (entry == null) return new String[] {"UNKNOWN", "", "", "", "", "", "", "", "", RouRuleLedgerView.Reason.LEDGER_UNREADABLE.name(), "", ""};
         var state = entry.state();
         boolean figures = state == RouRuleLedgerView.State.SEEN || state == RouRuleLedgerView.State.NOT_SEEN_IN_COVERED_PERIOD
             || state == RouRuleLedgerView.State.NOT_EVALUABLE;
@@ -131,7 +131,8 @@ final class PolicyRulesCsv {
             figures && entry.latestCoverageWord() != null ? entry.latestCoverageWord().name() : "",
             figures && entry.latestCoverageDay() != null ? entry.latestCoverageDay().toString() : "",
             state == RouRuleLedgerView.State.UNKNOWN && entry.reason() != null ? entry.reason().name() : "",
-            identityKnown ? (entry.identityFallback() ? "yes" : "no") : ""};
+            identityKnown ? (entry.identityFallback() ? "yes" : "no") : "",
+            state == RouRuleLedgerView.State.UNKNOWN ? "" : (entry.neverInExport() ? "yes" : "no")};
     }
     /**
      * Days left, time zone known and evaluated at, read from the rule's {@code scheduleStates} (one entry per schedule alternative,

@@ -301,8 +301,132 @@ class RouRuleLedgerViewTest {
         fake.coverage(POLICY, key(POLICY, "uid-a"), cov(key(POLICY, "uid-a"), D1, CoverageWord.COVERED, 0));
         Map<String, Object> out = RouRuleLedgerView.render(only(view(fake, SNAPSHOT).rules(POLICY, List.of("r-a")), "r-a"));
         assertEquals(List.of("ruleId", "state", "reason", "lastSeen", "firstSeen", "flowCount", "daysSeen", "coveredDays", "calendarSpanDays",
-            "latestCoverageWord", "latestCoverageDay", "missingGateways", "identityFallback"), List.copyOf(out.keySet()));
+            "latestCoverageWord", "latestCoverageDay", "missingGateways", "identityFallback", "neverInExport"), List.copyOf(out.keySet()));
+        assertEquals(Boolean.FALSE, out.get("neverInExport"), "always present, always a boolean");
         assertEquals("2026-11-29T17:30:00Z", out.get("lastSeen"));
         assertEquals("COVERED", out.get("latestCoverageWord"));
+    }
+
+    // ------------------------------------------------------------------------------------------ never in an upload (amendment 6.5)
+
+    private static CoverageRow[] days(String key, int count, CoverageWord word) {
+        CoverageRow[] rows = new CoverageRow[count];
+        for (int i = 0; i < count; i++) rows[i] = cov(key, D3.minusDays(count - 1 - i), word, 0);
+        return rows;
+    }
+
+    private static RuleLedger ledgerOfA(Fake fake) {
+        return only(view(fake, SNAPSHOT).rules(POLICY, List.of("r-a")), "r-a");
+    }
+
+    @Test
+    void aLoggingRuleWithNinetyCoveredDaysAndNoUsageRowIsNeverInExport() {
+        var fake = new Fake();
+        fake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), PolicyInsightsUnusedMember.MIN_COVERED_DAYS, CoverageWord.COVERED));
+        RuleLedger a = ledgerOfA(fake);
+        assertEquals(State.NOT_SEEN_IN_COVERED_PERIOD, a.state(), "the state does not change: the filter and its counts stay");
+        assertEquals(90, a.coveredDays());
+        assertTrue(a.neverInExport());
+        assertEquals(Boolean.TRUE, RouRuleLedgerView.render(a).get("neverInExport"));
+    }
+
+    @Test
+    void theBulkReadGivesTheSameFlag() {
+        var fake = new Fake();
+        fake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), 90, CoverageWord.COVERED));
+        fake.coverage.put(POLICY + "|null", List.of(days(key(POLICY, "uid-a"), 90, CoverageWord.COVERED)));
+        RuleLedger a = only(view(fake, SNAPSHOT).rulesForPolicy(POLICY, List.of("r-a")), "r-a");
+        assertEquals(State.NOT_SEEN_IN_COVERED_PERIOD, a.state());
+        assertTrue(a.neverInExport());
+    }
+
+    @Test
+    void belowNinetyCoveredDaysNothingChanges() {
+        var fake = new Fake();
+        fake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), 89, CoverageWord.COVERED));
+        RuleLedger a = ledgerOfA(fake);
+        assertEquals(State.NOT_SEEN_IN_COVERED_PERIOD, a.state());
+        assertFalse(a.neverInExport());
+    }
+
+    @Test
+    void onlyCoveredDaysCountTowardsTheWindow() {
+        var fake = new Fake();
+        CoverageRow[] covered = days(key(POLICY, "uid-a"), 89, CoverageWord.COVERED);
+        CoverageRow[] all = java.util.Arrays.copyOf(covered, 91);
+        all[89] = cov(key(POLICY, "uid-a"), D3.plusDays(1), CoverageWord.PARTIAL_GATEWAYS, 1);
+        all[90] = cov(key(POLICY, "uid-a"), D3.plusDays(2), CoverageWord.COVERED, 0);
+        fake.coverage(POLICY, key(POLICY, "uid-a"), all);
+        RuleLedger a = ledgerOfA(fake);
+        assertEquals(90, a.coveredDays());
+        assertTrue(a.neverInExport(), "ninety COVERED days among the rows; the latest word is COVERED");
+        fake.coverage(POLICY, key(POLICY, "uid-a"), java.util.Arrays.copyOf(all, 90));
+        assertFalse(ledgerOfA(fake).neverInExport(), "89 covered days and one partial day is below the window");
+    }
+
+    @Test
+    void aRuleWithAnyUsageRowIsSeenAndNotFlagged() {
+        var fake = new Fake();
+        fake.ruleUsage(POLICY, seen(key(POLICY, "uid-a"), "2026-11-28T09:00:00Z", "2026-11-29T17:30:00Z", 1, 1));
+        fake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), 120, CoverageWord.COVERED));
+        RuleLedger a = ledgerOfA(fake);
+        assertEquals(State.SEEN, a.state());
+        assertFalse(a.neverInExport());
+    }
+
+    @Test
+    void aRuleSeenLongAgoAndSilentSinceIsStillSeenAndNotFlagged() {
+        var fake = new Fake();
+        fake.ruleUsage(POLICY, seen(key(POLICY, "uid-a"), "2026-08-01T09:00:00Z", "2026-08-21T17:30:00Z", 9, 3));
+        fake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), 100, CoverageWord.COVERED));
+        RuleLedger a = ledgerOfA(fake);
+        assertEquals(State.SEEN, a.state(), "a last-seen time makes it SEEN; there is no silent-since state in the row");
+        assertFalse(a.neverInExport());
+    }
+
+    @Test
+    void aUsageRowWithoutALastSeenIsARowAndDoesNotCountAsNeverInTheExport() {
+        var fake = new Fake();
+        fake.ruleUsage(POLICY, new UsageRow(key(POLICY, "uid-a"), Dimension.RULE, "", null, null, 0, 0, null, null, false));
+        fake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), 90, CoverageWord.COVERED));
+        RuleLedger a = ledgerOfA(fake);
+        assertEquals(State.NOT_SEEN_IN_COVERED_PERIOD, a.state());
+        assertFalse(a.neverInExport(), "the ledger holds a rule row for the key, so the flag is not claimed");
+    }
+
+    @Test
+    void aRuleThatDoesNotLogOrLogsPartiallyIsNotEvaluableAndNotFlagged() {
+        for (CoverageWord word : CoverageWord.values()) {
+            if (word == CoverageWord.COVERED) continue;
+            var fake = new Fake();
+            fake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), 90, word));
+            RuleLedger a = ledgerOfA(fake);
+            assertEquals(State.NOT_EVALUABLE, a.state(), word.name());
+            assertFalse(a.neverInExport(), word.name());
+        }
+        var fake = new Fake();
+        CoverageRow[] rows = java.util.Arrays.copyOf(days(key(POLICY, "uid-a"), 91, CoverageWord.COVERED), 91);
+        rows[90] = cov(key(POLICY, "uid-a"), D3.plusDays(1), CoverageWord.NOT_LOGGED, 0);
+        fake.coverage(POLICY, key(POLICY, "uid-a"), rows);
+        assertFalse(ledgerOfA(fake).neverInExport(), "a latest word that is not COVERED is not evaluable");
+    }
+
+    @Test
+    void noLedgerDaysAndUnknownAreNeverFlagged() {
+        assertFalse(ledgerOfA(new Fake()).neverInExport());
+        var fake = new Fake();
+        fake.fail = true;
+        RuleLedger unreadable = ledgerOfA(fake);
+        assertEquals(State.UNKNOWN, unreadable.state());
+        assertFalse(unreadable.neverInExport());
+        assertEquals(Boolean.FALSE, RouRuleLedgerView.render(unreadable).get("neverInExport"), "the key is present for UNKNOWN too");
+        Rule twin = rule("r-twin", "uid-a", "RULE-TWIN");
+        PolicySnapshot shared = snapshot(POLICY, "CP", "CP access layer", A, twin);
+        var sharedFake = new Fake();
+        sharedFake.coverage(POLICY, key(POLICY, "uid-a"), days(key(POLICY, "uid-a"), 90, CoverageWord.COVERED));
+        for (RuleLedger rule : view(sharedFake, shared).rules(POLICY, List.of("r-a", "r-twin"))) {
+            assertEquals(State.UNKNOWN, rule.state());
+            assertFalse(rule.neverInExport());
+        }
     }
 }
