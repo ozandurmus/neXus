@@ -12,6 +12,24 @@ class ReadinessCheckViewTest {
     private static Map<String,Object> row(boolean pan,int no,String status,String derived) throws Exception {
         return ReadinessCheckView.fields(pan?"palo_alto":"check_point",no,"Member 1",status,JSON.readTree(derived),OBSERVED);
     }
+    /** G2368: an unconfirmed FortiGate switch names the condition its last poll lacked; older evidence keeps its words. */
+    @Test void fgtUnconfirmedSwitchNamesTheLastUnsettledCondition() throws Exception {
+        String base="\"reason\":\"SWITCH_NOT_CONFIRMED\",\"writeAnswer\":\"REPLIED\",\"sessionDropped\":\"false\","
+            +"\"settleSeconds\":\"UNKNOWN\",\"polls\":30,\"unreachablePolls\":0,\"budgetSeconds\":300";
+        var single=ReadinessCheckView.fields("fortinet",11,"Member 1","UNKNOWN",
+            JSON.readTree("{"+base+",\"lastUnsettled\":\"ANSWERED_BY_FORMER_PRIMARY\",\"basis\":\"PRIMARY_REPORT\"}"),OBSERVED);
+        String words=(String)single.get("summary");
+        assertTrue(words.startsWith("New roles not confirmed within 300 s"),words);
+        assertTrue(words.contains("last poll: the former primary answered on this address and reports the new roles"),words);
+        assertEquals(false,single.get("blocking"));
+        var older=ReadinessCheckView.fields("fortinet",11,"Member 1","UNKNOWN",JSON.readTree("{"+base+",\"basis\":\"PRIMARY_REPORT\"}"),OBSERVED);
+        assertEquals("New roles not confirmed within 300 s; the device answered the command; 30 polls, 0 without an answer",older.get("summary"));
+        var pair=ReadinessCheckView.fields("fortinet",11,"Member 1","UNKNOWN",JSON.readTree("{"+base
+            +",\"unreachablePollsNewPrimary\":0,\"unreachablePollsFormerPrimary\":0,\"newPrimaryDirect\":false,\"formerPrimaryDirect\":true"
+            +",\"lastUnsettledNewPrimary\":\"HEALTH_NOT_OK\",\"lastUnsettledFormerPrimary\":\"NONE\",\"basis\":\"BOTH_MEMBERS_DIRECT\"}"),OBSERVED);
+        String pairWords=(String)pair.get("summary");
+        assertTrue(pairWords.endsWith("; last poll, new primary: HA health was not OK"),pairWords);
+    }
     @Test void cpDerivedFixturesHaveReadableSentences() throws Exception {
         Object[][] cases={
             {1,"{\"role\":\"ACTIVE\"}","Active"},

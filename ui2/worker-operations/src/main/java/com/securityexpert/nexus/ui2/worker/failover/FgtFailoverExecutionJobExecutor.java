@@ -379,27 +379,86 @@ public final class FgtFailoverExecutionJobExecutor {
         for (Result r : results) if (r.blocking() && !"PASS".equals(r.status())) throw new Stop("POSTCHECK_FAILED", r.check(), false);
     }
 
-    /** One poll pass's verdict and the counts the run records. */
-    record Confirmation(boolean settled, long settledAt, int polls, int unreachable) {}
+    /** One poll pass's verdict and the counts the run records, with what each unsettled pass lacked. */
+    record Confirmation(boolean settled, long settledAt, int polls, int unreachable, UnsettledLog log) {}
+
+    /**
+     * Why one poll pass on one address did not settle: a condition name only, never a value (G2368). The order is the
+     * contract §4 order with the roles before the answering unit, so the first entry names the leading reason and
+     * {@link #ANSWERED_BY_FORMER_PRIMARY} as the leading reason always means the answering former primary itself reports
+     * the swapped roles: the address does not follow the primary.
+     */
+    enum Unsettled {
+        UNREACHABLE, HA_STATUS_NOT_RECOGNISED, ROLES_NOT_RESOLVED, ROLES_NOT_SWAPPED, ANSWERING_UNIT_NOT_IDENTIFIED,
+        ANSWERED_BY_FORMER_PRIMARY, ANSWERING_UNIT_NOT_EXPECTED, MODE_NOT_ACTIVE_PASSIVE, HEALTH_NOT_OK, NOT_BOTH_IN_SYNC
+    }
+
+    /**
+     * Every settle condition that does not hold for one address's read, in {@link Unsettled} order; empty when settled.
+     * {@code expectedAnswering} is the serial that address must answer with: the former secondary for the single address
+     * and for the pair's former secondary, the former primary for the pair's former primary. Exact string equality only.
+     */
+    static List<Unsettled> unsettled(HaStatus ha, Optional<String> answering, Pair before, String expectedAnswering) {
+        List<Unsettled> out = new ArrayList<>();
+        boolean read = ha != null && ha.recognised();
+        Optional<Pair> now = pair(ha);
+        if (!read) out.add(Unsettled.HA_STATUS_NOT_RECOGNISED);
+        else if (now.isEmpty()) out.add(Unsettled.ROLES_NOT_RESOLVED);
+        else if (!now.get().primary().equals(before.secondary()) || !now.get().secondary().equals(before.primary()))
+            out.add(Unsettled.ROLES_NOT_SWAPPED);
+        if (answering.isEmpty()) out.add(Unsettled.ANSWERING_UNIT_NOT_IDENTIFIED);
+        else if (!answering.get().equals(expectedAnswering))
+            out.add(answering.get().equals(before.primary()) ? Unsettled.ANSWERED_BY_FORMER_PRIMARY : Unsettled.ANSWERING_UNIT_NOT_EXPECTED);
+        if (read) {
+            if (!"A-P".equals(ha.mode())) out.add(Unsettled.MODE_NOT_ACTIVE_PASSIVE);
+            if (ha.health() == null || !ha.health().equalsIgnoreCase("OK")) out.add(Unsettled.HEALTH_NOT_OK);
+            if (!Boolean.TRUE.equals(ha.inSync().get(before.primary())) || !Boolean.TRUE.equals(ha.inSync().get(before.secondary())))
+                out.add(Unsettled.NOT_BOTH_IN_SYNC);
+        }
+        return out;
+    }
+
+    /** One address's unsettled passes: the last pass's failing conditions and how many passes each condition led. */
+    static final class UnsettledLog {
+        private List<Unsettled> last = List.of();
+        private final Map<String, Integer> leading = new LinkedHashMap<>();
+        void pass(List<Unsettled> failing) {
+            last = List.copyOf(failing);
+            if (!failing.isEmpty()) leading.merge(failing.get(0).name(), 1, Integer::sum);
+        }
+        List<Unsettled> last() { return last; }
+        /** Derived values only: enum names and counts. */
+        void into(Map<String, Object> body, String suffix) {
+            body.put("lastUnsettled" + suffix, last.isEmpty() ? "NONE" : last.get(0).name());
+            body.put("lastUnsettledAll" + suffix, last.stream().map(Enum::name).toList());
+            body.put("unsettledPolls" + suffix, new LinkedHashMap<>(leading));
+        }
+    }
 
     private Confirmation confirm(String credential, Map<Read, GateResolution.Known> approved, boolean global, Pair before, long sentAt)
             throws InterruptedException {
         long budget = settings.confirmBudget().toNanos();
         int polls = 0, unreachable = 0;
+        UnsettledLog log = new UnsettledLog();
         while (true) {
             pause.sleep(settings.pollInterval());
-            if (nanos.now() - sentAt > budget) return new Confirmation(false, 0, polls, unreachable);
+            if (nanos.now() - sentAt > budget) {
+                LOG.log(System.Logger.Level.INFO, "[FGT_FAILOVER_CONFIRM] run={0} settled=false polls={1} last={2}", runId, polls, log.last());
+                return new Confirmation(false, 0, polls, unreachable, log);
+            }
             polls++;
             TransportSession session;
             try {
                 session = reader.connect(credential);
             } catch (FgtReader.Stop notYet) {
                 unreachable++;
+                log.pass(List.of(Unsettled.UNREACHABLE));
                 continue;
             } catch (RuntimeException notYet) {
                 // The cluster address may not answer while the roles move: counted, polled again (lease loss still stops).
                 com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(notYet);
                 unreachable++;
+                log.pass(List.of(Unsettled.UNREACHABLE));
                 continue;
             }
             Optional<String> answering;
@@ -415,6 +474,7 @@ public final class FgtFailoverExecutionJobExecutor {
             } catch (RuntimeException dropped) {
                 com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(dropped);
                 unreachable++;
+                log.pass(List.of(Unsettled.UNREACHABLE));
                 continue;
             } finally {
                 safeDisconnect(session);
@@ -422,17 +482,15 @@ public final class FgtFailoverExecutionJobExecutor {
             // The unit answering on the cluster address must be one of the two the pre-check saw: anything else stops.
             if (answering.isPresent() && !answering.get().equals(before.primary()) && !answering.get().equals(before.secondary()))
                 throw new Stop("IDENTITY_MISMATCH", 1, false);
-            if (settled(ha, answering, before)) return new Confirmation(true, nanos.now(), polls, unreachable);
+            List<Unsettled> failing = unsettled(ha, answering, before, before.secondary());
+            log.pass(failing);
+            if (failing.isEmpty()) return new Confirmation(true, nanos.now(), polls, unreachable, log);
         }
     }
 
     /** The former secondary answers and is primary, the former primary is secondary, both in-sync, health OK, mode a-p. */
     static boolean settled(HaStatus ha, Optional<String> answering, Pair before) {
-        Optional<Pair> now = pair(ha);
-        if (now.isEmpty() || answering.isEmpty() || !answering.get().equals(before.secondary())) return false;
-        if (!now.get().primary().equals(before.secondary()) || !now.get().secondary().equals(before.primary())) return false;
-        if (ha.health() == null || !ha.health().equalsIgnoreCase("OK") || !"A-P".equals(ha.mode())) return false;
-        return Boolean.TRUE.equals(ha.inSync().get(before.primary())) && Boolean.TRUE.equals(ha.inSync().get(before.secondary()));
+        return unsettled(ha, answering, before, before.secondary()).isEmpty();
     }
 
     /** Exactly one primary and one secondary with distinct serials, else empty. */
@@ -642,7 +700,7 @@ public final class FgtFailoverExecutionJobExecutor {
 
     /** The counts of the pair's confirmation: per member, and whether each side was observed directly in the settled pass. */
     record PairConfirmation(boolean settled, long settledAt, int polls, int unreachableNewPrimary, int unreachableFormerPrimary,
-            boolean newPrimaryDirect, boolean formerPrimaryDirect) {}
+            boolean newPrimaryDirect, boolean formerPrimaryDirect, UnsettledLog newPrimaryLog, UnsettledLog formerPrimaryLog) {}
 
     /** One member's read in a poll pass: its answering serial and its own HA status, or null when it could not be read. */
     private record PollRead(Optional<String> answering, HaStatus ha) {}
@@ -652,10 +710,15 @@ public final class FgtFailoverExecutionJobExecutor {
         long budget = settings.confirmBudget().toNanos();
         int polls = 0, unreachableNew = 0, unreachableFormer = 0;
         boolean newSeen = false, formerSeen = false;
+        UnsettledLog newLog = new UnsettledLog(), formerLog = new UnsettledLog();
+        Pair pre = new Pair(before.primarySerial(), before.secondarySerial());
         while (true) {
             pause.sleep(settings.pollInterval());
-            if (nanos.now() - sentAt > budget)
-                return new PairConfirmation(false, 0, polls, unreachableNew, unreachableFormer, newSeen, formerSeen);
+            if (nanos.now() - sentAt > budget) {
+                LOG.log(System.Logger.Level.INFO, "[FGT_FAILOVER_CONFIRM] run={0} pair=true settled=false polls={1} newPrimary={2} formerPrimary={3}",
+                    runId, polls, newLog.last(), formerLog.last());
+                return new PairConfirmation(false, 0, polls, unreachableNew, unreachableFormer, newSeen, formerSeen, newLog, formerLog);
+            }
             polls++;
             // The former secondary first: it must itself answer as primary.
             PollRead formerSecondary = poll(byId.get(before.secondaryDeviceId()), approved,
@@ -672,14 +735,18 @@ public final class FgtFailoverExecutionJobExecutor {
                     && !formerPrimary.answering().get().equals(before.primarySerial()))
                 throw new Stop("MEMBER_IDENTITY_CHANGED", 1, false);
             // What each side showed on its own, for the measurement: never a confirmation by itself.
+            newLog.pass(formerSecondary == null ? List.of(Unsettled.UNREACHABLE)
+                : unsettled(formerSecondary.ha(), formerSecondary.answering(), pre, before.secondarySerial()));
+            formerLog.pass(formerPrimary == null ? List.of(Unsettled.UNREACHABLE)
+                : unsettled(formerPrimary.ha(), formerPrimary.answering(), pre, before.primarySerial()));
             if (formerSecondary != null)
-                newSeen = newSeen || FgtFailoverExecutionJobExecutor.settled(formerSecondary.ha(), formerSecondary.answering(),
-                    new Pair(before.primarySerial(), before.secondarySerial()));
+                newSeen = newSeen || FgtFailoverExecutionJobExecutor.settled(formerSecondary.ha(), formerSecondary.answering(), pre);
             if (formerPrimary != null) formerSeen = formerSeen || FgtPairChecks.swappedView(formerPrimary.ha(), before);
             if (formerSecondary == null || formerPrimary == null) continue;
             boolean settled = FgtPairChecks.settled(formerSecondary.ha(), formerSecondary.answering(), formerPrimary.ha(),
                 formerPrimary.answering(), before);
-            if (settled) return new PairConfirmation(true, nanos.now(), polls, unreachableNew, unreachableFormer, true, true);
+            if (settled)
+                return new PairConfirmation(true, nanos.now(), polls, unreachableNew, unreachableFormer, true, true, newLog, formerLog);
         }
     }
 
@@ -728,6 +795,8 @@ public final class FgtFailoverExecutionJobExecutor {
         body.put("unreachablePollsFormerPrimary", confirmation.unreachableFormerPrimary());
         body.put("newPrimaryDirect", confirmation.newPrimaryDirect());
         body.put("formerPrimaryDirect", confirmation.formerPrimaryDirect());
+        confirmation.newPrimaryLog().into(body, "NewPrimary");
+        confirmation.formerPrimaryLog().into(body, "FormerPrimary");
         body.put("pollIntervalSeconds", settings.pollInterval().toSeconds());
         body.put("budgetSeconds", settings.confirmBudget().toSeconds());
         body.put("basis", FgtPairChecks.DIRECT_BASIS);
@@ -777,6 +846,7 @@ public final class FgtFailoverExecutionJobExecutor {
         body.put("settleSeconds", settleSeconds == null ? "UNKNOWN" : settleSeconds);
         body.put("polls", confirmation.polls());
         body.put("unreachablePolls", confirmation.unreachable());
+        confirmation.log().into(body, "");
         body.put("pollIntervalSeconds", settings.pollInterval().toSeconds());
         body.put("budgetSeconds", settings.confirmBudget().toSeconds());
         body.put("basis", FgtFailoverChecks.BASIS);
