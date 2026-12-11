@@ -203,16 +203,16 @@ describe("OperationsScreen tabs", () => {
     expect(screen.getAllByText("UNKNOWN").length).toBeGreaterThan(0);
   });
 
-  it("links the Failed jobs KPI card to the Jobs table with its Failed pill pressed (roadmap 2.4)", async () => {
+  it("links the Failed jobs stat cell to the Jobs table with its Failed pill pressed (roadmap 2.4)", async () => {
     stubFetch(MEMBERS, null);
     render(withTheme(<OperationsScreen />));
     // UI review 2026-11-05, B3: the job cards live on the Jobs tab only, the readiness card on HA & readiness only.
     expect(await screen.findByText("Readiness checks", { selector: "p" })).toBeInTheDocument();
     expect(screen.queryByText("Open failed jobs")).toBeNull();
-    expect(screen.queryByText("Jobs finished (24 h)")).toBeNull();
+    expect(screen.queryByText("Finished (24 h)")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Jobs" }));
     expect(screen.queryByText("Readiness checks", { selector: "p" })).toBeNull();
-    expect(screen.getByText("Jobs finished (24 h)")).toBeInTheDocument();
+    expect(screen.getByText("Finished (24 h)")).toBeInTheDocument();
     // Exactly one link: the header no longer duplicates the job table with its own button.
     expect(await screen.findAllByText("Open failed jobs")).toHaveLength(1);
     fireEvent.click(screen.getByText("Open failed jobs"));
@@ -237,8 +237,11 @@ describe("job totals reconcile (review 2026-09-23)", () => {
     // UI review 2026-11-05, B3: the job cards are on the Jobs tab
     const { fireEvent } = await import("@testing-library/react");
     fireEvent.click(screen.getByRole("tab", { name: "Jobs" }));
-    expect(await screen.findByText(/971 completed · 45 failed · 2 outcome unknown · 0 in flight/)).toBeInTheDocument();
-    expect(screen.getByText(/completed of 1016 completed or failed; 2 other outcomes not counted/)).toBeInTheDocument();
+    // The breakdown and the denominator sentence are the cells' hover text (design language v2 section 12).
+    expect(await screen.findByTitle(/971 completed · 45 failed · 2 outcome unknown · 0 in flight/)).toBeInTheDocument();
+    expect(screen.getByTitle(/completed of 1016 completed or failed; 2 other outcomes not counted/)).toBeInTheDocument();
+    expect(screen.getByText("Completed of completed or failed (24 h)")).toBeInTheDocument();
+    expect(screen.getByText("96%")).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 });
