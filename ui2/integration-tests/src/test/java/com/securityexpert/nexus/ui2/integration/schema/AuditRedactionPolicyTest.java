@@ -442,8 +442,9 @@ class AuditRedactionPolicyTest {
             "report_settings.updated_by",
             // event_trigger_silence_setting (V380): the singleton marker, the number of silent days and a timestamp; the reason and the actor are tier-2 redacted
             "event_trigger_silence_setting.silence_days", "event_trigger_silence_setting.singleton", "event_trigger_silence_setting.updated_at",
-            // policy_schedule_settings (V360, V364): the singleton row; the horizon and the unused threshold in days, a timestamp, the opaque actor fingerprint
+            // policy_schedule_settings (V360, V364, snapshot freshness): the singleton row; the horizon, the unused and the snapshot old thresholds in days, the stale threshold in hours, a timestamp, the opaque actor fingerprint
             "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.settings_id",
+            "policy_schedule_settings.snapshot_old_days", "policy_schedule_settings.snapshot_stale_hours",
             "policy_schedule_settings.unused_days", "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
             // event_trigger_timing_setting (V367): the singleton row; eight whole numbers (minutes after local midnight, seconds, counts), a
             // timestamp; the reason and the actor fingerprint are tier-2 redacted

@@ -53,7 +53,9 @@ import { urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlPa
 import { statusWord } from "../../ui-kit/presenters";
 import { csvCell } from "./offlineCsv";
 import { joinRuleFiles, readBlobText } from "./selectedRulesCsv";
-import { DEFAULT_THRESHOLD_NOTE, UnusedDaysContext, unusedDaysShort, useUnusedDaysSetting } from "./unusedDaysSetting";
+import { DEFAULT_THRESHOLD_NOTE, UnusedDaysContext, unusedDaysShort } from "./unusedDaysSetting";
+import { usePolicyScheduleRead } from "./policyScheduleSettingsRead";
+import { DEFAULT_FRESHNESS_NOTE, DEFAULT_FRESHNESS_THRESHOLDS, SnapshotFreshnessContext, useFreshnessThresholds, type FreshnessThresholds } from "./snapshotFreshnessSetting";
 import { plural } from "../../ui-kit/plural";
 import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailure } from "./policyCollectionFailureWords";
 
@@ -303,9 +305,11 @@ export function oldestCollectedAt(policies: readonly Pick<PolicyMetadata, "colle
  * it, grey without a collection time) instead of a fixed green that read "current" on an age. The accessible name
  * carries the state; the hover carries the collected sentence.
  */
-export function snapshotDot(collectedAt: string | null | undefined, now: Date): { color: string; state: FreshnessState; label: string; title: string } {
-  const fresh = snapshotFreshness(collectedAt, now);
-  const word = fresh.state === "fresh" ? "current" : fresh.state === "stale" ? "older than a day" : fresh.state === "old" ? "older than a week" : "age unknown";
+export function snapshotDot(collectedAt: string | null | undefined, now: Date, thresholds: FreshnessThresholds = DEFAULT_FRESHNESS_THRESHOLDS): { color: string; state: FreshnessState; label: string; title: string } {
+  const fresh = snapshotFreshness(collectedAt, now, thresholds);
+  const staleWord = thresholds.staleHours === 24 ? "a day" : `${thresholds.staleHours} h`;
+  const oldWord = thresholds.oldDays === 7 ? "a week" : thresholds.oldDays === 1 ? "a day" : `${thresholds.oldDays} days`;
+  const word = fresh.state === "fresh" ? "current" : fresh.state === "stale" ? `older than ${staleWord}` : fresh.state === "old" ? `older than ${oldWord}` : "age unknown";
   return { color: freshnessColor(fresh.state) ?? m3.neutralInk, state: fresh.state, label: `Stored snapshot · ${word}`, title: fresh.label };
 }
 /** The container table's columns and their share of the width at 1440; the count columns keep their whole header (access and NAT rules apart). */
@@ -313,6 +317,7 @@ const CONTAINER_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["Container", "16%"], ["Source", "13%"], ["Policies", "7%"], ["Access rules", "9%"], ["NAT rules", "8%"], ["Installation targets", "21%"], ["Installation status", "12%"], ["Last collected", "9%"], ["", "5%"],
 ];
 function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: ContainerSummary[]; sourceCount: number; now: Date; open: (row: ContainerSummary) => void }) {
+  const thresholds = useFreshnessThresholds();
   return <Box component="section" aria-label="Stored policy containers">
     <Typography variant="body2" sx={{ color: m3.onSurfaceVar, mb: 1 }}>
       {plural(rows.length, "stored container")} from {plural(sourceCount, "source")}. Open one to browse its rules; nothing is collected from here.
@@ -328,7 +333,7 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
         <TableBody>
           {rows.map(row => {
             const name = displayName(row.containerName, "Policy container");
-            const fresh = snapshotFreshness(row.collectedAt, now);
+            const fresh = snapshotFreshness(row.collectedAt, now, thresholds);
             return <TableRow key={row.key} hover>
               <TableCell scope="row">{name}</TableCell>
               <TableCell>{displayName(row.sourceName, "Management server")}<Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{vendorLabel(row.vendor)}</Typography></TableCell>
@@ -408,7 +413,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const pickerAnchor = useRef<HTMLButtonElement>(null), gatewayAnchor = useRef<HTMLButtonElement>(null);
   const [usageChoice, setUsage] = useState<UsagePreset>("");
   // The unused threshold: the stored setting, read once per Policy screen; the "Days without hits" field overrides it for the custom preset.
-  const unusedSetting = useUnusedDaysSetting(!!selected), unusedDays = unusedSetting.days;
+  // The snapshot freshness thresholds come from the same single read (the container list needs them before any policy is open, so the read starts on mount).
+  const scheduleRead = usePolicyScheduleRead(true);
+  const unusedSetting = scheduleRead.unused, unusedDays = unusedSetting.days, freshnessSetting = scheduleRead.freshness;
   const [hitDaysOverride, setHitDays] = useState<number | null>(null);
   const hitDays = hitDaysOverride ?? unusedDays;
   /** A rule's finding link: Insights opens on the queue that holds that finding class (shadowed and conflict are one queue). */
@@ -629,7 +636,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const selectedMetadata = catalog.find(policy => policy.id === selected);
   // The header reads the rules page's metadata when it has landed (it is the newer read) and the catalog's meanwhile.
   const headerMetadata = selected ? (data?.metadata.id === selected ? data.metadata : selectedMetadata) : undefined;
-  const headerFreshness = headerMetadata ? snapshotFreshness(headerMetadata.collectedAt, now) : null;
+  const headerFreshness = headerMetadata ? snapshotFreshness(headerMetadata.collectedAt, now, freshnessSetting.thresholds) : null;
   const [linkedDomain] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const sourceId = params.get("source_id"), containerId = params.get("container_id");
@@ -757,7 +764,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         <Box component="span" aria-label={sync.word} sx={{ width: 6, height: 6, borderRadius: "50%", boxSizing: "border-box",
           bgcolor: !sync.reported ? "transparent" : sync.tone === "good" ? m3.success : sync.tone === "warn" ? m3.warning : m3.outline, border: sync.reported ? undefined : `1px solid ${m3.outline}` }} /></Stack>} /></Tooltip>;
   };
-  return <UnusedDaysContext.Provider value={unusedSetting}><ScreenRoot screenType="list">
+  return <UnusedDaysContext.Provider value={unusedSetting}><SnapshotFreshnessContext.Provider value={freshnessSetting}><ScreenRoot screenType="list">
     <Box sx={{ width: "100%", height: "calc(100dvh - 116px)", minHeight: 0, display: "flex", flexDirection: "column" }}>
     <ScopeBar label="Policy scope"
       scope={<>
@@ -800,6 +807,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
       </>}
       actions={!preview &&
         <Tooltip title="Refresh snapshots"><IconButton aria-label="Refresh snapshots" onClick={() => setRevision(n => n + 1)}><Box component="span" aria-hidden="true" sx={{ fontSize: 26, lineHeight: 1 }}>↻</Box></IconButton></Tooltip>} />
+    {/* Said once for the whole screen, next to the other default-threshold notes: the chips and counts below use 24 h / 7 d because the stored setting could not be read. */}
+    {freshnessSetting.loaded && freshnessSetting.isDefault && <Typography role="status" variant="caption" data-testid="freshness-default-note" sx={{ color: m3.onSurfaceVar, px: 1, pt: 0.5 }}>{DEFAULT_FRESHNESS_NOTE}</Typography>}
     {headerMetadata && headerMetadata.targets.length > GATEWAYS_INLINE && <Popover open={gatewaysOpen} anchorEl={gatewayAnchor.current} onClose={() => setGatewaysOpen(false)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
       <Stack aria-label="Assigned gateways" role="group" gap={0.75} sx={{ p: 2, maxWidth: 420 }}>
         <Typography variant="subtitle2">Assigned to · {headerMetadata.targets.length} gateways</Typography>
@@ -880,7 +889,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
               const children = policies.filter(p => p.containerId === container.containerId);
               const count = ruleCountsBrief(sumRuleCounts(children));
               // The container's dot takes the age of its oldest policy snapshot: one stale package is enough to warn.
-              const containerDot = snapshotDot(oldestCollectedAt(children), now);
+              const containerDot = snapshotDot(oldestCollectedAt(children), now, freshnessSetting.thresholds);
               return <Box key={key} role="group" aria-label="Policy container" sx={{ pl: 1, mt: 0.5, borderLeft: `1px solid ${m3.outlineVar}` }}>
                 <Stack direction="row" alignItems="center">
                   {selection(children, displayName(container.containerName, "Policy container"))}
@@ -892,7 +901,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   {source.vendor === "CP" && collectMenu(source.sourceId, displayName(container.containerName, "Policy container"), container.containerId)}
                 </Stack>
                 <Typography variant="caption" display="block" sx={{ pl: 4 }}>{children.length} policies · {count}</Typography>
-                {(expandedContainers.has(key) || !!term) && children.filter(p => !term || sourceMatches || matches(container.containerName) || matches(p.name)).map(policy => { const dot = snapshotDot(policy.collectedAt, now); return (
+                {(expandedContainers.has(key) || !!term) && children.filter(p => !term || sourceMatches || matches(container.containerName) || matches(p.name)).map(policy => { const dot = snapshotDot(policy.collectedAt, now, freshnessSetting.thresholds); return (
                   <Box key={policy.id} sx={{ pl: 1 }}><Stack direction="row" alignItems="center">
                     {selection([policy], displayName(policy.name, "Policy"))}
                     <Button fullWidth aria-label={`Policy ${displayName(policy.name, "Policy")}`} variant="text"
@@ -1045,7 +1054,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           ledger={(drawer.detail?.metadata.id ?? data?.metadata.id) === data?.metadata.id ? ruleLedger : undefined} />}
       </Box>
     </Drawer>
-  </ScreenRoot></UnusedDaysContext.Provider>;
+  </ScreenRoot></SnapshotFreshnessContext.Provider></UnusedDaysContext.Provider>;
 }
 
 function ObjectDetail({ object }: { object: PolicyObject }) {
