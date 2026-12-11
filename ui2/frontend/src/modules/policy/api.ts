@@ -511,16 +511,27 @@ export const getPolicyHygiene = (id: string, page = 0, findingClass = "", severi
   call<PolicyHygienePage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/hygiene?page=${page}&${hygieneParams(findingClass, severity, days)}`, "GET");
 
 /** The fleet hygiene summary (counts of rules carrying a finding of the class, per stored container); PENDING rows have no counts. */
-export interface PolicyHygieneSummaryRow {
+/**
+ * The rules of a READY container (or of the total) by rulebase, never one mixed number (PO 2026-12-09, section 9 item 4):
+ * access/security rules (inline layers included), of which in inline layers, NAT, other (default, implicit, not evaluated), and the parts of access
+ * and NAT (apart) a Palo Alto device group carries from Shared or an ancestor. All optional: an older service omits them, and a PENDING row carries none (absent is "not analysed", never 0).
+ */
+export interface PolicyHygieneRuleCounts {
+  accessRules?: number; inlineLayerRules?: number; natRules?: number; otherRules?: number; inheritedAccessRules?: number; inheritedNatRules?: number;
+}
+
+export interface PolicyHygieneSummaryRow extends PolicyHygieneRuleCounts {
   sourceId: string; sourceName: string; vendor: string; containerId: string; containerName: string;
-  snapshotAt: string; state: "READY" | "PENDING"; rules?: number; counts?: Record<string, number>;
+  snapshotAt: string; state: "READY" | "PENDING"; counts?: Record<string, number>;
+  /** Every rulebase added up: for code that needs one number, never shown under a "Rules" header. */
+  rules?: number;
   unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>;
 }
 
 /** Counts only: enrolled gateways of one vendor, how many are in the policy list, and why the rest are not (absent coverage is unknown, not zero). */
 export interface PolicyLocalGatewayCoverage { enrolled: number; listed: number; noStoredConfiguration: number; notReadable: number }
 
-export interface PolicyHygieneSummary { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; expiringHorizonDays?: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage } }
+export interface PolicyHygieneSummary extends PolicyHygieneRuleCounts { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; expiringHorizonDays?: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage } }
 
 export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2/policy/hygiene-summary", "GET");
 

@@ -160,7 +160,12 @@ None of these is needed to remove the mixed total, and none is requested until t
   (`uuid` on the snapshot rule: the Check Point rule `uid`, the Palo Alto `uuid` attribute, both copied by the mapper) is compared by exact string
   equality inside one management server, vendor and rulebase kind; a rule without a stored id is counted apart and never merged. It is counted
   off the request path per set of snapshot versions and answered under `distinctRules` of the policy catalog; Check Point and Palo Alto only.
-- The zone-matrix summary `rule_count` and the hygiene fleet summary `rules` still count every rulebase (the latter is labelled so in its CSV).
+- **Update 2026-12-10 (backlog `policy_insights_p2__fleet_summary_access_nat_counts`):** the fleet summary Policy > Insights opens on now counts
+  access and NAT rules apart. Each READY container row and the body carry `accessRules`, `inlineLayerRules`, `natRules`, `otherRules`,
+  `inheritedAccessRules` and `inheritedNatRules` (from `PolicySnapshot.ruleCounts()`; a PENDING row carries none), `rules` stays as the
+  all-rulebase number for code that needs one. The table shows "Access rules" and "NAT rules" (UNKNOWN for a row from an older service), the
+  total row sums the READY rows, and the fleet CSV replaces "Rules (all rulebases)" by "Access rules", "Inline-layer access rules", "NAT rules"
+  and "Other rules". The zone-matrix summary `rule_count` still counts every rulebase and is a separate item, not touched here.
 
 ## 9. Test record (HOST-A ui2-test, scoped runs; automated validation only)
 

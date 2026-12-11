@@ -359,7 +359,9 @@ class PolicyHygieneFleetSummaryTest {
     private LocalFirewallPolicyService lastLocal;
     private final java.util.concurrent.atomic.AtomicReference<HaPolicyPairService> realPairService = new java.util.concurrent.atomic.AtomicReference<>();
 
-    private PolicyHygieneFleetSummary samePair(String idA, String idB) {
+    private PolicyHygieneFleetSummary samePair(String idA, String idB) { return samePair(idA, idB, ""); }
+
+    private PolicyHygieneFleetSummary samePair(String idA, String idB, String config) {
         var local = mock(LocalFirewallPolicyService.class);
         lastLocal = local;
         var devices = mock(DeviceReadRepository.class);
@@ -367,8 +369,8 @@ class PolicyHygieneFleetSummaryTest {
         when(devices.listAll()).thenReturn(List.of(
             pairDevice(idA, "cisco_asa", "FW-TANGO-04", "cluster-asa"), pairDevice(idB, "cisco_asa", "FW-TANGO-05", "cluster-asa")));
         when(identities.find("cluster-asa")).thenReturn(Optional.of(new HaPairIdentity("cluster-asa", "cisco_asa", "S1", "S2", HaPairIdentity.State.MATCH)));
-        var a = mappedAsa(idA, "FW-TANGO-04", "2026-11-20T10:00:00Z", "");
-        var b = mappedAsa(idB, "FW-TANGO-05", "2026-11-20T11:00:00Z", "");
+        var a = mappedAsa(idA, "FW-TANGO-04", "2026-11-20T10:00:00Z", config);
+        var b = mappedAsa(idB, "FW-TANGO-05", "2026-11-20T11:00:00Z", config);
         when(local.asaSnapshots()).thenReturn(List.of(a, b));
         when(local.fgtSnapshots()).thenReturn(List.of());
         doReturn(List.of(a.metadata(), b.metadata())).when(query).catalog();
@@ -735,6 +737,118 @@ class PolicyHygieneFleetSummaryTest {
         var rowDetail = detail(((List<?>) masked.get("containers")).get(0));
         assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z", "expiringHorizonDays", 14), rowDetail);
         assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z", "expiringHorizonDays", 14), masked.get("expiredDetailTotals"));
+        assertFalse(new ObjectMapper().writeValueAsString(masked).contains("Withheld"));
+    }
+
+    // ---- The rules by rulebase (PO 2026-12-09, section 9 item 4): access and NAT are counted apart on the fleet summary ----
+
+    private static List<Rule> nRules(String prefix, int n) {
+        List<Rule> rules = new ArrayList<>();
+        for (int i = 1; i <= n; i++) rules.add(PolicyHygieneTest.rule(prefix + i, "host", "port", "allow", true));
+        return rules;
+    }
+    private static Metadata metaOf(String id, String vendor, String containerId, String containerName) {
+        return new Metadata(id, "s-" + vendor, "MGR-BRAVO-01", vendor, containerId, containerName, "POL-" + id, "2026-11-01T10:00:00Z", "artefact-" + id, List.of());
+    }
+    /** One Check Point container (access 2, inline layer 3, NAT 4) and one Palo Alto device group (own access 1, inherited access 2, inherited NAT 1, own NAT 5, default 1; access 3, NAT 6). */
+    private PolicyHygieneFleetSummary rulebaseFixture() {
+        var cp = metaOf("p-cp", "CP", "c-cp", "POL-ALPHA-01");
+        var pan = metaOf("p-pan", "PAN", "c-pan", "DG-CHILD-01");
+        var cpSnapshot = new PolicySnapshot(cp, List.of(
+            new Section("a", "Network", "Policy", null, nRules("a", 2)),
+            new Section("b", "Inline layer", "Policy", "parent-rule", nRules("b", 3)),
+            new Section("c", "NAT", "CP NAT rulebase", null, nRules("c", 4))), PolicyHygieneTest.objects());
+        var panSnapshot = new PolicySnapshot(pan, List.of(
+            new Section("d", "Pre rules", "Shared", null, nRules("d", 2)),
+            new Section("e", "Local rules", "DG-CHILD-01", null, nRules("e", 1)),
+            new Section("f", "Pre NAT rules", "Shared", null, nRules("f", 1)),
+            new Section("g", "Post NAT rules", "DG-CHILD-01", null, nRules("g", 5)),
+            new Section("h", "Pre default rules", "DG-CHILD-01", null, nRules("h", 1))), PolicyHygieneTest.objects());
+        doReturn(List.of(cp, pan)).when(query).catalog();
+        doReturn(Optional.of(cpSnapshot)).when(query).find("p-cp");
+        doReturn(Optional.of(panSnapshot)).when(query).find("p-pan");
+        doReturn(report(0, 0, 0, 0, 0)).when(query).hygieneReport(any(), anyInt());
+        var summary = new PolicyHygieneFleetSummary(query);
+        while (summary.refreshNext()) { /* bounded */ }
+        return summary;
+    }
+    @SuppressWarnings("unchecked") private static List<Map<String, Object>> rowsOf(Map<String, Object> view) { return (List<Map<String, Object>>) view.get("containers"); }
+    private static List<Integer> ruleKeys(Map<String, Object> from) {
+        return List.of("accessRules", "inlineLayerRules", "natRules", "otherRules", "inheritedAccessRules", "inheritedNatRules").stream().map(k -> (Integer) from.get(k)).toList();
+    }
+
+    @Test void theFleetSummaryCountsAccessAndNatRulesApartPerRowAndInTotalAndKeepsTheAllRulebaseNumber() {
+        var view = rulebaseFixture().view();
+        var rows = rowsOf(view);
+        assertEquals(2, rows.size());
+        var cp = rows.stream().filter(r -> "c-cp".equals(r.get("containerId"))).findFirst().orElseThrow();
+        var pan = rows.stream().filter(r -> "c-pan".equals(r.get("containerId"))).findFirst().orElseThrow();
+        assertEquals(List.of(5, 3, 4, 0, 0, 0), ruleKeys(cp), "access includes the inline layer; the inline part is told apart");
+        assertEquals(List.of(3, 0, 6, 1, 2, 1), ruleKeys(pan), "an inherited rule is counted in its device group, access and NAT apart");
+        assertEquals(9, cp.get("rules"), "rules stays the all-rulebase number");
+        assertEquals(10, pan.get("rules"));
+        assertEquals(List.of(8, 3, 10, 1, 2, 1), ruleKeys(view), "the body adds the same keys over the READY rows");
+        assertEquals(19, view.get("rules"));
+        assertEquals((Integer) view.get("accessRules") + (Integer) view.get("natRules") + (Integer) view.get("otherRules"), view.get("rules"));
+        for (var row : rows) assertEquals((Integer) row.get("accessRules") + (Integer) row.get("natRules") + (Integer) row.get("otherRules"), row.get("rules"));
+    }
+
+    @Test void aPendingRowCarriesNoRuleCountKeysAndTheTotalsCoverTheReadyRowsOnly() {
+        var summary = rulebaseFixture();
+        var cp = metaOf("p-cp", "CP", "c-cp", "POL-ALPHA-01");
+        var pan = metaOf("p-pan", "PAN", "c-pan", "DG-CHILD-01");
+        // The device group gets a new snapshot that is not analysed yet: its row is PENDING and its rules leave the totals.
+        var newer = new Metadata("p-pan2", "s-PAN", "MGR-BRAVO-01", "PAN", "c-pan", "DG-CHILD-01", "POL-p-pan2", "2026-11-05T10:00:00Z", "artefact-p-pan2", List.of());
+        doReturn(List.of(cp, newer)).when(query).catalog();
+        doReturn(Optional.empty()).when(query).find("p-pan2");
+        var view = summary.view();
+        var pending = rowsOf(view).stream().filter(r -> "c-pan".equals(r.get("containerId"))).findFirst().orElseThrow();
+        assertEquals("PENDING", pending.get("state"));
+        for (String key : List.of("rules", "accessRules", "inlineLayerRules", "natRules", "otherRules", "inheritedAccessRules", "inheritedNatRules"))
+            assertFalse(pending.containsKey(key), "absent is not analysed, never 0: " + key);
+        assertEquals(List.of(5, 3, 4, 0, 0, 0), ruleKeys(view));
+        assertEquals(9, view.get("rules"));
+        assertEquals(1, view.get("pending"));
+    }
+
+    @Test void aSameHaPairCountsTheRulesByRulebaseOnceAndADivergentPairPerMember() {
+        String config = "access-list ACL-OUT extended permit tcp any host 198.51.100.21 eq 443\n";
+        var summary = samePair("dev-tango-04", "dev-tango-05", config);
+        doReturn(report(0, 0, 0, 0, 0)).when(query).hygieneReport(any(), anyInt());
+        while (summary.refreshNext()) { /* bounded */ }
+        var one = lastLocal.asaSnapshots().get(0).ruleCounts();
+        assertTrue(one.access() > 0, "the fixture carries access rules");
+        var view = summary.view();
+        assertEquals(1, rowsOf(view).size());
+        assertEquals(1, view.get("haPairsCountedOnce"));
+        assertEquals(one.access(), view.get("accessRules"), "a SAME pair is counted once, as rules is");
+        assertEquals(one.nat(), view.get("natRules"));
+        assertEquals(one.access(), rowsOf(view).get(0).get("accessRules"));
+        assertEquals(one.total(), view.get("rules"));
+
+        var a = mappedAsa("dev-tango-04", "FW-TANGO-04", "2026-11-20T10:00:00Z", config);
+        var b = mappedAsa("dev-tango-05", "FW-TANGO-05", "2026-11-20T11:00:00Z", config + "access-list ACL-OUT extended permit tcp any host 198.51.100.23 eq 443\n");
+        when(lastLocal.asaSnapshots()).thenReturn(List.of(a, b));
+        doReturn(List.of(a.metadata(), b.metadata())).when(query).catalog();
+        doReturn(Optional.of(a)).when(query).find(a.metadata().id());
+        doReturn(Optional.of(b)).when(query).find(b.metadata().id());
+        while (summary.refreshNext()) { /* both members now stand alone */ }
+        var divergent = summary.view();
+        assertEquals(2, rowsOf(divergent).size());
+        assertEquals(a.ruleCounts().access() + b.ruleCounts().access(), divergent.get("accessRules"), "a divergent pair counts per member");
+        assertEquals(a.ruleCounts().total() + b.ruleCounts().total(), divergent.get("rules"));
+    }
+
+    @Test void theAiviewMaskedSummaryKeepsTheRuleCountIntegersOfRowsAndTotals() throws Exception {
+        var summary = rulebaseFixture();
+        var raw = summary.view();
+        @SuppressWarnings("unchecked")
+        var masked = (Map<String, Object>) PolicyPrivacy.mask(raw, "", new TopologyNamePseudonymizer(new byte[32]), new SubnetPreservingIpMasker(new byte[32]));
+        assertEquals(ruleKeys(raw), ruleKeys(masked), "the totals pass through like rules does");
+        assertEquals(raw.get("rules"), masked.get("rules"));
+        var maskedRows = rowsOf(masked);
+        assertEquals(2, maskedRows.size());
+        for (int i = 0; i < maskedRows.size(); i++) assertEquals(ruleKeys(rowsOf(raw).get(i)), ruleKeys(maskedRows.get(i)));
         assertFalse(new ObjectMapper().writeValueAsString(masked).contains("Withheld"));
     }
 }

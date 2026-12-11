@@ -738,6 +738,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__fleet_summary_access_nat_counts",
+      "category": "engineering",
+      "title": "Insights fleet summary counts access rules and NAT rules apart - done when the container table, its total and the fleet CSV show them separately",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -74,6 +74,45 @@ export function expiredSplit(detail: ExpiredDetail | undefined): { readonly text
   };
 }
 
+/**
+ * The rules of the fleet by rulebase (PO 2026-12-09, section 9 item 4): access and NAT rules are never one mixed number. Each total is the sum of the
+ * READY rows' own count, so the total row adds up what the rows above show; it is undefined (UNKNOWN, never 0) when a READY row lacks the count (an older
+ * service) or nothing is analysed yet.
+ */
+export type FleetRuleCounts = { readonly access?: number; readonly inlineLayer?: number; readonly nat?: number; readonly other?: number; readonly inheritedAccess?: number; readonly inheritedNat?: number };
+const RULE_COUNT_FIELDS = { access: "accessRules", inlineLayer: "inlineLayerRules", nat: "natRules", other: "otherRules", inheritedAccess: "inheritedAccessRules", inheritedNat: "inheritedNatRules" } as const;
+export function fleetRuleCounts(summary: PolicyHygieneSummaryWithHa): FleetRuleCounts {
+  const ready = summary.containers.filter(row => row.state === "READY");
+  const out: { -readonly [K in keyof FleetRuleCounts]: number } = {};
+  for (const [key, field] of Object.entries(RULE_COUNT_FIELDS) as [keyof FleetRuleCounts, (typeof RULE_COUNT_FIELDS)[keyof FleetRuleCounts]][]) {
+    if (ready.length === 0 && summary.pending > 0) continue;
+    if (ready.every(row => isCount(row[field]))) out[key] = ready.reduce((sum, row) => sum + (row[field] as number), 0);
+  }
+  return out;
+}
+export const ACCESS_RULES_TITLE = "Access and security rules of the stored policy, inline-layer rules included. NAT rules, and default or not-evaluated rules, are counted apart.";
+export const NAT_RULES_TITLE = "NAT rules of the stored policy, counted apart from the access rules.";
+export const RULE_COUNT_UNKNOWN_TITLE = "The service did not send this count for this container; it is UNKNOWN, not 0.";
+export const otherRulesTitle = (other: number): string => `${other} default or not-evaluated ${other === 1 ? "rule" : "rules"} not counted here`;
+/** The caption under the table: a Palo Alto rule inherited from a shared scope is counted in every device group that carries it. Null when nothing is inherited or the counts are unknown. */
+export function inheritedCaption(totals: FleetRuleCounts): string | null {
+  const { inheritedAccess, inheritedNat } = totals;
+  if (inheritedAccess === undefined || inheritedNat === undefined || (inheritedAccess === 0 && inheritedNat === 0)) return null;
+  return `A rule that a Palo Alto device group inherits from a shared scope is counted in every device group that carries it (${inheritedAccess} such access ${inheritedAccess === 1 ? "rule" : "rules"}, ${inheritedNat} NAT ${inheritedNat === 1 ? "rule" : "rules"} in this total); the Policy headline shows distinct rules.`;
+}
+
+/** One rule-count cell of a READY row; UNKNOWN (never the all-rulebase number, never 0) when the service did not send the count. */
+function RuleCountCell({ count, title, caption, bold }: { readonly count: number | undefined; readonly title?: string; readonly caption?: string; readonly bold?: boolean }) {
+  const cell = { px: 1, py: 0.75, ...(bold ? { fontWeight: 600 } : {}) };
+  if (!isCount(count)) return <TableCell align="right" sx={{ ...cell, color: "text.secondary" }} title={RULE_COUNT_UNKNOWN_TITLE}>UNKNOWN</TableCell>;
+  return (
+    <TableCell align="right" sx={cell} title={title}>
+      {count}
+      {caption && <Typography component="span" variant="caption" sx={{ display: "block", color: "text.secondary", fontWeight: 400, whiteSpace: "nowrap" }}>{caption}</Typography>}
+    </TableCell>
+  );
+}
+
 /** The classes whose count opens the matching Insights queue of the package (design 2026-11-24 section 8). */
 const INSIGHT_QUEUES: Readonly<Record<string, ActionQueueSlug>> = { expired: "expired", disabled: "disabled", shadowed: "shadowed", unused: "unused" };
 
@@ -150,6 +189,8 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
   readonly policyIdOf?: (containerId: string, sourceId: string) => string | null;
 }) {
   const cell = { px: 1, py: 0.75 } as const;
+  const ruleTotals = fleetRuleCounts(summary);
+  const inherited = inheritedCaption(ruleTotals);
   const titles = hygieneSummaryColumnTitles(expiringHorizonDays(summary.expiredDetailTotals ?? summary));
   return (
     <Box component="section" aria-label="Hygiene by container" sx={{ overflowX: "auto" }}>
@@ -157,7 +198,8 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
         <TableHead><TableRow>
           <TableCell scope="col" sx={cell}>Container</TableCell>
           <TableCell scope="col" sx={cell}>Snapshot</TableCell>
-          <TableCell scope="col" align="right" sx={cell}>Rules</TableCell>
+          <TableCell scope="col" align="right" sx={cell} title={ACCESS_RULES_TITLE}>Access rules</TableCell>
+          <TableCell scope="col" align="right" sx={cell} title={NAT_RULES_TITLE}>NAT rules</TableCell>
           {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => <TableCell key={key} scope="col" align="right" sx={cell} title={titles[key]}>{label}</TableCell>)}
         </TableRow></TableHead>
         <TableBody>
@@ -171,7 +213,10 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
               <TableCell sx={cell}>{formatStamp(row.snapshotAt)}</TableCell>
               {row.state === "READY" && row.counts
                 ? <>
-                  <TableCell align="right" sx={cell}>{row.rules ?? 0}</TableCell>
+                  <RuleCountCell count={row.accessRules}
+                    title={isCount(row.accessRules) && isCount(row.otherRules) && row.otherRules > 0 ? otherRulesTitle(row.otherRules) : undefined}
+                    caption={isCount(row.inlineLayerRules) && row.inlineLayerRules > 0 ? `${row.inlineLayerRules} in inline layers` : undefined} />
+                  <RuleCountCell count={row.natRules} />
                   {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => isInsightsOwned(row, key)
                     ? <TableCell key={key} align="right" sx={{ ...cell, color: "text.secondary" }} title={IN_INSIGHTS_TITLE} data-in-insights={key}>
                       <InInsights queue={INSIGHT_QUEUE_OF_OWNED[key]} policyId={policyIdOf ? policyIdOf(row.containerId, row.sourceId) : null} /></TableCell>
@@ -181,13 +226,14 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
                       ? <TableCell key={key} align="right" sx={cell}><CountLink count={row.counts![key]} queue={INSIGHT_QUEUES[key]} policyId={policyIdOf(row.containerId, row.sourceId)} label={label.toLowerCase()} /></TableCell>
                       : <TableCell key={key} align="right" sx={cell}>{row.counts![key] ?? 0}</TableCell>)}
                 </>
-                : <TableCell colSpan={HYGIENE_SUMMARY_COLUMNS.length + 1} sx={{ ...cell, color: "text.secondary" }}>Not analysed yet</TableCell>}
+                : <TableCell colSpan={HYGIENE_SUMMARY_COLUMNS.length + 2} sx={{ ...cell, color: "text.secondary" }}>Not analysed yet</TableCell>}
             </TableRow>
           ))}
           <TableRow aria-label="Total">
             <TableCell sx={{ ...cell, fontWeight: 600 }}>Total · {plural(summary.containers.length - summary.pending, "container")}</TableCell>
             <TableCell sx={cell} />
-            <TableCell align="right" sx={{ ...cell, fontWeight: 600 }}>{summary.rules}</TableCell>
+            <RuleCountCell count={ruleTotals.access} bold />
+            <RuleCountCell count={ruleTotals.nat} bold />
             {HYGIENE_SUMMARY_COLUMNS.map(([key]) => {
               if (key === "expired") return <ExpiredCell key={key} count={summary.totals[key] ?? 0} detail={summary.expiredDetailTotals} bold />;
               const total = fleetColumnTotal(summary, key);
@@ -198,6 +244,7 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
           </TableRow>
         </TableBody>
       </Table>
+      {inherited && <Typography variant="caption" data-inherited-rules-caption sx={{ color: "text.secondary", display: "block", mt: 0.5 }}>{inherited}</Typography>}
       {summary.pending > 0 && <Typography variant="caption" role="status" sx={{ color: "text.secondary", display: "block", mt: 0.5 }}>
         {plural(summary.pending, "container")} not analysed yet; totals cover the analysed ones only.
       </Typography>}
