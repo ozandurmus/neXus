@@ -143,15 +143,17 @@ def record_flaky(worktree: Path, names: list) -> None:
         pass
 
 
-def verdict_lines(result: dict, governance: bool = False) -> list:
+def verdict_lines(result: dict, governance: bool = False, plan: dict | None = None) -> list:
     """The jt.sh vocabulary for a HOST-A verdict. `governance`: the run asked for that phase; none answered = tools-FAIL."""
     lines, tests, failures, listing, flaky = [], 0, 0, [], []
-    if governance and not any(p.get("name") == "governance" for p in result["summary"]["phases"]):
+    answered = {p.get("name") for p in result["summary"]["phases"]}
+    if governance and "governance" not in answered:
         lines.append("tools-FAIL (HOST-A answered no governance phase)")
     for phase in result["summary"]["phases"]:
         if phase["name"] == "governance":
             if phase["status"] == "PASS":
                 lines.append("tools-ok (HOST-A governance)")
+                lines.append("tools-ok (HOST-A governance: %d tests)" % phase["tests"])
             else:
                 names = ", ".join(str(n) for n in (phase.get("failed") or [])[:10]) or "no test named"
                 lines.append("tools-FAIL (HOST-A governance phase %s: %s)" % (phase["reason"], names))
@@ -176,14 +178,19 @@ def verdict_lines(result: dict, governance: bool = False) -> list:
             else:
                 names = ", ".join(str(n) for n in phase.get("failed") or []) or "no test named"
                 lines.append("vitest-FAIL (HOST-A vitest phase %s: %s)" % (phase["reason"], names))
+    plan = plan or {}
+    if plan.get("tsc") and "tsc" not in answered:
+        lines.append("tsc-FAIL (HOST-A answered no tsc phase; the type check never runs on this machine)")
+    if plan.get("vitest") and "vitest" not in answered:
+        lines.append("vitest-FAIL (HOST-A answered no vitest phase; vitest never runs on this machine)")
     return ["java tests %d failures %d" % (tests, failures)] + listing[:30] + [
         "FLAKY %s passed on re-run (HOST-A)" % n for n in flaky[:30]] + lines
 
 
 def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=sys.stdout, script: Path | None = None,
-        governance: bool = False, governance_only: bool = False) -> int:
-    governance = governance or governance_only
-    plan = plan_for(scope, project_plan_reader, governance, governance_only)
+        governance: bool = False, governance_only: bool = False, smoke: bool = False) -> int:
+    governance = governance or governance_only or smoke
+    plan = plan_for(scope, project_plan_reader, governance, governance_only or smoke)
     timeout_s = int(os.environ.get("NEXUS_PRETEST_HOSTA_TIMEOUT_S") or DEFAULT_TIMEOUT_S)
     started = time.time()
     attempts, result, problem = [], {}, None
@@ -195,17 +202,19 @@ def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=s
         attempts.append(problem["detail"])
     duration = round(time.time() - started)
     if problem is None:
-        verdict = verdict_lines(result, governance)
+        verdict = verdict_lines(result, governance, plan)
         for line in verdict:
             print(line, file=out)
         record_flaky(worktree, [str(n) for p in result["summary"]["phases"] if p.get("name") == "java" and p.get("status") == "PASS"
                                 for n in p.get("flaky") or []])
         extra = " attempts=%d" % (len(attempts) + 1) if attempts else ""
-        print("PRETEST-CARRIER carrier=hosta duration_s=%d run=%s%s" % (duration, result.get("run", "-"), extra), file=out)
-        return 1 if governance_only and any(line.startswith("tools-FAIL") for line in verdict) else 0
-    print("PRETEST-CARRIER carrier=infra duration_s=%d reason=%s" % (
+        label = "SMOKE-CARRIER" if (smoke or governance_only) else "PRETEST-CARRIER"
+        print("%s carrier=hosta duration_s=%d run=%s%s" % (label, duration, result.get("run", "-"), extra), file=out)
+        return 1 if (governance_only or smoke) and any(line.startswith("tools-FAIL") for line in verdict) else 0
+    label = "SMOKE-CARRIER" if (smoke or governance_only) else "PRETEST-CARRIER"
+    print("%s carrier=infra duration_s=%d reason=%s" % (
         duration, "; ".join(attempts or [problem["detail"]]).replace("\n", " ")[:300]), file=out)
-    if governance_only:
+    if governance_only or smoke:
         print("FAIL INFRA HOST-A could not run the governance smoke (carrier=infra; no Mac fallback, not a test result)", file=out)
     return 10
 
@@ -218,13 +227,14 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--project-plan-reader", action="store_true")
     parser.add_argument("--governance", action="store_true", help="add the pod's governance phase to the run")
     parser.add_argument("--governance-only", action="store_true", help="the governance phase alone (the smoke of a reused harness report)")
+    parser.add_argument("--smoke", action="store_true", help="G2305 compatibility alias for governance-only smoke")
     args = parser.parse_args(argv)
     try:
         scope = json.loads(args.scope) if args.scope.strip().startswith("{") else {}
     except ValueError:
         scope = {}
     return run(args.worktree, scope if isinstance(scope, dict) else {}, args.base, args.project_plan_reader,
-               governance=args.governance, governance_only=args.governance_only)
+               governance=args.governance, governance_only=args.governance_only, smoke=args.smoke)
 
 
 if __name__ == "__main__":

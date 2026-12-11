@@ -66,11 +66,19 @@ DEPENDENCY_FILES = tuple(re.compile(p) for p in (
     r"ui2/gradle/verification-metadata\.xml", r"ui2/gradle/wrapper/gradle-wrapper\.properties",
     r"ui2/frontend/package\.json", r"ui2/frontend/package-lock\.json", r"requirements-dev\.txt"))
 STATUSES = ("PASS", "FAIL", "ERROR", "IMAGE_STALE")
-PHASES = ("java", "integration", "vitest", "tsc", "pytest", "governance")
+PHASES = ("java", "integration", "vitest", "tsc", "pytest", "governance", "build", "time_shift")
 # Scope keys beyond the original four (java, tasks, integration, vitest): optional booleans, absent = off. `tsc` is the
 # frontend type check, `pytest` the Python tooling regression, `governance` the project-state and budget tests (PO
 # 2026-12-03: no heavy suite on the Mac). Each has its own env entry in the Job; the template need not list it.
-OPTIONAL_FLAGS = {"tsc": "TEST_TSC", "pytest": "TEST_PYTEST", "governance": "TEST_GOVERNANCE"}
+OPTIONAL_FLAGS = {"tsc": "TEST_TSC", "pytest": "TEST_PYTEST", "governance": "TEST_GOVERNANCE", "build": "TEST_BUILD"}
+# Class 53 (2026-12-11: no check of any kind on the Mac): `build` is the frontend production build (`npm run build`, the
+# harness's frontend_build) as a phase of its own; `time_shift` ({"days": N, "files": ["tests/....test.tsx", ...]}) runs the
+# lane's changed vitest files once more with the clock N days ahead (the harness's time_shift, ship failure class 1).
+TIME_SHIFT_KEY = "time_shift"
+PYTEST_TARGETS_KEY = "pytest_targets"
+TIME_SHIFT_ENV = ("TEST_TIME_SHIFT_DAYS", "TEST_TIME_SHIFT_FILES")
+TIME_SHIFT_FILE = re.compile(r"tests/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
+MAX_TIME_SHIFT_FILES, MAX_TIME_SHIFT_DAYS = 200, 366
 PHASE_KEYS = {"name", "status", "reason", "exit_code", "duration_s", "tests", "failures", "errors", "skipped", "failed"}
 # The one optional key: the java phase's test cases that failed once and passed on the pod's single re-run (never more than
 # MAX_FLAKY per pod; a merged run may carry the sum of its shards).
@@ -100,11 +108,17 @@ class Cancelled(Exception):
 # ---------------------------------------------------------------------------------------------------- pure helpers
 
 def validate_scope(scope):
-    """{java: none|scoped|full, tasks: [...], integration: bool, vitest: bool[, tsc|pytest|governance: bool]} -> the same,
-    or ValueError."""
+    """{java: none|scoped|full, tasks: [...], integration: bool, vitest: bool[, tsc|pytest|governance|build: bool][,
+    time_shift: {days, files}]} -> the same, or ValueError."""
     required = {"java", "tasks", "integration", "vitest"}
-    if not isinstance(scope, dict) or not required <= set(scope) <= required | set(OPTIONAL_FLAGS):
+    if not isinstance(scope, dict) or not required <= set(scope) <= required | set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY}:
         raise ValueError("scope keys")
+    if TIME_SHIFT_KEY in scope:
+        validate_time_shift(scope[TIME_SHIFT_KEY])
+    if PYTEST_TARGETS_KEY in scope:
+        targets = scope[PYTEST_TARGETS_KEY]
+        if not isinstance(targets, list) or not targets or len(targets) > 20 or not all(isinstance(t, str) and t.startswith("tools/tests/") and (t.endswith(".py") or ".py::test_" in t) for t in targets):
+            raise ValueError("pytest targets")
     java, tasks = scope["java"], scope["tasks"]
     if java not in ("none", "scoped", "full") or not isinstance(tasks, list):
         raise ValueError("scope java")
@@ -119,9 +133,25 @@ def validate_scope(scope):
                 raise ValueError("scope task")
     elif tasks:
         raise ValueError("tasks only for a scoped run")
-    if java == "none" and not scope["integration"] and not scope["vitest"] and not any(scope.get(k) for k in OPTIONAL_FLAGS):
+    if java == "none" and not scope["integration"] and not scope["vitest"] and not any(scope.get(k) for k in OPTIONAL_FLAGS) \
+            and TIME_SHIFT_KEY not in scope:
         raise ValueError("empty scope")
     return scope
+
+
+def validate_time_shift(value):
+    """{"days": 1..366, "files": [1..200 distinct ui2/frontend-relative vitest files]} -> the same, or ValueError."""
+    if not isinstance(value, dict) or set(value) != {"days", "files"}:
+        raise ValueError("time_shift keys")
+    days, files = value["days"], value["files"]
+    if type(days) is not int or not 1 <= days <= MAX_TIME_SHIFT_DAYS:
+        raise ValueError("time_shift days")
+    if not isinstance(files, list) or not 0 < len(files) <= MAX_TIME_SHIFT_FILES or len(set(files)) != len(files):
+        raise ValueError("time_shift files")
+    for name in files:
+        if not isinstance(name, str) or not TIME_SHIFT_FILE.fullmatch(name) or ".." in name or "//" in name:
+            raise ValueError("time_shift file")
+    return value
 
 
 def validate_summary(summary):
@@ -215,6 +245,9 @@ def render_job(template, name, image, scope, deadline_s, origin="lane"):
         raise ValueError("template env")
     # The optional phases are always set explicitly (the template need not know them): never inherited from a template.
     optional = {env_name: "1" if scope.get(flag) else "0" for flag, env_name in OPTIONAL_FLAGS.items()}
+    shift = scope.get(TIME_SHIFT_KEY) or {}
+    optional.update(zip(TIME_SHIFT_ENV, (str(shift.get("days", 0)), " ".join(shift.get("files") or []))))
+    optional["TEST_PYTEST_TARGETS"] = " ".join(scope.get(PYTEST_TARGETS_KEY) or [])
     runner["env"] = [e for e in runner["env"] if e["name"] not in optional] + [
         {"name": name_, "value": value} for name_, value in optional.items()]
     if not scope["integration"]:

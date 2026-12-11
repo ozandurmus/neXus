@@ -13,6 +13,10 @@
 #                                              under pytest.ini's testpaths, minus the browser test and the governance files);
 #                                              phase `pytest`, with the image's own interpreter (TEST_PYTHON)
 #   TEST_GOVERNANCE   0 | 1                    the project-state, size-budget and cold-start budget tests (phase `governance`)
+#   TEST_BUILD        0 | 1                    the frontend production build as phase `build` (class 53: the lane harness's
+#                                              frontend_build leaves the Mac); a failed build is a FAIL of that phase
+#   TEST_TIME_SHIFT_DAYS  0 | 1..366           with TEST_TIME_SHIFT_FILES ("tests/a.test.tsx ..."): those vitest files run once
+#   TEST_TIME_SHIFT_FILES                      more with NEXUS_TEST_CLOCK_SHIFT_DAYS set (phase `time_shift`, class 1)
 #   TEST_CPU_LIMIT    whole CPUs of the runner's limit (downward API; optional). Each phase gets an equal share of it:
 #                     Gradle as -Pui2.test.cpuLimit=<share> (one test fork per CPU, ui2/build.gradle.kts), vitest as
 #                     UI2_VITEST_WORKERS=<share> (vite.config.ts). Unset or invalid: Gradle and vitest keep their own rule.
@@ -75,9 +79,20 @@ exec 2>"$scratch/runner-setup.log"
 error_line() { printf 'TESTRUN_SUMMARY {"status":"%s","reason":"%s","phases":[]}\n' "$1" "$2"; }
 
 case "${TEST_JAVA:-none}" in none|scoped|full) ;; *) error_line ERROR bad_scope; exit 2 ;; esac
-for flag in "${TEST_INTEGRATION:-0}" "${TEST_VITEST:-0}" "${TEST_TSC:-0}" "${TEST_PYTEST:-0}" "${TEST_GOVERNANCE:-0}"; do
+for flag in "${TEST_INTEGRATION:-0}" "${TEST_VITEST:-0}" "${TEST_TSC:-0}" "${TEST_PYTEST:-0}" "${TEST_GOVERNANCE:-0}" "${TEST_BUILD:-0}"; do
   case "$flag" in 0|1) ;; *) error_line ERROR bad_scope; exit 2 ;; esac
 done
+shift_files=()
+if [ "${TEST_TIME_SHIFT_DAYS:-0}" != 0 ]; then
+  [[ "${TEST_TIME_SHIFT_DAYS}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$TEST_TIME_SHIFT_DAYS" -le 366 ] || { error_line ERROR bad_scope; exit 2; }
+  for file in ${TEST_TIME_SHIFT_FILES:-}; do
+    if [[ ! "$file" =~ ^tests/[A-Za-z0-9_./-]+\.test\.tsx?$ ]] || [[ "$file" == *..* ]]; then
+      error_line ERROR bad_scope; exit 2
+    fi
+    shift_files+=("$file")
+  done
+  [ "${#shift_files[@]}" -gt 0 ] || { error_line ERROR bad_scope; exit 2; }
+fi
 tasks=()
 if [ "${TEST_JAVA:-none}" = scoped ]; then
   for task in ${TEST_GRADLE_TASKS:-}; do
@@ -105,6 +120,7 @@ concurrent=0
 [ "${#tasks[@]}" -gt 0 ] && concurrent=$((concurrent + 1))
 [ "${TEST_INTEGRATION:-0}" = 1 ] && concurrent=$((concurrent + 1))
 [ "${TEST_VITEST:-0}" = 1 ] && concurrent=$((concurrent + 1))
+[ "${#shift_files[@]}" -gt 0 ] && concurrent=$((concurrent + 1))
 [ "${TEST_PYTEST:-0}" = 1 ] && concurrent=$((concurrent + 1))
 cpu_share=""
 if [[ "${TEST_CPU_LIMIT:-}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$concurrent" -gt 0 ]; then
@@ -183,14 +199,23 @@ fi
 
 # Which phases package :service (its processResources reads frontend/dist): :service:test, every full run, integration.
 needs_bundle=0
+[ "${TEST_BUILD:-0}" = 1 ] && needs_bundle=1
 [ "${TEST_JAVA:-none}" = full ] && needs_bundle=1
 [ "${TEST_INTEGRATION:-0}" = 1 ] && needs_bundle=1
 for task in ${tasks[@]+"${tasks[@]}"}; do
   [ "$task" = :service:test ] && needs_bundle=1
 done
+rm -f "$scratch"/phase-*.res
 if [ "$needs_bundle" = 1 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
-  if ! in_dir "$ui2/frontend" npm run build >"$scratch/frontend.log" 2>&1 </dev/null; then
+  build_start=$(date +%s)
+  build_rc=0
+  in_dir "$ui2/frontend" npm run build >"$scratch/frontend.log" 2>&1 </dev/null || build_rc=$?
+  if [ "${TEST_BUILD:-0}" = 1 ]; then
+    printf 'build=%s:%s:none:%s\n' "$build_rc" "$(( $(date +%s) - build_start ))" "$scratch/frontend.log" >"$scratch/phase-build.res"
+    # Asked for as a phase: a failed build is that phase's FAIL (nothing that needs the bundle can run after it).
+    [ "$build_rc" = 0 ] || { java "$summary_java" "$(cat "$scratch/phase-build.res")"; exit $?; }
+  elif [ "$build_rc" != 0 ]; then
     error_line ERROR frontend_build
     exit 2
   fi
@@ -268,7 +293,6 @@ rerun_flaky_java() {
   printf 'java=0:%s:none:%s\n' "$(( secs + $(date +%s) - started ))" "$paths" >"$res"
 }
 
-rm -f "$scratch"/phase-*.res
 if [ "${#tasks[@]}" -gt 0 ]; then
   java_dirs=()
   for module in "$ui2"/*/build.gradle.kts; do
@@ -288,6 +312,12 @@ if [ "${TEST_VITEST:-0}" = 1 ]; then
     in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} ./node_modules/.bin/vitest run --reporter=junit \
     --outputFile="$results/vitest-junit.xml" &
 fi
+if [ "${#shift_files[@]}" -gt 0 ]; then
+  [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
+  run_phase time_shift "$scratch/time-shift.log" "$results/time-shift-junit.xml" -- \
+    in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} NEXUS_TEST_CLOCK_SHIFT_DAYS="$TEST_TIME_SHIFT_DAYS" \
+    ./node_modules/.bin/vitest run --reporter=junit --outputFile="$results/time-shift-junit.xml" "${shift_files[@]}" &
+fi
 if [ "${TEST_TSC:-0}" = 1 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
   # The compiler log is the phase's report (TestRunSummary reads diagnostic lines only); --pretty false keeps one plain
@@ -301,18 +331,23 @@ if [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
     "${governance_files[@]}" &
 fi
 if [ "${TEST_PYTEST:-0}" = 1 ]; then
+  if [ -n "${TEST_PYTEST_TARGETS:-}" ]; then
+    pytest_targets=( $TEST_PYTEST_TARGETS )
+  else
+    pytest_targets=(tools/tests)
+  fi
   ignores=()
   for file in tools/tests/test_orchestrator_dashboard_browser.py "${governance_files[@]}"; do ignores+=("--ignore=$file"); done
   run_phase pytest "$scratch/pytest.log" "$results/pytest-junit.xml" -- \
     in_dir "$workspace" env "${py_unset[@]}" PATH="$py_path" HOME="$scratch/home" TMPDIR="$py_tmp" GIT_CONFIG_GLOBAL="$scratch/gitconfig" PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" -n "${cpu_share:-2}" --dist worksteal \
-    --junitxml="$results/pytest-junit.xml" "${ignores[@]}" &
+    --junitxml="$results/pytest-junit.xml" "${ignores[@]}" "${pytest_targets[@]}" &
 fi
 wait
 rm -f "$scratch/flaky-java.txt"
 rerun_flaky_java
 flaky_arg=()
 [ -s "$scratch/flaky-java.txt" ] && flaky_arg=("--flaky=$scratch/flaky-java.txt")
-for name in java integration vitest tsc pytest governance; do
+for name in java integration vitest tsc pytest governance build time_shift; do
   if [ -f "$scratch/phase-$name.res" ]; then phases+=("$(cat "$scratch/phase-$name.res")"); fi
 done
 [ "${#phases[@]}" -gt 0 ] || { error_line ERROR empty_scope; exit 2; }
