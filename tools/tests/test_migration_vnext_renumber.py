@@ -134,8 +134,8 @@ def test_check_none_is_the_main_branch_gate(repo, capsys):
 
 def test_old_lanes_keep_working_with_reserve_migration():
     # reserve-migration.sh only counts V<digits>__ names, so a V_NEXT file never moves its numbers.
-    script = (ROOT / "tools/delivery/ops/reserve-migration.sh").read_text()
-    assert "grep -oE '/V[0-9]+__'" in script
+    script = (ROOT / "tools/delivery/ops/reservation.py").read_text()
+    assert 'r"/V(\\d+)__"' in script
     listing = "x/V_NEXT__policy_one.sql\nx/V7__a.sql\n"
     done = subprocess.run(["grep", "-oE", "/V[0-9]+__"], input=listing, capture_output=True, text=True)
     assert done.stdout.split() == ["/V7__"]
