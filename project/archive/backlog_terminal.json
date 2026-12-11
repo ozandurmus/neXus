@@ -738,6 +738,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "ui_design_language_v2__operations_stat_strip",
+      "category": "ui2",
+      "title": "Operations stat strip on Jobs and Device health - done when both tabs show the 40 px single-line strip of UI design language v2 section 12 and the four-card grids are gone",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }
