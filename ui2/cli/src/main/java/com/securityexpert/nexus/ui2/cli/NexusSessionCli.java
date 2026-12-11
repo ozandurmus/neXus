@@ -169,8 +169,8 @@ final class NexusSessionCli {
         System.out.println("  change-feed-settings                           Changes screen settings: stale-read window, default range, longest range, failed-read look-back");
         System.out.println("  change-feed-settings-set <key>=N|default ...   security_admin (audited), any subset: stale_after_hours 6-720 (default 48), default_range_hours 1-168 (24),");
         System.out.println("                                                 max_range_days 1-31 (31), failure_lookback_days 1-31 (7); the default range may not exceed the longest range");
-        System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14) and after how many days without a hit a rule counts as unused (1 to 3650, default 90)");
-        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default   security_admin (audited); either key or both; default sets 14 and 90 days");
+        System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14), after how many days without a hit a rule counts as unused (1 to 3650, default 90), after how many hours a stored policy snapshot counts as stale (1 to 168, default 24) and after how many days as old (1 to 90, default 7)");
+        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default   security_admin (audited); any subset of the four keys; default sets 14 days, 90 days, 24 hours and 7 days; old (days x 24) must exceed stale (hours)");
         OverviewAttentionSettingsCli.printUsage();
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
@@ -486,7 +486,7 @@ final class NexusSessionCli {
                 case "overview-attention-settings", "overview-attention-settings-set" -> new OverviewAttentionSettingsCli(this).run(args);
                 case "policy-schedule-settings" -> print(call("GET", POLICY_SCHEDULE_SETTINGS, null));
                 case "policy-schedule-settings-set" -> {
-                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default");
+                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default");
                     yield print(call("PUT", POLICY_SCHEDULE_SETTINGS, policyScheduleSettingsBody(args)));
                 }
                 case "snmp-polling" -> print(call("GET", SNMP_POLLING, null));
@@ -1289,24 +1289,34 @@ final class NexusSessionCli {
     static final int POLICY_SCHEDULE_DEFAULT_DAYS = 14;
     /** The default "unused for N days" threshold the service declares ({@code unused_default_days}). */
     static final int POLICY_UNUSED_DEFAULT_DAYS = 90;
+    /** The default snapshot freshness thresholds the service declares: stale after 24 hours, old after 7 days. */
+    static final int POLICY_SNAPSHOT_STALE_DEFAULT_HOURS = 24, POLICY_SNAPSHOT_OLD_DEFAULT_DAYS = 7;
 
     /**
-     * {@code policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default}: either key or both, each once;
-     * a run of digits is a JSON number, {@code default} sends the default (14 and 90 days), any other value is sent as a string
-     * and refused by the service with the allowed range in its words (1 to 90 and 1 to 3650). Any other key, a repeated key or
-     * no key is usage, never a call.
+     * {@code policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default
+     * snapshot_old_days=N|default}: any subset of the four keys, each once; a run of digits is a JSON number, {@code default}
+     * sends the default (14 days, 90 days, 24 hours, 7 days), any other value is sent as a string and refused by the service
+     * with the allowed range in its words (1 to 90, 1 to 3650, 1 to 168 and 1 to 90). Any other key, a repeated key or no key is
+     * usage, never a call.
      */
+    private static final java.util.Set<String> POLICY_SCHEDULE_KEYS = java.util.Set.of("expiring_horizon_days", "unused_days", "snapshot_stale_hours", "snapshot_old_days");
+
     static String policyScheduleSettingsBody(String[] args) {
-        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default and/or unused_days=N|default";
-        if (args.length < 2 || args.length > 3) throw new UsageException(usage);
+        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default and/or unused_days=N|default and/or snapshot_stale_hours=N|default and/or snapshot_old_days=N|default";
+        if (args.length < 2 || args.length > 5) throw new UsageException(usage);
         java.util.LinkedHashMap<String, String> typed = new java.util.LinkedHashMap<>();
         for (int i = 1; i < args.length; i++) {
             int eq = args[i].indexOf('=');
             String key = eq > 0 ? args[i].substring(0, eq) : "";
-            if (!key.equals("expiring_horizon_days") && !key.equals("unused_days")) throw new UsageException(usage + ", got: " + args[i]);
+            if (!POLICY_SCHEDULE_KEYS.contains(key)) throw new UsageException(usage + ", got: " + args[i]);
             if (typed.containsKey(key)) throw new UsageException(usage + ", " + key + " given twice");
             String value = args[i].substring(eq + 1).strip();
-            int fallback = key.equals("unused_days") ? POLICY_UNUSED_DEFAULT_DAYS : POLICY_SCHEDULE_DEFAULT_DAYS;
+            int fallback = switch (key) {
+                case "unused_days" -> POLICY_UNUSED_DEFAULT_DAYS;
+                case "snapshot_stale_hours" -> POLICY_SNAPSHOT_STALE_DEFAULT_HOURS;
+                case "snapshot_old_days" -> POLICY_SNAPSHOT_OLD_DEFAULT_DAYS;
+                default -> POLICY_SCHEDULE_DEFAULT_DAYS;
+            };
             typed.put(key, value.equals("default") ? String.valueOf(fallback) : value.matches("[0-9]{1,9}") ? value : "\"" + escape(value) + "\"");
         }
         StringBuilder body = new StringBuilder("{");
