@@ -181,6 +181,7 @@
     "overview_attention__failover_incident_and_ended_schedule": "java_feature",
     "failover_controlled_execution__run_release_incident_fgt_pan": "java_feature",
     "policy_schedule_objects__objects_tab_recurring_state": "java_feature",
+    "policy_schedule_objects__trace_rule_time_state": "java_feature",
     "ui_shell_search__screens_from_nav_model": "java_feature",
     "change_tracking__backup_deviation_window_setting": "java_feature",
     "notification__config_feed_and_mark_read": "java_feature",

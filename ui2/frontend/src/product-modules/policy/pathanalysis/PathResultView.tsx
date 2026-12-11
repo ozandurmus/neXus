@@ -6,7 +6,7 @@ import Collapse from "@mui/material/Collapse";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import type { PathBranch, PathHop, PathResult, PathReturnHop, PathRoute, PathSecurity, PathTuple, PathValidation, TopologySnapshotView } from "../../../auth/adminApi";
+import type { PathBranch, PathHop, PathResult, PathReturnHop, PathRule, PathRoute, PathSecurity, PathTuple, PathValidation, TopologySnapshotView } from "../../../auth/adminApi";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { VendorBadge } from "../../../ui-kit/States";
 import { PillRow, StatusPill } from "../../../ui-kit/StatusPill";
@@ -24,7 +24,7 @@ import {
 } from "./PathDiagram";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { VERDICT_SENTENCE, branchEndCode, dependsOn, explain, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
+import { VERDICT_SENTENCE, branchEndCode, dependsOn, explain, ruleLabel, ruleTimeLine, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 export {
@@ -206,6 +206,7 @@ function HopPointer({ label, result, branchId, hopIndex }: { readonly label: str
       {hop ? <> on <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>{hop.node_id}</Box></> : null}
       {hop ? ` · ${explain(hop.verdict_reason)}` : null}
       {rule && hop?.verdict !== "UNKNOWN" ? ` · rule ${ruleLabel(rule)}` : null}
+      {rule && hop?.verdict !== "UNKNOWN" ? <RuleTime rule={rule} asOf={hop?.skipped_expired_as_of} testId={`hop-${hopIndex}-pointer-rule-time`} inline /> : null}
     </Typography>
   );
 }
@@ -316,10 +317,10 @@ export function HopCard({
                 : <Muted>{explain(hop.nat.nat_reason)}</Muted>}
         </Fact>
         <Fact label={hop.post_nat_security ? "Rule (pre-NAT address)" : "Matched rule"}>
-          <SecurityText security={hop.security} stale={stale} />
+          <SecurityText security={hop.security} stale={stale} asOf={hop.skipped_expired_as_of} testPrefix={`hop-${hop.hop_index}`} />
         </Fact>
         {hop.post_nat_security && (
-          <Fact label="Rule (post-NAT address)"><SecurityText security={hop.post_nat_security} stale={stale} /></Fact>
+          <Fact label="Rule (post-NAT address)"><SecurityText security={hop.post_nat_security} stale={stale} asOf={hop.skipped_expired_as_of} testPrefix={`hop-${hop.hop_index}-post-nat`} /></Fact>
         )}
         <Fact label="Context">
           {hop.context}{hop.routing_context ? ` · ${hop.routing_context}` : ""}
@@ -392,7 +393,17 @@ function SkippedExpired({ hop }: { readonly hop: PathHop }) {
   );
 }
 
-function SecurityText({ security, stale }: { readonly security: PathSecurity | null; readonly stale: boolean }) {
+/** The time state of one rule the trace names, in the Policy lookup's words and at the instant the hop's evaluation used; nothing for a rule with no time limit. */
+function RuleTime({ rule, asOf, testId, inline = false }: { readonly rule: PathRule; readonly asOf: string | null | undefined; readonly testId: string; readonly inline?: boolean }) {
+  const line = ruleTimeLine(rule, asOf);
+  if (!line) return null;
+  return (
+    <Typography component="span" variant="body2" data-testid={testId} data-time-status={rule.time_status}
+      sx={{ color: m3.onSurfaceVar, display: inline ? "inline" : "block" }}>{inline ? ` · ${line}` : line}</Typography>
+  );
+}
+
+function SecurityText({ security, stale, asOf, testPrefix }: { readonly security: PathSecurity | null; readonly stale: boolean; readonly asOf: string | null | undefined; readonly testPrefix: string }) {
   if (!security) return <Muted>Not evaluated</Muted>;
   const rule = security.deciding_rule;
   const withheld = ruleWithheld(security.security_verdict, rule);
@@ -403,9 +414,12 @@ function SecurityText({ security, stale }: { readonly security: PathSecurity | n
         {stale ? <Box component="span" sx={{ ml: 1, color: m3.onSurfaceVar }}>last known, context only</Box> : null}
       </Box>
       {rule ? (
-        <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>
-          {security.security_verdict === "UNKNOWN" ? "First proven match after uncertainty: " : ""}{ruleLabel(rule)}
-        </Box>
+        <>
+          <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>
+            {security.security_verdict === "UNKNOWN" ? "First proven match after uncertainty: " : ""}{ruleLabel(rule)}
+          </Box>
+          <RuleTime rule={rule} asOf={asOf} testId={`${testPrefix}-rule-time`} />
+        </>
       ) : withheld ? (
         <Box component="span" data-testid="rule-withheld" sx={{ color: m3.onSurfaceVar, fontStyle: "italic" }}>Rule withheld</Box>
       ) : null}
@@ -415,6 +429,7 @@ function SecurityText({ security, stale }: { readonly security: PathSecurity | n
       {security.undecidable_rules.map((r, i) => (
         <Typography key={`${r.rule_id ?? i}`} component="span" variant="body2" sx={{ color: m3.onSurfaceVar }}>
           UNKNOWN: rule {ruleLabel(r)} could match{r.lookup_reason ? ` (${explain(r.lookup_reason)})` : ""}.
+          <RuleTime rule={r} asOf={asOf} testId={`${testPrefix}-rule-time-could-match-${i}`} inline />
         </Typography>
       ))}
     </Stack>

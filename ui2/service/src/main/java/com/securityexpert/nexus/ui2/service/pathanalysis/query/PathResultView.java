@@ -245,7 +245,16 @@ public final class PathResultView {
         return out;
     }
 
-    /** Rule identity as the rule engine reports it, renamed onto the advice's rule keys; other fields are dropped. */
+    /** The closed words of a stamped rule time state; the lookup stamps nothing on a rule with no time limit ("always"). */
+    private static final java.util.Set<String> TIME_STATUS_WORDS = java.util.Set.of("active", "upcoming", "expired", "unknown");
+    static final String TIMEZONE_UNKNOWN = "TIMEZONE_UNKNOWN";
+
+    /**
+     * Rule identity as the rule engine reports it, renamed onto the advice's rule keys, plus the time state the lookup stamped on
+     * the row ({@code time_status}, {@code expiring}, {@code time_status_reason}); other fields (the schedules themselves) are dropped.
+     * A rule with no time limit carries no time key. The state is copied as stamped, never recomputed and never read from a clock here;
+     * a status word outside the closed set is carried as {@code unknown}, never as a state it did not prove.
+     */
     static Map<String, Object> rule(Map<String, Object> r, boolean ruleIdentity) {
         Map<String, Object> m = new LinkedHashMap<>();
         if (ruleIdentity) {
@@ -260,6 +269,11 @@ public final class PathResultView {
         m.put("action", text(r.get("action")));
         Optional.ofNullable(text(r.get("lookupReason"))).ifPresent(v -> m.put("lookup_reason", v));
         Optional.ofNullable(text(r.get("pathReason"))).ifPresent(v -> m.put("path_reason", v));
+        if (r.get("timeStatus") instanceof String status && !status.equals("always")) {
+            m.put("time_status", TIME_STATUS_WORDS.contains(status) ? status : "unknown");
+            m.put("expiring", Boolean.TRUE.equals(r.get("expiring")));
+            if (TIMEZONE_UNKNOWN.equals(r.get("timeStatusReason"))) m.put("time_status_reason", TIMEZONE_UNKNOWN);
+        }
         return m;
     }
 
