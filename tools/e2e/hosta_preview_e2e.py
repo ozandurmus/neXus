@@ -619,9 +619,9 @@ def wait_job(namespace, name, timeout=1800):
 # therefore reused only when the same instruction runs on a byte-identical chain from the same pinned base; any
 # changed file in a COPY changes that layer's key and every key after it. The cache repository is in the same
 # cluster-local registry, behind the same access control, as the images themselves.
-# The 12 h TTL bounds how old a reused layer may be. It matters for the runtime OS package update step
-# (PO_DECISION_RECORD_2026_11_18_RUNTIME_PACKAGE_UPDATE.md): that RUN step's key does not change when Red Hat
-# publishes a fix, so it is re-run at least every 12 h; the security gate scans every deployed image regardless.
+# The cache TTL bounds how old a reused layer may be. It also applies to the runtime OS package update step
+# (PO_DECISION_RECORD_2026_11_18_RUNTIME_PACKAGE_UPDATE.md), whose PACKAGE_UPDATE_DATE ARG busts that RUN daily;
+# the security gate scans every deployed image regardless.
 KANIKO_CACHE_REPO = hosta_e2e_image.KANIKO_CACHE_REPO
 KANIKO_CACHE_TTL = hosta_e2e_image.KANIKO_CACHE_TTL
 kaniko_cache_args = hosta_e2e_image.kaniko_cache_args

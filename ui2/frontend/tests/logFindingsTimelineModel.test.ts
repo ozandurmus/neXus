@@ -113,6 +113,18 @@ describe("logFindingsTimelineModel", () => {
     expect(l.summary).not.toMatch(/expected|healthy|\bOK\b/i);
   });
 
+  it("titles an unparsed window with the limit in force for both stored reason words, and keeps the word without a number when the server sends none", () => {
+    const sentence = "more than 3 % of the window's lines could not be read";
+    const t = build([], coverage({ windows: [
+      { ...window(TODAY, "UNPARSED_HIGH"), reason: "UNPARSED_OVER_5_PERCENT", reason_sentence: sentence },
+      { ...window(TODAY, "UNPARSED_HIGH"), reason: "UNPARSED_OVER_LIMIT", reason_sentence: sentence },
+      { ...window(TODAY, "UNPARSED_HIGH"), reason: "CHUNK_UNREADABLE", reason_sentence: null },
+    ] }));
+    const titles = lane(t, TODAY).sources[0].cells.map((c) => c.title);
+    expect(titles).toEqual([`UNKNOWN: ${sentence}`, `UNKNOWN: ${sentence}`, "UNKNOWN: too many lines could not be read"]);
+    expect(titles.join(" ")).not.toContain("5 %");
+  });
+
   it("counts what it cannot draw: unreadable times and days outside the seven", () => {
     const cov = coverage({ windows: [window("2026-11-10", "EVALUATED")], boot_anchors: [{ at: "not a time", day: "x" }, { at: "2026-11-01T01:00:00", day: "2026-11-01" }] });
     const t = build([finding({ window_start: "garbage" }), finding({ finding_id: "d".repeat(32), window_start: "2026-11-02T01:00:00", window_end: "2026-11-02T02:00:00" })], cov);

@@ -801,6 +801,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_26_POLICY_CHANGE_EVENT_TRIGGER.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_tuning__unparsed_share_setting",
+      "category": "engineering",
+      "title": "Log detection: the unparsed-lines share that makes a window UNPARSED_HIGH is an audited operator setting (default 5 %)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

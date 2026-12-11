@@ -421,6 +421,8 @@ class AuditRedactionPolicyTest {
             "log_detection_settings.budget_p95_device_week", "log_detection_settings.budget_fleet_day",
             // log_detection_settings (the fleet finding spread migration): one whole number of days, 1 to 7
             "log_detection_settings.fleet_finding_spread_days",
+            // log_detection_settings (V383): the unparsed share limit, one whole number of basis points of lines, 100 to 5000
+            "log_detection_settings.unparsed_share_bp",
             // rou_ledger_settings (V342): the one settings row; two limits (counts), a timestamp and the opaque actor
             // fingerprint of the writer (same classification as log_detection_settings)
             "rou_ledger_settings.settings_id", "rou_ledger_settings.max_rows", "rou_ledger_settings.max_bytes",

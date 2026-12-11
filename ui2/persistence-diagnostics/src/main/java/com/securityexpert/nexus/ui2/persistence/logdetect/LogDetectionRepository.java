@@ -17,22 +17,27 @@ public interface LogDetectionRepository {
     /**
      * The tuning numbers (V340): the fleet finding device threshold and the three alert budget targets of design section 7.2;
      * plus the fleet finding first-seen spread in days (the migration of 2026-12-09, PO rule 2026-12-02 "configurable, not
-     * constant"). Operator settings with the contract defaults; the budget is a tuning target and a release gate, not a
+     * constant") and the share of unparsed lines that makes a window UNPARSED_HIGH (V383, basis points). Operator settings with the contract defaults; the budget is a tuning target and a release gate, not a
      * runtime filter.
      */
     record Tuning(int fleetFindingMinDevices, int budgetMedianDeviceWeek, int budgetP95DeviceWeek, int budgetFleetDay,
-            int fleetFindingSpreadDays) {
+            int fleetFindingSpreadDays, int unparsedShareBp) {
         public static final int DEFAULT_FLEET_FINDING_MIN_DEVICES = 3;
         public static final int DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK = 1;
         public static final int DEFAULT_BUDGET_P95_DEVICE_WEEK = 5;
         public static final int DEFAULT_BUDGET_FLEET_DAY = 20;
         /** First-seen days of one fleet finding at most this many days apart; 1 is today's "within 24 hours" reading. */
         public static final int DEFAULT_FLEET_FINDING_SPREAD_DAYS = 1;
+        /** Basis points of a window's lines: more unparsed lines than this share make the window UNPARSED_HIGH (500 = 5 %, PROVISIONAL, design 7.4). */
+        public static final int DEFAULT_UNPARSED_SHARE_BP = 500;
         public static final int MIN_FLEET_FINDING_MIN_DEVICES = 2;
         public static final int MAX_FLEET_FINDING_MIN_DEVICES = 50;
         /** The data is per device-local day: one day is the finest grain, seven the longest plausible staged rollout. */
         public static final int MIN_FLEET_FINDING_SPREAD_DAYS = 1;
         public static final int MAX_FLEET_FINDING_SPREAD_DAYS = 7;
+        /** Engineering range 1 % to 50 % of lines, not a policy limit: the screen warns about the rest. */
+        public static final int MIN_UNPARSED_SHARE_BP = 100;
+        public static final int MAX_UNPARSED_SHARE_BP = 5000;
         public static final int MIN_BUDGET_MEDIAN_DEVICE_WEEK = 1;
         public static final int MAX_BUDGET_MEDIAN_DEVICE_WEEK = 20;
         public static final int MIN_BUDGET_P95_DEVICE_WEEK = 1;
@@ -40,7 +45,17 @@ public interface LogDetectionRepository {
         public static final int MIN_BUDGET_FLEET_DAY = 1;
         public static final int MAX_BUDGET_FLEET_DAY = 500;
         public static final Tuning DEFAULTS = new Tuning(DEFAULT_FLEET_FINDING_MIN_DEVICES, DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK,
-                DEFAULT_BUDGET_P95_DEVICE_WEEK, DEFAULT_BUDGET_FLEET_DAY, DEFAULT_FLEET_FINDING_SPREAD_DAYS);
+                DEFAULT_BUDGET_P95_DEVICE_WEEK, DEFAULT_BUDGET_FLEET_DAY, DEFAULT_FLEET_FINDING_SPREAD_DAYS, DEFAULT_UNPARSED_SHARE_BP);
+
+        /** The unparsed share limit as a fraction of lines (500 basis points = 0.05). */
+        public double unparsedShareLimit() {
+            return unparsedShareBp / 10000.0;
+        }
+
+        /** Whether the unparsed share limit differs from its contract default (an operator changed it). */
+        public boolean unparsedShareIsOperatorSet() {
+            return unparsedShareBp != DEFAULT_UNPARSED_SHARE_BP;
+        }
 
         /** Whether the fleet finding threshold differs from its contract default (an operator changed it). */
         public boolean fleetThresholdIsOperatorSet() {

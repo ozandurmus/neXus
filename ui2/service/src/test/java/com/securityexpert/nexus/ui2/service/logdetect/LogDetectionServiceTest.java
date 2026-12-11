@@ -21,6 +21,8 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.IndexState;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PendingChunk;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning;
 import com.securityexpert.nexus.ui2.service.logdetect.LogDetectionService.PassSummary;
 import com.securityexpert.nexus.ui2.service.systemlog.SystemLogReadFixture;
 
@@ -45,7 +47,7 @@ class LogDetectionServiceTest {
     }
 
     /** A repository that refuses what the database refuses (the key CHECK) and can be told to fail for a chunk. */
-    private static final class StrictRepository extends InMemoryLogDetectionRepository {
+    private static class StrictRepository extends InMemoryLogDetectionRepository {
         Set<String> failStore = Set.of();
         boolean failStateWrite;
         /** When true, storing a finding fails like a lost connection or a refused CHECK during evaluation. */
@@ -123,6 +125,56 @@ class LogDetectionServiceTest {
         var failed = repo.coverage.get("FW-TANGO-04|cp_messages|job-c-bad");
         assertEquals("UNPARSED_HIGH", failed.state(), "an unreadable window is UNKNOWN to the reader, never evaluated");
         assertEquals("CHUNK_UNREADABLE", failed.reason());
+    }
+
+    /** A chunk of 100 lines of which {@code unparsed} carry no readable device-local time. */
+    private static byte[] chunkWithUnparsed(int unparsed) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 100 - unparsed; i++) text.append(line(i % 50, "kernel: routine message " + i));
+        for (int i = 0; i < unparsed; i++) text.append("no readable time on this line ").append(i).append('\n');
+        return SystemLogReadFixture.bytes(text.toString());
+    }
+
+    private static StrictRepository oneChunkWithFourPercentUnparsed(Path dir, int limitBp) throws Exception {
+        var fixture = new SystemLogReadFixture(java.nio.file.Files.createDirectories(dir.resolve("limit-" + limitBp)));
+        fixture.chunk("c-share", chunkWithUnparsed(4));
+        var repo = new StrictRepository();
+        repo.settings = new Settings(true, null, null, null, false, false, new Tuning(3, 1, 5, 20, 1, limitBp));
+        repo.pending.add(pending("c-share", "FW-TANGO-04"));
+        service(repo, fixture).runOnce(10, Duration.ofMinutes(1));
+        return repo;
+    }
+
+    @Test
+    void theUnparsedShareLimitOfTheSettingsRowDecidesTheCoverageOfAWindow(@TempDir Path dir) throws Exception {
+        var defaultRun = oneChunkWithFourPercentUnparsed(dir, 500);
+        assertEquals(4L, defaultRun.states.get("c-share").unparsed());
+        var atDefault = defaultRun.coverage.get("FW-TANGO-04|cp_messages|job-c-share");
+        assertEquals("NOT_EVALUABLE", atDefault.state(), "4 % unparsed at the default 5 % is evaluated (the history tier decides the word)");
+        var atThree = oneChunkWithFourPercentUnparsed(dir, 300).coverage.get("FW-TANGO-04|cp_messages|job-c-share");
+        assertEquals("UNPARSED_HIGH", atThree.state());
+        assertEquals("UNPARSED_OVER_LIMIT", atThree.reason());
+    }
+
+    @Test
+    void aSettingsRowThatCannotBeReadDuringThePassFallsBackToTheDefaultLimitAndTheCoverageStillIsWritten(@TempDir Path dir) throws Exception {
+        var fixture = new SystemLogReadFixture(dir);
+        fixture.chunk("c-share", chunkWithUnparsed(4));
+        // the first read (the switch) works, the second (the limit of this pass) fails
+        var repo = new StrictRepository() {
+            int reads;
+
+            @Override
+            public Settings settings() {
+                if (++reads == 2) throw new IllegalStateException("settings read failed (synthetic)");
+                return super.settings();
+            }
+        };
+        repo.pending.add(pending("c-share", "FW-TANGO-04"));
+        PassSummary pass = service(repo, fixture).runOnce(10, Duration.ofMinutes(1));
+        assertTrue(pass.ran());
+        assertEquals(1, pass.coverageRows(), "the pass is not failed by the unreadable limit");
+        assertEquals("NOT_EVALUABLE", repo.coverage.get("FW-TANGO-04|cp_messages|job-c-share").state(), "the default 5 % applied");
     }
 
     @Test

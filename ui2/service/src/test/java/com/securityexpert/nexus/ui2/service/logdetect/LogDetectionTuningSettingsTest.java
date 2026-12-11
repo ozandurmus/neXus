@@ -98,12 +98,14 @@ class LogDetectionTuningSettingsTest {
         assertEquals(5, s.get("budget_p95_device_week"));
         assertEquals(20, s.get("budget_fleet_day"));
         assertEquals(1, s.get("fleet_finding_spread_days"));
+        assertEquals(500, s.get("unparsed_share_bp"), "the shipped 5 % is the default");
         Map<String, Object> limits = map(s.get("tuning_limits"));
         assertEquals(Map.of("default", 3, "min", 2, "max", 50), limits.get("fleet_finding_min_devices"));
         assertEquals(Map.of("default", 1, "min", 1, "max", 20), limits.get("budget_median_device_week"));
         assertEquals(Map.of("default", 5, "min", 1, "max", 50), limits.get("budget_p95_device_week"));
         assertEquals(Map.of("default", 20, "min", 1, "max", 500), limits.get("budget_fleet_day"));
         assertEquals(Map.of("default", 1, "min", 1, "max", 7), limits.get("fleet_finding_spread_days"));
+        assertEquals(Map.of("default", 500, "min", 100, "max", 5000), limits.get("unparsed_share_bp"));
     }
 
     @Test
@@ -123,7 +125,7 @@ class LogDetectionTuningSettingsTest {
         findings("FW-TANGO-04", 6); // all today: p95 device-week 6, fleet day 6
         assertEquals(false, service.budget().body().get("within_budget"), "p95 6 > the default 5");
         repo.settings = new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings(true, null, null, null, false,
-                false, new Tuning(3, 1, 6, 20, 1));
+                false, new Tuning(3, 1, 6, 20, 1, 500));
         assertEquals(false, service.budget().body().get("within_budget"), "inside the cache time the old targets stand");
         clock.advance(Duration.ofSeconds(61));
         var body = service.budget().body();
@@ -131,7 +133,7 @@ class LogDetectionTuningSettingsTest {
         assertEquals(6, map(body.get("budget")).get("p95_device_week"));
         assertEquals("OPERATOR", map(body.get("budget")).get("source"));
         repo.settings = new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings(true, null, null, null, false,
-                false, new Tuning(3, 1, 5, 5, 1));
+                false, new Tuning(3, 1, 5, 5, 1, 500));
         clock.advance(Duration.ofSeconds(61));
         assertEquals(false, service.budget().body().get("within_budget"), "fleet day 6 > the stored 5");
     }
@@ -140,7 +142,7 @@ class LogDetectionTuningSettingsTest {
     void aFailingReadFallsBackToTheDefaultsAndFlagsDefault() {
         windows("FW-TANGO-04");
         repo.settings = new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings(true, null, null, null, false,
-                false, new Tuning(3, 2, 9, 40, 1));
+                false, new Tuning(3, 2, 9, 40, 1, 500));
         repo.failNextSettingsReads = 1;
         Map<String, Object> budget = map(service.budget().body().get("budget"));
         assertEquals(5, budget.get("p95_device_week"));
@@ -164,7 +166,8 @@ class LogDetectionTuningSettingsTest {
     void everyRangeEdgeIsAcceptedAndOneOutsideEachEdgeIsRefusedWithTheRangeNotTheInput() {
         Object[][] edges = {
                 {"fleet_finding_min_devices", 2, 50}, {"budget_median_device_week", 1, 20},
-                {"budget_p95_device_week", 1, 50}, {"budget_fleet_day", 1, 500}, {"fleet_finding_spread_days", 1, 7}};
+                {"budget_p95_device_week", 1, 50}, {"budget_fleet_day", 1, 500}, {"fleet_finding_spread_days", 1, 7},
+                {"unparsed_share_bp", 100, 5000}};
         for (Object[] e : edges) {
             String key = (String) e[0];
             int min = (Integer) e[1];
@@ -238,7 +241,7 @@ class LogDetectionTuningSettingsTest {
         var ok = service.updateSettings("actor-2", body("fleet_finding_min_devices", 2, "budget_fleet_day", 40));
         assertTrue(ok.isOk());
         assertEquals("actor-2", repo.settings.updatedBy());
-        assertEquals(new Tuning(2, 1, 5, 40, 1), repo.settings.tuning());
+        assertEquals(new Tuning(2, 1, 5, 40, 1, 500), repo.settings.tuning());
         assertEquals(true, ok.body().get("enabled"));
         assertEquals(true, ok.body().get("notify_critical"));
         assertEquals(2, ok.body().get("fleet_finding_min_devices"));
@@ -261,7 +264,7 @@ class LogDetectionTuningSettingsTest {
         var ok = service.updateSettings("actor-1", body("fleet_finding_spread_days", 3));
         assertTrue(ok.isOk());
         assertEquals(3, ok.body().get("fleet_finding_spread_days"));
-        assertEquals(new Tuning(3, 1, 5, 20, 3), repo.settings.tuning(), "only the spread moved");
+        assertEquals(new Tuning(3, 1, 5, 20, 3, 500), repo.settings.tuning(), "only the spread moved");
         assertEquals("actor-1", repo.settings.updatedBy());
         var before = repo.settings;
         assertTrue(service.updateSettings("actor-2", body("fleet_finding_spread_days", 3)).isOk());
@@ -289,13 +292,72 @@ class LogDetectionTuningSettingsTest {
         // and with all five keys valid the whole body is stored together
         assertTrue(service.updateSettings("actor", body("fleet_finding_min_devices", 4, "budget_median_device_week", 2,
                 "budget_p95_device_week", 9, "budget_fleet_day", 30, "fleet_finding_spread_days", 2)).isOk());
-        assertEquals(new Tuning(4, 2, 9, 30, 2), repo.settings.tuning());
+        assertEquals(new Tuning(4, 2, 9, 30, 2, 500), repo.settings.tuning());
+    }
+
+    @Test
+    void theUnparsedShareIsWrittenAloneAuditedARaiseOrALowerValueIsNeverRefusedAndAnUnchangedValueWritesNothing() {
+        assertEquals(500, service.settings().get("unparsed_share_bp"));
+        var ok = service.updateSettings("actor-1", body("unparsed_share_bp", 300));
+        assertTrue(ok.isOk());
+        assertEquals(300, ok.body().get("unparsed_share_bp"));
+        assertEquals(new Tuning(3, 1, 5, 20, 1, 300), repo.settings.tuning(), "only the unparsed share moved");
+        assertEquals("actor-1", repo.settings.updatedBy());
+        var before = repo.settings;
+        assertTrue(service.updateSettings("actor-2", body("unparsed_share_bp", 300)).isOk());
+        assertEquals(before, repo.settings, "the same value is a no-op: no write, no audit row, no new updated_by");
+        // lower and higher than the default are both accepted: the screen warns, the server does not refuse on policy grounds
+        assertTrue(service.updateSettings("actor-3", body("unparsed_share_bp", 100)).isOk());
+        assertTrue(service.updateSettings("actor-4", body("unparsed_share_bp", 5000)).isOk());
+        assertEquals(5000, repo.settings.tuning().unparsedShareBp());
+        assertTrue(service.updateSettings("actor-5", body("unparsed_share_bp", 500)).isOk());
+        assertEquals("actor-5", repo.settings.updatedBy());
+        assertFalse(repo.settings.tuning().unparsedShareIsOperatorSet());
+    }
+
+    @Test
+    void theUnparsedShareRefusesNonIntegersAndAnythingOutsideItsRangeWithoutEchoingTheInput() {
+        for (Object bad : new Object[] {2.5, "300", true, List.of(300), Map.of("a", 300), 99, 5001, 0, -1}) {
+            var refused = service.updateSettings("actor", body("unparsed_share_bp", bad)).refusal();
+            assertNotNull(refused, String.valueOf(bad));
+            assertEquals(400, refused.status());
+            assertEquals("LOG_DETECTION_SETTINGS_INVALID", refused.code());
+            assertEquals("unparsed_share_bp: must be a whole number from 100 to 5000", refused.message());
+        }
+        // the whole body is validated before anything is stored
+        assertNotNull(service.updateSettings("actor", body("unparsed_share_bp", 300, "budget_fleet_day", 0)).refusal());
+        assertEquals(500, service.settings().get("unparsed_share_bp"));
+        assertEquals(null, repo.settings.updatedBy(), "no audited write happened");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void bothUnparsedReasonWordsReadAsTheSameSentenceWithTheLimitInForce() {
+        repo.coverage.put("old", new CoverageRow("FW-TANGO-04", "cp_messages", "job-old", DAY, "UNPARSED_HIGH", "UNPARSED_OVER_5_PERCENT", 30));
+        repo.coverage.put("new", new CoverageRow("FW-TANGO-04", "cp_messages", "job-new", DAY, "UNPARSED_HIGH", "UNPARSED_OVER_LIMIT", 30));
+        repo.coverage.put("chunk", new CoverageRow("FW-TANGO-04", "cp_messages", "job-chunk", DAY, "UNPARSED_HIGH", "CHUNK_UNREADABLE", 30));
+        var windows = (List<Map<String, Object>>) service.coverage("FW-TANGO-04").body().get("windows");
+        Map<String, String> sentenceByReason = new java.util.HashMap<>();
+        for (var w : windows) sentenceByReason.put((String) w.get("reason"), (String) w.get("reason_sentence"));
+        assertEquals("more than 5 % of the window's lines could not be read", sentenceByReason.get("UNPARSED_OVER_5_PERCENT"));
+        assertEquals("more than 5 % of the window's lines could not be read", sentenceByReason.get("UNPARSED_OVER_LIMIT"));
+        assertEquals(null, sentenceByReason.get("CHUNK_UNREADABLE"), "an unreadable chunk is not an unparsed share");
+        assertEquals(500, service.coverage("FW-TANGO-04").body().get("unparsed_share_limit_bp"));
+        // the number is the live setting, 4.5 % printed as such
+        assertTrue(service.updateSettings("actor", body("unparsed_share_bp", 450)).isOk());
+        windows = (List<Map<String, Object>>) service.coverage("FW-TANGO-04").body().get("windows");
+        for (var w : windows) {
+            if (w.get("reason_sentence") != null) {
+                assertEquals("more than 4.5 % of the window's lines could not be read", w.get("reason_sentence"), (String) w.get("reason"));
+            }
+        }
+        assertEquals("more than 30 % of the window's lines could not be read", LogFindingReadService.unparsedSentence(3000));
     }
 
     @Test
     void theLiveFleetSpreadFallsBackToOneDayWhenTheReadFails() {
         repo.settings = new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings(true, null, null, null, false,
-                false, new Tuning(3, 1, 5, 20, 5));
+                false, new Tuning(3, 1, 5, 20, 5, 500));
         LogDetectionTuningSource source = new LogDetectionTuningSource(repo, clock);
         assertEquals(5, source.current().tuning().fleetFindingSpreadDays());
         assertEquals(LogDetectionTuningSource.SOURCE_OPERATOR, source.current().fleetSource());
@@ -312,7 +374,7 @@ class LogDetectionTuningSettingsTest {
         service.updateSettings("actor", body("enabled", true, "shadow_days", 3));
         service.updateSettings("actor", body("p2_enabled", false));
         service.updateSettings("actor", body("notify_critical", true));
-        assertEquals(new Tuning(7, 2, 5, 20, 1), repo.settings.tuning());
+        assertEquals(new Tuning(7, 2, 5, 20, 1, 500), repo.settings.tuning());
     }
 
     @Test

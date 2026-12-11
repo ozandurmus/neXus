@@ -55,6 +55,15 @@ describe("log findings model", () => {
     }
   });
 
+  it("prints the live limit for an UNPARSED_HIGH window when the answer carries its sentence, never a fixed number", () => {
+    expect(coverageWord("UNPARSED_HIGH")).toBe("UNKNOWN: too many lines could not be read");
+    expect(coverageWord("UNPARSED_HIGH", null)).toBe("UNKNOWN: too many lines could not be read");
+    expect(coverageWord("UNPARSED_HIGH", "more than 3 % of the window's lines could not be read"))
+      .toBe("UNKNOWN: more than 3 % of the window's lines could not be read");
+    // the sentence belongs to the unparsed state only
+    expect(coverageWord("GAP", "more than 3 % of the window's lines could not be read")).toBe(coverageWord("GAP"));
+  });
+
   it("titles and counts a finding from its closed-vocabulary parts", () => {
     expect(findingTitle(finding())).toBe("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
     expect(findingTitle(finding({ key_token: "" }))).toBe("hw.edac.ce");

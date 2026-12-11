@@ -243,7 +243,7 @@ export function buildTimeline(
         state: w.state,
         evaluated: ok,
         text: !ok ? `${w.state} · UNKNOWN` : w.state === "EVALUATED" ? w.state : `${w.state} · evaluated`,
-        title: coverageWord(w.state),
+        title: coverageWord(w.state, w.reason_sentence),
       });
     });
     const parts: string[] = [];

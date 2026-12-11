@@ -29,7 +29,7 @@ import com.securityexpert.nexus.ui2.service.logdetect.LogPipelineStatusService;
 class LogPipelineStatusControllerTest {
     private static final Instant NOW = Instant.parse("2026-12-02T09:00:00Z");
 
-    private static final Set<String> TOP = Set.of("marker_list_version", "masking_rule_set", "pass_chunks", "pass_minutes", "enabled",
+    private static final Set<String> TOP = Set.of("marker_list_version", "masking_rule_set", "pass_chunks", "pass_minutes", "unparsed_share_limit_bp", "enabled",
             "shadow", "shadow_until", "switch_sentence", "state", "headline", "chunks", "estimate", "sources", "newest_indexed_at",
             "newest_indexed_age_minutes", "findings", "findings_sentence");
 
