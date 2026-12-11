@@ -65,14 +65,6 @@ const logPipeline = (counts: Record<string, number>) => ({ ...LOG_PIPELINE_OFF, 
   chunks: { stored: 40, indexed: 38, pending: 0, not_indexed: 2, statuses: PIPELINE_STATUSES(counts) } });
 /** The script list answer with nothing wrong (design note rule 22): the runner is there and no enabled script's latest run failed. */
 const SCRIPTS_QUIET = { runner_available: true, scripts: [{ script_id: "s-quiet", name: "SCRIPT-ALPHA", enabled: true, schedule: null, last_run_outcome: "SUCCESS", last_run_at: "2026-12-09T08:00:00Z" }] };
-/** The event trigger status with nothing wrong (design note rule 23): nothing configured and nothing enrolled, so the feature is not in use. */
-const EVENT_FEED_QUIET = { masked: true, generatedAt: NOW, sourceStatusAvailable: true, eventSourceConfigured: false, sources: [], sourcesMore: 0,
-  receiver: { configured: { transport: null, port: null }, effective: { transport: null, port: null }, listening: false, problem: "NOT_CONFIGURED", warnings: [], mayWrite: false } };
-/** A configured receiver that is not listening, one enrolled source disconnected and one connected (synthetic). */
-const EVENT_FEED_DEAD = { ...EVENT_FEED_QUIET, eventSourceConfigured: true,
-  sources: [{ sourceRef: "SRC-1", vendor: "CHECK_POINT", transport: "UDP", livenessState: "DISCONNECTED", livenessHealthy: false },
-    { sourceRef: "SRC-2", vendor: "CHECK_POINT", transport: "UDP", livenessState: "CONNECTED", livenessHealthy: true }],
-  receiver: { configured: { transport: "UDP", port: 5514 }, effective: { transport: "UDP", port: 5514 }, listening: false, problem: "BIND_FAILED", warnings: [], mayWrite: false } };
 const scriptList = (scripts: unknown[], runner = true) => ({ runner_available: runner, scripts });
 const chip = (device_id: string, state: string, severity: string | null, count = 1) =>
   ({ device_id, state, severity, count, text: `${state} ${count}`, coverage: { windows_total: 7, windows_evaluated: 7, by_state: {}, counts: "7 of 7 windows evaluated" } });
@@ -81,7 +73,7 @@ function stub(body: OverviewView) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })));
 }
 
-function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown; logFindings?: unknown; logPipeline?: unknown; scripts?: unknown; eventFeed?: unknown } = {}) {
+function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: { lifecycle?: unknown; changes?: unknown; devices?: unknown; failover?: unknown; zoneMatrix?: unknown; incidents?: unknown; hygiene?: unknown; logFindings?: unknown; logPipeline?: unknown; scripts?: unknown } = {}) {
   vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
     const payload = url.includes("/compliance/controls") ? { total_controls: controls.length, controls }
@@ -95,7 +87,6 @@ function stubWithControls(body: OverviewView, controls: unknown[] = [], extra: {
       : url.startsWith("/api/v2/log-findings/chips") ? (extra.logFindings ?? LOG_CHIPS_OFF)
       : url.startsWith("/api/v2/log-findings/pipeline") ? (extra.logPipeline ?? LOG_PIPELINE_OFF)
       : url.startsWith("/api/v2/scripts") ? (extra.scripts ?? SCRIPTS_QUIET)
-      : url.startsWith("/api/v2/event-trigger/status") ? (extra.eventFeed ?? EVENT_FEED_QUIET)
       : body;
     return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
   }));
@@ -258,7 +249,7 @@ describe("Overview stale data and empty state", () => {
     stubWithControls(overview({ estate: clean, exceptions: { ...overview().exceptions, failed_jobs: { total: 0, rows: [], reasons: [] } } } as Partial<OverviewView>));
     render(<OverviewScreen />);
     const empty = await screen.findByTestId("attention-empty");
-    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 12 sources\.Log findings: log detection is off, so open log findings are not counted; Log detection pipeline: log detection is off, so the log detection indexer is not checked; Event feed: no event receiver is configured and no source is enrolled, so the event feed is not checked\.$/);
+    expect(empty.textContent).toMatch(/^Nothing needs attention\.Evaluated \d\d:\d\d GMT\+3 from 11 sources\.Log findings: log detection is off, so open log findings are not counted; Log detection pipeline: log detection is off, so the log detection indexer is not checked\.$/);
     expect(screen.queryByRole("status", { name: "Data freshness warning" })).toBeNull();
   });
 
@@ -565,39 +556,6 @@ describe("Overview stale data and empty state", () => {
       const r = (await screen.findByText("The script run state could not be read")).closest("[data-attention]") as HTMLElement;
       expect(r.getAttribute("data-attention")).toBe("unknown-scriptruns");
       expect(within(r).getByText("UNKNOWN")).toBeInTheDocument();
-    });
-
-    it("shows one Review row for a dead event feed, linking to Event trigger, with one request", async () => {
-      stubWithControls(quiet(), [], { eventFeed: EVENT_FEED_DEAD });
-      render(<SessionContext.Provider value={as(["Operations"], ["operations"])}><OverviewScreen /></SessionContext.Provider>);
-      const r = (await screen.findByText(/^Event feed: the receiver is not listening \(BIND_FAILED\); 1 of 2 enrolled event sources not delivering/)).closest("[data-attention]") as HTMLElement;
-      expect(r.getAttribute("data-attention")).toBe("event-feed-dead");
-      expect(within(r).getByText("Review")).toBeInTheDocument();
-      expect(r.textContent).toContain("Policy collection continues on its schedule (6-hourly policy, daily configuration)");
-      expect(r.textContent).not.toContain("SRC-");
-      expect(within(r).getByRole("link", { name: /Open Event trigger/ })).toHaveAttribute("href", "?screen=operations&tab=event-trigger");
-      expect(urls().filter((u) => u.startsWith("/api/v2/event-trigger/status"))).toHaveLength(1);
-    });
-
-    it("gives no event feed row for an unused feed, and an UNKNOWN row when the answer cannot be read", async () => {
-      stubWithControls(quiet(), []);
-      const first = render(<SessionContext.Provider value={as(["Operations"], ["operations"])}><OverviewScreen /></SessionContext.Provider>);
-      await screen.findByTestId("attention-empty");
-      expect(document.querySelector('[data-attention="event-feed-dead"]')).toBeNull();
-      first.unmount();
-      stubWithControls(quiet(), [], { eventFeed: { sources: [] } });
-      render(<SessionContext.Provider value={as(["Operations"], ["operations"])}><OverviewScreen /></SessionContext.Provider>);
-      const r = (await screen.findByText("The event feed state could not be read")).closest("[data-attention]") as HTMLElement;
-      expect(r.getAttribute("data-attention")).toBe("unknown-eventfeed");
-      expect(within(r).getByText("UNKNOWN")).toBeInTheDocument();
-    });
-
-    it("reads no event trigger status for a session without the Operations module", async () => {
-      stubWithControls(overview({ estate: ESTATE } as Partial<OverviewView>), [], { eventFeed: EVENT_FEED_DEAD });
-      render(<SessionContext.Provider value={as(["Admin"], ["recovery", "inventory"])}><OverviewScreen /></SessionContext.Provider>);
-      await waitFor(() => expect(screen.queryByTestId("attention-list") ?? screen.queryByTestId("attention-empty")).not.toBeNull());
-      expect(urls().some((u) => u.startsWith("/api/v2/event-trigger/status"))).toBe(false);
-      expect(document.querySelector('[data-attention="event-feed-dead"]')).toBeNull();
     });
 
     it("reads nothing for a session without the Operations module", async () => {

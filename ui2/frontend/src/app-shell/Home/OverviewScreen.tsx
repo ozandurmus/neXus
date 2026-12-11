@@ -30,7 +30,6 @@ import { readFailoverIncidentsForOverview, readHygieneSummaryForOverview } from 
 import { readLogFindingChipsForOverview } from "./logFindingsAttention";
 import { readLogPipelineForOverview } from "./logPipelineAttention";
 import { readScriptRunsForOverview } from "./scriptRunsAttention";
-import { readEventFeedForOverview } from "./eventFeedAttention";
 import { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary } from "../../shared-domain/EstateDetails";
 export { EstateDetails, FRESHNESS_DONUT_COLOR, REPORTED_VERSION_VENDORS, readAges, reportedVersions, runningJobsSummary };
 import { vendorDisplayName } from "../../ui-kit/States";
@@ -375,7 +374,6 @@ export function OverviewScreen() {
   const [logFindings, setLogFindings] = useState<SourceRead<unknown> | null>(null);
   const [logPipeline, setLogPipeline] = useState<SourceRead<unknown> | null>(null);
   const [scriptRuns, setScriptRuns] = useState<SourceRead<unknown> | null>(null);
-  const [eventFeed, setEventFeed] = useState<SourceRead<unknown> | null>(null);
   useEffect(() => {
     let active = true;
     const settle = <T,>(p: Promise<T>): Promise<SourceRead<T>> => p.then(
@@ -449,10 +447,6 @@ export function OverviewScreen() {
     // one request per load, no polling.
     if (sourceWanted("scriptruns", grants, entitled)) settle(readScriptRunsForOverview()).then((r) => { if (active) setScriptRuns(r); });
     else setScriptRuns({ state: "skipped" });
-    // The event trigger status (rule 23): read only for a session entitled to Operations (the route needs the system log read action;
-    // a refusal reads as restricted and adds nothing); one request per load, no polling.
-    if (sourceWanted("eventfeed", grants, entitled)) settle(readEventFeedForOverview()).then((r) => { if (active) setEventFeed(r); });
-    else setEventFeed({ state: "skipped" });
     return () => { active = false; };
   }, [planesKey, entitledKey, canReadAdministration]);
 
@@ -481,11 +475,11 @@ export function OverviewScreen() {
 
   // The cross-module attention list, once every source has answered; filtered to the session's entitled modules.
   const attention = useMemo(() => {
-    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !incidents || !schedules || !logFindings || !logPipeline || !scriptRuns || !eventFeed || !thresholds) return null;
+    if (!data || !failover || !lifecycle || !changes || !zoneMatrix || !incidents || !schedules || !logFindings || !logPipeline || !scriptRuns || !thresholds) return null;
     const grants = planesKey ? planesKey.split(",") : undefined;
     const entitled = entitledKey !== null ? (entitledKey ? entitledKey.split(",") : []) : undefined;
-    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, logPipeline, scriptRuns, eventFeed, canReadAdministration, controls, thresholds: thresholds.value }, grants, entitled);
-  }, [data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, logPipeline, scriptRuns, eventFeed, canReadAdministration, controls, thresholds, planesKey, entitledKey]);
+    return buildAttention({ now: new Date(), overview: data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, logPipeline, scriptRuns, canReadAdministration, controls, thresholds: thresholds.value }, grants, entitled);
+  }, [data, failover, lifecycle, changes, zoneMatrix, incidents, schedules, logFindings, logPipeline, scriptRuns, canReadAdministration, controls, thresholds, planesKey, entitledKey]);
 
   if (error) {
     return (

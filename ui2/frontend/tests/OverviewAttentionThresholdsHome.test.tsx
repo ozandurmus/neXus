@@ -59,8 +59,6 @@ function stub(settings: (() => Response) | null) {
       : url.startsWith("/api/v2/lifecycle") ? LIFECYCLE
       : url.startsWith("/api/v2/changes/feed") ? CHANGES
       : url.startsWith("/api/v2/zone-matrix/summary") ? { state: "NO_ACTIVE_VERSION", state_text: "none", headline: null, staleness_threshold: null, policies: [] }
-      // The event feed (rule 23): nothing configured and nothing enrolled, so no row and no extra UNKNOWN row pushing the others behind "Show all".
-      : url.startsWith("/api/v2/event-trigger/status") ? { sourceStatusAvailable: true, sources: [], sourcesMore: 0, receiver: { configured: { transport: null, port: null }, listening: false, problem: "NOT_CONFIGURED" } }
       : OVERVIEW;
     return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
   }));
