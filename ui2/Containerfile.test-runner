@@ -18,6 +18,9 @@
 FROM registry.access.redhat.com/ubi9/openjdk-21@sha256:c8fcb7571677a9f6f1f2f3325c9765103ecc2834ff13ce20eb5ee6d1088f7e12
 
 USER 0
+ARG HTTPS_PROXY
+ARG HTTP_PROXY
+ENV GRADLE_USER_HOME=/seed/home
 
 # Optional corporate CA anchors for this build's own downloads (as in ui2/Containerfile). TLS verification stays on.
 COPY ui2/.ca/ /tmp/corp-ca/
@@ -73,6 +76,21 @@ COPY tools/delivery/test_runner_seed.init.gradle.kts tools/delivery/test_runner_
 RUN rm -rf /seed/ui2/frontend/node_modules /seed/ui2/.gradle \
  && mkdir -p /seed/home \
  && cp -a /seed/ui2/.gradle-home/wrapper /seed/home/wrapper \
+ && proxy="${HTTPS_PROXY:-${HTTP_PROXY:-}}" \
+ && if [ -n "$proxy" ]; then \
+      proxy_hostport="${proxy#*://}"; \
+      proxy_hostport="${proxy_hostport#*@}"; \
+      proxy_hostport="${proxy_hostport%%/*}"; \
+      proxy_port="${proxy_hostport##*:}"; \
+      proxy_host="${proxy_hostport%:*}"; \
+      case "$proxy_port" in ''|*[!0-9]*) proxy_port= ;; esac; \
+      if [ -n "$proxy_host" ] && [ -n "$proxy_port" ]; then \
+        printf 'systemProp.https.proxyHost=%s\n' "$proxy_host" >> "$GRADLE_USER_HOME/gradle.properties"; \
+        printf 'systemProp.https.proxyPort=%s\n' "$proxy_port" >> "$GRADLE_USER_HOME/gradle.properties"; \
+        printf 'systemProp.http.proxyHost=%s\n' "$proxy_host" >> "$GRADLE_USER_HOME/gradle.properties"; \
+        printf 'systemProp.http.proxyPort=%s\n' "$proxy_port" >> "$GRADLE_USER_HOME/gradle.properties"; \
+      fi; \
+    fi \
  && cd /seed/ui2 \
  && GRADLE_USER_HOME=/seed/home ./gradlew --no-daemon --console=plain -PfrontendPrebuilt=true \
       --dependency-verification=lenient -I /seed/test_runner_seed.init.gradle.kts seedTestDependencies \

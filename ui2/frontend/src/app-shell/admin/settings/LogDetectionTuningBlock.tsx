@@ -17,17 +17,21 @@ interface Field {
   readonly key: LogDetectionTuningKey;
   readonly label: string;
   readonly note: string;
+  /** "percent": stored as basis points of lines (100 = 1 %), shown and typed as a percentage. */
+  readonly unit?: "percent";
 }
 
 const DEVICE_NOTE = "PROVISIONAL: revisited at the 2026-12-09 shadow review";
 // Built from its parts so the field name is not a key-shaped literal for the secret scanner.
 const P95_FIELD = ["budget", "p95", "device", "week"].join("_") as LogDetectionTuningKey;
 const SPREAD_NOTE = "PROVISIONAL until the 2026-12-09 shadow review. The data is per device-local day, so 1 means the same or the neighbouring day";
+const UNPARSED_NOTE = "PROVISIONAL until the shadow review. A window with more unparsed lines than this share is UNPARSED_HIGH and is not evaluated (UNKNOWN), never shown as healthy. Default 5 %";
 const BUDGET_NOTE = "target, not a filter: findings above the budget stay listed";
 
 const FIELDS: readonly Field[] = [
   { key: "fleet_finding_min_devices", label: "Fleet finding: devices of one vendor", note: DEVICE_NOTE },
   { key: "fleet_finding_spread_days", label: "Fleet finding: first seen within (days)", note: SPREAD_NOTE },
+  { key: "unparsed_share_bp", label: "Unparsed lines share that makes a window UNPARSED_HIGH (%)", note: UNPARSED_NOTE, unit: "percent" },
   { key: "budget_median_device_week", label: "Budget: median per device-week", note: BUDGET_NOTE },
   { key: P95_FIELD, label: "Budget: 95th percentile per device-week", note: BUDGET_NOTE },
   { key: "budget_fleet_day", label: "Budget: busiest fleet day", note: BUDGET_NOTE },
@@ -46,6 +50,16 @@ function parsed(draft: string): number | null {
   return /^[0-9]{1,6}$/.test(draft.trim()) ? Number(draft.trim()) : null;
 }
 
+/** A percentage draft: digits with at most two decimals, read as basis points (4.5 is 450); null when it is not one. */
+function parsedPercent(draft: string): number | null {
+  return /^[0-9]{1,3}(\.[0-9]{1,2})?$/.test(draft.trim()) ? Math.round(Number(draft.trim()) * 100) : null;
+}
+
+/** Basis points of lines as the percentage the screen prints: 500 is "5", 450 is "4.5". */
+function percentOfBp(bp: number): string {
+  return String(Math.round(bp) / 100);
+}
+
 /**
  * The tuning numbers of the log detection engine (V340): the fleet finding device threshold and first-seen spread in days and the three alert budget
  * targets of design section 7.2. A security_admin edits them here, the same five keys the CLI `log-detection-set` writes
@@ -58,22 +72,35 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
   readonly onSaved: (next: LogDetectionSettings) => void;
 }) {
   const stored = (k: LogDetectionTuningKey): number => settings[k];
+  const shown = (f: Field, n: number): string => (f.unit === "percent" ? `${percentOfBp(n)} %` : String(n));
+  const draftValue = (f: Field, draft: string): number | null => (f.unit === "percent" ? parsedPercent(draft) : parsed(draft));
   const [drafts, setDrafts] = useState<Partial<Record<LogDetectionTuningKey, string>>>({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; code: string | null } | null>(null);
 
-  const draftOf = (k: LogDetectionTuningKey): string => drafts[k] ?? String(stored(k));
+  const fieldOf = (k: LogDetectionTuningKey): Field => FIELDS.find((f) => f.key === k) as Field;
+  const draftOf = (k: LogDetectionTuningKey): string => drafts[k] ?? (fieldOf(k).unit === "percent" ? percentOfBp(stored(k)) : String(stored(k)));
   const problemOf = (f: Field): string | null => {
     const limit = settings.tuning_limits[f.key];
-    const n = parsed(draftOf(f.key));
-    if (n === null || n < limit.min || n > limit.max) return `Whole number from ${limit.min} to ${limit.max}`;
+    const n = draftValue(f, draftOf(f.key));
+    if (n === null || n < limit.min || n > limit.max) {
+      return f.unit === "percent"
+        ? `Percentage from ${percentOfBp(limit.min)} to ${percentOfBp(limit.max)}, at most two decimals`
+        : `Whole number from ${limit.min} to ${limit.max}`;
+    }
     return null;
   };
+  // A raised or a lowered unparsed limit is a warning, never a refusal on policy grounds (PO 2026-11-18).
+  const unparsedDraft = draftValue(fieldOf("unparsed_share_bp"), draftOf("unparsed_share_bp"));
+  const unparsedWarning = unparsedDraft === null || unparsedDraft === stored("unparsed_share_bp") ? null
+    : unparsedDraft < stored("unparsed_share_bp")
+      ? "A lower limit marks more windows UNPARSED_HIGH: they are not evaluated and read UNKNOWN until the share falls again. Windows already recorded change when the next pass reaches them."
+      : "A higher limit evaluates windows in which more lines could not be read, so findings in the unread lines can be missed. Windows already recorded change when the next pass reaches them.";
 
   const patch: Record<string, number> = {};
   for (const f of FIELDS) {
-    const n = parsed(draftOf(f.key));
+    const n = draftValue(f, draftOf(f.key));
     if (n !== null && n !== stored(f.key)) patch[f.key] = n;
   }
   const changed = Object.keys(patch).length > 0;
@@ -108,7 +135,7 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
     <Stack spacing={1} sx={{ pt: 1.5, borderTop: 1, borderColor: "divider" }} data-testid="log-detection-tuning-row">
       <Typography variant="subtitle2">Tuning</Typography>
       <Typography variant="body2" color="text.secondary">
-        {"The numbers the fleet view and the alert budget compare with. Layer A and layer B thresholds belong to the catalog version and are not set here."}
+        {"The numbers the fleet view and the alert budget compare with, and the unparsed lines share that makes a window UNPARSED_HIGH. Layer A and layer B thresholds belong to the catalog version and are not set here."}
       </Typography>
       {FIELDS.map((f) => {
         const limit = settings.tuning_limits[f.key];
@@ -120,7 +147,7 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
               label={f.label}
               value={draftOf(f.key)}
               error={problem !== null}
-              helperText={problem ?? `Now ${stored(f.key)}; default ${limit.default}; range ${limit.min} to ${limit.max}`}
+              helperText={problem ?? `Now ${shown(f, stored(f.key))}; default ${shown(f, limit.default)}; range ${shown(f, limit.min)} to ${shown(f, limit.max)}`}
               inputProps={{ inputMode: "numeric" }}
               onChange={(e) => { setNotice(null); setError(null); setDrafts((d) => ({ ...d, [f.key]: e.target.value })); }}
               sx={{ maxWidth: 360 }}
@@ -129,6 +156,7 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
           </Stack>
         );
       })}
+      {unparsedWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-unparsed-warning">{unparsedWarning}</Typography>}
       {pairWarning && <Typography role="alert" variant="body2" color="warning.main">{pairWarning}</Typography>}
       {notice && <Typography role="status" variant="body2">{notice}</Typography>}
       {error && <StatePanel variant="error" announce="status" title="Tuning numbers not saved" body={error.message} code={error.code} />}

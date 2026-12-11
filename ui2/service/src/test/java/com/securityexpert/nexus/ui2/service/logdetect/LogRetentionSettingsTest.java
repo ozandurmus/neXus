@@ -127,7 +127,7 @@ class LogRetentionSettingsTest {
         assertEquals(365, ok.body().get("retention_keep_days"));
         assertEquals(true, ok.body().get("enabled"));
         assertEquals(true, ok.body().get("notify_critical"));
-        assertEquals(new Tuning(7, 1, 5, 20, 1), repo.settings.tuning());
+        assertEquals(new Tuning(7, 1, 5, 20, 1, 500), repo.settings.tuning());
         // a switch or tuning write does not move the ages
         service.updateSettings("actor-3", body("p2_enabled", false));
         service.updateSettings("actor-3", body("budget_fleet_day", 25));

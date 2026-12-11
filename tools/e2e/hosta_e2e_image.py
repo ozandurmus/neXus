@@ -14,10 +14,10 @@ NAME = "ui2-e2e-image-build"
 
 # Shared with hosta_preview_e2e: kaniko keys a RUN layer by its build args and env, so the deploy's runner image
 # build must keep the host builder template's args and use the same cache flags as the preview build to hit the same
-# cache (and to get the proxy, which reaches RUN steps through those build args). The 12 h TTL bounds the age of a
-# reused layer; NEXUS_PREVIEW_KANIKO_CACHE=0 switches the cache off.
+# cache (and to get the proxy, which reaches RUN steps through those build args). The 168 h TTL bounds the age of a
+# reused layer while PACKAGE_UPDATE_DATE on the runtime package-update RUN busts that step daily; NEXUS_PREVIEW_KANIKO_CACHE=0 switches the cache off.
 KANIKO_CACHE_REPO = "registry.kube-system.svc.cluster.local/nexus-ui2-build-cache"
-KANIKO_CACHE_TTL = "12h"
+KANIKO_CACHE_TTL = "168h"
 _REPLACED_ARGS = ("--context=", "--dockerfile=", "--destination=", "--digest-file=", "--cache=", "--cache-repo=",
                   "--cache-ttl=", "--image-download-retry=")
 

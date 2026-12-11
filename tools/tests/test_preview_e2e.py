@@ -424,7 +424,7 @@ def test_preview_build_caches_layers_in_the_cluster_registry_by_default(monkeypa
         assert "--cache=true" in args and "--cache=false" not in args
         assert [a for a in args if a.startswith("--cache-repo=")] == [
             "--cache-repo=" + preview.REGISTRY + "nexus-ui2-build-cache"]
-        assert [a for a in args if a.startswith("--cache-ttl=")] == ["--cache-ttl=12h"]
+        assert [a for a in args if a.startswith("--cache-ttl=")] == ["--cache-ttl=168h"]
         assert sum(a.startswith("--cache=") for a in args) == 1
         assert sum(a.startswith("--image-download-retry=") for a in args) == 1
         # The template's proxy build args stay: kaniko RUN steps see the proxy only through them.

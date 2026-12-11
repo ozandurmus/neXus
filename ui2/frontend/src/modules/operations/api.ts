@@ -665,7 +665,9 @@ export interface LogCoverageAnswer extends LogFindingEnvelope {
   readonly window_days: number;
   readonly summary: LogCoverageSummary;
   readonly sources: readonly (LogCoverageSummary & { readonly source_key: string })[];
-  readonly windows: readonly { readonly source_key: string; readonly job_id: string; readonly window_day: string; readonly state: string; readonly reason: string; readonly history_days: number }[];
+  /** The unparsed share limit in force (basis points of lines, 500 = 5 %); absent from a server that predates it. */
+  readonly unparsed_share_limit_bp?: number;
+  readonly windows: readonly { readonly source_key: string; readonly job_id: string; readonly window_day: string; readonly state: string; readonly reason: string; readonly history_days: number; readonly reason_sentence?: string | null }[];
   /** The device timeline's boot anchors (device-local, labelled by `time_basis`); absent from a server that predates them. */
   readonly boot_anchors?: readonly LogBootAnchor[];
   /** What `boot_anchors` counts, as the server words it. */
@@ -808,6 +810,8 @@ export interface LogPipelineStatus {
   readonly masking_rule_set: string;
   readonly pass_chunks: number;
   readonly pass_minutes: number;
+  /** The unparsed share limit in force (basis points of lines, 500 = 5 %); null while the switch cannot be read, absent from an older server. */
+  readonly unparsed_share_limit_bp?: number | null;
   readonly enabled: boolean | null;
   readonly shadow: boolean | null;
   readonly shadow_until: string | null;

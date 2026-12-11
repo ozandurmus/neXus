@@ -191,15 +191,15 @@ class LogDetectionRepositoryTest {
         try (var fixture = Ui2PostgresFixture.create("log_detection_tuning")) {
             fixture.runFlyway();
             var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-            assertEquals(new LogDetectionRepository.Tuning(3, 1, 5, 20, 1), repository.settings().tuning(), "V340: the contract defaults");
+            assertEquals(new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500), repository.settings().tuning(), "V340: the contract defaults");
             repository.writeSettings("actor-tuning", true, null, true, true);
-            var written = repository.writeTuning("actor-tuning", new LogDetectionRepository.Tuning(2, 2, 8, 40, 1));
-            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1), written.tuning());
-            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1), repository.settings().tuning());
+            var written = repository.writeTuning("actor-tuning", new LogDetectionRepository.Tuning(2, 2, 8, 40, 1, 500));
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1, 500), written.tuning());
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1, 500), repository.settings().tuning());
             assertTrue(written.enabled() && written.p2Enabled() && written.notifyCritical(), "the tuning write keeps the switches");
             // The switch writes keep the tuning numbers.
             repository.writeSettings("actor-tuning", false, null, false, false);
-            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1), repository.settings().tuning());
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1, 500), repository.settings().tuning());
             try (var db = fixture.migrateConnection(); var st = db.createStatement();
                     ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
                             + "and actor_fingerprint = 'actor-tuning' and action_id = 'log_detection_settings_write' "
@@ -223,11 +223,11 @@ class LogDetectionRepositoryTest {
             var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
             assertEquals(1, repository.settings().tuning().fleetFindingSpreadDays(), "the shipped reading, 24 hours, is the default");
             assertFalse(repository.settings().tuning().fleetRuleIsOperatorSet());
-            var written = repository.writeTuning("actor-spread", new LogDetectionRepository.Tuning(3, 1, 5, 20, 4));
+            var written = repository.writeTuning("actor-spread", new LogDetectionRepository.Tuning(3, 1, 5, 20, 4, 500));
             assertEquals(4, written.tuning().fleetFindingSpreadDays());
             assertTrue(written.tuning().fleetSpreadIsOperatorSet());
-            assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-spread", new LogDetectionRepository.Tuning(3, 1, 5, 20, 0)));
-            assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-spread", new LogDetectionRepository.Tuning(3, 1, 5, 20, 8)));
+            assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-spread", new LogDetectionRepository.Tuning(3, 1, 5, 20, 0, 500)));
+            assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-spread", new LogDetectionRepository.Tuning(3, 1, 5, 20, 8, 500)));
             assertEquals(4, repository.settings().tuning().fleetFindingSpreadDays(), "a refused write changes nothing");
             try (var db = fixture.migrateConnection(); var st = db.createStatement();
                     ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
@@ -253,6 +253,55 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void theUnparsedShareDefaultsToFiveHundredBasisPointsIsBoundedAuditedByNameAndItsMigrationRunsTwice() throws Exception {
+        Path migration;
+        try (Stream<Path> files = Files.list(Path.of("..", "service", "src", "main", "resources", "db", "migration"))) {
+            migration = files.filter(p -> p.getFileName().toString().endsWith("__log_unparsed_share_setting.sql"))
+                    .findFirst().orElseThrow();
+        }
+        String sql = Files.readString(migration);
+        try (var fixture = Ui2PostgresFixture.create("log_unparsed_share")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(500, repository.settings().tuning().unparsedShareBp(), "the shipped 5 % is the default");
+            assertFalse(repository.settings().tuning().unparsedShareIsOperatorSet());
+            assertEquals(0.05, repository.settings().tuning().unparsedShareLimit(), 0.0);
+            var written = repository.writeTuning("actor-unparsed", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 300));
+            assertEquals(300, written.tuning().unparsedShareBp());
+            assertTrue(written.tuning().unparsedShareIsOperatorSet());
+            for (int bad : new int[] {99, 0, 5001, -1}) {
+                assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-unparsed", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, bad)),
+                        "value " + bad);
+            }
+            for (int edge : new int[] {100, 5000}) {
+                assertEquals(edge, repository.writeTuning("actor-unparsed", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, edge)).tuning().unparsedShareBp());
+            }
+            repository.writeTuning("actor-unparsed", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 300));
+            assertEquals(300, repository.settings().tuning().unparsedShareBp(), "a refused write changes nothing");
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
+                            + "and actor_fingerprint = 'actor-unparsed' and action_id = 'log_detection_settings_write' "
+                            + "and (after_state->>'unparsed_share_bp') = '300'")) {
+                rs.next();
+                assertTrue(rs.getInt(1) >= 1, "the audit row names the new column with the stored number");
+            }
+            // the dry run: the migration file twice inside one rolled-back transaction changes nothing
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute(sql);
+                st.execute(sql);
+                try (ResultSet rs = st.executeQuery("select count(*) from information_schema.columns where table_name = 'log_detection_settings' "
+                        + "and column_name = 'unparsed_share_bp'")) {
+                    rs.next();
+                    assertEquals(1, rs.getInt(1), "the column is not duplicated by a second run");
+                }
+                db.rollback();
+            }
+            assertEquals(300, repository.settings().tuning().unparsedShareBp(), "the rolled-back dry run left the stored number");
+        }
+    }
+
+    @Test
     void theTuningColumnsRefuseValuesOutsideTheirRangeAndAMedianAboveTheP95() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_tuning_checks")) {
             fixture.runFlyway();
@@ -262,23 +311,23 @@ class LogDetectionRepositoryTest {
                 for (int value : new int[] {edges[column][0] - 1, edges[column][1] + 1}) {
                     int[] numbers = {3, 1, 5, 20, 1};
                     numbers[column] = value;
-                    var tuning = new LogDetectionRepository.Tuning(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]);
+                    var tuning = new LogDetectionRepository.Tuning(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], 500);
                     assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-check", tuning), "column " + column + " value " + value);
                 }
                 for (int value : new int[] {edges[column][0], edges[column][1]}) {
                     int[] numbers = {3, 1, 50, 20, 1};
                     numbers[column] = value;
-                    repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]));
+                    repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], 500));
                     assertEquals(value, new int[] {repository.settings().tuning().fleetFindingMinDevices(),
                             repository.settings().tuning().budgetMedianDeviceWeek(), repository.settings().tuning().budgetP95DeviceWeek(),
                             repository.settings().tuning().budgetFleetDay(),
                             repository.settings().tuning().fleetFindingSpreadDays()}[column]);
                 }
             }
-            repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(3, 5, 5, 20, 1));
-            assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(3, 6, 5, 20, 1)),
+            repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(3, 5, 5, 20, 1, 500));
+            assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-check", new LogDetectionRepository.Tuning(3, 6, 5, 20, 1, 500)),
                     "median above p95");
-            assertEquals(new LogDetectionRepository.Tuning(3, 5, 5, 20, 1), repository.settings().tuning(), "a refused write changes nothing");
+            assertEquals(new LogDetectionRepository.Tuning(3, 5, 5, 20, 1, 500), repository.settings().tuning(), "a refused write changes nothing");
         }
     }
 
@@ -290,15 +339,15 @@ class LogDetectionRepositoryTest {
             assertEquals(new LogDetectionRepository.Retention(30, 180), repository.settings().retention(),
                     "V356: the defaults equal the compiled constants of the retention pass");
             repository.writeSettings("actor-retention", true, null, true, true);
-            repository.writeTuning("actor-retention", new LogDetectionRepository.Tuning(2, 2, 8, 40, 1));
+            repository.writeTuning("actor-retention", new LogDetectionRepository.Tuning(2, 2, 8, 40, 1, 500));
             var written = repository.writeRetention("actor-retention", new LogDetectionRepository.Retention(45, 365));
             assertEquals(new LogDetectionRepository.Retention(45, 365), written.retention());
             assertEquals(new LogDetectionRepository.Retention(45, 365), repository.settings().retention());
             assertTrue(written.enabled() && written.p2Enabled() && written.notifyCritical(), "the retention write keeps the switches");
-            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1), written.tuning(), "and the tuning numbers");
+            assertEquals(new LogDetectionRepository.Tuning(2, 2, 8, 40, 1, 500), written.tuning(), "and the tuning numbers");
             // The switch and tuning writes keep the retention ages.
             repository.writeSettings("actor-retention", false, null, false, false);
-            repository.writeTuning("actor-retention", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1));
+            repository.writeTuning("actor-retention", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500));
             assertEquals(new LogDetectionRepository.Retention(45, 365), repository.settings().retention());
             try (var db = fixture.migrateConnection(); var st = db.createStatement();
                     ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "

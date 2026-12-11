@@ -190,7 +190,7 @@ class LogFleetFindingReadServiceTest {
     private void withTuning(int fleetMin, int spreadDays) {
         Settings s = p1.settings;
         p1.settings = new Settings(s.enabled(), s.shadowUntil(), s.updatedAt(), s.updatedBy(), s.p2Enabled(), s.notifyCritical(),
-                new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(fleetMin, 1, 5, 20, spreadDays));
+                new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(fleetMin, 1, 5, 20, spreadDays, 500));
     }
 
     /** Three devices that first counted template 1 on days 4, 2 and 1 before today: the first and the last are 3 days apart. */
