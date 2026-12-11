@@ -929,6 +929,44 @@ def test_shipq3_classifies_before_it_queues_a_revert():
     assert "ENV_FAILURE $BR: BLAME none: environment (old image fails the same tests)" in text
 
 
+def test_owner_paused_survives_pipeline_helpers_and_pipeline_pause_is_removable(ops):
+    pause = ops.sq / "PAUSED"
+    pause.write_text("owner=po-owner\nreason=main owner hold\nexpiry=9999999999\n")
+    out = ops.source("ops_lib.sh", 'remove_pipeline_pause "$OPS_STATE/ship-queue/PAUSED" || echo OWNER_KEEP; cat "$OPS_STATE/ship-queue/PAUSED"').stdout
+    assert "OWNER_KEEP" in out and "owner=po-owner" in out
+
+    pause.write_text("")
+    out = ops.source("ops_lib.sh", 'pause_pipeline "$OPS_STATE/ship-queue/PAUSED" "INFRA test: registry timeout"; cat "$OPS_STATE/ship-queue/PAUSED"').stdout
+    assert "owner=pipeline" in out and "reason=INFRA test: registry timeout" in out and "expiry=" in out
+    ops.source("ops_lib.sh", 'remove_pipeline_pause "$OPS_STATE/ship-queue/PAUSED"')
+    assert not pause.exists()
+
+
+def test_image_build_infra_is_failed_not_blamed_or_requeued(ops):
+    inflight(ops, "I1", [LANE], ['FAILED batch/I1: runner image unavailable', 'ECONNRESET npm fetch'])
+    (ops.logs / "ship-I1.out").write_text("INFRA I1: e2e runner image build failed ECONNRESET npm fetch\nDONE\n")
+    out = run_finish(ops, "I1")
+    assert (ops.sq / "failed" / f"{LANE}.ship").exists()
+    assert not (ops.sq / f"{LANE}.ship").exists()
+    assert list(ops.lq.glob("*-fix-*.brief")) == []
+    assert (ops.sq / "PAUSED").read_text().startswith("owner=pipeline\n")
+    assert "no blame lane, no revert, no requeue" in out
+
+
+def test_second_auto_revert_of_same_item_is_refused(ops):
+    sha = ops.git(ops.repo, "rev-parse", "HEAD")
+    r = ops.source("ops_lib.sh", f'item="{LANE}"; auto_revert_allowed "$OPS_REPO" "{sha}" "$item" && echo FIRST; auto_revert_allowed "$OPS_REPO" "{sha}" "$item" || echo REFUSED')
+    assert "FIRST" in r.stdout and "REFUSED" in r.stdout
+
+
+def test_shipq3_routes_all_paused_removal_and_infra_guard():
+    text = (OPS / "shipq3.sh").read_text()
+    assert "rm -f" not in text or "rm -f \"$RBMARK\"" in text
+    assert "ship_infra_reason" in text and "ship_live_service_changed" in text
+    assert "pause_pipeline" in text and "auto_revert_allowed" in text
+    assert "remove_pipeline_pause" in text
+
+
 # ---- failure class 43: a lane whose migrations fell below main is renumbered, not failed ---------------------------------
 # Temporary git repos only (a bare origin, a clone as the ops repo, one lane worktree); reservations and queues live in the
 # OpsEnv temp dirs; no pipeline process is started, stopped or signalled.

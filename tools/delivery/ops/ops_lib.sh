@@ -75,6 +75,50 @@ stamp_entry() {
   touch -r "$f" "$keep" && echo "$k=$v" >> "$f" && touch -r "$keep" "$f"; rm -f "$keep"
 }
 
+# PAUSED ownership guard (ship failure classes 54/55). Only the pipeline may remove a pause it created.
+pause_pipeline() {
+  local pause=$1 reason=${2:-INFRA pipeline paused} expiry
+  expiry=$(date -v+30M +%s 2>/dev/null || date -d '+30 minutes' +%s 2>/dev/null || echo 0)
+  mkdir -p "$(dirname "$pause")" 2>/dev/null || true
+  printf 'owner=pipeline\nreason=%s\nexpiry=%s\n' "$reason" "$expiry" > "$pause"
+}
+remove_pipeline_pause() {
+  local pause=$1 owner
+  [ -f "$pause" ] || return 0
+  owner=$(field owner "$pause")
+  [ "$owner" = pipeline ] || return 1
+  rm -f "$pause"
+}
+
+# Infrastructure failure classifier for deploy image/build, registry and network failures.
+ship_infra_reason() {
+  local source=${1:-} text
+  if [ -f "$source" ]; then text=$(cat "$source"); else text=$source; fi
+  printf '%s\n' "$text" | grep -iE 'e2e runner image|preview.*image build|service.*image build|image build.*(fail|error)|runner image unavailable|kaniko|npm.*(ECONNRESET|ECONNREFUSED|fetch|ERR!)|ECONNRESET|ECONNREFUSED|registry.*(error|fail|timeout)|network.*(error|fail|timeout)|maven.*(fetch|timeout|ECONN|error)|could not (resolve|get)|pull.*image.*(fail|timeout)|proxy.*(error|timeout)' | tail -1 | cut -c1-400
+}
+# ship_live_service_changed <log>: 0 only when deploy evidence says a module/live service changed.
+ship_live_service_changed() {
+  local log=$1
+  [ -f "$log" ] || return 1
+  grep -q '"module": ' "$log" 2>/dev/null && return 0
+  grep -q '"deployed": true' "$log" 2>/dev/null && ! grep -q '"deployed": false' "$log" 2>/dev/null
+}
+
+# at most one automatic revert per item per UTC/local day; reject revert commits and relands.
+auto_revert_allowed() {
+  local repo=$1 sha=$2 item=$3 entry=${4:-} day safe counter subject
+  day=$(date '+%Y%m%d')
+  safe=$(printf '%s' "$item" | tr -c 'A-Za-z0-9_.-' '_')
+  counter="$OPS_STATE/ship-queue/auto-revert-$day-$safe"
+  subject=$(git -C "$repo" log -1 --format='%B' "$sha" 2>/dev/null || true)
+  printf '%s\n' "$subject" | grep -qiE '^revert |revert of |fix-revert' && return 1
+  printf '%s\n' "$item" | grep -qiE 'revert|reland|re-land' && return 1
+  if [ -n "$entry" ] && grep -qiE '(^|[[:space:]])(fix-revert|reland|re-land)' "$entry" 2>/dev/null; then return 1; fi
+  [ ! -e "$counter" ] || return 1
+  : > "$counter"
+  return 0
+}
+
 # ---- after=<lane name> in a lane brief's .meta (lane-runner.sh header): a dependent brief waits until that lane has shipped ----
 # after_deps <meta>: the lane names of every after= line. after_shipped <lane>: ship-runner.sh moves a shipped item to
 # ship-queue/done/<name>.ship (finish_batch and the "already on main" path), and that file is the only shipped marker.

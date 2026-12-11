@@ -259,7 +259,24 @@ wait $PRETEST_PID; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
 # revert of the merged commit as the next ship, and resume the runner. A failure before any module changed rolls nothing.
 # Ship failure class 47: an unresolved e2e transport/infra failure ("e2e": "INFRA") does NOT roll back a good deploy
 # unless the deploy itself failed; ship-runner.sh treats it as INFRA (re-queue, no blame, no fix lane).
-if grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log && ! grep -q '"deployed": false' $S/$LOG.log \
+infra_reason=""
+# Only a batch that did NOT pass is classified; a passing batch never pauses or rolls back on a word in its log.
+if ! grep -q '"e2e": "pass"' $S/$LOG.log \
+   && ! { grep -q '"fast_path": "docs_only", "deployed": false' $S/$LOG.log && grep -q '"merged": "' $S/$LOG.log; }; then
+  infra_reason=$(ship_infra_reason "$S/$LOG.log")
+fi
+if [ -n "$infra_reason" ]; then
+  echo "INFRA $BR: $infra_reason" >> $OUT
+  pause_pipeline "$OPS_STATE/ship-queue/PAUSED" "INFRA $BR: $infra_reason"
+  if ship_live_service_changed "$S/$LOG.log"; then
+    RBMARK=$S/$LOG.rollback-mark; touch "$RBMARK"
+    bash "$J/rollback-now.sh" --auto "$BR: $infra_reason" >> $S/$LOG.log 2>&1; rb=$?
+    rm -f "$RBMARK"
+    [ $rb -eq 0 ] && echo "ROLLED BACK $BR (live service changed): $infra_reason" >> $OUT || echo "ROLLBACK FAILED $BR: live rollback could not complete" >> $OUT
+  else
+    echo "INFRA $BR: live service unchanged; rollback skipped" >> $OUT
+  fi
+elif grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log && ! grep -q '"deployed": false' $S/$LOG.log \
    && { ! grep -q '"e2e": "INFRA"' $S/$LOG.log || grep -q 'deploy failed' $S/$LOG.log; } \
    && grep -qE '"e2e": "FAIL"|"module": "|deploy failed' $S/$LOG.log; then
   why=$(grep -E '"e2e": "FAIL"|deploy failed' $S/$LOG.log | tail -1 | cut -c1-160)
@@ -286,7 +303,17 @@ if grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log &&
       # The old images fail the same tests: reverting the merge would not help. The runner resumes; two environment
       # failures in a row pause it again (ship-runner.sh).
       echo "ENV_FAILURE $BR: BLAME none: environment (old image fails the same tests)" >> $OUT
-      rm -f $OPS_STATE/ship-queue/PAUSED
+      remove_pipeline_pause "$OPS_STATE/ship-queue/PAUSED" || true
+    else
+    revert_guard=0
+    for f in $ITEMS/*.ship; do
+      [ -e "$f" ] || continue
+      item=$(field name "$f"); [ -n "$item" ] || item=$(basename "$f" .ship)
+      if ! auto_revert_allowed "$REPO" "$sha" "$item" "$f"; then revert_guard=1; break; fi
+    done
+    if [ $revert_guard = 1 ]; then
+      pause_pipeline "$OPS_STATE/ship-queue/PAUSED" "LOOP_GUARD $BR: automatic revert refused"
+      echo "LOOP_GUARD $BR: automatic revert refused (daily limit or revert/re-land)" >> $OUT
     else
     RW=$S/revert-wt-$LOG; fetchm && git -C "$REPO" worktree add -q --detach $RW $M \
       && (cd $RW && export GIT_AUTHOR_NAME="$(git -C "$REPO" config user.name)" GIT_AUTHOR_EMAIL="$(git -C "$REPO" config user.email)" \
@@ -296,9 +323,10 @@ if grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log &&
           && git commit -q --amend -m "Revert $BR: production e2e or deploy failed and it was rolled back" -m "$why" -m "Co-Authored-By: Claude Opus 5.5 <$OPS_NOREPLY>") \
       && git -C "$REPO" branch -f "revert/$LOG" "$(git -C $RW rev-parse HEAD)" \
       && printf 'branch=revert/%s\nname=fix-revert-%s\nallow_paths=1\nsingle=1\ndeferred=1\n' "$LOG" "$LOG" > $OPS_STATE/ship-queue/000-fix-revert-$LOG.ship \
-      && rm -f $OPS_STATE/ship-queue/PAUSED && echo "REVERT queued for $sha" >> $OUT \
+      && { remove_pipeline_pause "$OPS_STATE/ship-queue/PAUSED" || true; echo "REVERT queued for $sha" >> $OUT; } \
       || echo "REVERT could not be prepared for $sha; runner stays PAUSED" >> $OUT
     git -C "$REPO" worktree remove --force $RW >/dev/null 2>&1
+    fi
     fi
   else
     echo "ROLLBACK FAILED $BR: runner stays PAUSED; see logs/rollback-*.log" >> $OUT
