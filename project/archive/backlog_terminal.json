@@ -810,6 +810,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__history_outcome_words",
+      "category": "engineering",
+      "title": "Failover History, outcome filter and CSV: FAILED_PRECHECK and OUTCOME_UNKNOWN read as words; FortiGate stop reasons have labels",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
+      "note": ""
     }
   ]
 }

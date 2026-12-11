@@ -62,6 +62,12 @@ it("a refused pre-check says nothing was sent", () => {
   expect(screen.getByRole("status")).toHaveTextContent("Stopped before anything was sent");
 });
 
+it("a switch that was turned off before the send says why, and that the switch command was not sent", () => {
+  render(<FailoverRunView unit={unit} run={run({ state: "STOPPED", step: "FAILOVER", outcome: "FAILED", message: "MUTATION_DISABLED_BEFORE_SEND", mutationPossible: false })} />);
+  expect(screen.getByText(/Reason:/)).toHaveTextContent("Failover was switched off just before the switch command; the switch command was not sent");
+  expect(screen.getByText(/Reason:/)).toHaveTextContent("MUTATION_DISABLED_BEFORE_SEND");
+});
+
 it("the switch shows its state and age; an unreadable switch is unknown, never off", async () => {
   api.getFgtExecutionSwitch.mockRejectedValueOnce({ status: 500 });
   const { unmount } = render(<FgtExecutionSwitchControl onChanged={() => {}} />);
