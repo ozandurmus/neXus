@@ -15,7 +15,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const rule = { id: "rule-1", uuid: "uuid-1", number: 1, name: "RULE-ONE", enabled: true, source: { refs: ["any-1"], negated: false }, destination: { refs: ["any-1"], negated: false },
   service: { refs: ["any-1"], negated: false }, application: { refs: [], negated: false }, action: "allow", log: "UNKNOWN", comment: "", extras: {} };
 const settingsView = (unusedDays: number) => ({ expiring_horizon_days: 14, default_days: 14, min_days: 1, max_days: 90, unused_days: unusedDays, unused_default_days: 90,
-  unused_min_days: 1, unused_max_days: 3650, updated_at: null, can_write: false });
+  unused_min_days: 1, unused_max_days: 3650, snapshot_stale_hours: 24, snapshot_stale_default_hours: 24, snapshot_stale_min_hours: 1, snapshot_stale_max_hours: 168,
+  snapshot_old_days: 7, snapshot_old_default_days: 7, snapshot_old_min_days: 1, snapshot_old_max_days: 90, updated_at: null, can_write: false });
 
 /** `settings` answers the schedule-settings read: a number is that threshold, "fail" is a server error. */
 function mockScreen(settings: number | "fail") {
