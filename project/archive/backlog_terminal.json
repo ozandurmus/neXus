@@ -783,6 +783,24 @@
       "priority": "P1",
       "target": "POLICY_INSIGHTS_NEXT_PHASE_DESIGN section 9 item 4; POLICY_RULE_COUNT_COMPLETENESS_FINDINGS section 4 (not changed here list)",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__trace_rule_time_state",
+      "category": "policy",
+      "title": "Trace hop names the schedule state of the deciding and could-match rules (expired, active, upcoming, expiring, UNKNOWN)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PATH_ANALYSIS_DESIGN.md",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_never_in_export",
+      "category": "policy",
+      "title": "ROU ledger: a logging rule never seen in any upload is flagged NEVER_IN_EXPORT (amendment 6.5)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

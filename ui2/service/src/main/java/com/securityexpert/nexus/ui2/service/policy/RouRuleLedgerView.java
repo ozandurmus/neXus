@@ -40,6 +40,12 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * ledger key, a key shared by two rules); never {@code NO_LEDGER_DAYS}, because an unreadable ledger proves nothing about
  * uploads.</p>
  *
+ * <p><b>Never in an upload (amendment 6.5, last paragraph).</b> {@code neverInExport} is true only for a
+ * {@link State#NOT_SEEN_IN_COVERED_PERIOD} rule (it logs) for which the ledger holds no RULE usage row at all (not one flow, not one
+ * day seen) and which has at least {@link PolicyInsightsUnusedMember#MIN_COVERED_DAYS} covered days (D1, the one window constant).
+ * It is a flag on that state, not a state: the state, the log-state filter and its counts do not change. It says "check the export
+ * query includes this rule's traffic", never "unused".</p>
+ *
  * <p><b>Identity.</b> The ledger key comes from {@link RouRuleKeys} only; a rule is never joined to the ledger by its name or
  * number, so a re-created rule (another key) inherits no history.</p>
  */
@@ -54,7 +60,10 @@ public class RouRuleLedgerView {
     /** The ledger facts of one rule. Every field not known is null; counts are 0 only when the ledger said 0 or holds nothing. */
     public record RuleLedger(String ruleId, State state, Reason reason, Instant lastSeen, Instant firstSeen, long flowCount, int daysSeen,
             int coveredDays, int calendarSpanDays, CoverageWord latestCoverageWord, LocalDate latestCoverageDay, int missingGateways,
-            boolean identityFallback) {}
+            boolean identityFallback, boolean neverInExport) {}
+
+    /** The covered days a logging rule needs, with no upload row at all, to be flagged {@code neverInExport}: the D1 window. */
+    static final int NEVER_IN_EXPORT_MIN_COVERED_DAYS = PolicyInsightsUnusedMember.MIN_COVERED_DAYS;
 
     /** Port: the stored snapshot of a policy. */
     @FunctionalInterface
@@ -163,9 +172,11 @@ public class RouRuleLedgerView {
         else if (latest == null) state = State.NO_LEDGER_DAYS;
         else if (latest.word() == CoverageWord.COVERED && covered.coveredDays() >= 1) state = State.NOT_SEEN_IN_COVERED_PERIOD;
         else state = State.NOT_EVALUABLE;
+        boolean neverInExport = state == State.NOT_SEEN_IN_COVERED_PERIOD && usage == null
+            && covered.coveredDays() >= NEVER_IN_EXPORT_MIN_COVERED_DAYS;
         return new RuleLedger(id, state, null, seen ? usage.lastSeen() : null, usage == null ? null : usage.firstSeen(),
             usage == null ? 0L : usage.flowCount(), usage == null ? 0 : usage.daysSeen(), covered.coveredDays(), covered.calendarSpanDays(),
-            latest == null ? null : latest.word(), latest == null ? null : latest.day(), latest == null ? 0 : latest.missingGateways(), fallback);
+            latest == null ? null : latest.word(), latest == null ? null : latest.day(), latest == null ? 0 : latest.missingGateways(), fallback, neverInExport);
     }
 
     private static List<RuleLedger> all(List<String> ids, Reason reason) {
@@ -175,7 +186,7 @@ public class RouRuleLedgerView {
     }
 
     private static RuleLedger unknown(String id, Reason reason, boolean fallback) {
-        return new RuleLedger(id, State.UNKNOWN, reason, null, null, 0L, 0, 0, 0, null, null, 0, fallback);
+        return new RuleLedger(id, State.UNKNOWN, reason, null, null, 0L, 0, 0, 0, null, null, 0, fallback, false);
     }
 
     /** The answer of one call as the route renders it: a closed field set, no gateway, device, digest or name. */
@@ -194,6 +205,7 @@ public class RouRuleLedgerView {
         out.put("latestCoverageDay", rule.latestCoverageDay() == null ? null : rule.latestCoverageDay().toString());
         out.put("missingGateways", rule.missingGateways());
         out.put("identityFallback", rule.identityFallback());
+        out.put("neverInExport", rule.neverInExport());
         return out;
     }
 }

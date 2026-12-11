@@ -43,13 +43,13 @@ class RuleUsageLedgerRulesControllerTest {
 
     private static RuleLedger seen(String id) {
         return new RuleLedger(id, State.SEEN, null, Instant.parse("2026-11-29T17:30:00Z"), Instant.parse("2026-11-28T09:00:00Z"), 42, 2, 2, 3,
-            CoverageWord.PARTIAL_GATEWAYS, LocalDate.parse("2026-11-30"), 2, false);
+            CoverageWord.PARTIAL_GATEWAYS, LocalDate.parse("2026-11-30"), 2, false, false);
     }
 
     private void fixture() {
         when(policies.exists(POLICY)).thenReturn(true);
         when(view.rules(POLICY, List.of("rule-1", "rule-2"))).thenReturn(List.of(seen("rule-1"),
-            new RuleLedger("rule-2", State.NO_LEDGER_DAYS, null, null, null, 0, 0, 0, 0, null, null, 0, false)));
+            new RuleLedger("rule-2", State.NO_LEDGER_DAYS, null, null, null, 0, 0, 0, 0, null, null, 0, false, false)));
     }
 
     private static PrivacyMaskingResponseBodyAdvice advice() {
@@ -78,7 +78,8 @@ class RuleUsageLedgerRulesControllerTest {
         assertEquals("PARTIAL_GATEWAYS", rules.get(0).get("latestCoverageWord"));
         assertEquals("NO_LEDGER_DAYS", rules.get(1).get("state"));
         assertEquals(Set.of("ruleId", "state", "reason", "lastSeen", "firstSeen", "flowCount", "daysSeen", "coveredDays", "calendarSpanDays",
-            "latestCoverageWord", "latestCoverageDay", "missingGateways", "identityFallback"), rules.get(0).keySet());
+            "latestCoverageWord", "latestCoverageDay", "missingGateways", "identityFallback", "neverInExport"), rules.get(0).keySet());
+        assertEquals(Boolean.FALSE, rules.get(0).get("neverInExport"), "a boolean, always present");
     }
 
     @Test
@@ -93,8 +94,23 @@ class RuleUsageLedgerRulesControllerTest {
         assertFalse(text.contains(RAW_GATEWAY), "a planted gateway value never appears");
         assertFalse(text.matches("(?s).*[0-9a-f]{64}.*"), "no digest");
         for (Object rule : (List<Object>) masked.get("rules")) {
-            assertEquals(13, ((Map<String, Object>) rule).size());
+            assertEquals(14, ((Map<String, Object>) rule).size());
+            assertEquals(Boolean.FALSE, ((Map<String, Object>) rule).get("neverInExport"), "a boolean passes the masking unchanged");
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void neverInExportIsABooleanTheMaskingLeavesAlone() {
+        when(policies.exists(POLICY)).thenReturn(true);
+        when(view.rules(POLICY, List.of("rule-1"))).thenReturn(List.of(new RuleLedger("rule-1", State.NOT_SEEN_IN_COVERED_PERIOD, null, null, null, 0, 0, 90, 90,
+            CoverageWord.COVERED, LocalDate.parse("2026-11-30"), 0, false, true)));
+        Map<String, Object> raw = controller.rules(POLICY, List.of("rule-1")).getBody();
+        Map<String, Object> masked = (Map<String, Object>) advice().maskObject(raw, null);
+        Map<String, Object> rule = ((List<Map<String, Object>>) masked.get("rules")).get(0);
+        assertEquals("NOT_SEEN_IN_COVERED_PERIOD", rule.get("state"), "the state word is the one the filter counts");
+        assertEquals(Boolean.TRUE, rule.get("neverInExport"));
+        assertEquals(raw.get("rules"), masked.get("rules"));
     }
 
     @Test

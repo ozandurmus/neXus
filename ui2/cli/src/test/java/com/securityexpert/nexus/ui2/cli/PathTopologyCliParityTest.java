@@ -337,6 +337,30 @@ class PathTopologyCliParityTest {
     }
 
     @Test
+    @DisplayName("a trace rule's time state keys (time_status, expiring, time_status_reason) reach the CLI output exactly as the server sent them")
+    void traceRuleTimeStateKeysArePrintedUnchanged(@TempDir Path home) throws Exception {
+        String answer = "{\"branches\":[{\"hops\":[{\"security\":{\"deciding_rule\":{\"rule_id\":\"r0\",\"action\":\"Drop\","
+                + "\"time_status\":\"unknown\",\"expiring\":false,\"time_status_reason\":\"TIMEZONE_UNKNOWN\"},\"undecidable_rules\":[]}}]}]}";
+        PrintStream out = System.out;
+        try {
+            withServer(home, 200, answer, (cli, seen, port) -> {
+                ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+                System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+                int code = cli.run(new String[] {"path-query", PATH_QUERY_JSON});
+                System.setOut(out);
+                assertEquals(0, code);
+                String printed = stdout.toString(StandardCharsets.UTF_8);
+                assertEquals(answer, printed.strip());
+                assertTrue(printed.contains("\"time_status\":\"unknown\""));
+                assertTrue(printed.contains("\"expiring\":false"));
+                assertTrue(printed.contains("\"time_status_reason\":\"TIMEZONE_UNKNOWN\""));
+            });
+        } finally {
+            System.setOut(out);
+        }
+    }
+
+    @Test
     @DisplayName("the CLI prints the server's (masked) answer verbatim, never echoes uploaded CSV content, and preserves exit codes")
     void outputIsTheServersAnswerOnly(@TempDir Path home) throws Exception {
         String masked = "{\"verdict\":\"ALLOW\",\"hops\":[{\"node\":\"FW-TANGO-04\",\"egress\":\"192.0.2.1\"}]}";
