@@ -368,6 +368,15 @@ const VENDOR_ALIASES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * The key the kill-switch lists use for a vendor, derived only through the alias map the display label already uses
+ * (`checkpoint` becomes `check_point`); any other value is kept as the server sent it.
+ */
+export function eventTriggerVendorKey(vendor: string | null | undefined): string {
+  const trimmed = (vendor ?? "").trim();
+  return Object.prototype.hasOwnProperty.call(VENDOR_ALIASES, trimmed) ? VENDOR_ALIASES[trimmed] : trimmed;
+}
+
+/**
  * Normalizes event-trigger vendor identifiers (`checkpoint` / `check_point`, etc.) to
  * display names via the shared presenter map.
  */

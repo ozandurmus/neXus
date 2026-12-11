@@ -792,6 +792,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__halt_controls",
+      "category": "policy",
+      "title": "Event trigger screen: halt a vendor or a source that is on (kill switch levels VENDOR and EVENT_SOURCE)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_26_POLICY_CHANGE_EVENT_TRIGGER.md",
+      "note": ""
     }
   ]
 }

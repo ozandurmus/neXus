@@ -352,7 +352,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
       now={now}
       allowUnmasked
       eventSources={!data.sourceStatusAvailable ? "UNKNOWN" : data.eventSourceConfigured ? "CONFIGURED" : "NONE"}
-      controlsSlot={data.receiver?.mayWrite === true ? <EventTriggerKillSwitchControls killSwitch={killSwitch} onChanged={onChanged} /> : null}
+      controlsSlot={data.receiver?.mayWrite === true ? <EventTriggerKillSwitchControls killSwitch={killSwitch} sources={data.sources} sourcesMore={data.sourcesMore} onChanged={onChanged} /> : null}
       sourcesSlot={
         <Stack spacing={2}>
           <EventTriggerReceiverCard
