@@ -715,6 +715,7 @@
     "policy_insights_p2__rule_usage_deep_link_rule": "java_feature",
     "lifecycle__catalog_and_fix_rule_cli": "java_feature",
     "rule_recertification_campaigns__rou_value_set_delete": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_never_in_export": "java_feature",
     "platform__session_device_backup_delete_cli": "java_feature",
     "platform__device_reads_cli": "java_feature",
     "platform__audit_logs_roles_read_cli": "java_feature",

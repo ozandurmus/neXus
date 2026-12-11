@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import type { RuleCoverageWord, RuleLedgerEntry } from "../src/auth/adminApi";
-import { LEDGER_LOADING, LEDGER_UNAVAILABLE, NOT_SEEN_SENTENCE, coverageWordText, coveredDaysText, evidenceAge, ledgerDate, parseRuleLedger, ruleLedgerFacts, ruleLedgerWords, type RuleLedgerLoad } from "../src/product-modules/policy/ruleLedgerWords";
+import { LEDGER_LOADING, LEDGER_UNAVAILABLE, NEVER_IN_EXPORT_SUB, NOT_SEEN_SENTENCE, coverageWordText, coveredDaysText, evidenceAge, ledgerDate, parseRuleLedger, ruleLedgerFacts, ruleLedgerWords, type RuleLedgerLoad } from "../src/product-modules/policy/ruleLedgerWords";
 
 const entry = (over: Partial<RuleLedgerEntry> = {}): RuleLedgerEntry => ({ ruleId: "rule-1", state: "SEEN", reason: null, lastSeen: "2026-10-02T09:15:00Z", firstSeen: "2026-09-20T01:00:00Z",
-  flowCount: 1234, daysSeen: 6, coveredDays: 3, calendarSpanDays: 5, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false, ...over });
+  flowCount: 1234, daysSeen: 6, coveredDays: 3, calendarSpanDays: 5, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false, neverInExport: false, ...over });
 const ready = (e: RuleLedgerEntry): RuleLedgerLoad => ({ status: "ready", entries: new Map([[e.ruleId, e]]) });
 const all = (e: RuleLedgerEntry) => { const w = ruleLedgerWords(ready(e), e.ruleId); return `${w.head} ${w.sub} ${w.detail}`; };
 
@@ -90,6 +90,42 @@ it("parses only the closed shape the route sends", () => {
   expect(parseRuleLedger({ rules: [{ ...entry(), coveredDays: -1 }] })).toBeNull();
   expect(parseRuleLedger({ rules: [{ ...entry(), latestCoverageWord: "SAFE" }] })).toBeNull();
   expect(parseRuleLedger({ rules: [null] })).toBeNull();
+});
+// ---- never in an upload (amendment 6.5, last paragraph)
+const notSeen = (over: Partial<RuleLedgerEntry> = {}) => entry({ state: "NOT_SEEN_IN_COVERED_PERIOD", lastSeen: null, firstSeen: null, flowCount: 0, daysSeen: 0, coveredDays: 90, calendarSpanDays: 90, ...over });
+it("a not-seen rule flagged never in an upload keeps its head and says to check the export query, with the covered days it counts", () => {
+  const words = ruleLedgerWords(ready(notSeen({ neverInExport: true })), "rule-1");
+  expect(words).toMatchObject({ kind: "NOT_SEEN_IN_COVERED_PERIOD", head: "Not seen in the covered period", tone: "neutral", neverInExport: true, coveredDays: "90 covered days" });
+  expect(words.sub).toBe("Never in an upload: check that the export query includes this rule's traffic · 90 covered days");
+  expect(words.sub).toContain(NEVER_IN_EXPORT_SUB);
+  expect(words.detail).toContain(NOT_SEEN_SENTENCE);
+  expect(words.detail).toContain("Check that the export query includes this rule's traffic.");
+  expect(ruleLedgerFacts(ready(notSeen({ neverInExport: true })), "rule-1").map(fact => fact.label)).toEqual(["Uploads", "Covered days", "Latest coverage"]);
+});
+it("the never-in-an-upload words never say unused, safe, ok or healthy outside the contract sentence", () => {
+  const words = ruleLedgerWords(ready(notSeen({ neverInExport: true })), "rule-1");
+  const free = `${words.head} ${words.sub} ${words.detail.replace(NOT_SEEN_SENTENCE, "")} ${ruleLedgerFacts(ready(notSeen({ neverInExport: true })), "rule-1").map(f => f.value).join(" ")}`;
+  expect(free).not.toMatch(/unused|\b(safe|ok|healthy)\b/i);
+  expect(`${words.head} ${words.sub}`).not.toMatch(/unused/i);
+});
+it("a not-seen rule that is not flagged keeps the unchanged cell", () => {
+  const words = ruleLedgerWords(ready(notSeen({ coveredDays: 89, calendarSpanDays: 89 })), "rule-1");
+  expect(words).toMatchObject({ head: "Not seen in the covered period", sub: "89 covered days", neverInExport: false });
+  expect(words.detail).not.toContain("export query");
+  expect(ruleLedgerFacts(ready(notSeen({ coveredDays: 89 })), "rule-1").map(fact => fact.label)).toEqual(["Covered days", "Latest coverage"]);
+});
+it("the flag is honoured for the not-seen state only", () => {
+  for (const state of ["SEEN", "NOT_EVALUABLE", "NO_LEDGER_DAYS", "UNKNOWN"] as const) {
+    const words = ruleLedgerWords(ready(entry({ state, neverInExport: true, reason: state === "UNKNOWN" ? "NO_LEDGER_KEY" : null })), "rule-1");
+    expect(words.neverInExport, state).toBe(false);
+    expect(`${words.sub} ${words.detail}`, state).not.toContain("export query");
+  }
+});
+it("a body without the field reads as false and a field that is not a boolean makes the body unreadable", () => {
+  const { neverInExport: _dropped, ...bare } = entry({ state: "NOT_SEEN_IN_COVERED_PERIOD", lastSeen: null });
+  expect(parseRuleLedger({ rules: [bare] })!.get("rule-1")!.neverInExport).toBe(false);
+  expect(parseRuleLedger({ rules: [{ ...bare, neverInExport: true }] })!.get("rule-1")!.neverInExport).toBe(true);
+  for (const wrong of ["yes", 1, null, {}, []]) expect(parseRuleLedger({ rules: [{ ...bare, neverInExport: wrong }] }), String(wrong)).toBeNull();
 });
 it("dates and counts are plain words", () => {
   expect(ledgerDate("2026-10-02T09:15:00Z")).toBe("2026-10-02");
