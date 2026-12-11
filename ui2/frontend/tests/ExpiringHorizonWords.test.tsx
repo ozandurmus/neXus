@@ -56,7 +56,7 @@ describe("the object list and filter words", () => {
 describe("the hygiene words", () => {
   const counts = { shadowed: 0, conflict: 0, disabled: 0, unused: 0, expired: 12, broad: 0, unknown: 0 };
   const summary = (horizon?: number): PolicyHygieneSummaryWithHa => ({ containers: [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "ASA", containerId: "c1", containerName: "FW-TANGO-04",
-    snapshotAt: "2026-11-30T08:00:00Z", state: "READY", rules: 40, counts, ...(horizon ? { expiredDetail: { ended: 5, expiring: 7, asOf: "2026-12-01T10:00:00Z", expiringHorizonDays: horizon } } : {}) }],
+    snapshotAt: "2026-11-30T08:00:00Z", state: "READY", rules: 40, accessRules: 34, inlineLayerRules: 0, natRules: 6, otherRules: 0, counts, ...(horizon ? { expiredDetail: { ended: 5, expiring: 7, asOf: "2026-12-01T10:00:00Z", expiringHorizonDays: horizon } } : {}) }],
     totals: counts, rules: 40, pending: 0, days: 90, ...(horizon ? { expiredDetailTotals: { ended: 5, expiring: 7, asOf: "2026-12-01T10:00:00Z", expiringHorizonDays: horizon } } : {}) });
   it("the summary column title and the split hover name the horizon of the answer", () => {
     expect(hygieneSummaryColumnTitles(30).expired).toBe("Rules whose stored schedule has ended, and rules whose schedule ends within 30 days. A rule counted here may still be active.");

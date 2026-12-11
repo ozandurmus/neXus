@@ -866,4 +866,37 @@ class ZoneMatrixSummaryViewTest {
         assertEquals(1, row.get("headline_rules"));
         assertNull(row.get("highest_severity"), "an unknown severity is null, never a guessed value");
     }
+
+    @Test
+    void thePolicyRowsCarryTheRuleCountsByRulebaseAndUnknownIsNullNeverZero() {
+        activeVersion();
+        policy("P-SPLIT", "CP", hoursAgo(1));
+        policy("P-NONE", "CP", hoursAgo(1));
+        policy("P-BAD", "PAN", hoursAgo(1));
+        for (var m : catalog) {
+            switch ((String) m.get("id")) {
+                case "P-SPLIT" -> { m.put("accessRuleCount", 3000); m.put("natRuleCount", 200); m.put("otherRuleCount", 0); }
+                case "P-BAD" -> { m.put("accessRuleCount", "3000"); m.put("natRuleCount", 7); }
+                default -> { }
+            }
+        }
+        var body = ZoneMatrixSummaryView.project(runService().storedSummary(), masked(), ZoneMatrixSummaryView.Query.defaults());
+        Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+        for (Map<String, Object> p : this.<List<Map<String, Object>>>get(body, "policies")) byId.put((String) p.get("policy_id"), p);
+
+        assertEquals(12, byId.get("P-SPLIT").get("rule_count"), "rule_count is unchanged in the answer");
+        assertEquals(3000, byId.get("P-SPLIT").get("access_rule_count"));
+        assertEquals(200, byId.get("P-SPLIT").get("nat_rule_count"));
+        assertEquals(0, byId.get("P-SPLIT").get("other_rule_count"));
+
+        assertEquals(12, byId.get("P-NONE").get("rule_count"));
+        assertTrue(byId.get("P-NONE").containsKey("access_rule_count"));
+        assertNull(byId.get("P-NONE").get("access_rule_count"));
+        assertNull(byId.get("P-NONE").get("nat_rule_count"));
+        assertNull(byId.get("P-NONE").get("other_rule_count"));
+
+        assertNull(byId.get("P-BAD").get("access_rule_count"), "a non-numeric value is unknown");
+        assertEquals(7, byId.get("P-BAD").get("nat_rule_count"));
+        assertNull(byId.get("P-BAD").get("other_rule_count"));
+    }
 }
