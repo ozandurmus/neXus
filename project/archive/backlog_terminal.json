@@ -738,6 +738,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s4_count_storage_contract",
+      "category": "engineering",
+      "title": "Policy Insights S4: insight-count storage contract drafted - done when the DRAFT contract is committed with its UNKNOWN list and freeze questions",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
