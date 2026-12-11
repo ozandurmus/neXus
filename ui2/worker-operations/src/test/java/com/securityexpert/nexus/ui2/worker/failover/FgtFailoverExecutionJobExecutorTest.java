@@ -57,6 +57,8 @@ class FgtFailoverExecutionJobExecutorTest {
         final List<String> commands = new ArrayList<>();
         int connects, connectsAfterWrite;
         boolean written, switched, multiVdom;
+        /** The enrolled address stays with the former primary after the switch (a unit-pinned address, G2368 live shape). */
+        boolean pinned;
         WriteMode writeMode = WriteMode.REPLY;
         /** The switch becomes visible at this poll after the write (1 = the first poll); 0 never. */
         int settleAtPoll = 1;
@@ -111,7 +113,7 @@ class FgtFailoverExecutionJobExecutorTest {
                         pollsAfterWrite++;
                         if (settleAtPoll > 0 && pollsAfterWrite >= settleAtPoll) switched = true;
                     }
-                    String serial = switched ? SERIAL_B : !written && commands.stream().filter("get system status"::equals).count() == 2
+                    String serial = switched && !pinned ? SERIAL_B : !written && commands.stream().filter("get system status"::equals).count() == 2
                         ? writeSessionSerial : SERIAL_A;
                     return status(serial, multiVdom);
                 }
@@ -286,7 +288,41 @@ class FgtFailoverExecutionJobExecutorTest {
         assertFalse(out.checks().stream().anyMatch(c -> c.startsWith("post:1:")), "no post-check without confirmed roles");
         // 60 s budget (inclusive), 10 s polls: six polls answer, the seventh wait crosses the budget.
         assertTrue(out.measurement().contains("\"polls\":6"), out.measurement());
+        assertTrue(out.measurement().contains("\"lastUnsettled\":\"ROLES_NOT_SWAPPED\""), out.measurement());
+        assertTrue(out.measurement().contains("\"unsettledPolls\":{\"ROLES_NOT_SWAPPED\":6}"), out.measurement());
         onlyGatedCommands(device);
+    }
+
+    /**
+     * G2368 (live 2026-12-02 and 2026-12-12): the enrolled address is pinned to the former primary. The switch happens (its
+     * own HA status lists it as Secondary), but the address never answers with the former secondary's serial, so the
+     * contract §4 rule never settles. It stays SENT_NOT_CONFIRMED (OUTCOME_UNKNOWN), and check 11 names the condition.
+     */
+    @Test void anAddressThatStaysWithTheFormerPrimaryNeverConfirmsAndNamesWhy() {
+        Device device = new Device();
+        device.pinned = true;
+        Outcome out = run(device);
+        assertEquals("SENT_NOT_CONFIRMED", out.message());
+        assertEquals(0, out.confirmed(), "the former primary's report is never a confirmation");
+        assertFalse(out.states().contains("SWITCHED/SWITCHED"));
+        assertTrue(out.checks().contains("post:11:UNKNOWN"));
+        assertTrue(out.measurement().contains("\"lastUnsettled\":\"ANSWERED_BY_FORMER_PRIMARY\""), out.measurement());
+        assertTrue(out.measurement().contains("\"lastUnsettledAll\":[\"ANSWERED_BY_FORMER_PRIMARY\"]"), out.measurement());
+        assertTrue(out.measurement().contains("\"unsettledPolls\":{\"ANSWERED_BY_FORMER_PRIMARY\":6}"), out.measurement());
+        assertFalse(String.join(" ", out.derived()).contains(SERIAL_A) || String.join(" ", out.derived()).contains(SERIAL_B),
+            "no serial leaves memory");
+        onlyGatedCommands(device);
+    }
+
+    @Test void aConfirmedRunRecordsTheConditionsOfTheEarlierPasses() {
+        Device device = new Device();
+        device.writeMode = WriteMode.DROP;
+        device.unreachableAfterWrite = 1;
+        device.settleAtPoll = 2;
+        Outcome out = run(device);
+        assertEquals("SUCCEEDED", out.outcome());
+        assertTrue(out.measurement().contains("\"lastUnsettled\":\"NONE\""), out.measurement());
+        assertTrue(out.measurement().contains("\"unsettledPolls\":{\"UNREACHABLE\":1,\"ROLES_NOT_SWAPPED\":1}"), out.measurement());
     }
 
     @Test void overrideEnabledIsRefusedBeforeAnythingIsSent() {
@@ -410,6 +446,30 @@ class FgtFailoverExecutionJobExecutorTest {
         var set = FgtFailoverExecutionJobExecutor.Settings.of("5", "120");
         assertEquals(Duration.ofSeconds(5), set.pollInterval());
         assertEquals(Duration.ofSeconds(120), set.confirmBudget());
+    }
+
+    @Test void unsettledNamesEveryConditionThatDoesNotHoldInContractOrder() {
+        var pair = new FgtFailoverExecutionJobExecutor.Pair(SERIAL_A, SERIAL_B);
+        var after = FgtFailoverChecks.parseHaStatus(swapped(FgtFixtures.Ha.ok().text()));
+        var before = FgtFailoverChecks.parseHaStatus(FgtFixtures.Ha.ok().text());
+        var none = List.<FgtFailoverExecutionJobExecutor.Unsettled>of();
+        assertEquals(none, FgtFailoverExecutionJobExecutor.unsettled(after, Optional.of(SERIAL_B), pair, SERIAL_B));
+        assertEquals(List.of(FgtFailoverExecutionJobExecutor.Unsettled.ANSWERED_BY_FORMER_PRIMARY),
+            FgtFailoverExecutionJobExecutor.unsettled(after, Optional.of(SERIAL_A), pair, SERIAL_B));
+        assertEquals(List.of(FgtFailoverExecutionJobExecutor.Unsettled.ANSWERING_UNIT_NOT_IDENTIFIED),
+            FgtFailoverExecutionJobExecutor.unsettled(after, Optional.empty(), pair, SERIAL_B));
+        assertEquals(List.of(FgtFailoverExecutionJobExecutor.Unsettled.ROLES_NOT_SWAPPED,
+                FgtFailoverExecutionJobExecutor.Unsettled.ANSWERED_BY_FORMER_PRIMARY),
+            FgtFailoverExecutionJobExecutor.unsettled(before, Optional.of(SERIAL_A), pair, SERIAL_B));
+        assertEquals(List.of(FgtFailoverExecutionJobExecutor.Unsettled.NOT_BOTH_IN_SYNC),
+            FgtFailoverExecutionJobExecutor.unsettled(FgtFailoverChecks.parseHaStatus(swapped(FgtFixtures.Ha.ok().outOfSync().text())),
+                Optional.of(SERIAL_B), pair, SERIAL_B));
+        assertEquals(List.of(FgtFailoverExecutionJobExecutor.Unsettled.HA_STATUS_NOT_RECOGNISED),
+            FgtFailoverExecutionJobExecutor.unsettled(FgtFailoverChecks.parseHaStatus(null), Optional.of(SERIAL_B), pair, SERIAL_B));
+        assertEquals(List.of(FgtFailoverExecutionJobExecutor.Unsettled.ANSWERING_UNIT_NOT_EXPECTED),
+            FgtFailoverExecutionJobExecutor.unsettled(after, Optional.of(SERIAL_B + "X"), pair, SERIAL_B));
+        // The pair's former primary must answer with its own serial and report the swapped roles.
+        assertEquals(none, FgtFailoverExecutionJobExecutor.unsettled(after, Optional.of(SERIAL_A), pair, SERIAL_A));
     }
 
     @Test void settledNeedsTheFormerSecondaryAnsweringAsPrimaryAndBothInSync() {

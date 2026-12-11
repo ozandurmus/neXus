@@ -170,6 +170,8 @@ class FgtPairFailoverExecutionJobExecutorTest {
         assertTrue(out.measurement().contains("\"unreachablePollsFormerPrimary\":0"), out.measurement());
         assertTrue(out.measurement().contains("\"newPrimaryDirect\":false"), out.measurement());
         assertTrue(out.measurement().contains("\"formerPrimaryDirect\":true"), out.measurement());
+        assertTrue(out.measurement().contains("\"lastUnsettledNewPrimary\":\"UNREACHABLE\""), out.measurement());
+        assertTrue(out.measurement().contains("\"lastUnsettledFormerPrimary\":\"NONE\""), out.measurement());
         assertFalse(out.states().contains("SWITCHED/SWITCHED"));
     }
 

@@ -86,7 +86,29 @@ public final class ReadinessCheckView {
         String polls=d.path("polls").asInt()+" polls, "+d.path("unreachablePolls").asInt()+" without an answer";
         if ("PASS".equals(status) && d.path("settleSeconds").isNumber())
             return "New roles confirmed "+d.path("settleSeconds").asLong()+" s after the command; "+dropped+"; "+polls;
-        return "New roles not confirmed within "+d.path("budgetSeconds").asLong()+" s; "+dropped+"; "+polls;
+        return "New roles not confirmed within "+d.path("budgetSeconds").asLong()+" s; "+dropped+"; "+polls
+            +fgtUnsettled("last poll: ",d.path("lastUnsettled").asText());
+    }
+    /**
+     * G2368: why the last poll of an unconfirmed switch did not settle, in words; empty for older evidence without the field.
+     * Condition names only, never a value.
+     */
+    private static String fgtUnsettled(String prefix,String condition) {
+        String words=switch(condition) {
+            case "UNREACHABLE" -> "the address did not answer";
+            case "HA_STATUS_NOT_RECOGNISED" -> "the HA status was not recognised";
+            case "ROLES_NOT_RESOLVED" -> "the HA status did not list one primary and one secondary";
+            case "ROLES_NOT_SWAPPED" -> "the roles had not changed";
+            case "ANSWERING_UNIT_NOT_IDENTIFIED" -> "the answering unit was not identified";
+            case "ANSWERED_BY_FORMER_PRIMARY" -> "the former primary answered on this address and reports the new roles, so the"
+                +" address stays with that unit and the new primary is never seen on it";
+            case "ANSWERING_UNIT_NOT_EXPECTED" -> "another unit answered";
+            case "MODE_NOT_ACTIVE_PASSIVE" -> "the mode was not active-passive";
+            case "HEALTH_NOT_OK" -> "HA health was not OK";
+            case "NOT_BOTH_IN_SYNC" -> "the members were not both in sync";
+            default -> null;
+        };
+        return words==null ? "" : "; "+prefix+words;
     }
     /**
      * The switch measurement of a two-member pair (Amendment A1 §2.3): confirmed only when the former secondary answered as
@@ -108,7 +130,8 @@ public final class ReadinessCheckView {
         String former=d.path("formerPrimaryDirect").asBoolean() ? "the former primary reported the new roles (never enough alone)"
             : "the former primary did not report the new roles";
         return "New roles not confirmed by both members within "+d.path("budgetSeconds").asLong()+" s: "+seen+"; "+former+"; "
-            +dropped+"; "+polls;
+            +dropped+"; "+polls+fgtUnsettled("last poll, new primary: ",d.path("lastUnsettledNewPrimary").asText())
+            +fgtUnsettled("last poll, former primary: ",d.path("lastUnsettledFormerPrimary").asText());
     }
     /** FortiGate: reason codes and counts only, and always "as the primary reports"; never a serial, host name, address or version. */
     private static String fgtSummary(int no,String status,JsonNode d) {
