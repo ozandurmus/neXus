@@ -64,7 +64,7 @@ class PolicyScheduleSettingsControllerTest {
                 if (failReads) throw new IllegalStateException("database unavailable");
                 return stored;
             }
-            @Override public Settings write(String actor, Integer days, Integer unused) {
+            @Override public Settings write(String actor, Integer days, Integer unused, Integer staleHours, Integer oldDays) {
                 writes.add(actor + ":" + days + ":" + unused);
                 stored = new Settings(days == null ? stored.expiringHorizonDays() : days, unused == null ? stored.unusedDays() : unused, clockAt.get(), actor);
                 return stored;
@@ -175,7 +175,7 @@ class PolicyScheduleSettingsControllerTest {
         assertEquals(Duration.ofDays(14), service.expiringHorizon());
         assertNull(new PolicyScheduleSettingsService(new PolicyScheduleSettingsService.Store() {
             @Override public Settings read() { return new Settings(14, 90, null, null); }
-            @Override public Settings write(String actor, Integer days, Integer unused) { return null; }
+            @Override public Settings write(String actor, Integer days, Integer unused, Integer staleHours, Integer oldDays) { return null; }
         }, clock).view(true).get("updated_at"));
         assertEquals(Duration.ofDays(14), PolicyScheduleSettingsService.defaultHorizon().get());
     }

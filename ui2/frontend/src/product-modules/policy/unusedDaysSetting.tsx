@@ -5,8 +5,9 @@
  * send the constant 90 starts from it. A per-screen field keeps working as an override of the number it starts from.
  * When the setting cannot be read the screens use 90 and say so ({@link DEFAULT_THRESHOLD_NOTE}).
  */
-import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { DEFAULT_POLICY_UNUSED_DAYS, getPolicyScheduleSettings } from "../../auth/policyScheduleSettingsApi";
+import { createContext, useContext } from "react";
+import { DEFAULT_POLICY_UNUSED_DAYS } from "../../auth/policyScheduleSettingsApi";
+import { usePolicyScheduleRead } from "./policyScheduleSettingsRead";
 
 export interface UnusedDaysSetting {
   /** The threshold in whole days. */
@@ -27,25 +28,11 @@ export const DEFAULT_THRESHOLD_NOTE = `Default threshold in use (${DEFAULT_POLIC
 /** "90 d" for a preset label, "1 d" for one day. */
 export const unusedDaysShort = (days: number) => `${days} d`;
 
-const valid = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 3650;
-
 /**
- * Reads the stored threshold once per mount, the first time it is needed (`needed` turns true: a policy is open); a screen that
- * never opens a policy never asks. Any failure or implausible answer is the default, flagged as such.
+ * The stored threshold alone, for a caller that needs no freshness thresholds (the Policy screen itself uses
+ * {@link usePolicyScheduleRead} and hands both down). Same request, same fallback: any failure or implausible answer is the
+ * default, flagged as such.
  */
 export function useUnusedDaysSetting(needed: boolean): UnusedDaysSetting {
-  const [setting, setSetting] = useState<UnusedDaysSetting>({ days: DEFAULT_POLICY_UNUSED_DAYS, loaded: false, isDefault: false });
-  const started = useRef(false), mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (!needed || started.current) return;
-    started.current = true;
-    getPolicyScheduleSettings().then(view => {
-      if (!mounted.current) return;
-      setSetting(valid(view?.unused_days) && view.unused_days_is_default !== true
-        ? { days: view.unused_days, loaded: true, isDefault: false }
-        : { days: DEFAULT_POLICY_UNUSED_DAYS, loaded: true, isDefault: true });
-    }).catch(() => { if (mounted.current) setSetting({ days: DEFAULT_POLICY_UNUSED_DAYS, loaded: true, isDefault: true }); });
-  }, [needed]);
-  return setting;
+  return usePolicyScheduleRead(needed).unused;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The ship pretest's Java and vitest run on the HOST-A test pod (class 21, G1611; jt.sh helper).
 
-Usage: jt_hosta.py <worktree> <scope-json | ""> <base-ref> [--project-plan-reader]
+Usage: jt_hosta.py <worktree> <scope-json | ""> <base-ref> [--project-plan-reader] [--governance | --governance-only]
 
 Batch D20261202-13 ran its Java pretest on the Mac (jt.sh) for 75 minutes while eight lanes ran; since then the pretest
 goes to the ui2-test pod on HOST-A through tools/delivery/hosta_test_run.py (the lane harness's own carrier) and only an
@@ -23,6 +23,13 @@ leaves jt.sh to run the type check on the Mac as before.
 A Java test that failed once and passed on the pod's single re-run (the pod re-runs the failed classes once when at most two
 test cases failed, test_runner_pod.sh; PO 2026-12-03) arrives as the java phase's `flaky` list: it is a PASS, printed as
 `FLAKY <name> passed on re-run (HOST-A)` and noted in flaky-tests.log (NEXUS_FLAKY_LOG, as jt_java_results.py does).
+
+The project-state governance tests (PO 2026-12-10, "no test of any kind on the Mac"; test_live_project_governance,
+test_project_files_budget, test_cold_start_budget) are the pod's `governance` phase: `--governance` adds it to the run and
+prints `tools-ok (HOST-A governance)` or `tools-FAIL (HOST-A governance phase ...: <module > function>)`, the vocabulary jt.sh
+printed when it ran them on the Mac. A runner that answers no governance phase fails closed (`tools-FAIL`).
+`--governance-only` is the smoke of a reused harness report (shipq3.sh): no Java, vitest or tsc, only that phase; it exits 1
+on a failed governance phase (the Java/vitest runs always exit 0 on a verdict, jt.sh reads the printed lines).
 
 Integration is not part of the pretest (the ship's own integration step runs it). A project/ change adds :service:test
 to a scoped run (ProjectPlanReaderTest; the pod cannot filter tests).
@@ -55,14 +62,18 @@ def runner_path(worktree: Path) -> Path:
     return own if own.is_file() else HERE.parent / "hosta_test_run.py"
 
 
-def plan_for(scope: dict, project_plan_reader: bool) -> dict:
-    """java scoped|full and the tasks, vitest on or off, exactly as the Mac run would select them."""
+def plan_for(scope: dict, project_plan_reader: bool, governance: bool = False, governance_only: bool = False) -> dict:
+    """java scoped|full and the tasks, vitest on or off, exactly as the Mac run would select them; `governance` adds the
+    pod's project-state test phase; `governance_only` is that phase alone (java none)."""
+    if governance_only:
+        return {"java": "none", "tasks": [], "vitest": False, "tsc": False, "governance": True}
+    extra = {"governance": True} if governance else {}
     if scope.get("scope") == "scoped" and scope.get("gradle_tasks"):
         tasks = list(scope["gradle_tasks"])
         if project_plan_reader and ":service:test" not in tasks:
             tasks.append(":service:test")
-        return {"java": "scoped", "tasks": tasks, "vitest": bool(scope.get("frontend")), "tsc": bool(scope.get("frontend"))}
-    return {"java": "full", "tasks": [], "vitest": True, "tsc": True}
+        return {"java": "scoped", "tasks": tasks, "vitest": bool(scope.get("frontend")), "tsc": bool(scope.get("frontend")), **extra}
+    return {"java": "full", "tasks": [], "vitest": True, "tsc": True, **extra}
 
 
 def last_json(text: str) -> dict:
@@ -106,6 +117,8 @@ def call(worktree: Path, base: str, plan: dict, timeout_s: int, script: Path | N
         argv.append("--vitest")
     if plan.get("tsc"):
         argv.append("--tsc")
+    if plan.get("governance"):
+        argv.append("--governance")
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s + 120, stdin=subprocess.DEVNULL,
                               env={**os.environ, **PRETEST_ENV})
@@ -130,11 +143,19 @@ def record_flaky(worktree: Path, names: list) -> None:
         pass
 
 
-def verdict_lines(result: dict) -> list:
-    """The jt.sh vocabulary for a HOST-A verdict."""
+def verdict_lines(result: dict, governance: bool = False) -> list:
+    """The jt.sh vocabulary for a HOST-A verdict. `governance`: the run asked for that phase; none answered = tools-FAIL."""
     lines, tests, failures, listing, flaky = [], 0, 0, [], []
+    if governance and not any(p.get("name") == "governance" for p in result["summary"]["phases"]):
+        lines.append("tools-FAIL (HOST-A answered no governance phase)")
     for phase in result["summary"]["phases"]:
-        if phase["name"] == "java":
+        if phase["name"] == "governance":
+            if phase["status"] == "PASS":
+                lines.append("tools-ok (HOST-A governance)")
+            else:
+                names = ", ".join(str(n) for n in (phase.get("failed") or [])[:10]) or "no test named"
+                lines.append("tools-FAIL (HOST-A governance phase %s: %s)" % (phase["reason"], names))
+        elif phase["name"] == "java":
             tests += phase["tests"]
             if phase["status"] == "PASS":
                 flaky += [str(n) for n in phase.get("flaky") or []]
@@ -159,8 +180,10 @@ def verdict_lines(result: dict) -> list:
         "FLAKY %s passed on re-run (HOST-A)" % n for n in flaky[:30]] + lines
 
 
-def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=sys.stdout, script: Path | None = None) -> int:
-    plan = plan_for(scope, project_plan_reader)
+def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=sys.stdout, script: Path | None = None,
+        governance: bool = False, governance_only: bool = False) -> int:
+    governance = governance or governance_only
+    plan = plan_for(scope, project_plan_reader, governance, governance_only)
     timeout_s = int(os.environ.get("NEXUS_PRETEST_HOSTA_TIMEOUT_S") or DEFAULT_TIMEOUT_S)
     started = time.time()
     attempts, result, problem = [], {}, None
@@ -172,15 +195,18 @@ def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=s
         attempts.append(problem["detail"])
     duration = round(time.time() - started)
     if problem is None:
-        for line in verdict_lines(result):
+        verdict = verdict_lines(result, governance)
+        for line in verdict:
             print(line, file=out)
         record_flaky(worktree, [str(n) for p in result["summary"]["phases"] if p.get("name") == "java" and p.get("status") == "PASS"
                                 for n in p.get("flaky") or []])
         extra = " attempts=%d" % (len(attempts) + 1) if attempts else ""
         print("PRETEST-CARRIER carrier=hosta duration_s=%d run=%s%s" % (duration, result.get("run", "-"), extra), file=out)
-        return 0
+        return 1 if governance_only and any(line.startswith("tools-FAIL") for line in verdict) else 0
     print("PRETEST-CARRIER carrier=infra duration_s=%d reason=%s" % (
         duration, "; ".join(attempts or [problem["detail"]]).replace("\n", " ")[:300]), file=out)
+    if governance_only:
+        print("FAIL INFRA HOST-A could not run the governance smoke (carrier=infra; no Mac fallback, not a test result)", file=out)
     return 10
 
 
@@ -190,12 +216,15 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("scope", help="the pretest_scope.py JSON; empty or `full` selects the full suite")
     parser.add_argument("base", nargs="?", default="")
     parser.add_argument("--project-plan-reader", action="store_true")
+    parser.add_argument("--governance", action="store_true", help="add the pod's governance phase to the run")
+    parser.add_argument("--governance-only", action="store_true", help="the governance phase alone (the smoke of a reused harness report)")
     args = parser.parse_args(argv)
     try:
         scope = json.loads(args.scope) if args.scope.strip().startswith("{") else {}
     except ValueError:
         scope = {}
-    return run(args.worktree, scope if isinstance(scope, dict) else {}, args.base, args.project_plan_reader)
+    return run(args.worktree, scope if isinstance(scope, dict) else {}, args.base, args.project_plan_reader,
+               governance=args.governance, governance_only=args.governance_only)
 
 
 if __name__ == "__main__":

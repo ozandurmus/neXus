@@ -11,6 +11,12 @@ import { RestrictedPanel, StatePanel, isRestricted } from "../../../ui-kit/State
 import { Timestamp } from "../../../ui-kit/Timestamp";
 import type { ApiError } from "../../../auth/apiClient";
 import {
+  COLLECTION_SCHEDULE_WORDS,
+  DEFAULT_SNAPSHOT_OLD_DAYS,
+  DEFAULT_SNAPSHOT_STALE_HOURS,
+  SNAPSHOT_OLD_DAYS_RANGE,
+  SNAPSHOT_STALE_HOURS_RANGE,
+  freshnessOrderHolds,
   getPolicyScheduleSettings,
   horizonDaysWords,
   savePolicyScheduleSettings,
@@ -23,6 +29,39 @@ export const POLICY_SCHEDULE_EXPLANATION =
 export const POLICY_UNUSED_EXPLANATION =
   "A rule with no hit for this many days is shown as unused in Policy hygiene, Policy Insights, the rule table presets and the fleet summary. A request that names its own number keeps it.";
 
+export const POLICY_FRESHNESS_EXPLANATION =
+  "A stored policy snapshot older than the stale threshold is shown as stale, and older than the old threshold as old, by the chips and lists of every Policy screen (header, container list, hygiene fleet count, lookup, insights, rule usage, duplicate sets). The old threshold must be longer than the stale one.";
+
+/** "12 hours", "1 hour". */
+const hoursWords = (hours: number) => `${hours} ${hours === 1 ? "hour" : "hours"}`;
+
+/** The freshness numbers of an answer; an answer from a server that does not carry them shows the shipped defaults. */
+function freshnessOf(view: PolicyScheduleSettingsView) {
+  return {
+    staleHours: view.snapshot_stale_hours ?? DEFAULT_SNAPSHOT_STALE_HOURS,
+    staleDefault: view.snapshot_stale_default_hours ?? DEFAULT_SNAPSHOT_STALE_HOURS,
+    staleMin: view.snapshot_stale_min_hours ?? SNAPSHOT_STALE_HOURS_RANGE.min,
+    staleMax: view.snapshot_stale_max_hours ?? SNAPSHOT_STALE_HOURS_RANGE.max,
+    oldDays: view.snapshot_old_days ?? DEFAULT_SNAPSHOT_OLD_DAYS,
+    oldDefault: view.snapshot_old_default_days ?? DEFAULT_SNAPSHOT_OLD_DAYS,
+    oldMin: view.snapshot_old_min_days ?? SNAPSHOT_OLD_DAYS_RANGE.min,
+    oldMax: view.snapshot_old_max_days ?? SNAPSHOT_OLD_DAYS_RANGE.max,
+  };
+}
+
+/**
+ * What a stale threshold means against the 6-hour refresh: a healthy snapshot is at most 6 hours old just before the next
+ * refresh, and every missed refresh adds 6 hours.
+ */
+export function refreshToleranceWords(staleHours: number): string {
+  if (staleHours < REFRESH_EVERY_HOURS) return `${hoursWords(staleHours)} is shorter than the refresh interval, so a healthy snapshot shows as stale between refreshes.`;
+  const missed = Math.floor(staleHours / REFRESH_EVERY_HOURS) - 1;
+  return missed === 0
+    ? `${hoursWords(staleHours)} leaves no room for a missed refresh: one missed refresh makes the snapshot stale.`
+    : `${hoursWords(staleHours)} tolerates ${missed} missed ${missed === 1 ? "refresh" : "refreshes"} before a snapshot is called stale.`;
+}
+const REFRESH_EVERY_HOURS = 6;
+
 function problemsOf(err: unknown): { readonly message: string; readonly code: string | null } {
   const e = err as ApiError | undefined;
   const body = (e?.body ?? {}) as { problems?: string[]; message?: string; code?: string; error?: string };
@@ -31,7 +70,7 @@ function problemsOf(err: unknown): { readonly message: string; readonly code: st
   return { message: `request failed${e?.status ? ` (status ${e.status})` : ""}`, code: body.code ?? body.error ?? null };
 }
 
-/** A whole number of days inside the server's range; anything else is explained next to the field and never sent. */
+/** A whole number inside the server's range; anything else is explained next to the field and never sent. */
 function parsed(text: string, min: number, max: number): number | null {
   if (!/^[0-9]{1,4}$/.test(text.trim())) return null;
   const n = Number(text.trim());
@@ -40,13 +79,15 @@ function parsed(text: string, min: number, max: number): number | null {
 
 /**
  * Administration › Product › Policy schedules: the two settings of the policy screens, how many days ahead a schedule end
- * counts as "expiring" and after how many days without a hit a rule counts as "unused" (`GET/PUT
+ * counts as "expiring", after how many days without a hit a rule counts as "unused", and after how many hours / days a stored policy
+ * snapshot counts as "stale" / "old" (`GET/PUT
  * /api/v2/policy/schedule-settings`; CLI `policy-schedule-settings` / `policy-schedule-settings-set`). The edit controls
  * appear only when the server says this session may write (`can_write`); everyone else reads the values as text.
  */
 export function PolicyScheduleSettingsPanel() {
   const [view, setView] = useState<PolicyScheduleSettingsView | null>(null);
   const [text, setText] = useState(""), [unusedText, setUnusedText] = useState("");
+  const [staleText, setStaleText] = useState(""), [oldText, setOldText] = useState("");
   const [restricted, setRestricted] = useState(false);
   const [loadError, setLoadError] = useState<{ message: string; code: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -55,7 +96,9 @@ export function PolicyScheduleSettingsPanel() {
 
   const load = useCallback(() => {
     setLoadError(null);
-    getPolicyScheduleSettings().then((s) => { setView(s); setText(String(s.expiring_horizon_days)); setUnusedText(String(s.unused_days)); }).catch((e) => {
+    getPolicyScheduleSettings().then((s) => { setView(s); setText(String(s.expiring_horizon_days)); setUnusedText(String(s.unused_days));
+      const f = freshnessOf(s); setStaleText(String(f.staleHours)); setOldText(String(f.oldDays));
+    }).catch((e) => {
       if (isRestricted(e)) { setRestricted(true); return; }
       setLoadError(problemsOf(e));
     });
@@ -76,7 +119,17 @@ export function PolicyScheduleSettingsPanel() {
   const unusedDays = parsed(unusedText, view.unused_min_days, view.unused_max_days);
   const horizonChanged = days !== null && days !== view.expiring_horizon_days;
   const unusedChanged = unusedDays !== null && unusedDays !== view.unused_days;
-  const canSave = days !== null && unusedDays !== null && (horizonChanged || unusedChanged);
+  const fresh = freshnessOf(view);
+  const staleHours = parsed(staleText, fresh.staleMin, fresh.staleMax);
+  const oldDays = parsed(oldText, fresh.oldMin, fresh.oldMax);
+  const staleChanged = staleHours !== null && staleHours !== fresh.staleHours;
+  const oldChanged = oldDays !== null && oldDays !== fresh.oldDays;
+  // The cross rule in words, shown as soon as both numbers are valid; the service checks it again before anything is stored.
+  const orderBroken = staleHours !== null && oldDays !== null && !freshnessOrderHolds(staleHours, oldDays);
+  const orderMessage = orderBroken
+    ? `Old after ${horizonDaysWords(oldDays)} is ${hoursWords(oldDays * 24)}, which is not longer than stale after ${hoursWords(staleHours)}. Choose a longer old threshold or a shorter stale one.` : null;
+  const canSave = days !== null && unusedDays !== null && staleHours !== null && oldDays !== null && !orderBroken
+    && (horizonChanged || unusedChanged || staleChanged || oldChanged);
   const persist = async (change: PolicyScheduleSettingsChange) => {
     setBusy(true);
     setNotice(null);
@@ -86,9 +139,14 @@ export function PolicyScheduleSettingsPanel() {
       setView(next);
       setText(String(next.expiring_horizon_days));
       setUnusedText(String(next.unused_days));
+      const nextFresh = freshnessOf(next);
+      setStaleText(String(nextFresh.staleHours));
+      setOldText(String(nextFresh.oldDays));
       const saved = [
         ...(change.expiring_horizon_days !== undefined ? [`Schedules ending within ${horizonDaysWords(next.expiring_horizon_days)} are shown as expiring.`] : []),
         ...(change.unused_days !== undefined ? [`Rules with no hit for ${horizonDaysWords(next.unused_days)} are shown as unused.`] : []),
+        ...(change.snapshot_stale_hours !== undefined || change.snapshot_old_days !== undefined
+          ? [`Snapshots older than ${hoursWords(nextFresh.staleHours)} are shown as stale and older than ${horizonDaysWords(nextFresh.oldDays)} as old.`] : []),
       ];
       setNotice(`Saved. ${saved.join(" ")} Screens pick the new value up within a minute.`);
     } catch (e) {
@@ -119,6 +177,18 @@ export function PolicyScheduleSettingsPanel() {
           Unused threshold: <strong>{horizonDaysWords(view.unused_days)}</strong>
           {view.unused_days === view.unused_default_days ? " (the default)" : ` (the default is ${horizonDaysWords(view.unused_default_days)})`}
         </Typography>
+        <Box>
+          <Typography variant="body2" color="text.secondary" data-testid="policy-freshness-explanation">{POLICY_FRESHNESS_EXPLANATION}</Typography>
+          <Typography variant="body2" color="text.secondary" data-testid="policy-freshness-schedule">
+            {COLLECTION_SCHEDULE_WORDS} {refreshToleranceWords(staleHours ?? fresh.staleHours)}
+          </Typography>
+        </Box>
+        <Typography variant="body1" data-testid="policy-freshness-current">
+          Snapshot stale after: <strong>{hoursWords(fresh.staleHours)}</strong>
+          {fresh.staleHours === fresh.staleDefault ? " (the default)" : ` (the default is ${hoursWords(fresh.staleDefault)})`}
+          {" · "}old after: <strong>{horizonDaysWords(fresh.oldDays)}</strong>
+          {fresh.oldDays === fresh.oldDefault ? " (the default)" : ` (the default is ${horizonDaysWords(fresh.oldDefault)})`}
+        </Typography>
         <Typography variant="caption" color="text.secondary" data-testid="policy-schedule-last-changed">
           {view.updated_at ? <>Last changed <Timestamp at={view.updated_at} /></> : "Never changed: the default applies."}
         </Typography>
@@ -148,11 +218,38 @@ export function PolicyScheduleSettingsPanel() {
               Use the default {horizonDaysWords(view.unused_default_days)}
             </M3Button>
           </Stack>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "flex-start" }}>
+            <TextField label="Snapshot is stale after (hours)" type="number" size="small" value={staleText}
+              onChange={(e) => { setStaleText(e.target.value); setNotice(null); setSaveError(null); }}
+              inputProps={{ min: fresh.staleMin, max: fresh.staleMax, step: 1 }}
+              error={staleHours === null}
+              helperText={staleHours === null ? `Enter a whole number of hours from ${fresh.staleMin} to ${fresh.staleMax}.` : `${fresh.staleMin} to ${fresh.staleMax}`}
+              sx={{ width: { sm: 240 } }} />
+            <M3Button emphasis="outlined" disabled={busy || fresh.staleHours === fresh.staleDefault}
+              onClick={() => void persist({ snapshot_stale_hours: fresh.staleDefault })}>
+              Use the default {hoursWords(fresh.staleDefault)}
+            </M3Button>
+          </Stack>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "flex-start" }}>
+            <TextField label="Snapshot is old after (days)" type="number" size="small" value={oldText}
+              onChange={(e) => { setOldText(e.target.value); setNotice(null); setSaveError(null); }}
+              inputProps={{ min: fresh.oldMin, max: fresh.oldMax, step: 1 }}
+              error={oldDays === null || orderBroken}
+              helperText={oldDays === null ? `Enter a whole number of days from ${fresh.oldMin} to ${fresh.oldMax}.` : orderMessage ?? `${fresh.oldMin} to ${fresh.oldMax}`}
+              sx={{ width: { sm: 240 } }} />
+            <M3Button emphasis="outlined" disabled={busy || fresh.oldDays === fresh.oldDefault}
+              onClick={() => void persist({ snapshot_old_days: fresh.oldDefault })}>
+              Use the default {horizonDaysWords(fresh.oldDefault)}
+            </M3Button>
+          </Stack>
           <Box>
             <M3Button emphasis="filled" disabled={busy || !canSave}
               onClick={() => {
-                if (days === null || unusedDays === null) return;
-                void persist({ ...(horizonChanged ? { expiring_horizon_days: days } : {}), ...(unusedChanged ? { unused_days: unusedDays } : {}) });
+                if (days === null || unusedDays === null || staleHours === null || oldDays === null) return;
+                void persist({
+                  ...(horizonChanged ? { expiring_horizon_days: days } : {}), ...(unusedChanged ? { unused_days: unusedDays } : {}),
+                  ...(staleChanged ? { snapshot_stale_hours: staleHours } : {}), ...(oldChanged ? { snapshot_old_days: oldDays } : {}),
+                });
               }}>
               {busy ? "Saving…" : "Save"}
             </M3Button>

@@ -405,8 +405,8 @@ public final class AuditPresentationAllowlist {
             Map.entry("report_settings", Set.of("retention_days", "settings_id", "updated_at", "updated_by")),
             // V380: the silent-source notice setting singleton: the number of days and a timestamp in full; the reason and the actor are tier-2 redacted.
             Map.entry("event_trigger_silence_setting", Set.of("silence_days", "singleton", "updated_at")),
-            // V360 / V364 (policy schedule settings): the singleton row holds the horizon and the unused threshold in days, a timestamp and the writer's opaque fingerprint.
-            Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "unused_days", "updated_at", "updated_by")),
+            // V360 / V364 / V381 (policy schedule settings): the singleton row holds the horizon, the unused and the snapshot old thresholds in days, the snapshot stale threshold in hours, a timestamp and the writer's opaque fingerprint.
+            Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "snapshot_old_days", "snapshot_stale_hours", "unused_days", "updated_at", "updated_by")),
             // V367 (event trigger timing): the singleton row holds eight whole numbers (minutes after local midnight, seconds, counts), a
             // timestamp and the writer's opaque fingerprint; reason and actor are tier-2 redacted.
             Map.entry("event_trigger_timing_setting", Set.of("blackout_end_minute", "blackout_start_minute", "fleet_hourly_cap",
