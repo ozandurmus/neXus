@@ -253,6 +253,7 @@ function stubOverviewAndZoneMatrix(zoneBody: ZoneMatrixSummaryResponse) {
     if (path === "/api/v2/cp-failover/incidents") return reply({ canRelease: false, roleNote: null, incidents: [] });
     if (path === "/api/v2/policy/hygiene-summary") return reply({ containers: [], totals: {}, rules: 0, pending: 0, days: 90, expiredDetailTotals: { ended: 0, expiring: 0, asOf: NOW } });
     if (path === "/api/v2/scripts") return reply({ runner_available: true, scripts: [] });
+    if (path === "/api/v2/event-trigger/status") return reply({ sourceStatusAvailable: true, sources: [], sourcesMore: 0, receiver: { configured: { transport: null, port: null }, listening: false, problem: "NOT_CONFIGURED" } });
     if (path === "/api/v2/zone-matrix/summary") return reply(zoneBody);
     if (path === "/api/v2/zone-matrix/draft") return reply({ active: activeVersionSummary, draft: null, diff: null, publish_check: null, can: CAN_READ });
     if (path === "/api/v2/zone-matrix/versions/v-active") return reply({ ...activeVersionDetail, can: CAN_READ });
