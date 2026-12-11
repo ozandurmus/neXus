@@ -51,11 +51,22 @@ public final class PolicyQueryService {
     public PolicyQueryService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names,
             LocalFirewallPolicyService local, com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker ips,
             java.time.Clock clock) {
+        this(transactions, mapper, names, local, ips, clock, null);
+    }
+    /**
+     * Test seam: {@code countingExecutor} runs the distinct-rule counting passes of the catalog (null: the repository's own
+     * daemon thread). A test that reads the catalog body twice and compares the two passes {@link Runnable#run} here, so the
+     * count is settled when the first read returns instead of whenever a background thread finishes.
+     */
+    PolicyQueryService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names,
+            LocalFirewallPolicyService local, com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker ips,
+            java.time.Clock clock, java.util.concurrent.Executor countingExecutor) {
         this.scheduleClock = clock;
         this.transactionsForSearch = transactions;
         this.ips = ips;
         this.local = local;
-        this.repository = new PolicySnapshotRepository(transactions);
+        this.repository = countingExecutor == null ? new PolicySnapshotRepository(transactions)
+            : new PolicySnapshotRepository(transactions, countingExecutor, clock);
         this.panInventory = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository(transactions);
         this.hydrator = new PanSnapshotHydrator(panInventory);
         this.ledger = transactions == null ? null : new com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository(transactions);
