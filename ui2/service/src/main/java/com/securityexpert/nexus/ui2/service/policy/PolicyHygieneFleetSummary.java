@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,7 +34,7 @@ public class PolicyHygieneFleetSummary {
     /** Counted classes in display order; {@code unknown} is reported beside them, not among them. */
     public static final List<String> COUNTED = List.of("shadowed", "conflict", "disabled", "unused", "expired", "broad");
 
-    record Entry(String fingerprint, Map<String, Integer> counts, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons, int rules, String snapshotAt,
+    record Entry(String fingerprint, Map<String, Integer> counts, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons, int rules, PolicySnapshot.RuleCounts ruleCounts, String snapshotAt,
             int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon, java.time.Instant asOf) {}
     private final PolicyQueryService policies;
     private volatile HaPolicyPairService haPairs;
@@ -210,6 +211,7 @@ public class PolicyHygieneFleetSummary {
                 Map<String, Integer> total = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> total.put(c, 0));
                 Map<String, Integer> unknownReasons = new HashMap<>(), blockerReasons = new HashMap<>();
                 int rules = 0, hitUnused = 0, hitOnlyUnknown = 0, ended = 0, endingSoon = 0;
+                PolicySnapshot.RuleCounts ruleCounts = PolicySnapshot.RuleCounts.ZERO;
                 // The oldest analysis instant of the container's snapshots; null as soon as one report names none (then no detail is claimed).
                 java.time.Instant asOf = null; boolean asOfKnown = true;
                 for (var meta : container.snapshots()) {
@@ -226,8 +228,9 @@ public class PolicyHygieneFleetSummary {
                     if (report.asOf() == null) asOfKnown = false;
                     else if (asOf == null || report.asOf().isBefore(asOf)) asOf = report.asOf();
                     rules += snapshot.get().sections().stream().mapToInt(s -> s.rules().size()).sum();
+                    ruleCounts = ruleCounts.plus(snapshot.get().ruleCounts());
                 }
-                entries.put(container.key(), new Entry(fp, total, unknownReasons, blockerReasons, rules, container.snapshotAt(), hitUnused, hitOnlyUnknown,
+                entries.put(container.key(), new Entry(fp, total, unknownReasons, blockerReasons, rules, ruleCounts, container.snapshotAt(), hitUnused, hitOnlyUnknown,
                     ended, endingSoon, asOfKnown ? asOf : null));
             } catch (RuntimeException failed) {
                 entries.remove(container.key());
@@ -236,6 +239,16 @@ public class PolicyHygieneFleetSummary {
             return true;
         }
         return false;
+    }
+
+    /** The rules by rulebase of a READY row or of the body total: integers only; a PENDING row never carries them (absent is "not analysed", not 0). */
+    private static void putRuleCounts(Map<String, Object> target, PolicySnapshot.RuleCounts counts) {
+        target.put("accessRules", counts.access());
+        target.put("inlineLayerRules", counts.inlineLayer());
+        target.put("natRules", counts.nat());
+        target.put("otherRules", counts.other());
+        target.put("inheritedAccessRules", counts.inheritedAccess());
+        target.put("inheritedNatRules", counts.inheritedNat());
     }
 
     /** The cached summary; containers not analysed yet are listed as PENDING with no counts, never with zeros. */
@@ -249,6 +262,8 @@ public class PolicyHygieneFleetSummary {
         int horizonDays = policies.expiringHorizonDays(), unusedDays = policies.unusedDays();
         Map<String, Integer> peerTotals = new LinkedHashMap<>(); peerTotals.put("unused", 0); peerTotals.put("unknown", 0);
         int rules = 0, pending = 0;
+        // The rules by rulebase (PO 2026-12-09, section 9 item 4): access and NAT are never one mixed number; summed over the same READY rows as `rules`.
+        PolicySnapshot.RuleCounts ruleTotals = PolicySnapshot.RuleCounts.ZERO;
         // "Expired" splits into ended and ending soon; the split is claimed only when every READY row carries it (never zeros for a missing one).
         int ready = 0, detailRows = 0, endedTotal = 0, endingSoonTotal = 0;
         java.time.Instant oldestAsOf = null;
@@ -282,6 +297,7 @@ public class PolicyHygieneFleetSummary {
                 row.put("state", "PENDING"); pending++;
             } else {
                 row.put("state", "READY"); row.put("rules", entry.rules()); row.put("snapshotAt", entry.snapshotAt());
+                putRuleCounts(row, entry.ruleCounts());
                 Map<String, Integer> counts = new LinkedHashMap<>();
                 for (String c : COUNTED) counts.put(c, entry.counts().getOrDefault(c, 0));
                 counts.put("unknown", entry.counts().getOrDefault("unknown", 0));
@@ -312,6 +328,7 @@ public class PolicyHygieneFleetSummary {
                 entry.unknownReasons().forEach((r, n) -> totalUnknownReasons.merge(r, n, Integer::sum));
                 entry.blockerReasons().forEach((r, n) -> totalBlockerReasons.merge(r, n, Integer::sum));
                 rules += entry.rules();
+                ruleTotals = ruleTotals.plus(entry.ruleCounts());
             }
             rows.add(row);
         }
@@ -325,6 +342,7 @@ public class PolicyHygieneFleetSummary {
         }
         // totals = sum of the row counts + these peer-member hit-counter findings (listed per row as peerMemberSpecific).
         body.put("peerMemberSpecificTotals", peerTotals); body.put("rules", rules); body.put("pending", pending);
+        putRuleCounts(body, ruleTotals);
         body.put("days", unusedDays); body.put("expiringHorizonDays", horizonDays);
         body.put("unknownReasons", ranked(totalUnknownReasons)); body.put("blockerReasons", ranked(totalBlockerReasons));
         if (pairs.available()) {

@@ -286,7 +286,12 @@ export interface ZoneMatrixPolicyItem {
   readonly container_id: string | null;
   readonly container_name: string | null;
   readonly collected_at: string | null;
+  /** The mixed number of the API; no screen shows it (PO 2026-12-09, section 9 item 4). */
   readonly rule_count: number;
+  /** Rule counts by rulebase; null (or absent) when the policy was not counted by rulebase: UNKNOWN, never 0. */
+  readonly access_rule_count?: number | null;
+  readonly nat_rule_count?: number | null;
+  readonly other_rule_count?: number | null;
   readonly target_count: number;
 }
 
@@ -626,7 +631,12 @@ export interface SummaryPolicy {
   readonly container_id: string | null;
   readonly container_name: string | null;
   readonly collected_at: string | null;
+  /** The mixed number of the API; no screen shows it (PO 2026-12-09, section 9 item 4). */
   readonly rule_count: number;
+  /** Rule counts by rulebase; null (or absent) when the policy was not counted by rulebase: UNKNOWN, never 0. */
+  readonly access_rule_count?: number | null;
+  readonly nat_rule_count?: number | null;
+  readonly other_rule_count?: number | null;
   readonly staleness: SummaryPolicyStaleness;
   readonly coverage: "COMPLETE" | "INCOMPLETE" | string;
   readonly coverage_items: readonly string[];

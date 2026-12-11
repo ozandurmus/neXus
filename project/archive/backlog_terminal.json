@@ -738,6 +738,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__fleet_summary_access_nat_counts",
+      "category": "engineering",
+      "title": "Insights fleet summary counts access rules and NAT rules apart - done when the container table, its total and the fleet CSV show them separately",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__rule_counts_by_rulebase",
+      "category": "policy",
+      "title": "Zone matrix Coverage and Evaluate tabs show access and NAT rule counts apart, UNKNOWN when the policy was not counted by rulebase - done when both tabs and the summary and policy-list answers carry the split",
+      "status": "done",
+      "priority": "P1",
+      "target": "POLICY_INSIGHTS_NEXT_PHASE_DESIGN section 9 item 4; POLICY_RULE_COUNT_COMPLETENESS_FINDINGS section 4 (not changed here list)",
+      "note": ""
     }
   ]
 }
