@@ -38,6 +38,13 @@ export interface PathRule {
   readonly action: string | null;
   readonly lookup_reason?: string;
   readonly path_reason?: string;
+  /**
+   * The time state the Policy lookup stamped on the rule at the one instant the evaluation used; absent for a rule with no time limit.
+   * Never recomputed in the browser. `time_status_reason` is only ever `TIMEZONE_UNKNOWN`.
+   */
+  readonly time_status?: string;
+  readonly expiring?: boolean;
+  readonly time_status_reason?: "TIMEZONE_UNKNOWN";
 }
 export interface PathNat {
   readonly nat_status: string;

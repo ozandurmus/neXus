@@ -819,6 +819,33 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__trace_rule_time_state",
+      "category": "policy",
+      "title": "Trace hop names the schedule state of the deciding and could-match rules (expired, active, upcoming, expiring, UNKNOWN)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PATH_ANALYSIS_DESIGN.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_nat_where_used_parity",
+      "category": "policy",
+      "title": "PAN object where-used counts translated-source-fallback and translated-destination-dynamic NAT references (PANINV-21)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__state_uses_expiring_horizon",
+      "category": "policy",
+      "title": "Rule schedule state lines and rules CSV days-left use the configured expiring horizon (not a fixed 14 days)",
+      "status": "done",
+      "priority": "P1",
+      "target": "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyQueryService.java",
+      "note": ""
     }
   ]
 }

@@ -1,5 +1,7 @@
 import type { ApiError, PathBranch, PathHop, PathRule } from "../../../auth/adminApi";
 import type { Tone } from "../../../ui-kit/tone";
+import { lookupRuleTimeLine } from "../policyRuleTime";
+import { asOfWord } from "../scheduleStateWords";
 
 /**
  * The path engine's fixed vocabulary (`PathReasons`, `HopPolicyEvaluator`) in the words a firewall engineer reads:
@@ -203,6 +205,17 @@ export function ruleLabel(rule: PathRule): string {
   const number = rule.rule_number != null ? `#${rule.rule_number}` : null;
   const name = rule.rule_name?.trim() || null;
   return [number, name, rule.section_name, rule.action].filter(Boolean).join(" · ");
+}
+
+/**
+ * The one line a trace prints for the time state of a rule it names (the deciding rule or one that could match): the same words as the
+ * Policy lookup's rule line (`lookupRuleTimeLine`), judged at the instant the hop's evaluation used (`skipped_expired_as_of`; "an unknown
+ * time" when the hop has none, never "now"). Null for a rule with no `time_status`, which the server omits for a rule with no time limit.
+ * An unreadable or unknown status word is UNKNOWN, never active.
+ */
+export function ruleTimeLine(rule: PathRule, asOf: string | null | undefined): string | null {
+  const asOfText = asOf ? asOfWord(asOf).replace(/^as of /, "") : "an unknown time";
+  return lookupRuleTimeLine({ timeStatus: rule.time_status, expiring: rule.expiring, timeStatusReason: rule.time_status_reason, schedules: [] }, asOfText);
 }
 
 /** At most this many skipped rules are named on a hop; the rest is "+N more". */
