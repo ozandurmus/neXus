@@ -32,6 +32,7 @@ import time
 from zoneinfo import ZoneInfo
 
 import e2e_failure_titles
+import hosta_e2e_image
 
 # The host deploy tree, owned by the service account `nexus` (docs/operations/HOST_A_RUNBOOK.md §2).
 HOST_TREE = Path("/opt/nexus")
@@ -621,14 +622,9 @@ def wait_job(namespace, name, timeout=1800):
 # The 12 h TTL bounds how old a reused layer may be. It matters for the runtime OS package update step
 # (PO_DECISION_RECORD_2026_11_18_RUNTIME_PACKAGE_UPDATE.md): that RUN step's key does not change when Red Hat
 # publishes a fix, so it is re-run at least every 12 h; the security gate scans every deployed image regardless.
-KANIKO_CACHE_REPO = REGISTRY + "nexus-ui2-build-cache"
-KANIKO_CACHE_TTL = "12h"
-
-
-def kaniko_cache_args(cache=True):
-    if not cache or os.environ.get("NEXUS_PREVIEW_KANIKO_CACHE", "1").strip() == "0":
-        return ["--cache=false"]
-    return ["--cache=true", "--cache-repo=" + KANIKO_CACHE_REPO, "--cache-ttl=" + KANIKO_CACHE_TTL]
+KANIKO_CACHE_REPO = hosta_e2e_image.KANIKO_CACHE_REPO
+KANIKO_CACHE_TTL = hosta_e2e_image.KANIKO_CACHE_TTL
+kaniko_cache_args = hosta_e2e_image.kaniko_cache_args
 
 
 def build_manifest(template, loader, name, commit, owner, dockerfile, destination, cache=True):
@@ -644,13 +640,9 @@ def build_manifest(template, loader, name, commit, owner, dockerfile, destinatio
     spec["automountServiceAccountToken"] = False
     spec.setdefault("securityContext", {}).setdefault("fsGroup", 0)
     builder = spec["containers"][0]
-    builder["args"] = [a for a in builder["args"] if not a.startswith(
-        ("--context=", "--dockerfile=", "--destination=", "--digest-file=", "--cache=", "--cache-repo=",
-         "--cache-ttl=", "--image-download-retry="))] + [
-        "--context=dir:///workspace" + ("/ui2/frontend" if dockerfile.endswith("Dockerfile.e2e") else ""),
-        "--dockerfile=/workspace/" + dockerfile, "--destination=" + destination,
-        *kaniko_cache_args(cache), "--image-download-retry=5",
-        "--digest-file=/dev/termination-log"]
+    builder["args"] = hosta_e2e_image.builder_args(
+        builder["args"], "dir:///workspace" + ("/ui2/frontend" if dockerfile.endswith("Dockerfile.e2e") else ""),
+        "/workspace/" + dockerfile, destination, cache)
     builder["terminationMessagePath"] = "/dev/termination-log"
     builder["terminationMessagePolicy"] = "File"
     builder["env"] = [e for e in builder.get("env", []) if e["name"] != "UI2_IMAGE_TAG"] + [

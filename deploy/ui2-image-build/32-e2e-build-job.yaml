@@ -50,7 +50,7 @@ spec:
             # again through the proxy (night and morning ECONNRESET failed every deploy's e2e runner image).
             - --cache=true
             - --cache-repo=registry.kube-system.svc.cluster.local/nexus-ui2-build-cache
-            - --cache-ttl=168h
+            - --cache-ttl=12h
             - --image-download-retry=5
             - --snapshot-mode=redo
             - --log-format=text
