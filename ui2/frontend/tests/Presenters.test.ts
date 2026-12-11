@@ -60,6 +60,28 @@ describe("readiness reasons", () => {
   ])("says %s in words", (code, words) => expect(readinessReasonLabel(code)).toBe(words));
 
   it.each([
+    "ANSWERED_BY_SECONDARY", "CLUSTER_NOT_ELIGIBLE", "COMMAND_GATE_UNAVAILABLE", "CONTEXT_MOVE_FAILED_BEFORE_WRITE", "DEVICE_NOT_ELIGIBLE",
+    "IDENTITY_MISMATCH", "INTERRUPTED", "MEMBERS_NOT_RESOLVED", "MUTATION_DISABLED_BEFORE_SEND", "PRIOR_ATTEMPT_NOT_REPLAYED",
+  ])("the FortiGate executor stop code %s has words that are not the code, a hostname or an address", code => {
+    const words = readinessReasonLabel(code);
+    expect(words.length).toBeGreaterThan(20);
+    expect(words).not.toBe(code);
+    expect(words).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
+    expect(words).not.toMatch(/\d+\.\d+\.\d+|\b[\w-]+\.(com|net|org|local|lan)\b|[0-9a-f]{2}(:[0-9a-f]{2}){3}/i);
+  });
+
+  it.each(["COMMAND_GATE_UNAVAILABLE", "CLUSTER_NOT_ELIGIBLE", "DEVICE_NOT_ELIGIBLE", "PRIOR_ATTEMPT_NOT_REPLAYED"])("%s says nothing was sent", code =>
+    expect(readinessReasonLabel(code)).toMatch(/nothing/i));
+
+  it.each(["CONTEXT_MOVE_FAILED_BEFORE_WRITE", "MUTATION_DISABLED_BEFORE_SEND", "MEMBERS_NOT_RESOLVED", "ANSWERED_BY_SECONDARY"])("%s says the switch command was not sent", code =>
+    expect(readinessReasonLabel(code)).toContain("the switch command was not sent"));
+
+  it.each(["INTERRUPTED", "IDENTITY_MISMATCH"])("%s claims nothing about the device and says to check both members", code => {
+    expect(readinessReasonLabel(code)).toContain("check the role of both members before asking for another failover");
+    expect(readinessReasonLabel(code)).not.toMatch(/not sent|nothing was sent/i);
+  });
+
+  it.each([
     "FAILOVER_TIMEOUT", "RETURN_TIMEOUT", "UNEXPECTED_ROLES", "RETURN_PREEMPTION_POSSIBLE", "OUTCOME_UNCERTAIN",
     "WINDOW_EXPIRED", "DISPATCH_OWNER_LOST", "POLL_BUDGET_EXHAUSTED", "READINESS_WRITE_REFUSED",
   ])("the run-level stop code %s reads as one sentence that says what the operator may do", code => {

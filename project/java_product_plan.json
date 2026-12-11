@@ -682,6 +682,7 @@
     "policy_collection_gaps__cp_gateway_incomplete_reason": "java_feature",
     "failover_controlled_execution__run_view_words": "java_feature",
     "failover_controlled_execution__fortigate_execution": "java_feature",
+    "failover_controlled_execution__history_outcome_words": "java_feature",
     "failover_controlled_execution__readiness_csv": "java_feature",
     "failover_controlled_execution__vs_rows_window_and_last_run": "java_feature",
     "zone_matrix_delivery__first_observed_future_filter": "java_feature",
