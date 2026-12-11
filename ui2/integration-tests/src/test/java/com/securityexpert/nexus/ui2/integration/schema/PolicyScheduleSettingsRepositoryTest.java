@@ -57,11 +57,11 @@ class PolicyScheduleSettingsRepositoryTest {
             fixture.runFlyway();
             var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
             for (int days : new int[] {1, 30, 90}) {
-                assertEquals(days, repository.write("actor-synthetic", days, null).expiringHorizonDays());
+                assertEquals(days, repository.write("actor-synthetic", days, null, null, null).expiringHorizonDays());
                 assertEquals(days, repository.read().expiringHorizonDays());
             }
-            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 0, null));
-            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 91, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 0, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", 91, null, null, null));
             try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
                 try (ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'policy_schedule_settings' "
                         + "and actor_fingerprint = 'actor-synthetic' and action_id = 'policy_schedule_settings_write'")) {
@@ -84,8 +84,8 @@ class PolicyScheduleSettingsRepositoryTest {
         try (var fixture = Ui2PostgresFixture.create("policy_schedule_settings_rerun")) {
             fixture.runFlyway();
             var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-            repository.write("actor-synthetic", 45, 200);
-            for (String file : new String[] {"V360__policy_schedule_settings.sql", "V364__policy_unused_days_setting.sql"}) {
+            repository.write("actor-synthetic", 45, 200, 36, 12);
+            for (String file : new String[] {"V360__policy_schedule_settings.sql", "V364__policy_unused_days_setting.sql", "V381__policy_snapshot_freshness_setting.sql"}) {
                 String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve(file));
                 try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
                     db.setAutoCommit(false);
@@ -98,6 +98,8 @@ class PolicyScheduleSettingsRepositoryTest {
             }
             assertEquals(45, repository.read().expiringHorizonDays(), "ON CONFLICT DO NOTHING keeps the operator's value");
             assertEquals(200, repository.read().unusedDays(), "the V364 file keeps the operator's value too");
+            assertEquals(36, repository.read().snapshotStaleHours(), "the V381 file keeps the operator's stale threshold");
+            assertEquals(12, repository.read().snapshotOldDays(), "and the old threshold");
             assertEquals("actor-synthetic", repository.read().updatedBy());
         }
     }
@@ -110,16 +112,16 @@ class PolicyScheduleSettingsRepositoryTest {
             assertEquals(90, repository.read().unusedDays(), "the default is today's 90, so nothing changes until an operator edits it");
             assertEquals(14, repository.read().expiringHorizonDays());
             for (int days : new int[] {1, 365, 3650}) {
-                var written = repository.write("actor-synthetic", null, days);
+                var written = repository.write("actor-synthetic", null, days, null, null);
                 assertEquals(days, written.unusedDays());
                 assertEquals(14, written.expiringHorizonDays(), "a one-key write keeps the other value");
             }
-            var both = repository.write("actor-synthetic", 30, 120);
+            var both = repository.write("actor-synthetic", 30, 120, null, null);
             assertEquals(30, both.expiringHorizonDays());
             assertEquals(120, both.unusedDays());
-            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, 0));
-            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, 3651));
-            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, 0, null, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, 3651, null, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, null, null));
             try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
                 for (String bad : new String[] {
                         "update policy_schedule_settings set unused_days = 0",
@@ -134,6 +136,66 @@ class PolicyScheduleSettingsRepositoryTest {
                 }
             }
             assertEquals(120, repository.read().unusedDays(), "a refused change leaves the stored value");
+        }
+    }
+
+    @Test
+    void theSnapshotFreshnessThresholdsAreSeededAtTwentyFourHoursAndSevenDaysRangedAndWrittenAuditedWithTheNewColumnsNamed() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_snapshot_freshness_setting")) {
+            fixture.runFlyway();
+            var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(24, repository.read().snapshotStaleHours(), "the default is today's 24 h, so nothing changes until an operator edits it");
+            assertEquals(7, repository.read().snapshotOldDays(), "the default is today's 7 days");
+            assertEquals(14, repository.read().expiringHorizonDays());
+            assertEquals(90, repository.read().unusedDays());
+            for (int hours : new int[] {1, 12, 168}) {
+                var written = repository.write("actor-synthetic", null, null, hours, null);
+                assertEquals(hours, written.snapshotStaleHours());
+                assertEquals(7, written.snapshotOldDays(), "a one-key write keeps the other value");
+                assertEquals(90, written.unusedDays());
+            }
+            for (int days : new int[] {1, 3, 90}) {
+                var written = repository.write("actor-synthetic", null, null, null, days);
+                assertEquals(days, written.snapshotOldDays());
+                assertEquals(168, written.snapshotStaleHours());
+            }
+            var all = repository.write("actor-synthetic", 30, 120, 8, 3);
+            assertEquals(30, all.expiringHorizonDays());
+            assertEquals(120, all.unusedDays());
+            assertEquals(8, all.snapshotStaleHours());
+            assertEquals(3, all.snapshotOldDays());
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, 0, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, 169, null));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, null, 0));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, null, 91));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, null, null));
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                for (String bad : new String[] {
+                        "update policy_schedule_settings set snapshot_stale_hours = 0",
+                        "update policy_schedule_settings set snapshot_stale_hours = 169",
+                        "update policy_schedule_settings set snapshot_stale_hours = null",
+                        "update policy_schedule_settings set snapshot_old_days = 0",
+                        "update policy_schedule_settings set snapshot_old_days = 91",
+                        "update policy_schedule_settings set snapshot_old_days = null"}) {
+                    assertThrows(SQLException.class, () -> st.execute(bad), bad);
+                }
+                try (ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'policy_schedule_settings' "
+                        + "and actor_fingerprint = 'actor-synthetic' and action_id = 'policy_schedule_settings_write'")) {
+                    rs.next();
+                    assertEquals(7, rs.getInt(1), "one audit row per write");
+                }
+                // The audit row of the last write names both new columns with the before and the after value (no cross CHECK: the service owns that rule).
+                try (ResultSet rs = st.executeQuery("select before_state::text, after_state::text from audit_log where table_name = 'policy_schedule_settings' "
+                        + "and actor_fingerprint = 'actor-synthetic' order by audit_id desc limit 1")) {
+                    assertTrue(rs.next());
+                    String audited = rs.getString(1) + " " + rs.getString(2);
+                    assertTrue(audited.contains("snapshot_stale_hours"), audited);
+                    assertTrue(audited.contains("snapshot_old_days"), audited);
+                }
+            }
+            assertEquals(3, repository.read().snapshotOldDays(), "a refused change leaves the stored value");
+            assertTrue(com.securityexpert.nexus.ui2.service.audit.AuditPresentationAllowlist.isPresentInFull("policy_schedule_settings", "snapshot_stale_hours"));
+            assertTrue(com.securityexpert.nexus.ui2.service.audit.AuditPresentationAllowlist.isPresentInFull("policy_schedule_settings", "snapshot_old_days"));
         }
     }
 
@@ -154,8 +216,13 @@ class PolicyScheduleSettingsRepositoryTest {
             assertEquals(180, service.unusedDays());
             assertEquals(21, service.expiringHorizon().toDays(), "the horizon is kept");
             assertEquals(400, service.update("actor-synthetic", Map.of("unused_days", 3651)).refusal().status());
+            assertEquals(24, service.snapshotFreshness().staleHours());
+            assertTrue(service.update("actor-synthetic", Map.of("snapshot_stale_hours", 12)).isOk());
+            assertEquals(12, service.snapshotFreshness().staleHours());
+            assertEquals("POLICY_SCHEDULE_SETTINGS_FRESHNESS_ORDER", service.update("actor-synthetic", Map.of("snapshot_old_days", 1, "snapshot_stale_hours", 24)).refusal().code());
+            assertEquals(12, service.snapshotFreshness().staleHours(), "the refused body stored nothing");
             try (var db = fixture.migrateConnection()) {
-                assertEquals(2, auditRows(db, "policy_schedule_settings_write"), "the repeated value wrote nothing: one horizon write and one threshold write");
+                assertEquals(3, auditRows(db, "policy_schedule_settings_write"), "the repeated value wrote nothing: one horizon write, one threshold write and one freshness write");
             }
         }
     }

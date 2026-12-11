@@ -246,11 +246,17 @@ it("badges the stored local firewall policy under AIView", async () => {
   expect(screen.getByText(/Stored local config/)).toBeInTheDocument();
 });
 
+/** The calls of the screen's own catalog reads: the one schedule-settings read a Policy screen makes on mount is counted apart (exactly once). */
+const catalogCalls = (fetch: { mock: { calls: ReadonlyArray<ReadonlyArray<unknown>> } }) => {
+  expect(fetch.mock.calls.filter(([url]) => String(url) === "/api/v2/policy/schedule-settings")).toHaveLength(1);
+  return fetch.mock.calls.filter(([url]) => String(url) !== "/api/v2/policy/schedule-settings");
+};
+
 it("loads catalog counts and shows the first source's containers without any click, then expands each level on request", async () => {
   const fetch = mockFetch(); mount(); await openPicker();
   const tree = await screen.findByRole("navigation", { name: "Management policies" });
   expect(within(tree).getByRole("group", { name: "Policy source" })).toBeInTheDocument();
-  expect(fetch.mock.calls).toHaveLength(2);
+  await waitFor(() => expect(catalogCalls(fetch)).toHaveLength(2));
   expect(screen.queryByRole("region", { name: "Policy rulebase" })).toBeNull();
   const source = within(tree).getByRole("button", { name: metadata.sourceName });
   expect(source).toHaveAttribute("aria-expanded", "true");
@@ -468,7 +474,7 @@ it("keeps an uncollected source navigable with an accessible empty state without
     : { sources: [], containers: [] }), { status: 200 }));
   vi.stubGlobal("fetch", fetch); mount(); await openPicker();
   const tree = await screen.findByRole("navigation", { name: "Management policies" });
-  await waitFor(() => expect(fetch.mock.calls).toHaveLength(2));
+  await waitFor(() => expect(catalogCalls(fetch)).toHaveLength(2));
   expect(within(tree).getByRole("button", { expanded: true, name: metadata.sourceName })).toBeInTheDocument();
   expect(screen.getByRole("status", { name: "No collected policy" })).toHaveTextContent("nothing has been collected from them yet");
   expect(screen.queryByRole("region", { name: "Stored policy containers" })).toBeNull();
@@ -489,8 +495,8 @@ it("displays each latest collection outcome without treating a partial completio
   expect(screen.getByText(/Completed with gaps \(unit count unknown\) · UNKNOWN/)).toBeInTheDocument();
   expect(screen.getByText("Collected · UNKNOWN")).toBeInTheDocument();
   expect(screen.queryByText("Loading policies…")).toBeNull();
-  expect(fetch.mock.calls).toHaveLength(2);
-  expect(fetch.mock.calls[0][0]).toBe("/api/v2/policy/sources");
+  expect(catalogCalls(fetch)).toHaveLength(2);
+  expect(catalogCalls(fetch)[0][0]).toBe("/api/v2/policy/sources");
 });
 it("reports catalog read failure explicitly without inventing zero containers", async () => {
   const fetch = mockFetch();

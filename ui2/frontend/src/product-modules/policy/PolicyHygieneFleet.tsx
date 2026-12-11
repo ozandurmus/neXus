@@ -16,6 +16,7 @@ import { m3 } from "../../theme/m3Theme";
 import { M3Button } from "../../ui-kit/M3Widgets";
 import type { ContainerSummary } from "./PolicyScreen";
 import { snapshotFreshness } from "./PolicyRuleViewer";
+import { useFreshnessThresholds } from "./snapshotFreshnessSetting";
 
 /**
  * The sentence for enrolled Cisco ASA / FortiGate gateways that are not in the counts, from counts only; null when the
@@ -45,6 +46,7 @@ export function reasonList(reasons: Record<string, number> | undefined, limit: n
  */
 export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonly ContainerSummary[]; readonly now: Date; readonly open?: (containerId: string, sourceId: string) => void }) {
   // The summary is computed in the background from the stored snapshots; while any container is still pending it is re-read.
+  const thresholds = useFreshnessThresholds();
   const [summary, setSummary] = useState<PolicyHygieneSummary | null>(null);
   useEffect(() => {
     let active = true, timer: ReturnType<typeof setTimeout> | undefined;
@@ -64,8 +66,8 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
   const missingGateways = missingGatewaysSentence(summary?.localGateways);
   const analysed = summary ? summary.containers.length - summary.pending : 0;
   const packages = rows.reduce((sum, row) => sum + row.policyIds.length, 0);
-  const stale = rows.filter((row) => { const state = snapshotFreshness(row.collectedAt, now).state; return state === "stale" || state === "old"; });
-  const unknownAge = rows.filter((row) => snapshotFreshness(row.collectedAt, now).state === "unknown").length;
+  const stale = rows.filter((row) => { const state = snapshotFreshness(row.collectedAt, now, thresholds).state; return state === "stale" || state === "old"; });
+  const unknownAge = rows.filter((row) => snapshotFreshness(row.collectedAt, now, thresholds).state === "unknown").length;
   const unassigned = rows.filter((row) => row.gateways.length === 0).length;
   // The summary on screen, handed over as it is (no request); the instant is the one this screen already reads time from.
   const exportCsv = (shown: PolicyHygieneSummaryWithHa) => {
@@ -78,8 +80,8 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
       <KpiRow>
         <KpiCard label="Containers" value={rows.length} sentence={`${plural(packages, "package")} stored`} />
         <KpiCard label="Stale snapshots" value={stale.length} sentence={unknownAge
-          ? `of ${rows.length} containers older than 24 h · ${unknownAge} with no collection time`
-          : `of ${rows.length} containers older than 24 h${oldest !== undefined && stale.length ? ` · oldest ${relativeAge(new Date(oldest).toISOString(), now)}` : ""}`}
+          ? `of ${rows.length} containers older than ${thresholds.staleHours} h · ${unknownAge} with no collection time`
+          : `of ${rows.length} containers older than ${thresholds.staleHours} h${oldest !== undefined && stale.length ? ` · oldest ${relativeAge(new Date(oldest).toISOString(), now)}` : ""}`}
           detail={stale.length ? "Hygiene reads the snapshot as it was, not as the policy is now." : undefined} />
         <KpiCard label="Without a gateway" value={unassigned} sentence={`of ${rows.length} containers have no installation target`} />
         {summary && analysed > 0

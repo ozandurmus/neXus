@@ -6,6 +6,7 @@ import { relativeAge } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 import type { ContainerSummary } from "./PolicyScreen";
 import { freshnessColor, snapshotFreshness } from "./PolicyRuleViewer";
+import { useFreshnessThresholds } from "./snapshotFreshnessSetting";
 
 /**
  * Policy > Objects and Hygiene before a container is chosen (UI review 2026-10-18, P0-4B: they were a blank pane). It says
@@ -20,6 +21,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
   readonly open: (row: ContainerSummary) => void;
 }) {
   const title = tab === "Hygiene" ? "Select a policy container to see its hygiene findings" : tab === "Insights" ? "Select a Check Point or Palo Alto policy container to see its insights" : "Select a policy container to see its objects";
+  const thresholds = useFreshnessThresholds();
   if (rows.length === 0) {
     return <StatePanel variant="empty" title={title}
       body="No stored policy container matches yet. Collect a management source from the tree on the left; its containers are listed here." />;
@@ -38,7 +40,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
             {["Container", "Source", "Policies", "Access rules", "NAT rules", "Last collected", ""].map((label, index) => <TableCell key={index} scope="col">{label}</TableCell>)}
           </TableRow></TableHead>
           <TableBody>
-            {rows.map(row => { const freshness = snapshotFreshness(row.collectedAt, now); const ink = freshnessColor(freshness.state); return (
+            {rows.map(row => { const freshness = snapshotFreshness(row.collectedAt, now, thresholds); const ink = freshnessColor(freshness.state); return (
               <TableRow key={row.key} hover>
                 <TableCell scope="row">{row.containerName}
                   {tab === "Insights" && (row.vendor === "ASA" || row.vendor === "FGT") && <Typography variant="caption" display="block" data-insights-not-evaluated sx={{ color: m3.onSurfaceVar }}>Insights not evaluated</Typography>}</TableCell>

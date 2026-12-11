@@ -738,6 +738,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__snapshot_freshness_setting",
+      "category": "collection",
+      "title": "Policy snapshot freshness: stale-after hours (default 24) and old-after days (default 7) are audited operator settings used by every Policy screen chip and list - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s4_count_storage_contract",
+      "category": "engineering",
+      "title": "Policy Insights S4: insight-count storage contract drafted - done when the DRAFT contract is committed with its UNKNOWN list and freeze questions",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
