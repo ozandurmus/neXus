@@ -10,11 +10,15 @@ committed push gate via `core.hooksPath`; safe to re-run).
 
 ## Reading order
 
-`AI_START_HERE.md` "Reading order" — `CURRENT_STATE.md`, `AI_HANDOVER.md`,
-`project/QUEUE.md` (never `project/*.json` directly), the named design/phase
-doc, then source/tests by narrow search. If `.nexus/WORKER.md` exists in
-your working directory, read only it instead — you are an orchestrated
-worker (`roles/WORKER.md`).
+1. [docs/operations/delivery/README.md](../docs/operations/delivery/README.md) — how work is built, tested and
+   shipped today, what to ask the Product Owner for (HOST-A access and contributor rights, nothing else), and the
+   engineer loop. Development never touches a device; tests never run on your laptop.
+2. [docs/operations/delivery/LANE_RULES.md](../docs/operations/delivery/LANE_RULES.md) — the rules every task follows.
+3. `AI_START_HERE.md` "Reading order" — `CURRENT_STATE.md`, `AI_HANDOVER.md`,
+   `project/QUEUE.md` (never `project/*.json` directly), the named design/phase
+   doc, then source/tests by narrow search.
+
+If you were handed a lane brief, the brief is your whole task; it carries the lane rules.
 
 ## Session start and close reports
 
@@ -25,17 +29,17 @@ restate them here.
 ## Validation
 
 Follow `AI_START_HERE.md` "Validation ladder": targeted tests first, then
-subsystem or full regression by blast radius, foreground and file-backed.
-Automated validation is never a substitute for required real-environment
-evidence.
+subsystem or full regression by blast radius — all on HOST-A through
+`tools/delivery/hosta_test_run.py`. Automated validation is never a substitute
+for required real-environment evidence, and real-environment evidence is the
+Product Owner seat's work, not yours.
 
 ## Git lane
 
-Work on a `feature/*` branch from `origin/main`. Corporate Git push/merge is
-Product Owner controlled per `AGENTS.md` "Git authority and execution law";
-an explicit authorization in this session or the relay is sufficient — do
-not ask again for it. `orchestrator integrate` is the only integration path
-for an orchestrated movement.
+One branch and one worktree per task, from `origin/main`. Commit and push your
+branch; the ship queue merges and deploys (`docs/operations/delivery/README.md`
+section 4). Corporate Git push/merge authority follows `AGENTS.md` "Git
+authority and execution law".
 
 ## Five stop questions
 
