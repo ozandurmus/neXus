@@ -275,7 +275,8 @@ class AsaFortiGatePolicyMaskingTest {
         when(local.snapshots()).thenReturn(List.of(asaA, fgtA));
         when(local.asaSnapshots()).thenReturn(List.of(asaA, asaB));
         when(local.fgtSnapshots()).thenReturn(List.of(fgtA, fgtB));
-        service = new PolicyQueryService(emptyPolicyDatabase(), mapper, names, local, ips);
+        // The catalog's distinctRules is counted off the request path; the pass runs inline here so two reads of one body agree.
+        service = new PolicyQueryService(emptyPolicyDatabase(), mapper, names, local, ips, Clock.systemUTC(), Runnable::run);
     }
 
     /** No stored policy, inventory or revision; the address search function matches literal host values. */
