@@ -251,7 +251,7 @@ finish_lane() {
         archive_lane "$n" "$s" "INFRA_REQUEUED"; return 0
       fi
       rm -f "$Q/.transient-$n"
-      [ "$age" -lt 120 ] && touch "$Q/PAUSED"
+      [ "$age" -lt 120 ] && pause_pipeline "$Q/PAUSED" "lane runner infrastructure pause"
       hold_lane "$n" "$s" "second infrastructure error in a row ($(tail -2 "$L/q-$n.nohup" | head -1 | cut -c1-120))"; return 0;;
     SIGNAL_KILLED)
       # Class 27 (2026-12-02): external signal (SIGTERM 143 / SIGKILL 137) without a usage-limit line is treated as INFRA:
@@ -311,7 +311,7 @@ finish_lane() {
     # Fast-fail guard (2026-11-20 incident): a lane that ended non-zero within 120 s pauses the runner and goes back to the
     # queue, so a broken engine never drains the queue.
     if [ "$age" -lt 120 ]; then
-      touch "$Q/PAUSED"; requeue_lane "$n" "$s"
+      pause_pipeline "$Q/PAUSED" "lane $n fast fail: $s"; requeue_lane "$n" "$s"
       log "FAST FAIL $n after ${age}s -> runner PAUSED, brief re-queued: $(tail -2 "$L/q-$n.nohup" | head -1 | cut -c1-160)"
       archive_lane "$n" "$s" "FAST_FAIL_REQUEUED"; return 0
     fi
