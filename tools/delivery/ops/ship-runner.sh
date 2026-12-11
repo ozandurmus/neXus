@@ -191,6 +191,19 @@ finish_batch() {
   # Back into the queue (mv keeps the mtime, so the order holds); the decisions below annotate or move them there.
   for i in "${!ok[@]}"; do mv "${ok[$i]}" "$SQ/"; ok[$i]="$SQ/$(basename "${ok[$i]}")"; done
   rm -rf "$D"
+  if grep -q '^INFRA ' "$OUT" 2>/dev/null; then
+    infra_line=$(grep '^INFRA ' "$OUT" | tail -1)
+    pause_pipeline "$SQ/PAUSED" "$infra_line"
+    mkdir -p "$SQ/failed"
+    for i in "${!ok[@]}"; do
+      stamp_entry "${ok[$i]}" infra_failed_at
+      mv "${ok[$i]}" "$SQ/failed/"
+      log "INFRA $ID: ${names[$i]} held in failed/; no blame lane, no revert, no requeue"
+    done
+    log "$infra_line"
+    infra=0
+    return 0
+  fi
   why=$(grep -E '^FAILED|not merged|did not pass|could not open the pull request|git push .* failed|HTTP (408|429|5[0-9][0-9])|Too Many Requests|RPC failed|remote end hung up|unexpected disconnect|Could not resolve host' "$OUT" | tail -3 | tr '\n' ' ' | cut -c1-400); log "FAILED batch/$ID: $why"
   # An environment failure AFTER the merge (PO 2026-12-05; shipq3.sh wrote ENV_FAILURE: the rollback restored the old images
   # and they fail the same e2e tests): nobody is blamed, no fix lane; the entries are queued once more (the change is on
@@ -223,7 +236,7 @@ finish_batch() {
      && [ "$sec_pregate_blocked" -eq 0 ] \
      && echo "$why" | grep -qiE 'preview e2e failed|"e2e": "INFRA"|E2E: INFRA|security gate|still running|rebase|could not resolve|Connection|timed out|ssh|previous ship rolled back|GraphQL|api.github.com|pull request not merged|still pending|cancelled|could not open the pull request|HTTP (408|429|5[0-9][0-9])|Too Many Requests|Bad Gateway|RPC failed|remote end hung up|unexpected disconnect'; then
     infra=$((infra + 1))
-    if [ "$infra" -ge 2 ]; then touch "$SQ/PAUSED"; log "PAUSED: two infrastructure failures in a row; items stay queued (rm $SQ/PAUSED to resume)"; fi
+    if [ "$infra" -ge 2 ]; then pause_pipeline "$SQ/PAUSED" "two infrastructure failures in a row"; log "PAUSED: two infrastructure failures in a row; items stay queued (remove only a pipeline PAUSED or wait for expiry)"; fi
     return 0
   fi
   infra=0
@@ -240,7 +253,7 @@ env_failure_requeue() {
     log "REQUEUE ${names[$i]}: environment failure after its merge, not at fault; queued again once"
   done
   infra=$((infra + 1))
-  if [ "$infra" -ge 2 ]; then touch "$SQ/PAUSED"; log "PAUSED: two infrastructure failures in a row; items stay queued (rm $SQ/PAUSED to resume)"; fi
+  if [ "$infra" -ge 2 ]; then pause_pipeline "$SQ/PAUSED" "two infrastructure failures in a row"; log "PAUSED: two infrastructure failures in a row; items stay queued (remove only a pipeline PAUSED or wait for expiry)"; fi
 }
 # ---- culprit from the logs, never by re-shipping halves (PO 2026-12-02 10:05, lane G1616) ----------------------------
 # A failed batch is no longer blamed by grepping file names out of the reason and then split into halves that ship again
