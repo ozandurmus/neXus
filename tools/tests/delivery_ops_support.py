@@ -34,6 +34,7 @@ class OpsEnv:
             "NEXUS_OPS_STATE": str(self.state),
             "NEXUS_OPS_CODO": str(self.codo),
             "NEXUS_OPS_REPO": str(self.repo),
+            "NEXUS_RESERVATION_REMOTE": str(tmp / "reservations.git"),   # number reservations go to a local bare repository
             "NEXUS_RUNNER_CHECKOUT": str(tmp / "no-runner-checkout"),   # watch-check never inspects or fetches a real checkout
             "NEXUS_WATCH_FETCH": "0",
             "NEXUS_FLAKY_ALLOWLIST": str(tmp / "allowlist.txt"),
@@ -48,6 +49,7 @@ class OpsEnv:
             "GIT_CONFIG_GLOBAL": str(tmp / "gitconfig"), "GIT_CONFIG_SYSTEM": "/dev/null",
         }
         (tmp / "allowlist.txt").write_text("")
+        subprocess.run(["git", "init", "-q", "--bare", str(tmp / "reservations.git")], check=True, capture_output=True)
         self.fake("gh", "exit 0")
 
     def fake(self, name: str, body: str) -> Path:

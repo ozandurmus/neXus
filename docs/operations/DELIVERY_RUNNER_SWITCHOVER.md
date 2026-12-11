@@ -139,6 +139,24 @@ Queue state written by the versioned runners stays readable by the live ones (sa
 ignores `done/<lane>.outcome`, and ship entries with `harness=` lines ship as before). Rolling back also brings back the
 live behaviours listed as differences above (state-sync lanes, review BLOCK straight to held, the live pretest).
 
+## Number reservation through Git (multi-engineer start)
+
+Migration numbers (`reserve-migration.sh <lane>`) and lane/batch numbers (`counter.sh L|D <item>`, used by `lanename.sh`
+and the ship runner) are no longer taken from local files. They live on one plain branch of the shared remote,
+`nexus/reservations` (settings `NEXUS_RESERVATION_REMOTE=origin`, `NEXUS_RESERVATION_BRANCH=nexus/reservations` in
+`ops_lib.sh`): `migrations.tsv` (number, lane, time, shortened hash of the user) and `counters.tsv` (`L.total`,
+`D.total`, `L-<day>`, `D-<day>`). `tools/delivery/ops/reservation.py` fetches the branch, computes the next value,
+commits with Git plumbing (the caller's checkout, index and branch are never touched) and pushes without force; a
+rejected push means another machine won, so it refetches and retries (10 tries, jittered). The same lane name gets the
+same migration number again, always above origin/main's and every open lane branch's highest V.
+
+The tool fails closed: if the reservation cannot be pushed it prints an error and exits non-zero, it never falls back to
+a local number. The first caller creates the branch from the local state files (`migration-reservations.txt`,
+`counters/L.total`, `D.total`, today's daily files) so numbering continues; a concurrent second seeder loses the push
+race and uses the branch. `counters/registry.tsv` stays as a local log only. A co-owner's machine needs nothing but push
+rights to the remote (plain Git, so the move to another Git host changes nothing here). Tests:
+`tools/tests/test_delivery_ops_reservation.py` (local bare repository as origin).
+
 ## Tests
 
 `tools/tests/test_delivery_ops_harness_gate.py` (planner condition, the gate's exit-code mapping with a stub
