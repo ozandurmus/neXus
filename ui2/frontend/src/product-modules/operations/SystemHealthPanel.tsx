@@ -13,7 +13,7 @@ import {
 } from "../../auth/adminApi";
 import { isRecord, malformedResponse } from "../../ui-kit/malformedResponse";
 import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
-import { KpiCard, KpiRow } from "../../ui-kit/KpiCard";
+import { StatStrip } from "../../ui-kit/StatStrip";
 import { M3Button } from "../../ui-kit/M3Widgets";
 import { PLANE_OPERATIONS, useRoleAllows } from "../../app-shell/actionAccess";
 import { StatePanel, VendorBadge, isRestricted } from "../../ui-kit/States";
@@ -432,21 +432,19 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
           )}
         </DialogActions>
       </Dialog>
-      <KpiRow ariaLabel="Device health summary">
-        <KpiCard label="Monitored devices" value={k.monitored?.devices ?? null} {...noFigure}
-          detail={k.monitored ? byVendor : undefined}
-          sentence={k.monitored ? `gateways the collection covers · ${k.monitored.not_collected_listed} listed with collection off · ${asOf}` : asOf} />
-        <KpiCard label={`Crash/dump alerts (${data.window_days} d)`} value={k.crash_alerts?.devices ?? null} unit={k.crash_alerts ? "devices" : undefined} {...noFigure}
-          detail={k.crash_alerts ? `${k.crash_alerts.alerts} alerts${k.crash_alerts.truncated ? " · list truncated" : ""}` : undefined}
-          badge={k.crash_alerts && k.crash_alerts.devices > 0 ? <StatusPill tone="bad" word="Review" dense /> : undefined}
-          sentence="files present before monitoring never alarm" />
-        <KpiCard label={`CPU p95 above ${threshold} %`} value={k.cpu_over_threshold?.devices ?? null} unit={k.cpu_over_threshold ? "devices" : undefined} {...noFigure}
-          detail={k.cpu_over_threshold ? `of ${k.cpu_over_threshold.evidenced} evidenced · ${k.cpu_over_threshold.unknown} UNKNOWN · ${k.cpu_over_threshold.not_applicable} no source` : undefined}
-          sentence="newest stored sar day (yesterday's file, fetched in the 06:00 window)" />
-        <KpiCard label="Collection not OK" value={k.collection_not_ok?.devices ?? null} unit={k.collection_not_ok ? "devices" : undefined} {...noFigure}
-          detail={k.collection_not_ok ? (byState || "every listed device collected") : undefined}
-          sentence="newest run per source: failed, unsupported, off, or never run" />
-      </KpiRow>
+      {/* One 40 px strip (design language v2 section 12, UD-3); what each card's detail and sentence said is the cell's hover text. */}
+      <StatStrip ariaLabel="Device health summary" cells={[
+        { label: "Monitored devices", value: k.monitored?.devices ?? null, ...noFigure,
+          title: [k.monitored ? byVendor : "", k.monitored ? `gateways the collection covers · ${k.monitored.not_collected_listed} listed with collection off · ${asOf}` : asOf].filter(Boolean).join(" — ") },
+        { label: `Crash/dump alerts (${data.window_days} d)`, value: k.crash_alerts?.devices ?? null, unit: k.crash_alerts ? "devices" : undefined, ...noFigure,
+          flag: k.crash_alerts && k.crash_alerts.devices > 0 ? "Review" : undefined,
+          title: [k.crash_alerts ? `${k.crash_alerts.alerts} alerts${k.crash_alerts.truncated ? " · list truncated" : ""}` : "", "files present before monitoring never alarm"].filter(Boolean).join(" — ") },
+        { label: `CPU p95 above ${threshold} %`, value: k.cpu_over_threshold?.devices ?? null, unit: k.cpu_over_threshold ? "devices" : undefined, ...noFigure,
+          title: [k.cpu_over_threshold ? `of ${k.cpu_over_threshold.evidenced} evidenced · ${k.cpu_over_threshold.unknown} UNKNOWN · ${k.cpu_over_threshold.not_applicable} no source` : "",
+            "newest stored sar day (yesterday's file, fetched in the 06:00 window)"].filter(Boolean).join(" — ") },
+        { label: "Collection not OK", value: k.collection_not_ok?.devices ?? null, unit: k.collection_not_ok ? "devices" : undefined, ...noFigure,
+          title: [k.collection_not_ok ? (byState || "every listed device collected") : "", "newest run per source: failed, unsupported, off, or never run"].filter(Boolean).join(" — ") },
+      ]} />
       <Box component="details" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, maxWidth: 1180 }}>
         <Box component="summary" sx={{ cursor: "pointer", width: "fit-content" }}>How the state is decided</Box>
         <Typography component="p" data-testid="health-rules" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, m: 0, mt: 0.5 }}>
