@@ -358,9 +358,15 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
                 threshold);
         int nameKind = r.nextInt(25);
         String policyName = nameKind == 0 ? null : nameKind == 1 ? "" : w.policySide("POLICY");
+        // The split is derived from the id, not drawn, so the random stream of the world stays as it was: every third
+        // policy was not counted by rulebase (UNKNOWN), one in three has a zero count (a real 0 is not UNKNOWN).
+        int splitKind = Math.floorMod(id.hashCode(), 3);
+        ZoneMatrixRuleCountSplit split = splitKind == 0 ? ZoneMatrixRuleCountSplit.UNKNOWN
+                : splitKind == 1 ? new ZoneMatrixRuleCountSplit(3000 + id.length(), 200, 0)
+                : new ZoneMatrixRuleCountSplit(0, 0, 7);
         return new PolicyCoverage(id, policyName, r.nextBoolean() ? "CP" : "PAN", "SRC-" + id,
                 w.policySide("SOURCE"), "CTR-" + id, w.policySide("CONTAINER"), collectedAt, r.nextInt(5000), staleness,
-                coverage, coverageItems, failures, complete, latest);
+                coverage, coverageItems, failures, complete, latest, false, split);
     }
 
     private static Run run(String policyId, String versionId, String state, Random r, String coverage, List<String> items,
@@ -757,6 +763,9 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
             m.put("container_name", labels.containerName(p.containerName()));
             m.put("collected_at", p.collectedAt());
             m.put("rule_count", p.ruleCount());
+            m.put("access_rule_count", p.ruleCountSplit().access());
+            m.put("nat_rule_count", p.ruleCountSplit().nat());
+            m.put("other_rule_count", p.ruleCountSplit().other());
             Map<String, Object> sm = new LinkedHashMap<>();
             sm.put("verdict", p.staleness().verdict().name());
             sm.put("reasons", p.staleness().reasons().stream().map(Enum::name).toList());

@@ -150,7 +150,19 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             int collectionFailures,
             ZoneMatrixRunRepository.Run latestCompleteRun,
             ZoneMatrixRunRepository.Run latestRun,
-            boolean latestRunRetriedOnce) {
+            boolean latestRunRetriedOnce,
+            ZoneMatrixRuleCountSplit ruleCountSplit) {
+        /** A coverage row without a rule count by rulebase (UNKNOWN on the screens). */
+        public PolicyCoverage(String policyId, String policyName, String vendor, String sourceId, String sourceName,
+                String containerId, String containerName, String collectedAt, int ruleCount, PolicyStaleness staleness,
+                String coverage, List<String> coverageItems, int collectionFailures,
+                ZoneMatrixRunRepository.Run latestCompleteRun, ZoneMatrixRunRepository.Run latestRun,
+                boolean latestRunRetriedOnce) {
+            this(policyId, policyName, vendor, sourceId, sourceName, containerId, containerName, collectedAt, ruleCount,
+                    staleness, coverage, coverageItems, collectionFailures, latestCompleteRun, latestRun,
+                    latestRunRetriedOnce, ZoneMatrixRuleCountSplit.UNKNOWN);
+        }
+
         /** A coverage row whose latest run is not marked as the one bounded retry. */
         public PolicyCoverage(String policyId, String policyName, String vendor, String sourceId, String sourceName,
                 String containerId, String containerName, String collectedAt, int ruleCount, PolicyStaleness staleness,
@@ -165,6 +177,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             Objects.requireNonNull(staleness, "staleness");
             Objects.requireNonNull(coverage, "coverage");
             coverageItems = List.copyOf(coverageItems);
+            if (ruleCountSplit == null) ruleCountSplit = ZoneMatrixRuleCountSplit.UNKNOWN;
         }
     }
 
@@ -903,7 +916,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                     failures,
                     latestComplete,
                     latestRun,
-                    retriedOnce(latestRun)));
+                    retriedOnce(latestRun),
+                    ZoneMatrixRuleCountSplit.of(item)));
             coveredForHeadline.add(new CoveredPolicy(staleness, coverage));
 
             if (latestComplete != null) {

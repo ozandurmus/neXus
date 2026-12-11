@@ -341,6 +341,7 @@ public final class ZoneMatrixSummaryView {
         out.put("container_name", labels.containerName(p.containerName()));
         out.put("collected_at", p.collectedAt());
         out.put("rule_count", p.ruleCount());
+        p.ruleCountSplit().putInto(out);
         Map<String, Object> staleness = new LinkedHashMap<>();
         staleness.put("verdict", p.staleness().verdict().name());
         staleness.put("reasons", p.staleness().reasons().stream().map(Enum::name).toList());

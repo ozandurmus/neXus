@@ -113,7 +113,9 @@ FortiGate implicit and not-evaluated sources; for vendor `PAN` the Palo Alto sec
 user-controlled and is never read.
 
 Not changed here (listed so they are not forgotten): the zone-matrix summary `rule_count` and the proposal evidence digest still read
-the single total (a change would alter stored digests); the Palo Alto "inherited" figure is a count of rules carried from another
+the single total (a change would alter stored digests; the Zone matrix Coverage and Evaluate tabs no longer show `rule_count`: the policy
+rows of the summary and policy-list answers carry `access_rule_count`, `nat_rule_count` and `other_rule_count` beside it, null when the
+policy was not counted by rulebase, backlog child `zone_matrix_delivery__rule_counts_by_rulebase`); the Palo Alto "inherited" figure is a count of rules carried from another
 scope, not a de-duplicated total (a de-duplicated Palo Alto total needs the owning scope of each rule: Shared once plus each group's
 own rules).
 
