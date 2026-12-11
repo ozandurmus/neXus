@@ -9,6 +9,8 @@
 #                    (default: ~/Codo/ops-scripts)
 #   NEXUS_OPS_CODO   directory holding the lane worktrees nexus-q-<name> and nexus-shiprun (default: ~/Codo)
 #   NEXUS_OPS_REPO   the main checkout the runners fetch into and create worktrees from (default: $NEXUS_OPS_CODO/nexus-ship)
+#   NEXUS_RESERVATION_REMOTE / NEXUS_RESERVATION_BRANCH  where migration and lane numbers are reserved through Git
+#                    (default: origin, nexus/reservations)
 #   NEXUS_FLAKY_ALLOWLIST  tests that may be re-run once (default: $OPS_DIR/flaky_allowlist.txt)
 #   NEXUS_FLAKY_LOG  where a test that passed on its re-run is noted (default: $OPS_STATE/flaky-tests.log)
 # Bash 3.2 compatible (macOS /bin/bash).
@@ -17,6 +19,9 @@ OPS_DIR=${NEXUS_OPS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 OPS_STATE=${NEXUS_OPS_STATE:-$HOME/Codo/ops-scripts}
 OPS_CODO=${NEXUS_OPS_CODO:-$HOME/Codo}
 OPS_REPO=${NEXUS_OPS_REPO:-$OPS_CODO/nexus-ship}
+OPS_RESERVATION_REMOTE=${NEXUS_RESERVATION_REMOTE:-origin}
+OPS_RESERVATION_BRANCH=${NEXUS_RESERVATION_BRANCH:-nexus/reservations}
+export NEXUS_RESERVATION_REMOTE=$OPS_RESERVATION_REMOTE NEXUS_RESERVATION_BRANCH=$OPS_RESERVATION_BRANCH
 OPS_ALLOWLIST=${NEXUS_FLAKY_ALLOWLIST:-$OPS_DIR/flaky_allowlist.txt}
 OPS_FLAKY_LOG=${NEXUS_FLAKY_LOG:-$OPS_STATE/flaky-tests.log}
 
