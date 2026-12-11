@@ -18,6 +18,8 @@ import { ZONE_UNKNOWN_STATUS_SENTENCE } from "./scheduleStateWords";
 import { ScheduleStateLine } from "./ScheduleStateLine";
 import { ColumnDetail } from "../../ui-kit/DataTable";
 import { useUnusedDays } from "./unusedDaysSetting";
+import { DEFAULT_FRESHNESS_THRESHOLDS, useFreshnessThresholds, type FreshnessThresholds } from "./snapshotFreshnessSetting";
+import { DEFAULT_SNAPSHOT_OLD_DAYS, DEFAULT_SNAPSHOT_STALE_HOURS } from "../../auth/policyScheduleSettingsApi";
 import { fitColumns, useElementWidth, type ColumnPriority } from "../../ui-kit/fitColumns";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
 
@@ -114,12 +116,15 @@ function actionGlyph(action: string) { return allowAction.test(action) ? "✓" :
 
 /* ---------------------------------------------------------------------------------------------------------------------
  * Freshness. A stored snapshot is only as good as its age: the label says when it was collected, the state says
- * whether the scheduled refresh has kept it current. The thresholds are the product's own schedule (full collection
- * daily at 00:00, refresh every 6 h at 00/06/12/18 GMT+3): older than a day means the refresh did not run; older
- * than a week means nothing on the screen should be read as "now".
+ * whether the scheduled refresh has kept it current. The thresholds are an audited operator setting (Administration >
+ * Policy schedules; defaults chosen against the product's own schedule: full collection daily at 00:00, refresh every
+ * 6 h at 00/06/12/18 GMT+3): by default older than a day means the refresh did not run, older than a week means nothing
+ * on the screen should be read as "now". Every judgement takes its thresholds as a parameter (the Policy screen hands
+ * the stored setting down through the snapshot freshness context; no provider means the shipped defaults).
  * ------------------------------------------------------------------------------------------------------------------ */
 export type FreshnessState = "fresh" | "stale" | "old" | "unknown";
-export const STALE_AFTER_HOURS = 24, OLD_AFTER_DAYS = 7;
+/** The shipped thresholds (the settings' defaults); a judgement uses the thresholds it is given, never these directly. */
+export const STALE_AFTER_HOURS = DEFAULT_SNAPSHOT_STALE_HOURS, OLD_AFTER_DAYS = DEFAULT_SNAPSHOT_OLD_DAYS;
 const REFRESH_SCHEDULE = "the scheduled refresh (every 6 h at 00, 06, 12 and 18 GMT+3; full collection daily at 00:00)";
 export interface SnapshotFreshness { state: FreshnessState; /** `Collected 29 d ago (2 Oct 2026, 09:06 GMT+3)`. */ label: string; /** One sentence saying what the age means for the numbers on screen. */ reason: string; ageHours: number | null }
 /** `Collected 2 h ago (2 Oct 2026, 09:06 GMT+3)`: the age first, because that is what decides trust; the date for the record. */
@@ -130,19 +135,26 @@ export function collectedLabel(at: string | null | undefined, now: Date) {
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: DISPLAY_TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
   return `Collected ${relativeAge(at, now)} (${day}, ${time} ${DISPLAY_TZ_LABEL})`;
 }
-export function snapshotFreshness(at: string | null | undefined, now: Date): SnapshotFreshness {
+/**
+ * The age judgement of one snapshot at an explicit time against explicit thresholds (older than `oldDays` days is old, older
+ * than `staleHours` hours is stale; both comparisons are strict, so a snapshot exactly at a threshold is still the milder state).
+ */
+export function snapshotFreshness(at: string | null | undefined, now: Date, thresholds: FreshnessThresholds = DEFAULT_FRESHNESS_THRESHOLDS): SnapshotFreshness {
   const stamp = Date.parse(at ?? "");
   if (!at || !Number.isFinite(stamp)) return { state: "unknown", label: collectedLabel(at, now), ageHours: null, reason: "The stored snapshot carries no collection time, so its age cannot be judged." };
   const ageHours = Math.max(0, (now.getTime() - stamp) / 3_600_000);
   const label = collectedLabel(at, now);
-  if (ageHours > OLD_AFTER_DAYS * 24) return { state: "old", label, ageHours, reason: `Snapshot is ${Math.floor(ageHours / 24)} days old: ${REFRESH_SCHEDULE} has not updated it. Rules, hit counts and hygiene describe the policy as it was then, not now.` };
-  if (ageHours > STALE_AFTER_HOURS) return { state: "stale", label, ageHours, reason: `Snapshot is older than 24 h: ${REFRESH_SCHEDULE} has not updated it since. Everything shown describes the policy at collection time.` };
-  return { state: "fresh", label, ageHours, reason: `Collected within the last 24 h; ${REFRESH_SCHEDULE} keeps it current.` };
+  if (ageHours > thresholds.oldDays * 24) {
+    const wholeDays = Math.floor(ageHours / 24);
+    return { state: "old", label, ageHours, reason: `Snapshot is ${wholeDays} ${wholeDays === 1 ? "day" : "days"} old: ${REFRESH_SCHEDULE} has not updated it. Rules, hit counts and hygiene describe the policy as it was then, not now.` };
+  }
+  if (ageHours > thresholds.staleHours) return { state: "stale", label, ageHours, reason: `Snapshot is older than ${thresholds.staleHours} h: ${REFRESH_SCHEDULE} has not updated it since. Everything shown describes the policy at collection time.` };
+  return { state: "fresh", label, ageHours, reason: `Collected within the last ${thresholds.staleHours} h; ${REFRESH_SCHEDULE} keeps it current.` };
 }
 export function freshnessColor(state: FreshnessState) { return state === "old" || state === "stale" ? m3.warningInk : state === "unknown" ? m3.neutralInk : undefined; }
 /** The freshness chip plus, when the snapshot is stale, the visible sentence saying so; the exact UTC stamp on hover. */
 export function SnapshotFreshnessChip({ at, now, sentence = true }: { at: string | null | undefined; now: Date; sentence?: boolean }) {
-  const fresh = snapshotFreshness(at, now);
+  const fresh = snapshotFreshness(at, now, useFreshnessThresholds());
   const warn = fresh.state === "stale" || fresh.state === "old";
   return <Box data-freshness={fresh.state} sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, minWidth: 0 }}>
     <LazyTooltip title={fresh.reason}><Chip size="small" title={at ?? undefined} label={fresh.label} variant={warn ? "filled" : "outlined"}

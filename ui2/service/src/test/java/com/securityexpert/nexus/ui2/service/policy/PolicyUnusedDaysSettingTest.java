@@ -46,7 +46,7 @@ class PolicyUnusedDaysSettingTest {
                 if (failReads) throw new IllegalStateException("database unavailable");
                 return stored;
             }
-            @Override public Settings write(String actor, Integer horizon, Integer unused) {
+            @Override public Settings write(String actor, Integer horizon, Integer unused, Integer staleHours, Integer oldDays) {
                 writes.add(actor + ":" + horizon + ":" + unused);
                 stored = new Settings(horizon == null ? stored.expiringHorizonDays() : horizon, unused == null ? stored.unusedDays() : unused, clockAt.get(), actor);
                 return stored;

@@ -97,6 +97,44 @@ class PolicyScheduleSettingsCliTest {
     }
 
     @Test
+    @DisplayName("snapshot_stale_hours and snapshot_old_days are sent alone, together and with the older keys; default sends 24 and 7")
+    void theSnapshotFreshnessKeysAreSentAsTyped(@TempDir Path home) throws Exception {
+        withServer(home, (cli, seen) -> {
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_stale_hours=12"}));
+            assertEquals(new Seen("PUT " + ROUTE, "{\"snapshot_stale_hours\":12}"), seen.get(0));
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_old_days=default"}));
+            assertEquals("{\"snapshot_old_days\":7}", seen.get(0).body(), "default sends the 7 days the service declares");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_stale_hours=default"}));
+            assertEquals("{\"snapshot_stale_hours\":24}", seen.get(0).body(), "default sends the 24 hours the service declares");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_stale_hours=8", "snapshot_old_days=3",
+                    "expiring_horizon_days=30", "unused_days=120"}));
+            assertEquals("{\"snapshot_stale_hours\":8,\"snapshot_old_days\":3,\"expiring_horizon_days\":30,\"unused_days\":120}", seen.get(0).body(),
+                    "all four keys in one call, in the order typed");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_stale_hours=169", "snapshot_old_days=abc"}));
+            assertEquals("{\"snapshot_stale_hours\":169,\"snapshot_old_days\":\"abc\"}", seen.get(0).body(), "the service refuses both in its own words");
+            seen.clear();
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_old_days=3", "snapshot_old_days=4"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_stale_hours=8", "snapshot_old_days=3",
+                    "expiring_horizon_days=30", "unused_days=120", "extra=1"}));
+            assertTrue(seen.isEmpty(), seen.toString());
+        });
+    }
+
+    @Test
+    @DisplayName("the usage lines name all four keys, their defaults and ranges")
+    void theUsageLinesNameTheSnapshotKeys() throws Exception {
+        String source = Files.readString(Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli", "NexusSessionCli.java"), StandardCharsets.UTF_8);
+        assertTrue(source.contains("snapshot_stale_hours=N|default snapshot_old_days=N|default"));
+        assertTrue(source.contains("stored policy snapshot counts as stale (1 to 168, default 24) and after how many days as old (1 to 90, default 7)"));
+        assertEquals(24, NexusSessionCli.POLICY_SNAPSHOT_STALE_DEFAULT_HOURS);
+        assertEquals(7, NexusSessionCli.POLICY_SNAPSHOT_OLD_DEFAULT_DAYS);
+    }
+
+    @Test
     @DisplayName("the usage lines name both keys")
     void theUsageLinesNameBothKeys() throws Exception {
         String source = Files.readString(Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli", "NexusSessionCli.java"), StandardCharsets.UTF_8);

@@ -1,9 +1,11 @@
 /**
  * Policy schedule settings client (Administration > Policy schedules; `GET/PUT /api/v2/policy/schedule-settings`; CLI
- * `policy-schedule-settings` / `policy-schedule-settings-set`): how many days ahead a schedule end counts as "expiring" and
- * after how many days without a hit a rule counts as "unused". Kept out of adminApi.ts on purpose; the screens that print the
+ * `policy-schedule-settings` / `policy-schedule-settings-set`): how many days ahead a schedule end counts as "expiring",
+ * after how many days without a hit a rule counts as "unused", and after how many hours / days a stored policy snapshot counts as
+ * "stale" / "old". Kept out of adminApi.ts on purpose; the screens that print the
  * expiring number read it from the answer they were given ({@link expiringHorizonDays}), never from a constant of their own,
- * and the Policy screen reads the unused threshold once through the unused-days setting hook.
+ * and the Policy screen reads the unused threshold and the snapshot freshness thresholds once, in one request, through the
+ * policy schedule settings read hook.
  */
 import { call } from "./apiClient";
 
@@ -11,6 +13,14 @@ import { call } from "./apiClient";
 export const DEFAULT_EXPIRING_HORIZON_DAYS = 14;
 /** The unused threshold the product used while it was a constant (the NSPM wave 1 hygiene value), and the stored setting's default. */
 export const DEFAULT_POLICY_UNUSED_DAYS = 90;
+/** The snapshot freshness thresholds the product used while they were constants, and the stored settings' defaults. */
+export const DEFAULT_SNAPSHOT_STALE_HOURS = 24;
+export const DEFAULT_SNAPSHOT_OLD_DAYS = 7;
+/** Engineering ranges the service enforces (hours 1 to 168, days 1 to 90). */
+export const SNAPSHOT_STALE_HOURS_RANGE = { min: 1, max: 168 } as const;
+export const SNAPSHOT_OLD_DAYS_RANGE = { min: 1, max: 90 } as const;
+/** The collection schedule the two thresholds are chosen against (Administration caption). */
+export const COLLECTION_SCHEDULE_WORDS = "Policies are refreshed every 6 hours (00, 06, 12 and 18 GMT+3) and collected in full daily at 00:00 GMT+3.";
 
 export interface PolicyScheduleSettingsView {
   expiring_horizon_days: number;
@@ -24,6 +34,18 @@ export interface PolicyScheduleSettingsView {
   unused_max_days: number;
   /** True when the server could not read the stored value and shows the built-in default (never a stored 90). */
   unused_days_is_default?: boolean;
+  /** True when the server could not read the stored freshness values and shows the built-in defaults (never a stored 24 / 7). */
+  snapshot_freshness_is_default?: boolean;
+  /** After how many hours a stored policy snapshot counts as stale (1 to 168, default 24). */
+  snapshot_stale_hours: number;
+  snapshot_stale_default_hours: number;
+  snapshot_stale_min_hours: number;
+  snapshot_stale_max_hours: number;
+  /** After how many days it counts as old (1 to 90, default 7); old (days x 24) must exceed stale (hours). */
+  snapshot_old_days: number;
+  snapshot_old_default_days: number;
+  snapshot_old_min_days: number;
+  snapshot_old_max_days: number;
   updated_at: string | null;
   /** The caller's own write permission, decided by the server. */
   can_write: boolean;
@@ -33,8 +55,11 @@ export const POLICY_SCHEDULE_SETTINGS_PATH = "/api/v2/policy/schedule-settings";
 
 export const getPolicyScheduleSettings = () => call<PolicyScheduleSettingsView>(POLICY_SCHEDULE_SETTINGS_PATH, "GET");
 
-/** Either key or both; a key that is absent is left as it is. */
-export interface PolicyScheduleSettingsChange { expiring_horizon_days?: number; unused_days?: number }
+/** Any subset of the four keys; a key that is absent is left as it is. */
+export interface PolicyScheduleSettingsChange { expiring_horizon_days?: number; unused_days?: number; snapshot_stale_hours?: number; snapshot_old_days?: number }
+
+/** The cross rule of the two freshness thresholds: old (days x 24) is greater than stale (hours). */
+export const freshnessOrderHolds = (staleHours: number, oldDays: number) => oldDays * 24 > staleHours;
 
 export const savePolicyScheduleSettings = (change: PolicyScheduleSettingsChange) =>
   call<PolicyScheduleSettingsView>(POLICY_SCHEDULE_SETTINGS_PATH, "PUT", change);
