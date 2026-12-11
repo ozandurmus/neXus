@@ -34,7 +34,13 @@ export interface RuleLedgerWords {
   tone: LedgerTone;
   /** "3 covered days" (the count says what it counts), or "" when no day is recorded. */
   coveredDays: string;
+  /** True only for a not-seen rule the ledger flags as never in an upload (amendment 6.5); the state does not change. */
+  neverInExport: boolean;
 }
+
+/** The sub line of a not-seen rule that never appears in an upload (amendment 6.5): it names the check, not a verdict on the rule. */
+export const NEVER_IN_EXPORT_SUB = "Never in an upload: check that the export query includes this rule's traffic";
+export const NEVER_IN_EXPORT_DETAIL = "No uploaded log holds a row for this rule across its covered days. Check that the export query includes this rule's traffic.";
 
 const STATES: readonly RuleLedgerState[] = ["SEEN", "NOT_SEEN_IN_COVERED_PERIOD", "NOT_EVALUABLE", "NO_LEDGER_DAYS", "UNKNOWN"];
 const WORDS: readonly RuleCoverageWord[] = ["COVERED", "COUNTER_COVERED", "PARTIAL_GATEWAYS", "NOT_LOGGED", "LOG_UNKNOWN", "RULE_CHANGED", "LOG_COUNTER_MISMATCH", "DEGRADED"];
@@ -58,8 +64,9 @@ export function parseRuleLedger(body: unknown): Map<string, RuleLedgerEntry> | n
     if (raw.latestCoverageWord != null && !WORDS.includes(raw.latestCoverageWord)) return null;
     if (!isTime(raw.lastSeen ?? null) || !isTime(raw.firstSeen ?? null) || !isTime(raw.latestCoverageDay ?? null)) return null;
     if (![raw.flowCount, raw.daysSeen, raw.coveredDays, raw.calendarSpanDays, raw.missingGateways].every(isCount)) return null;
+    if (raw.neverInExport !== undefined && typeof raw.neverInExport !== "boolean") return null;
     entries.set(raw.ruleId, { ...(raw as RuleLedgerEntry), reason: raw.reason ?? null, lastSeen: raw.lastSeen ?? null, firstSeen: raw.firstSeen ?? null,
-      latestCoverageWord: raw.latestCoverageWord ?? null, latestCoverageDay: raw.latestCoverageDay ?? null, identityFallback: raw.identityFallback === true });
+      latestCoverageWord: raw.latestCoverageWord ?? null, latestCoverageDay: raw.latestCoverageDay ?? null, identityFallback: raw.identityFallback === true, neverInExport: raw.neverInExport === true });
   }
   return entries;
 }
@@ -122,9 +129,9 @@ export const reasonText = (reason: RuleLedgerReason | null): string => reason ? 
 
 /** The words of one rule for the table cell and the detail card. `entry` undefined with a ready load is "unavailable" for that rule. */
 export function ruleLedgerWords(load: RuleLedgerLoad | undefined, ruleId: string): RuleLedgerWords {
-  if (load?.status === "loading") return { kind: "LOADING", head: "Loading log evidence…", sub: "", detail: "The usage ledger is being read for this page.", tone: "neutral", coveredDays: "" };
+  if (load?.status === "loading") return { kind: "LOADING", head: "Loading log evidence…", sub: "", detail: "The usage ledger is being read for this page.", tone: "neutral", coveredDays: "", neverInExport: false };
   const entry = load?.status === "ready" ? load.entries.get(ruleId) : undefined;
-  if (!entry) return { kind: "UNAVAILABLE", head: LOG_EVIDENCE_UNAVAILABLE, sub: "", detail: "The usage ledger could not be read for this rule. This says nothing about whether the rule was seen in logs.", tone: "neutral", coveredDays: "" };
+  if (!entry) return { kind: "UNAVAILABLE", head: LOG_EVIDENCE_UNAVAILABLE, sub: "", detail: "The usage ledger could not be read for this rule. This says nothing about whether the rule was seen in logs.", tone: "neutral", coveredDays: "", neverInExport: false };
   const covered = entry.coveredDays > 0 ? coveredDaysText(entry) : "";
   const span = entry.coveredDays > 0 ? `${coveredDaysText(entry)} of ${plural(entry.calendarSpanDays, "calendar day")}` : "";
   const join = (...parts: string[]) => parts.filter(Boolean).join(" · ");
@@ -133,23 +140,26 @@ export function ruleLedgerWords(load: RuleLedgerLoad | undefined, ruleId: string
   switch (entry.state) {
     case "SEEN": {
       const age = evidenceAge(entry.lastSeen, newest);
-      return { kind: "SEEN", head: `Last seen ${ledgerDate(entry.lastSeen)}`, sub: join(age, covered), tone: "seen", coveredDays: covered,
+      return { kind: "SEEN", head: `Last seen ${ledgerDate(entry.lastSeen)}`, sub: join(age, covered), tone: "seen", coveredDays: covered, neverInExport: false,
         detail: `Traffic for this rule was last seen in an uploaded log on ${ledgerDate(entry.lastSeen)} (UTC), ${age}. ${span ? `${span} (COVERED days only).` : "No covered day is recorded."}${fallback}` };
     }
-    case "NOT_SEEN_IN_COVERED_PERIOD":
-      return { kind: "NOT_SEEN_IN_COVERED_PERIOD", head: "Not seen in the covered period", sub: join(covered), tone: "neutral", coveredDays: covered,
-        detail: `${NOT_SEEN_SENTENCE} ${span ? `${span} (COVERED days only).` : ""} The newest log day for this rule is ${newest ?? "UNKNOWN"}.${fallback}` };
+    case "NOT_SEEN_IN_COVERED_PERIOD": {
+      const never = entry.neverInExport === true;
+      return { kind: "NOT_SEEN_IN_COVERED_PERIOD", head: "Not seen in the covered period", sub: never ? join(NEVER_IN_EXPORT_SUB, covered) : join(covered), tone: "neutral", coveredDays: covered,
+        neverInExport: never,
+        detail: `${NOT_SEEN_SENTENCE} ${span ? `${span} (COVERED days only).` : ""} The newest log day for this rule is ${newest ?? "UNKNOWN"}.${never ? ` ${NEVER_IN_EXPORT_DETAIL}` : ""}${fallback}` };
+    }
     case "NOT_EVALUABLE": {
       const word = coverageWordText(entry.latestCoverageWord, entry.missingGateways);
       const why = entry.latestCoverageWord ? COVERAGE_EXPLANATION[entry.latestCoverageWord] : "The latest coverage of the rule is not known.";
-      return { kind: "NOT_EVALUABLE", head: word, sub: join("Not evaluable", covered), tone: "warn", coveredDays: covered,
+      return { kind: "NOT_EVALUABLE", head: word, sub: join("Not evaluable", covered), tone: "warn", coveredDays: covered, neverInExport: false,
         detail: `${word} on the newest log day for this rule (${newest ?? "UNKNOWN"}). ${why}${NOT_EVALUABLE_TAIL}${span ? ` ${span} (COVERED days only).` : ""}${fallback}` };
     }
     case "NO_LEDGER_DAYS":
-      return { kind: "NO_LEDGER_DAYS", head: "No log days uploaded", sub: "UNKNOWN", tone: "neutral", coveredDays: "",
+      return { kind: "NO_LEDGER_DAYS", head: "No log days uploaded", sub: "UNKNOWN", tone: "neutral", coveredDays: "", neverInExport: false,
         detail: `No uploaded log day is recorded for this rule. This is UNKNOWN: it does not show the rule was unused.${fallback}` };
     default:
-      return { kind: "UNKNOWN", head: "Log evidence UNKNOWN", sub: reasonText(entry.reason), tone: "neutral", coveredDays: "",
+      return { kind: "UNKNOWN", head: "Log evidence UNKNOWN", sub: reasonText(entry.reason), tone: "neutral", coveredDays: "", neverInExport: false,
         detail: `The ledger cannot be evaluated for this rule: ${reasonText(entry.reason)}. This is UNKNOWN, not "no log days".` };
   }
 }
@@ -165,6 +175,7 @@ export function ruleLedgerFacts(load: RuleLedgerLoad | undefined, ruleId: string
     facts.push({ label: "Days seen", value: plural(entry.daysSeen, "day") });
     facts.push({ label: "Flow count", value: plural(entry.flowCount, "flow") });
   }
+  if (entry.state === "NOT_SEEN_IN_COVERED_PERIOD" && entry.neverInExport === true) facts.push({ label: "Uploads", value: "Never in an upload: check the export query" });
   if (entry.state === "SEEN" || entry.state === "NOT_SEEN_IN_COVERED_PERIOD" || entry.state === "NOT_EVALUABLE") {
     facts.push({ label: "Covered days", value: `${coveredDaysText(entry)} of ${plural(entry.calendarSpanDays, "calendar day")}` });
     facts.push({ label: "Latest coverage", value: `${coverageWordText(entry.latestCoverageWord, entry.missingGateways)} (${ledgerDate(entry.latestCoverageDay)})` });

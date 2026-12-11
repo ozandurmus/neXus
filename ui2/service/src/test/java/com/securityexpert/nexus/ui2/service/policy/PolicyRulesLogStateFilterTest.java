@@ -48,7 +48,7 @@ class PolicyRulesLogStateFilterTest {
             rule("r5", 5, PolicyRulesCsvTest.hits(0L, null)), rule("r6", 6, PolicyRulesCsvTest.hits(5L, "2026-11-26T10:00:00Z"))));
     }
     static RouRuleLedgerView.RuleLedger of(String id, RouRuleLedgerView.State state, RouRuleLedgerView.Reason reason) {
-        return new RouRuleLedgerView.RuleLedger(id, state, reason, null, null, 0L, 0, 0, 0, null, null, 0, false);
+        return new RouRuleLedgerView.RuleLedger(id, state, reason, null, null, 0L, 0, 0, 0, null, null, 0, false, false);
     }
     static List<RouRuleLedgerView.RuleLedger> sixEntries() {
         return List.of(of("r1", SEEN, null), of("r2", NOT_SEEN, null), of("r3", NOT_EVALUABLE, null), of("r4", NO_DAYS, null),
@@ -295,7 +295,7 @@ class PolicyRulesLogStateFilterTest {
         var rows = PolicyRulesCsvTest.lines(PolicyRulesCsvTest.text(broken));
         assertEquals(7, rows.size());
         for (String row : rows.subList(1, rows.size()))
-            assertEquals(List.of("UNKNOWN", "", "", "", "", "", "", "", "", "LEDGER_UNREADABLE", ""), PolicyRulesCsvTest.ledgerCellsOf(row));
+            assertEquals(List.of("UNKNOWN", "", "", "", "", "", "", "", "", "LEDGER_UNREADABLE", "", ""), PolicyRulesCsvTest.ledgerCellsOf(row));
     }
 
     @Test void theCsvRouteNarrowsFromOneUsageReadAndOneCoverageRead() {

@@ -501,7 +501,7 @@ it("words uncollected hit counters by vendor: ASA and FortiGate say they are not
 
 // ---- rule table: log evidence (the usage ledger) beside, never merged with, the counters (amendment section 13)
 const ledgerEntry = (over: Partial<RuleLedgerEntry> = {}): RuleLedgerEntry => ({ ruleId: "rule-1", state: "SEEN", reason: null, lastSeen: "2026-10-02T09:15:00Z", firstSeen: "2026-09-20T01:00:00Z",
-  flowCount: 1234, daysSeen: 6, coveredDays: 3, calendarSpanDays: 5, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false, ...over });
+  flowCount: 1234, daysSeen: 6, coveredDays: 3, calendarSpanDays: 5, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false, neverInExport: false, ...over });
 const ledgerOf = (...entries: RuleLedgerEntry[]): RuleLedgerLoad => ({ status: "ready", entries: new Map(entries.map(e => [e.ruleId, e])) });
 const counted: PolicyRule = { ...rule, hitCounts: { hits: 7, firstHit: "2026-01-01T00:00:00Z", lastHit: "2026-10-01T23:00:00Z", source: "device", collectedAt: "2026-10-02T00:00:00Z", firewalls: [] } };
 const seenCell = (row: HTMLElement) => column(row, "seenInLogs");
@@ -591,6 +591,26 @@ it("the rule detail card carries the contract sentence wherever the ledger says 
   mount(ruleTable({ ledger: ledgerOf(ledgerEntry({ state: "NOT_SEEN_IN_COVERED_PERIOD", lastSeen: null, firstSeen: null, flowCount: 0, daysSeen: 0 })) }));
   const card = within(expand()).getByLabelText("Seen in logs");
   expect(card).toHaveTextContent("Not seen in the covered period. This is not proof that the object is unused.");
+});
+it("a not-seen rule flagged never in an upload says to check the export query in the table cell and in the rule detail, and a plain not-seen rule does not", () => {
+  const flagged = ledgerEntry({ state: "NOT_SEEN_IN_COVERED_PERIOD", lastSeen: null, firstSeen: null, flowCount: 0, daysSeen: 0, coveredDays: 90, calendarSpanDays: 90, neverInExport: true });
+  const { unmount } = mount(ruleTable({ ledger: ledgerOf(flagged) }));
+  const cell = seenCell(screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" }));
+  expect(cell).toHaveTextContent("Not seen in the covered period");
+  expect(cell).toHaveTextContent("Never in an upload: check that the export query includes this rule's traffic");
+  expect(cell).toHaveTextContent("90 covered days");
+  expect(cell.textContent).not.toMatch(/unused|\b(safe|ok|healthy)\b/i);
+  expect(cell.firstElementChild).toHaveAttribute("data-ledger-state", "NOT_SEEN_IN_COVERED_PERIOD");
+  expect(cell.firstElementChild).toHaveAttribute("title", expect.stringContaining(NOT_SEEN_SENTENCE));
+  const card = within(expand()).getByLabelText("Seen in logs");
+  expect(card).toHaveTextContent("UploadsNever in an upload: check the export query");
+  expect(card).toHaveTextContent(NOT_SEEN_SENTENCE);
+  unmount();
+  mount(ruleTable({ ledger: ledgerOf({ ...flagged, neverInExport: false, coveredDays: 89 }) }));
+  const plain = seenCell(screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" }));
+  expect(plain).toHaveTextContent("Not seen in the covered period");
+  expect(plain).toHaveTextContent("89 covered days");
+  expect(plain).not.toHaveTextContent("Never in an upload");
 });
 it("a failed ledger call leaves the rule detail intact", () => {
   mount(<RuleDetailPanel rule={counted} section={section} metadata={metadata} objects={objects} openObject={vi.fn()} />);

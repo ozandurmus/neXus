@@ -422,6 +422,32 @@ class PolicyCliParityTest {
     }
 
     @Test
+    @DisplayName("the CLI prints the rule ledger's neverInExport field and the rules CSV's 'Never in an upload' column unchanged")
+    void neverInExportIsPrintedAsTheServerSendsIt(@TempDir Path home) throws Exception {
+        PrintStream out = System.out;
+        try {
+            for (String answer : List.of(
+                    "{\"rules\":[{\"ruleId\":\"R1\",\"state\":\"NOT_SEEN_IN_COVERED_PERIOD\",\"coveredDays\":90,\"neverInExport\":true}]}",
+                    "{\"rules\":[{\"ruleId\":\"R1\",\"state\":\"NOT_SEEN_IN_COVERED_PERIOD\",\"coveredDays\":89,\"neverInExport\":false}]}",
+                    "Rule identified by name only,Never in an upload\r\nno,yes\r\nno,no\r\n,")) {
+                withServer(home, answer, (cli, seen) -> {
+                    for (String[] args : List.of(new String[] {"policy-rule-usage-ledger-rules", POLICY, "R1"}, new String[] {"policy-rule", POLICY, "R1"},
+                            new String[] {"policy-rules-csv", POLICY, "-", "-", "-", "-", "-", "NOT_SEEN_IN_COVERED_PERIOD"})) {
+                        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+                        System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+                        int code = cli.run(args);
+                        System.setOut(out);
+                        assertEquals(0, code, args[0]);
+                        assertEquals(answer.strip(), stdout.toString(StandardCharsets.UTF_8).strip(), args[0]);
+                    }
+                });
+            }
+        } finally {
+            System.setOut(out);
+        }
+    }
+
+    @Test
     @DisplayName("the usage text lists every policy command, and none of the names is an existing command")
     void usageListsEveryCommandAndNoNameCollides() throws Exception {
         PrintStream out = System.out;

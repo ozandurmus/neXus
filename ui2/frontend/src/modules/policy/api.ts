@@ -632,6 +632,8 @@ export interface RuleLedgerEntry {
   /** Days with the word COVERED only (section 6.8), and the calendar span they were counted over. */
   coveredDays: number; calendarSpanDays: number;
   latestCoverageWord: RuleCoverageWord | null; latestCoverageDay: string | null; missingGateways: number; identityFallback: boolean;
+  /** A logging rule with the D1 window of covered days and no usage row at all (amendment 6.5): check the export query. Never a state. */
+  neverInExport: boolean;
 }
 export interface RuleLedgerAnswer { rules: RuleLedgerEntry[]; countedWords: string[] }
 /** The ledger facts of the given rule ids (the snapshot's rule ids; at most 200 per call). */
