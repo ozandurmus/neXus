@@ -282,6 +282,19 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   OVERRIDE_NOT_DISABLED: "HA override is not disabled",
   CONTEXT_MOVES_NOT_APPROVED: "The global context could not be entered",
   PRIVILEGE_NOT_15: "SSH account is not at privilege level 15",
+  // FortiGate executor stop codes (FgtFailoverExecutionJobExecutor `Stop`): each label says only what its code proves. "Nothing was
+  // sent" is used where the stop is before the first contact; "the switch command was not sent" where the stop is a pre-write
+  // check or the pre-send fence; a stop after the switch, or one the executor cannot place, says to check both members.
+  CLUSTER_NOT_ELIGIBLE: "This cluster cannot be failed over by a FortiGate run; nothing was sent",
+  DEVICE_NOT_ELIGIBLE: "The device of this run is not eligible for a FortiGate failover; nothing was sent",
+  COMMAND_GATE_UNAVAILABLE: "A command the run needs is not approved; the run stopped before the first contact and nothing was sent",
+  PRIOR_ATTEMPT_NOT_REPLAYED: "An earlier attempt of this job is on record and is not repeated; this run sent nothing",
+  MEMBERS_NOT_RESOLVED: "The two members could not be resolved at the pre-checks; the switch command was not sent",
+  ANSWERED_BY_SECONDARY: "The unit answering on the cluster address is the secondary, not the primary; the switch command was not sent",
+  CONTEXT_MOVE_FAILED_BEFORE_WRITE: "The global context could not be entered before the switch; the switch command was not sent",
+  MUTATION_DISABLED_BEFORE_SEND: "Failover was switched off just before the switch command; the switch command was not sent",
+  IDENTITY_MISMATCH: "A unit answering after the switch is not one of the two members seen at the pre-checks; check the role of both members before asking for another failover",
+  INTERRUPTED: "The run was interrupted; check the role of both members before asking for another failover",
   // FortiGate two-member pair on per-unit addresses (Amendment A1): identity gates and per-member stops in words.
   PAIR_NOT_SERIAL_CORROBORATED: "The two members are not a serial-corroborated FortiGate pair",
   MEMBER_UNREACHABLE: "A member could not be read on its own address",
