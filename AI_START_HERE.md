@@ -8,6 +8,20 @@ on the first pass is listed here.
 Working language: **English** — `AGENTS.md` "Engineering-output language law"
 is the single owner of the rule and is not restated here.
 
+## Start here (every new session, 2026-12-11)
+
+Read **[docs/operations/delivery/README.md](docs/operations/delivery/README.md)** right after `AGENTS.md`. It says
+which seat you are in (engineer, PO seat, lane worker), how work is built, tested and shipped today, and the only two
+things a newcomer asks the Product Owner for: HOST-A access and repository contributor rights.
+
+Three facts a cold session gets wrong if it reads only the older sections below:
+
+- **Development never touches a network device.** No session connects to a device or asks for device credentials.
+- **Tests never run on your laptop.** Every test runs in HOST-A's `ui2-test` namespace through
+  `python3 tools/delivery/hosta_test_run.py` (decision 2026-11-24 D6, PO 2026-12-09).
+- **The Python product is retired.** The "Historical Python product" section below describes `history/` only; nothing
+  in it runs today.
+
 ---
 
 ## What this is
@@ -44,8 +58,8 @@ manifest in `pytest.ini`; legacy tests are opt-in (see `tests/README.md`).
 
 ## Historical Python product (archived under history/)
 
-The paths and commands in this historical section describe the retired tree,
-not the Java runtime. See [archive boundaries](history/README.md) and the
+**Skip this section unless a task names `history/`.** The paths and commands in this historical section describe the
+retired tree, not the Java runtime; its device collection diagram is not how anything runs today. See [archive boundaries](history/README.md) and the
 [document relocation map](history/docs/RELOCATION.md).
 
 **One Python CLI.** Dependencies: `lxml`, `paramiko`, `requests`. `--console`
@@ -81,20 +95,7 @@ a local command is:
 
 ### Directory map
 
-| Path | Responsibility |
-| --- | --- |
-| `main.py`, `config.py` (retired) | CLI/mode matrix of the retired product; `main.py` deleted 2026-11-15, archived code in `history/` |
-| `checkpoint/`, `panorama/`, `configuration/` | vendor inventory + configuration collectors (CP/VSX SSH, PAN HTTPS XML API), expected-vs-actual classification |
-| `utils/collection_executor.py`, `run_context.py`, `runtime_paths.py` | admission/scheduler gate, run isolation + manifest, repository ↔ runtime path foundation |
-| `utils/merge.py`/`snapshot.py`/`verification.py`, `config_evidence.py`/`config_storage.py`/`config_history.py` | unified model / last-known-good / integrity; content-addressed store + dedup + read-only history |
-| `utils/html_export.py`, `config_ui.py`, `compliance_posture.py`, `discovery_capability_ui.py`, `project_plan.py` | HTML payload builders |
-| `utils/support_bundle.py`, `completeness.py` | sanitized shareable zip |
-| `utils/logger.py`, `cp_ssh_trust.py`, `pan_tls_trust.py`, `repository_privacy.py`, `inventory_exclusions.py` | log redaction, trust preflight, DLP gate, exclusion policy |
-| `utils/device_registry.py` | `PCP.1` Device Registry: opaque `device_id`, endpoint normalization, lifecycle; filesystem-only |
-| `templates/`, `static/` | single-page UI shell + navigation model; contract detail: `docs/ARCHITECTURE.md` |
-| `console/` + `templates/console.html` + `static/console_actions.js` | operator console (`--console`): closed job vocabulary, single-worker executor, durable records; imports no vendor/collector module |
-| `utils/action_taxonomy.py`, `utils/failover/` | retired Python taxonomy/readiness; not live authority, pending PR2 |
-| `project/*.json`, `tests/` | living plan metadata; phase-scoped test suites — baseline is `CURRENT_STATE.md`, never hard-coded here |
+The retired tree's directory map is in `history/README.md`; the live product is `ui2/` (`docs/README.md`).
 
 Full mechanism detail: **`docs/ARCHITECTURE.md`**.
 
@@ -232,6 +233,10 @@ No model brand is a permanent implementation default.
 
 ## Validation ladder
 
+**Where:** every test step below runs on HOST-A through `python3 tools/delivery/hosta_test_run.py --repo . --commit HEAD
+--base origin/main` (`--java scoped|full`, `--integration`, `--tsc --vitest`, `--pytest --governance`), never on the
+laptop. The commands quoted below name what runs, not where it runs.
+
 - **Targeted**: tests for the files/behavior actually changed.
 - **Subsystem regression**: the affected vendor/module's test files.
 - **Full regression**: shared-core changes, phase closure, release
@@ -259,6 +264,8 @@ No model brand is a permanent implementation default.
 
 ## Real-environment procedure
 
+This is not development or testing: it concerns the deployed product reading a device, and only the Product Owner's
+seat starts it after the Product Owner approves the exact command. An engineer or lane session never does any of it.
 Full policy: `docs/reference/REAL_ENV_VALIDATION_PROTOCOL.md`. Summary: the
 agent proposes exactly one bounded, read-only validation command with an
 explicit target scope (requested/resolved/contact/extra counts reportable);
@@ -272,8 +279,8 @@ device reachability in a sandbox that doesn't have it; say so and stop.
 
 Approval boundaries (full detail: `AGENTS.md` "Git authority and execution
 law" and `docs/AI_DEVELOPMENT_PROTOCOL.md`):
-generally allowed once scope is accepted — source edits, local tests,
-render-only validation, static analysis, docs, explicitly requested
+generally allowed once scope is accepted — source edits, tests on HOST-A
+(never on the laptop), static analysis, docs, explicitly requested
 read-only local checks. Explicit human approval required — dependency
 additions/upgrades, schema/storage migration, destructive local-data
 operations, full-fleet collection not already requested, new network-access

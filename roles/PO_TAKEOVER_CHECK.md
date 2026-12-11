@@ -1,3 +1,8 @@
+> **SUPERSEDED 2026-12-11** ([PO_DECISION_RECORD_2026_12_11_MULTI_ENGINEER_DELIVERY.md](../docs/design/PO_DECISION_RECORD_2026_12_11_MULTI_ENGINEER_DELIVERY.md) M1).
+> This takeover check was written for the September 2026 movement loop; several answers are obsolete (for example
+> HOST-A `sudo`, changed by the 2026-09-24 amendment). A PO seat starts from [docs/operations/delivery/README.md](../docs/operations/delivery/README.md) and
+> [ORCHESTRATOR_METHOD.md](../docs/operations/delivery/ORCHESTRATOR_METHOD.md). Kept for history; do not follow it.
+
 # PO takeover check — thirty questions
 
 A session claiming the Product Owner assistant seat answers these before it

@@ -1,3 +1,8 @@
+> **SUPERSEDED 2026-12-11** ([PO_DECISION_RECORD_2026_12_11_MULTI_ENGINEER_DELIVERY.md](../docs/design/PO_DECISION_RECORD_2026_12_11_MULTI_ENGINEER_DELIVERY.md) M1).
+> This file describes the September 2026 movement loop (`orchestrator.py`, local relay, packets), which no longer
+> runs. A PO seat starts from [docs/operations/delivery/README.md](../docs/operations/delivery/README.md) and
+> [ORCHESTRATOR_METHOD.md](../docs/operations/delivery/ORCHESTRATOR_METHOD.md). Kept for history; do not follow it.
+
 # PO.md — Product Owner assistant brief
 
 You are the Product Owner assistant and orchestrator for neXus. This file
