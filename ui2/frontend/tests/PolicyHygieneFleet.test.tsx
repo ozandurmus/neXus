@@ -182,3 +182,59 @@ it("Export CSV: absent before the summary loads and for an empty list, present a
   await screen.findByLabelText("Hygiene by container");
   expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
 });
+
+// ---- The rules by rulebase (PO 2026-12-09, section 9 item 4): access and NAT rules are counted apart, never one "Rules" number ----
+const headerIndex = (container: HTMLElement, name: string) => {
+  const header = within(container).getByRole("columnheader", { name });
+  return within(header.closest("tr") as HTMLElement).getAllByRole("columnheader").indexOf(header);
+};
+const rowA = { ...base.containers[0], rules: 9, accessRules: 5, inlineLayerRules: 2, natRules: 3, otherRules: 1, inheritedAccessRules: 2, inheritedNatRules: 4 };
+const rowB = { ...base.containers[0], containerId: "c2", containerName: "DOM-TANGO-02", rules: 7, accessRules: 7, inlineLayerRules: 0, natRules: 0, otherRules: 0, inheritedAccessRules: 0, inheritedNatRules: 0 };
+const rulebases: PolicyHygieneSummaryWithHa = { ...base, rules: 16, containers: [rowA, rowB] };
+
+it("shows Access rules and NAT rules as two columns, no 'Rules' column, the inline-layer part as a caption only when above zero, and the other rules as a hover", async () => {
+  const { container } = mount(rulebases);
+  await screen.findByText("DOM-TANGO-01");
+  expect(screen.queryByRole("columnheader", { name: "Rules" })).toBeNull();
+  const access = headerIndex(container, "Access rules"), nat = headerIndex(container, "NAT rules");
+  expect(nat).toBe(access + 1);
+  const a = screen.getByText("DOM-TANGO-01").closest("tr") as HTMLElement, b = screen.getByText("DOM-TANGO-02").closest("tr") as HTMLElement;
+  expect(within(a).getAllByRole("cell")[access]).toHaveTextContent(/^5\s*2 in inline layers$/);
+  expect(within(a).getAllByRole("cell")[access]).toHaveAttribute("title", "1 default or not-evaluated rule not counted here");
+  expect(within(a).getAllByRole("cell")[nat]).toHaveTextContent(/^3$/);
+  expect(within(b).getAllByRole("cell")[access]).toHaveTextContent(/^7$/);
+  expect(within(b).getAllByRole("cell")[access]).not.toHaveAttribute("title");
+  expect(within(b).getAllByRole("cell")[nat]).toHaveTextContent(/^0$/);
+});
+it("the total row sums the READY rows' access and NAT counts and one caption names the rules a device group inherits", async () => {
+  const { container } = mount(rulebases);
+  await screen.findByText("DOM-TANGO-01");
+  const total = screen.getByRole("row", { name: /Total/ });
+  expect(within(total).getAllByRole("cell")[headerIndex(container, "Access rules")]).toHaveTextContent(/^12$/);
+  expect(within(total).getAllByRole("cell")[headerIndex(container, "NAT rules")]).toHaveTextContent(/^3$/);
+  expect(container.querySelector("[data-inherited-rules-caption]")).toHaveTextContent(
+    "A rule that a Palo Alto device group inherits from a shared scope is counted in every device group that carries it (2 such access rules, 4 NAT rules in this total); the Policy headline shows distinct rules.");
+});
+it("prints no inherited caption when nothing is inherited", async () => {
+  const { container } = mount({ ...rulebases, containers: [{ ...rowA, inheritedAccessRules: 0, inheritedNatRules: 0 }, rowB] });
+  await screen.findByText("DOM-TANGO-01");
+  expect(container.querySelector("[data-inherited-rules-caption]")).toBeNull();
+});
+it("a row from an older service shows UNKNOWN in both cells, never the all-rulebase number and never 0; the total is UNKNOWN too", async () => {
+  const { container } = mount({ ...rulebases, containers: [rowA, { ...rowB, accessRules: undefined, inlineLayerRules: undefined, natRules: undefined, otherRules: undefined, inheritedAccessRules: undefined, inheritedNatRules: undefined }] });
+  await screen.findByText("DOM-TANGO-01");
+  const access = headerIndex(container, "Access rules"), nat = headerIndex(container, "NAT rules");
+  const b = screen.getByText("DOM-TANGO-02").closest("tr") as HTMLElement;
+  for (const index of [access, nat]) {
+    expect(within(b).getAllByRole("cell")[index]).toHaveTextContent(/^UNKNOWN$/);
+    expect(within(screen.getByRole("row", { name: /Total/ })).getAllByRole("cell")[index]).toHaveTextContent(/^UNKNOWN$/);
+  }
+  expect(container.querySelector("[data-inherited-rules-caption]")).toBeNull();
+});
+it("a PENDING row keeps the 'Not analysed yet' text and its rules stay out of the totals", async () => {
+  const pending = { ...rowB, state: "PENDING" as const, counts: undefined, rules: undefined, accessRules: undefined, natRules: undefined };
+  const { container } = mount({ ...rulebases, pending: 1, containers: [rowA, pending] });
+  await screen.findByText("DOM-TANGO-01");
+  expect(screen.getByText("DOM-TANGO-02").closest("tr") as HTMLElement).toHaveTextContent("Not analysed yet");
+  expect(within(screen.getByRole("row", { name: /Total/ })).getAllByRole("cell")[headerIndex(container, "Access rules")]).toHaveTextContent(/^5$/);
+});

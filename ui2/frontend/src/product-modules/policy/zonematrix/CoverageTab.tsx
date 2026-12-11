@@ -16,6 +16,7 @@ import { runFailureWords } from "./zoneMatrixRunFailureWords";
 import { FOLLOW_CAPPED_TEXT, FOLLOW_LINE_TEXT, inProgressText, useRunFollow } from "./zoneMatrixRunFollow";
 import { coverageItemText } from "./coverageItemWords";
 import { StalenessThresholdControl } from "./StalenessThresholdControl";
+import { zoneMatrixRuleCountsText } from "./zoneMatrixRuleCounts";
 import { ALL_VENDORS, coverageVendorOptions, matchesCoverageVendor, showingText } from "./coverageVendorFilter";
 import { UNKNOWN_VENDOR_VALUE } from "./violationFilters";
 import {
@@ -105,7 +106,7 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
   const columns: readonly DataColumn<SummaryPolicy>[] = useMemo(() => [
     {
       key: "policy", header: "Policy", width: 220, wrap: true,
-      render: (p) => <Box><b>{p.policy_name}</b><Box sx={{ color: m3.onSurfaceVar }}>{p.vendor}{p.source_name ? ` · ${p.source_name}` : ""} · {p.rule_count} rules</Box></Box>,
+      render: (p) => <Box><b>{p.policy_name}</b><Box sx={{ color: m3.onSurfaceVar }}>{p.vendor}{p.source_name ? ` · ${p.source_name}` : ""} · {zoneMatrixRuleCountsText(p)}</Box></Box>,
     },
     {
       key: "staleness", header: "Evaluation currency", width: 280, wrap: true,

@@ -1070,6 +1070,7 @@ public final class ZoneMatrixService {
                 row.put("container_name", containerName);
                 row.put("collected_at", str(item.get("collectedAt")));
                 row.put("rule_count", item.get("ruleCount") instanceof Number n ? n.intValue() : 0);
+                ZoneMatrixRuleCountSplit.of(item).putInto(row);
                 row.put("target_count", item.get("targets") instanceof List<?> t ? t.size() : 0);
                 evaluable.add(row);
             }

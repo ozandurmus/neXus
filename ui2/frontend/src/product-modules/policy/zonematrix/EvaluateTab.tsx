@@ -20,6 +20,7 @@ import type { ZoneTabProps } from "./ZoneMatrixScreen";
 import { EndedScheduleRules } from "./EndedScheduleRules";
 import { FlagChips } from "./zoneMatrixFlagChips";
 import { Hash, Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
+import { zoneMatrixRuleCountsText } from "./zoneMatrixRuleCounts";
 import {
   evaluateZoneMatrixPolicy, listZoneMatrixPolicies, severityWord, statementWord, zoneErrorLines,
   type EvaluationOutcome, type EvaluationRuleRow, type EvaluationWitness, type EvaluationZoneGap,
@@ -302,7 +303,7 @@ export function EvaluateTab({ data, notify }: ZoneTabProps) {
             {policies.length === 0 ? <MenuItem value="">No stored Check Point, Palo Alto or Cisco ASA policies</MenuItem> : null}
             {policies.map((p) => (
               <MenuItem key={p.id} value={p.id}>
-                {p.vendor} · {p.name}{p.source_name ? ` (${p.source_name})` : ""} · {p.rule_count} rules
+                {p.vendor} · {p.name}{p.source_name ? ` (${p.source_name})` : ""} · {zoneMatrixRuleCountsText(p)}
               </MenuItem>
             ))}
           </TextField>
