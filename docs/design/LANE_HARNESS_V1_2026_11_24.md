@@ -96,17 +96,37 @@ order; the harness only reports it.
 
 ### Test carrier (`--carrier mac|hosta`, PO 2026-11-25 option A)
 
-* `mac` (default): every step runs on the Mac, as above.
-* `hosta`: `java_scoped`, `integration` and `frontend_vitest` are satisfied by ONE `hosta_test_run.py` call (manifest
+* `hosta` (default since G1611): every test or build step is satisfied by ONE `hosta_test_run.py` call (manifest
   `hosta_carrier_cmd`, `hosta_carrier_timeout_s`) made by whichever of them runs first; the others wait for the same
   result. Scope is the Mac's: `--java scoped|full` from `pretest_scope.py` (the host recomputes the same tasks from the
   same `--base`), `--integration` when the step's path rule selects it and `--integration` is `auto`/`hosta`, `--vitest`
   only when the frontend changed. A step that is not selected or is reused from a report is not asked for. Each step
   keeps its own status and its phase's `duration_s` (the time it waited is `extra.waited_s`). Exit 0 pass, exit 1 the
   failing phase's step fails with the failed test names in its detail; the other phases keep their own verdict.
-* Fallback: exit 2/3, no answer, a contradicting answer, a timeout or a runner that cannot start runs the same steps on
-  the Mac exactly as `mac` would; the report says `carrier: mac-fallback` with the reason under `hosta_run` and in
-  `notes`. Everything else (tools tests, tsc, the production bundle, privacy, derived files) stays on the Mac.
+* No Mac fallback (PO 2026-12-09): exit 2/3, no answer, a contradicting answer, a timeout or a runner that cannot start
+  is retried once on HOST-A; a second failure holds the steps as INFRA (exit 20, `infra_alert`).
+* Class 53 (2026-12-11, PO 2026-11-24 D6): no test or build of any kind runs on the Mac under `hosta`.
+
+  | Step | Where |
+  | --- | --- |
+  | agent_outcome, preconditions, main_conflict, guarded/declared paths, whitespace, secret_scan, forbidden_tokens, migration_rule, test_integrity, wall_clock_asserts, test_shape_rules, queue_overlap | Mac (git and text checks) |
+  | privacy_gate, build_history_index_current, project_queue_current, derived-file checks and Python renders | Mac (static scripts) |
+  | security_diff_scan | HOST-A (its own script) |
+  | java_scoped; java_project_plan_reader (`:service:test` joins the java tasks) | HOST-A `java` phase |
+  | integration, migration_integration | HOST-A `integration` phase (`--integration local` needs `--carrier mac`) |
+  | frontend_build / frontend_tsc / frontend_vitest | HOST-A `build` / `tsc` / `vitest` phases |
+  | time_shift | HOST-A `time_shift` phase (the changed vitest files, clock +30 days), judged against the same run's vitest phase |
+  | project_state_consistency, project_file_budgets | HOST-A `governance` phase |
+  | live_tooling_regression | HOST-A `pytest` phase |
+  | accept= commands | a test or build command: the HOST-A phase that carries it (`accept_route`); else the Mac |
+  | route_decision_table render (Gradle) | not made; the HOST-A java phase fails a stale table |
+  | screen_smoke | never renders on the Mac (a warning) |
+
+  A phase HOST-A was not asked for skips; a test command no phase can carry, or a `cmd` step that starts a test runner
+  without a `hosta_phase`, is held for the PO. The ship pretest follows the same rule: `jt.sh` keeps only the static index
+  checks and asks the pod for the governance phase too (`jt_hosta.py`); the reused-report smoke of `shipq3.sh` is the
+  governance phase alone (`jt_hosta.py --smoke`).
+* `mac`: the deliberate, person-set run (`--carrier mac`, `NEXUS_HARNESS_CARRIER=mac`): every step runs on the Mac.
 * Not carried: the allowlisted flaky re-run of the local Java step; a HOST-A failure is a failure.
 
 ## 3. Exit codes
