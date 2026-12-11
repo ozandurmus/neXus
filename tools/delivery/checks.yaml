@@ -20,8 +20,10 @@
 #   ci_twin     the GitHub `validate` / `integration` step name this step mirrors
 #   timeout_s   per-step wall limit; a timeout is a failure
 #   hosta_phase pytest | governance (a `cmd` step only): under `--carrier hosta` the step is carried by that phase of the one
-#               HOST-A ui2-test run (hosta_test_run.py --pytest / --governance) and its `cmd` runs on the Mac only when HOST-A
-#               could not (no Mac fallback, PO 2026-12-09: the step ends INFRA); it runs only under `--carrier mac`. A builtin names its phase in lane_harness.CARRIED.
+#               HOST-A ui2-test run (hosta_test_run.py --pytest / --governance); its `cmd` never runs on the Mac then (no Mac
+#               fallback, PO 2026-12-09: the step ends INFRA); it runs only under `--carrier mac`. A builtin names its phase in
+#               lane_harness.CARRIED. Class 53 (2026-12-11): under `--carrier hosta` NO test or build runs on the Mac -- a
+#               `cmd` step that starts a test runner (pytest, gradlew, npx, npm, vitest, tsc) without a hosta_phase is held.
 #   group       a heavy step group (tools / java / frontend). Consecutive grouped steps form one block whose groups run at
 #               the same time, up to `--jobs` (default 3); steps inside a group stay in the order written. Ungrouped steps
 #               are barriers: the cheap gates above the block run first and one after another. `--jobs 1` is the plain
@@ -77,9 +79,13 @@ flaky_allowlist: []
 
 # `--carrier hosta` (PO 2026-11-25, option A; the default since G1611): java_scoped, integration, frontend_vitest, frontend_tsc
 # and live_tooling_regression (PO 2026-12-03: tsc and the Python tooling suite leave the Mac too) run on HOST-A
-# in ONE ui2-test run (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md; docs/design/TEST_SPEED_2026_12_02.md shards it). The
-# harness appends --commit --base --java scoped|full|none [--integration] [--vitest] [--tsc] [--pytest] [--governance] --timeout; exit 0 PASS, 1 FAIL (failed tests named per phase), 2/3 runner error -> the same
-# phase ends INFRA (retried once first; no Mac fallback, PO 2026-12-09).
+# in ONE ui2-test run (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md; docs/design/TEST_SPEED_2026_12_02.md shards it).
+# Class 53 (2026-12-11) adds the rest: project_state_consistency and project_file_budgets (--governance),
+# java_project_plan_reader (:service:test joins the java tasks), frontend_build (--build), time_shift (--time-shift) and the
+# accept= commands that run a test or a build. The harness appends --commit --base --java scoped|full|none [--tasks ...]
+# [--integration] [--vitest] [--build] [--tsc] [--pytest] [--governance] [--time-shift FILES --time-shift-days N] --timeout;
+# exit 0 PASS, 1 FAIL (failed tests named per phase), 2/3 runner error -> the same phase ends INFRA (retried once first; no
+# Mac fallback, PO 2026-12-09).
 hosta_carrier_cmd: ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 hosta_carrier_timeout_s: 2700
 
@@ -127,6 +133,7 @@ derived:
   - id: route_decision_table
     # Needs Gradle (it runs the decision-table test in record mode and has no cheap staleness check), so it runs only
     # when a controller, a security class or the table itself changed; the scoped Java run still fails a stale table.
+    # Class 53: never rendered on the Mac under --carrier hosta (the report says so); only --carrier mac renders it.
     when: '^(ui2/service/src/main/java/.*(Controller|Security|Authoriz|Interceptor|GateChain)[^/]*\.java$|ui2/service/src/test/resources/authorization/)'
     render: ["./gradlew", "{gradle_flags}", "-q", ":service:test", "--tests", "*RouteAuthorizationDecisionTableTest*", "--offline"]
     render_cwd: ui2
@@ -168,17 +175,8 @@ steps:
   # Classes 17 and 18, advisory: "the newest migration is mine" and count literals over a shared registry.
   - {id: test_shape_rules, builtin: test_shape_rules, severity: warn, when: '(^|/)(tests?|__tests__)/|\.test\.[jt]sx?$|Test\.java$'}
   - {id: queue_overlap, builtin: queue_overlap, severity: warn}
-  # 6. Project-state and tooling tests, the same selection `validate` runs (minus the Playwright browser test). The first
-  #    three test files are the pretest's own tooling checks (pretest_scope.PRETEST_TOOL_TESTS). The project-state and budget
-  #    steps stay on the Mac on purpose (a few seconds, and the cheap gates fail first): they sit before the heavy block, so a
-  #    carried step here would make the whole HOST-A run finish before the next gate. The HOST-A runner can carry them
-  #    (`hosta_phase: governance`, hosta_test_run.py --governance) for a manifest that wants that.
-  - id: project_state_consistency
-    cmd: ["{python}", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/tests/test_live_project_governance.py"]
-    profiles: [lane, pretest]
-    tree_bound: true
-    ci_twin: "Project-state consistency"
-    timeout_s: 300
+  # 6. Project-state checks, the same selection `validate` runs. The two index checks are static scripts (no test) and stay
+  #    here; the project-state and budget TESTS are in the heavy block below (class 53).
   - id: build_history_index_current
     cmd: ["{python}", "tools/delivery/build_history_index.py", "--check"]
     profiles: [lane, pretest]
@@ -191,15 +189,29 @@ steps:
     tree_bound: true
     ci_twin: "Project queue is current"
     timeout_s: 120
+  # 7. The heavy block: groups run at the same time. The per-lane security scan on HOST-A is its own group (it waits on the
+  #    host, not on this machine's CPU).
+  - {id: security_diff_scan, builtin: security_diff_scan, group: security, timeout_s: 900}
+  # The project-state and budget tests (pretest_scope.PRETEST_TOOL_TESTS; the cold-start budget file runs in
+  # live_tooling_regression under --carrier mac). Class 53 (2026-12-11, PO 2026-12-09: no test of any kind on the Mac): the
+  # `governance` phase of the one HOST-A run carries them (it runs the cold-start budget test too); the `cmd` is the explicit
+  # `--carrier mac` run only. They sit in the heavy block so the HOST-A run they wait for overlaps the other groups.
+  - id: project_state_consistency
+    cmd: ["{python}", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/tests/test_live_project_governance.py"]
+    hosta_phase: governance
+    group: tools
+    profiles: [lane, pretest]
+    tree_bound: true
+    ci_twin: "Project-state consistency"
+    timeout_s: 300
   - id: project_file_budgets
     cmd: ["{python}", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/tests/test_project_files_budget.py"]
+    hosta_phase: governance
+    group: tools
     profiles: [lane, pretest]
     tree_bound: true
     ci_twin: "Project file size budgets"
     timeout_s: 300
-  # 7. The heavy block: groups run at the same time. The per-lane security scan on HOST-A is its own group (it waits on the
-  #    host, not on this machine's CPU).
-  - {id: security_diff_scan, builtin: security_diff_scan, group: security, timeout_s: 900}
   - id: live_tooling_regression
     # `validate` runs `python -m pytest -q -n 2 --dist worksteal` over pytest.ini's testpaths (the `full-regression` job
     # `-n auto`); the browser test is the only exclusion, and it is not part of the declared lane runtime. The worker
@@ -221,8 +233,11 @@ steps:
   #    unsure -- the same selection jt.sh runs before a ship, in every profile (G1599: the quick profile's changed-module
   #    `module_tests` step was a second, narrower list and is gone).
   - {id: java_scoped, builtin: java_scoped, group: java, profiles: [lane, pretest], tree_bound: true, timeout_s: 3000}
-  # A project/ change is read by the Java ProjectPlanReaderTest (2026-11-23: an archive move broke main).
+  # A project/ change is read by the Java ProjectPlanReaderTest (2026-11-23: an archive move broke main). Class 53: under
+  # --carrier hosta the builtin adds :service:test to the java phase of the one HOST-A run (G2300 failed on a Mac Gradle
+  # build-cache race here, 2026-12-10); the `cmd` is the explicit `--carrier mac` run only.
   - id: java_project_plan_reader
+    builtin: project_plan_reader
     when: '^project/'
     cmd: ["./gradlew", "{gradle_flags}", "-q", ":service:test", "--tests", "*ProjectPlanReaderTest*", "--offline"]
     cwd: ui2
@@ -231,7 +246,8 @@ steps:
     tree_bound: true
     timeout_s: 900
   # 7b. Frontend: the production build first (the Java group waits for the same bundle instead of building it again),
-  #    then tsc and vitest (fails closed).
+  #    then tsc and vitest (fails closed). Class 53: under --carrier hosta the build is the `build` phase and time_shift the
+  #    `time_shift` phase of the one HOST-A run; screen_smoke never renders on the Mac.
   - {id: frontend_build, builtin: frontend_build, group: frontend, profiles: [lane, pretest], tree_bound: true, timeout_s: 900}
   - {id: frontend_tsc, builtin: frontend_tsc, group: frontend, profiles: [lane, pretest], tree_bound: true, timeout_s: 900}
   - {id: frontend_vitest, builtin: frontend_vitest, group: frontend, profiles: [lane, pretest], tree_bound: true, timeout_s: 1800}
@@ -268,5 +284,7 @@ steps:
     tree_bound: true
     when: '^ui2/service/src/main/resources/db/migration/'
     timeout_s: 3000
-  # 8. The brief's own acceptance commands (`accept=` lines of the lane meta).
+  # 8. The brief's own acceptance commands (`accept=` lines of the lane meta). Class 53: under --carrier hosta a command
+  #    that runs a test or a build is answered by the HOST-A phase that carries it (lane_harness.accept_route); one that no
+  #    phase can carry is held for the PO, never run here.
   - {id: accept, builtin: accept, timeout_s: 1800}

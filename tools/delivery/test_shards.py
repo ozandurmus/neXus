@@ -45,7 +45,7 @@ NON_SHARD_MODULES = frozenset({"integration-tests", "worker"})
 VITEST = "vitest"
 # Phases that are not Java: they ride in the vitest pod when the run has one, else in the first Java pod (the quota has
 # no room for a pod of their own). Keys of a scope; the durations file may name them, the default weight otherwise.
-EXTRA_PHASES = (VITEST, "tsc", "pytest", "governance")
+EXTRA_PHASES = (VITEST, "tsc", "pytest", "governance", "build", "time_shift")
 TASK = re.compile(r":[a-z0-9-]+:test")
 # Per-pod resources the quota counts (ResourceQuota key -> container resources key, requests|limits).
 QUOTA_KEYS = {
@@ -265,7 +265,7 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
         shards_out.append(shard)
         loads.append(sum(units[t] for t in group))
     if extras:
-        flags = {k: True for k in extras}
+        flags = {k: scope[k] for k in extras}          # time_shift carries its days and files, the others are True
         weight = sum(float(durations.get(k, default_s)) for k in extras)
         if vitest_alone:
             shards_out.append({"java": "none", "tasks": [], "integration": False, "vitest": False, **flags})
@@ -282,7 +282,7 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
 
 # ---------------------------------------------------------------------------------------------------- merging
 
-PHASE_ORDER = ("java", "integration", "vitest", "tsc", "pytest", "governance")
+PHASE_ORDER = ("java", "integration", "vitest", "tsc", "pytest", "governance", "build", "time_shift")
 RANK = {"PASS": 0, "FAIL": 1, "ERROR": 2}
 MAX_FAILED = 40
 
@@ -320,6 +320,11 @@ def merge_summaries(summaries):
             by_name.setdefault(phase["name"], []).append(phase)
     phases = [merge_phases(by_name[name]) for name in PHASE_ORDER if name in by_name]
     errors = [s for s in summaries if not s["phases"]]
+    if errors and all(s["reason"] == "frontend_build" for s in errors) and any(
+            p["name"] == "build" and p["status"] == "FAIL" for p in phases):
+        # Class 53: the run asked for the build phase and it failed; a Java pod that could not build the same bundle is
+        # that failure, not a dead runner.
+        return {"status": "FAIL", "reason": "none", "phases": phases}
     if errors:
         # A shard that ran no phase (frontend build, bad scope) is an ERROR of the run, as one pod reports it.
         return {"status": "ERROR", "reason": errors[0]["reason"], "phases": []}

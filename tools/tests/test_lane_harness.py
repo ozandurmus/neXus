@@ -1499,13 +1499,14 @@ def tsc_steps(tmp_path: Path) -> list:
     return CARRIED_STEPS + [dict(real_step("frontend_tsc"), group=None), pytest_step(tmp_path / "pytest-ran")]
 
 
-def test_the_shipped_manifest_carries_tsc_and_the_tooling_regression_and_keeps_the_cheap_gates_local():
+def test_the_shipped_manifest_carries_tsc_and_the_tooling_regression_and_the_governance_tests():
     assert lh.CARRIED["frontend_tsc"] == "tsc"
     assert real_step("live_tooling_regression")["hosta_phase"] == "pytest"
     assert lh.step_command_on_carrier is not None
-    # a carried step here would run the whole HOST-A run before the next cheap gate (the manifest says why)
+    # class 53 (2026-12-11): no test of any kind on the Mac -- the project-state and budget tests ride in the governance
+    # phase, in the heavy block (the HOST-A run they wait for overlaps the other groups)
     for step_id in ("project_state_consistency", "project_file_budgets"):
-        assert "hosta_phase" not in real_step(step_id)
+        assert real_step(step_id)["hosta_phase"] == "governance" and real_step(step_id)["group"] == "tools"
 
 
 @pytest.mark.parametrize("step", [dict(id="x", builtin="java_scoped", hosta_phase="pytest"),

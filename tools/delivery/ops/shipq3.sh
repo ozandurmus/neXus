@@ -7,8 +7,7 @@
 # before. The ship out file says which path was taken: "PRETEST reused harness report: ..." or "PRETEST ran: ...".
 # NEXUS_SHIP_ITEMS names the batch's ship entries (ship-runner.sh: ship-queue/inflight/<id>).
 # Single-tree reuse (PO decision record 2026-12-02 policy 7): a reused harness report turns the pretest into a smoke --
-# the project-state governance checks jt.sh runs first (the HOST-A governance phase plus the local non-test checks;
-# NEXUS_PRETEST_SMOKE overrides the command); the
+# the project-state governance checks jt.sh runs first (the tests on HOST-A, class 53; NEXUS_PRETEST_SMOKE overrides); the
 # preview still builds the image from the tree and runs its e2e. Its out-file line is "PRETEST smoke ...".
 # Ship windows (decision (2) of the same record): the merge never holds; only the rollout waits for its slot at a job
 # window start, in standalone_orchestrate.py (_rollout_slot_wait). The settings are exported to it below.
@@ -37,6 +36,9 @@ pretest_record() {
 }
 # pretest_green <jt-output>: the jt.sh verdict (fail closed: no "failures 0" line is a failure).
 pretest_green() { grep -q "failures 0" "$1" && ! grep -qE "FAIL COMPILE|tsc-FAIL|tools-FAIL|vitest-FAIL" "$1"; }
+# Class 53 (2026-12-11: no check of any kind on the PO's Mac): the smoke's static index checks run here; its governance
+# TESTS (project-state, size and cold-start budgets) are the governance phase of one HOST-A pod run (jt_hosta.py --smoke,
+# origin pretest). HOST-A without a verdict is a failed smoke (`tools-FAIL smoke INFRA`), never a Mac run.
 # PO 2026-12-10: no test on the Mac. The smoke's governance pytest is the pod's governance phase (jt_hosta.py --governance-only,
 # prints tools-ok / tools-FAIL, exit 1 on a failed phase, FAIL INFRA + exit 10 without a verdict); the history index render
 # and the queue check are non-test checks and stay local. The phase runs on the tree being shipped, not on the harness
@@ -44,15 +46,21 @@ pretest_green() { grep -q "failures 0" "$1" && ! grep -qE "FAIL COMPILE|tsc-FAIL
 PRETEST_SMOKE_LOCAL='python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check'
 PRETEST_SMOKE_MAC="python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py && $PRETEST_SMOKE_LOCAL"
 PRETEST_SMOKE_HOSTA="$PRETEST_SMOKE_LOCAL && python3 \"$OPS_DIR/jt_hosta.py\" \"\$PWD\" \"\" \"\" --governance-only"
-# NEXUS_JT_CARRIER=mac (set on purpose) keeps the old Mac pytest smoke.
+# NEXUS_JT_CARRIER=mac (set on purpose) keeps the old Mac pytest smoke as the explicit opt-in carrier.
 if [ "${NEXUS_JT_CARRIER:-hosta}" = mac ]; then PRETEST_SMOKE_DEFAULT=$PRETEST_SMOKE_MAC; else PRETEST_SMOKE_DEFAULT=$PRETEST_SMOKE_HOSTA; fi
 # pretest_smoke <worktree> <output>: 0 = green; the smoke of a tree whose harness PASS report is reused.
 pretest_smoke() {
-  local log rc
+  local log rc hrc=0
   log=$(cd "$1" && bash -c "${NEXUS_PRETEST_SMOKE:-$PRETEST_SMOKE_DEFAULT}" 2>&1); rc=$?
+  if [ "$rc" != 0 ]; then
+    hrc=$rc
+    if printf '%s\n' "$log" | grep -q 'FAIL INFRA\|carrier=infra'; then hrc=10; fi
+  fi
   { echo "PRETEST smoke (harness report reused: $PRETEST_WHY)"; printf '%s\n' "$log" | tail -40
-    [ "$rc" = 0 ] && echo "smoke-ok" || echo "tools-FAIL smoke (exit $rc)"; } > "$2"
-  return "$rc"
+    if [ "$rc" = 0 ] && [ "$hrc" = 0 ]; then echo "smoke-ok"
+    elif [ "$hrc" = 10 ]; then echo "tools-FAIL smoke INFRA (HOST-A gave no governance verdict; not run on this machine)"
+    else echo "tools-FAIL smoke (exit $rc, HOST-A governance exit $hrc)"; fi; } > "$2"
+  [ "$rc" = 0 ] && [ "$hrc" = 0 ]
 }
 # pretest_execute <worktree> <scope> <base-ref> <output>: 0 = green. A reused harness PASS runs only the smoke.
 pretest_execute() {
