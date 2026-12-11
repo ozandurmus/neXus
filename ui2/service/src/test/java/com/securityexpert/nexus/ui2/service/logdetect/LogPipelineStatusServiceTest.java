@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.IndexState;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PendingChunk;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning;
 import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
 
 /**
@@ -147,6 +148,35 @@ class LogPipelineStatusServiceTest {
         assertTrue(((String) pan.get("sentence")).contains("100 lines of 400 indexed lines have no readable device-local time (25.0%)"),
                 (String) pan.get("sentence"));
         assertTrue(((String) pan.get("sentence")).contains("not evaluated"), (String) pan.get("sentence"));
+    }
+
+    @Test
+    void theLiveLimitDecidesOverLimitAndTheSentencePrintsIt() {
+        repo.settings = new Settings(true, null, null, null, false, false, new Tuning(3, 1, 5, 20, 1, 300));
+        repo.pending.add(new PendingChunk("c0", "FW-TANGO-04", "cp_messages", "job-1", DAY));
+        repo.pending.add(new PendingChunk("c1", "FW-JULIET-06", "pan_system", "job-2", DAY));
+        indexed("c0", "cp_messages", 1000, 20, 40);
+        indexed("c1", "pan_system", 1000, 20, 25);
+        Map<String, Object> status = service.status();
+        assertEquals(300, status.get("unparsed_share_limit_bp"));
+        List<Map<String, Object>> sources = list(status.get("sources"));
+        Map<String, Object> cp = sources.get(0);
+        assertEquals(true, cp.get("over_limit"), "4 % is over a 3 % limit");
+        assertTrue(((String) cp.get("sentence")).contains("That is above the 3.0% limit"), (String) cp.get("sentence"));
+        assertFalse(((String) cp.get("sentence")).contains("5.0%"), "no hard-coded 5 %");
+        Map<String, Object> pan = sources.get(1);
+        assertEquals(false, pan.get("over_limit"), "2.5 % is under a 3 % limit");
+        assertFalse(((String) pan.get("sentence")).contains("above the"), (String) pan.get("sentence"));
+    }
+
+    @Test
+    void aLimitRaisedAboveTheShareClearsOverLimitAndTheDefaultIsFivePercent() {
+        repo.pending.add(new PendingChunk("c1", "FW-JULIET-06", "pan_system", "job-2", DAY));
+        indexed("c1", "pan_system", 400, 10, 100);
+        assertEquals(500, service.status().get("unparsed_share_limit_bp"));
+        assertEquals(true, list(service.status().get("sources")).get(1).get("over_limit"), "25 % is over the default 5 %");
+        repo.settings = new Settings(true, null, null, null, false, false, new Tuning(3, 1, 5, 20, 1, 3000));
+        assertEquals(false, list(service.status().get("sources")).get(1).get("over_limit"), "25 % is under a 30 % limit");
     }
 
     @Test

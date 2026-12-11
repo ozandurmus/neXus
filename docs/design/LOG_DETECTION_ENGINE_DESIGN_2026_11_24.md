@@ -631,6 +631,20 @@ Each (device, source, window) carries one coverage state:
 A device shows "no findings" only together with its coverage, for example "No findings; 4 of 4 windows evaluated" or
 "No findings in 3 of 4 windows; 1 window UNKNOWN (gap)". A device with incomplete coverage is never shown green.
 
+**Amendment 2026-12-11 (unparsed share setting).** The 5 % of `UNPARSED_HIGH` is the default of an operator setting, not a
+constant (PO rule 2026-12-02 01:00 "configurable, not constant"; the value stays PROVISIONAL and is revisited at the shadow
+review). It is an audited `security_admin` setting, `log_detection_settings.unparsed_share_bp` (migration V383, basis points of
+the window's lines, 100 to 5000, default 500), written through the existing log detection settings write (action
+`log_detection_settings_write`), on Administration > Log detection and through `log-detection-set unparsed_share_pct=N` (whole
+percent 1 to 50). The coverage engine takes the limit as an explicit input, read once per pass (a settings row that cannot be
+read falls back to the default with a log line, never failing the pass); a window is `UNPARSED_HIGH` only above the limit, one
+exactly at it is not. The pipeline status card uses the same live number for `over_limit` and its sentence. New coverage rows
+carry the closed reason word `UNPARSED_OVER_LIMIT`; the earlier word `UNPARSED_OVER_5_PERCENT` has the same meaning, stays valid
+for a stored row until the next pass rewrites that window, and every reader prints the limit in force, never a fixed 5. A
+changed limit applies to the windows a pass touches from then on; recorded windows are not rewritten at once. At the default the
+states, counts and sentences are unchanged. The range is an engineering range, not a policy limit: the screen warns about a
+lower or a higher value and the server refuses only a value outside the range. This document's status line stays FROZEN.
+
 ## 8. Placement and privacy
 
 ### 8.1 Where the job runs

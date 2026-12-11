@@ -28,7 +28,13 @@ const COVERAGE_WORDS: Record<string, string> = {
   UNSUPPORTED: "UNKNOWN: this source is not analysed yet",
 };
 
-export function coverageWord(state: string): string {
+/**
+ * The reader's word for a window state. {@code reasonSentence} is the server's sentence for an unparsed-over-limit window, written
+ * with the limit in force (both stored reason words, the old fixed-5 % one and the current one, give it); without it the word
+ * names no number, never a hard-coded one.
+ */
+export function coverageWord(state: string, reasonSentence?: string | null): string {
+  if (state === "UNPARSED_HIGH" && reasonSentence) return `UNKNOWN: ${reasonSentence}`;
   return COVERAGE_WORDS[state] ?? `UNKNOWN: ${state}`;
 }
 

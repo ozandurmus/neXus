@@ -1273,6 +1273,8 @@ export interface LogDetectionSettings {
   readonly budget_fleet_day: number;
   /** Fleet finding: the first-seen days of one finding may be at most this many days apart; 1 is "within 24 hours". PROVISIONAL. */
   readonly fleet_finding_spread_days: number;
+  /** Coverage: a window with more unparsed lines than this share (basis points of lines, 500 = 5 %) is UNPARSED_HIGH. PROVISIONAL (V383). */
+  readonly unparsed_share_bp: number;
   /** The default and the technical range of each tuning number. */
   readonly tuning_limits: LogDetectionTuningLimits;
   /** Retention (design section 8.5, V356): event counts older than this many days are rolled up to days. */
@@ -1291,7 +1293,8 @@ export type LogDetectionTuningKey =
   | "budget_median_device_week"
   | "budget_p95_device_week"
   | "budget_fleet_day"
-  | "fleet_finding_spread_days";
+  | "fleet_finding_spread_days"
+  | "unparsed_share_bp";
 
 export type LogDetectionRetentionKey = "retention_event_count_days" | "retention_keep_days";
 
@@ -1315,6 +1318,7 @@ export interface LogDetectionSettingsPatch {
   readonly budget_p95_device_week?: number;
   readonly budget_fleet_day?: number;
   readonly fleet_finding_spread_days?: number;
+  readonly unparsed_share_bp?: number;
   readonly retention_event_count_days?: number;
   readonly retention_keep_days?: number;
 }

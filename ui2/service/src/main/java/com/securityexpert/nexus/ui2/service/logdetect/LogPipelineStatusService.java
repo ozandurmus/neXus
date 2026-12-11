@@ -35,8 +35,6 @@ public final class LogPipelineStatusService {
     /** Chunks one pass indexes and the minutes between passes ({@link LogDetectionConfiguration}); the estimate says so. */
     static final int PASS_CHUNKS = LogDetectionConfiguration.PASS_MAX_CHUNKS;
     static final int PASS_MINUTES = 5;
-    /** A source whose share of lines without a readable time passes this is UNPARSED_HIGH in the coverage state (design 7.4). */
-    static final double UNPARSED_SHARE_LIMIT = LogCoverage.UNPARSED_SHARE_LIMIT;
 
     /** The statuses a chunk can end in other than INDEXED, with what each means in plain words (a closed list). */
     static final Map<String, String> MEANINGS = meanings();
@@ -77,8 +75,10 @@ public final class LogPipelineStatusService {
         try {
             settings = repository.settings();
         } catch (RuntimeException e) {
+            m.put("unparsed_share_limit_bp", null);
             return unknown(m, "The log detection switch could not be read, so nothing can be said about the pipeline.", null);
         }
+        m.put("unparsed_share_limit_bp", settings.tuning().unparsedShareBp());
         Instant now = clock.instant();
         boolean shadow = settings.enabled() && settings.shadow(now);
         m.put("enabled", settings.enabled());
@@ -125,7 +125,8 @@ public final class LogPipelineStatusService {
         chunks.put("statuses", statuses);
         m.put("chunks", chunks);
         m.put("estimate", estimate(p.pendingChunks()));
-        m.put("sources", sources(p.sources()));
+        double limit = settings.tuning().unparsedShareLimit();
+        m.put("sources", sources(p.sources(), limit));
         Instant newest = p.newestIndexedAt();
         m.put("newest_indexed_at", newest == null ? null : newest.toString());
         m.put("newest_indexed_age_minutes", newest == null ? null : Math.max(0, Duration.between(newest, now).toMinutes()));
@@ -202,7 +203,11 @@ public final class LogPipelineStatusService {
         return e;
     }
 
-    private static List<Map<String, Object>> sources(List<SourceLines> rows) {
+    /**
+     * The sources with their unparsed share. {@code limit} is the live operator setting (a fraction of lines): a source whose
+     * share of lines without a readable time passes it is UNPARSED_HIGH in the coverage state (design 7.4).
+     */
+    private static List<Map<String, Object>> sources(List<SourceLines> rows, double limit) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (String key : SOURCES) {
             SourceLines row = rows.stream().filter(r -> r.sourceKey().equals(key)).findFirst().orElse(null);
@@ -212,13 +217,13 @@ public final class LogPipelineStatusService {
             s.put("unparsed_lines", row == null ? 0L : row.unparsed());
             boolean readable = row != null && row.lines() > 0;
             s.put("unparsed_share", readable ? (double) row.unparsed() / row.lines() : null);
-            s.put("over_limit", readable && (double) row.unparsed() / row.lines() > UNPARSED_SHARE_LIMIT);
+            s.put("over_limit", readable && LogCoverage.exceeds(row.unparsed(), row.lines(), limit));
             s.put("sentence", !readable
                     ? "No indexed lines of this source yet, so the share of lines without a readable device-local time is UNKNOWN."
                     : count(row.unparsed(), "line") + " of " + count(row.lines(), "indexed line")
                             + " have no readable device-local time (" + percent((double) row.unparsed() / row.lines()) + ")."
-                            + ((double) row.unparsed() / row.lines() > UNPARSED_SHARE_LIMIT
-                                    ? " That is above the " + percent(UNPARSED_SHARE_LIMIT)
+                            + (LogCoverage.exceeds(row.unparsed(), row.lines(), limit)
+                                    ? " That is above the " + percent(limit)
                                             + " limit, so the windows of this source are not evaluated (UNPARSED_HIGH)."
                                     : ""));
             out.add(s);

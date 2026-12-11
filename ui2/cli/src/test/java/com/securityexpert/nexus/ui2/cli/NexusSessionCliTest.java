@@ -409,6 +409,18 @@ class NexusSessionCliTest {
             assertEquals("{\"fleet_finding_min_devices\":2,\"fleet_finding_spread_days\":1}", bodies.get(bodies.size() - 1));
             assertEquals(0, cli.run(new String[] {"log-detection-set", "budget_fleet_day=25"}));
             assertEquals("{\"budget_fleet_day\":25}", bodies.get(bodies.size() - 1));
+            // V383: whole percent on the command line, basis points of lines on the wire; the range is checked before any call
+            int callsBefore = calls.size();
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "unparsed_share_pct=3"}));
+            assertEquals("{\"unparsed_share_bp\":300}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "unparsed_share_pct=50", "fleet_spread_days=2"}));
+            assertEquals("{\"unparsed_share_bp\":5000,\"fleet_finding_spread_days\":2}", bodies.get(bodies.size() - 1));
+            int callsAfterValid = calls.size();
+            for (String bad : new String[] {"unparsed_share_pct=0", "unparsed_share_pct=51", "unparsed_share_pct=4.5", "unparsed_share_pct=x"}) {
+                assertEquals(2, cli.run(new String[] {"log-detection-set", bad}), bad);
+            }
+            assertEquals(callsAfterValid, calls.size(), "a refused percentage makes no call");
+            calls.subList(callsBefore, calls.size()).clear();
             // V356: the retention ages travel under their own key names through the same body path
             assertEquals(0, cli.run(new String[] {"log-detection-set", "retention_event_count_days=45", "retention_keep_days=365"}));
             assertEquals("{\"retention_event_count_days\":45,\"retention_keep_days\":365}", bodies.get(bodies.size() - 1));

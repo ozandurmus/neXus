@@ -162,7 +162,7 @@ final class NexusSessionCli {
         EventTriggerSilenceCli.printUsage();
         EventTriggerPilotCli.printUsage();
         LogReviewSampleCli.printUsage();
-        System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [fleet_spread_days=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3), fleet finding first-seen spread in days (1-7, default 1 = within 24 hours) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20) and the retention ages in days: event counts rolled up to days after retention_event_count_days (14-90, default 30), findings, roll-ups and coverage kept retention_keep_days (90-730, default 180; an open finding is kept; lowering removes rows at the next daily pass and cannot be undone); security_admin, audited; the output lists the five numbers");
+        System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [fleet_spread_days=N] [unparsed_share_pct=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3), fleet finding first-seen spread in days (1-7, default 1 = within 24 hours), the share of unparsed lines that makes a window UNPARSED_HIGH in whole percent (1-50, default 5) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20) and the retention ages in days: event counts rolled up to days after retention_event_count_days (14-90, default 30), findings, roll-ups and coverage kept retention_keep_days (90-730, default 180; an open finding is kept; lowering removes rows at the next daily pass and cannot be undone); security_admin, audited; the output lists the five numbers");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, lines per day, chronic share, active suppressions, reclassified mark); default 100, at most 500");
         System.out.println("  log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"   security_admin: lower or raise a DRAFT template's S (0.05 to 1) or class, reason 8 to 500 characters (audited; effective only through the freeze)");
@@ -452,7 +452,7 @@ final class NexusSessionCli {
                 case "log-templates", "log-template", "log-fleet-findings" -> new LogTemplateCli(this).run(args);
                 case "log-detection" -> print(call("GET", LOG_DETECTION_SETTINGS, null));
                 case "log-detection-set" -> {
-                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [fleet_spread_days=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]");
+                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [fleet_spread_days=N] [unparsed_share_pct=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]");
                     yield print(call("PUT", LOG_DETECTION_SETTINGS, json(logDetectionBody(args))));
                 }
                 case "log-catalog" -> print(call("GET", LOG_DETECTION_SETTINGS + "/catalogs", null));
@@ -1377,10 +1377,22 @@ final class NexusSessionCli {
             "fleet_spread_days", "fleet_finding_spread_days",
             "budget_median", "budget_median_device_week", "budget_p95", "budget_p95_device_week");
 
+    private static final String UNPARSED_SHARE_PCT = "unparsed_share_pct";
+
     /** {@code log-detection-set}: the generic typed pairs, with the short tuning names renamed to the keys the route reads. */
     static Map<String, Object> logDetectionBody(String[] args) {
         Map<String, Object> body = new java.util.LinkedHashMap<>();
-        for (var e : settingsBody(args).entrySet()) body.put(LOG_DETECTION_TUNING_KEYS.getOrDefault(e.getKey(), e.getKey()), e.getValue());
+        for (var e : settingsBody(args).entrySet()) {
+            if (e.getKey().equals(UNPARSED_SHARE_PCT)) {
+                // Whole percent on the command line, basis points of lines on the wire (V383): 5 is 500.
+                if (!(e.getValue() instanceof Long pct) || pct < 1 || pct > 50) {
+                    throw new UsageException(UNPARSED_SHARE_PCT + "=N: a whole number from 1 to 50 (percent of a window's lines)");
+                }
+                body.put("unparsed_share_bp", pct * 100);
+                continue;
+            }
+            body.put(LOG_DETECTION_TUNING_KEYS.getOrDefault(e.getKey(), e.getKey()), e.getValue());
+        }
         return body;
     }
 

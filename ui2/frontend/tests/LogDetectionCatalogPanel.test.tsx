@@ -82,13 +82,14 @@ const storedSettings: LogDetectionSettings = {
   fleet_finding_min_devices: 3,
   budget_median_device_week: 1,
   budget_p95_device_week: 5,
-  budget_fleet_day: 20, fleet_finding_spread_days: 1,
+  budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500,
   tuning_limits: {
     fleet_finding_min_devices: { default: 3, min: 2, max: 50 },
     budget_median_device_week: { default: 1, min: 1, max: 20 },
     budget_p95_device_week: { default: 5, min: 1, max: 50 },
     budget_fleet_day: { default: 20, min: 1, max: 500 },
     fleet_finding_spread_days: { default: 1, min: 1, max: 7 },
+    unparsed_share_bp: { default: 500, min: 100, max: 5000 },
   },
   retention_event_count_days: 30,
   retention_keep_days: 180,
@@ -380,12 +381,52 @@ describe("LogDetectionCatalogPanel", () => {
     expect(screen.getByTestId("log-tuning-fleet_finding_spread_days")).toHaveTextContent("Now 3; default 1; range 1 to 7");
   });
 
+  it("shows the unparsed share row as a percentage with its default, range and PROVISIONAL label, warns on a change and sends basis points", async () => {
+    api.saveSettings.mockResolvedValue({ ...storedSettings, unparsed_share_bp: 300 });
+    mountPanel();
+    const share = await screen.findByLabelText("Unparsed lines share that makes a window UNPARSED_HIGH (%)");
+    expect(share).toHaveValue("5");
+    const row = screen.getByTestId("log-tuning-unparsed_share_bp");
+    expect(row).toHaveTextContent("Now 5 %; default 5 %; range 1 % to 50 %");
+    expect(row).toHaveTextContent("PROVISIONAL");
+    expect(row).toHaveTextContent("UNPARSED_HIGH");
+    expect(screen.queryByTestId("log-tuning-unparsed-warning")).not.toBeInTheDocument();
+    for (const bad of ["0", "51", "abc", "3.456", "-1", ""]) {
+      fireEvent.change(share, { target: { value: bad } });
+      expect(row).toHaveTextContent("Percentage from 1 to 50, at most two decimals");
+      expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    }
+    fireEvent.change(share, { target: { value: "8" } });
+    expect(screen.getByTestId("log-tuning-unparsed-warning")).toHaveTextContent("A higher limit evaluates windows in which more lines could not be read");
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeEnabled();
+    fireEvent.change(share, { target: { value: "3" } });
+    expect(screen.getByTestId("log-tuning-unparsed-warning")).toHaveTextContent("A lower limit marks more windows UNPARSED_HIGH");
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ unparsed_share_bp: 300 }));
+    expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
+    expect(screen.getByTestId("log-tuning-unparsed_share_bp")).toHaveTextContent("Now 3 %; default 5 %; range 1 % to 50 %");
+    expect(screen.queryByTestId("log-tuning-unparsed-warning")).not.toBeInTheDocument();
+  });
+
+  it("accepts a percentage with decimals and sends it as basis points, and shows a stored 4.5 % as such", async () => {
+    api.getSettings.mockResolvedValue({ ...storedSettings, unparsed_share_bp: 450 });
+    api.saveSettings.mockResolvedValue({ ...storedSettings, unparsed_share_bp: 1250 });
+    mountPanel();
+    const share = await screen.findByLabelText("Unparsed lines share that makes a window UNPARSED_HIGH (%)");
+    expect(share).toHaveValue("4.5");
+    expect(screen.getByTestId("log-tuning-unparsed_share_bp")).toHaveTextContent("Now 4.5 %");
+    fireEvent.change(share, { target: { value: "12.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ unparsed_share_bp: 1250 }));
+  });
+
   it("hides the Tuning block for a role that cannot write", async () => {
     api.getSettings.mockResolvedValue({ ...storedSettings, can_write: false });
     mountPanel();
     await screen.findByLabelText("Notify on CRITICAL cards");
     expect(screen.queryByTestId("log-detection-tuning-row")).not.toBeInTheDocument();
     expect(screen.queryByTestId("log-tuning-fleet_finding_spread_days")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("log-tuning-unparsed_share_bp")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save tuning" })).not.toBeInTheDocument();
   });
 

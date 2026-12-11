@@ -51,7 +51,44 @@ class LogCoverageTest {
     @Test
     void moreThanFivePercentUnparsedIsUnparsedHigh() {
         assertEquals("UNPARSED_HIGH", of(OK, Map.of("INDEXED", 1), 100, 6, 30).state());
+        assertEquals("UNPARSED_OVER_LIMIT", of(OK, Map.of("INDEXED", 1), 100, 6, 30).reason());
         assertEquals("EVALUATED", of(OK, Map.of("INDEXED", 1), 100, 5, 30).state());
+    }
+
+    @Test
+    void theLimitIsAnExplicitInputAWindowAtFourPercentIsEvaluatedAtTheDefaultAndUnparsedHighAtThreePercent() {
+        State atDefault = of(OK, Map.of("INDEXED", 1), 100, 4, 30);
+        assertEquals("EVALUATED", atDefault.state());
+        State atThree = LogCoverage.of(true, OK, Map.of("INDEXED", 1), 100, 4, 30, 0.03);
+        assertEquals("UNPARSED_HIGH", atThree.state());
+        assertEquals("UNPARSED_OVER_LIMIT", atThree.reason(), "the new closed word does not name a number that may not be the limit");
+        assertEquals("EVALUATED", LogCoverage.of(true, OK, Map.of("INDEXED", 1), 100, 4, 30, 0.50).state());
+    }
+
+    @Test
+    void aShareExactlyAtTheLimitIsNotOverItWhateverTheLimit() {
+        for (int bp : new int[] {100, 300, 450, 500, 1234, 5000}) {
+            double limit = bp / 10000.0;
+            // 10000 lines make every basis point a whole number of lines
+            assertEquals("EVALUATED", LogCoverage.of(true, OK, Map.of("INDEXED", 1), 10000, bp, 30, limit).state(), "at " + bp);
+            assertEquals("UNPARSED_HIGH", LogCoverage.of(true, OK, Map.of("INDEXED", 1), 10000, bp + 1, 30, limit).state(), "over " + bp);
+        }
+    }
+
+    @Test
+    void zeroLinesNeverDivideAndAreNeverOverTheLimit() {
+        assertEquals("EVALUATED", LogCoverage.of(true, OK, Map.of("INDEXED", 1), 0, 0, 30, 0.01).state());
+        assertFalse(LogCoverage.exceeds(0, 0, 0.01));
+        assertFalse(LogCoverage.exceeds(5, 0, 0.01), "no lines: no share");
+    }
+
+    @Test
+    void bothClosedReasonWordsAreTheSameUnparsedOverLimitMeaning() {
+        assertTrue(LogCoverage.isUnparsedOverLimit("UNPARSED_OVER_LIMIT"));
+        assertTrue(LogCoverage.isUnparsedOverLimit("UNPARSED_OVER_5_PERCENT"), "a row stored before V383 stays valid");
+        assertFalse(LogCoverage.isUnparsedOverLimit("CHUNK_UNREADABLE"));
+        assertFalse(LogCoverage.isUnparsedOverLimit(null));
+        assertEquals(0.05, LogCoverage.UNPARSED_SHARE_LIMIT, 0.0, "the default is exactly the shipped 5 %");
     }
 
     @Test

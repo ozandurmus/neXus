@@ -15,6 +15,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CoverageRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.IndexState;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PendingChunk;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning;
 import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
 import com.securityexpert.nexus.ui2.service.systemlog.SystemLogReadService;
 import com.securityexpert.nexus.ui2.service.systemlog.SystemLogReadService.ScanStatus;
@@ -76,8 +77,23 @@ public final class LogDetectionService {
         }
     }
 
+    /**
+     * The live unparsed share limit (a fraction of lines), read once per pass. A settings row that cannot be read falls back to the
+     * default, with a log line: the coverage verdict of a pass never depends on a failing read.
+     */
+    private double unparsedShareLimit() {
+        try {
+            return repository.settings().tuning().unparsedShareLimit();
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection: unparsed share limit could not be read ({0}); the default {1} % applies",
+                    e.getClass().getSimpleName(), Tuning.DEFAULT_UNPARSED_SHARE_BP / 100);
+            return LogCoverage.UNPARSED_SHARE_LIMIT;
+        }
+    }
+
     private PassSummary pass(int maxChunks, Duration budget) {
         long deadline = nanoClock.get() + budget.toNanos();
+        double unparsedLimit = unparsedShareLimit();
         List<PendingChunk> pending = repository.pendingChunks(LogMasking.RULE_SET, HardwareMarkers.LIST_VERSION, maxChunks);
         Set<String[]> touchedWindows = new LinkedHashSet<>();
         Set<String> seenWindows = new LinkedHashSet<>();
@@ -107,7 +123,7 @@ public final class LogDetectionService {
         }
         int coverageRows = 0;
         for (String[] w : touchedWindows) {
-            if (writeCoverage(w[0], w[1], w[2], LocalDate.parse(w[3]))) coverageRows++;
+            if (writeCoverage(w[0], w[1], w[2], LocalDate.parse(w[3]), unparsedLimit)) coverageRows++;
         }
         // Newest-first backfill: when an older day of (device, source) finishes indexing and completes the 28-day history
         // window of an already-indexed newer day, refresh that newer window's coverage and re-evaluate the device-day.
@@ -250,7 +266,7 @@ public final class LogDetectionService {
     }
 
     /** Writes the coverage row once every chunk of the window has an index state; returns whether a row was written. */
-    private boolean writeCoverage(String deviceId, String sourceKey, String jobId, LocalDate day) {
+    private boolean writeCoverage(String deviceId, String sourceKey, String jobId, LocalDate day, double unparsedLimit) {
         var run = repository.runFacts(deviceId, sourceKey, jobId);
         var statuses = repository.indexStatuses(deviceId, sourceKey, jobId);
         int indexedChunks = statuses.values().stream().mapToInt(Integer::intValue).sum();
@@ -258,7 +274,7 @@ public final class LogDetectionService {
         long[] counts = repository.lineCounts(deviceId, sourceKey, jobId);
         int history = repository.historyDays(deviceId, sourceKey, day);
         LogCoverage.State state = LogCoverage.of(LogEvidenceExtractor.ANALYSED_SOURCES.contains(sourceKey), run, statuses,
-                counts[0], counts[1], history);
+                counts[0], counts[1], history, unparsedLimit);
         repository.upsertCoverage(new CoverageRow(deviceId, sourceKey, jobId, day, state.state(), state.reason(), history));
         return true;
     }
