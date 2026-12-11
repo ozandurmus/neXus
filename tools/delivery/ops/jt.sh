@@ -8,6 +8,7 @@
 # Class 21 (G1611): the Java and vitest run goes to the HOST-A test pod by default (jt_hosta.py, the lane harness's own
 # carrier; D20261202-13 ran this on the Mac for 75 minutes beside eight lanes); NEXUS_JT_CARRIER=mac is the deliberate,
 # person-set Mac run and the only way tests run on the Mac.
+# The governance pytest (PO 2026-12-10) is the pod's governance phase of that same run; see jt_main.
 # The type check (tsc, PO 2026-12-03) is a phase of that same pod run; the Mac runs it only on the Mac path below.
 # The Mac fallback is gone (PO 2026-12-09): an unreachable HOST-A, a stale image or a second infrastructure death there
 # ends the pretest as `FAIL INFRA ...` (the item waits); it never runs on the Mac by itself. The output ends with one line
@@ -57,12 +58,20 @@ jt_main() {
   tasks=$(jt_scope_tasks "$scope"); front=$(jt_scope_frontend "$scope")
   # GitHub's validate runs the project-state checks; run them here too (seconds) so a budget or governance failure stops the
   # ship before the 8-minute preview (2026-11-23: six batches failed validate on project/build_history.json size).
-  ( cd "$wt" && { python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py tools/tests/test_cold_start_budget.py && python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check; } > "$JT_TMP/tools-$name.log" 2>&1 ) \
-    && echo tools-ok || { echo tools-FAIL; grep -E "^(FAILED|ERROR)|Error" "$JT_TMP/tools-$name.log" | head -5; }
+  # PO 2026-12-10 ("no test of any kind on the Mac"): with the HOST-A carrier the governance tests are the pod's governance
+  # phase (jt_hosta.py --governance prints tools-ok / tools-FAIL); only the non-test checks (the history index render and
+  # the queue check) stay on this machine. NEXUS_JT_CARRIER=mac, set on purpose, keeps the pytest run here.
+  if [ "${NEXUS_JT_CARRIER:-hosta}" = hosta ]; then
+    ( cd "$wt" && { python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check; } > "$JT_TMP/tools-$name.log" 2>&1 ) \
+      || { echo "tools-FAIL (local project-state checks)"; grep -E "^(FAILED|ERROR)|Error" "$JT_TMP/tools-$name.log" | head -5; }
+  else
+    ( cd "$wt" && { python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py tools/tests/test_cold_start_budget.py && python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check; } > "$JT_TMP/tools-$name.log" 2>&1 ) \
+      && echo tools-ok || { echo tools-FAIL; grep -E "^(FAILED|ERROR)|Error" "$JT_TMP/tools-$name.log" | head -5; }
+  fi
   hosta=0; t0=$(date +%s)
   if [ "${NEXUS_JT_CARRIER:-hosta}" = hosta ]; then
     ppr=""; jt_project_changed "$wt" "$base" && ppr="--project-plan-reader"
-    ho=$(python3 "$OPS_DIR/jt_hosta.py" "$wt" "$scope" "$base" $ppr 2>/dev/null); hrc=$?
+    ho=$(python3 "$OPS_DIR/jt_hosta.py" "$wt" "$scope" "$base" --governance $ppr 2>/dev/null); hrc=$?
     [ "$hrc" = 0 ] && { hosta=1; printf '%s\n' "$ho"; }
   fi
   if [ "$hosta" = 0 ] && [ "${NEXUS_JT_CARRIER:-hosta}" = hosta ]; then

@@ -7,7 +7,8 @@
 # before. The ship out file says which path was taken: "PRETEST reused harness report: ..." or "PRETEST ran: ...".
 # NEXUS_SHIP_ITEMS names the batch's ship entries (ship-runner.sh: ship-queue/inflight/<id>).
 # Single-tree reuse (PO decision record 2026-12-02 policy 7): a reused harness report turns the pretest into a smoke --
-# the project-state governance checks jt.sh runs first (seconds; NEXUS_PRETEST_SMOKE overrides the command); the
+# the project-state governance checks jt.sh runs first (the HOST-A governance phase plus the local non-test checks;
+# NEXUS_PRETEST_SMOKE overrides the command); the
 # preview still builds the image from the tree and runs its e2e. Its out-file line is "PRETEST smoke ...".
 # Ship windows (decision (2) of the same record): the merge never holds; only the rollout waits for its slot at a job
 # window start, in standalone_orchestrate.py (_rollout_slot_wait). The settings are exported to it below.
@@ -36,7 +37,15 @@ pretest_record() {
 }
 # pretest_green <jt-output>: the jt.sh verdict (fail closed: no "failures 0" line is a failure).
 pretest_green() { grep -q "failures 0" "$1" && ! grep -qE "FAIL COMPILE|tsc-FAIL|tools-FAIL|vitest-FAIL" "$1"; }
-PRETEST_SMOKE_DEFAULT='python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py && python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check'
+# PO 2026-12-10: no test on the Mac. The smoke's governance pytest is the pod's governance phase (jt_hosta.py --governance-only,
+# prints tools-ok / tools-FAIL, exit 1 on a failed phase, FAIL INFRA + exit 10 without a verdict); the history index render
+# and the queue check are non-test checks and stay local. The phase runs on the tree being shipped, not on the harness
+# report's tree: main may have moved since the lane's run.
+PRETEST_SMOKE_LOCAL='python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check'
+PRETEST_SMOKE_MAC="python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py && $PRETEST_SMOKE_LOCAL"
+PRETEST_SMOKE_HOSTA="$PRETEST_SMOKE_LOCAL && python3 \"$OPS_DIR/jt_hosta.py\" \"\$PWD\" \"\" \"\" --governance-only"
+# NEXUS_JT_CARRIER=mac (set on purpose) keeps the old Mac pytest smoke.
+if [ "${NEXUS_JT_CARRIER:-hosta}" = mac ]; then PRETEST_SMOKE_DEFAULT=$PRETEST_SMOKE_MAC; else PRETEST_SMOKE_DEFAULT=$PRETEST_SMOKE_HOSTA; fi
 # pretest_smoke <worktree> <output>: 0 = green; the smoke of a tree whose harness PASS report is reused.
 pretest_smoke() {
   local log rc
