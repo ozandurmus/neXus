@@ -891,6 +891,15 @@
       "priority": "P1",
       "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__hygiene_schedule_state",
+      "category": "policy",
+      "title": "Policy Hygiene: expired and expiring rules show their schedules, state and end date in the table and the CSV",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md",
+      "note": ""
     }
   ]
 }
