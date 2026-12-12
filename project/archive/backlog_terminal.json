@@ -909,6 +909,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__objects_type_filter",
+      "category": "policy",
+      "title": "ASA and FortiGate Objects tab: every Object type the dropdown offers filters the list instead of returning 400 (PO record 2026-11-14 item 5)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md",
+      "note": ""
     }
   ]
 }

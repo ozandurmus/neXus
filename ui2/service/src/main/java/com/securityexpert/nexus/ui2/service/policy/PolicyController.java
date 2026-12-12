@@ -336,7 +336,7 @@ public final class PolicyController {
     }
     private static boolean validObjectsQuery(String source, int page, String q, String type, String hygiene, String sort, String order, String scheduleState) {
         return validDomain(source, page, q) && PolicyScheduleState.validFilter(scheduleState)
-                && Set.of("", "host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone").contains(type)
+                && PolicyQueryService.validObjectType(type)
                 && Set.of("", "unused", "duplicates", "empty", "single").contains(hygiene)
                 && PolicyQueryService.validObjectSort(sort, order);
     }

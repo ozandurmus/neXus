@@ -10,7 +10,12 @@ import { ScheduleStateLine } from "./ScheduleStateLine";
 import { scheduleStateFilters, scheduleStateCountSentence } from "./scheduleStateWords";
 import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays } from "../../auth/policyScheduleSettingsApi";
 
-const objectTypes = ["host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone", "address", "schedule"];
+/**
+ * The Object type words the server accepts (PolicyQueryService.OBJECT_TYPE_WORDS): the one list the dropdown is built from.
+ * A type the server reports that is not in it is not offered, since choosing it would be refused with 400.
+ */
+export const objectTypes = ["host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone",
+  "address", "schedule", "address-group", "address-range", "any", "unresolved", "sdwan-zone", "asa-interfaces", "fgt-interfaces"];
 /** The container label by vendor: Check Point and Palo Alto keep "Domain"; an ASA names its context and a FortiGate its VDOM. */
 export function containerCaption(vendor: string | null | undefined) {
   return vendor === "ASA" ? "Context" : vendor === "FGT" ? "VDOM" : "Domain";
@@ -115,15 +120,12 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
     }).catch(failure => { if (active) { reportPolicyLoadError("usage", failure); setUsageError(policyFailureText(failure, "Object usage could not be loaded.")); } });
     return () => { active = false; };
   }, [metadata.sourceId, metadata.containerId, uid, usagePage, usageSortKey, usageSortOrder]);
-  // Types the server reported on loaded pages stay offered after a filter narrows the page, so a bucket never vanishes from the dropdown.
-  const [seenTypes, setSeenTypes] = useState<string[]>([]);
   useEffect(() => {
     if (!data || !("objects" in data)) return;
     setHorizonDays(expiringHorizonDays(data));
-    const found = [...data.types.map(t => t.type), ...data.objects.map(o => o.type)].filter(Boolean);
-    setSeenTypes(previous => found.every(t => previous.includes(t)) ? previous : [...new Set([...previous, ...found])]);
   }, [data]);
-  const typeOptions = [...new Set([...objectTypes, ...seenTypes])];
+  // Only words the server accepts are offered; a type it reports outside the list is omitted rather than sent and refused.
+  const typeOptions = objectTypes;
   return <Box role="tabpanel" aria-label={tab} sx={{ minWidth: 0 }}>
     <Typography variant="subtitle2">{containerCaption(metadata.vendor)}: {metadata.containerName}</Typography>
     <Stack direction="row" flexWrap="wrap" gap={1} sx={{ my: 2 }}>

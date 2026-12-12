@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyDomainTab } from "../src/product-modules/policy/PolicyDomainTabs";
+import { PolicyDomainTab, objectTypes } from "../src/product-modules/policy/PolicyDomainTabs";
 import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
 import { expandByText, openPicker, findButtonByText, findByAria } from "./fastQueries";
 import type { PolicyInventoryObject, PolicyMetadata, PolicyObjectPage, PolicyPage } from "../src/auth/adminApi";
@@ -45,6 +45,28 @@ it.each([["ASA", "single", "Context: single", "Policy", "Access-group", "ASA_OUT
     const rules = await within(drawer).findByRole("table", { name: "Rules using object" });
     expect(within(rules).getAllByRole("columnheader").map(h => h.textContent?.trim())).toEqual([first, second, "Rule number"]);
   });
+
+// The words PolicyQueryService.OBJECT_TYPE_WORDS accepts: any other Object type is refused with 400, so the dropdown offers these and no more.
+const acceptedTypeWords = ["host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone",
+  "address", "schedule", "address-group", "address-range", "any", "unresolved", "sdwan-zone", "asa-interfaces", "fgt-interfaces"];
+it.each([["ASA", "single"], ["FGT", "root"]])("offers exactly the accepted Object type words on the %s Objects tab, also for a type the server reports outside them", async (vendor, container) => {
+  const page = objectPage("GAP");
+  const fetch = vi.fn(async (input: string) => json(input.includes("object-usage") ? usageBody : {
+    ...page, types: [...page.types, { type: "service-tcp", status: "RESOLVED", collectedAt: "2026-11-20T00:00:00Z", objects: 1 }],
+    objects: [...page.objects, { ...page.objects[0], id: "o9", uid: "o9", name: "OBJ-EDGE-09", type: "unlisted-type" }] }));
+  vi.stubGlobal("fetch", fetch);
+  const metadata = metadataFor(vendor, container);
+  render(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Objects" metadata={metadata} policies={[metadata]} /></ThemeProvider>);
+  await screen.findByRole("table", { name: "Policy objects" });
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Object type" }));
+  const options = (await screen.findAllByRole("option")).map(o => o.textContent);
+  expect(options).toEqual(["All types", ...acceptedTypeWords]);
+  expect([...objectTypes]).toEqual(acceptedTypeWords);
+  for (const word of ["address-range", "asa-interfaces", "fgt-interfaces", "sdwan-zone"]) expect(options).toContain(word);
+  fireEvent.click(screen.getByRole("option", { name: "schedule" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("type=schedule"))).toBe(true));
+  expect(fetch.mock.calls.every(([url]) => !String(url).includes("type=service-tcp") && !String(url).includes("type=unlisted-type"))).toBe(true);
+});
 
 const oldCaption = /Unused comes only from the management unused-object report/;
 const newCaption = "A stored gateway configuration has no unused-object report, so unused objects are not evaluated here. Where used counts references in the stored access lists and policies only; it is never proof that an object is unused.";
