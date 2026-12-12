@@ -106,6 +106,10 @@ class LogDetectionTuningSettingsTest {
         assertEquals(Map.of("default", 20, "min", 1, "max", 500), limits.get("budget_fleet_day"));
         assertEquals(Map.of("default", 1, "min", 1, "max", 7), limits.get("fleet_finding_spread_days"));
         assertEquals(Map.of("default", 500, "min", 100, "max", 5000), limits.get("unparsed_share_bp"));
+        assertEquals(10, s.get("card_ce_threshold"), "the shipped 10 is the default");
+        assertEquals(3, s.get("card_io_error_threshold"), "the shipped 3 is the default");
+        assertEquals(Map.of("default", 10, "min", 2, "max", 1000), limits.get("card_ce_threshold"));
+        assertEquals(Map.of("default", 3, "min", 1, "max", 100), limits.get("card_io_error_threshold"));
     }
 
     @Test
@@ -167,7 +171,7 @@ class LogDetectionTuningSettingsTest {
         Object[][] edges = {
                 {"fleet_finding_min_devices", 2, 50}, {"budget_median_device_week", 1, 20},
                 {"budget_p95_device_week", 1, 50}, {"budget_fleet_day", 1, 500}, {"fleet_finding_spread_days", 1, 7},
-                {"unparsed_share_bp", 100, 5000}};
+                {"unparsed_share_bp", 100, 5000}, {"card_ce_threshold", 2, 1000}, {"card_io_error_threshold", 1, 100}};
         for (Object[] e : edges) {
             String key = (String) e[0];
             int min = (Integer) e[1];
@@ -313,6 +317,41 @@ class LogDetectionTuningSettingsTest {
         assertTrue(service.updateSettings("actor-5", body("unparsed_share_bp", 500)).isOk());
         assertEquals("actor-5", repo.settings.updatedBy());
         assertFalse(repo.settings.tuning().unparsedShareIsOperatorSet());
+    }
+
+    @Test
+    void theCardThresholdsAreWrittenAuditedARaiseOrALowerValueIsNeverRefusedAndAnUnchangedValueWritesNothing() {
+        var ok = service.updateSettings("actor-1", body("card_ce_threshold", 5, "card_io_error_threshold", 2));
+        assertTrue(ok.isOk());
+        assertEquals(5, ok.body().get("card_ce_threshold"));
+        assertEquals(2, ok.body().get("card_io_error_threshold"));
+        assertEquals(new Tuning(3, 1, 5, 20, 1, 500, 5, 2), repo.settings.tuning(), "only the two card thresholds moved");
+        assertTrue(repo.settings.tuning().cardThresholdIsOperatorSet());
+        assertEquals("actor-1", repo.settings.updatedBy());
+        var before = repo.settings;
+        assertTrue(service.updateSettings("actor-2", body("card_ce_threshold", 5)).isOk());
+        assertEquals(before, repo.settings, "the same value is a no-op: no write, no audit row, no new updated_by");
+        assertTrue(service.updateSettings("actor-3", body("card_ce_threshold", 1000)).isOk());
+        assertTrue(service.updateSettings("actor-4", body("card_io_error_threshold", 100)).isOk());
+        assertTrue(service.updateSettings("actor-5", body("card_ce_threshold", 10, "card_io_error_threshold", 3)).isOk());
+        assertFalse(repo.settings.tuning().cardThresholdIsOperatorSet());
+    }
+
+    @Test
+    void theCardThresholdsRefuseNonIntegersAndAnythingOutsideTheirRangeWithoutEchoingTheInputAndStoreNothing() {
+        for (Object bad : new Object[] {2.5, "7", true, List.of(7), 1, 1001, 0, -1}) {
+            var refused = service.updateSettings("actor", body("card_ce_threshold", bad)).refusal();
+            assertNotNull(refused, String.valueOf(bad));
+            assertEquals("card_ce_threshold: must be a whole number from 2 to 1000", refused.message());
+        }
+        for (Object bad : new Object[] {1.5, "2", false, 0, 101, -3}) {
+            var refused = service.updateSettings("actor", body("card_io_error_threshold", bad)).refusal();
+            assertNotNull(refused, String.valueOf(bad));
+            assertEquals("card_io_error_threshold: must be a whole number from 1 to 100", refused.message());
+        }
+        assertNotNull(service.updateSettings("actor", body("card_ce_threshold", 5, "card_io_error_threshold", 0)).refusal());
+        assertEquals(10, service.settings().get("card_ce_threshold"));
+        assertEquals(null, repo.settings.updatedBy(), "no audited write happened");
     }
 
     @Test

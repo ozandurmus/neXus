@@ -82,7 +82,7 @@ const storedSettings: LogDetectionSettings = {
   fleet_finding_min_devices: 3,
   budget_median_device_week: 1,
   budget_p95_device_week: 5,
-  budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500,
+  budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500, card_ce_threshold: 10, card_io_error_threshold: 3,
   tuning_limits: {
     fleet_finding_min_devices: { default: 3, min: 2, max: 50 },
     budget_median_device_week: { default: 1, min: 1, max: 20 },
@@ -90,6 +90,8 @@ const storedSettings: LogDetectionSettings = {
     budget_fleet_day: { default: 20, min: 1, max: 500 },
     fleet_finding_spread_days: { default: 1, min: 1, max: 7 },
     unparsed_share_bp: { default: 500, min: 100, max: 5000 },
+    card_ce_threshold: { default: 10, min: 2, max: 1000 },
+    card_io_error_threshold: { default: 3, min: 1, max: 100 },
   },
   retention_event_count_days: 30,
   retention_keep_days: 180,
@@ -406,6 +408,39 @@ describe("LogDetectionCatalogPanel", () => {
     expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
     expect(screen.getByTestId("log-tuning-unparsed_share_bp")).toHaveTextContent("Now 3 %; default 5 %; range 1 % to 50 %");
     expect(screen.queryByTestId("log-tuning-unparsed-warning")).not.toBeInTheDocument();
+  });
+
+  it("shows the two scenario card thresholds with default, range and PROVISIONAL label, warns on a change and sends the right keys", async () => {
+    api.saveSettings.mockResolvedValue({ ...storedSettings, card_ce_threshold: 5, card_io_error_threshold: 4 });
+    mountPanel();
+    const ce = await screen.findByLabelText("Corrected memory errors on one slot that raise the memory card (per day)");
+    const io = screen.getByLabelText("Disk I/O errors in one hour that raise the disk card");
+    expect(ce).toHaveValue("10");
+    expect(io).toHaveValue("3");
+    expect(screen.getByTestId("log-tuning-card_ce_threshold")).toHaveTextContent("Now 10; default 10; range 2 to 1000");
+    expect(screen.getByTestId("log-tuning-card_ce_threshold")).toHaveTextContent("PROVISIONAL");
+    expect(screen.getByTestId("log-tuning-card_io_error_threshold")).toHaveTextContent("Now 3; default 3; range 1 to 100");
+    expect(screen.queryByTestId("log-tuning-card-ce-warning")).not.toBeInTheDocument();
+    for (const bad of ["1", "1001", "abc", "5.5", ""]) {
+      fireEvent.change(ce, { target: { value: bad } });
+      expect(screen.getByTestId("log-tuning-card_ce_threshold")).toHaveTextContent("Whole number from 2 to 1000");
+      expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    }
+    for (const bad of ["0", "101", "x"]) {
+      fireEvent.change(io, { target: { value: bad } });
+      expect(screen.getByTestId("log-tuning-card_io_error_threshold")).toHaveTextContent("Whole number from 1 to 100");
+      expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    }
+    fireEvent.change(ce, { target: { value: "5" } });
+    fireEvent.change(io, { target: { value: "4" } });
+    expect(screen.getByTestId("log-tuning-card-ce-warning")).toHaveTextContent("A lower threshold raises the memory card on fewer lines");
+    expect(screen.getByTestId("log-tuning-card-io-warning")).toHaveTextContent("A higher threshold raises the disk card only on more lines");
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ card_ce_threshold: 5, card_io_error_threshold: 4 }));
+    expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
+    expect(screen.getByTestId("log-tuning-card_ce_threshold")).toHaveTextContent("Now 5; default 10; range 2 to 1000");
+    expect(screen.queryByTestId("log-tuning-card-ce-warning")).not.toBeInTheDocument();
   });
 
   it("accepts a percentage with decimals and sends it as basis points, and shows a stored 4.5 % as such", async () => {

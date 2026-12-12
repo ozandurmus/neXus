@@ -517,6 +517,26 @@ class LogFindingReadServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void theCardsFollowTheLiveCardThresholdsOfTheSettingsRow() {
+        String ce = "a".repeat(32);
+        repo.findings.put(ce, finding(ce, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        repo.settings = new LogDetectionRepository.Settings(true, null, null, null, false, false,
+                new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 1000, 3));
+        assertEquals(List.of(), service.findings("FW-TANGO-04", null, null, 7, 50).body().get("cards"),
+                "a threshold above the stored line count raises nothing");
+        var fresh = new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC));
+        repo.settings = new LogDetectionRepository.Settings(true, null, null, null, false, false,
+                new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 2, 3));
+        var cards = (List<Map<String, Object>>) fresh.findings("FW-TANGO-04", null, null, 7, 50).body().get("cards");
+        assertEquals(1, cards.size());
+        assertEquals(LogScenarioCards.RULE_CE_THRESHOLD, cards.get(0).get("severity_rule"));
+        assertEquals(List.of(LogScenarioCards.THRESHOLD_CHANGED_LABEL), cards.get(0).get("labels"));
+        var evidence = (List<Map<String, Object>>) cards.get(0).get("evidence");
+        assertTrue(evidence.stream().anyMatch(l -> "threshold 2".equals(l.get("value"))), evidence.toString());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void aDeviceWithoutCardEvidenceGetsAnEmptyCardsArrayNotMissingAndNotAnOkWord() {
         var body = service.findings(null, null, null, 7, 50).body();
         assertEquals(List.of(), body.get("cards"));

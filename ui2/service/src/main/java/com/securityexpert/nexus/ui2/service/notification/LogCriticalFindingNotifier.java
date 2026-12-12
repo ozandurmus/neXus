@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import org.jooq.DSLContext;
@@ -115,7 +116,7 @@ public class LogCriticalFindingNotifier {
     private final SubnetPreservingIpMasker ips;
     private final Clock clock;
     private final int lookbackDays;
-    private final Function<List<FindingRow>, List<LogScenarioCards.Card>> deriver;
+    private final BiFunction<List<FindingRow>, LogScenarioCards.Thresholds, List<LogScenarioCards.Card>> deriver;
     private NotificationForwarder.SyslogSink syslog = SyslogSender::send;
 
     @Autowired
@@ -123,13 +124,14 @@ public class LogCriticalFindingNotifier {
             LogDetectionRepository repository, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips,
             @Value("${ui2.log-detection.notify.lookback-days:3}") int lookbackDays) {
         this(settingsStore, transactionBoundary, repository, names, ips, Clock.systemUTC(), lookbackDays,
-                rows -> LogScenarioCards.derive(rows, LogScenarioCards.Lookups.NONE));
+                (rows, thresholds) -> LogScenarioCards.derive(rows, LogScenarioCards.Lookups.NONE, thresholds));
     }
 
     /** Tests inject the clock and the card derivation (the stored provenance constants cap every card below CRITICAL today). */
     LogCriticalFindingNotifier(NotificationSettingsStore settingsStore, TransactionBoundary transactionBoundary,
             LogDetectionRepository repository, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips, Clock clock,
-            int lookbackDays, Function<List<FindingRow>, List<LogScenarioCards.Card>> deriver) {
+            int lookbackDays,
+            BiFunction<List<FindingRow>, LogScenarioCards.Thresholds, List<LogScenarioCards.Card>> deriver) {
         this.settingsStore = Objects.requireNonNull(settingsStore, "settingsStore");
         this.transactionBoundary = Objects.requireNonNull(transactionBoundary, "transactionBoundary");
         this.repository = Objects.requireNonNull(repository, "repository");
@@ -138,6 +140,14 @@ public class LogCriticalFindingNotifier {
         this.clock = Objects.requireNonNull(clock, "clock");
         this.lookbackDays = Math.max(1, Math.min(lookbackDays, 30));
         this.deriver = Objects.requireNonNull(deriver, "deriver");
+    }
+
+    /** Tests that fix the derived cards whatever the thresholds are. */
+    LogCriticalFindingNotifier(NotificationSettingsStore settingsStore, TransactionBoundary transactionBoundary,
+            LogDetectionRepository repository, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips, Clock clock,
+            int lookbackDays, Function<List<FindingRow>, List<LogScenarioCards.Card>> fixedDeriver) {
+        this(settingsStore, transactionBoundary, repository, names, ips, clock, lookbackDays,
+                (BiFunction<List<FindingRow>, LogScenarioCards.Thresholds, List<LogScenarioCards.Card>>) (rows, thresholds) -> fixedDeriver.apply(rows));
     }
 
     LogCriticalFindingNotifier withSyslog(NotificationForwarder.SyslogSink sink) {
@@ -157,12 +167,13 @@ public class LogCriticalFindingNotifier {
 
     /** One pass at {@code now}; returns the number of cards announced. */
     int run(Instant now) {
-        if (!eligible(repository.settings(), now)) {
+        Settings logSettings = repository.settings();
+        if (!eligible(logSettings, now)) {
             return 0;
         }
         NotificationSettings settings = settingsStore.read();
         List<FindingRow> stored = storedFindings(now);
-        List<LogScenarioCards.Card> cards = announceable(deriver.apply(stored));
+        List<LogScenarioCards.Card> cards = announceable(deriver.apply(stored, LogScenarioCards.Thresholds.of(logSettings.tuning())));
         if (cards.isEmpty()) {
             return 0;
         }

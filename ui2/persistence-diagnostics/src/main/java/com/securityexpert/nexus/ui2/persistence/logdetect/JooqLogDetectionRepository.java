@@ -55,7 +55,7 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     private static Settings selectSettings(DSLContext dsl) {
         return dsl.fetchOptional("select enabled, shadow_until, updated_at, updated_by, p2_enabled, notify_critical, "
                 + "fleet_finding_min_devices, budget_median_device_week, budget_p95_device_week, budget_fleet_day, "
-                + "fleet_finding_spread_days, unparsed_share_bp, retention_event_count_days, retention_keep_days "
+                + "fleet_finding_spread_days, unparsed_share_bp, card_ce_threshold, card_io_error_threshold, retention_event_count_days, retention_keep_days "
                 + "from log_detection_settings where settings_id = 'default'")
                 .map(r -> new Settings(Boolean.TRUE.equals(r.get("enabled", Boolean.class)), instant(r, "shadow_until"),
                         instant(r, "updated_at"), r.get("updated_by", String.class),
@@ -63,7 +63,8 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                         Boolean.TRUE.equals(r.get("notify_critical", Boolean.class)),
                         new Tuning(r.get("fleet_finding_min_devices", Integer.class), r.get("budget_median_device_week", Integer.class),
                                 r.get("budget_p95_device_week", Integer.class), r.get("budget_fleet_day", Integer.class),
-                                r.get("fleet_finding_spread_days", Integer.class), r.get("unparsed_share_bp", Integer.class)),
+                                r.get("fleet_finding_spread_days", Integer.class), r.get("unparsed_share_bp", Integer.class),
+                                r.get("card_ce_threshold", Integer.class), r.get("card_io_error_threshold", Integer.class)),
                         new Retention(r.get("retention_event_count_days", Integer.class), r.get("retention_keep_days", Integer.class))))
                 .orElse(new Settings(false, null, null, null, false, false));
     }
@@ -111,20 +112,23 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
         });
     }
 
-    /** The six tuning numbers in one audited statement on the one settings row (the V272 audit trigger records it). */
+    /** The eight tuning numbers in one audited statement on the one settings row (the V272 audit trigger records it). */
     @Override
     public Settings writeTuning(String actorFingerprint, Tuning tuning) {
         return audited.inTransaction(actorFingerprint, SETTINGS_ACTION, dsl -> {
             dsl.execute("insert into log_detection_settings(settings_id, updated_at, updated_by, fleet_finding_min_devices, "
-                    + "budget_median_device_week, budget_p95_device_week, budget_fleet_day, fleet_finding_spread_days, unparsed_share_bp) "
-                    + "values ('default', now(), {0}, {1}, {2}, {3}, {4}, {5}, {6}) "
+                    + "budget_median_device_week, budget_p95_device_week, budget_fleet_day, fleet_finding_spread_days, unparsed_share_bp, "
+                    + "card_ce_threshold, card_io_error_threshold) "
+                    + "values ('default', now(), {0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}) "
                     + "on conflict (settings_id) do update set updated_at = now(), updated_by = excluded.updated_by, "
                     + "fleet_finding_min_devices = excluded.fleet_finding_min_devices, "
                     + "budget_median_device_week = excluded.budget_median_device_week, "
                     + "budget_p95_device_week = excluded.budget_p95_device_week, budget_fleet_day = excluded.budget_fleet_day, "
-                    + "fleet_finding_spread_days = excluded.fleet_finding_spread_days, unparsed_share_bp = excluded.unparsed_share_bp",
+                    + "fleet_finding_spread_days = excluded.fleet_finding_spread_days, unparsed_share_bp = excluded.unparsed_share_bp, "
+                    + "card_ce_threshold = excluded.card_ce_threshold, card_io_error_threshold = excluded.card_io_error_threshold",
                     actorFingerprint, tuning.fleetFindingMinDevices(), tuning.budgetMedianDeviceWeek(), tuning.budgetP95DeviceWeek(),
-                    tuning.budgetFleetDay(), tuning.fleetFindingSpreadDays(), tuning.unparsedShareBp());
+                    tuning.budgetFleetDay(), tuning.fleetFindingSpreadDays(), tuning.unparsedShareBp(), tuning.cardCeThreshold(),
+                    tuning.cardIoErrorThreshold());
             return selectSettings(dsl);
         });
     }

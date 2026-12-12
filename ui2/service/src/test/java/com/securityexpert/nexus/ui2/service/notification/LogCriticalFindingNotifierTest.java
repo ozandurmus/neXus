@@ -253,6 +253,36 @@ class LogCriticalFindingNotifierTest {
     }
 
     @Test
+    void theLiveCardThresholdsReachTheDerivationOncePerPassAndTheProvisionalCapStillHolds() {
+        LogDetectionRepository repository = mock(LogDetectionRepository.class);
+        TransactionBoundary tx = mock(TransactionBoundary.class);
+        NotificationSettingsStore settingsStore = mock(NotificationSettingsStore.class);
+        when(settingsStore.read()).thenReturn(settings(true));
+        when(repository.settings()).thenReturn(new Settings(true, null, NOW, "recorded", false, true,
+                new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 5, 2)));
+        when(repository.findingsOfMarkers(any(), any(), anyInt(), anyInt())).thenReturn(List.of(
+                finding("f-ro", "dev-1", "fs.readonly", 1, "2026-12-05T01:00", "2026-12-05T03:00")));
+        List<LogScenarioCards.Thresholds> seen = new ArrayList<>();
+        List<Card> derived = new ArrayList<>();
+        LogCriticalFindingNotifier notifier = new LogCriticalFindingNotifier(settingsStore, tx, repository, null, null, CLOCK, 3,
+                (rows, thresholds) -> {
+                    seen.add(thresholds);
+                    List<Card> cards = LogScenarioCards.derive(rows, LogScenarioCards.Lookups.NONE, thresholds);
+                    derived.addAll(cards);
+                    return cards;
+                }).withSyslog(sink);
+
+        assertEquals(0, notifier.run(NOW), "a PROVISIONAL card is capped at ATTENTION at any threshold: nothing is announced");
+        assertEquals(List.of(new LogScenarioCards.Thresholds(5, 2)), seen, "the stored thresholds, read once for the pass");
+        assertEquals(1, derived.size());
+        assertEquals("ATTENTION", derived.get(0).severity());
+        assertTrue(derived.get(0).labels().contains(LogScenarioCards.CAP_LABEL));
+        assertTrue(derived.get(0).labels().contains(LogScenarioCards.THRESHOLD_CHANGED_LABEL));
+        verify(tx, never()).inTransaction(any());
+        assertTrue(lines.isEmpty());
+    }
+
+    @Test
     void aTickDoesNotEvenReadFindingsWhileTheSettingIsOffOrShadowRuns() {
         LogDetectionRepository repository = mock(LogDetectionRepository.class);
         TransactionBoundary tx = mock(TransactionBoundary.class);

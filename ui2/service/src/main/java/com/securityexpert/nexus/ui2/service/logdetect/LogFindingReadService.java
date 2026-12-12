@@ -55,7 +55,8 @@ public final class LogFindingReadService {
     public static final int DEFAULT_BUDGET_FLEET_DAY = Tuning.DEFAULT_BUDGET_FLEET_DAY;
     /** The tuning keys of the settings write and read, in screen order. */
     static final List<String> TUNING_KEYS = List.of("fleet_finding_min_devices", "budget_median_device_week",
-            "budget_p95_device_week", "budget_fleet_day", "fleet_finding_spread_days", "unparsed_share_bp");
+            "budget_p95_device_week", "budget_fleet_day", "fleet_finding_spread_days", "unparsed_share_bp",
+            "card_ce_threshold", "card_io_error_threshold");
     /** The retention keys (V356), in screen order: the roll-up age and the keep age, in days. */
     static final List<String> RETENTION_KEYS = List.of("retention_event_count_days", "retention_keep_days");
     private static final Pattern FINDING_ID = Pattern.compile("[0-9a-f]{32}");
@@ -188,15 +189,16 @@ public final class LogFindingReadService {
         List<FindingRow> cardRows = filtered
                 ? repository.findings(new FindingQuery(deviceId, null, null, today().minusDays(boundedDays), bounded))
                 : rows;
-        putCards(body, cardRows, cardRows.size() < bounded, bootLookup(today().minusDays(boundedDays)), null);
+        putCards(body, cardRows, cardRows.size() < bounded, bootLookup(today().minusDays(boundedDays)), null,
+                LogScenarioCards.Thresholds.of(tuning.current().tuning()));
         return Answer.ok(body);
     }
 
     /** {@code cards}: additive; {@code cards_complete} is false when the read of the rows reached its bound. */
     private static void putCards(Map<String, Object> body, List<FindingRow> rows, boolean complete, LogScenarioCards.RebootLookup boots,
-            LogScenarioCards.PeerLookup peers) {
+            LogScenarioCards.PeerLookup peers, LogScenarioCards.Thresholds thresholds) {
         List<Map<String, Object>> cards = new ArrayList<>();
-        for (LogScenarioCards.Card c : LogScenarioCards.derive(rows, new LogScenarioCards.Lookups(boots, peers))) cards.add(c.toMap());
+        for (LogScenarioCards.Card c : LogScenarioCards.derive(rows, new LogScenarioCards.Lookups(boots, peers), thresholds)) cards.add(c.toMap());
         body.put("cards", cards);
         body.put("cards_complete", complete);
         body.put("cards_counts", "scenario cards derived from the stored layer A findings of the same device-day; a card names the findings it reads"
@@ -233,7 +235,8 @@ public final class LogFindingReadService {
         for (FindingRow o : stored) {
             if (o.windowDay().equals(r.windowDay()) && !o.findingId().equals(r.findingId())) dayRows.add(o);
         }
-        putCards(body, dayRows, stored.size() < DAY_ROWS, bootLookup(r.windowDay()), this::cardPeer);
+        putCards(body, dayRows, stored.size() < DAY_ROWS, bootLookup(r.windowDay()), this::cardPeer,
+                LogScenarioCards.Thresholds.of(tuning.current().tuning()));
         return Answer.ok(body);
     }
 
@@ -825,6 +828,8 @@ public final class LogFindingReadService {
         m.put("budget_fleet_day", t.budgetFleetDay());
         m.put("fleet_finding_spread_days", t.fleetFindingSpreadDays());
         m.put("unparsed_share_bp", t.unparsedShareBp());
+        m.put("card_ce_threshold", t.cardCeThreshold());
+        m.put("card_io_error_threshold", t.cardIoErrorThreshold());
         m.put("tuning_limits", tuningLimits());
         Retention ret = s.retention();
         m.put("retention_event_count_days", ret.eventCountDays());
@@ -849,6 +854,10 @@ public final class LogFindingReadService {
                 Tuning.MIN_FLEET_FINDING_SPREAD_DAYS, Tuning.MAX_FLEET_FINDING_SPREAD_DAYS));
         limits.put("unparsed_share_bp", limit(Tuning.DEFAULT_UNPARSED_SHARE_BP, Tuning.MIN_UNPARSED_SHARE_BP,
                 Tuning.MAX_UNPARSED_SHARE_BP));
+        limits.put("card_ce_threshold", limit(Tuning.DEFAULT_CARD_CE_THRESHOLD, Tuning.MIN_CARD_CE_THRESHOLD,
+                Tuning.MAX_CARD_CE_THRESHOLD));
+        limits.put("card_io_error_threshold", limit(Tuning.DEFAULT_CARD_IO_ERROR_THRESHOLD, Tuning.MIN_CARD_IO_ERROR_THRESHOLD,
+                Tuning.MAX_CARD_IO_ERROR_THRESHOLD));
         return limits;
     }
 
@@ -878,6 +887,8 @@ public final class LogFindingReadService {
             case "budget_p95_device_week" -> new int[] {Tuning.MIN_BUDGET_P95_DEVICE_WEEK, Tuning.MAX_BUDGET_P95_DEVICE_WEEK};
             case "fleet_finding_spread_days" -> new int[] {Tuning.MIN_FLEET_FINDING_SPREAD_DAYS, Tuning.MAX_FLEET_FINDING_SPREAD_DAYS};
             case "unparsed_share_bp" -> new int[] {Tuning.MIN_UNPARSED_SHARE_BP, Tuning.MAX_UNPARSED_SHARE_BP};
+            case "card_ce_threshold" -> new int[] {Tuning.MIN_CARD_CE_THRESHOLD, Tuning.MAX_CARD_CE_THRESHOLD};
+            case "card_io_error_threshold" -> new int[] {Tuning.MIN_CARD_IO_ERROR_THRESHOLD, Tuning.MAX_CARD_IO_ERROR_THRESHOLD};
             default -> new int[] {Tuning.MIN_BUDGET_FLEET_DAY, Tuning.MAX_BUDGET_FLEET_DAY};
         };
     }
@@ -890,9 +901,10 @@ public final class LogFindingReadService {
      * switched on only while P1 is on and its shadow period has ended (design section 10: no phase starts before the
      * previous phase's exit check, which follows the shadow period); switching it off is always allowed.
      *
-     * <p>The six tuning numbers (V340: {@code fleet_finding_min_devices}, {@code budget_median_device_week},
+     * <p>The eight tuning numbers (V340: {@code fleet_finding_min_devices}, {@code budget_median_device_week},
      * {@code budget_p95_device_week}, {@code budget_fleet_day}; the migration of 2026-12-09: {@code fleet_finding_spread_days},
-     * 1 to 7; V383: {@code unparsed_share_bp}, 100 to 5000 basis points of lines) are patch fields too: whole numbers inside their range (the
+     * 1 to 7; V383: {@code unparsed_share_bp}, 100 to 5000 basis points of lines; V384: {@code card_ce_threshold}, 2 to 1000, and
+     * {@code card_io_error_threshold}, 1 to 100) are patch fields too: whole numbers inside their range (the
      * refusal names the range, never the input), the median not above the effective p95; a value equal to the stored one is
      * not written. They change what the fleet view and the budget counters compare against, never what a finding is.</p>
      *
@@ -933,7 +945,8 @@ public final class LogFindingReadService {
         }
         Tuning currentTuning = current.tuning();
         int[] wanted = {currentTuning.fleetFindingMinDevices(), currentTuning.budgetMedianDeviceWeek(),
-                currentTuning.budgetP95DeviceWeek(), currentTuning.budgetFleetDay(), currentTuning.fleetFindingSpreadDays(), currentTuning.unparsedShareBp()};
+                currentTuning.budgetP95DeviceWeek(), currentTuning.budgetFleetDay(), currentTuning.fleetFindingSpreadDays(), currentTuning.unparsedShareBp(),
+                currentTuning.cardCeThreshold(), currentTuning.cardIoErrorThreshold()};
         for (int i = 0; i < TUNING_KEYS.size(); i++) {
             String key = TUNING_KEYS.get(i);
             if (!body.containsKey(key)) continue;
@@ -952,7 +965,7 @@ public final class LogFindingReadService {
                     ? "budget_median_device_week: must not be above budget_p95_device_week"
                     : "budget_p95_device_week: must not be below budget_median_device_week");
         }
-        Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3], wanted[4], wanted[5]);
+        Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3], wanted[4], wanted[5], wanted[6], wanted[7]);
         Retention currentRetention = current.retention();
         int[] wantedAges = {currentRetention.eventCountDays(), currentRetention.keepDays()};
         for (int i = 0; i < RETENTION_KEYS.size(); i++) {

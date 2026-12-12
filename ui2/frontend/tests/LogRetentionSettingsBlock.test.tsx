@@ -20,7 +20,7 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => {
 
 const settings = (over: Partial<LogDetectionSettings> = {}): LogDetectionSettings => ({
   enabled: true, shadow_until: null, shadow: false, p2_enabled: false, p2_runs: false, notify_critical: false,
-  fleet_finding_min_devices: 3, budget_median_device_week: 1, budget_p95_device_week: 5, budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500,
+  fleet_finding_min_devices: 3, budget_median_device_week: 1, budget_p95_device_week: 5, budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500, card_ce_threshold: 10, card_io_error_threshold: 3,
   tuning_limits: {
     fleet_finding_min_devices: { default: 3, min: 2, max: 50 },
     budget_median_device_week: { default: 1, min: 1, max: 20 },
@@ -28,6 +28,8 @@ const settings = (over: Partial<LogDetectionSettings> = {}): LogDetectionSetting
     budget_fleet_day: { default: 20, min: 1, max: 500 },
     fleet_finding_spread_days: { default: 1, min: 1, max: 7 },
     unparsed_share_bp: { default: 500, min: 100, max: 5000 },
+    card_ce_threshold: { default: 10, min: 2, max: 1000 },
+    card_io_error_threshold: { default: 3, min: 1, max: 100 },
   },
   retention_event_count_days: 30,
   retention_keep_days: 180,

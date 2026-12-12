@@ -420,6 +420,11 @@ class NexusSessionCliTest {
                 assertEquals(2, cli.run(new String[] {"log-detection-set", bad}), bad);
             }
             assertEquals(callsAfterValid, calls.size(), "a refused percentage makes no call");
+            // V384: the two card thresholds; the CLI spelling of the disk one is card_io_threshold, the wire key is card_io_error_threshold
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "card_ce_threshold=5", "card_io_threshold=2"}));
+            assertEquals("{\"card_ce_threshold\":5,\"card_io_error_threshold\":2}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "card_io_threshold=1", "unparsed_share_pct=5"}));
+            assertEquals("{\"card_io_error_threshold\":1,\"unparsed_share_bp\":500}", bodies.get(bodies.size() - 1));
             calls.subList(callsBefore, calls.size()).clear();
             // V356: the retention ages travel under their own key names through the same body path
             assertEquals(0, cli.run(new String[] {"log-detection-set", "retention_event_count_days=45", "retention_keep_days=365"}));

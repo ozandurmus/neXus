@@ -7,8 +7,8 @@ import type { LogScenarioCard } from "../auth/adminApi";
 import { StatusChip } from "../ui-kit/M3Widgets";
 import { MONO, m3 } from "../theme/m3Theme";
 import {
-  PROVISIONAL_CAP_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, incompleteNote, isCapped, notEvaluatedLine, provenanceLine, reviewLine,
-  severityRuleLine, shortId,
+  PROVISIONAL_CAP_WORD, THRESHOLD_CHANGED_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, incompleteNote, isCapped, isThresholdChanged, notEvaluatedLine, provenanceLine, reviewLine,
+  severityRuleLine, shortId, thresholdLine,
 } from "./logFindingCardsModel";
 
 /**
@@ -23,6 +23,7 @@ function goToFinding(id: string) {
 function Card({ card }: { readonly card: LogScenarioCard }) {
   const notEvaluated = notEvaluatedLine(card);
   const rule = severityRuleLine(card);
+  const threshold = thresholdLine(card);
   const review = reviewLine(card);
   return (
     <Box data-testid="log-finding-card" data-card={card.card_id} data-state={card.state} data-severity={card.severity ?? ""} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
@@ -34,6 +35,8 @@ function Card({ card }: { readonly card: LogScenarioCard }) {
       <Typography data-testid="card-counts" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{cardCountsLine(card)}</Typography>
       {notEvaluated && <Typography data-testid="card-not-evaluated" variant="body2" sx={{ mt: 0.75 }}>{notEvaluated}</Typography>}
       {isCapped(card) && <Typography data-testid="card-capped" variant="body2" sx={{ mt: 0.75, fontWeight: 600 }}>{PROVISIONAL_CAP_WORD}</Typography>}
+      {isThresholdChanged(card) && <Typography data-testid="card-threshold-changed" variant="body2" sx={{ mt: 0.75, fontWeight: 600 }}>{`Threshold changed: ${THRESHOLD_CHANGED_WORD}`}</Typography>}
+      {threshold && <Typography data-testid="card-threshold" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{threshold}</Typography>}
       {rule && <Typography data-testid="card-rule" variant="body2" sx={{ mt: 0.5 }}>{rule}</Typography>}
       <Typography data-testid="card-provenance" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{provenanceLine(card)}</Typography>
       {review && <Typography data-testid="card-review" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{review}</Typography>}

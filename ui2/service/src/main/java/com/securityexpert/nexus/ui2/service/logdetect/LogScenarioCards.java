@@ -57,14 +57,41 @@ public final class LogScenarioCards {
     public static final String RAISED = "RAISED";
     public static final String NOT_EVALUATED = "NOT_EVALUATED";
     public static final String CAP_LABEL = "PROVISIONAL_CAP";
+    /** A card derived at a threshold that is not the design default carries this label, so it is never mistaken for the default. */
+    public static final String THRESHOLD_CHANGED_LABEL = "THRESHOLD_CHANGED";
     public static final String RULE_UE = "ANY_UE";
+    /** The rule word of the design default threshold of 10 (stored and shown words keep it; the number is in the word). */
     public static final String RULE_CE = "CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H";
+    /** The rule word of a card derived at an operator threshold (V384): the number is on the evidence line, not in the word. */
+    public static final String RULE_CE_THRESHOLD = "CE_AT_LEAST_THRESHOLD_ON_ONE_SLOT_IN_24H";
     public static final String RULE_FS_READONLY = "FS_READONLY";
     public static final String RULE_IO_ERROR = "IO_ERROR_AT_LEAST_3_IN_1H";
-    /** CE lines of one slot-label token on the device-local day (a calendar day lies inside 24 h). */
-    static final long CE_THRESHOLD = 10;
-    /** io.error lines in one stored bucket, which is one device-local hour (LogEvidenceExtractor, design 3.4 rule 1). */
-    static final int IO_PEAK_THRESHOLD = 3;
+    public static final String RULE_IO_ERROR_THRESHOLD = "IO_ERROR_AT_LEAST_THRESHOLD_IN_1H";
+    /** Every severity rule word of the two cards, old and new: each reader accepts all of them. */
+    public static final List<String> RULE_WORDS = List.of(RULE_UE, RULE_CE, RULE_CE_THRESHOLD, RULE_FS_READONLY, RULE_IO_ERROR,
+            RULE_IO_ERROR_THRESHOLD);
+
+    /**
+     * The two counting thresholds of the cards (design 5, V384 operator settings): CE lines of one slot-label token on the
+     * device-local day (a calendar day lies inside 24 h) and io.error lines in one stored bucket, which is one device-local
+     * hour (LogEvidenceExtractor, design 3.4 rule 1). Any UE and any fs.readonly line are not counts and raise at any value.
+     */
+    public record Thresholds(long ceAtLeast, int ioErrorAtLeast) {
+        public static final Thresholds DEFAULTS = new Thresholds(10, 3);
+
+        /** The thresholds of one tuning read (the stored numbers, or the design defaults when the settings could not be read). */
+        public static Thresholds of(com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning tuning) {
+            return tuning == null ? DEFAULTS : new Thresholds(tuning.cardCeThreshold(), tuning.cardIoErrorThreshold());
+        }
+
+        public boolean ceChanged() {
+            return ceAtLeast != DEFAULTS.ceAtLeast;
+        }
+
+        public boolean ioChanged() {
+            return ioErrorAtLeast != DEFAULTS.ioErrorAtLeast;
+        }
+    }
     static final int MAX_TOKEN_LINES = 10;
     public static final String DIMM_ACTION = "Corrected memory errors are concentrated on one memory slot. Open a hardware case with the vendor; "
             + "plan a controlled failover and replacement; check whether the peer member shows the same.";
@@ -158,10 +185,20 @@ public final class LogScenarioCards {
 
     /** The cards of {@code rows} (any number of devices and days, any order) with the stored provenance constants. */
     public static List<Card> derive(List<FindingRow> rows, Lookups lookups) {
-        return derive(rows, lookups, DIMM_PROVENANCE, DISK_PROVENANCE);
+        return derive(rows, lookups, Thresholds.DEFAULTS);
+    }
+
+    /** The cards of {@code rows} at the live operator thresholds (a null threshold set is the design defaults). */
+    public static List<Card> derive(List<FindingRow> rows, Lookups lookups, Thresholds thresholds) {
+        return derive(rows, lookups, thresholds, DIMM_PROVENANCE, DISK_PROVENANCE);
     }
 
     static List<Card> derive(List<FindingRow> rows, Lookups lookups, LogProvenance dimm, LogProvenance disk) {
+        return derive(rows, lookups, Thresholds.DEFAULTS, dimm, disk);
+    }
+
+    static List<Card> derive(List<FindingRow> rows, Lookups lookups, Thresholds thresholdsOrNull, LogProvenance dimm, LogProvenance disk) {
+        Thresholds thresholds = thresholdsOrNull == null ? Thresholds.DEFAULTS : thresholdsOrNull;
         Map<String, Map<LocalDate, List<FindingRow>>> byDeviceDay = new TreeMap<>();
         for (FindingRow r : rows) {
             if (r.layerB() != null || r.markerId() == null) continue; // layer A rows only
@@ -173,8 +210,8 @@ public final class LogScenarioCards {
             for (var day : device.getValue().entrySet()) {
                 List<FindingRow> dayRows = new ArrayList<>(day.getValue());
                 dayRows.sort(Comparator.comparing(FindingRow::findingId));
-                memoryDimm(device.getKey(), day.getKey(), dayRows, lookups == null ? Lookups.NONE : lookups, dimm).ifPresent(out::add);
-                disk(device.getKey(), day.getKey(), dayRows, disk).ifPresent(out::add);
+                memoryDimm(device.getKey(), day.getKey(), dayRows, lookups == null ? Lookups.NONE : lookups, dimm, thresholds).ifPresent(out::add);
+                disk(device.getKey(), day.getKey(), dayRows, disk, thresholds).ifPresent(out::add);
             }
         }
         return out;
@@ -182,7 +219,8 @@ public final class LogScenarioCards {
 
     // ------------------------------------------------------------ card.memory.dimm
 
-    private static Optional<Card> memoryDimm(String device, LocalDate day, List<FindingRow> dayRows, Lookups lookups, LogProvenance provenance) {
+    private static Optional<Card> memoryDimm(String device, LocalDate day, List<FindingRow> dayRows, Lookups lookups, LogProvenance provenance,
+            Thresholds thresholds) {
         List<FindingRow> ce = marker(dayRows, M_EDAC_CE);
         List<FindingRow> ue = marker(dayRows, M_EDAC_UE);
         if (ce.isEmpty() && ue.isEmpty()) return Optional.empty();
@@ -195,13 +233,13 @@ public final class LogScenarioCards {
         Map<String, Long> cePerToken = new TreeMap<>();
         for (FindingRow r : ce) cePerToken.merge(slotOrNone(r.keyToken()), r.eventCount(), Long::sum);
         long ueLines = ue.stream().mapToLong(FindingRow::eventCount).sum();
-        boolean ceTrigger = cePerToken.values().stream().anyMatch(n -> n >= CE_THRESHOLD);
+        boolean ceTrigger = cePerToken.values().stream().anyMatch(n -> n >= thresholds.ceAtLeast());
         boolean ueTrigger = !ue.isEmpty();
         if (!ceTrigger && !ueTrigger) return Optional.empty();
 
-        String wantedRule = ueTrigger ? RULE_UE : RULE_CE;
+        String wantedRule = ueTrigger ? RULE_UE : (thresholds.ceChanged() ? RULE_CE_THRESHOLD : RULE_CE);
         String wanted = ueTrigger ? LogSeverity.FINDING_CRITICAL : LogSeverity.FINDING_ATTENTION;
-        Capped capped = cap(wanted, wantedRule, provenance);
+        Capped capped = cap(wanted, wantedRule, provenance, thresholds.ceChanged());
 
         List<Line> ev = new ArrayList<>();
         int shown = 0;
@@ -212,6 +250,7 @@ public final class LogScenarioCards {
             }
             ev.add(new Line("CE lines (hw.edac.ce) on slot " + e.getKey(), Long.toString(e.getValue())));
         }
+        ev.add(new Line("Threshold: CE lines on one slot-label token in one device-local day that raise the card", "threshold " + thresholds.ceAtLeast()));
         if (ce.isEmpty()) ev.add(new Line("CE lines (hw.edac.ce)", "0"));
         times(ce.isEmpty() ? ue : ce, "CE", ev);
         shown = 0;
@@ -228,7 +267,7 @@ public final class LogScenarioCards {
         ev.add(new Line(CARD_REBOOT_UNEXPECTED, "reboot corroboration not evaluated"));
 
         List<FindingRow> triggers = new ArrayList<>(ue);
-        for (FindingRow r : ce) if (r.eventCount() >= CE_THRESHOLD) triggers.add(r);
+        for (FindingRow r : ce) if (r.eventCount() >= thresholds.ceAtLeast()) triggers.add(r);
         return Optional.of(raised(CARD_DIMM, DIMM_NAME, device, day, capped, provenance, ev, DIMM_ACTION, read, triggers));
     }
 
@@ -236,10 +275,11 @@ public final class LogScenarioCards {
 
     // ------------------------------------------------------------ card.disk
 
-    private static Optional<Card> disk(String device, LocalDate day, List<FindingRow> dayRows, LogProvenance provenance) {
+    private static Optional<Card> disk(String device, LocalDate day, List<FindingRow> dayRows, LogProvenance provenance,
+            Thresholds thresholds) {
         List<FindingRow> ro = marker(dayRows, M_FS_READONLY);
         List<FindingRow> io = marker(dayRows, M_IO_ERROR);
-        List<FindingRow> ioTriggers = io.stream().filter(r -> r.peakBucketCount() >= IO_PEAK_THRESHOLD).toList();
+        List<FindingRow> ioTriggers = io.stream().filter(r -> r.peakBucketCount() >= thresholds.ioErrorAtLeast()).toList();
         if (ro.isEmpty() && ioTriggers.isEmpty() && !hasUnevaluated(io)) return Optional.empty();
         List<FindingRow> read = concat(ro, io);
         Optional<String> unevaluated = unevaluatedCoverage(read);
@@ -249,11 +289,13 @@ public final class LogScenarioCards {
         if (ro.isEmpty() && ioTriggers.isEmpty()) return Optional.empty();
 
         boolean readonly = !ro.isEmpty();
-        Capped capped = readonly ? cap(LogSeverity.FINDING_CRITICAL, RULE_FS_READONLY, provenance)
-                : cap(LogSeverity.FINDING_ATTENTION, RULE_IO_ERROR, provenance);
+        Capped capped = readonly ? cap(LogSeverity.FINDING_CRITICAL, RULE_FS_READONLY, provenance, thresholds.ioChanged())
+                : cap(LogSeverity.FINDING_ATTENTION, thresholds.ioChanged() ? RULE_IO_ERROR_THRESHOLD : RULE_IO_ERROR, provenance,
+                        thresholds.ioChanged());
         List<Line> ev = new ArrayList<>();
         ev.add(new Line("Read-only filesystem lines (fs.readonly)", Long.toString(count(ro))));
         ev.add(new Line("Disk I/O error lines (io.error)", Long.toString(count(io))));
+        ev.add(new Line("Threshold: io.error lines in one device-local hour that raise the card", "threshold " + thresholds.ioErrorAtLeast()));
         for (FindingRow r : sortedByToken(ro)) ev.add(new Line("fs.readonly lines, device token " + slotOrNone(r.keyToken()), Long.toString(r.eventCount())));
         for (FindingRow r : sortedByToken(io)) {
             ev.add(new Line("io.error lines, device token " + slotOrNone(r.keyToken()),
@@ -272,11 +314,15 @@ public final class LogScenarioCards {
     }
 
     /** design 5 + 7.1: a PROVISIONAL card never exceeds ATTENTION; the rule that wanted CRITICAL stays named. */
-    private static Capped cap(String wanted, String rule, LogProvenance provenance) {
+    private static Capped cap(String wanted, String rule, LogProvenance provenance, boolean thresholdChanged) {
+        List<String> labels = new ArrayList<>();
+        String severity = wanted;
         if (LogSeverity.FINDING_CRITICAL.equals(wanted) && !provenance.supportsCritical()) {
-            return new Capped(LogSeverity.FINDING_ATTENTION, rule, List.of(CAP_LABEL));
+            severity = LogSeverity.FINDING_ATTENTION;
+            labels.add(CAP_LABEL);
         }
-        return new Capped(wanted, rule, List.of());
+        if (thresholdChanged) labels.add(THRESHOLD_CHANGED_LABEL);
+        return new Capped(severity, rule, List.copyOf(labels));
     }
 
     private static Card raised(String id, String name, String device, LocalDate day, Capped capped, LogProvenance provenance,

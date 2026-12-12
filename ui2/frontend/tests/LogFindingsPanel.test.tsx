@@ -114,6 +114,29 @@ describe("LogFindingsPanel", () => {
     expect(document.body.textContent?.toLowerCase()).not.toMatch(/\b(healthy|all clear)\b/);
   });
 
+  it("shows the threshold line and the THRESHOLD_CHANGED label of a card derived at an operator threshold, and reads the old rule word alike", async () => {
+    const base: LogScenarioCard = {
+      card_id: "card.memory.dimm", name: "DIMM memory errors", device_id: DEVICE, window_day: "2026-11-24", state: "RAISED", severity: "ATTENTION",
+      severity_rule: "CE_AT_LEAST_THRESHOLD_ON_ONE_SLOT_IN_24H", provenance: "PROVISIONAL", labels: ["THRESHOLD_CHANGED"], action_text: null,
+      evidence: [{ label: "Threshold: CE lines on one slot-label token in one device-local day that raise the card", value: "threshold 5" }],
+      finding_ids: ["a".repeat(32)], review_state: "OPEN", reason: null,
+    };
+    const old: LogScenarioCard = {
+      ...base, card_id: "card.disk", name: "Disk I/O errors or read-only filesystem", severity_rule: "IO_ERROR_AT_LEAST_3_IN_1H", labels: [],
+      evidence: [{ label: "Threshold: io.error lines in one device-local hour that raise the card", value: "threshold 3" }],
+    };
+    stub(findings([finding()], { cards: [base, old] }), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    const cards = screen.getAllByTestId("log-finding-card");
+    expect(cards[0].textContent).toContain("Threshold changed: raised at an operator threshold, not the design default");
+    expect(cards[0].textContent).toContain("5 or more corrected memory errors (CE) on one slot-label token in one device-local day");
+    expect(cards[0].textContent).toContain("threshold 5");
+    expect(cards[1].textContent).not.toContain("Threshold changed");
+    expect(cards[1].textContent).toContain("3 or more disk I/O errors inside one device-local hour");
+    expect(cards[1].textContent).toContain("threshold 3");
+  });
+
   it("shows no cards block for a server without cards, and says when the card read was bounded", async () => {
     stub(findings([finding()]), coverage(4, 4));
     const first = view();
