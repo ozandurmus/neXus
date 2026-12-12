@@ -5,7 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { LEDGER_ROW_STEP, RuleLedgerObjectUsage } from "../src/product-modules/policy/RuleLedgerObjectUsage";
 import { RuleDetailPanel } from "../src/product-modules/policy/PolicyRuleViewer";
-import { calendarFactsLine, dayText, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "../src/product-modules/policy/ledgerObjectWords";
+import { calendarFactsLine, dayText, earlierRemovedSameNameLine, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "../src/product-modules/policy/ledgerObjectWords";
 import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySection, RuleLedgerDetail, RuleLedgerMember } from "../src/auth/adminApi";
 
 const member = (over: Partial<RuleLedgerMember>): RuleLedgerMember => ({
@@ -311,4 +311,42 @@ it("words the window helpers only for a NOT_SEEN entry that has a window", () =>
   expect(calendarFactsLine({ ledgerState: "NOT_SEEN", notSeenWindowFrom: "2026-09-01", notSeenWindowTo: "bad", calendarFacts: window.calendarFacts })).toBe("");
   expect(noYearEndSentence({ ledgerState: "NOT_SEEN", notSeenWindowFrom: null, notSeenWindowTo: null, calendarFacts: null })).toBe("");
   expect(notSeenWindowLine({ ledgerState: "UNKNOWN", ...window })).toBe("");
+});
+
+it("says, as presentation only, that a removed rule had this name: the day, a plural-safe count, no name, no history", async () => {
+  answer(detail({ earlierRemovedRuleSameName: { removedOn: "2026-11-03", count: 2 } }));
+  const first = mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  const line = document.querySelector("[data-ledger-same-name]") as HTMLElement;
+  expect(line).toHaveTextContent("A removed rule had this name (removed on 2026-11-03; 2 removed rules with this name). It is a different rule: its usage history is not carried over, so this rule starts under observation.");
+  expect(line.closest("[role=alert]")).toBeNull();
+  expect(document.querySelectorAll("[data-ledger-same-name]")).toHaveLength(1);
+  // The rows are the same ones the answer lists: the hint adds no member and no count.
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(5);
+  expect(document.querySelector("[data-ledger-counts]")).toHaveTextContent("1 seen · 2 not seen");
+  first.unmount();
+  answer(detail({ earlierRemovedRuleSameName: { removedOn: "2026-11-03", count: 1 } }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  expect(document.querySelector("[data-ledger-same-name]")).toHaveTextContent("A removed rule had this name (removed on 2026-11-03). It is a different rule");
+  expect(document.querySelector("[data-ledger-same-name]")!.textContent).not.toMatch(/removed rules with/);
+});
+
+it("shows no same-name line when the key is absent or null, and none for a value that is not a ledger day and a count", async () => {
+  for (const over of [{}, { earlierRemovedRuleSameName: null }, { earlierRemovedRuleSameName: { removedOn: "yesterday", count: 2 } }, { earlierRemovedRuleSameName: { removedOn: "2026-11-03", count: 0 } }]) {
+    answer(detail(over));
+    const view = mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+    await screen.findByRole("heading", { name: "Seen in logs, per object" });
+    expect(document.querySelector("[data-ledger-same-name]")).toBeNull();
+    view.unmount();
+  }
+  expect(earlierRemovedSameNameLine(undefined)).toBe("");
+  expect(earlierRemovedSameNameLine({ removedOn: "2026-11-03", count: 1.5 })).toBe("");
+});
+
+it("shows the same-name line also when the ledger lists no object for the rule", async () => {
+  answer(detail({ ledgerState: "UNKNOWN", ledgerReason: null, members: [], removedMembers: [], memberCounts: {}, candidateMembers: 0, earlierRemovedRuleSameName: { removedOn: "2026-11-03", count: 3 } }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  expect(await screen.findByText("The ledger lists no object for this rule.")).toBeInTheDocument();
+  expect(document.querySelector("[data-ledger-same-name]")).toHaveTextContent("3 removed rules with this name");
 });

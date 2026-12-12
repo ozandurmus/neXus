@@ -87,6 +87,16 @@ export function noYearEndSentence(member: WindowFields): string {
   return facts.yearEnd ? "" : NO_YEAR_END_SENTENCE;
 }
 
+/**
+ * The one calm line of a rule whose name an earlier removed rule carried (amendment 7.4, presentation only). Empty unless the server sent a
+ * ledger day and a positive whole count: nothing is guessed. It names no rule and carries no history.
+ */
+export function earlierRemovedSameNameLine(hint: { readonly removedOn?: string | null; readonly count?: number | null } | null | undefined): string {
+  if (!hint || !isDay(hint.removedOn) || typeof hint.count !== "number" || !Number.isInteger(hint.count) || hint.count < 1) return "";
+  const many = hint.count === 1 ? "" : `; ${hint.count.toLocaleString("en-US")} removed rules with this name`;
+  return `A removed rule had this name (removed on ${hint.removedOn}${many}). It is a different rule: its usage history is not carried over, so this rule starts under observation.`;
+}
+
 /** A ledger day as written; a missing day is "—". */
 export const dayText = (day: string | null | undefined) => day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : "—";
 export const countLabel = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "UNKNOWN";

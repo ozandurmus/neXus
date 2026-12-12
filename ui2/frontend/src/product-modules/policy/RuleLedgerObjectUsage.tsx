@@ -6,7 +6,7 @@ import { RuleCoverageDays } from "./RuleCoverageDays";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { m3 } from "../../theme/m3Theme";
 import { downloadText, toCsv } from "../../ui-kit/csv";
-import { calendarFactsLine, countLabel, dayText, dimensionLabel, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "./ledgerObjectWords";
+import { calendarFactsLine, countLabel, dayText, dimensionLabel, earlierRemovedSameNameLine, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "./ledgerObjectWords";
 import { ledgerObjectUsageCsv, ledgerObjectUsageFileName } from "./ledgerObjectUsageCsv";
 
 /**
@@ -70,10 +70,14 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
   const hidden = detail.members.length - shown.length;
   const unlisted = detail.membersNotShown ?? 0;
   const history = detail.removedMembers ?? [];
+  const sameName = earlierRemovedSameNameLine(detail.earlierRemovedRuleSameName);
   if (detail.members.length === 0 && history.length === 0 && ruleWide === null) {
-    return <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-      <Typography data-ledger-empty>The ledger lists no object for this rule.</Typography>
-      <ExportButton detail={detail} />
+    return <Stack gap={1}>
+      {sameName && <Typography variant="body2" data-ledger-same-name sx={{ color: m3.onSurfaceVar }}>{sameName}</Typography>}
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+        <Typography data-ledger-empty>The ledger lists no object for this rule.</Typography>
+        <ExportButton detail={detail} />
+      </Stack>
     </Stack>;
   }
   return <Stack gap={1}>
@@ -85,6 +89,7 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
       </Typography>
       <ExportButton detail={detail} />
     </Stack>
+    {sameName && <Typography variant="body2" data-ledger-same-name sx={{ color: m3.onSurfaceVar }}>{sameName}</Typography>}
     <RuleCoverageDays detail={detail} />
     {ruleWide && <Alert severity="info" data-ledger-rule-reason>{ledgerReasonWords(ruleWide)}</Alert>}
     {detail.identityFallback && <Alert severity="warning">This rule is identified by its name: a rename starts a new history.</Alert>}

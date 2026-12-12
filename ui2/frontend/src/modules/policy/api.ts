@@ -624,7 +624,11 @@ export interface RuleLedgerDetail {
   /** How many older coverage days exist beyond `coverageDayList`. */
   coverageDayListNotShown?: number;
   coverageWordCounts?: RuleCoverageWordCounts;
+  /** Presentation only (amendment 7.4): a removed rule of another ledger key carried this rule's exact name; its history is not carried over. Absent or null: no hint. */
+  earlierRemovedRuleSameName?: RuleEarlierRemovedSameName | null;
 }
+/** A ledger day (the newest removal of a rule with this name) and how many removed rules carried it; the name itself is not sent. */
+export interface RuleEarlierRemovedSameName { removedOn: string; count: number }
 /** Read-only (policy_read): what the uploaded logs say per object of one rule; never the counter "Last hit". */
 export const getRuleLedgerDetail = (policyId: string, ruleId: string) =>
   call<RuleLedgerDetail>(`/api/v2/policy/policies/${encodeURIComponent(policyId)}/rule-usage-ledger/rule-detail?rule=${encodeURIComponent(ruleId)}`, "GET");

@@ -62,6 +62,7 @@ public final class PolicyPrivacy {
         if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
         if (key.equals("removedRules")) return maskRemovedRules(value, names);
+        if (key.equals("earlierRemovedRuleSameName")) return maskSameNameHint(value);
         if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
         if (key.equals("distinctRules")) return maskDistinctRules(value);
         if (key.equals("byScheduleSubKind")) return maskScheduleSubKindCounts(value);
@@ -419,6 +420,17 @@ public final class PolicyPrivacy {
         out.put("rules", rules);
         out.put("notShown", block.get("notShown") instanceof Number n ? Math.max(0L, n.longValue()) : 0L);
         out.put("removalRetentionDays", block.get("removalRetentionDays") instanceof Number n ? Math.max(0L, n.longValue()) : null);
+        return out;
+    }
+
+    /** The earlier-removed-rule-of-the-same-name hint of the rule detail (RouLedgerRuleDetail): a ledger day and a clamped count, no name; anything else reads as no hint. */
+    private static Map<String, Object> maskSameNameHint(Object value) {
+        if (!(value instanceof Map<?, ?> hint)) return null;
+        String day = ledgerDay(hint.get("removedOn"));
+        if (day == null || !(hint.get("count") instanceof Number n)) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("removedOn", day);
+        out.put("count", (int) Math.max(0L, Math.min(Integer.MAX_VALUE, n.longValue())));
         return out;
     }
 
