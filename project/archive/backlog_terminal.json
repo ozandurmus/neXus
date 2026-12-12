@@ -981,6 +981,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_calendar_facts",
+      "category": "policy",
+      "title": "ROU ledger rule detail: not-seen window and calendar facts (month, quarter, year end)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

@@ -45,6 +45,11 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * the ledger rows, so every age is the age of the evidence (last covered day), never "now". A {@code NOT_SEEN} member is
  * {@link #UNDER_OBSERVATION} below {@value #CANDIDATE_COVERED_DAYS} covered days and a {@link #CANDIDATE} from there on (D1; the
  * threshold is the one {@code PolicyInsightsUnusedMember} gates I13 with).</p>
+ *
+ * <p><b>Window and calendar facts.</b> A {@code NOT_SEEN} entry also carries the window its count covers
+ * ({@code notSeenWindowFrom} to {@code notSeenWindowTo}, both ledger days) and {@code calendarFacts} from {@link RouCalendarFacts}
+ * (month end, quarter end, year end, calendar span), so a seasonal object is not mistaken for an unused one (6.8, 12). Every other
+ * state carries {@code null} in these keys: no window, no fact.</p>
  */
 @Service
 public class RouLedgerRuleDetail {
@@ -120,12 +125,33 @@ public class RouLedgerRuleDetail {
             }
             return n;
         }
+
+        /** The oldest covered day; null when there is none. */
+        LocalDate firstCovered() {
+            LocalDate first = null;
+            for (CoverageRow row : rows) if (row.word() == CoverageWord.COVERED && (first == null || row.day().isBefore(first))) first = row.day();
+            return first;
+        }
+
+        /** The newest covered day after (exclusive) or from (inclusive) {@code from}; null when there is none. */
+        LocalDate lastCoveredSince(LocalDate from, boolean exclusive) {
+            LocalDate last = null;
+            for (CoverageRow row : rows) {
+                if (row.word() != CoverageWord.COVERED) continue;
+                boolean inside = from == null || (exclusive ? row.day().isAfter(from) : !row.day().isBefore(from));
+                if (inside && (last == null || row.day().isAfter(last))) last = row.day();
+            }
+            return last;
+        }
     }
 
-    /** The verdict of one entry before it becomes a map. */
-    private record Verdict(String state, String reason, Integer notSeenCoveredDays) {
+    /**
+     * The verdict of one entry before it becomes a map. {@code windowFrom} and {@code windowTo} exist for {@code NOT_SEEN} only: the
+     * first day counted (the day after the last seen day, or memberSince) and the last covered day counted (6.8).
+     */
+    private record Verdict(String state, String reason, Integer notSeenCoveredDays, LocalDate windowFrom, LocalDate windowTo) {
         static Verdict of(String state, String reason) {
-            return new Verdict(state, reason, null);
+            return new Verdict(state, reason, null, null, null);
         }
 
         String observation() {
@@ -264,7 +290,9 @@ public class RouLedgerRuleDetail {
         if (days.latest() == CoverageWord.NOT_LOGGED) return Verdict.of(NOT_AUDITABLE, NOT_LOGGED);
         if (days.latest() == CoverageWord.LOG_UNKNOWN) return Verdict.of(UNKNOWN, LOG_UNKNOWN);
         if (n == 0) return Verdict.of(UNKNOWN, NO_COVERED_DAY);
-        return new Verdict(NOT_SEEN, null, n);
+        // No bound at all (a rule-level entry the ledger never saw): every covered day counts, so the window starts at the first one.
+        LocalDate windowFrom = from == null ? days.firstCovered() : exclusive ? from.plusDays(1) : from;
+        return new Verdict(NOT_SEEN, null, n, windowFrom, days.lastCoveredSince(from, exclusive));
     }
 
     private static void putVerdict(Map<String, Object> out, Verdict verdict) {
@@ -272,6 +300,12 @@ public class RouLedgerRuleDetail {
         out.put("ledgerReason", verdict.reason());
         out.put("ledgerObservation", verdict.observation());
         out.put("notSeenCoveredDays", verdict.notSeenCoveredDays());
+        // The window of the not-seen count and its calendar facts (6.8, 12; Policy Insights design 3.3): null, never false, where there is no window.
+        var facts = NOT_SEEN.equals(verdict.state()) ? RouCalendarFacts.of(verdict.windowFrom(), verdict.windowTo()) : Optional.<RouCalendarFacts.Facts>empty();
+        boolean window = facts.isPresent();
+        out.put("notSeenWindowFrom", window ? verdict.windowFrom().toString() : null);
+        out.put("notSeenWindowTo", window ? verdict.windowTo().toString() : null);
+        out.put("calendarFacts", window ? facts.get().toMap() : null);
     }
 
     private static void putFacts(Map<String, Object> out, UsageRow row) {

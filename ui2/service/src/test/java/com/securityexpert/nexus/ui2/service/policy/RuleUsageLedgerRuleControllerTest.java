@@ -155,7 +155,8 @@ class RuleUsageLedgerRuleControllerTest {
         for (int i = 0; i < members(raw).size(); i++) {
             Map<String, Object> was = members(raw).get(i), now = members(masked).get(i);
             for (String field : List.of("dimension", "depth", "ledgerState", "ledgerReason", "ledgerObservation", "notSeenCoveredDays",
-                "ledgerFirstSeen", "ledgerLastSeen", "daysSeen", "flowCount", "ledgerMemberSince")) {
+                "ledgerFirstSeen", "ledgerLastSeen", "daysSeen", "flowCount", "ledgerMemberSince",
+                "notSeenWindowFrom", "notSeenWindowTo", "calendarFacts")) {
                 assertEquals(was.get(field), now.get(field), field + " passes unchanged");
             }
             assertNotEquals(was.get("name"), now.get("name"), "the object name is a pseudonym");
@@ -179,6 +180,8 @@ class RuleUsageLedgerRuleControllerTest {
         hostile.put("ledgerObservation", RAW_OBJECT);
         hostile.put("latestCoverageWord", RAW_GATEWAY);
         hostile.put("ledgerLastSeen", RAW_OBJECT);
+        hostile.put("notSeenWindowFrom", RAW_OBJECT);
+        hostile.put("notSeenWindowTo", "2026-11-30");
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
         Map<String, Object> masked = (Map<String, Object>) advice().beforeBodyWrite(new PolicyResponse(hostile), null, null, null,
@@ -188,6 +191,8 @@ class RuleUsageLedgerRuleControllerTest {
         assertEquals(null, masked.get("ledgerObservation"));
         assertEquals("UNKNOWN", masked.get("latestCoverageWord"));
         assertEquals(null, masked.get("ledgerLastSeen"));
+        assertEquals(null, masked.get("notSeenWindowFrom"), "a window start that is not a ledger day is dropped");
+        assertEquals("2026-11-30", masked.get("notSeenWindowTo"), "a ledger day passes");
         assertTrue(masked.toString().indexOf(RAW_OBJECT) < 0 && masked.toString().indexOf(RAW_GATEWAY) < 0);
     }
 

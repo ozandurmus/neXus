@@ -5,7 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { LEDGER_ROW_STEP, RuleLedgerObjectUsage } from "../src/product-modules/policy/RuleLedgerObjectUsage";
 import { RuleDetailPanel } from "../src/product-modules/policy/PolicyRuleViewer";
-import { dayText, ledgerReasonWords, ledgerStateWords, observationLine } from "../src/product-modules/policy/ledgerObjectWords";
+import { calendarFactsLine, dayText, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "../src/product-modules/policy/ledgerObjectWords";
 import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySection, RuleLedgerDetail, RuleLedgerMember } from "../src/auth/adminApi";
 
 const member = (over: Partial<RuleLedgerMember>): RuleLedgerMember => ({
@@ -256,4 +256,59 @@ it("draws no strip and no error for an answer from a server without the coverage
   expect(document.querySelector("[data-coverage-empty]")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(document.querySelector("[data-ledger-summary]")).not.toBeNull();
+});
+
+it("shows, beside a not-seen count, its window and calendar facts as words, and the no-year-end sentence only without a year end", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
+  answer(detail({ members: [
+    member({ objectId: "o-2", name: "OBJ-ADDRESS-02", ledgerState: "NOT_SEEN", ledgerObservation: "CANDIDATE", notSeenCoveredDays: 91, ledgerLastSeen: null, ledgerFirstSeen: null, daysSeen: 0, flowCount: 0,
+      notSeenWindowFrom: "2026-09-01", notSeenWindowTo: "2026-11-30", calendarFacts: { monthEnd: true, quarterEnd: true, yearEnd: false, spanDays: 91 } }),
+    member({ objectId: "o-3", name: "OBJ-ADDRESS-03", ledgerState: "NOT_SEEN", ledgerObservation: "UNDER_OBSERVATION", notSeenCoveredDays: 30, ledgerLastSeen: null, ledgerFirstSeen: null, daysSeen: 0, flowCount: 0,
+      notSeenWindowFrom: "2026-12-01", notSeenWindowTo: "2027-01-10", calendarFacts: { monthEnd: true, quarterEnd: true, yearEnd: true, spanDays: 41 } }),
+    member({ objectId: "o-4", name: "OBJ-ADDRESS-04", ledgerState: "NOT_SEEN", ledgerObservation: "UNDER_OBSERVATION", notSeenCoveredDays: 3, ledgerLastSeen: null, ledgerFirstSeen: null, daysSeen: 0, flowCount: 0,
+      notSeenWindowFrom: "2026-11-02", notSeenWindowTo: "2026-11-05", calendarFacts: { monthEnd: false, quarterEnd: false, yearEnd: false, spanDays: 4 } }),
+  ] }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  const first = document.querySelector('[data-object="o-2"]') as HTMLElement;
+  expect(first.querySelector("[data-ledger-window]")).toHaveTextContent("2026-09-01 - 2026-11-30, 91 calendar days");
+  expect(first.querySelector("[data-ledger-calendar-facts]")).toHaveTextContent("Contains a month end, a quarter end; no year end");
+  expect(first.querySelector("[data-ledger-no-year-end]")).toHaveTextContent("This window does not contain a year end; a yearly job would not show in it.");
+  const second = document.querySelector('[data-object="o-3"]') as HTMLElement;
+  expect(second.querySelector("[data-ledger-calendar-facts]")).toHaveTextContent("Contains a month end, a quarter end, a year end");
+  expect(second.querySelector("[data-ledger-no-year-end]")).toBeNull();
+  const third = document.querySelector('[data-object="o-4"]') as HTMLElement;
+  expect(third.querySelector("[data-ledger-calendar-facts]")).toHaveTextContent("No month end, quarter end, year end");
+  expect(third.querySelector("[data-ledger-no-year-end]")).not.toBeNull();
+  expect(first.textContent).not.toMatch(/probab|%/i);
+});
+
+it("shows no window, no facts and no no-year-end sentence for a member without a window", async () => {
+  answer(detail({ members: [
+    member({ objectId: "o-2", name: "OBJ-ADDRESS-02", ledgerState: "NOT_SEEN", ledgerObservation: "UNDER_OBSERVATION", notSeenCoveredDays: 5, notSeenWindowFrom: null, notSeenWindowTo: null, calendarFacts: null }),
+    member({ objectId: "o-3", name: "OBJ-ADDRESS-03", ledgerState: "UNKNOWN", ledgerReason: "rule does not log", notSeenWindowFrom: null, notSeenWindowTo: null, calendarFacts: null }),
+    member({ objectId: "o-1" }),
+  ] }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  for (const id of ["o-1", "o-2", "o-3"]) {
+    const row = document.querySelector(`[data-object="${id}"]`) as HTMLElement;
+    expect(row.querySelector("[data-ledger-window]")).toBeNull();
+    expect(row.querySelector("[data-ledger-calendar-facts]")).toBeNull();
+    expect(row.querySelector("[data-ledger-no-year-end]")).toBeNull();
+    expect(row.textContent).not.toMatch(/year end/i);
+  }
+});
+
+it("words the window helpers only for a NOT_SEEN entry that has a window", () => {
+  const window = { notSeenWindowFrom: "2026-09-01", notSeenWindowTo: "2026-11-30", calendarFacts: { monthEnd: true, quarterEnd: true, yearEnd: false, spanDays: 91 } } as const;
+  expect(notSeenWindowLine({ ledgerState: "NOT_SEEN", ...window })).toBe("2026-09-01 - 2026-11-30, 91 calendar days");
+  expect(calendarFactsLine({ ledgerState: "NOT_SEEN", ...window })).toBe("contains a month end, a quarter end; no year end");
+  expect(noYearEndSentence({ ledgerState: "NOT_SEEN", ...window })).toContain("does not contain a year end");
+  expect(calendarFactsLine({ ledgerState: "USED", ...window })).toBe("");
+  expect(calendarFactsLine({ ledgerState: "NOT_SEEN", notSeenWindowFrom: null, notSeenWindowTo: null, calendarFacts: null })).toBe("");
+  expect(calendarFactsLine({ ledgerState: "NOT_SEEN", notSeenWindowFrom: "2026-09-01", notSeenWindowTo: "bad", calendarFacts: window.calendarFacts })).toBe("");
+  expect(noYearEndSentence({ ledgerState: "NOT_SEEN", notSeenWindowFrom: null, notSeenWindowTo: null, calendarFacts: null })).toBe("");
+  expect(notSeenWindowLine({ ledgerState: "UNKNOWN", ...window })).toBe("");
 });
