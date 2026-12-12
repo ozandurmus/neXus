@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "failover_controlled_execution__run_checks_table": "java_feature",
     "policy_change_event_trigger__halt_controls": "java_feature",
     "policy_change_event_trigger__source_removal_kill_switch_off": "java_feature",
     "notification__routes_cli": "java_feature",

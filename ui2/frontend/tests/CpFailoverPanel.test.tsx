@@ -231,8 +231,8 @@ it.each(["post_return", "final"] as const)("final post-checks recorded under pha
     { phase, checkNo: 9, title: "State synchronization", member: "Member 1", status: "PASS", result: "PASS", summary: "Sync OK after return", blocking: true },
   ];
   render(<FailoverRun unit={unit} run={run({ state: "DONE", step: "DONE", checks })} />);
-  expect(screen.getByText("Sync OK after return")).toBeInTheDocument();
-  expect(document.querySelector("[data-run-group='final']")).toBeInTheDocument();
+  // The sentence also appears in the before/after table, so the group is asked for it.
+  expect(within(document.querySelector("[data-run-group='final']") as HTMLElement).getByText("Sync OK after return")).toBeInTheDocument();
   expect(screen.getByText(/required checks passed/)).toHaveTextContent("2 of 2 required checks passed");
 });
 it("shows the unit's recovery mode and its open incident with the role note", async () => {
