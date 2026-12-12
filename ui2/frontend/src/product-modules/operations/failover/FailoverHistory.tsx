@@ -3,9 +3,10 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { getCpFailoverRun, type CpFailoverRun, type CpFailoverRunDetail, type CpFailoverUnit } from "../../../auth/adminApi";
-import { jobOutcomeWord, readinessReasonLabel, requestFailure, statusWord } from "../../../ui-kit/presenters";
+import { jobOutcomeWord, requestFailure, runStopLabel, statusWord } from "../../../ui-kit/presenters";
 import { m3 } from "../../../theme/m3Theme";
 import { formatStamp } from "../../../ui-kit/time";
+import { UNLISTED_STOP_PREFIX } from "../../../ui-kit/failoverStopWords";
 import { FailoverRunView } from "./FailoverRunView";
 import { failoverOutcomeCodeWord } from "./failoverRowModel";
 import { resumeHistoryShort } from "./resumeHistoryLine";
@@ -17,8 +18,9 @@ const PAGE = 10;
 export function runOutcomeWord(run: CpFailoverRun): string {
   const word = jobOutcomeWord(run.outcome);
   // An outcome code with no outcome word (FAILED_PRECHECK, OUTCOME_UNKNOWN) reads as the readiness list reads it.
-  if (word) return word === run.outcome?.trim() ? failoverOutcomeCodeWord(run.outcome) ?? word : word;
-  if (run.message && run.state === "STOPPED") return readinessReasonLabel(run.message);
+  // A stopped run whose outcome is a stop code reads through the stop words; a code with none reads as an unlisted code.
+  if (word) return word === run.outcome?.trim() ? failoverOutcomeCodeWord(run.outcome) ?? (run.state === "STOPPED" ? runStopLabel(word) : word) : word;
+  if (run.message && run.state === "STOPPED") return runStopLabel(run.message);
   return statusWord(run.state);
 }
 
@@ -30,7 +32,7 @@ export const UNRECOGNISED_OUTCOME = "Outcome not recognised";
  */
 export function runOutcomeFilterValue(run: CpFailoverRun): string {
   const word = runOutcomeWord(run);
-  return word !== "UNKNOWN" && /^[A-Z][A-Z0-9_]*$/.test(word) ? UNRECOGNISED_OUTCOME : word;
+  return word !== "UNKNOWN" && (/^[A-Z][A-Z0-9_]*$/.test(word) || word.startsWith(UNLISTED_STOP_PREFIX)) ? UNRECOGNISED_OUTCOME : word;
 }
 /** Filter values in the order the chips are drawn: the readable words alphabetically, UNKNOWN then the unrecognised value last. */
 function filterOrder(a: string, b: string): number {

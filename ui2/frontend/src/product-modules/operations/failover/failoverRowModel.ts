@@ -4,7 +4,8 @@
  * start, approve or run anything (the server's `canStart`, `canApprove`, `refusalReason` ... are rendered as sent).
  */
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck, ReadinessMember } from "../../../auth/adminApi";
-import { failoverRefusalLabel, jobOutcomeWord, readinessReasonLabel, statusWord } from "../../../ui-kit/presenters";
+import { failoverRefusalLabel, jobOutcomeWord, readinessReasonLabel, runStopLabel, statusWord } from "../../../ui-kit/presenters";
+import { UNLISTED_STOP_PREFIX } from "../../../ui-kit/failoverStopWords";
 import { formatStamp, relativeAge } from "../../../ui-kit/time";
 import { configSyncSettlingText, panConfigSyncPhase } from "../PanConfigSyncAction";
 import { SECONDARY_NOT_ACTIVE, TRAFFIC_ARP_CHECK, checkRows, isActiveRole, isStandbyRole, observedRoles, primaryReportsPeer,
@@ -347,8 +348,8 @@ export function failoverOutcomeCodeWord(outcome: string | null | undefined): str
   const code = (outcome ?? "").trim().toUpperCase();
   if (!code) return null;
   if (code === "OUTCOME_UNKNOWN") return statusWord(code);
-  const label = readinessReasonLabel(code);
-  return label !== code ? label : null;
+  const label = runStopLabel(code);
+  return label !== code && !label.startsWith(UNLISTED_STOP_PREFIX) ? label : null;
 }
 
 /**

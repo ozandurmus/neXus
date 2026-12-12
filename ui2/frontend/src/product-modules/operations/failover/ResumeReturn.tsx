@@ -14,7 +14,7 @@ import Typography from "@mui/material/Typography";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { PRODUCT_NAME } from "../../../brand/product";
 import { approveCpFailoverResume, resumeCpFailoverReturn, type CpFailoverResumeState, type CpFailoverRunDetail, type CpFailoverUnit } from "../../../auth/adminApi";
-import { RETURN_STOP_WORDS } from "../../../ui-kit/presenters";
+import { RETURN_STOP_WORDS, runStopLabel } from "../../../ui-kit/presenters";
 import { formatStamp } from "../../../ui-kit/time";
 import { WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX } from "./failoverShared";
 
@@ -119,7 +119,7 @@ export function ResumeReturn({ run, unit, onChanged }: { run: CpFailoverRunDetai
     <Dialog open={dialog !== null} onClose={() => { if (!busy) setDialog(null); }}>
       <DialogTitle>Resume the return step of this failover run?</DialogTitle>
       <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-        <Typography>Run {run.runId} on {label} stopped after clusterXL_admin down ({run.message ?? run.outcome ?? "unknown"}). {formerActive} is down by admin and {peer} carries the traffic.</Typography>
+        <Typography>Run {run.runId} on {label} stopped after clusterXL_admin down ({runStopLabel(run.message ?? run.outcome ?? "unknown")}). {formerActive} is down by admin and {peer} carries the traffic.</Typography>
         <Typography>{PRODUCT_NAME} will first read the cluster state on both members. Only if {peer} is Active, {formerActive} is Down and the cluster is in Active Up mode, it sends clusterXL_admin up once to {formerActive}. Then it waits up to 60 s for it to rejoin as Standby and repeats the post-checks. Traffic stays on {peer}.</Typography>
         <Typography>Nothing is retried. If anything does not match, {PRODUCT_NAME} stops and the incident stays open.</Typography>
         {dialog === "request" && <TextField label={WORK_LOG_NOTE_LABEL} required autoFocus value={reason} placeholder="e.g. change CHG-123 return the former active"

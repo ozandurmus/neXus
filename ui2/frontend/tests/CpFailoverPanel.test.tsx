@@ -543,9 +543,9 @@ it.each([
   expect(screen.getByRole("status")).not.toHaveTextContent(/^Failover verified$/);
   expect(screen.queryByText(/Evidence coverage/)).toBeNull();
 });
-it("a run stopped by an unknown code shows the code as sent", () => {
+it("a run stopped by an unknown code shows a sentence with the code in it", () => {
   render(<FailoverRun unit={unit} run={run({ state: "STOPPED", step: "POSTCHECK", mutationPossible: false, message: "SOME_FUTURE_CODE" })} />);
-  expect(screen.getByText("SOME_FUTURE_CODE")).toBeInTheDocument();
+  expect(screen.getByText("Stopped with an unlisted code (SOME_FUTURE_CODE)")).toBeInTheDocument();
 });
 it("shows the stopped sequence with its failed VSID in words", async () => {
   api.units.mockResolvedValue([chassisUnit({ chassisMode: "VSLS",

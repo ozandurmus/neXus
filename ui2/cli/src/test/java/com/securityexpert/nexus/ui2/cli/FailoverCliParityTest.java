@@ -502,6 +502,15 @@ class FailoverCliParityTest {
             assertEquals(1, result.code());
             assertEquals("VENDOR_NOT_AVAILABLE: Failover execution is not offered for this vendor; only readiness checks are supported.\n", result.err());
         });
+        withServer(home, request -> new Reply(409, "{\"code\":\"WRONG_INITIATOR\"}"), (cli, seen) -> {
+            assertEquals("WRONG_INITIATOR: Only the person who asked for this failover may start it; nothing was sent.\n",
+                    run(cli, "failover-start", CLUSTER, UNIT, REQUEST, "--confirm-warning").err());
+        });
+        withServer(home, request -> new Reply(409, "{\"code\":\"NONCE_MISMATCH\"}"), (cli, seen) -> {
+            String err = run(cli, "failover-start", CLUSTER, UNIT, REQUEST, "--confirm-warning").err();
+            assertTrue(err.startsWith("NONCE_MISMATCH: The execution token does not match the approved request; read the request again"), err);
+            assertTrue(err.contains("Nothing was sent."), err);
+        });
         withServer(home, request -> new Reply(409, "{\"code\":\"SOMETHING_NEW\"}"), (cli, seen) -> {
             assertEquals("SOMETHING_NEW: The server refused this request.\n", run(cli, "failover-readiness", CLUSTER, UNIT).err());
         });

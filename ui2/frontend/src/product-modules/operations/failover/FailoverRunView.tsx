@@ -141,7 +141,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
     {!done && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>Session continuity: not evaluated</Typography>}
     {stopped && <Stack spacing={0.5} data-run-stopped>
       {run.mutationPossible === false && <Typography>Nothing was sent to a device.</Typography>}
-      <Typography>Reason: {run.message ? <><span title={run.message}>{stopWords(run.message)}</span>{stopWords(run.message) !== run.message && <span> · {run.message}</span>}</> : "Unknown"}</Typography>
+      <Typography>Reason: {run.message ? <><span title={run.message}>{stopWords(run.message)}</span>{!stopWords(run.message).includes(run.message) && <span> · {run.message}</span>}</> : "Unknown"}</Typography>
       <Typography>Failed or unknown check: {failedText}</Typography>
       {run.mutationPossible !== false && <Typography data-run-incident-state>{incidentLine(run, incidentVendor ? incidentsRead?.data ?? null : null)}</Typography>}
       {(run.mutationPossible === false || !resumeOffered) && <Typography variant="body2">Nothing more is sent.</Typography>}

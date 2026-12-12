@@ -1,5 +1,6 @@
 import type { CpFailoverRun, CpFailoverUnit } from "../../../auth/adminApi";
-import { readinessReasonLabel } from "../../../ui-kit/presenters";
+import { runStopLabel } from "../../../ui-kit/presenters";
+import { UNLISTED_STOP_PREFIX } from "../../../ui-kit/failoverStopWords";
 
 /** The screen's own words, handed in by the History section so this file imports nothing from it (no import cycle). */
 export interface FailoverHistoryWords {
@@ -26,8 +27,8 @@ export function stopReasonCell(run: CpFailoverRun): string {
   const message = (run.message ?? "").trim();
   if (!message) return "";
   if (!/^[A-Z][A-Z0-9_]*$/.test(message)) return UNRECOGNISED_STOP_REASON;
-  const label = readinessReasonLabel(message);
-  return label === message ? UNRECOGNISED_STOP_REASON : label;
+  const label = runStopLabel(message);
+  return label === message || label.startsWith(UNLISTED_STOP_PREFIX) ? UNRECOGNISED_STOP_REASON : label;
 }
 
 /** From `mutationPossible`: absent or null is UNKNOWN, never NO. */
