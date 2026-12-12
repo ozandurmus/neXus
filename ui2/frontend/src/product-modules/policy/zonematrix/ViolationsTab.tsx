@@ -22,15 +22,19 @@ import {
 import {
   AUDIT_UNAVAILABLE_TEXT, getFindingWitness, severityWord, statementWord, zoneErrorCode,
   type FindingWitnessResponse, type StoredWitnessTuple,
-  type SummaryCellCount, type SummaryFinding, type SummaryHeadline, type SummaryOutcome, type SummaryResolvedFinding, type ZoneMatrixSummaryResponse,
+  type SummaryCellCount, type SummaryFinding, type SummaryFindingBase, type SummaryHeadline, type SummaryOutcome, type SummaryResolvedFinding,
+  type SummaryResolvedFindings, type SummaryResolvedRow, type ZoneMatrixSummaryResponse,
 } from "./zoneMatrixApi";
 import {
   FIRST_OBSERVED_OPTIONS, NO_REASON_VALUE, STALENESS_OPTIONS, UNKNOWN_VENDOR_VALUE,
-  buildDeviceOptions, buildPolicySourceOptions, buildPolicyVendorByRunId, buildReasonOptions, buildVendorOptions,
-  matchesViolationFilters, type FirstObservedRange, type PolicyStalenessChoice, type ViolationFilterOption,
+  buildDeviceOptions, buildPolicySourceOptions, buildPolicyVendorByPolicyId, buildPolicyVendorByRunId, buildReasonOptions, buildVendorOptions,
+  matchesViolationFilters, vendorKeyByPolicyId,
+  type FilterableFinding, type FirstObservedRange, type PolicyStalenessChoice, type ViolationFilterOption,
 } from "./violationFilters";
 
 const PAGE_SIZE = 50;
+/** The State choice that reads the findings resolved for any reason (`state=resolved`, contract 7.1). */
+const RESOLVED_STATE = "resolved";
 const LIMITS: readonly number[] = [200, 500, 1000];
 
 const OUTCOMES: readonly { readonly value: SummaryOutcome; readonly label: string; readonly tone: Tone }[] = [
@@ -62,8 +66,8 @@ function ruleLabel(f: { readonly rule_number: number | null; readonly rule_name:
 }
 
 function renderPairNotAllowed(
-  pair: SummaryFinding["violated_pairs"][number],
-  outcome: SummaryFinding["outcome"],
+  pair: SummaryFindingBase["violated_pairs"][number],
+  outcome: SummaryFindingBase["outcome"],
   multiPair: boolean,
 ): { readonly node: ReactNode; readonly isMono: boolean } {
   const services = pair.not_allowed_services ?? [];
@@ -83,7 +87,7 @@ function renderPairNotAllowed(
   };
 }
 
-function renderNotAllowedPart(f: SummaryFinding) {
+function renderNotAllowedPart(f: SummaryFindingBase) {
   const violatedPairs = f.violated_pairs ?? [];
   const undecidedParts = f.undecided_parts ?? [];
   const multiPair = violatedPairs.length > 1;
@@ -236,6 +240,121 @@ function ResolvedPanel({ data }: { readonly data: ZoneMatrixSummaryResponse }) {
   );
 }
 
+/** The words of the closed resolution reasons (contract 5.9, 3.5). */
+const RESOLUTION_WORDS: Readonly<Record<string, string>> = {
+  RULE_CHANGED: "Rule changed",
+  RULE_REMOVED_OR_DISABLED: "Rule removed or disabled",
+  MATRIX_VERSION_CHANGED: "Matrix version changed",
+};
+
+/**
+ * Why a finding was resolved, in words. A word this build does not know (or the server's own `UNKNOWN`) prints as a reason
+ * that was not recorded, with the token it sent: a reason is never guessed.
+ */
+export function resolutionReasonWords(token: string | null | undefined): string {
+  if (token === null || token === undefined || token === "") return "Reason not recorded";
+  return RESOLUTION_WORDS[token] ?? `Reason not recorded (${token})`;
+}
+
+/** What the resolved list counts, said out loud (contract 7.1, ZM-32), with the part left out. */
+export function resolvedCountsText(block: SummaryResolvedFindings, shown: number): string {
+  const n = block.resolved_total;
+  const base = `${n} finding${n === 1 ? "" : "s"} resolved in the last ${daysText(block.window_days)}; this is not a list of rules now compliant`;
+  const more = block.resolved_truncated ? `; ${block.resolved_returned} shown, +${block.resolved_more} more not shown (the list is capped at ${RESOLVED_ROW_CAP})` : "";
+  const here = shown !== block.resolved_returned ? `; ${shown} match the filters on this page` : "";
+  return `${base}${more}${here}.`;
+}
+
+/** Rows the server lists for the resolved state at most (`ZoneMatrixSummaryView.RESOLVED_ROW_CAP`). */
+const RESOLVED_ROW_CAP = 500;
+
+/** The columns an open finding and a resolved row share; built once per policy-viewer permission. */
+function commonColumns(canOpenPolicyViewer: boolean) {
+  const rule: DataColumn<SummaryFindingBase> = {
+    key: "rule", header: "Rule", width: 210, wrap: true,
+    render: (f) => {
+      const label = ruleLabel(f);
+      const href = ruleHref(f.policy_source_id, f.rule_id);
+      const showUid = Boolean(f.rule_uid) && f.rule_uid !== (f.rule_name || f.rule_uid);
+      return (
+        <Box>
+          {href !== null && canOpenPolicyViewer
+            ? <a href={href} aria-label={`Open ${label} in the policy viewer`}>{label}</a>
+            : <span>{label}</span>}
+          {showUid ? <Box data-testid="finding-rule-uid" sx={{ ...mono, color: m3.onSurfaceVar }}>{f.rule_uid}</Box> : null}
+          {f.binding_context
+            ? <Box data-testid="finding-binding-context" sx={{ color: m3.onSurfaceVar }}>{f.binding_context}</Box>
+            : null}
+        </Box>
+      );
+    },
+  };
+  const policy: DataColumn<SummaryFindingBase> = { key: "policy", header: "Policy", width: 150, wrap: true, render: (f) => f.policy_name };
+  const devices: DataColumn<SummaryFindingBase> = {
+    key: "devices", header: "Devices", width: 180, wrap: true,
+    render: (f) => f.target_device_ids.length > 0
+      ? <Box component="span" data-testid="finding-devices" sx={mono}>{f.target_device_ids.join(", ")}</Box>
+      : <span data-testid="finding-devices"><Unknown reason="No target device is recorded for this finding" /></span>,
+  };
+  const pairs: DataColumn<SummaryFindingBase> = {
+    key: "pairs", header: "Violated zone pairs", width: 320, wrap: true,
+    render: (f) => f.violated_pairs.length === 0 ? <Unknown reason="The finding names no zone pair" /> : (
+      <Box>
+        {f.violated_pairs.map((p, i) => (
+          <Box key={i} data-testid="violated-pair">
+            {p.source_name} -&gt; {p.destination_name}
+            {" · "}{p.statement ? statementWord(p.statement) : "statement UNKNOWN"}
+            {" · "}{p.severity ? severityWord(p.severity) : "severity UNKNOWN"}
+          </Box>
+        ))}
+      </Box>
+    ),
+  };
+  const notAllowed: DataColumn<SummaryFindingBase> = {
+    key: "notAllowed", header: "Not-allowed part", width: 240, wrap: true,
+    render: renderNotAllowedPart,
+  };
+  const outcome: DataColumn<SummaryFindingBase> = {
+    key: "outcome", header: "Outcome", width: 130,
+    render: (f) => {
+      const spec = OUTCOMES.find((o) => o.value === f.outcome);
+      return <StatusChip tone={spec?.tone ?? "unknown"} label={spec?.label ?? flagWords(f.outcome)} />;
+    },
+  };
+  const severity: DataColumn<SummaryFindingBase> = {
+    key: "severity", header: "Highest severity", width: 120,
+    render: (f) => f.highest_severity
+      ? <SeverityPill severity={f.highest_severity} label={severityWord(f.highest_severity)} />
+      : <Unknown reason="No severity is stored for this finding" />,
+  };
+  const reason: DataColumn<SummaryFindingBase> = {
+    key: "reason", header: "Reason", width: 220, wrap: true, render: (f) => f.reason ?? <Unknown reason="The finding states no reason" />,
+  };
+  const flags: DataColumn<SummaryFindingBase> = {
+    key: "flags", header: "Flags", width: 200, wrap: true,
+    render: (f) => f.flags.length === 0 ? "None" : (
+      <FlagChips flags={f.flags} special={(x) => x === BECAME_UNDECIDED
+        ? <span key={x} data-testid="flag-became-undecided"><StatusChip tone="warn" label={flagWords(x)} title="The finding stays open: the matrix or the policy changed so that it can no longer be decided." /></span>
+        : null} />
+    ),
+  };
+  const covering: DataColumn<SummaryFindingBase> = {
+    key: "covering", header: "Covering rule", width: 150, mono: true,
+    render: (f) => f.flags.length > 0 && f.covering_rule_id ? f.covering_rule_id : "—",
+  };
+  const observed: DataColumn<SummaryFindingBase> = {
+    key: "observed", header: "First / first (any version) / last observed", width: 260, wrap: true,
+    render: (f) => (
+      <Box sx={{ ...mono }}>
+        <div>first <Ts at={f.first_observed_at} /></div>
+        <div>any version <Ts at={f.first_observed_any_version} /></div>
+        <div>last <Ts at={f.last_observed_at} /></div>
+      </Box>
+    ),
+  };
+  return { rule, policy, devices, pairs, notAllowed, outcome, severity, reason, flags, covering, observed };
+}
+
 /** Said with every witness shown: the server wrote a WITNESS_VIEW audit row before it answered. */
 export const WITNESS_AUDIT_NOTICE = "This view is recorded in the audit log";
 
@@ -349,6 +468,46 @@ export function countsText(data: ZoneMatrixSummaryResponse, shown: number): stri
 }
 
 /**
+ * The resolved state of the Violations tab (contract 7.1, ZM-32): the findings resolved for any reason in the window, with
+ * the date and the reason. It says what it counts, prints "+M more" when the server capped the list, and never reads an
+ * empty list or a missing block as "nothing was resolved" or "everything complies".
+ */
+function ResolvedList({ block, waiting, loading, rows, pageRows, columns, offset, onPage, windowDays }: {
+  readonly block: SummaryResolvedFindings | undefined;
+  readonly waiting: boolean;
+  readonly loading: boolean;
+  readonly rows: readonly SummaryResolvedRow[];
+  readonly pageRows: readonly SummaryResolvedRow[];
+  readonly columns: readonly DataColumn<SummaryResolvedRow>[];
+  readonly offset: number;
+  readonly onPage: (offset: number) => void;
+  readonly windowDays: number;
+}) {
+  if (block === undefined) {
+    return waiting && loading
+      ? <StatePanel variant="empty" title="Reading the resolved findings…" announce="status" />
+      : <Box data-testid="resolved-list-unknown"><StatePanel variant="unknown" title="Resolved findings UNKNOWN"
+          body="The server sent no resolved-findings list for this read, so what was resolved is unknown; this is not an empty list." /></Box>;
+  }
+  return (
+    <>
+      <Typography variant="body2" data-testid="resolved-findings-count">{resolvedCountsText(block, rows.length)}</Typography>
+      <Hint>Findings the zone matrix run closed because the rule changed, the rule was removed or disabled, or the matrix version changed; a finding in a stale or uncollected scope is never counted as resolved. The policy, outcome and zone filters apply as they do to open findings; staleness does not apply to a closed finding. The list covers the last {daysText(windowDays)}, the operator&apos;s resolved-window setting.</Hint>
+      <DataTable
+        ariaLabel="Resolved findings"
+        columns={columns}
+        rows={pageRows}
+        rowKey={(f) => `${f.version_id}/${f.policy_source_id}/${f.rule_uid}/${f.inline_parent_path.join(">")}/${f.resolved_at ?? ""}/${f.violated_pairs.map((p) => `${p.source_zone_id}>${p.destination_zone_id}`).join(",")}`}
+        page={{ offset, size: PAGE_SIZE, total: rows.length, onPage, noun: "resolved findings" }}
+        emptyText={block.resolved_total === 0
+          ? `No finding was resolved in the last ${daysText(windowDays)} for these filters. This is not a statement that the policies comply; see the headline.`
+          : "No resolved finding matches the filters on this page."}
+      />
+    </>
+  );
+}
+
+/**
  * Zone matrix delivery step 4, Violations tab (contract 7.1, 7.2, 5.9; ZM-26, ZM-34, ZM-35): the findings of the latest
  * COMPLETE run of each policy, from the stored summary. Names are shown exactly as the server sent them; the summary carries
  * no witness, block or address. A session the server lets view blocks gets a per-row "Show witness" (an audited read of that
@@ -387,36 +546,45 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
   const keepSelected = (options: readonly ViolationFilterOption[], current: string, fallbackLabel = current): readonly ViolationFilterOption[] =>
     current && !options.some((o) => o.value === current) ? [...options, { value: current, label: fallbackLabel }] : options;
 
+  // The State choice "Resolved" is a server read (`state=resolved`); every other choice is a client filter of the open findings.
+  const resolvedMode = params.state === "resolved";
+  const resolvedBlock = data?.resolved_findings;
+  const resolvedRows: readonly SummaryResolvedRow[] = resolvedBlock?.rows ?? [];
+  // The list the option builders read: the resolved rows in the resolved state, the open findings otherwise.
+  const listed: readonly FilterableFinding[] = resolvedMode ? resolvedRows : (data?.findings ?? []);
   const policyVendorByRunId = useMemo(() => buildPolicyVendorByRunId(data?.policies ?? []), [data]);
+  const policyVendorByPolicyId = useMemo(() => buildPolicyVendorByPolicyId(data?.policies ?? []), [data]);
   const vendorOptions = useMemo(
     () => keepSelected(
-      buildVendorOptions(data?.policies ?? [], data?.findings ?? [], policyVendorByRunId),
+      resolvedMode
+        ? buildVendorOptions(data?.policies ?? [], listed, policyVendorByPolicyId, vendorKeyByPolicyId)
+        : buildVendorOptions(data?.policies ?? [], listed, policyVendorByRunId),
       vendor,
       vendor === UNKNOWN_VENDOR_VALUE ? "Vendor unknown" : vendor,
     ),
-    [data, policyVendorByRunId, vendor],
+    [data, listed, resolvedMode, policyVendorByRunId, policyVendorByPolicyId, vendor],
   );
   const policySourceOptions = useMemo(
-    () => keepSelected(buildPolicySourceOptions(data?.findings ?? [], data?.policies ?? []), policySourceId),
-    [data, policySourceId],
+    () => keepSelected(buildPolicySourceOptions(listed, data?.policies ?? []), policySourceId),
+    [data, listed, policySourceId],
   );
   const deviceOptions = useMemo(
-    () => keepSelected(buildDeviceOptions(data?.findings ?? []), deviceId),
-    [data, deviceId],
+    () => keepSelected(buildDeviceOptions(listed), deviceId),
+    [listed, deviceId],
   );
   const reasonOptions = useMemo(
     () => reason === NO_REASON_VALUE
-      ? buildReasonOptions(data?.findings ?? [])
-      : keepSelected(buildReasonOptions(data?.findings ?? []), reason),
-    [data, reason],
+      ? buildReasonOptions(listed)
+      : keepSelected(buildReasonOptions(listed), reason),
+    [listed, reason],
   );
   const flagOptions = useMemo(
-    () => [...new Set((data?.findings ?? []).flatMap((f) => f.flags))].sort(),
-    [data],
+    () => [...new Set(listed.flatMap((f) => f.flags))].sort(),
+    [listed],
   );
   const zoneOptions = useMemo(() => {
     const byId = new Map<string, string>();
-    for (const f of data?.findings ?? []) {
+    for (const f of listed) {
       for (const p of f.violated_pairs) {
         if (p.source_zone_id) byId.set(p.source_zone_id, p.source_name);
         if (p.destination_zone_id) byId.set(p.destination_zone_id, p.destination_name);
@@ -426,106 +594,35 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
     // A selected zone that no returned finding names stays selectable, so the control never shows a value it cannot list.
     for (const id of [sourceZone, destinationZone]) if (id !== ALL_ZONES && !byId.has(id)) byId.set(id, id);
     return [...byId.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-  }, [data, sourceZone, destinationZone]);
+  }, [data, listed, sourceZone, destinationZone]);
   const renderNowMs = Date.now();
   const rows = (data?.findings ?? []).filter((f) => matchesViolationFilters(f, policyVendorByRunId, {
     sourceZoneId: sourceZone, destinationZoneId: destinationZone, severity, vendor, policySourceId, deviceId,
     flag, reason, firstObserved, lifecycle, staleness,
   }, renderNowMs));
+  // The same filters over the resolved rows; lifecycle and staleness are about an open finding and do not apply to a closed one.
+  const filteredResolved = resolvedRows.filter((f) => matchesViolationFilters(f, policyVendorByPolicyId, {
+    sourceZoneId: sourceZone, destinationZoneId: destinationZone, severity, vendor, policySourceId, deviceId,
+    flag, reason, firstObserved,
+  }, renderNowMs, vendorKeyByPolicyId));
 
+  const common = useMemo(() => commonColumns(canOpenPolicyViewer), [canOpenPolicyViewer]);
   const columns: readonly DataColumn<SummaryFinding>[] = useMemo(() => [
-    {
-      key: "rule", header: "Rule", width: 210, wrap: true,
-      render: (f) => {
-        const label = ruleLabel(f);
-        const href = ruleHref(f.policy_source_id, f.rule_id);
-        const showUid = Boolean(f.rule_uid) && f.rule_uid !== (f.rule_name || f.rule_uid);
-        return (
-          <Box>
-            {href !== null && canOpenPolicyViewer
-              ? <a href={href} aria-label={`Open ${label} in the policy viewer`}>{label}</a>
-              : <span>{label}</span>}
-            {showUid ? <Box data-testid="finding-rule-uid" sx={{ ...mono, color: m3.onSurfaceVar }}>{f.rule_uid}</Box> : null}
-            {f.binding_context
-              ? <Box data-testid="finding-binding-context" sx={{ color: m3.onSurfaceVar }}>{f.binding_context}</Box>
-              : null}
-          </Box>
-        );
-      },
-    },
+    common.rule,
     ...(canWitness ? [{
       key: "witness", header: "Witness", width: 300, wrap: true,
       render: (f: SummaryFinding) => <FindingWitness finding={f} />,
     }] : []),
-    { key: "policy", header: "Policy", width: 150, wrap: true, render: (f) => f.policy_name },
-    {
-      key: "devices", header: "Devices", width: 180, wrap: true,
-      render: (f) => f.target_device_ids.length > 0
-        ? <Box component="span" data-testid="finding-devices" sx={mono}>{f.target_device_ids.join(", ")}</Box>
-        : <span data-testid="finding-devices"><Unknown reason="No target device is recorded for this finding" /></span>,
-    },
-    {
-      key: "pairs", header: "Violated zone pairs", width: 320, wrap: true,
-      render: (f) => f.violated_pairs.length === 0 ? <Unknown reason="The finding names no zone pair" /> : (
-        <Box>
-          {f.violated_pairs.map((p, i) => (
-            <Box key={i} data-testid="violated-pair">
-              {p.source_name} -&gt; {p.destination_name}
-              {" · "}{p.statement ? statementWord(p.statement) : "statement UNKNOWN"}
-              {" · "}{p.severity ? severityWord(p.severity) : "severity UNKNOWN"}
-            </Box>
-          ))}
-        </Box>
-      ),
-    },
-    {
-      key: "notAllowed", header: "Not-allowed part", width: 240, wrap: true,
-      render: renderNotAllowedPart,
-    },
-    {
-      key: "outcome", header: "Outcome", width: 130,
-      render: (f) => {
-        const spec = OUTCOMES.find((o) => o.value === f.outcome);
-        return <StatusChip tone={spec?.tone ?? "unknown"} label={spec?.label ?? flagWords(f.outcome)} />;
-      },
-    },
-    {
-      key: "severity", header: "Highest severity", width: 120,
-      render: (f) => f.highest_severity
-        ? <SeverityPill severity={f.highest_severity} label={severityWord(f.highest_severity)} />
-        : <Unknown reason="No severity is stored for this finding" />,
-    },
-    { key: "reason", header: "Reason", width: 220, wrap: true, render: (f) => f.reason ?? <Unknown reason="The finding states no reason" /> },
-    {
-      key: "flags", header: "Flags", width: 200, wrap: true,
-      render: (f) => f.flags.length === 0 ? "None" : (
-        <FlagChips flags={f.flags} special={(x) => x === BECAME_UNDECIDED
-          ? <span key={x} data-testid="flag-became-undecided"><StatusChip tone="warn" label={flagWords(x)} title="The finding stays open: the matrix or the policy changed so that it can no longer be decided." /></span>
-          : null} />
-      ),
-    },
-    {
-      key: "covering", header: "Covering rule", width: 150, mono: true,
-      render: (f) => f.flags.length > 0 && f.covering_rule_id ? f.covering_rule_id : "—",
-    },
-    {
-      key: "observed", header: "First / first (any version) / last observed", width: 260, wrap: true,
-      render: (f) => (
-        <Box sx={{ ...mono }}>
-          <div>first <Ts at={f.first_observed_at} /></div>
-          <div>any version <Ts at={f.first_observed_any_version} /></div>
-          <div>last <Ts at={f.last_observed_at} /></div>
-        </Box>
-      ),
-    },
-    { key: "version", header: "Matrix version", width: 100, render: (f) => `Version ${f.version_number}` },
+    common.policy, common.devices, common.pairs, common.notAllowed, common.outcome, common.severity, common.reason, common.flags,
+    common.covering, common.observed,
+    { key: "version", header: "Matrix version", width: 100, render: (f: SummaryFinding) => `Version ${f.version_number}` },
     {
       key: "active", header: "On active version", width: 110,
-      render: (f) => f.on_active_version ? "Yes" : <StatusChip tone="attn" label="No" title="The finding is from a run against a version that is not the active one." />,
+      render: (f: SummaryFinding) => f.on_active_version ? "Yes" : <StatusChip tone="attn" label="No" title="The finding is from a run against a version that is not the active one." />,
     },
     {
       key: "staleness", header: "Policy staleness", width: 150, wrap: true,
-      render: (f) => (
+      render: (f: SummaryFinding) => (
         <Box>
           <StatusChip tone={f.policy_staleness === "CURRENT" ? "ok" : f.policy_staleness === "STALE" ? "warn" : "unknown"}
             label={f.policy_staleness === "CURRENT" || f.policy_staleness === "STALE" ? flagWords(f.policy_staleness) : "UNKNOWN"} />
@@ -535,20 +632,40 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
     },
     {
       key: "haPair", header: "HA pair", width: 200, wrap: true,
-      render: (f) => {
+      render: (f: SummaryFinding) => {
         const meaning = haPairMeaning(f.ha_pair_outcome, f.same_content_as_peer);
         return meaning === null
           ? <span data-testid="finding-ha-pair" />
           : <span data-testid="finding-ha-pair"><StatusChip tone={meaning.tone} label={meaning.word} title={meaning.sentence} /></span>;
       },
     },
-  ], [canWitness, canOpenPolicyViewer]);
+  ], [canWitness, common]);
+  // The resolved state (contract 7.1): the same row fields, then when and why; nothing that needs an open finding (no witness,
+  // no active-version, staleness or HA-pair column: a closed finding has none of them).
+  const resolvedColumns: readonly DataColumn<SummaryResolvedRow>[] = useMemo(() => [
+    common.rule,
+    {
+      key: "resolvedOn", header: "Resolved on", width: 170, wrap: true,
+      render: (f: SummaryResolvedRow) => <span data-testid="resolved-on"><Ts at={f.resolved_at} /></span>,
+    },
+    {
+      key: "why", header: "Why", width: 200, wrap: true,
+      render: (f: SummaryResolvedRow) => <span data-testid="resolved-why">{resolutionReasonWords(f.resolution_reason)}</span>,
+    },
+    common.policy, common.devices, common.pairs, common.notAllowed, common.outcome, common.severity, common.reason, common.flags,
+    common.covering, common.observed,
+    { key: "version", header: "Found in matrix version", width: 110, render: (f: SummaryResolvedRow) => `Version ${f.version_number}` },
+  ], [common]);
 
   const gate = summaryGate(summary, "Zone matrix violations");
   if (gate !== null || data === null) return <Box sx={{ pt: 1.5 }}>{gate}</Box>;
 
   const ready = data.state === "READY";
   const pageRows = rows.slice(offset, offset + PAGE_SIZE);
+  const resolvedPageRows = filteredResolved.slice(offset, offset + PAGE_SIZE);
+  // Resolved text uses the window the tab already prints for the version-change panel; the block's own window is the one in force.
+  const windowDays = resolvedBlock?.window_days ?? data.resolved_by_version_change.window_days;
+  const resolvedWaiting = resolvedMode && (resolvedBlock === undefined || data.filters.state !== "resolved");
   const policyOptions = data.policies;
   return (
     <Stack gap={2} sx={{ pt: 1.5 }} aria-busy={summary.loading}>
@@ -582,10 +699,12 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
               <MenuItem value="">All policies</MenuItem>
               {policyOptions.map((p) => <MenuItem key={p.policy_id} value={p.policy_id}>{p.policy_name}</MenuItem>)}
             </TextField>
-            <TextField select size="small" label="Findings requested" value={params.limit ?? data.filters.limit} sx={{ minWidth: 150 }}
-              onChange={(e) => { setOffset(0); setParams({ ...params, limit: Number(e.target.value) }); }}>
-              {LIMITS.map((n) => <MenuItem key={n} value={n}>Up to {n}</MenuItem>)}
-            </TextField>
+            {resolvedMode ? null : (
+              <TextField select size="small" label="Findings requested" value={params.limit ?? data.filters.limit} sx={{ minWidth: 150 }}
+                onChange={(e) => { setOffset(0); setParams({ ...params, limit: Number(e.target.value) }); }}>
+                {LIMITS.map((n) => <MenuItem key={n} value={n}>Up to {n}</MenuItem>)}
+              </TextField>
+            )}
             <TextField select size="small" label="Severity" value={severity} sx={{ minWidth: 130 }}
               onChange={(e) => { setOffset(0); setSeverity(e.target.value); }}>
               <MenuItem value="">Any severity</MenuItem>
@@ -635,18 +754,34 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
               <MenuItem value="">Any first-observed date</MenuItem>
               {FIRST_OBSERVED_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
             </TextField>
-            <TextField select size="small" label="State" value={lifecycle} sx={{ minWidth: 190 }}
-              onChange={(e) => { setOffset(0); setLifecycle(e.target.value); }}>
+            <TextField select size="small" label="State" value={resolvedMode ? RESOLVED_STATE : lifecycle} sx={{ minWidth: 190 }}
+              onChange={(e) => {
+                setOffset(0);
+                if (e.target.value === RESOLVED_STATE) {
+                  if (!resolvedMode) setParams({ ...params, state: "resolved" });
+                  return;
+                }
+                setLifecycle(e.target.value);
+                if (resolvedMode) setParams({ ...params, state: null });
+              }}>
               <MenuItem value="">Open and became undecided</MenuItem>
               <MenuItem value="open">Open, still decided</MenuItem>
               <MenuItem value="undecided">Became undecided</MenuItem>
+              <MenuItem value={RESOLVED_STATE}>Resolved (last {daysText(windowDays)})</MenuItem>
             </TextField>
-            <TextField select size="small" label="Staleness" value={staleness} sx={{ minWidth: 160 }}
-              onChange={(e) => { setOffset(0); setStaleness(e.target.value as PolicyStalenessChoice | ""); }}>
-              <MenuItem value="">Any staleness</MenuItem>
-              {STALENESS_OPTIONS.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
-            </TextField>
+            {resolvedMode ? null : (
+              <TextField select size="small" label="Staleness" value={staleness} sx={{ minWidth: 160 }}
+                onChange={(e) => { setOffset(0); setStaleness(e.target.value as PolicyStalenessChoice | ""); }}>
+                <MenuItem value="">Any staleness</MenuItem>
+                {STALENESS_OPTIONS.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
+              </TextField>
+            )}
           </Stack>
+          {resolvedMode ? (
+            <ResolvedList block={resolvedBlock} waiting={resolvedWaiting} loading={summary.loading} rows={filteredResolved}
+              pageRows={resolvedPageRows} columns={resolvedColumns} offset={offset} onPage={setOffset} windowDays={windowDays} />
+          ) : (
+          <>
           <Typography variant="body2" data-testid="findings-count">{countsText(data, rows.length)}</Typography>
           <Hint>The outcome, policy and request size are applied by the server; severity, source zone, destination zone, vendor, policy source, device, flag, reason, first observed and staleness only narrow the rows returned. First observed is the first-observed date in the current version history, not the rule&apos;s age. Not evaluable and unknown rows stay in the list unless you filter them out.</Hint>
           <DataTable
@@ -659,6 +794,8 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
               ? "The server returned no finding for these filters. This is not a statement that the policies comply; see the headline."
               : "No returned finding matches the filters on this page."}
           />
+          </>
+          )}
         </Box>
         </>
       )}

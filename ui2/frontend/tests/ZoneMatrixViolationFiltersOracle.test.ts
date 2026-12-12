@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   ALL_ZONES_FILTER, NO_REASON_VALUE, UNKNOWN_VENDOR_VALUE,
-  buildDeviceOptions, buildPolicySourceOptions, buildPolicyVendorByRunId, buildReasonOptions, buildVendorOptions,
-  matchesFirstObserved, matchesViolationFilters, normalizePolicyStaleness, parseObservedInstantMs, reasonLabel,
+  buildDeviceOptions, buildPolicySourceOptions, buildPolicyVendorByPolicyId, buildPolicyVendorByRunId, buildReasonOptions, buildVendorOptions,
+  matchesFirstObserved, matchesViolationFilters, normalizePolicyStaleness, parseObservedInstantMs, reasonLabel, vendorKeyByPolicyId,
 } from "../src/product-modules/policy/zonematrix/violationFilters";
 import type { FirstObservedRange, ViolationFilters } from "../src/product-modules/policy/zonematrix/violationFilters";
 import type { SummaryFinding, SummaryPolicy } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
@@ -1062,5 +1062,62 @@ describe("option builders agree with the data and with the predicate", () => {
       const want = parts.join(" ").toLowerCase();
       expect(reasonLabel(token), token).toBe(want.charAt(0).toUpperCase() + want.slice(1));
     }
+  });
+});
+
+describe("resolved rows (contract 7.1 state resolved): the same predicate, joined to a vendor by policy", () => {
+  // A resolved row has no run_id and no policy_staleness; those two fields are what an open finding adds.
+  const resolvedRow = (over: Record<string, unknown> = {}) => {
+    const row = { ...(makeFinding(over) as unknown as Record<string, unknown>) };
+    delete row.run_id;
+    delete row.policy_staleness;
+    return row as unknown as Parameters<typeof matchesViolationFilters>[0];
+  };
+  const policies = [
+    { policy_id: "pol-1", vendor: "CP" },
+    { policy_id: "pol-2", vendor: "PAN" },
+    { policy_id: "pol-3", vendor: "" },
+  ] as unknown as SummaryPolicy[];
+  const byPolicy = buildPolicyVendorByPolicyId(policies);
+
+  it("maps a policy to its vendor and leaves a policy without one out of the map", () => {
+    expect([...byPolicy.entries()]).toEqual([["pol-1", "CP"], ["pol-2", "PAN"]]);
+  });
+
+  it("a vendor filter joins a resolved row by its policy and never by a run id", () => {
+    const row1 = resolvedRow({ policy_source_id: "pol-1" });
+    const row2 = resolvedRow({ policy_source_id: "pol-2" });
+    const orphan = resolvedRow({ policy_source_id: "pol-3" });
+    const f = (vendor: string, row: typeof row1) => matchesViolationFilters(row, byPolicy, { vendor }, NOW, vendorKeyByPolicyId);
+    expect([f("CP", row1), f("CP", row2), f("PAN", row2), f("PAN", row1)]).toEqual([true, false, true, false]);
+    expect([f(UNKNOWN_VENDOR_VALUE, orphan), f(UNKNOWN_VENDOR_VALUE, row1)]).toEqual([true, false]);
+    // Without the policy key the default join is by run id, which a resolved row does not have: it reads vendor unknown.
+    expect(matchesViolationFilters(row1, buildPolicyVendorByRunId([]), { vendor: UNKNOWN_VENDOR_VALUE }, NOW)).toBe(true);
+  });
+
+  it("offers Vendor unknown only for a resolved row whose policy has no vendor", () => {
+    const withOrphan = [resolvedRow({ policy_source_id: "pol-1" }), resolvedRow({ policy_source_id: "pol-3" })];
+    expect(buildVendorOptions(policies, withOrphan, byPolicy, vendorKeyByPolicyId).map((o) => o.value))
+      .toEqual(["CP", "PAN", UNKNOWN_VENDOR_VALUE]);
+    const joined = [resolvedRow({ policy_source_id: "pol-1" }), resolvedRow({ policy_source_id: "pol-2" })];
+    expect(buildVendorOptions(policies, joined, byPolicy, vendorKeyByPolicyId).map((o) => o.value)).toEqual(["CP", "PAN"]);
+  });
+
+  it("device, policy source, zone pair, severity and first-observed filters read a resolved row like an open one", () => {
+    const row = resolvedRow({
+      target_device_ids: ["FW-TANGO-04"], policy_source_id: "pol-1", highest_severity: "HIGH",
+      violated_pairs: [{ source_zone_id: "z1", destination_zone_id: "z2", severity: "HIGH" }],
+      first_observed_at: "2026-11-26T12:00:00Z",
+    });
+    const m = (filters: ViolationFilters) => matchesViolationFilters(row, byPolicy, filters, NOW, vendorKeyByPolicyId);
+    expect([
+      m({ deviceId: "FW-TANGO-04" }), m({ deviceId: "FW-JULIET-06" }),
+      m({ policySourceId: "pol-1" }), m({ policySourceId: "pol-2" }),
+      m({ sourceZoneId: "z1", destinationZoneId: "z2" }), m({ sourceZoneId: "z2" }),
+      m({ severity: "HIGH" }), m({ severity: "LOW" }),
+      m({ firstObserved: "LAST_7_DAYS" }), m({ firstObserved: "LAST_24_HOURS" }),
+    ]).toEqual([true, false, true, false, true, false, true, false, true, false]);
+    // Staleness is not a resolved-row filter: with no staleness choice the missing field never narrows the list.
+    expect(m({})).toBe(true);
   });
 });

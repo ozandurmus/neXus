@@ -43,7 +43,7 @@ final class ZonesMatrixCli {
         System.out.println("  zone-matrix-confirm-reference <jsonBody|@file> body: revision, source, destination, cell_sha256");
         System.out.println("  zone-matrix-publish <jsonBody|@file>           body: revision, content_sha256, rationale (four-eyes)");
         System.out.println("  zone-matrix-evaluate [policyId|-] [versionId|-] [witnesses]   evaluate a version against the policies; witnesses adds witness data");
-        System.out.println("  zone-matrix-summary [policyId|-] [outcome|-] [limit]   stored summary of the latest complete run of each policy");
+        System.out.println("  zone-matrix-summary [policyId|-] [outcome|-] [limit|-] [resolved]   stored summary of the latest complete run of each policy; the word resolved adds the findings resolved for any reason in the resolved window (resolved_findings: date and reason)");
         System.out.println("  zone-matrix-run <policyId> [--version <versionId>]   start a stored run of one policy (active version unless named); prints run_id, already_running, state");
         System.out.println("  zone-matrix-settings                            the zone matrix settings: staleness threshold hours (null = interim 24 h), resolved-by-version window days (null = default 7), ranges, labels");
         System.out.println("  zone-matrix-settings-set [staleness_hours=<1..720|interim>] [resolved_window_days=<1..90|default>]   set either or both, or interim / default to clear back to 24 h / 7 days (security_admin)");
@@ -141,6 +141,13 @@ final class ZonesMatrixCli {
                 if (present(args, 1)) query.add("policy_id=" + encode(args[1]));
                 if (present(args, 2)) query.add("outcome=" + encode(args[2]));
                 if (present(args, 3)) query.add("limit=" + encode(args[3]));
+                if (args.length > 5) throw new IllegalArgumentException("usage: zone-matrix-summary [policyId|-] [outcome|-] [limit|-] [resolved]");
+                if (args.length == 5) {
+                    if (!args[4].equals("resolved")) {
+                        throw new IllegalArgumentException("usage: the optional fourth argument is the word resolved");
+                    }
+                    query.add("state=resolved");
+                }
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/summary" + (query.isEmpty() ? "" : "?" + String.join("&", query)), null));
             }
             default -> -1;

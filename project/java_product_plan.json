@@ -590,6 +590,7 @@
     "zone_matrix_step_4b2__ha_pair_outcome_on_findings": "java_feature",
     "zone_matrix_step_4b2__report_heap": "java_feature",
     "zone_matrix_step_4b2__ended_schedule_rules_list": "java_feature",
+    "zone_matrix_step_4b2__violations_resolved_state": "java_feature",
     "aci_segmentation_step1__assessment_screen": "java_feature",
     "aci_segmentation_step1__reason_counts": "java_feature",
     "aci_segmentation_step1__flow_retention": "java_feature",

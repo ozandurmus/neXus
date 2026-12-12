@@ -963,6 +963,15 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__violations_resolved_state",
+      "category": "policy",
+      "title": "Zone matrix Violations tab: Resolved state lists findings resolved for any reason (contract 7.1, ZM-32)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md",
+      "note": ""
     }
   ]
 }

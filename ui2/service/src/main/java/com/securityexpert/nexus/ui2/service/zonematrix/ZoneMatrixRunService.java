@@ -1218,6 +1218,33 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         return runs.resolvedInPeriod(from, to);
     }
 
+    /**
+     * The findings resolved for any reason inside the resolved-window in force (Amendment 2026-12-09
+     * {@code resolved_window_days}, the same value {@link #storedSummary()} prints as {@code window_days}), newest resolution
+     * first (contract 7.1 state "resolved", ZM-32). The window is read from the injected clock and the settings source at
+     * this call; nothing is capped here (the view caps what it lists). A read failure propagates: the caller must not show
+     * an empty list as "nothing resolved".
+     */
+    public ResolvedWindow resolvedWithinWindow() {
+        Instant now = clock.instant();
+        Duration window = resolvedByVersionWindow();
+        Instant cutoff = now.minus(window);
+        // resolvedInPeriod is half-open [from, to): one millisecond past now keeps a resolution stamped exactly now.
+        List<ResolvedFinding> inWindow = runs.resolvedInPeriod(cutoff, now.plusMillis(1)).stream()
+                .filter(r -> !r.resolvedAt().isBefore(cutoff) && !r.resolvedAt().isAfter(now))
+                .toList();
+        return new ResolvedWindow(now, (int) window.toDays(), inWindow);
+    }
+
+    /** The resolved findings of the window ending at {@code evaluatedAt}; {@code windowDays} is the setting in force. */
+    public record ResolvedWindow(Instant evaluatedAt, int windowDays, List<ResolvedFinding> findings) {
+        public ResolvedWindow {
+            Objects.requireNonNull(evaluatedAt, "evaluatedAt");
+            if (windowDays < 1) throw new IllegalArgumentException("windowDays must be at least 1");
+            findings = List.copyOf(findings);
+        }
+    }
+
     /** Findings resolved with {@code MATRIX_VERSION_CHANGED}, grouped by the version id of the resolving run (ZM-36). */
     public Map<String, List<ResolvedByVersionFinding>> resolvedByVersionChangeByVersion() {
         return groupByResolvingVersion(runs.resolvedByVersionChange(null));

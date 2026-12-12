@@ -54,7 +54,13 @@ public final class ZoneMatrixSummaryView {
     /** Largest {@code limit} accepted; a larger value is refused, never clamped. */
     public static final int MAX_LIMIT = 1000;
     /** Query parameters the route accepts; anything else is refused. */
-    public static final Set<String> PARAMETERS = Set.of("policy_id", "outcome", "limit");
+    public static final Set<String> PARAMETERS = Set.of("policy_id", "outcome", "limit", "state");
+    /** The only {@code state} value: add the findings resolved for any reason inside the resolved-window (contract 7.1). */
+    public static final String STATE_RESOLVED = "resolved";
+    /** Most resolved rows one answer lists; {@code resolved_total} and {@code resolved_truncated} say what was left out. */
+    public static final int RESOLVED_ROW_CAP = 500;
+    /** The closed resolution-reason words ({@code ZoneMatrixFindingLifecycle.ResolutionReason}); any other stored value reads UNKNOWN. */
+    public static final Set<String> RESOLUTION_REASONS = Set.of("RULE_CHANGED", "RULE_REMOVED_OR_DISABLED", "MATRIX_VERSION_CHANGED");
     /** The stored outcomes ({@code ZoneMatrixRunService} stores only these three). */
     public static final List<String> OUTCOMES = List.of(ZoneMatrixEvaluator.OUTCOME_VIOLATION,
             ZoneMatrixEvaluator.OUTCOME_UNKNOWN, ZoneMatrixEvaluator.OUTCOME_NOT_EVALUABLE);
@@ -124,12 +130,22 @@ public final class ZoneMatrixSummaryView {
             return new Query(policy, out, n);
         }
 
+        /**
+         * The optional {@code state} parameter: absent is {@code false} (the open-finding answer, unchanged), {@code resolved}
+         * is {@code true} (the answer also carries {@code resolved_findings}); any other value is refused with 400.
+         */
+        public static boolean parseResolvedState(String state) {
+            if (state == null) return false;
+            if (!STATE_RESOLVED.equals(state)) throw bad("INVALID_STATE", "state must be: " + STATE_RESOLVED);
+            return true;
+        }
+
         /** Refuses a parameter the route does not know, or one given more than once. */
         public static void checkParameterNames(Map<String, String[]> parameters) {
             if (parameters == null) return;
             for (var entry : parameters.entrySet()) {
                 if (!PARAMETERS.contains(entry.getKey())) {
-                    throw bad("UNKNOWN_PARAMETER", "unknown query parameter; accepted: policy_id, outcome, limit");
+                    throw bad("UNKNOWN_PARAMETER", "unknown query parameter; accepted: policy_id, outcome, limit, state");
                 }
                 if (entry.getValue() != null && entry.getValue().length > 1) {
                     throw bad("REPEATED_PARAMETER", "a query parameter was given more than once");
@@ -140,6 +156,15 @@ public final class ZoneMatrixSummaryView {
 
     /** Builds the response body. A {@code policy_id} that names no policy in the summary is refused with 400. */
     public static Map<String, Object> project(StoredSummary summary, Labels labels, Query query) {
+        return project(summary, labels, query, null);
+    }
+
+    /**
+     * As {@link #project(StoredSummary, Labels, Query)}; a non-null {@code resolved} (state {@code resolved}) adds the
+     * {@code resolved_findings} block and {@code filters.state}. With {@code null} the answer is exactly the open-finding one.
+     */
+    public static Map<String, Object> project(StoredSummary summary, Labels labels, Query query,
+            ZoneMatrixRunService.ResolvedWindow resolved) {
         Objects.requireNonNull(summary, "summary");
         Objects.requireNonNull(labels, "labels");
         Objects.requireNonNull(query, "query");
@@ -185,6 +210,7 @@ public final class ZoneMatrixSummaryView {
         filters.put("policy_id", query.policyId());
         filters.put("outcome", query.outcome());
         filters.put("limit", query.limit());
+        if (resolved != null) filters.put("state", STATE_RESOLVED);
         out.put("filters", filters);
         out.put("unfiltered_findings", summary.findings().size());
         out.put("total_findings", matching.size());
@@ -196,6 +222,7 @@ public final class ZoneMatrixSummaryView {
         putCellCounts(out, summary, hasActive ? active.versionId() : null, labels, query.limit());
         putZoneDefinitionGaps(out, summary, policyNames, labels, query);
         out.put("resolved_by_version_change", resolvedByVersion(summary, query.limit(), policyNames, labels));
+        if (resolved != null) out.put("resolved_findings", resolvedFindings(resolved, query, policyNames, labels));
         return out;
     }
 
@@ -606,6 +633,43 @@ public final class ZoneMatrixSummaryView {
         out.put("capped", recent.size() > rows.size());
         out.put("last_7_days", rows);
         out.put("by_version", byVersion);
+        return out;
+    }
+
+    /**
+     * Contract 7.1 state "resolved": the findings resolved for any reason inside the resolved-window, newest resolution first,
+     * capped at {@value #RESOLVED_ROW_CAP}. A row carries the same named fields as an open row (through the same masking
+     * path, zone names from the version the finding was found against) plus {@code resolved_at} and
+     * {@code resolution_reason}; never a witness, a block, an address or a {@code finding_id} (the witness route reads open
+     * findings). The {@code policy_id} and {@code outcome} filters apply as they do to open rows.
+     */
+    private static Map<String, Object> resolvedFindings(ZoneMatrixRunService.ResolvedWindow resolved, Query query,
+            Map<String, String> policyNames, Labels labels) {
+        List<ZoneMatrixRunRepository.ResolvedFinding> matching = resolved.findings().stream()
+                .filter(r -> query.policyId() == null || query.policyId().equals(r.finding().policySourceId()))
+                .filter(r -> query.outcome() == null || query.outcome().equals(r.finding().outcome()))
+                .sorted(Comparator.comparing(ZoneMatrixRunRepository.ResolvedFinding::resolvedAt).reversed()
+                        .thenComparing(r -> r.finding(), FINDING_IDENTITY))
+                .toList();
+        int returned = Math.min(matching.size(), RESOLVED_ROW_CAP);
+        List<Map<String, Object>> rows = new ArrayList<>(returned);
+        for (ZoneMatrixRunRepository.ResolvedFinding r : matching.subList(0, returned)) {
+            Map<String, Object> row = finding(r.finding(), r.foundVersionId(), policyNames, labels);
+            row.put("version_id", r.foundVersionId());
+            row.put("version_number", r.foundVersionNumber());
+            row.put("resolved_at", text(r.resolvedAt()));
+            String reason = r.finding().resolutionReason();
+            row.put("resolution_reason", reason != null && RESOLUTION_REASONS.contains(reason) ? reason : "UNKNOWN");
+            rows.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("window_days", (long) resolved.windowDays());
+        out.put("evaluated_at", text(resolved.evaluatedAt()));
+        out.put("resolved_total", matching.size());
+        out.put("resolved_returned", rows.size());
+        out.put("resolved_more", matching.size() - rows.size());
+        out.put("resolved_truncated", matching.size() > rows.size());
+        out.put("rows", rows);
         return out;
     }
 

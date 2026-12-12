@@ -235,6 +235,145 @@ class ZoneMatrixSummaryControllerTest {
         assertEquals(false, body.get("capped"));
     }
 
+    // ---- state=resolved (contract 7.1, ZM-32): findings resolved for any reason inside the resolved window -------------
+
+    /** A finding of rule {@code n} of policy {@code policy}, found against this fixture's version, resolved at {@code at}. */
+    private Finding resolvedFinding(String policy, int n, Instant at, String reason) {
+        return new Finding(policy, "uid-r" + n, List.of(), List.of(zoneB + "->" + zoneA), "rid-r" + n, n, RULE_NAME + "-" + n, "s",
+                "Pre rules", List.of(), "VIOLATION", "statement DENY_ALL", "HIGH", List.of(), null,
+                List.of(new Cell(zoneB, zoneA, "DENY_ALL", "HIGH", List.of("tcp/22"), "via 198.51.100.9",
+                        new Witness("192.0.2.17/32", "198.51.100.23/32", "tcp/22", 1L, 2L))),
+                List.of(), null, at.minus(Duration.ofDays(9)), at.minus(Duration.ofDays(9)), at.minus(Duration.ofDays(1)), at, reason);
+    }
+
+    private ZoneMatrixRunRepository.ResolvedFinding resolved(String policy, int n, Instant at, String reason) {
+        return new ZoneMatrixRunRepository.ResolvedFinding(versionId, 1, at, resolvedFinding(policy, n, at, reason));
+    }
+
+    private void stubResolved(ZoneMatrixRunRepository.ResolvedFinding... rows) {
+        when(runs.resolvedWithinWindow()).thenReturn(new ZoneMatrixRunService.ResolvedWindow(NOW, 7, List.of(rows)));
+    }
+
+    private MockHttpServletRequest resolvedRequest(boolean replayViewer, String... roleTokens) {
+        var req = request(replayViewer, roleTokens);
+        req.addParameter("state", "resolved");
+        return req;
+    }
+
+    @Test
+    void stateResolvedListsOneFindingPerReasonNewestFirstWithTheDateAndAFixedReasonWord() throws Exception {
+        stubResolved(
+                resolved("P-1", 2, NOW.minus(Duration.ofDays(3)), "RULE_REMOVED_OR_DISABLED"),
+                resolved("P-1", 3, NOW.minus(Duration.ofHours(2)), "RULE_CHANGED"),
+                resolved("P-1", 1, NOW.minus(Duration.ofDays(6)), "MATRIX_VERSION_CHANGED"));
+        var response = controller.summary(null, null, null, resolvedRequest(false, RoleToken.SECURITY_ADMIN));
+        assertEquals(200, response.getStatusCode().value());
+        var block = (Map<?, ?>) ((Map<?, ?>) response.getBody()).get("resolved_findings");
+        assertEquals(7L, block.get("window_days"));
+        assertEquals(3, block.get("resolved_total"));
+        assertEquals(false, block.get("resolved_truncated"));
+        var rows = (List<?>) block.get("rows");
+        assertEquals(List.of("RULE_CHANGED", "RULE_REMOVED_OR_DISABLED", "MATRIX_VERSION_CHANGED"),
+                rows.stream().map(r -> ((Map<?, ?>) r).get("resolution_reason")).toList(), "newest resolution first");
+        assertEquals(NOW.minus(Duration.ofHours(2)).toString(), ((Map<?, ?>) rows.get(0)).get("resolved_at"));
+        var first = (Map<?, ?>) rows.get(0);
+        for (String key : List.of("policy_source_id", "policy_name", "rule_number", "rule_name", "rule_id", "target_device_ids",
+                "violated_pairs", "version_id", "version_number", "first_observed_at", "last_observed_at", "outcome")) {
+            assertTrue(first.containsKey(key), "a resolved row carries the open row field " + key);
+        }
+        assertFalse(first.containsKey("finding_id"), "the witness route reads open findings: a resolved row has no trace key");
+        assertEquals("resolved", ((Map<?, ?>) ((Map<?, ?>) response.getBody()).get("filters")).get("state"));
+        String body = json(response);
+        for (String forbidden : List.of("192.0.2.", "198.51.100.", "\"witness\"", "\"nat_view\"", "\"blocks\"")) {
+            assertFalse(body.contains(forbidden), "body carries " + forbidden);
+        }
+    }
+
+    @Test
+    void theAbsentStateLeavesTheOpenFindingAnswerAsItWasAndNeverReadsTheResolvedFindings() throws Exception {
+        stubResolved(resolved("P-1", 1, NOW.minus(Duration.ofDays(1)), "RULE_CHANGED"));
+        String without = json(controller.summary(null, null, null, request(false, RoleToken.SECURITY_ADMIN)));
+        assertFalse(without.contains("resolved_findings"));
+        assertFalse(without.contains("\"state\":\"resolved\""));
+        assertFalse(without.contains("resolution_reason"));
+        verify(runs, never()).resolvedWithinWindow();
+        Map<?, ?> withState = MAPPER.readValue(json(controller.summary(null, null, null,
+                resolvedRequest(false, RoleToken.SECURITY_ADMIN))), Map.class);
+        // Every key the open answer carries is still there with the same value; only the resolved block and filters.state are added.
+        Map<?, ?> plain = MAPPER.readValue(without, Map.class);
+        for (var entry : plain.entrySet()) {
+            if (entry.getKey().equals("filters")) continue;
+            assertEquals(MAPPER.writeValueAsString(entry.getValue()), MAPPER.writeValueAsString(withState.get(entry.getKey())),
+                    "the open answer key " + entry.getKey() + " is unchanged by state=resolved");
+        }
+        assertTrue(withState.containsKey("resolved_findings"));
+    }
+
+    @Test
+    void stateResolvedCapsAtFiveHundredRowsAndSaysHowManyWereLeftOut() {
+        var rows = new java.util.ArrayList<ZoneMatrixRunRepository.ResolvedFinding>();
+        for (int i = 1; i <= 501; i++) rows.add(resolved("P-1", i, NOW.minus(Duration.ofMinutes(i)), "RULE_CHANGED"));
+        when(runs.resolvedWithinWindow()).thenReturn(new ZoneMatrixRunService.ResolvedWindow(NOW, 7, rows));
+        var block = (Map<?, ?>) ((Map<?, ?>) controller.summary(null, null, null,
+                resolvedRequest(false, RoleToken.SECURITY_ADMIN)).getBody()).get("resolved_findings");
+        assertEquals(501, block.get("resolved_total"));
+        assertEquals(500, block.get("resolved_returned"));
+        assertEquals(500, ((List<?>) block.get("rows")).size());
+        assertEquals(1, block.get("resolved_more"));
+        assertEquals(true, block.get("resolved_truncated"));
+    }
+
+    @Test
+    void aResolvedRowIsMaskedLikeAnOpenRowAndNeverCarriesMoreThanOne() throws Exception {
+        stubResolved(resolved("P-1", 1, NOW.minus(Duration.ofDays(1)), "RULE_CHANGED"));
+        for (var req : List.of(resolvedRequest(true, RoleToken.REPLAY_VIEWER),
+                resolvedRequest(true, RoleToken.REPLAY_VIEWER, RoleToken.SECURITY_ADMIN))) {
+            var response = controller.summary(null, null, null, req);
+            assertEquals(200, response.getStatusCode().value());
+            String body = json(response);
+            assertTrue(body.contains("resolution_reason"), "the resolved block is present");
+            for (String planted : List.of(ZONE_NAME, "Z-PLANTED-BRANCH", RULE_NAME, POLICY_NAME, "fw-tango-04.planted.example",
+                    "planted-domain", "192.0.2.", "198.51.100.")) {
+                assertFalse(body.contains(planted), "masked resolved body carries a planted value");
+            }
+        }
+        String noPolicyRead = json(controller.summary(null, null, null, resolvedRequest(false, NO_POLICY_READ)));
+        assertFalse(noPolicyRead.contains(RULE_NAME));
+        assertFalse(noPolicyRead.contains(POLICY_NAME));
+    }
+
+    @Test
+    void stateResolvedHonoursThePolicyFilterAndAnUnknownReasonReadsUnknownNotAGuess() {
+        stubResolved(resolved("P-1", 1, NOW.minus(Duration.ofDays(1)), "SOMETHING_NEW"),
+                resolved("P-OTHER", 2, NOW.minus(Duration.ofDays(2)), "RULE_CHANGED"));
+        var req = resolvedRequest(false, RoleToken.SECURITY_ADMIN);
+        req.addParameter("policy_id", "P-1");
+        var block = (Map<?, ?>) ((Map<?, ?>) controller.summary("P-1", null, null, req).getBody()).get("resolved_findings");
+        assertEquals(1, block.get("resolved_total"));
+        assertEquals("UNKNOWN", ((Map<?, ?>) ((List<?>) block.get("rows")).get(0)).get("resolution_reason"));
+    }
+
+    @Test
+    void stateIsFailClosedAnotherValueAndAnUnknownNameAreStillRefusedAndNothingIsRead() {
+        var other = request(false, RoleToken.VIEWER);
+        other.addParameter("state", "open");
+        var response = controller.summary(null, null, null, other);
+        assertEquals(400, response.getStatusCode().value());
+        assertEquals("INVALID_STATE", ((Map<?, ?>) response.getBody()).get("error"));
+
+        var unknown = resolvedRequest(false, RoleToken.VIEWER);
+        unknown.addParameter("states", "resolved");
+        var refused = controller.summary(null, null, null, unknown);
+        assertEquals(400, refused.getStatusCode().value());
+        assertEquals("UNKNOWN_PARAMETER", ((Map<?, ?>) refused.getBody()).get("error"));
+
+        var repeated = resolvedRequest(false, RoleToken.VIEWER);
+        repeated.addParameter("state", "resolved");
+        assertEquals("REPEATED_PARAMETER", ((Map<?, ?>) controller.summary(null, null, null, repeated).getBody()).get("error"));
+        verify(runs, never()).storedSummary();
+        verify(runs, never()).resolvedWithinWindow();
+    }
+
     @Test
     void zoneDefinitionGapsNeverExposeRangesEvenToCallersWithZoneMatrixZonesRead() throws Exception {
         String gapRule = "planted-gap-rule-rfc1918";
