@@ -1604,6 +1604,33 @@ def test_preview_reset_keeps_self_owned_modules(monkeypatch):
     assert "fallback_enabled=(module NOT IN ('packet_analysis','script_runner'))" in sql
 
 
+def test_preview_reset_clears_quarantined_rows_without_forging_a_release_actor(monkeypatch):
+    """A copied QUARANTINED lease/admission must not make the reset trip the V131 release-audit triggers."""
+    statements = []
+    monkeypatch.setattr(preview, 'k', lambda namespace, *args, input=None, **kwargs: statements.append(input) or '')
+    preview.reset_preview_runtime()
+    sql = statements[0]
+    pairs = (('endpoint_admission', 'endpoint_quarantine_release_audit'),
+             ('runtime_task_lease', 'task_quarantine_release_audit'))
+    for table, trigger in pairs:
+        disable = sql.index(f'ALTER TABLE {table} DISABLE TRIGGER {trigger};')
+        delete = sql.index(f'DELETE FROM {table};')
+        enable = sql.index(f'ALTER TABLE {table} ENABLE TRIGGER {trigger};')
+        assert disable < delete < enable < sql.index('COMMIT;')
+    assert 'system:worker' not in sql and 'system:release' not in sql
+    assert "'system:preview'" in sql and 'session_replication_role' not in sql
+    migration = (ROOT / 'ui2/service/src/main/resources/db/migration/V131__quarantine_owner_release.sql').read_text()
+    for table, trigger in pairs:
+        assert f'CREATE TRIGGER {trigger} AFTER DELETE ON {table}' in migration
+
+
+def test_masked_error_keeps_psql_raise_token_only():
+    masked = preview.masked_error('ERROR:  quarantine_release_audit_context_missing\nCONTEXT:  PL/pgSQL function x')
+    assert 'quarantine_release_audit_context_missing' in masked
+    assert 'secret_value' not in preview.masked_error('Error from server: secret_value')
+    assert 'secret_value1' not in preview.masked_error('ERROR: bad secret_value1')
+
+
 def test_preview_claim_assertion_isolates_background_jobs_under_lock(monkeypatch):
     statements = []
     monkeypatch.setattr(preview, 'load', local_load)
