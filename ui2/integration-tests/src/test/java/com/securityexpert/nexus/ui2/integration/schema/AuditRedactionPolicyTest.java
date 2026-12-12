@@ -450,6 +450,8 @@ class AuditRedactionPolicyTest {
             "event_trigger_silence_setting.silence_days", "event_trigger_silence_setting.singleton", "event_trigger_silence_setting.updated_at",
             // event_trigger_silence_setting (V386): the relay heartbeat window and the reconnect grace, two whole numbers of minutes
             "event_trigger_silence_setting.heartbeat_window_minutes", "event_trigger_silence_setting.reconnect_grace_minutes",
+            // event_trigger_silence_setting (V389): the DEGRADED lookback, one whole number of days
+            "event_trigger_silence_setting.degraded_lookback_days",
             // policy_schedule_settings (V360, V364, snapshot freshness): the singleton row; the horizon, the unused and the snapshot old thresholds in days, the stale threshold in hours, a timestamp, the opaque actor fingerprint
             "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.settings_id",
             "policy_schedule_settings.snapshot_old_days", "policy_schedule_settings.snapshot_stale_hours",

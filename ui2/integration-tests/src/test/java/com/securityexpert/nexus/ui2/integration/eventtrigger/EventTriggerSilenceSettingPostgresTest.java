@@ -22,7 +22,8 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSil
 /**
  * The silent-source notice setting (V380) and the two liveness windows (V386) on PostgreSQL: the singleton table refuses 0 and 91
  * days and a second row, the column defaults are 14 days, 15 and 5 minutes, the windows refuse 1 / 121 and 0 / 61 minutes, a write
- * is audited with the numbers in full and the reason and the actor redacted, and both migration files are repeatable.
+ * is audited with the numbers in full and the reason and the actor redacted, and both migration files are repeatable. V389 adds the
+ * DEGRADED lookback: default 7 days, 1 and 14 accepted, 0 and 15 refused, its migration file is repeatable too.
  */
 class EventTriggerSilenceSettingPostgresTest {
 
@@ -80,15 +81,16 @@ class EventTriggerSilenceSettingPostgresTest {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_silence_setting_audit")) {
             var repository = new JooqEventTriggerSilenceSettingRepository(transactions(fixture));
             assertEquals(Optional.empty(), repository.read(), "no row = the default");
-            var stored = repository.write(ADMIN, 37, 30, 2, REASON);
+            var stored = repository.write(ADMIN, 37, 30, 2, 9, REASON);
             assertEquals(37, stored.silenceDays());
             assertEquals(30, stored.heartbeatWindowMinutes());
             assertEquals(2, stored.reconnectGraceMinutes());
+            assertEquals(9, stored.degradedLookbackDays());
             assertEquals(ADMIN, stored.updatedBy());
             assertEquals(REASON, stored.reason());
             assertEquals(37, repository.read().orElseThrow().silenceDays());
             assertEquals(30, repository.read().orElseThrow().heartbeatWindowMinutes());
-            assertEquals(5, repository.write(ADMIN, 5, 30, 2, REASON).silenceDays());
+            assertEquals(5, repository.write(ADMIN, 5, 30, 2, 9, REASON).silenceDays());
 
             try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement();
                     ResultSet rows = st.executeQuery("select operation, coalesce(before_state::text, ''), coalesce(after_state::text, ''), action_id "
@@ -106,6 +108,7 @@ class EventTriggerSilenceSettingPostgresTest {
                         assertTrue(state.contains("heartbeat_window_minutes") && state.contains("30"),
                                 "the heartbeat window is audited in full: " + state);
                         assertTrue(state.contains("reconnect_grace_minutes"), "the reconnect grace is audited: " + state);
+                        assertTrue(state.contains("degraded_lookback_days"), "the DEGRADED lookback is audited in full: " + state);
                     }
                 }
                 assertEquals(2, seen, "one audit row per write");
@@ -140,14 +143,52 @@ class EventTriggerSilenceSettingPostgresTest {
     }
 
     @Test
+    void theDegradedLookbackDefaultsToSevenDaysAndRefusesValuesOutsideOneToFourteen() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_degraded_lookback_checks")) {
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute("SET LOCAL app.actor_fingerprint = 'fixture'");
+                st.execute("SET LOCAL app.action_id = 'fixture.degraded_lookback_setting'");
+                assertTrue(accepted(st, "insert into event_trigger_silence_setting(reason, updated_by) values ('fixture: the column defaults', 'f')"));
+                try (ResultSet row = st.executeQuery("select degraded_lookback_days from event_trigger_silence_setting")) {
+                    assertTrue(row.next());
+                    assertEquals(7, row.getInt(1), "the DEGRADED lookback default is the shipped 7");
+                }
+                assertFalse(accepted(st, "update event_trigger_silence_setting set degraded_lookback_days = 0"));
+                assertFalse(accepted(st, "update event_trigger_silence_setting set degraded_lookback_days = 15"));
+                assertFalse(accepted(st, "update event_trigger_silence_setting set degraded_lookback_days = NULL"));
+                assertTrue(accepted(st, "update event_trigger_silence_setting set degraded_lookback_days = 1"));
+                assertTrue(accepted(st, "update event_trigger_silence_setting set degraded_lookback_days = 14"));
+                db.rollback();
+            }
+        }
+    }
+
+    @Test
+    void theLookbackCeilingIsTheSmallestCounterRetentionTheRetentionSettingAccepts() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_degraded_lookback_ceiling")) {
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute("SET LOCAL app.actor_fingerprint = 'fixture'");
+                st.execute("SET LOCAL app.action_id = 'fixture.degraded_lookback_ceiling'");
+                // the retention setting refuses anything under 14 days, so a 14 day lookback never reaches past the kept counters
+                assertFalse(accepted(st, "insert into event_intake_counter_setting(counter_retention_days, reason, updated_by) values (13, 'fixture: below the floor', 'f')"));
+                assertTrue(accepted(st, "insert into event_intake_counter_setting(counter_retention_days, reason, updated_by) values (14, 'fixture: the smallest retention', 'f')"));
+                db.rollback();
+            }
+        }
+    }
+
+    @Test
     void aSilenceDaysOnlyWriteOfTheRowKeepsTheStoredWindows() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_liveness_window_keep")) {
             var repository = new JooqEventTriggerSilenceSettingRepository(transactions(fixture));
-            var first = repository.write(ADMIN, 14, 15, 5, REASON);
+            var first = repository.write(ADMIN, 14, 15, 5, 7, REASON);
             assertEquals(15, first.heartbeatWindowMinutes());
-            var second = repository.write(ADMIN, 20, 45, 10, REASON);
+            var second = repository.write(ADMIN, 20, 45, 10, 12, REASON);
             assertEquals(20, second.silenceDays());
             assertEquals(45, second.heartbeatWindowMinutes());
+            assertEquals(12, second.degradedLookbackDays());
             assertEquals(10, second.reconnectGraceMinutes());
             assertEquals(second, repository.read().orElseThrow());
         }
@@ -157,6 +198,19 @@ class EventTriggerSilenceSettingPostgresTest {
     void theLivenessWindowMigrationRunsTwiceInOneRolledBackTransaction() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_liveness_window_twice")) {
             String sql = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V386__event_trigger_liveness_window_settings.sql"));
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute(sql);
+                st.execute(sql);
+                db.rollback();
+            }
+        }
+    }
+
+    @Test
+    void theDegradedLookbackMigrationRunsTwiceInOneRolledBackTransaction() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_degraded_lookback_twice")) {
+            String sql = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V389__event_trigger_degraded_lookback_setting.sql"));
             try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
                 db.setAutoCommit(false);
                 st.execute(sql);

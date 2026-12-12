@@ -41,6 +41,8 @@ export interface EventTriggerStatusPanelProps {
    * `projection.masked`. Default false: an unmasked projection is refused, as the aiview-only panel always did.
    */
   readonly allowUnmasked?: boolean;
+  /** The DEGRADED lookback in days the server read the counters with (operator setting); put into the DEGRADED wording. Absent = no number is claimed. */
+  readonly degradedLookbackDays?: number | null;
   /**
    * Whether an event source exists. With a kill switch that permits the trigger but no source (or an unreadable
    * source status) the banner is neutral, never green. Default `CONFIGURED`.
@@ -98,6 +100,7 @@ export function EventTriggerStatusPanel({
   projection,
   killSwitch,
   now,
+  degradedLookbackDays,
   allowUnmasked = false,
   eventSources = "CONFIGURED",
   controlsSlot,
@@ -274,7 +277,7 @@ export function EventTriggerStatusPanel({
                   <TableBody>
                     {units.map((row, index) => {
                       const displayName = safeUnitDisplayName(row.displayName);
-                      const liveness = describeLiveness(row.livenessState);
+                      const liveness = describeLiveness(row.livenessState, degradedLookbackDays);
                       const pending = describePendingDefer(row.pendingDeferState, row.pendingStatusText);
                       const silence = describeNoChangeEvents(row);
                       const rowKey = `${row.vendor}:${row.unitKind}:${displayName}:${index}`;

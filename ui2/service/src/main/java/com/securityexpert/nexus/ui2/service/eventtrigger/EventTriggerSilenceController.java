@@ -21,7 +21,7 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
  * Operations &gt; Event trigger: after how many silent days a source gets the informational notice, and the two liveness windows of
- * an event source (relay heartbeat window, reconnect grace; V386) (PO decision record 2026-11-26 Q4; PO rule 2026-12-02 01:00).
+ * an event source (relay heartbeat window, reconnect grace; V386) and the DEGRADED lookback (V389) (PO decision record 2026-11-26 Q4; PO rule 2026-12-02 01:00).
  * {@code GET} is the status route's read action (aiview masked; the numbers are not secret) and says whether the caller may write;
  * when the stored setting cannot be read it answers the shipped defaults with {@code source = DEFAULT_UNREADABLE} instead of
  * guessing silently. {@code PUT} is {@code security_admin} only (never aiview, never a machine session), audited with the actor
@@ -42,18 +42,21 @@ public final class EventTriggerSilenceController {
             Map.entry(Refusal.SILENCE_DAYS_NOT_A_WHOLE_NUMBER.name(), "The silence day count must be a whole number of days."),
             Map.entry(Refusal.SILENCE_DAYS_BELOW_MINIMUM.name(), "The silence day count must be at least " + EventTriggerSilenceSettingsService.MIN_DAYS + " day."),
             Map.entry(Refusal.SILENCE_DAYS_ABOVE_CEILING.name(), "The silence day count must be at most " + EventTriggerSilenceSettingsService.MAX_DAYS + " days."),
-            Map.entry(Refusal.NO_SETTING_GIVEN.name(), "Name at least one of the silence day count, the heartbeat window or the reconnect grace."),
+            Map.entry(Refusal.NO_SETTING_GIVEN.name(), "Name at least one of the silence day count, the heartbeat window, the reconnect grace or the degraded lookback."),
             Map.entry(Refusal.HEARTBEAT_WINDOW_NOT_A_WHOLE_NUMBER.name(), "The heartbeat window must be a whole number of minutes."),
             Map.entry(Refusal.HEARTBEAT_WINDOW_BELOW_MINIMUM.name(), "The heartbeat window must be at least " + EventTriggerSilenceSettingsService.MIN_HEARTBEAT_MINUTES + " minutes."),
             Map.entry(Refusal.HEARTBEAT_WINDOW_ABOVE_CEILING.name(), "The heartbeat window must be at most " + EventTriggerSilenceSettingsService.MAX_HEARTBEAT_MINUTES + " minutes."),
             Map.entry(Refusal.RECONNECT_GRACE_NOT_A_WHOLE_NUMBER.name(), "The reconnect grace must be a whole number of minutes."),
             Map.entry(Refusal.RECONNECT_GRACE_BELOW_MINIMUM.name(), "The reconnect grace must be at least " + EventTriggerSilenceSettingsService.MIN_GRACE_MINUTES + " minute."),
             Map.entry(Refusal.RECONNECT_GRACE_ABOVE_CEILING.name(), "The reconnect grace must be at most " + EventTriggerSilenceSettingsService.MAX_GRACE_MINUTES + " minutes."),
+            Map.entry(Refusal.DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER.name(), "The degraded lookback must be a whole number of days."),
+            Map.entry(Refusal.DEGRADED_LOOKBACK_BELOW_MINIMUM.name(), "The degraded lookback must be at least " + EventTriggerSilenceSettingsService.MIN_LOOKBACK_DAYS + " day."),
+            Map.entry(Refusal.DEGRADED_LOOKBACK_ABOVE_CEILING.name(), "The degraded lookback must be at most " + EventTriggerSilenceSettingsService.MAX_LOOKBACK_DAYS + " days."),
             Map.entry(Refusal.REASON_TOO_SHORT.name(), "The reason must be at least 8 characters."),
             Map.entry(Refusal.REASON_TOO_LONG.name(), "The reason must be at most 500 characters."),
             Map.entry(STORE_UNAVAILABLE, "The setting store is unavailable; nothing was changed."));
 
-    private static final java.util.Set<String> SETTING_KEYS = java.util.Set.of("silence_days", "heartbeat_window_minutes", "reconnect_grace_minutes");
+    private static final java.util.Set<String> SETTING_KEYS = java.util.Set.of("silence_days", "heartbeat_window_minutes", "reconnect_grace_minutes", "degraded_lookback_days");
 
     private final EventTriggerSilenceSettingsService settings;
     private final EventTriggerWriteGuard guard;
@@ -72,7 +75,7 @@ public final class EventTriggerSilenceController {
             // The status read uses the shipped defaults when the setting cannot be read; the screen says so (source DEFAULT_UNREADABLE).
             silence = SilenceDays.unreadableDefault();
         }
-        return ok(body(silence, guard.mayWrite(request, ActionRegistry.EVENT_TRIGGER_SILENCE_SET), null, null));
+        return ok(body(silence, settings.degradedLookbackOf(silence), guard.mayWrite(request, ActionRegistry.EVENT_TRIGGER_SILENCE_SET), null, null));
     }
 
     @PutMapping("/api/v2/event-trigger/silence-days")
@@ -85,12 +88,13 @@ public final class EventTriggerSilenceController {
             return error(HttpStatus.BAD_REQUEST, BODY_INVALID);
         }
         Result result = settings.set(EventTriggerWriteGuard.actor(request), input(body, "silence_days"),
-                input(body, "heartbeat_window_minutes"), input(body, "reconnect_grace_minutes"), (String) body.get("reason"));
+                input(body, "heartbeat_window_minutes"), input(body, "reconnect_grace_minutes"), input(body, "degraded_lookback_days"),
+                (String) body.get("reason"));
         if (!result.ok()) {
             return error(result.refusal() == Refusal.STORE_UNAVAILABLE ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_REQUEST,
                     result.refusal().name());
         }
-        return ok(body(result.silence(), true, result.changed(), result.warning()));
+        return ok(body(result.silence(), settings.degradedLookbackOf(result.silence()), true, result.changed(), result.warning()));
     }
 
     /** A number the body names (even as null, which is then refused), or {@link EventTriggerSilenceSettingsService#ABSENT}. */
@@ -98,7 +102,7 @@ public final class EventTriggerSilenceController {
         return body.containsKey(key) ? body.get(key) : EventTriggerSilenceSettingsService.ABSENT;
     }
 
-    private static Map<String, Object> body(SilenceDays silence, boolean mayWrite, Boolean changed, String warning) {
+    private static Map<String, Object> body(SilenceDays silence, EffectiveDegradedLookback lookback, boolean mayWrite, Boolean changed, String warning) {
         Map<String, Object> inner = new LinkedHashMap<>();
         inner.put("silence_days", silence.days());
         inner.put("default", EventTriggerSilenceSettingsService.DEFAULT_DAYS);
@@ -115,6 +119,13 @@ public final class EventTriggerSilenceController {
         inner.put("reconnect_grace_min", EventTriggerSilenceSettingsService.MIN_GRACE_MINUTES);
         inner.put("reconnect_grace_max", EventTriggerSilenceSettingsService.MAX_GRACE_MINUTES);
         inner.put("reconnect_grace_warn_above", EventTriggerSilenceSettingsService.WARN_ABOVE_GRACE_MINUTES);
+        inner.put("degraded_lookback_days", silence.degradedLookbackDays());
+        inner.put("degraded_lookback_default", EventTriggerSilenceSettingsService.DEFAULT_LOOKBACK_DAYS);
+        inner.put("degraded_lookback_min", EventTriggerSilenceSettingsService.MIN_LOOKBACK_DAYS);
+        inner.put("degraded_lookback_max", EventTriggerSilenceSettingsService.MAX_LOOKBACK_DAYS);
+        // What the status read really uses: the stored days cut to the counter retention in force.
+        inner.put("degraded_lookback_effective_days", lookback.days());
+        inner.put("degraded_lookback_limited_by_retention", lookback.limitedByRetention());
         inner.put("source", silence.source().name());
         inner.put("updated_at", silence.updatedAt() == null ? null : silence.updatedAt().toString());
         inner.put("may_write", mayWrite);

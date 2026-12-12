@@ -126,6 +126,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__degraded_lookback_setting",
+      "category": "policy",
+      "title": "Event trigger status: the DEGRADED lookback window is an audited operator setting",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
+      "note": ""
     }
   ]
 }

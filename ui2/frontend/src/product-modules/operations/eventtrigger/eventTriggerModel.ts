@@ -137,7 +137,8 @@ const LIVENESS_META: Readonly<Record<KnownLivenessState, LivenessMeta>> = {
     label: "Degraded",
     tone: "warn",
     healthy: false,
-    wording: "Event stream degraded (dropped or unmatched frames in last 7d); see source counters.",
+    // The look-back is the operator's setting (V389); describeLiveness puts the live number in. Without one this is all it can say.
+    wording: "Event stream degraded (dropped or unmatched frames in the lookback window); see source counters.",
   },
   NOT_ENROLLED: {
     state: "NOT_ENROLLED",
@@ -174,10 +175,17 @@ export function normalizeLivenessState(raw: string | null | undefined): Liveness
 /**
  * Maps any liveness state to its §7.1 wording and chip tone, failing closed to `UNKNOWN`.
  */
-export function describeLiveness(raw: string | null | undefined): LivenessMeta {
+export function describeLiveness(raw: string | null | undefined, degradedLookbackDays?: number | null): LivenessMeta {
   const normalized = normalizeLivenessState(raw);
   if (normalized === "UNKNOWN") {
     return UNKNOWN_LIVENESS_META;
+  }
+  if (normalized === "DEGRADED" && typeof degradedLookbackDays === "number" && Number.isInteger(degradedLookbackDays) && degradedLookbackDays >= 1) {
+    // The number the server read the stored counters with, never a guess of the page's own.
+    return {
+      ...LIVENESS_META.DEGRADED,
+      wording: `Event stream degraded (dropped or unmatched frames in the last ${degradedLookbackDays} ${degradedLookbackDays === 1 ? "day" : "days"}); see source counters.`,
+    };
   }
   return LIVENESS_META[normalized];
 }

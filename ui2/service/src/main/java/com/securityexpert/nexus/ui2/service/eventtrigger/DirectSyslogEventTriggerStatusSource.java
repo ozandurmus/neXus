@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -39,7 +40,8 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProf
  *
  * <p>Read-only. A plain syslog source has no heartbeat, so its liveness is at best {@code PASSIVE_NO_HEARTBEAT} (never green);
  * the existing {@link EventSourceLivenessClassifier} turns observed drops into {@code DEGRADED}. The per-source counts are frames
- * since the pod started, kept in memory ({@code countsSinceStart}); the degraded flag covers the last 7 days: it is set when the
+ * since the pod started, kept in memory ({@code countsSinceStart}); the degraded flag covers the operator's DEGRADED lookback (7
+ * days shipped, 1 to 14, V389; read per call through the supplier given at construction): it is set when the
  * pod's own counters or the stored hourly counters ({@link EventIntakeCounterStore}) of the window carry a degrading outcome (OR,
  * never a sum: the flusher stores what memory also holds). A store that cannot be read falls back to the in-memory classification
  * and is never read as clean; with no receiver (no dedupe key) they are {@code null}, not zero. No units are tracked here (the unit
@@ -57,13 +59,11 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
     /** The reason word of a durable store that could not be read. */
     public static final String STORE_UNREADABLE = "STORE_UNREADABLE";
 
-    /** The window of the degraded flag: the last 7 days (design 7.1), counted in whole UTC hours. */
-    static final Duration DEGRADED_WINDOW = Duration.ofDays(7);
-
     private final EventIntakeReceiverService service;
     private final Clock clock;
     private final EventIntakeEventStore events;
     private final EventIntakeCounterStore counterStore;
+    private final Supplier<EffectiveDegradedLookback> degradedLookback;
 
     /** A status source with no durable event store: the durable keys are not reported. */
     public DirectSyslogEventTriggerStatusSource(EventIntakeReceiverService service, Clock clock) {
@@ -81,6 +81,18 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
      */
     public DirectSyslogEventTriggerStatusSource(
             EventIntakeReceiverService service, Clock clock, EventIntakeEventStore events, EventIntakeCounterStore counterStore) {
+        this(service, clock, events, counterStore, () -> EffectiveDegradedLookback.SHIPPED);
+    }
+
+    /**
+     * @param degradedLookback the DEGRADED lookback of this read ({@code EventTriggerSilenceSettingsService::effectiveDegradedLookback}):
+     *                         the days of stored hourly counters the degraded flag covers; it is asked once per read, so the clock is
+     *                         the only time input of the evaluation. It never throws; when it does anyway the shipped 7 days apply
+     */
+    public DirectSyslogEventTriggerStatusSource(
+            EventIntakeReceiverService service, Clock clock, EventIntakeEventStore events, EventIntakeCounterStore counterStore,
+            Supplier<EffectiveDegradedLookback> degradedLookback) {
+        this.degradedLookback = Objects.requireNonNull(degradedLookback, "degradedLookback");
         this.service = Objects.requireNonNull(service, "service");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.events = events;
@@ -94,12 +106,12 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
         List<StoredSource> storedSources = service.readSources();
         Map<String, SourceSummary> summaries = readSummaries();
         String transportWord = effectiveTransportWord();
-        Map<String, Map<String, Long>> stored7d = readStoredCounts();
+        Map<String, Map<String, Long>> storedWindow = readStoredCounts();
         for (StoredSource stored : storedSources) {
             SourceCounters counters = runtime.measuresCounters() ? runtime.countersFor(stored.sourceId()) : null;
             Map<String, Long> counts = counters == null ? null : countsByWord(counters);
             boolean degraded = (counters != null && classify(counters::count) == LivenessState.DEGRADED)
-                    || (stored7d != null && storedDegraded(stored7d.get(stored.sourceId())));
+                    || (storedWindow != null && storedDegraded(storedWindow.get(stored.sourceId())));
             rows.add(new SourceStatus(
                     stored.sourceId(),
                     stored.vendor(),
@@ -109,7 +121,7 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
                     false,
                     null,
                     ExporterHealth.NOT_MONITORED,
-                    // Degraded covers this pod's memory and the stored hourly counters of the last 7 days (the counts map stays
+                    // Degraded covers this pod's memory and the stored hourly counters of the lookback (the counts map stays
                     // since-start). A clean window proves nothing for a passive source, so it stays null, never FALSE.
                     degraded ? Boolean.TRUE : null,
                     newest(durable(summaries, stored.sourceId()), counters == null ? null : counters.lastAcceptedAt()),
@@ -218,7 +230,7 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
     }
 
     /**
-     * The stored hourly counts of the last 7 days per source id and outcome word, read once per call; {@code null} when no store is
+     * The stored hourly counts of the DEGRADED lookback per source id and outcome word, read once per call; {@code null} when no store is
      * wired or it cannot be read (the caller then keeps the in-memory classification, which is never "clean" evidence).
      */
     private Map<String, Map<String, Long>> readStoredCounts() {
@@ -227,7 +239,7 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
         }
         try {
             Instant hour = clock.instant().truncatedTo(ChronoUnit.HOURS);
-            List<HourRow> rows = counterStore.readRange(hour.minus(DEGRADED_WINDOW), hour.plus(1, ChronoUnit.HOURS));
+            List<HourRow> rows = counterStore.readRange(hour.minus(Duration.ofDays(lookbackDays())), hour.plus(1, ChronoUnit.HOURS));
             Map<String, Map<String, Long>> bySource = new LinkedHashMap<>();
             for (HourRow row : rows) {
                 // The unenrolled id and the heartbeat word never degrade an enrolled source.
@@ -243,6 +255,20 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
                     unreadable.getClass().getSimpleName());
             return null;
         }
+    }
+
+    /** The days of stored counters this read covers; the shipped 7 when the supplier fails or answers a nonsense number. */
+    private int lookbackDays() {
+        try {
+            EffectiveDegradedLookback lookback = degradedLookback.get();
+            if (lookback != null && lookback.days() >= 1) {
+                return lookback.days();
+            }
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] degraded lookback unreadable ({0}); the shipped value applies",
+                    unreadable.getClass().getSimpleName());
+        }
+        return EffectiveDegradedLookback.SHIPPED.days();
     }
 
     private boolean storedDegraded(Map<String, Long> stored) {

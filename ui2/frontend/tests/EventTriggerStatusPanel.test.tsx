@@ -129,7 +129,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
         expectedState: "DEGRADED",
         expectedLabel: "Degraded",
         expectedTone: "warn",
-        expectedWording: "Event stream degraded (dropped or unmatched frames in last 7d); see source counters.",
+        expectedWording: "Event stream degraded (dropped or unmatched frames in the lookback window); see source counters.",
         displayName: "DOM-CHARLIE-03",
       },
       {
@@ -516,5 +516,25 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
     expect(screen.queryByTestId("event-trigger-fleet-coverage")).toBeNull();
     expect(screen.queryByText("No vendor fleet coverage reported.")).toBeNull();
     expect(screen.queryByText("No event-trigger units tracked.")).toBeNull();
+  });
+
+  it("puts the live DEGRADED lookback into the DEGRADED wording of the unit table and claims no number without one", () => {
+    expect(describeLiveness("DEGRADED", 14).wording).toBe("Event stream degraded (dropped or unmatched frames in the last 14 days); see source counters.");
+    expect(describeLiveness("DEGRADED", 1).wording).toBe("Event stream degraded (dropped or unmatched frames in the last 1 day); see source counters.");
+    for (const bad of [undefined, null, 0, -3, 2.5, Number.NaN]) {
+      expect(describeLiveness("DEGRADED", bad).wording).toContain("in the lookback window");
+      expect(describeLiveness("DEGRADED", bad).wording).not.toMatch(/\d/);
+    }
+    // another state never carries the number
+    expect(describeLiveness("HEARTBEAT_OK", 14).wording).toBe("Relay heartbeat healthy.");
+    render(
+      <EventTriggerStatusPanel
+        projection={makeProjection({ units: [makeRow({ livenessState: "DEGRADED", livenessHealthy: false })], fleetCoverageByVendor: {} })}
+        killSwitch={ACTIVE_KILL_SWITCH}
+        degradedLookbackDays={3}
+        now={NOW}
+      />,
+    );
+    expect(screen.getByTestId("event-trigger-row-0")).toHaveTextContent("frames in the last 3 days");
   });
 });

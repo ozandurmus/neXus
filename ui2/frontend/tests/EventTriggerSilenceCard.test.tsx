@@ -13,6 +13,7 @@ import {
 } from "../src/product-modules/operations/eventtrigger/eventTriggerModel";
 import {
   changedNumbers,
+  degradedLookbackProblem,
   draftOf,
   heartbeatWindowProblem,
   reconnectGraceProblem,
@@ -39,6 +40,8 @@ function setting(over: Record<string, unknown> = {}) {
     silence_days: 14, default: 14, min: 1, max: 90, warn_above: 30,
     heartbeat_window_minutes: 15, heartbeat_window_default: 15, heartbeat_window_min: 2, heartbeat_window_max: 120, heartbeat_window_warn_above: 60,
     reconnect_grace_minutes: 5, reconnect_grace_default: 5, reconnect_grace_min: 1, reconnect_grace_max: 60, reconnect_grace_warn_above: 30,
+    degraded_lookback_days: 7, degraded_lookback_default: 7, degraded_lookback_min: 1, degraded_lookback_max: 14,
+    degraded_lookback_effective_days: 7, degraded_lookback_limited_by_retention: false,
     source: "DEFAULT", updated_at: null, may_write: false, ...over,
   };
 }
@@ -264,14 +267,15 @@ describe("Event trigger settings card: the two liveness windows", () => {
     expect(server.puts()).toHaveLength(0);
   });
 
-  it("'Use the shipped values' resets all three numbers", async () => {
-    stubServer([ok(setting({ may_write: true, silence_days: 40, heartbeat_window_minutes: 45, reconnect_grace_minutes: 20, source: "STORED", updated_at: "2026-12-04T10:00:00Z" }))]);
+  it("'Use the shipped values' resets all four numbers", async () => {
+    stubServer([ok(setting({ may_write: true, silence_days: 40, heartbeat_window_minutes: 45, reconnect_grace_minutes: 20, degraded_lookback_days: 12, source: "STORED", updated_at: "2026-12-04T10:00:00Z" }))]);
     mount();
     await openEditor();
     fireEvent.click(screen.getByRole("button", { name: "Use the shipped values" }));
     expect((screen.getByLabelText(/Days without a policy-install event/) as HTMLInputElement).value).toBe("14");
     expect((screen.getByLabelText(/Relay heartbeat window/) as HTMLInputElement).value).toBe("15");
     expect((screen.getByLabelText(/Reconnect grace/) as HTMLInputElement).value).toBe("5");
+    expect((screen.getByLabelText(/Degraded lookback/) as HTMLInputElement).value).toBe("7");
   });
 
   it("shows the server's closed refusal of a window and leaves the dialog open", async () => {
@@ -316,7 +320,7 @@ describe("silence model", () => {
     expect(silenceFieldsProblem({ ...draft, heartbeat: "30" }, read)).toBeNull();
     expect(silenceFieldsProblem({ ...draft, grace: "2" }, read)).toBeNull();
     expect(changedNumbers({ ...draft, heartbeat: "30" }, read)).toEqual({ heartbeat_window_minutes: 30 });
-    expect(changedNumbers({ days: "20", heartbeat: "30", grace: "2" }, read))
+    expect(changedNumbers({ days: "20", heartbeat: "30", grace: "2", lookback: "7" }, read))
       .toEqual({ silence_days: 20, heartbeat_window_minutes: 30, reconnect_grace_minutes: 2 });
   });
 
@@ -363,5 +367,93 @@ describe("the notice tooltip follows the server's threshold", () => {
     expect(screen.getByTestId("no-change-events-info")).toHaveAttribute("title", "NO_CHANGE_EVENTS_N_DAYS (after 10 days)");
     rerender(<EventTriggerStatusPanel projection={projection()} killSwitch={KILL_SWITCH} now={NOW} />);
     expect(screen.getByTestId("no-change-events-info")).toHaveAttribute("title", "NO_CHANGE_EVENTS_N_DAYS");
+  });
+});
+
+describe("Event trigger settings card: the DEGRADED lookback", () => {
+  it("shows the lookback with its shipped value and bounds, and says what it decides", async () => {
+    stubServer([ok(setting())]);
+    mount();
+    await screen.findByTestId("silence-value");
+    expect(screen.getByTestId("lookback-value")).toHaveTextContent("Degraded lookback 7 days");
+    expect(screen.getByTestId("lookback-facts")).toHaveTextContent("Shipped value 7 days; allowed 1 to 14 days.");
+    expect(screen.getByTestId("lookback-caption")).toHaveTextContent("show the source as degraded in the Sources table");
+    expect(screen.queryByTestId("lookback-limited")).toBeNull();
+  });
+
+  it("says 'lookback limited by counter retention' with the days the status read really uses", async () => {
+    stubServer([ok(setting({ degraded_lookback_days: 14, degraded_lookback_effective_days: 10, degraded_lookback_limited_by_retention: true,
+      source: "STORED", updated_at: "2026-12-05T11:00:00Z" }))]);
+    mount();
+    expect(await screen.findByTestId("lookback-limited")).toHaveTextContent("Lookback limited by counter retention. The status read uses 10 days.");
+    expect(screen.getByTestId("lookback-value")).toHaveTextContent("Degraded lookback 14 days");
+  });
+
+  it("shows a one day lookback in the singular and the unreadable fallback in words", async () => {
+    stubServer([ok(setting({ degraded_lookback_days: 1, degraded_lookback_effective_days: 1, source: "DEFAULT_UNREADABLE" }))]);
+    mount();
+    expect(await screen.findByTestId("lookback-value")).toHaveTextContent("Degraded lookback 1 day");
+    expect(screen.getByTestId("silence-unreadable")).toHaveTextContent("default in use (setting unreadable)");
+  });
+
+  it("sends only the changed lookback with the reason and re-reads", async () => {
+    const after = setting({ degraded_lookback_days: 3, degraded_lookback_effective_days: 3, source: "STORED", may_write: true, updated_at: "2026-12-05T12:00:00Z" });
+    const server = stubServer([ok(setting({ may_write: true })), ok(after)], { status: 200, body: { silence_setting: after, changed: true } });
+    mount();
+    await openEditor();
+    fireEvent.change(screen.getByLabelText(/Degraded lookback/), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: REASON } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.puts()).toHaveLength(1));
+    expect(server.puts()[0].body).toEqual({ degraded_lookback_days: 3, reason: REASON });
+    await waitFor(() => expect(screen.getByTestId("lookback-value")).toHaveTextContent("Degraded lookback 3 days"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("validates the lookback against the server's bounds with the stated words and blocks saving", async () => {
+    const server = stubServer([ok(setting({ may_write: true }))]);
+    mount();
+    await openEditor();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: REASON } });
+    const lookback = screen.getByLabelText(/Degraded lookback/);
+    fireEvent.change(lookback, { target: { value: "15" } });
+    expect(screen.getByTestId("save-blocked-reason")).toHaveTextContent("At most 14 days.");
+    fireEvent.change(lookback, { target: { value: "0" } });
+    expect(screen.getByTestId("save-blocked-reason")).toHaveTextContent("At least 1 day.");
+    fireEvent.change(lookback, { target: { value: "a week" } });
+    expect(screen.getByTestId("save-blocked-reason")).toHaveTextContent("whole number of days from 1 to 14");
+    fireEvent.change(lookback, { target: { value: "7" } });
+    expect(screen.getByTestId("save-blocked-reason")).toHaveTextContent("Change the value.");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(lookback, { target: { value: "14" } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(server.puts()).toHaveLength(0);
+  });
+
+  it("shows the server's closed refusal of the lookback and leaves the dialog open", async () => {
+    stubServer([ok(setting({ may_write: true }))],
+      { status: 400, body: { code: "DEGRADED_LOOKBACK_ABOVE_CEILING", message: "The degraded lookback must be at most 14 days." } });
+    mount();
+    await openEditor();
+    fireEvent.change(screen.getByLabelText(/Degraded lookback/), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: REASON } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const failure = await screen.findByTestId("write-failure");
+    expect(failure).toHaveTextContent("DEGRADED_LOOKBACK_ABOVE_CEILING");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("is read-only text without may_write and the model refuses an answer without the lookback", () => {
+    const read = readSilenceSetting({ silence_setting: setting() })!;
+    expect(degradedLookbackProblem("1", read)).toBeNull();
+    expect(degradedLookbackProblem("14", read)).toBeNull();
+    expect(degradedLookbackProblem("15", read)).toContain("At most 14");
+    expect(degradedLookbackProblem("0", read)).toContain("At least 1");
+    expect(changedNumbers({ ...draftOf(read), lookback: "3" }, read)).toEqual({ degraded_lookback_days: 3 });
+    expect(readSilenceSetting({ silence_setting: { ...setting(), degraded_lookback_days: undefined } })).toBeNull();
+    expect(readSilenceSetting({ silence_setting: { ...setting(), degraded_lookback_days: 0 } })).toBeNull();
+    expect(readSilenceSetting({ silence_setting: { ...setting(), degraded_lookback_limited_by_retention: "no" } })).toBeNull();
   });
 });

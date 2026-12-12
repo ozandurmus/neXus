@@ -35,4 +35,18 @@ class EventLivenessWindowsTest {
         assertThrows(IllegalArgumentException.class, () -> new EventLivenessWindows(121, 5));
         assertThrows(IllegalArgumentException.class, () -> new EventLivenessWindows(15, 61));
     }
+
+    @Test
+    void theShippedDegradedLookbackIsSevenDaysAndTheRangeIsOneToFourteen() {
+        assertEquals(7, EventLivenessWindows.SHIPPED_DEGRADED_LOOKBACK_DAYS);
+        assertEquals(Duration.ofDays(7), EventLivenessWindows.SHIPPED.degradedLookback());
+        assertEquals(7, new EventLivenessWindows(30, 2).degradedLookbackDays(), "a two-number window keeps the shipped lookback");
+        assertTrue(EventLivenessWindows.degradedLookbackInRange(1));
+        assertTrue(EventLivenessWindows.degradedLookbackInRange(14));
+        assertFalse(EventLivenessWindows.degradedLookbackInRange(0));
+        assertFalse(EventLivenessWindows.degradedLookbackInRange(15));
+        assertEquals(Duration.ofDays(14), new EventLivenessWindows(15, 5, 14).degradedLookback());
+        assertThrows(IllegalArgumentException.class, () -> new EventLivenessWindows(15, 5, 0));
+        assertThrows(IllegalArgumentException.class, () -> new EventLivenessWindows(15, 5, 15));
+    }
 }

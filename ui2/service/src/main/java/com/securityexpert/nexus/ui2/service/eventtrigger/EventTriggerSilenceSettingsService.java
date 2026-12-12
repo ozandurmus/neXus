@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.IntSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -25,6 +26,11 @@ import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSilenceDays;
  * both defaults in {@link EventLivenessWindows}. A write names the numbers it changes; one it leaves out stays as stored.
  * {@link #effectiveWindows()} is what the status read uses and says when the shipped default applies because the store could not
  * be read.</p>
+ *
+ * <p>Since V389 the same row holds the DEGRADED lookback ({@value #MIN_LOOKBACK_DAYS} to {@value #MAX_LOOKBACK_DAYS} days, default
+ * {@value #DEFAULT_LOOKBACK_DAYS}): how far back the stored hourly receiver counters are read for the {@code DEGRADED} flag. The
+ * ceiling is the smallest counter retention the retention setting accepts, and {@link #effectiveDegradedLookback()} clamps to the
+ * retention in force anyway.</p>
  *
  * <p>Both directions are allowed: the value only changes an informational line and never starts or stops a collection
  * (PO 2026-11-18 "warn, do not refuse"). A value above {@value #WARN_ABOVE_DAYS} carries a plain warning that a longer value
@@ -53,6 +59,9 @@ public final class EventTriggerSilenceSettingsService {
     public static final int WARN_ABOVE_HEARTBEAT_MINUTES = 60;
     /** A reconnect grace above this answers with a plain warning (a longer grace hides a lost session for longer); it never refuses. */
     public static final int WARN_ABOVE_GRACE_MINUTES = 30;
+    public static final int DEFAULT_LOOKBACK_DAYS = EventLivenessWindows.SHIPPED_DEGRADED_LOOKBACK_DAYS;
+    public static final int MIN_LOOKBACK_DAYS = EventLivenessWindows.MIN_DEGRADED_LOOKBACK_DAYS;
+    public static final int MAX_LOOKBACK_DAYS = EventLivenessWindows.MAX_DEGRADED_LOOKBACK_DAYS;
     public static final int REASON_MIN = 8;
     public static final int REASON_MAX = 500;
     public static final int CACHE_SECONDS = 60;
@@ -81,6 +90,9 @@ public final class EventTriggerSilenceSettingsService {
         RECONNECT_GRACE_NOT_A_WHOLE_NUMBER,
         RECONNECT_GRACE_BELOW_MINIMUM,
         RECONNECT_GRACE_ABOVE_CEILING,
+        DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER,
+        DEGRADED_LOOKBACK_BELOW_MINIMUM,
+        DEGRADED_LOOKBACK_ABOVE_CEILING,
         REASON_TOO_SHORT,
         REASON_TOO_LONG,
         STORE_UNAVAILABLE
@@ -94,14 +106,20 @@ public final class EventTriggerSilenceSettingsService {
     }
 
     /**
-     * The effective numbers: the day count and the two liveness windows; {@code updatedAt} is null unless {@link Source#STORED}.
+     * The effective numbers: the day count, the two liveness windows and the DEGRADED lookback; {@code updatedAt} is null unless {@link Source#STORED}.
      * (The record keeps its name from before V386, when the day count was the only number.)
      */
-    public record SilenceDays(int days, int heartbeatWindowMinutes, int reconnectGraceMinutes, Source source, Instant updatedAt) {
+    public record SilenceDays(int days, int heartbeatWindowMinutes, int reconnectGraceMinutes, int degradedLookbackDays, Source source,
+            Instant updatedAt) {
 
-        /** The day count with the shipped liveness windows. */
+        /** The day count with the shipped liveness windows and the shipped lookback. */
         public SilenceDays(int days, Source source, Instant updatedAt) {
-            this(days, DEFAULT_HEARTBEAT_MINUTES, DEFAULT_GRACE_MINUTES, source, updatedAt);
+            this(days, DEFAULT_HEARTBEAT_MINUTES, DEFAULT_GRACE_MINUTES, DEFAULT_LOOKBACK_DAYS, source, updatedAt);
+        }
+
+        /** The day count and the liveness windows with the shipped lookback. */
+        public SilenceDays(int days, int heartbeatWindowMinutes, int reconnectGraceMinutes, Source source, Instant updatedAt) {
+            this(days, heartbeatWindowMinutes, reconnectGraceMinutes, DEFAULT_LOOKBACK_DAYS, source, updatedAt);
         }
 
         static SilenceDays unreadableDefault() {
@@ -109,7 +127,7 @@ public final class EventTriggerSilenceSettingsService {
         }
 
         public EventLivenessWindows windows() {
-            return new EventLivenessWindows(heartbeatWindowMinutes, reconnectGraceMinutes);
+            return new EventLivenessWindows(heartbeatWindowMinutes, reconnectGraceMinutes, degradedLookbackDays);
         }
     }
 
@@ -129,13 +147,46 @@ public final class EventTriggerSilenceSettingsService {
 
     private final EventTriggerSilenceSettingStore store;
     private final Clock clock;
+    private final IntSupplier counterRetentionDays;
 
     private volatile SilenceDays cached;
     private volatile Instant cachedAt;
 
+    /** A service whose lookback is clamped to the smallest counter retention the retention setting accepts. */
     public EventTriggerSilenceSettingsService(EventTriggerSilenceSettingStore store, Clock clock) {
+        this(store, clock, () -> EventIntakeCounterSettingsService.MIN_DAYS);
+    }
+
+    /**
+     * @param counterRetentionDays the effective counter retention in days ({@code EventIntakeCounterSettingsService::effectiveDays});
+     *                             it never throws and falls back to its default; when it throws anyway the smallest accepted
+     *                             retention applies, so the lookback is never read past counters that may not be kept
+     */
+    public EventTriggerSilenceSettingsService(EventTriggerSilenceSettingStore store, Clock clock, IntSupplier counterRetentionDays) {
         this.store = Objects.requireNonNull(store, "store");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.counterRetentionDays = Objects.requireNonNull(counterRetentionDays, "counterRetentionDays");
+    }
+
+    /**
+     * The DEGRADED lookback the status read uses now: the stored days, cut to the effective counter retention (and saying so), the
+     * shipped 7 days flagged unreadable when the store could not be read. Never throws.
+     */
+    public EffectiveDegradedLookback effectiveDegradedLookback() {
+        return degradedLookbackOf(effective());
+    }
+
+    /** The lookback of the given numbers against the counter retention in force now; see {@link #effectiveDegradedLookback()}. Never throws. */
+    public EffectiveDegradedLookback degradedLookbackOf(SilenceDays current) {
+        int retention;
+        try {
+            retention = counterRetentionDays.getAsInt();
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_SILENCE_SETTING] the counter retention could not be read ({0}); the smallest accepted retention applies",
+                    unreadable.getClass().getSimpleName());
+            retention = EventIntakeCounterSettingsService.MIN_DAYS;
+        }
+        return EffectiveDegradedLookback.of(current.degradedLookbackDays(), retention, current.source() == Source.DEFAULT_UNREADABLE);
     }
 
     /** The day count the status read uses now; the default when the store cannot be read. Never throws. */
@@ -165,8 +216,8 @@ public final class EventTriggerSilenceSettingsService {
             cachedAt = now;
             return fresh;
         } catch (RuntimeException unreadable) {
-            LOG.log(Level.WARNING, "[EVENT_TRIGGER_SILENCE_SETTING] the stored settings could not be read ({0}); the defaults of {1} days, {2} and {3} minutes apply",
-                    new Object[] {unreadable.getClass().getSimpleName(), DEFAULT_DAYS, DEFAULT_HEARTBEAT_MINUTES, DEFAULT_GRACE_MINUTES});
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_SILENCE_SETTING] the stored settings could not be read ({0}); the defaults of {1} days, {2} and {3} minutes and a {4} day lookback apply",
+                    new Object[] {unreadable.getClass().getSimpleName(), DEFAULT_DAYS, DEFAULT_HEARTBEAT_MINUTES, DEFAULT_GRACE_MINUTES, DEFAULT_LOOKBACK_DAYS});
             return SilenceDays.unreadableDefault();
         }
     }
@@ -176,9 +227,14 @@ public final class EventTriggerSilenceSettingsService {
         return toSilence(store.read());
     }
 
-    /** Stores the day count only (the liveness windows stay as stored); see {@link #set(String, Object, Object, Object, String)}. */
+    /** Stores the day count only (the other numbers stay as stored); see {@link #set(String, Object, Object, Object, Object, String)}. */
     public Result set(String actorFingerprint, Object daysInput, String reasonInput) {
-        return set(actorFingerprint, daysInput, ABSENT, ABSENT, reasonInput);
+        return set(actorFingerprint, daysInput, ABSENT, ABSENT, ABSENT, reasonInput);
+    }
+
+    /** Stores the day count and the liveness windows (the lookback stays as stored). */
+    public Result set(String actorFingerprint, Object daysInput, Object heartbeatInput, Object graceInput, String reasonInput) {
+        return set(actorFingerprint, daysInput, heartbeatInput, graceInput, ABSENT, reasonInput);
     }
 
     /**
@@ -187,8 +243,9 @@ public final class EventTriggerSilenceSettingsService {
      * number is {@link Refusal#NO_SETTING_GIVEN}. The same values as the stored ones change nothing and are not audited. A value
      * above a warning line stores and answers with a plain warning (PO 2026-11-18: warn, do not refuse).
      */
-    public Result set(String actorFingerprint, Object daysInput, Object heartbeatInput, Object graceInput, String reasonInput) {
-        if (daysInput == ABSENT && heartbeatInput == ABSENT && graceInput == ABSENT) return Result.refused(Refusal.NO_SETTING_GIVEN);
+    public Result set(String actorFingerprint, Object daysInput, Object heartbeatInput, Object graceInput, Object lookbackInput,
+            String reasonInput) {
+        if (daysInput == ABSENT && heartbeatInput == ABSENT && graceInput == ABSENT && lookbackInput == ABSENT) return Result.refused(Refusal.NO_SETTING_GIVEN);
         Integer days = null;
         if (daysInput != ABSENT) {
             days = wholeNumber(daysInput);
@@ -210,6 +267,13 @@ public final class EventTriggerSilenceSettingsService {
             if (grace < MIN_GRACE_MINUTES) return Result.refused(Refusal.RECONNECT_GRACE_BELOW_MINIMUM);
             if (grace > MAX_GRACE_MINUTES) return Result.refused(Refusal.RECONNECT_GRACE_ABOVE_CEILING);
         }
+        Integer lookback = null;
+        if (lookbackInput != ABSENT) {
+            lookback = wholeNumber(lookbackInput);
+            if (lookback == null) return Result.refused(Refusal.DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER);
+            if (lookback < MIN_LOOKBACK_DAYS) return Result.refused(Refusal.DEGRADED_LOOKBACK_BELOW_MINIMUM);
+            if (lookback > MAX_LOOKBACK_DAYS) return Result.refused(Refusal.DEGRADED_LOOKBACK_ABOVE_CEILING);
+        }
         int length = reasonInput == null ? 0 : reasonInput.strip().length();
         if (length < REASON_MIN) return Result.refused(Refusal.REASON_TOO_SHORT);
         if (length > REASON_MAX) return Result.refused(Refusal.REASON_TOO_LONG);
@@ -218,13 +282,14 @@ public final class EventTriggerSilenceSettingsService {
             int newDays = days != null ? days : before.days();
             int newHeartbeat = heartbeat != null ? heartbeat : before.heartbeatWindowMinutes();
             int newGrace = grace != null ? grace : before.reconnectGraceMinutes();
+            int newLookback = lookback != null ? lookback : before.degradedLookbackDays();
             String warning = warning(newDays, newHeartbeat, newGrace);
             if (before.days() == newDays && before.heartbeatWindowMinutes() == newHeartbeat
-                    && before.reconnectGraceMinutes() == newGrace) {
+                    && before.reconnectGraceMinutes() == newGrace && before.degradedLookbackDays() == newLookback) {
                 return new Result(before, false, warning, null);
             }
             SilenceDays after = toSilence(Optional.of(
-                    store.write(actorFingerprint, newDays, newHeartbeat, newGrace, reasonInput.strip())));
+                    store.write(actorFingerprint, newDays, newHeartbeat, newGrace, newLookback, reasonInput.strip())));
             cached = after;
             cachedAt = clock.instant();
             return new Result(after, true, warning, null);
@@ -245,8 +310,8 @@ public final class EventTriggerSilenceSettingsService {
     private static SilenceDays toSilence(Optional<SettingRow> row) {
         if (row.isEmpty()) return new SilenceDays(DEFAULT_DAYS, Source.DEFAULT, null);
         SettingRow stored = row.get();
-        return new SilenceDays(stored.silenceDays(), stored.heartbeatWindowMinutes(), stored.reconnectGraceMinutes(), Source.STORED,
-                stored.updatedAt());
+        return new SilenceDays(stored.silenceDays(), stored.heartbeatWindowMinutes(), stored.reconnectGraceMinutes(),
+                stored.degradedLookbackDays(), Source.STORED, stored.updatedAt());
     }
 
     /** A whole number from a JSON number or from digit text; null for anything else (null, a fraction, a boolean, other text). */

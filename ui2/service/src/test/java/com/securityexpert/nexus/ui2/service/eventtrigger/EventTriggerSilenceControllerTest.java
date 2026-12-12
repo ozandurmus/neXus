@@ -44,13 +44,16 @@ class EventTriggerSilenceControllerTest {
     private final InMemoryEventTriggerSilenceSettingStore store = new InMemoryEventTriggerSilenceSettingStore();
 
     private EventTriggerSilenceController controller(boolean securityAdmin) {
+        return new EventTriggerSilenceController(new EventTriggerSilenceSettingsService(store, CLOCK), guard(securityAdmin));
+    }
+
+    private static EventTriggerWriteGuard guard(boolean securityAdmin) {
         var rbac = mock(RbacEvaluator.class);
         var permitted = new RbacEvaluator.Decision(AuthzOutcome.PERMITTED, Optional.empty(), Optional.empty(), Optional.empty());
         var denied = new RbacEvaluator.Decision(AuthzOutcome.DENIED, Optional.empty(), Optional.empty(), Optional.empty());
         when(rbac.evaluateAny(anyString(), anySet(), any())).thenAnswer(call ->
                 securityAdmin && ((Set<?>) call.getArgument(1)).contains(RoleToken.SECURITY_ADMIN) ? permitted : denied);
-        return new EventTriggerSilenceController(new EventTriggerSilenceSettingsService(store, CLOCK),
-                new EventTriggerWriteGuard(new ActionRegistry(), rbac, CLOCK));
+        return new EventTriggerWriteGuard(new ActionRegistry(), rbac, CLOCK);
     }
 
     private static MockHttpServletRequest request(boolean aiview, boolean signedIn) {
@@ -91,6 +94,8 @@ class EventTriggerSilenceControllerTest {
         assertEquals(List.of("silence_days", "default", "min", "max", "warn_above",
                 "heartbeat_window_minutes", "heartbeat_window_default", "heartbeat_window_min", "heartbeat_window_max", "heartbeat_window_warn_above",
                 "reconnect_grace_minutes", "reconnect_grace_default", "reconnect_grace_min", "reconnect_grace_max", "reconnect_grace_warn_above",
+                "degraded_lookback_days", "degraded_lookback_default", "degraded_lookback_min", "degraded_lookback_max",
+                "degraded_lookback_effective_days", "degraded_lookback_limited_by_retention",
                 "source", "updated_at", "may_write"), List.copyOf(inner(asAdmin).keySet()));
         assertEquals(15, inner(asAdmin).get("heartbeat_window_minutes"));
         assertEquals(15, inner(asAdmin).get("heartbeat_window_default"));
@@ -157,7 +162,7 @@ class EventTriggerSilenceControllerTest {
         assertEquals("STORED", inner(response).get("source"));
         assertEquals(true, response.getBody().get("changed"));
         assertFalse(response.getBody().containsKey("warning"));
-        assertEquals(List.of("14/30/10"), store.numbers);
+        assertEquals(List.of("14/30/10/7"), store.numbers);
         assertEquals(1, store.writes.size());
     }
 
@@ -264,5 +269,60 @@ class EventTriggerSilenceControllerTest {
     void theWriteActionIsSecurityAdminOnly() {
         var action = new ActionRegistry().find(ActionRegistry.EVENT_TRIGGER_SILENCE_SET).orElseThrow();
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN), action.requiredRoleTokens());
+    }
+
+    @Test
+    void theReadAnswersTheDegradedLookbackItsLimitsAndWhatTheStatusReadReallyUses() {
+        var response = controller(true).read(admin());
+        assertEquals(7, inner(response).get("degraded_lookback_days"));
+        assertEquals(7, inner(response).get("degraded_lookback_default"));
+        assertEquals(1, inner(response).get("degraded_lookback_min"));
+        assertEquals(14, inner(response).get("degraded_lookback_max"));
+        assertEquals(7, inner(response).get("degraded_lookback_effective_days"));
+        assertEquals(false, inner(response).get("degraded_lookback_limited_by_retention"));
+        store.row = new SettingRow(14, 15, 5, 14, REASON, "actor-synthetic", Instant.parse("2026-12-04T08:00:00Z"));
+        var cut = new EventTriggerSilenceController(new EventTriggerSilenceSettingsService(store, CLOCK, () -> 10), guard(true))
+                .read(admin());
+        assertEquals(14, inner(cut).get("degraded_lookback_days"), "the stored number is shown as stored");
+        assertEquals(10, inner(cut).get("degraded_lookback_effective_days"));
+        assertEquals(true, inner(cut).get("degraded_lookback_limited_by_retention"));
+        store.failReads = true;
+        var unreadable = controller(true).read(admin());
+        assertEquals("DEFAULT_UNREADABLE", inner(unreadable).get("source"));
+        assertEquals(7, inner(unreadable).get("degraded_lookback_days"));
+    }
+
+    @Test
+    void aSecurityAdminChangesTheDegradedLookbackAloneAndTheWriteIsAuditedOnce() {
+        var response = controller(true).set(map("degraded_lookback_days", 14, "reason", REASON), admin());
+        assertEquals(200, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        assertEquals(14, inner(response).get("degraded_lookback_days"));
+        assertEquals(14, inner(response).get("silence_days"), "a number the body leaves out stays");
+        assertEquals(15, inner(response).get("heartbeat_window_minutes"));
+        assertEquals(true, response.getBody().get("changed"));
+        assertFalse(response.getBody().containsKey("warning"));
+        assertEquals(List.of("14/15/5/14"), store.numbers);
+        assertEquals(1, store.writes.size());
+        assertEquals(false, controller(true).set(map("degraded_lookback_days", 14, "reason", REASON), admin()).getBody().get("changed"));
+        assertEquals(1, store.writes.size(), "the same value audits nothing");
+    }
+
+    @Test
+    void anOutOfRangeDegradedLookbackIsAClosedRefusalThatWritesNoAuditRow() {
+        var admin = controller(true);
+        assertRefusal(admin.set(map("degraded_lookback_days", 0, "reason", REASON), admin()), 400, "DEGRADED_LOOKBACK_BELOW_MINIMUM");
+        assertRefusal(admin.set(map("degraded_lookback_days", 15, "reason", REASON), admin()), 400, "DEGRADED_LOOKBACK_ABOVE_CEILING");
+        assertRefusal(admin.set(map("degraded_lookback_days", MARKER, "reason", REASON), admin()), 400, "DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER");
+        assertRefusal(admin.set(map("degraded_lookback_days", 2.5, "reason", REASON), admin()), 400, "DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER");
+        assertRefusal(admin.set(map("degraded_lookback_days", null, "reason", REASON), admin()), 400, "DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER");
+        assertEquals(List.of(), store.writes);
+    }
+
+    @Test
+    void aViewerAndTheMaskedPersonaCannotWriteTheDegradedLookback() {
+        var body = map("degraded_lookback_days", 3, "reason", REASON);
+        assertRefusal(controller(false).set(body, admin()), 403, "EVENT_TRIGGER_NOT_PERMITTED");
+        assertRefusal(controller(true).set(body, request(true, true)), 403, "EVENT_TRIGGER_NOT_PERMITTED");
+        assertTrue(store.writes.isEmpty());
     }
 }

@@ -17,6 +17,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -32,7 +33,8 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSourc
 /**
  * The degraded flag of a direct-feed source reads the stored hourly counters of the last 7 days as well as this pod's memory
  * (design 7.1): a degrading outcome stored two days ago still reads degraded on a freshly started pod, an old or unrelated row does
- * not, and an unreadable store is never read as clean.
+ * not, and an unreadable store is never read as clean. The number of days is the operator's DEGRADED lookback (V389; 7 shipped):
+ * the tests of the other lookbacks read it through the supplier of the status source. Time is the fixed clock.
  */
 class DirectSyslogDegradedSevenDaysTest {
 
@@ -85,6 +87,11 @@ class DirectSyslogDegradedSevenDaysTest {
     private EventIntakeReceiverService service;
 
     private DirectSyslogEventTriggerStatusSource source(EventIntakeCounterStore store, String... sourceIds) {
+        return source(store, () -> EffectiveDegradedLookback.SHIPPED, sourceIds);
+    }
+
+    private DirectSyslogEventTriggerStatusSource source(
+            EventIntakeCounterStore store, Supplier<EffectiveDegradedLookback> lookback, String... sourceIds) {
         byte[] key = new byte[32];
         new SecureRandom().nextBytes(key);
         runtime = DirectSyslogReceiverRuntime.create(CLOCK, key, new InMemoryCountingIntakeSink(), InetAddress.getLoopbackAddress());
@@ -99,7 +106,7 @@ class DirectSyslogDegradedSevenDaysTest {
             n++;
         }
         service.sync();
-        return new DirectSyslogEventTriggerStatusSource(service, CLOCK, null, store);
+        return new DirectSyslogEventTriggerStatusSource(service, CLOCK, null, store, lookback);
     }
 
     private static EventIntakeCounterStore.HourRow row(Instant hour, String sourceId, String outcome, long count) {
@@ -200,6 +207,62 @@ class DirectSyslogDegradedSevenDaysTest {
         assertEquals(Boolean.TRUE, of(all, "cp-src-3").degradedLast7d());
         statusSource.sources();
         assertEquals(2, counters.reads);
+    }
+
+    private static Supplier<EffectiveDegradedLookback> lookback(int days) {
+        return () -> EffectiveDegradedLookback.of(days, 90, false);
+    }
+
+    private static Boolean degraded(DirectSyslogEventTriggerStatusSource statusSource) {
+        return statusSource.sources().get(0).degradedLast7d();
+    }
+
+    @Test
+    void aDroppedFrameHourFiveDaysAgoDegradesWithLookbackSevenAndFourteenAndNotWithThree() {
+        counters.rows.add(row(HOUR.minus(Duration.ofDays(5)), SOURCE, "RATE_LIMITED_SOURCE", 2));
+        assertEquals(Boolean.TRUE, degraded(source(counters, lookback(7), SOURCE)));
+        assertEquals(Boolean.TRUE, degraded(source(counters, lookback(14), SOURCE)));
+        assertNull(degraded(source(counters, lookback(3), SOURCE)), "a quiet source reads healthy sooner with a short lookback; never FALSE");
+        assertEquals("DEGRADED",
+                EventSourceLiveness.derive(source(counters, lookback(14), SOURCE).sources().get(0), NOW),
+                "the liveness state follows the flag");
+    }
+
+    @Test
+    void anHourTenDaysAgoDegradesOnlyWithLookbackFourteen() {
+        counters.rows.add(row(HOUR.minus(Duration.ofDays(10)), SOURCE, "OVERSIZE", 1));
+        assertNull(degraded(source(counters, lookback(7), SOURCE)));
+        assertNull(degraded(source(counters, lookback(9), SOURCE)));
+        assertEquals(Boolean.TRUE, degraded(source(counters, lookback(14), SOURCE)));
+    }
+
+    @Test
+    void theWindowEdgeFollowsTheLookbackInWholeUtcHours() {
+        counters.rows.add(row(HOUR.minus(Duration.ofDays(3)).minus(Duration.ofHours(1)), SOURCE, "QUEUE_FULL", 1));
+        assertNull(degraded(source(counters, lookback(3), SOURCE)), "the hour before a three day window");
+        counters.rows.add(row(HOUR.minus(Duration.ofDays(3)), SOURCE, "QUEUE_FULL", 1));
+        assertEquals(Boolean.TRUE, degraded(source(counters, lookback(3), SOURCE)), "the first hour of a three day window");
+    }
+
+    @Test
+    void aLookbackCutByTheCounterRetentionReadsOnlyTheKeptDays() {
+        counters.rows.add(row(HOUR.minus(Duration.ofDays(12)), SOURCE, "FRAMING_ERROR", 1));
+        Supplier<EffectiveDegradedLookback> cut = () -> EffectiveDegradedLookback.of(14, 10, false);
+        assertEquals(10, cut.get().days());
+        assertNull(degraded(source(counters, cut, SOURCE)), "the counters of day 12 are not kept, so they are not read");
+    }
+
+    @Test
+    void aFailingOrEmptyLookbackSupplierFallsBackToSevenDays() {
+        counters.rows.add(row(HOUR.minus(Duration.ofDays(6)), SOURCE, "FLOOD_FUSE", 1));
+        counters.rows.add(row(HOUR.minus(Duration.ofDays(9)), OTHER, "FLOOD_FUSE", 1));
+        Supplier<EffectiveDegradedLookback> failing = () -> {
+            throw new IllegalStateException("settings down");
+        };
+        var all = source(counters, failing, SOURCE, OTHER).sources();
+        assertEquals(Boolean.TRUE, of(all, SOURCE).degradedLast7d());
+        assertNull(of(all, OTHER).degradedLast7d());
+        assertEquals(Boolean.TRUE, of(source(counters, () -> null, SOURCE, OTHER).sources(), SOURCE).degradedLast7d());
     }
 
     private static int freeUdpPort() throws IOException {

@@ -1673,6 +1673,12 @@ export interface EventTriggerStatus {
   readonly receiver?: EventTriggerReceiver | null;
   /** Absent or `null`: decision counts are not measured (never zero). */
   readonly decisionOutcomes?: EventTriggerDecisionOutcomes | null;
+  /** The DEGRADED lookback in days the stored receiver counters were read with (operator setting); absent on an older server. */
+  readonly degradedLookbackDays?: number;
+  /** True when the counter retention cut the lookback: the screen says "lookback limited by counter retention". */
+  readonly degradedLookbackLimitedByRetention?: boolean;
+  /** True when the setting could not be read and the shipped 7 days apply. */
+  readonly degradedLookbackSettingUnreadable?: boolean;
 }
 
 export const getEventTriggerStatus = () => call<EventTriggerStatus>("/api/v2/event-trigger/status", "GET");
