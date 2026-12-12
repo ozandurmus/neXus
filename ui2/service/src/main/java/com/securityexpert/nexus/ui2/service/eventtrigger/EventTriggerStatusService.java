@@ -274,7 +274,7 @@ public final class EventTriggerStatusService {
         return new SourceRow(
                 sourceRef(status.sourceId(), masked),
                 vendorOrUnknown(status.vendor()),
-                status.transport() == null ? "UNKNOWN" : status.transport().name(),
+                transportWord(status),
                 liveness,
                 "CONNECTED".equals(liveness) || "HEARTBEAT_OK".equals(liveness),
                 status.lastEventAt(),
@@ -283,6 +283,14 @@ public final class EventTriggerStatusService {
                 status.countsSinceStart(),
                 status.durable() == null ? null : status.durable().eventsStored24h(),
                 toScope(status.durable()));
+    }
+
+    /** The Transport cell: the source's display word when it carries one, else the enrolled transport token, else UNKNOWN. */
+    private static String transportWord(SourceStatus status) {
+        if (status.transportWord() != null) {
+            return status.transportWord();
+        }
+        return status.transport() == null ? "UNKNOWN" : status.transport().name();
     }
 
     /** The scope word of a source: UNKNOWN (with its reason) when the durable store was not readable, never IDLE. */

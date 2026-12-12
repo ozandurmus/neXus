@@ -179,10 +179,11 @@ public final class DirectSyslogReceiver {
             source = lookup(senderAddress);
 
             if (wireLength > MAX_FRAME_BYTES || frame.length > MAX_FRAME_BYTES) {
-                // An enrolled sender's oversize frames still count against the rate caps and the flood fuse.
+                // An enrolled sender's oversize frames still count against the rate caps and the flood fuse; a sender that is
+                // not enrolled is UNKNOWN_SOURCE whatever its size (the same word the TCP path uses), counted by address class.
                 return source.isPresent()
                         ? admitRefusal(source.get(), ReceiveOutcome.OVERSIZE, connectionKey, Math.max(wireLength, frame.length), now)
-                        : count(source, ReceiveOutcome.OVERSIZE, now);
+                        : count(source, ReceiveOutcome.UNKNOWN_SOURCE, now, senderAddress);
             }
             if (source.isEmpty()) {
                 return count(source, ReceiveOutcome.UNKNOWN_SOURCE, now, senderAddress);

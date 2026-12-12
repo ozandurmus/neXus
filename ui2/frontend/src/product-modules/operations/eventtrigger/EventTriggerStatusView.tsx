@@ -214,7 +214,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                       <Typography sx={{ ...TYPE.mono, fontWeight: 600, color: m3.onSurface }}>{safeUnitDisplayName(row.sourceRef)}</Typography>
                       <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{eventTriggerVendorLabel(row.vendor)}</Typography>
                     </TableCell>
-                    <TableCell><Typography sx={{ ...TYPE.label, color: m3.onSurface }}>{row.transport || "UNKNOWN"}</Typography></TableCell>
+                    <TableCell data-testid="source-transport"><Typography sx={{ ...TYPE.label, color: m3.onSurface }}>{row.transport || "UNKNOWN"}</Typography></TableCell>
                     <TableCell data-liveness-state={liveness.state}>
                       <Stack spacing={0.5} alignItems="flex-start">
                         <StatusPill tone={liveness.tone} word={liveness.label} title={liveness.state} dense />

@@ -97,6 +97,9 @@ public interface EventTriggerStatusSource {
      * @param domainLabel        the operator's domain label of the source; {@code null} = none (masked for aiview by the service)
      * @param countsSinceStart   frames counted by closed outcome word since this pod started; {@code null} = not measured
      * @param durable            what the durable event store holds for this source; {@code null} = no durable store (not reported)
+     * @param transportWord      the transport word the operator screen shows (the direct feed's effective transport {@code UDP} /
+     *                           {@code TCP}, or {@code UNKNOWN}); {@code null} = show {@code transport}. Display only: the liveness
+     *                           derivation reads {@code transport} and never this word
      */
     record SourceStatus(
             String sourceId,
@@ -111,12 +114,32 @@ public interface EventTriggerStatusSource {
             Instant lastEventAt,
             String domainLabel,
             Map<String, Long> countsSinceStart,
-            DurableEvidence durable) {
+            DurableEvidence durable,
+            String transportWord) {
 
         public SourceStatus {
             Objects.requireNonNull(sourceId, "sourceId");
             Objects.requireNonNull(exporterHealth, "exporterHealth");
             countsSinceStart = countsSinceStart == null ? null : Map.copyOf(countsSinceStart);
+        }
+
+        /** A source whose Transport cell shows the {@code transport} token (every source but the direct syslog feed). */
+        public SourceStatus(
+                String sourceId,
+                String vendor,
+                Transport transport,
+                Integer openSessions,
+                Instant noSessionSince,
+                boolean heartbeatConfigured,
+                Instant lastHeartbeatAt,
+                ExporterHealth exporterHealth,
+                Boolean degradedLast7d,
+                Instant lastEventAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart,
+                DurableEvidence durable) {
+            this(sourceId, vendor, transport, openSessions, noSessionSince, heartbeatConfigured, lastHeartbeatAt,
+                    exporterHealth, degradedLast7d, lastEventAt, domainLabel, countsSinceStart, durable, null);
         }
 
         /** A source with no durable store behind it. */
