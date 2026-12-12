@@ -481,6 +481,7 @@
     "policy_insights_p2__fleet_summary_access_nat_counts": "java_feature",
     "policy_insights_p2__proposal_vendor_words": "java_feature",
     "policy_insights_p2__merge_proposal_shape": "java_feature",
+    "policy_insights_p2__proposal_report_event_and_name_identity": "java_feature",
     "policy_insights_p2__i9_schedule_state_surfaces": "java_feature",
     "policy_insights_p2__section_crossing_choice": "java_feature",
     "policy_insights_p2__rule_label": "java_feature",

@@ -1017,6 +1017,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__proposal_report_event_and_name_identity",
+      "category": "policy",
+      "title": "Policy Insights proposals: REPORT_GENERATED ledger event and name-identity flag on saved proposals and POL-01 (Part R 2.4.2)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md",
+      "note": ""
     }
   ]
 }

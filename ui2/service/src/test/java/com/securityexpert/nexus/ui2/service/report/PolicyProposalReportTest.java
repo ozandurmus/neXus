@@ -245,18 +245,18 @@ class PolicyProposalReportTest {
         List<String> first = board.get(0);
         assertEquals("7", first.get(1));
         assertEquals(PolicyProposalReportFixture.RULE_NAME_1, first.get(2));
-        assertEquals("I9 Time-limited rule (expired)", first.get(5));
-        assertEquals("PROVEN", first.get(6));
-        assertEquals("Delete", first.get(8));
-        assertEquals("Behaviour may change", first.get(9));
-        assertEquals("RULE_WAS_ENABLED", first.get(10));
-        assertEquals("c1c1c1c1c1c1", first.get(11));
-        assertEquals("PENDING", first.get(14));
+        assertEquals("I9 Time-limited rule (expired)", first.get(6));
+        assertEquals("PROVEN", first.get(7));
+        assertEquals("Delete", first.get(9));
+        assertEquals("Behaviour may change", first.get(10));
+        assertEquals("RULE_WAS_ENABLED", first.get(11));
+        assertEquals("c1c1c1c1c1c1", first.get(12));
+        assertEquals("PENDING", first.get(15));
         // An objects hash that could not be computed is UNKNOWN, never an empty cell that reads as pinned.
-        assertEquals("UNKNOWN", board.get(1).get(12));
-        assertEquals("Disable", board.get(1).get(8));
+        assertEquals("UNKNOWN", board.get(1).get(13));
+        assertEquals("Disable", board.get(1).get(9));
         // A kept rule carries its reason in a RAW report; the reorder says where it goes.
-        assertEquals(PolicyProposalReportFixture.REASON, board.get(3).get(13));
+        assertEquals(PolicyProposalReportFixture.REASON, board.get(3).get(14));
         List<List<String>> order = ReportFixtures.rows(doc, "order_appendix");
         assertEquals(1, order.size());
         assertTrue(order.get(0).get(6).contains("directly above rule #3 " + PolicyProposalReportFixture.TARGET_NAME), order.get(0).get(6));
@@ -357,6 +357,95 @@ class PolicyProposalReportTest {
         assertEquals("POLICY_NOT_FOUND", refused.code());
     }
 
+    // ------------------------------------------------------------------ the ledger event and the rule identity word
+
+    private static final String NAME_ONLY = PolicyProposalReportBuilder.IDENTITY_NAME_ONLY;
+
+    @Test
+    void aRunOnAStoredProposalRecordsOneLedgerEventWithTheActorAndTheSnapshotTimeAndAQueueRunNone() {
+        submit(SECADMIN, false, proposal(), ProjectionMode.MASKED, ReportFormat.CSV);
+        assertEquals(1, fx.recorded.size());
+        var recorded = fx.recorded.get(0);
+        assertEquals(PolicyProposalReportFixture.PROPOSAL_ID, recorded.proposalId());
+        assertEquals(SECADMIN, recorded.actor(), "the requesting actor, not a display name");
+        assertEquals(Instant.parse("2026-11-28T10:00:00Z"), recorded.snapshotCollectedAt());
+        // The on-screen preview is a run too: the document is produced, so the ledger says who produced it.
+        service.preview(SECADMIN, false, ReportTemplate.POL_01, proposal(), ProjectionMode.MASKED);
+        assertEquals(2, fx.recorded.size());
+        fx.recorded.clear();
+        submit(SECADMIN, false, queue("expired", null), ProjectionMode.MASKED, ReportFormat.CSV);
+        service.preview(SECADMIN, false, ReportTemplate.POL_01, queue("all", null), ProjectionMode.MASKED);
+        assertTrue(fx.recorded.isEmpty(), "a queue run has no proposal and records nothing");
+    }
+
+    @Test
+    void aRefusedOrFailedRunRecordsNothing() {
+        assertThrows(ReportService.Refusal.class, () -> submit(OPERATOR, false, proposal(), ProjectionMode.MASKED, ReportFormat.CSV));
+        ReportParameters unknown = ReportParameters.parse(ReportTemplate.POL_01, null, null, null, null, null, null, null,
+                null, PolicyProposalReportFixture.UNKNOWN_ID, null, null, NOW);
+        assertThrows(ReportService.Refusal.class, () -> submit(SECADMIN, false, unknown, ProjectionMode.MASKED, ReportFormat.CSV));
+        assertThrows(ReportService.Refusal.class, () -> service.preview(SECADMIN, false, ReportTemplate.POL_01, unknown, ProjectionMode.MASKED));
+        assertTrue(fx.recorded.isEmpty());
+    }
+
+    @Test
+    void aLedgerEventThatCannotBeWrittenFailsTheRunClosedByNameAndNoFileExists() {
+        fx.recordFailure = "ledger unavailable";
+        var run = submit(SECADMIN, false, proposal(), ProjectionMode.MASKED, ReportFormat.CSV);
+        var stored = runs.find(run.runId()).orElseThrow();
+        assertEquals("FAILED", stored.state());
+        assertEquals(PolicyProposalReportBuilder.REPORT_EVENT_NOT_RECORDED, stored.errorCode());
+        assertNull(stored.artefactId(), "no report without its record");
+        var preview = assertThrows(ReportService.Refusal.class,
+                () -> service.preview(SECADMIN, false, ReportTemplate.POL_01, proposal(), ProjectionMode.MASKED));
+        assertEquals(PolicyProposalReportBuilder.REPORT_EVENT_NOT_RECORDED, preview.code());
+        assertEquals(503, preview.status());
+        assertFalse(preview.getMessage().contains("ledger unavailable"), "the cause is never echoed");
+        assertTrue(fx.recorded.isEmpty());
+        // A queue run does not depend on the ledger.
+        assertEquals("SUCCEEDED", runs.find(submit(SECADMIN, false, queue("expired", null), ProjectionMode.MASKED,
+                ReportFormat.CSV).runId()).orElseThrow().state());
+    }
+
+    @Test
+    void aNameOnlyRuleIdentityCarriesTheRuleIdentityWordInTheModelAndEveryFormatAndAKeyedRuleDoesNot() throws Exception {
+        ReportDocument doc = build(proposal(), RAW);
+        ReportDocument.Table board = doc.sections().get(3).tables().get(0);
+        int identity = -1;
+        for (int c = 0; c < board.columns().size(); c++) if ("Rule identity".equals(board.columns().get(c).label())) identity = c;
+        assertEquals(4, identity, "the identity column follows the rule key");
+        assertEquals(List.of(PolicyProposalReportBuilder.IDENTITY_KEY, PolicyProposalReportBuilder.IDENTITY_KEY, NAME_ONLY,
+                PolicyProposalReportBuilder.IDENTITY_KEY), ReportFixtures.rows(doc, "change_board").stream().map(r -> r.get(4)).toList());
+        assertEquals("Name only: a rename changes what this row points at", NAME_ONLY);
+        // The queue table has no stored identity to report and keeps its columns.
+        assertTrue(build(queue("all", null), RAW).sections().get(3).tables().get(0).columns().stream()
+                .noneMatch(c -> "Rule identity".equals(c.label())));
+        for (ProjectionMode mode : List.of(ProjectionMode.RAW, ProjectionMode.MASKED)) {
+            ReportDocument projected = project(build(proposal(), mode == ProjectionMode.RAW ? RAW : MASKED), mode);
+            String csv = new String(new CsvReportRenderer().render(projected), StandardCharsets.UTF_8);
+            assertEquals(1, csv.split(java.util.regex.Pattern.quote(NAME_ONLY), -1).length - 1, mode + " CSV: exactly the one name-only row");
+            assertTrue(csv.contains("\"Rule identity\""));
+            try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(new XlsxReportRenderer().render(projected)))) {
+                XSSFSheet sheet = wb.getSheet("Change board");
+                assertEquals("Rule identity", sheet.getRow(1).getCell(4).getStringCellValue());
+                assertEquals(PolicyProposalReportBuilder.IDENTITY_KEY, sheet.getRow(2).getCell(4).getStringCellValue());
+                assertEquals(NAME_ONLY, sheet.getRow(4).getCell(4).getStringCellValue(), mode + " XLSX");
+            }
+            assertTrue(new PdfReportRenderer().render(projected).length > 100);
+        }
+        // The masked view adds the word and no raw name.
+        String masked = csv(build(proposal(), MASKED), ProjectionMode.MASKED);
+        assertTrue(masked.contains(NAME_ONLY));
+        for (String raw : PolicyProposalReportFixture.RAW_VALUES) assertFalse(masked.contains(raw), "a masked file carries " + raw);
+    }
+
+    @Test
+    void anItemWithoutAStoredIdentityFlagIsUnknownNeverAKeyedRule() {
+        fx.identityFlagMissing = true;
+        assertEquals(List.of("UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"),
+                ReportFixtures.rows(build(proposal(), RAW), "change_board").stream().map(r -> r.get(4)).toList());
+    }
+
     // ------------------------------------------------------------------ the masked view
 
     @Test
@@ -409,7 +498,7 @@ class PolicyProposalReportTest {
                     "title and header rows are frozen");
             assertTrue(board.getRow(1).getCell(0).getCellStyle().getFont().getBold(), "the header row is bold");
             assertEquals("Step", board.getRow(1).getCell(0).getStringCellValue());
-            assertEquals("A2:O6", board.getCTWorksheet().getAutoFilter().getRef(), "autofilter over the header and the 4 items");
+            assertEquals("A2:P6", board.getCTWorksheet().getAutoFilter().getRef(), "autofilter over the header and the 4 items");
             assertTrue(board.getColumnWidth(2) > board.getColumnWidth(0), "widths follow the content");
             assertTrue(board.getColumnWidth(2) <= 60 * 256 && board.getColumnWidth(0) >= 10 * 256);
             for (org.apache.poi.ss.usermodel.Sheet sheet : wb) {
@@ -606,7 +695,7 @@ class PolicyProposalReportTest {
         assertEquals("STALE_SNAPSHOT", header.get("Observation state"));
         assertEquals("2026-11-29T10:00:00Z", header.get("Latest passive observation at (UTC)"));
 
-        // Header Observation state cell and change_board column 14 cells are typed STATUS cells for badge rendering.
+        // Header Observation state cell and change_board column 15 cells are typed STATUS cells for badge rendering.
         ReportDocument.Table headerTable = rawDoc.sections().get(0).tables().get(0);
         assertTrue(headerTable.rows().stream()
                 .filter(r -> "Observation state".equals(r.get(0).text()))
@@ -621,10 +710,10 @@ class PolicyProposalReportTest {
         assertEquals("0", optionRow(rawDoc, "items_by_observation", "PENDING").get("Items"));
 
         ReportDocument.Table boardTable = rawDoc.sections().get(3).tables().get(0);
-        assertEquals("EXPIRED", boardTable.rows().get(0).get(7).text(), "internal MERGE_* pin tokens are stripped from Key evidence");
+        assertEquals("EXPIRED", boardTable.rows().get(0).get(8).text(), "internal MERGE_* pin tokens are stripped from Key evidence");
         assertEquals(List.of("REMOVAL_OBSERVED", "DISABLE_OBSERVED", "REORDER_OBSERVED", "KEPT_INVALIDATED"),
-                boardTable.rows().stream().map(r -> r.get(14).text()).toList());
-        assertTrue(boardTable.rows().stream().allMatch(r -> r.get(14).kind() == ReportDocument.CellKind.STATUS));
+                boardTable.rows().stream().map(r -> r.get(15).text()).toList());
+        assertTrue(boardTable.rows().stream().allMatch(r -> r.get(15).kind() == ReportDocument.CellKind.STATUS));
 
         // Verify all 3 file formats (PDF, CSV, XLSX) in MASKED mode carry the observation tokens and zero planted raw values.
         ReportDocument maskedProjected = project(build(proposal(), MASKED), ProjectionMode.MASKED);
@@ -674,10 +763,10 @@ class PolicyProposalReportTest {
             assertEquals("1", obsSheet.getRow(3).getCell(1).getStringCellValue());
 
             XSSFSheet changeBoard = wb.getSheet("Change board");
-            assertEquals("REMOVAL_OBSERVED", changeBoard.getRow(2).getCell(14).getStringCellValue());
-            assertEquals("DISABLE_OBSERVED", changeBoard.getRow(3).getCell(14).getStringCellValue());
-            assertEquals("REORDER_OBSERVED", changeBoard.getRow(4).getCell(14).getStringCellValue());
-            assertEquals("KEPT_INVALIDATED", changeBoard.getRow(5).getCell(14).getStringCellValue());
+            assertEquals("REMOVAL_OBSERVED", changeBoard.getRow(2).getCell(15).getStringCellValue());
+            assertEquals("DISABLE_OBSERVED", changeBoard.getRow(3).getCell(15).getStringCellValue());
+            assertEquals("REORDER_OBSERVED", changeBoard.getRow(4).getCell(15).getStringCellValue());
+            assertEquals("KEPT_INVALIDATED", changeBoard.getRow(5).getCell(15).getStringCellValue());
         }
     }
 }

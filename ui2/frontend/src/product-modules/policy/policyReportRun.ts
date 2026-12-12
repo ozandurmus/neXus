@@ -108,6 +108,7 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   PROPOSAL_NOT_FOUND: "No stored proposal has this id (it may have been removed).",
   POLICY_NOT_FOUND: "No stored policy snapshot has this id.",
   POLICY_UNAVAILABLE: "The policy service is unavailable; try again shortly.",
+  PROPOSAL_REPORT_EVENT_NOT_RECORDED: "The report was not made because the proposal's ledger could not record it; try again shortly.",
   STORE_UNAVAILABLE: "The report store is not available; no report file can be made now.",
   REPORTS_BUSY: "The report service is busy; try again in a moment.",
   RAW_VIEW_REFUSED: "This session is not allowed a RAW report; the masked report is the one available.",

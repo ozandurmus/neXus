@@ -51,6 +51,8 @@ export function reportRunErrorText(code: string | null | undefined): { readonly 
       return { label: "Proposal not found", hint: "No stored proposal has that id; it may belong to another environment." };
     case "POLICY_NOT_FOUND":
       return { label: "Policy snapshot not found", hint: "No stored policy snapshot has that id." };
+    case "PROPOSAL_REPORT_EVENT_NOT_RECORDED":
+      return { label: "Report not made", hint: "The proposal's ledger could not record the run, so no report was produced; run it again." };
     case "STORE_QUOTA_EXCEEDED":
       return {
         label: "Report store quota exceeded",

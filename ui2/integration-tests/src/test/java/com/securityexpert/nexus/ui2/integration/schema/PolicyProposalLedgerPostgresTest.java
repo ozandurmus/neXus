@@ -273,6 +273,52 @@ class PolicyProposalLedgerPostgresTest {
     }
 
     @Test
+    void aReportRunAppendsOneReportGeneratedRowUnderTheRealCheckConstraintAndChangesNothingElse() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_proposal_report_event")) {
+            fixture.runFlyway();
+            var env = Env.of(fixture);
+            var view = env.created();
+            String id = (String) view.get("proposalId");
+            String correlation = (String) view.get("correlationId");
+            Instant collected = Instant.parse(PolicyProposalFixtures.COLLECTED_AT);
+            // a DRAFT: the event carries the digest of the content as it stands
+            assertTrue(env.service().recordReportGenerated(ALICE, id, collected));
+            assertTrue(env.service().submit(ALICE, false, id).isOk());
+            String digest = (String) env.service().get(id).body().get("proposalDigest");
+            assertTrue(env.service().approve(BOB, id, Map.of("expectedProposalDigest", digest)).isOk());
+            var before = env.repo().find(id).orElseThrow();
+            // an APPROVED proposal accepts the event although its header and items are frozen
+            assertTrue(env.service().recordReportGenerated(BOB, id, collected));
+            assertEquals(before, env.repo().find(id).orElseThrow(), "no state, header or item change");
+            var events = env.repo().events(id);
+            assertEquals(List.of("CREATED", "REPORT_GENERATED", "SUBMITTED", "APPROVED", "REPORT_GENERATED"),
+                    events.stream().map(e -> e.eventType()).toList());
+            var report = events.get(4);
+            assertEquals(BOB, report.actor());
+            assertEquals(Instant.parse("2026-12-08T09:00:00Z"), report.occurredAt());
+            assertEquals(digest, report.proposalDigestHex());
+            assertEquals(collected, report.snapshotCollectedAt());
+            assertEquals("APPROVED", report.fromState());
+            assertEquals("APPROVED", report.toState());
+            assertEquals(3, report.itemCount());
+            assertEquals(correlation, report.correlationId());
+            assertEquals(view.get("proposalDigest"), events.get(1).proposalDigestHex(), "a DRAFT event carries the digest of the content as it stands");
+            assertFalse(env.service().recordReportGenerated(BOB, "00000000-0000-4000-8000-00000000ffff", collected));
+            // the header is audited for its writes only: the report event adds no audit row of the header
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'policy_change_proposal'")) {
+                rs.next();
+                assertEquals(3, rs.getInt(1), "INSERT, SUBMIT and APPROVE only");
+            }
+            // the ledger stays append-only
+            try (var db = fixture.migrateConnection()) {
+                assertGuard(db, "update policy_change_proposal_event set actor = 'x' where event_type = 'REPORT_GENERATED'",
+                        "POLICY_PROPOSAL_EVENT_APPEND_ONLY");
+            }
+        }
+    }
+
+    @Test
     void theTransitionsAreAuditedWithTheCorrelationIdAndHoldNoActorOrFreeTextInClear() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_proposal_audit")) {
             fixture.runFlyway();

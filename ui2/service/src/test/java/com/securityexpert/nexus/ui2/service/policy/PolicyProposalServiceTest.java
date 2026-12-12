@@ -345,4 +345,43 @@ class PolicyProposalServiceTest {
         rows.forEach(r -> ids.add((String) r.get("proposalId")));
         assertEquals(2, ids.stream().distinct().count());
     }
+
+    @Test
+    void aReportRunAppendsOneReportGeneratedEventAndChangesNoStateHeaderOrItem() {
+        Map<String, Object> view = created();
+        String id = text(view, "proposalId");
+        String digest = text(view, "proposalDigest");
+        assertTrue(service.submit(ALICE, false, id).isOk());
+        assertTrue(service.approve(BOB, id, Map.of("expectedProposalDigest", digest)).isOk());
+        var headerBefore = repo.headers.get(id);
+        var itemsBefore = repo.items.get(id);
+        Instant collected = Instant.parse(PolicyProposalFixtures.COLLECTED_AT);
+
+        assertTrue(service.recordReportGenerated(BOB, id, collected));
+
+        assertEquals(List.of("CREATED", "SUBMITTED", "APPROVED", "REPORT_GENERATED"), repo.eventTypes);
+        var event = repo.events(id).get(3);
+        assertEquals("REPORT_GENERATED", event.eventType());
+        assertEquals(BOB, event.actor());
+        assertEquals(NOW, event.occurredAt(), "the time is the service clock's");
+        assertEquals(digest, event.proposalDigestHex());
+        assertEquals(collected, event.snapshotCollectedAt());
+        assertEquals("APPROVED", event.fromState());
+        assertEquals("APPROVED", event.toState());
+        assertEquals(headerBefore, repo.headers.get(id), "no state or header change");
+        assertEquals(itemsBefore, repo.items.get(id), "no item change");
+        assertEquals(digest, text(service.get(id).body(), "proposalDigest"), "the digest is unchanged");
+    }
+
+    @Test
+    void aReportRunOnADraftRecordsTheDigestOfTheContentAsItStandsAndAnUnknownProposalRecordsNothing() {
+        Map<String, Object> view = created();
+        String id = text(view, "proposalId");
+        assertTrue(service.recordReportGenerated(ALICE, id, Instant.parse(PolicyProposalFixtures.COLLECTED_AT)));
+        assertEquals(text(view, "proposalDigest"), repo.events(id).get(1).proposalDigestHex());
+        assertEquals("DRAFT", repo.headers.get(id).state());
+        assertFalse(service.recordReportGenerated(ALICE, "00000000-0000-4000-8000-00000000ffff", null));
+        assertFalse(service.recordReportGenerated(" ", id, null), "no actor, no event");
+        assertEquals(List.of("CREATED", "REPORT_GENERATED"), repo.eventTypes);
+    }
 }

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.report;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,9 +59,16 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     Map<String, Object> firstI9Counter;
     List<String> firstI9Evidence = List.of("Schedule ended");
     int proposalReads;
+    /** Every ledger event a run recorded: proposal id, actor, snapshot time. */
+    record Recorded(String proposalId, String actor, Instant snapshotCollectedAt) { }
+    final List<Recorded> recorded = new ArrayList<>();
+    /** When set, recording the ledger event fails with this message. */
+    String recordFailure;
     /** When set, a fifth item (a merge) carries this mergeShape and a target rule. */
     Map<String, Object> mergeShape;
     boolean mergeItem;
+    /** When set, the stored items carry no identityFallback field at all. */
+    boolean identityFlagMissing;
 
     @Override
     public boolean proposalExists(String proposalId) {
@@ -124,6 +132,12 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         body.put("insights", insights.stream().filter(i -> types.isEmpty() || types.contains(i.get("insightType")))
                 .limit(Math.max(0, cap)).toList());
         return Optional.of(body);
+    }
+
+    @Override
+    public void recordReportGenerated(String proposalId, String actor, Instant snapshotCollectedAt) {
+        if (recordFailure != null) throw new IllegalStateException(recordFailure);
+        recorded.add(new Recorded(proposalId, actor, snapshotCollectedAt));
     }
 
     @Override
@@ -212,6 +226,7 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
                 }
             }
         }
+        if (identityFlagMissing) items.forEach(i -> i.remove("identityFallback"));
         p.put("items", items);
         p.put("itemCount", items.size());
         p.put("events", List.of());

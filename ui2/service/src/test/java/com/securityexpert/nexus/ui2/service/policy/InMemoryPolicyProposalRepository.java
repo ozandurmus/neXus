@@ -143,6 +143,18 @@ final class InMemoryPolicyProposalRepository implements PolicyProposalRepository
         return find(proposalId);
     }
 
+    @Override
+    public boolean recordReportGenerated(String actor, String proposalId, Function<Proposal, String> digestOf,
+            Instant snapshotCollectedAt, Instant occurredAt) {
+        Optional<Proposal> found = find(proposalId);
+        if (found.isEmpty()) return false;
+        HeaderRow h = found.get().header();
+        String digest = h.proposalDigestHex() != null ? h.proposalDigestHex() : digestOf.apply(found.get());
+        event(proposalId, "REPORT_GENERATED", h.state(), h.state(), actor, digest, h, found.get().items().size(), occurredAt,
+                snapshotCollectedAt);
+        return true;
+    }
+
     private Proposal move(String actor, Proposal p, String to, String digest, String reason, Instant at) {
         return move(actor, p, to, digest, reason, at, null);
     }

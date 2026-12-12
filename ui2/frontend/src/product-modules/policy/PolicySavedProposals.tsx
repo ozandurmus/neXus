@@ -34,6 +34,7 @@ import {
 } from "./policyInsightActions";
 import { PolicyReportButtons } from "./PolicyReportButtons";
 import { MergeShapeView } from "./MergeShapeView";
+import { NameIdentityTag } from "./PolicyNameIdentityTag";
 
 const MAX_INLINE_PROPOSAL_ITEMS = 10;
 const MAX_INLINE_DRIFT_ITEMS = 5;
@@ -665,6 +666,7 @@ export function PolicySavedProposalsList({
                             <Box component="span" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
                               #{item.number > 0 ? item.number : "?"} {item.ruleName}
                             </Box>
+                            <NameIdentityTag identityFallback={item.identityFallback} />
                             <span>· {OPTION_SHORT_LABEL[item.optionKind as OptionKind] ?? item.optionKind}</span>
                             <span>· {serverEffectToBasket(item.changeEffect)}</span>
                             {showObsBadge && (
@@ -784,9 +786,12 @@ export function PolicySavedProposalsDrawer({
       header: "Rule",
       priority: 1,
       render: row => (
-        <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>
-          #{row.number > 0 ? row.number : "?"} {row.ruleName}
-        </Box>
+        <Stack direction="row" gap={0.75} alignItems="center">
+          <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>
+            #{row.number > 0 ? row.number : "?"} {row.ruleName}
+          </Box>
+          <NameIdentityTag identityFallback={row.identityFallback} />
+        </Stack>
       ),
     },
     {
@@ -1074,14 +1079,15 @@ export function PolicySavedProposalsDrawer({
               </Typography>
               <Box component="ol" aria-label="Proposal ledger events" sx={{ m: 0, pl: 2.5, display: "grid", gap: 0.35 }}>
                 {selectedDetail.events.map(ev => {
-                  const transitionText = ev.eventType === "OBSERVATION_RECORDED"
-                    ? (ev.toState ? statusWord(ev.toState) : "Approved")
+                  // An event that changes no state (an observation, a report run) names the state the proposal was in, not a move.
+                  const transitionText = ev.eventType === "OBSERVATION_RECORDED" || ev.eventType === "REPORT_GENERATED"
+                    ? (ev.toState ? statusWord(ev.toState) : ev.eventType === "REPORT_GENERATED" ? "UNKNOWN" : "Approved")
                     : `${ev.fromState ? `${statusWord(ev.fromState)} → ` : ""}${statusWord(ev.toState)}`;
                   return (
                     <Box component="li" key={ev.eventId} data-proposal-event={ev.eventType} sx={{ fontSize: 12 }}>
                       <b>{statusWord(ev.eventType)}</b> ({transitionText})
                       {" · "}{ev.occurredAt ? formatStamp(ev.occurredAt) : "UNKNOWN"}
-                      {ev.eventType === "OBSERVATION_RECORDED" && ev.snapshotCollectedAt
+                      {(ev.eventType === "OBSERVATION_RECORDED" || ev.eventType === "REPORT_GENERATED") && ev.snapshotCollectedAt
                         ? ` · snapshot collected ${formatStamp(ev.snapshotCollectedAt)}`
                         : ""}
                       {" · "}{actorLabel(ev.actor).label}

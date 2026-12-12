@@ -127,6 +127,16 @@ public interface PolicyProposalRepository {
         return transition(actor, proposalId, fromStates, toState, digestOf, expectedDigestHex, reason, at);
     }
 
+    /**
+     * Appends one {@code REPORT_GENERATED} ledger event to a stored proposal in one audited transaction (POL-01 run on a stored
+     * proposal; design section 2.4.2). Nothing else is written: no state change, no change to the header or the items. The event
+     * carries the actor, {@code occurredAt}, the proposal's digest (the pinned one, or {@code digestOf} of the content as it
+     * stands for a proposal that has none yet) and the snapshot {@code collected_at} the report used. False when the proposal
+     * does not exist.
+     */
+    boolean recordReportGenerated(String actor, String proposalId, Function<Proposal, String> digestOf,
+            Instant snapshotCollectedAt, Instant occurredAt);
+
     /** Passive post-collection observation projection for one item of an APPROVED proposal (lane R-7; V344). */
     record ObservedItem(String itemId, String itemObservation, Instant observedAt) {
     }

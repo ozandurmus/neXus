@@ -29,7 +29,9 @@ import com.securityexpert.nexus.ui2.service.report.ReportDocument.Table;
  *
  * <ul>
  *   <li><b>Stored evidence only.</b> The proposal, the latest stored snapshot and its analysis are read through the policy
- *       services; no device is contacted and nothing is written. Part W (device writes) does not exist in this report.</li>
+ *       services; no device is contacted and no policy, proposal header or item is written. The one write is the
+ *       REPORT_GENERATED ledger event of a run on a stored proposal (design 2.4.2). Part W (device writes) does not exist
+ *       in this report.</li>
  *   <li><b>View.</b> A masked view (a MASKED projection, or any replay viewer) takes every policy value through the
  *       function the Insights and proposal routes use ({@link Source#masked}): rule and package names are pseudonyms,
  *       operator reasons read "reason present", principals are tokens. The one report masking pass then covers the rest.</li>
@@ -41,6 +43,11 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
 
     public static final String PROPOSAL_NOT_FOUND = "PROPOSAL_NOT_FOUND";
     public static final String POLICY_NOT_FOUND = "POLICY_NOT_FOUND";
+    /** The run of a stored proposal is refused when its REPORT_GENERATED ledger event could not be written (never a report without its record). */
+    public static final String REPORT_EVENT_NOT_RECORDED = "PROPOSAL_REPORT_EVENT_NOT_RECORDED";
+    /** The change-board "Rule identity" words of a proposal item: the rule key, or a name-only identity. */
+    public static final String IDENTITY_KEY = "Rule key";
+    public static final String IDENTITY_NAME_ONLY = "Name only: a rename changes what this row points at";
     public static final String PLANE_SNAPSHOT = "stored policy snapshot";
 
     /** The two fixed sentences every POL-01 report carries (design 2.5 item 4). */
@@ -117,6 +124,12 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         /** The screen route's projection for a masked view (the aiview projection of the Policy screens). */
         Map<String, Object> masked(Map<String, Object> body);
 
+        /**
+         * Appends one REPORT_GENERATED event to the stored proposal's ledger (actor, the proposal digest, the snapshot
+         * {@code collected_at} the report used); no state, header or item changes. Throws when it cannot be recorded.
+         */
+        void recordReportGenerated(String proposalId, String actor, Instant snapshotCollectedAt);
+
         /** Production source over the policy services. */
         static Source of(PolicyProposalService proposals, PolicyQueryService policies) {
             Objects.requireNonNull(proposals, "proposals");
@@ -145,6 +158,13 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 @Override
                 public Map<String, Object> masked(Map<String, Object> body) {
                     return policies.maskedForReport(body);
+                }
+
+                @Override
+                public void recordReportGenerated(String proposalId, String actor, Instant snapshotCollectedAt) {
+                    if (!proposals.recordReportGenerated(actor, proposalId, snapshotCollectedAt)) {
+                        throw new IllegalStateException("the proposal is no longer stored");
+                    }
                 }
             };
         }
@@ -224,7 +244,23 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             Section shape = mergeShapeSection(rows);
             if (shape != null) sections.add(shape);
         }
-        return ReportBuilder.document(ctx, List.of(plane), notices, sections);
+        ReportDocument document = ReportBuilder.document(ctx, List.of(plane), notices, sections);
+        if (proposal != null) recordRun(source, p.proposalId(), ctx.actor(), collected);
+        return document;
+    }
+
+    /**
+     * Design 2.4.2: a successful run on a stored proposal leaves one REPORT_GENERATED ledger event. The record is written
+     * once the document is complete and before it leaves the builder, so a failure to write it fails the run closed (a report
+     * is never produced without its record); a queue run has no proposal and writes nothing.
+     */
+    private static void recordRun(Source source, String proposalId, String actor, Instant snapshotCollectedAt) {
+        try {
+            source.recordReportGenerated(proposalId, actor, snapshotCollectedAt);
+        } catch (RuntimeException e) {
+            throw new ReportService.Refusal(503, REPORT_EVENT_NOT_RECORDED,
+                    "The report was not made because its ledger event could not be recorded");
+        }
     }
 
     // ---- sections -------------------------------------------------------------------------------------------
@@ -394,22 +430,32 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     private static Section changeBoardSection(List<Row> rows, long total, boolean proposalMode) {
         List<List<Cell>> cells = new ArrayList<>();
         for (Row r : rows) {
-            cells.add(List.of(Cell.number(r.step), Cell.text(r.number), Cell.text(r.name), Cell.text(r.ruleKey),
-                    Cell.text(r.section), Cell.text(r.finding), Cell.text(r.grade), Cell.text(r.evidence),
+            List<Cell> row = new ArrayList<>(List.of(Cell.number(r.step), Cell.text(r.number), Cell.text(r.name), Cell.text(r.ruleKey)));
+            // Evidence identity is the rule key, never a display name; a name-fallback key is reported as such (design Part R 2.4.2).
+            if (proposalMode) row.add(Cell.text(r.identity));
+            row.addAll(List.of(Cell.text(r.section), Cell.text(r.finding), Cell.text(r.grade), Cell.text(r.evidence),
                     Cell.text(r.option), Cell.text(r.effect), Cell.text(r.warnings), Cell.text(r.ruleHash),
                     Cell.text(r.objectsHash), Cell.text(r.reason),
                     proposalMode ? Cell.status(r.observation) : Cell.text(r.observation)));
+            cells.add(row);
         }
-        Table table = new Table("change_board", "Change board", ReportBuilder.columns("step", "Step", "number", "Rule #",
-                "name", "Rule name", "key", "Rule key", "section", "Layer / section", "finding", "Finding", "grade",
+        List<ReportDocument.Column> columns = new ArrayList<>(ReportBuilder.columns("step", "Step", "number", "Rule #",
+                "name", "Rule name", "key", "Rule key"));
+        if (proposalMode) columns.add(new ReportDocument.Column("identity", "Rule identity"));
+        columns.addAll(ReportBuilder.columns("section", "Layer / section", "finding", "Finding", "grade",
                 "Evidence grade", "evidence", "Key evidence", "option", "Chosen option", "effect", "Effect",
                 "warnings", "Policy warnings", "rule_hash", "Rule hash (prefix)", "objects_hash", "Objects hash (prefix)",
-                "reason", "Reason", "observation", "Passive observation"), cells,
+                "reason", "Reason", "observation", "Passive observation"));
+        Table table = new Table("change_board", "Change board", columns, cells,
                 proposalMode ? "The proposal has no items." : "No finding of this queue is stored.");
         List<String> notes = new ArrayList<>();
         notes.add(proposalMode
                 ? "Items are listed in step order. Hash prefixes are the first 12 characters of the rule version the operator saw."
                 : "Findings are listed in the Insights list order. No option, effect or rule version is pinned in a queue snapshot.");
+        if (proposalMode) {
+            notes.add("Rule identity: \"" + IDENTITY_KEY + "\" means the row is pinned to the rule's own key; \"Name only\" means the "
+                    + "stored policy gave no key, so the row is identified by the rule name and a rename changes what it points at.");
+        }
         if (total > rows.size()) notes.add("+" + (total - rows.size()) + " more not listed.");
         return new Section("change_board", "Ordered change-board table", List.of(), List.of(), List.of(table), notes);
     }
@@ -475,6 +521,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 evidence = "", option = NOT_DECIDED, effect = "Not assessed", warnings = "", ruleHash = "Not pinned",
                 objectsHash = "Not pinned", reason = "-", observation = "Not applicable", after = "";
         String optionCode = "", effectCode = "", type = "";
+        /** Proposal rows only: how the rule is identified ({@link #IDENTITY_KEY}, {@link #IDENTITY_NAME_ONLY} or UNKNOWN). */
+        String identity = UNKNOWN;
         Map<String, Object> shape;
     }
 
@@ -490,6 +538,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             r.number = numberText(item.get("number"));
             r.name = ruleText(str(item, "ruleName"), str(item, "ruleComment"));
             r.ruleKey = orUnknown(str(item, "ruleKey"));
+            r.identity = item.get("identityFallback") instanceof Boolean b ? (b ? IDENTITY_NAME_ONLY : IDENTITY_KEY) : UNKNOWN;
             r.section = orUnknown(str(item, "sectionId"));
             r.type = orUnknown(str(item, "insightType"));
             r.finding = r.type + " " + TYPE_LABEL.getOrDefault(r.type, UNKNOWN) + " (" + orUnknown(str(item, "findingQueue")) + ")";

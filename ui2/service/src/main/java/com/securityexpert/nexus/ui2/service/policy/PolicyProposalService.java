@@ -171,6 +171,16 @@ public class PolicyProposalService {
         return load(proposalId).isPresent();
     }
 
+    /**
+     * POL-01 (design 2.4.2): records one {@code REPORT_GENERATED} ledger event on a stored proposal, stamped with the service
+     * clock, the actor, the proposal's digest and the snapshot {@code collected_at} the report used. No state, header or item
+     * changes. False when no proposal has this id; a storage failure propagates so the caller fails the run closed.
+     */
+    public boolean recordReportGenerated(String actor, String proposalId, Instant snapshotCollectedAt) {
+        if (!validId(proposalId) || actor == null || actor.isBlank()) return false;
+        return proposals.recordReportGenerated(actor, proposalId, PolicyProposalDigest::of, snapshotCollectedAt, clock.instant());
+    }
+
     // --------------------------------------------------------------- writes
 
     /** A new DRAFT proposal of the policy, version-pinned to the latest stored snapshot. */

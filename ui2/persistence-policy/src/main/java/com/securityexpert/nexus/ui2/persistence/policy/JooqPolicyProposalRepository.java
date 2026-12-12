@@ -29,6 +29,7 @@ public final class JooqPolicyProposalRepository implements PolicyProposalReposit
     public static final String WRITE_ACTION = "policy_proposal_write";
     public static final String APPROVE_ACTION = "policy_proposal_approve";
     public static final String OBSERVE_ACTION = "policy_proposal_observe";
+    public static final String REPORT_ACTION = "policy_proposal_report";
 
     private static final String HEADER_COLUMNS = "proposal_id::text as proposal_id, correlation_id::text as correlation_id, policy_id, "
             + "source_id, container_id, vendor, title, change_ticket_ref, summary_note, snapshot_collected_at, snapshot_complete, "
@@ -206,6 +207,23 @@ public final class JooqPolicyProposalRepository implements PolicyProposalReposit
                     stored.header().proposalDigestHex(), snapshotCollectedAt, stored.items().size(),
                     stored.header().correlationId(), occurredAt);
             return load(dsl, proposalId);
+        });
+    }
+
+    @Override
+    public boolean recordReportGenerated(String actor, String proposalId, Function<Proposal, String> digestOf,
+            Instant snapshotCollectedAt, Instant occurredAt) {
+        Optional<HeaderRow> current = find(proposalId).map(Proposal::header);
+        if (current.isEmpty()) return false;
+        return audited.inTransaction(actor, REPORT_ACTION, current.get().correlationId(), dsl -> {
+            Optional<String> state = lockedState(dsl, proposalId);
+            if (state.isEmpty()) return false;
+            Proposal stored = load(dsl, proposalId).orElseThrow();
+            String pinned = stored.header().proposalDigestHex();
+            String digest = pinned != null ? pinned : digestOf == null ? null : digestOf.apply(stored);
+            appendEvent(dsl, proposalId, "REPORT_GENERATED", state.get(), state.get(), actor, digest, snapshotCollectedAt,
+                    stored.items().size(), stored.header().correlationId(), occurredAt);
+            return true;
         });
     }
 

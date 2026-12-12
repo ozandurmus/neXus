@@ -12,6 +12,7 @@ import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
 import { ActorBadge } from "./changeProvenance";
+import { NameIdentityTag, basketKeyIsNameOnly } from "./PolicyNameIdentityTag";
 import { policyRevisionsHref } from "../../app-shell/legacyRoutes";
 
 /**
@@ -244,7 +245,10 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
           {basketItem.replaceNotice && <Box component="span" data-replace-badge sx={{ fontSize: 12, fontWeight: 600, color: m3.onPrimaryContainer, bgcolor: m3.primaryContainer, px: 1, py: 0.25, borderRadius: `${RADIUS.pill}px` }}>
             {basketItem.replaceNotice}</Box>}
         </Stack>
-        <Typography variant="body2" sx={{ mt: 0.5 }}>{basketItem.plan}</Typography>
+        <Box sx={{ mt: 0.5, display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
+          <Typography variant="body2">{basketItem.plan}</Typography>
+          <NameIdentityTag identityFallback={basketKeyIsNameOnly(basketItem.ruleKey)} />
+        </Box>
         {basketItem.warningText && <Typography variant="caption" display="block" data-basket-warning sx={{ mt: 0.25, color: m3.warningInk, fontWeight: 600 }}>⚠ {basketItem.warningText}</Typography>}
         {basketItem.optionKind === "KEEP_WITH_REASON" && onUpdateBasketReason && <TextField size="small" fullWidth sx={{ mt: 1 }}
           label="Retention justification" placeholder="Business reason (e.g. seasonal window or DR standby)"
@@ -573,6 +577,7 @@ export function BasketDrawerPanel({
           <Typography variant="subtitle2" sx={{ mr: "auto", whiteSpace: "nowrap" }}>
             {idx + 1}. #{item.ruleNumber > 0 ? item.ruleNumber : "?"} {item.ruleName} · {OPTION_SHORT_LABEL[item.optionKind]}
           </Typography>
+          <NameIdentityTag identityFallback={basketKeyIsNameOnly(item.ruleKey)} />
           <StatusPill dense tone={item.effect === "Behaviour may change" || item.effect === "Verdict-safe, inspection changes" ? "warn" : "neutral"} word={item.effect} />
           <Chip size="small" label={`${item.insightType} · ${item.evidenceGrade}`} color={insightGradeColor(item.insightType, item.evidenceGrade)} />
           <Button size="small" aria-label={`Remove rule #${item.ruleNumber || "?"} ${item.ruleName} from basket`} onClick={() => onRemoveRule(item.ruleKey)}>Clear</Button>
