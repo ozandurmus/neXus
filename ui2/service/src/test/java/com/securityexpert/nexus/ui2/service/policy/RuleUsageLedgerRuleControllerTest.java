@@ -232,4 +232,27 @@ class RuleUsageLedgerRuleControllerTest {
         assertEquals(Map.of("COVERED", 3), masked.get("coverageWordCounts"));
         assertTrue(masked.toString().indexOf(RAW_GATEWAY) < 0 && masked.toString().indexOf(RAW_OBJECT) < 0);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sameNameHintReachesAiviewAsALedgerDayAndACountOnly() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+        Map<String, Object> hint = new java.util.LinkedHashMap<>();
+        hint.put("removedOn", "2026-11-03");
+        hint.put("count", 2);
+        hint.put("name", RAW_OBJECT);
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("earlierRemovedRuleSameName", hint);
+        Map<String, Object> masked = (Map<String, Object>) advice().beforeBodyWrite(new PolicyResponse(body), null, null, null,
+            new ServletServerHttpRequest(request), null);
+        assertEquals(Map.of("removedOn", "2026-11-03", "count", 2), masked.get("earlierRemovedRuleSameName"));
+        body.put("earlierRemovedRuleSameName", Map.of("removedOn", RAW_OBJECT, "count", 2));
+        masked = (Map<String, Object>) advice().beforeBodyWrite(new PolicyResponse(body), null, null, null, new ServletServerHttpRequest(request), null);
+        assertEquals(null, masked.get("earlierRemovedRuleSameName"), "a value that is not a ledger day reads as no hint");
+        body.put("earlierRemovedRuleSameName", null);
+        masked = (Map<String, Object>) advice().beforeBodyWrite(new PolicyResponse(body), null, null, null, new ServletServerHttpRequest(request), null);
+        assertEquals(null, masked.get("earlierRemovedRuleSameName"));
+        assertTrue(masked.toString().indexOf(RAW_OBJECT) < 0);
+    }
 }

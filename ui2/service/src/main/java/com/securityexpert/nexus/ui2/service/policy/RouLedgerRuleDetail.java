@@ -1,5 +1,7 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -50,6 +52,11 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * ({@code notSeenWindowFrom} to {@code notSeenWindowTo}, both ledger days) and {@code calendarFacts} from {@link RouCalendarFacts}
  * (month end, quarter end, year end, calendar span), so a seasonal object is not mistaken for an unused one (6.8, 12). Every other
  * state carries {@code null} in these keys: no window, no fact.</p>
+ *
+ * <p><b>Earlier removed rule of the same name</b> (7.4 "Rule re-created", presentation only). {@code earlierRemovedRuleSameName} is
+ * {@code {removedOn, count}} when a removed ledger rule with another key carried exactly this rule's trimmed name, else {@code null}.
+ * It carries no name and no history: the states, counts and windows of the entries never depend on it, and a name is never a join key
+ * (a name-fallback rule, a blank name, an unreadable history give {@code null}).</p>
  */
 @Service
 public class RouLedgerRuleDetail {
@@ -99,15 +106,24 @@ public class RouLedgerRuleDetail {
 
     private final RouLedgerRepository repository;
     private final RouCoverageService coverage;
+    /** The removed-rules read of the name hint; null: no hint is ever given. */
+    private final RouLedgerRemovedRules removedRules;
+    private final Clock clock;
 
     @Autowired
-    public RouLedgerRuleDetail(TransactionBoundary transactions, RouCoverageService coverage) {
-        this(new JooqRouLedgerRepository(transactions), coverage);
+    public RouLedgerRuleDetail(TransactionBoundary transactions, RouCoverageService coverage, RouLedgerRemovedRules removedRules) {
+        this(new JooqRouLedgerRepository(transactions), coverage, removedRules, Clock.systemUTC());
     }
 
     public RouLedgerRuleDetail(RouLedgerRepository repository, RouCoverageService coverage) {
+        this(repository, coverage, null, Clock.systemUTC());
+    }
+
+    RouLedgerRuleDetail(RouLedgerRepository repository, RouCoverageService coverage, RouLedgerRemovedRules removedRules, Clock clock) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.coverage = Objects.requireNonNull(coverage, "coverage");
+        this.removedRules = removedRules;
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     /** What the ledger says about the rule's coverage days (one read). */
@@ -168,6 +184,12 @@ public class RouLedgerRuleDetail {
      * ledger rows ({@code usage} and {@code coverage}) of the rule's key.
      */
     public Optional<Map<String, Object>> detail(PolicySnapshot snapshot, String ruleId) {
+        // The one instant the removed-rule history is read up to: the day after now, as the Removed rules list reads it.
+        return detail(snapshot, ruleId, clock.instant().plusSeconds(86_400));
+    }
+
+    /** As {@link #detail(PolicySnapshot, String)}, the removed-rule history read up to the explicit instant {@code readUpTo}. */
+    Optional<Map<String, Object>> detail(PolicySnapshot snapshot, String ruleId, Instant readUpTo) {
         Section section = null;
         Rule rule = null;
         Map<String, Integer> keyCount = new HashMap<>();
@@ -234,7 +256,23 @@ public class RouLedgerRuleDetail {
         out.put("membersNotShown", walk.notShown);
         out.put("membersNotShownIsLowerBound", walk.truncated);
         out.put("removedMembers", gate == null ? removed(snapshot, usage, walk.current, days) : List.of());
+        out.put("earlierRemovedRuleSameName", sameNameHint(scope, vendor, rule.name(), key, fallback, keyCount, readUpTo));
         return Optional.of(out);
+    }
+
+    /**
+     * 7.4 "Rule re-created": {@code {removedOn, count}} of the removed rules with another key that carried this rule's exact trimmed name, or
+     * null. Given only for a rule the ledger keys by a stable identity (not ASA, no key gap, a unique non-fallback key) and a non-blank name.
+     */
+    private Map<String, Object> sameNameHint(String scope, String vendor, String name, Optional<String> key, boolean fallback,
+            Map<String, Integer> keyCount, Instant readUpTo) {
+        if (removedRules == null || fallback || key.isEmpty() || "ASA".equals(vendor) || keyCount.get(key.get()) != 1 || name == null || name.isBlank()) return null;
+        return removedRules.sameNameHint(scope, vendor, name, key.get(), readUpTo).map(hint -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("removedOn", hint.removedOn().toString());
+            out.put("count", hint.count());
+            return out;
+        }).orElse(null);
     }
 
     /** The newest {@link #MAX_COVERAGE_DAYS} coverage days with their words, and a word histogram over every stored day (the rows already read). */

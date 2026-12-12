@@ -1035,6 +1035,15 @@
       "priority": "P1",
       "target": "docs/design/NOTIFICATION_ROUTING_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_removed_name_hint",
+      "category": "policy",
+      "title": "ROU ledger rule detail: an earlier removed rule had this name (amendment 7.4, presentation only)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

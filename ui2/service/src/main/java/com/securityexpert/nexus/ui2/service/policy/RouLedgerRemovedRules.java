@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.IntSupplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -110,6 +111,42 @@ public class RouLedgerRemovedRules {
         out.put("notShown", removed.size() - listed.size());
         out.put("removalRetentionDays", keptDays);
         return out;
+    }
+
+    /** Presentation hint of amendment 7.4 "Rule re-created": the latest removal day among the removed rules that carried the name, and how many did. */
+    public record SameNameHint(LocalDate removedOn, int count) {}
+
+    /**
+     * The removed ledger rules, other than the one with key {@code ownKey}, whose rule history carried exactly the name {@code name} (both
+     * trimmed; no case folding, no similarity, no number match): the newest removal day and the count, or empty. Presentation only (7.4):
+     * a name is never a join key, so nothing of the removed rule's history is returned, and a name-fallback record never counts. A history
+     * that cannot be read, or any other failure, gives empty: "no hint", never an error and never a guess. {@code readUpTo} bounds the history
+     * read like {@link #read}; no clock is read here.
+     */
+    public Optional<SameNameHint> sameNameHint(String scope, String vendor, String name, String ownKey, Instant readUpTo) {
+        if (name == null || name.isBlank()) return Optional.empty();
+        try {
+            String wanted = name.trim();
+            Map<String, LocalDate> candidates = new HashMap<>();
+            for (RuleRecord record : repository.rules(scope)) {
+                if (record.removedOn() != null && !record.identityFallback() && !record.ruleKey().equals(ownKey)) candidates.put(record.ruleKey(), record.removedOn());
+            }
+            if (candidates.isEmpty()) return Optional.empty();
+            Map<String, LocalDate> matched = new HashMap<>();
+            for (Removal removal : history.removals(scope, readUpTo)) {
+                if (removal.name() == null || !wanted.equals(removal.name().trim())) continue;
+                String uuid = removal.historyKey() != null && removal.historyKey().startsWith(HISTORY_UUID_PREFIX)
+                    ? removal.historyKey().substring(HISTORY_UUID_PREFIX.length()) : null;
+                RouLedgerRuleKeys.key(vendor, scope, uuid, removal.ruleId(), null, null).filter(keyed -> !keyed.identityFallback())
+                    .map(RouLedgerRuleKeys.Keyed::key).filter(candidates::containsKey).ifPresent(key -> matched.put(key, candidates.get(key)));
+            }
+            return matched.isEmpty() ? Optional.empty()
+                : Optional.of(new SameNameHint(matched.values().stream().max(Comparator.naturalOrder()).orElseThrow(), matched.size()));
+        } catch (RuntimeException failure) {
+            System.getLogger(RouLedgerRemovedRules.class.getName()).log(System.Logger.Level.WARNING,
+                "[ROU_LEDGER_REMOVED_RULES] name hint unreadable (" + failure.getClass().getSimpleName() + ")");
+            return Optional.empty();
+        }
     }
 
     private Integer keptDays() {
