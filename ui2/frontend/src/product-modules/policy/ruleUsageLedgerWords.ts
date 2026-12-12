@@ -1,5 +1,7 @@
 import type { RuleUsageLedgerReadinessKnown, RuleUsageLedgerReadinessReason } from "../../modules/policy/api";
 import type { RuleUsageLedgerOutcomeWord } from "../../auth/adminApi";
+import type { RuleUsageLedgerRemovedRule } from "../../modules/policy/api";
+import { plural } from "../../ui-kit/plural";
 
 /**
  * The words of the rule object usage ledger's day intake (ledger amendment section 6, step L5). The service answers in closed words and
@@ -152,3 +154,23 @@ export function readinessWhyNot(r: RuleUsageLedgerReadinessKnown): string {
   if (keys.length) parts.push(`Not tied to the ledger: ${keys.join("; ")}.`);
   return parts.join(" ");
 }
+
+/**
+ * The words of the "Removed rules" card (amendment 7.4: history kept and read-only, the rule listed with its last seen). A date is a ledger day, never an
+ * age; a value the ledger does not hold is UNKNOWN, never 0; a rule the rule history kept no revision of has no name, and none is guessed.
+ */
+export const REMOVED_RULES_EMPTY = "No rule of this policy has been removed since the ledger started.";
+export const REMOVED_RULES_UNREADABLE = "The removed rules could not be read, so it is not known whether any rule of this policy was removed. This is not the same as none.";
+export const REMOVED_RULES_NOTE = "A rule the ledger recorded that is no longer in the policy. Its counts stay in the ledger, read-only, until the day shown; a rule created again later is a new rule with an empty history.";
+export const NO_RULE_NAME = "Rule name not recorded";
+export const removedRuleLabel = (rule: RuleUsageLedgerRemovedRule) => rule.label ?? NO_RULE_NAME;
+/** True only when the ledger proves it: no log row for the rule, though it had covered days before its removal. Anything less is UNKNOWN. */
+export const removedRuleNeverSeen = (rule: RuleUsageLedgerRemovedRule) => rule.lastSeenInLogs === null && rule.flowCount === null && rule.daysSeen === null && (rule.coveredDays ?? 0) > 0;
+export function removedRuleSeen(rule: RuleUsageLedgerRemovedRule): string {
+  if (rule.lastSeenInLogs) return `Last seen in logs ${rule.lastSeenInLogs}`;
+  if (removedRuleNeverSeen(rule)) return `Never seen in logs (${plural(rule.coveredDays ?? 0, "covered day", "covered days")} before removal)`;
+  return "Last seen in logs: UNKNOWN";
+}
+export const removedRuleDaysSeen = (rule: RuleUsageLedgerRemovedRule) => rule.daysSeen !== null ? plural(rule.daysSeen, "day", "days") : removedRuleNeverSeen(rule) ? "0 days" : "UNKNOWN";
+export const removedRuleFlows = (rule: RuleUsageLedgerRemovedRule) => rule.flowCount !== null ? rule.flowCount.toLocaleString("en-US") : removedRuleNeverSeen(rule) ? "none in the ledger" : "UNKNOWN";
+export const removedRuleKept = (rule: RuleUsageLedgerRemovedRule) => `History kept until ${rule.keptUntil ?? "UNKNOWN"}`;

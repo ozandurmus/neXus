@@ -61,6 +61,7 @@ public final class PolicyPrivacy {
         if (key.equals("crossedProof")) return value instanceof List<?> proofs ? maskCrossedProof(proofs, names) : List.of();
         if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
+        if (key.equals("removedRules")) return maskRemovedRules(value, names);
         if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
         if (key.equals("distinctRules")) return maskDistinctRules(value);
         if (key.equals("byScheduleSubKind")) return maskScheduleSubKindCounts(value);
@@ -392,6 +393,36 @@ public final class PolicyPrivacy {
             out.add(entry);
         }
         return out;
+    }
+
+    /**
+     * The removed rules of the ledger summary (RouLedgerRemovedRules): ledger days, clamped counts and the rule label pass; the label goes through
+     * the rule pseudonym like every other rule name. Nothing else survives, and an unreadable block stays {@code unreadable}.
+     */
+    private static Map<String, Object> maskRemovedRules(Object value, TopologyNamePseudonymizer names) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> block)) { out.put("unreadable", true); return out; }
+        if (Boolean.TRUE.equals(block.get("unreadable"))) { out.put("unreadable", true); return out; }
+        List<Map<String, Object>> rules = new ArrayList<>();
+        if (block.get("rules") instanceof List<?> items) for (Object item : items) {
+            if (!(item instanceof Map<?, ?> row)) continue;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("label", row.get("label") instanceof String text && !text.isBlank() ? maskRuleName(text, names) : null);
+            for (String day : List.of("removedOn", "addedOn", "lastSeenInLogs", "keptUntil")) entry.put(day, ledgerDay(row.get(day)));
+            for (String count : List.of("daysSeen", "flowCount", "coveredDays"))
+                entry.put(count, row.get(count) instanceof Number n ? Math.max(0L, n.longValue()) : null);
+            entry.put("identityFallback", Boolean.TRUE.equals(row.get("identityFallback")));
+            rules.add(entry);
+        }
+        out.put("rules", rules);
+        out.put("notShown", block.get("notShown") instanceof Number n ? Math.max(0L, n.longValue()) : 0L);
+        out.put("removalRetentionDays", block.get("removalRetentionDays") instanceof Number n ? Math.max(0L, n.longValue()) : null);
+        return out;
+    }
+
+    private static String ledgerDay(Object value) {
+        if (!(value instanceof String text) || !text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return null;
+        try { return java.time.LocalDate.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
     }
 
     /** Rule detail word histogram: only the closed words are keys, each count clamped to a non-negative int. */

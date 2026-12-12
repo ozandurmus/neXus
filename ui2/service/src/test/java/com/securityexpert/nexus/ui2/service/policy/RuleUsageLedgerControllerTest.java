@@ -174,6 +174,24 @@ class RuleUsageLedgerControllerTest {
         assertEquals(404, controller.summary("no-such-policy", request("GET", "/x", false)).getStatusCode().value());
     }
 
+    @Test void theSummaryCarriesTheRemovedRulesBlockAndEveryEarlierKey() {
+        when(admin.summary(POLICY)).thenReturn(new LinkedHashMap<>(Map.of("days", List.of(Map.of("day", "2026-11-20", "rows", 6L)), "daysHeld", 1, "moreDays", 0, "coverage", "UNKNOWN")));
+        var block = Map.<String, Object>of("rules", List.of(Map.of("label", "7 · RULE-SYNTH-OLD", "removedOn", "2026-11-20")), "notShown", 0, "removalRetentionDays", 400);
+        when(admin.removedRules(eq(POLICY), any())).thenReturn(block);
+        var body = body(controller.summary(POLICY, request("GET", "/x", false)));
+        assertEquals(block, body.get("removedRules"));
+        for (String key : List.of("days", "daysHeld", "moreDays", "coverage", "canManage", "canConfirmAliases", "aliasCount", "limits")) assertTrue(body.containsKey(key), key);
+    }
+
+    @Test void anUnreadableRemovedRulesBlockLeavesTheRestOfTheSummaryAnswering() {
+        when(admin.summary(POLICY)).thenReturn(new LinkedHashMap<>(Map.of("days", List.of(), "daysHeld", 0, "moreDays", 0, "coverage", "UNKNOWN")));
+        when(admin.removedRules(eq(POLICY), any())).thenReturn(Map.of("unreadable", true));
+        var response = controller.summary(POLICY, request("GET", "/x", false));
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(Map.of("unreadable", true), body(response).get("removedRules"));
+        assertEquals("UNKNOWN", body(response).get("coverage"));
+    }
+
     @Test void aMaskedViewerSeesOnlyTheNumberOfAliasesNeverTheirValues() {
         when(admin.aliases(POLICY)).thenReturn(List.of(new GatewayAlias("alias-0001", POLICY, "GW-LOG-1", "device-1", "actor", null)));
         when(admin.aliasCount(POLICY)).thenReturn(1);

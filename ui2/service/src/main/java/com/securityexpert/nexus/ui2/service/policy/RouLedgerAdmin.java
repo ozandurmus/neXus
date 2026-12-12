@@ -41,6 +41,7 @@ public class RouLedgerAdmin {
     private final Clock clock;
     private final ZoneId zone;
     private volatile RouLedgerDayIntake.CoverageRecompute coverage;
+    private volatile RouLedgerRemovedRules removedRules;
 
     public RouLedgerAdmin(TransactionBoundary transactions) {
         this(new JooqRouLedgerRepository(transactions));
@@ -64,6 +65,20 @@ public class RouLedgerAdmin {
     @Autowired(required = false)
     public void setCoverageRecompute(RouLedgerDayIntake.CoverageRecompute coverage) {
         this.coverage = coverage;
+    }
+
+    @Autowired(required = false)
+    public void setRemovedRules(RouLedgerRemovedRules removedRules) {
+        this.removedRules = removedRules;
+    }
+
+    /**
+     * The summary's {@code removedRules} block (amendment 7.4): the rules the ledger saw removed, with the history read up to now. Without the read
+     * wired, or when it fails, the block says {@code unreadable}: an unknown list is never an empty one.
+     */
+    public Map<String, Object> removedRules(String scope, String vendor) {
+        RouLedgerRemovedRules read = removedRules;
+        return read == null ? Map.of("unreadable", true) : read.read(scope, vendor, clock.instant().plusSeconds(86_400));
     }
 
     /** The ledger day of the installation clock (D8): the day the correction window is counted from. */
