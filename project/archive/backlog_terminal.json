@@ -927,6 +927,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__changes_badge",
+      "category": "engineering",
+      "title": "Policy Manager > Changes shows the identity-free event trigger intake badge (module structure contract 4.5 item 3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/OVERWATCH_MODULE_STRUCTURE_CONTRACT.md",
+      "note": ""
     }
   ]
 }

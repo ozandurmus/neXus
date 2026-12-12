@@ -749,7 +749,8 @@
     "policy_insights_p3__s4_count_storage_contract": "java_feature",
     "policy_insights_p3__s4_count_storage_build": "java_feature",
     "policy_insights_p3__s5_fleet_insights_overview": "java_feature",
-    "policy_insights_p3__s6_package_trend": "java_feature"
+    "policy_insights_p3__s6_package_trend": "java_feature",
+    "policy_change_event_trigger__changes_badge": "java_feature"
   },
   "converted_lessons": [
     {
