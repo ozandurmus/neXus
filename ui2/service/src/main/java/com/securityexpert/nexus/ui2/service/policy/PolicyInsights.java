@@ -353,10 +353,10 @@ public final class PolicyInsights {
                 merge(meta, merge.pairs().get(rule.id()), insights);
                 reorder(meta, rule, reorder.moves().get(rule.id()), insights);
                 String level = permissivenessLevel(a.permissiveness());
-                if ("High".equals(level)) overlyBroad(meta, rule, a.permissiveness(), insights);
+                if ("High".equals(level)) overlyBroad(meta, rule, a, insights);
                 else if ("Unknown".equals(level)) unknownBreadth[0]++;
                 for (var f : a.findings()) {
-                    scheduleInsight(meta, section, rule, f, scheduleObjects, hygiene.expiringHorizonDays(), insights);
+                    scheduleInsight(snapshot, section, rule, a, f, scheduleObjects, hygiene.expiringHorizonDays(), insights);
                 }
                 unused(snapshot, rule, a, windowDays, thresholdDays, insights);
             }
@@ -441,6 +441,7 @@ public final class PolicyInsights {
         counter.put("attributionState", fact.attributionState());
         counter.put("actorName", fact.actorName());
         counter.put("actorReason", fact.actorReason());
+        counter.put("commentPreview", commentPreview(rule.comment()));
         out.add(insight(meta, "I8", PROVEN, rule, List.of(), NONE, PROVEN, List.of("Rule is disabled."), Collections.unmodifiableMap(counter)));
     }
 
@@ -487,8 +488,9 @@ public final class PolicyInsights {
      * {@link #SCHEDULE_UNKNOWN}, attaching the pure stored end timestamp and timezone-margin metadata when every
      * schedule leaf resolves with a finite end.
      */
-    private static void scheduleInsight(Metadata meta, Section section, Rule rule, PolicyHygiene.Finding f,
+    private static void scheduleInsight(PolicySnapshot snapshot, Section section, Rule rule, PolicyHygiene.Assessment a, PolicyHygiene.Finding f,
             Map<String, PolicyObject> objects, int expiringHorizonDays, List<Insight> out) {
+        Metadata meta = snapshot.metadata();
         String subKind;
         String grade;
         String needs;
@@ -535,6 +537,8 @@ public final class PolicyInsights {
         counter.put("expiryMarginHours", expiryMarginHours);
         // The horizon the analysis used, only for a rule that ends inside it; null for an ended or an unknown schedule.
         counter.put("expiringHorizonDays", EXPIRING_14D.equals(subKind) ? expiringHorizonDays : null);
+        hitFacts(counter, rule, a);
+        counter.put("installOn", installOn(snapshot, rule));
         out.add(insight(meta, "I9", grade, rule, List.of(), needs, PROVEN, List.of(f.evidence()), Collections.unmodifiableMap(counter)));
     }
 
@@ -584,11 +588,13 @@ public final class PolicyInsights {
      * traffic logs would support (design 4 row I6). The evidence is the stored verdict's own closed reasons. The insight
      * never enters a reorder proposal and the package numbers of section 3.2 do not count it.
      */
-    private static void overlyBroad(Metadata meta, Rule rule, Map<String, Object> permissiveness, List<Insight> out) {
+    private static void overlyBroad(Metadata meta, Rule rule, PolicyHygiene.Assessment a, List<Insight> out) {
+        Map<String, Object> permissiveness = a.permissiveness();
         List<String> reasons = permissiveness.get("reasons") instanceof List<?> list ? list.stream().filter(String.class::isInstance).map(String.class::cast).toList() : List.of();
         Map<String, Object> counter = new LinkedHashMap<>();
         counter.put("permissivenessLevel", "High");
         counter.put("permissivenessScore", permissiveness.get("score") instanceof Number n ? n.intValue() : null);
+        hitFacts(counter, rule, a);
         out.add(insight(meta, "I6", PROVEN, rule, List.of(), TRAFFIC_LOGS, SUPPORTED, reasons, Collections.unmodifiableMap(counter)));
     }
 
@@ -766,6 +772,64 @@ public final class PolicyInsights {
     }
     private static Map<String, Object> proof(PolicyReorder.Crossed c) {
         return Map.of("ruleId", c.rule().id(), "crossedReason", c.reason(), "inspectionChanges", c.inspectionChanges());
+    }
+
+    /** The longest comment text an I8 counter carries (Part R, queue column "Comment preview"). */
+    static final int COMMENT_PREVIEW_CHARS = 120;
+    /** The word of an install-on target that the stored snapshot does not resolve to a name (a closed word, never an empty list). */
+    static final String INSTALL_ON_UNKNOWN = "UNKNOWN";
+    /** The vendor's own default install-on value as the snapshot stores it (a fixed object, not operator text). */
+    static final String INSTALL_ON_POLICY_TARGETS = "Policy Targets";
+
+    /**
+     * The hit facts of an I6 or I9 counter exactly as the manager reported them (design section 9 item 2): {@code hits},
+     * {@code lastHit}, the source word and the collection time. A rule whose counter was not returned carries {@code hits} null
+     * (the screen reads "no counter returned"); nothing is guessed or zero-filled.
+     */
+    private static void hitFacts(Map<String, Object> counter, Rule rule, PolicyHygiene.Assessment a) {
+        var h = rule.hitCounts();
+        counter.put("hits", h == null ? null : h.hits());
+        counter.put("lastHit", h == null ? null : h.lastHit());
+        counter.put("hitSource", a.hitSource());
+        counter.put("hitsCollectedAt", a.hitsCollectedAt());
+    }
+
+    /** The rule comment cut at {@link #COMMENT_PREVIEW_CHARS} characters on a code point boundary; null when it is empty. */
+    static String commentPreview(String comment) {
+        if (comment == null || comment.isBlank()) return null;
+        String text = comment.strip();
+        if (text.codePointCount(0, text.length()) <= COMMENT_PREVIEW_CHARS) return text;
+        return text.substring(0, text.offsetByCodePoints(0, COMMENT_PREVIEW_CHARS));
+    }
+
+    /**
+     * The install-on targets of a rule as the stored snapshot resolves them (Check Point: a policy object of the snapshot or an
+     * enrolled target of the policy, by its stored id): one entry per stored reference, a map with {@code name} and {@code type}
+     * (policy object) or {@code name} and {@code deviceId} (enrolled target), the shapes the rule viewer masks, or the fixed word "Policy Targets" (the vendor's default value). A reference the
+     * snapshot does not resolve, a rule with no stored install-on and a vendor whose selectors the snapshot does not name
+     * (Palo Alto stores serials) read as the one closed word {@link #INSTALL_ON_UNKNOWN}, never an empty list that would read as "all".
+     */
+    static List<Object> installOn(PolicySnapshot snapshot, Rule rule) {
+        List<String> refs = "CP".equals(snapshot.metadata().vendor()) ? rule.extras().getOrDefault("install-on", List.of()) : List.of();
+        if (refs.isEmpty()) return List.of(INSTALL_ON_UNKNOWN);
+        List<Object> out = new ArrayList<>();
+        for (String ref : refs) {
+            PolicyObject object = snapshot.objects().get(ref);
+            if (object != null && HopPolicyEvaluator.policyTargets(object)) { out.add(INSTALL_ON_POLICY_TARGETS); continue; }
+            if (object != null && "RESOLVED".equals(object.status()) && object.name() != null && !object.name().isBlank()) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("name", object.name()); entry.put("type", object.type());
+                out.add(Collections.unmodifiableMap(entry));
+                continue;
+            }
+            var target = snapshot.metadata().targets().stream().filter(t -> ref.equals(t.deviceId()) && t.name() != null && !t.name().isBlank()).findFirst();
+            if (target.isPresent()) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("name", target.get().name()); entry.put("deviceId", target.get().deviceId());
+                out.add(Collections.unmodifiableMap(entry));
+            } else out.add(INSTALL_ON_UNKNOWN);
+        }
+        return Collections.unmodifiableList(out);
     }
 
     /**

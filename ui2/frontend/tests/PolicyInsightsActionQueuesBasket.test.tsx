@@ -827,3 +827,118 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     expect(reportRequests[0]).toMatchObject({ projection: "MASKED", finding_queue: "expired" });
   });
 });
+
+describe("Policy Insights queue columns (Part R section 2.2: hits, install-on, comment preview)", () => {
+  const LONG_COMMENT = `${"Temporary access for the vendor migration window, ".repeat(2)}ticket SYN-1234 owner FW-TANGO-04 team`;
+  const colHits = makeInsight("i9-col-hits", "I9", "PROVEN", "r701", 701, "RULE-ALPHA-701", {
+    evidence: ["Stored schedule has expired."],
+    counter: {
+      sectionName: "SEC-ALPHA-01", hits: 57, lastHit: "2026-10-01T08:00:00Z", hitSource: "mds", hitsCollectedAt: SNAPSHOT_AT,
+      installOn: ["FW-TANGO-01", "FW-TANGO-02", "FW-TANGO-03", "FW-TANGO-04", "FW-TANGO-05"],
+    },
+  });
+  const colNoCounter = makeInsight("i9-col-none", "I9", "PROVEN", "r702", 702, "RULE-ALPHA-702", {
+    evidence: ["Stored schedule has expired."],
+    counter: { sectionName: "SEC-ALPHA-01", hits: null, lastHit: null, hitSource: null, hitsCollectedAt: null, installOn: ["UNKNOWN"] },
+  });
+  const colNoDate = makeInsight("i9-col-nodate", "I9", "PROVEN", "r703", 703, "RULE-ALPHA-703", {
+    evidence: ["Stored schedule has expired."],
+    counter: { sectionName: "SEC-ALPHA-01", hits: 0, lastHit: null, hitSource: "device", hitsCollectedAt: SNAPSHOT_AT, // The server sends an enrolled target as { name, deviceId } (the counter type lists scalars and string lists only).
+      installOn: [{ name: "FW-TANGO-02", deviceId: "dev-2" }] as unknown as string[] },
+  });
+  const broadHits = makeInsight("i6-col-hits", "I6", "PROVEN", "r711", 711, "RULE-ALPHA-711", {
+    evidence: ["Any source", "Any destination"],
+    counter: { permissivenessLevel: "High", permissivenessScore: 9, hits: 12, lastHit: "2026-11-30T08:00:00Z", hitSource: "device", hitsCollectedAt: SNAPSHOT_AT },
+  });
+  const broadNone = makeInsight("i6-col-none", "I6", "PROVEN", "r712", 712, "RULE-ALPHA-712", {
+    evidence: ["Any source"],
+    counter: { permissivenessLevel: "High", permissivenessScore: 8, hits: null, lastHit: null, hitSource: null, hitsCollectedAt: null },
+  });
+  const disabledLong = makeInsight("i8-col-long", "I8", "PROVEN", "r721", 721, "RULE-ALPHA-721", {
+    evidence: ["Rule is disabled."],
+    counter: { disabledSinceState: "OBSERVED", observedDisabledSince: "2026-09-03T10:00:00Z", observedDisabledDays: 95, attributionState: "MATCHED", actorName: "USR-ALPHA-01", commentPreview: LONG_COMMENT.slice(0, 120) },
+  });
+  const disabledNone = makeInsight("i8-col-none", "I8", "PROVEN", "r722", 722, "RULE-ALPHA-722", {
+    evidence: ["Rule is disabled."],
+    counter: { disabledSinceState: "OBSERVED", observedDisabledSince: "2026-09-03T10:00:00Z", observedDisabledDays: 95, attributionState: "MATCHED", actorName: "USR-ALPHA-01", commentPreview: null },
+  });
+
+  it("Expired queue prints hits and last hit as reported, the install-on names (capped), and says plainly when no counter or target is known", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    try {
+      mountTab({ pageFactory: () => buildPage([colHits, colNoCounter, colNoDate]) });
+      await screen.findByRole("region", { name: "Action queues" });
+      fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="expired"]')!);
+      const table = screen.getByRole("table", { name: "Policy insights" });
+      expect(within(table).getAllByRole("columnheader").map(h => h.textContent)).toEqual(expect.arrayContaining(
+        ["Hits & last hit, as the manager reports them", "Install-on"]));
+      const rows = Array.from(table.querySelectorAll("tbody tr"));
+      const row = (num: string) => rows.find(r => r.textContent?.includes(`#${num} `))!;
+      // A rule with a counter: the manager's own number and date, its source and collection time.
+      const withCounter = row("701");
+      expect(withCounter.querySelector('[data-field="queueHits"]')).toHaveTextContent("Hits: 57 · Last hit:");
+      expect(withCounter.querySelector('[data-field="queueHits"]')).toHaveTextContent("Management server counter · collected");
+      expect(withCounter.querySelector('[data-field="queueInstallOn"]')).toHaveTextContent("FW-TANGO-01, FW-TANGO-02, FW-TANGO-03");
+      expect(withCounter.querySelector('[data-field="queueInstallOn"]')).toHaveTextContent("+2 more");
+      expect(withCounter.querySelector('[data-field="queueInstallOn"]')).not.toHaveTextContent("FW-TANGO-04");
+      // A rule whose counter was not returned and whose install-on the snapshot does not resolve: words, never blank or zero.
+      const none = row("702");
+      expect(none.querySelector('[data-field="queueHits"]')).toHaveTextContent("no counter returned");
+      expect(none.querySelector('[data-field="queueHits"]')).not.toHaveTextContent("Hits: 0");
+      expect(none.querySelector('[data-field="queueInstallOn"]')).toHaveTextContent("UNKNOWN");
+      // A returned zero is the manager's zero; the missing date is said plainly.
+      const zero = row("703");
+      expect(zero.querySelector('[data-field="queueHits"]')).toHaveTextContent("Hits: 0 · Last hit: no last-hit date returned");
+      expect(zero.querySelector('[data-field="queueHits"]')).toHaveTextContent("Firewall counters, summed over the targets");
+      expect(zero.querySelector('[data-field="queueInstallOn"]')).toHaveTextContent("FW-TANGO-02");
+      // Every existing column stays.
+      expect(within(table).getAllByRole("columnheader").map(h => h.textContent)).toEqual(expect.arrayContaining(["Rule", "Layer / section", "Schedule & evidence", "Status"]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("Broad queue prints the hits column, and the no-counter case in words", async () => {
+    mountTab({ pageFactory: () => buildPage([broadHits, broadNone, i13Member]) });
+    await screen.findByRole("region", { name: "Action queues" });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="broad"]')!);
+    const table = screen.getByRole("table", { name: "Policy insights" });
+    expect(within(table).getAllByRole("columnheader").map(h => h.textContent)).toEqual(expect.arrayContaining(
+      ["Rule", "Breadth / member evidence", "Hits & last hit, as the manager reports them", "Grade & usage"]));
+    const rows = Array.from(table.querySelectorAll("tbody tr"));
+    const row = (num: string) => rows.find(r => r.textContent?.includes(`#${num} `))!;
+    expect(row("711").querySelector('[data-field="queueHits"]')).toHaveTextContent("Hits: 12 · Last hit:");
+    expect(row("712").querySelector('[data-field="queueHits"]')).toHaveTextContent("no counter returned");
+    // A member-only finding has no counter of its own: neither a hit count nor a zero.
+    expect(row("502").querySelector('[data-field="queueHits"]')).not.toHaveTextContent(/Hits:|no counter returned/);
+  });
+
+  it("Disabled queue prints the comment shortened with the whole text in the tooltip, and a dash for a rule without one", async () => {
+    mountTab({ pageFactory: () => buildPage([disabledLong, disabledNone]) });
+    await screen.findByRole("region", { name: "Action queues" });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="disabled"]')!);
+    const table = screen.getByRole("table", { name: "Policy insights" });
+    expect(within(table).getAllByRole("columnheader").map(h => h.textContent)).toEqual(expect.arrayContaining(
+      ["Rule", "Layer / section", "Observed disabled since", "Last modifier", "Comment"]));
+    const rows = Array.from(table.querySelectorAll("tbody tr"));
+    const long = rows.find(r => r.textContent?.includes("#721 "))!.querySelector('[data-field="queueComment"]')!;
+    const shown = long.querySelector("p, span")!;
+    expect(shown.textContent!.length).toBeLessThanOrEqual(80);
+    expect(shown.textContent).toMatch(/…$/);
+    expect(shown.getAttribute("title")).toBe(LONG_COMMENT.slice(0, 120).trim());
+    const none = rows.find(r => r.textContent?.includes("#722 "))!.querySelector('[data-field="queueComment"]')!;
+    expect(none).toHaveTextContent("—");
+  });
+
+  it("an AIView-masked Disabled row shows the withheld words, never the comment", async () => {
+    const masked = makeInsight("i8-col-masked", "I8", "PROVEN", "r731", 731, "RULE-ALPHA-731", {
+      evidence: ["Rule is disabled."],
+      counter: { disabledSinceState: "OBSERVED", observedDisabledSince: "2026-09-03T10:00:00Z", observedDisabledDays: 95, attributionState: "MATCHED", actorName: "USR-ALPHA-01", commentPreview: "Withheld in AIView" },
+    });
+    mountTab({ masked: true, pageFactory: () => buildPage([masked]) });
+    await screen.findByRole("region", { name: "Action queues" });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="disabled"]')!);
+    expect(document.querySelector('[data-field="queueComment"]')).toHaveTextContent("Withheld in AIView");
+  });
+});

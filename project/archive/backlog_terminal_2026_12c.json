@@ -1,0 +1,1031 @@
+{
+  "schema_version": "1.0",
+  "items": [
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l8_evidence_readiness",
+      "category": "policy",
+      "title": "ROU ledger screen: evidence readiness roll-up per policy - done when the card and its route report rules by covered-day band and by reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md D1, 6.4, 13",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__backtest_replay_check",
+      "category": "engineering",
+      "title": "Log detection: dry replay of layer B over the last days, compared with the stored findings, distribution against the alert budget (design 6.2 items 1-3, 6.3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 and 6.3",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__catalog_template_stats",
+      "category": "engineering",
+      "title": "Log detection: template catalog rows show lines per day, chronic share and active suppressions (design section 9)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__review_sample_precision_proxy",
+      "category": "engineering",
+      "title": "Log detection: stratified review sample, two labellers and the precision proxy against the targets (design 6.2 items 5 and 6)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 6.2",
+      "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__run_release_incident_fgt_pan",
+      "category": "engineering",
+      "title": "Failover run view: security_admin can release the incident of a stopped FortiGate or Palo Alto run from the run itself; FortiGate check 6 says why it is not evaluated",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md section on incidents (lines 170-171); FAILOVER_EXECUTION_PAN_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__rule_filters_on_joined_time_objects",
+      "category": "engineering",
+      "title": "Policy rules table: time filters and rule detail judge schedules on the joined time objects at one explicit instant",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3; ui2 PolicyQueryService rules paths",
+      "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__objects_tab_recurring_state",
+      "category": "engineering",
+      "title": "Time objects list: recurring flag on each schedule state and a Recurring filter on the Objects tab, CLI and API",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3; ui2 PolicyScheduleState",
+      "note": ""
+    },
+    {
+      "id": "change_tracking__backup_deviation_window_setting",
+      "category": "ui2",
+      "title": "Backups major-change window (days) is a security_admin setting (default 7) with the card control and CLI",
+      "status": "done",
+      "priority": "P2",
+      "target": "PO 2026-12-02 01:00 configurable-not-constant rule; docs/design/BACKUP_MAJOR_DEVIATIONS_2026_10_23.md (DRAFT, background only)",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__retention_days_settings",
+      "category": "engineering",
+      "title": "Log detection retention days (event-count roll-up age, keep age) are security_admin settings with panel control and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 8.5 (retention PROVISIONAL); PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_retention_settings",
+      "category": "policy",
+      "title": "ROU ledger retention windows (value sets, removed rules and members) are security_admin settings with ledger-screen control and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 11 (FROZEN); PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "change_tracking__stale_after_setting",
+      "category": "ui2",
+      "title": "Change feed: the stale-read window is a security_admin setting (default 48 h) with screen and CLI",
+      "status": "done",
+      "priority": "P2",
+      "target": "PO 2026-12-02 01:00 configurable-not-constant rule; docs/design/CONFIGURATION_CHANGE_TRACKING_CONTRACT_DRAFT_2026_12_01.md (DRAFT, background only)",
+      "note": ""
+    },
+    {
+      "id": "change_tracking__change_feed_range_settings",
+      "category": "ui2",
+      "title": "Change feed: default range, longest range and failed-read look-back are security_admin settings (defaults 24 h, 31 days, 7 days) with screen and CLI",
+      "status": "done",
+      "priority": "P2",
+      "target": "PO 2026-12-02 01:00 configurable-not-constant rule; docs/design/CONFIGURATION_CHANGE_TRACKING_CONTRACT_DRAFT_2026_12_01.md (DRAFT, background only)",
+      "note": ""
+    },
+    {
+      "id": "reports_r2__artefact_retention_days_setting",
+      "category": "ui2",
+      "title": "Generated report files: retention days is a security_admin setting (default 30, 1 to 365) with Reports screen control and CLI",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/REPORTS_R1_CONTRACT.md Storage and execution / A3; PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__expiring_horizon_setting",
+      "category": "policy",
+      "title": "Policy schedules: the expiring-soon horizon (14 days) is a security_admin setting with screen and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-12-02 01:00 configurable-not-constant rule; PO priority 3 (2026-11-30 23:25)",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__i9_expiring_follows_horizon",
+      "category": "policy",
+      "title": "Policy Insights I9: expiring vs expired follows the stored expiring horizon - done when a rule ending inside a non-default horizon is EXPIRING and never EXPIRED, tests green",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__cli_stored_proposals",
+      "category": "policy",
+      "title": "CLI for the stored policy change proposals (list, get, draft, update, submit, approve, reject, withdraw, clone, propose-and-approve) - done when every PolicyProposalController route has a pinned CLI command",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "change_tracking__feed_actor_filter",
+      "category": "ui2",
+      "title": "Change feed: filter by actor (unknown / known) server-side, URL-backed, linked from the Overview 'without a known actor' row, CLI parity",
+      "status": "done",
+      "priority": "P1",
+      "target": "OVERVIEW_ATTENTION_LIST_DESIGN_2026_11_13.md section 3 (change-unknown-actor row); PO priority 4 (2026-11-30 23:25)",
+      "note": ""
+    },
+    {
+      "id": "overview_attention__thresholds_as_settings",
+      "category": "policy",
+      "title": "Home attention thresholds (backup too old, license soon, change window) are settings with screen and CLI - done when the three values are settable by security_admin and drive the Home list",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__policy_objects_csv",
+      "category": "policy",
+      "title": "Objects tab exports its filtered list as CSV with each time object's evaluated schedule state",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3 (2026-11-30 23:25); same pattern as the rules CSV export",
+      "note": ""
+    },
+    {
+      "id": "overview_attention__failover_incident_and_ended_schedule",
+      "category": "policy",
+      "title": "Home attention list: open failover incident row and ended-schedule rules row - done when both rows read their stored sources and open the screen that fixes them",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/OVERVIEW_ATTENTION_LIST_DESIGN_2026_11_13.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__schedule_device_timezone",
+      "category": "policy",
+      "title": "Policy schedules are read in the device's own configured timezone (CP Gaia, Palo Alto), else UNKNOWN with the 26 h expiry margin",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md section 3.4; PO 2026-12-01 decisions 8 and 10",
+      "note": ""
+    },
+    {
+      "id": "local_password_policy__screen_and_cli",
+      "category": "security",
+      "title": "Administration Password policy screen and CLI for the configurable local password policy - done when the screen reads and saves it and local-password-policy shows it",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/history/backlog/ui2_password_policy_configurable.md; GET/PUT /api/v2/config/local-password-policy shipped (V223)",
+      "note": ""
+    },
+    {
+      "id": "notification__config_feed_and_mark_read",
+      "category": "operations",
+      "title": "Notification feed in the rail footer: list, mark read, mark all read, with route, CLI and tests - done when the unread count can reach zero from the screen and the CLI",
+      "status": "done",
+      "priority": "P2",
+      "target": "ui2 NotificationController; docs/design/NOTIFICATION_ROUTING_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__local_gateway_coverage_list",
+      "category": "policy",
+      "title": "Hygiene fleet: list which enrolled ASA / FortiGate gateways are not in the policy counts and why - done when the route, the list, the CLI and their tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__i9_schedule_state_surfaces",
+      "category": "policy",
+      "title": "Policy Insights I9: detail, CSV and POL-01 report state the schedule state, its end and the evaluation day - done when the three surfaces print the I9 sub-kind in words",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__lookup_and_table_schedule_state",
+      "category": "policy",
+      "title": "Policy lookup and rules table: the deciding rule's time state and 'ends soon' are worded - done when a lookup decided by a time-limited rule prints its state, end and as-of",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "overview_attention__policy_gateway_coverage_row",
+      "category": "policy",
+      "title": "Home attention list: row for enrolled ASA / FortiGate gateways missing from the policy counts - done when the row reads the stored hygiene summary and opens Policy hygiene",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__ended_schedule_rules_list",
+      "category": "policy",
+      "title": "Zone matrix Evaluate tab: list the rules left out because their schedule ended - done when ZM-24's date is shown per rule",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__rule_usage_deep_link_rule",
+      "category": "policy",
+      "title": "Rule object usage opens on the rule an Insights row links to (rule= in the address) - done when the screen selects it in One rule mode",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__vs_rows_window_and_last_run",
+      "category": "engineering",
+      "title": "Failover detail: VSX chassis rows show window state and last run; FortiGate Fail over button needs a READY readiness - done when both are on the screen with tests",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__fleet_suppress_devices",
+      "category": "policy",
+      "title": "Fleet log findings: suppress a template on the listed devices - done when the fleet row offers the design 7.3 device-list suppression and shows which listed devices are already suppressed",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__rare_template_suppress",
+      "category": "engineering",
+      "title": "Rare log events: suppress a template on the listed devices from the template detail - done when the control is on the detail with tests",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "notification__routes_cli",
+      "category": "notification",
+      "title": "Notification types CLI: list, set enabled and recipients, per-type test mail - done when notifications-routes / notifications-route / notifications-test <mail> [type] match the screen",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__status_traffic_counters",
+      "category": "policy",
+      "title": "Event trigger status: unenrolled traffic by address class and refused frames shown on the status card - done when the direct receiver publishes TrafficCounters",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "lifecycle__catalog_and_fix_rule_cli",
+      "category": "vendor",
+      "title": "Lifecycle CLI: catalog list/add/set/delete/import and advisory fix-rule decision - done when the five Lifecycle write buttons have a named command",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__rules_csv_schedule_evaluated_at",
+      "category": "policy",
+      "title": "Policy rules CSV: schedule status carries its evaluation instant, days left and time-zone-known columns - done when the columns are in the file with tests",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_value_set_delete",
+      "category": "policy",
+      "title": "ROU ledger: a security_admin deletes a policy's observed value sets on demand and the panel counts them - done when the route, the panel control and the CLI command work",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "nspm_wave1_acceptance__unused_days_setting",
+      "category": "policy",
+      "title": "Policy hygiene: the unused-for-N-days threshold is one audited operator setting (default 90) used by hygiene, insights, the rule table presets and the fleet summary - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l9_insights",
+      "category": "policy",
+      "title": "ROU ledger L9: Insights I13 and I14 - done when D1 gating tests pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "platform__session_device_backup_delete_cli",
+      "category": "platform",
+      "title": "CLI for session revoke, device deletion and orphan backup deletion - done when sessions / session-revoke / device-delete / backup-orphan-delete match the screens",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "platform__device_credential_binding_cli",
+      "category": "platform",
+      "title": "CLI for device credential and second-secret binding - done when credentials / device-credential-set / device-secret-set match the device screen",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "platform__device_reads_cli",
+      "category": "platform",
+      "title": "CLI read verbs for device and cluster inventory, device configuration, target summary and project plan - done when each prints what its screen shows",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "platform__discovery_runs_cli",
+      "category": "platform",
+      "title": "CLI for discovery runs: discovery-run, discovery-run-read, discovery-import - done when the verbs match the Add device discovery screen",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "platform__audit_logs_roles_read_cli",
+      "category": "platform",
+      "title": "CLI read verbs for the audit events and the role list - done when audit-logs, roles and role match the Administration screens",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_thresholds_settings",
+      "category": "policy",
+      "title": "ROU ledger: unattributable-row tolerance (D9) and the I14 value-set limits are settings with screen and CLI - done when a security_admin sets all three and the coverage and insights follow",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "platform__device_onboarding_https_trust_cli",
+      "category": "platform",
+      "title": "CLI for device add, confirm, onboarding retry and the HTTPS certificate trust - done when the verbs match the Devices screens",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "overview_attention__log_findings_row",
+      "category": "overview",
+      "title": "Home attention list: a row for devices with open log findings - done when the row shows on Home and the design note lists rule 20",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__headline_lower_bound_unevaluated",
+      "category": "policy",
+      "title": "Zone matrix headline reads at least N while any in-scope policy is not evaluated - done when the oracle pin is replaced by the fail-closed test and the contract 7.2 sentence is in",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__publish_gate_fail_closed",
+      "category": "policy",
+      "title": "Zone matrix publish gate: a severity drop reached through UNASSIGNED address moves needs a rationale, a no-break-space spelling is the same person - done when both oracle observations are replaced and 3.4 / 3.5 carry the sentences",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__role_change_resets_confirmed",
+      "category": "policy",
+      "title": "Zone matrix: a role change resets the zone's confirmed references; a lone surrogate in a name is refused - done when the two oracle pins are replaced and 3.4 carries the sentence",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_app_icmp_repeat_malformed",
+      "category": "collection",
+      "title": "PAN predefined applications: a repeated ICMP type or code element makes the entry malformed and its application UNKNOWN in lookup - done when the parser, its tests and the lookup result agree",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__disabled_script_labels",
+      "category": "ui2",
+      "title": "Script Execution: a disabled script labels its next-fires preview and Run now as not scheduled - done when screen, CLI and 3.4 say so",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__zone_delete_confirmed_count",
+      "category": "policy",
+      "title": "Zone matrix: deleting a zone shows the number of confirmed cells it drops before the edit - done when the dialog and the answer carry the count and 3.1 states it",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__egress_embedded_ipv4",
+      "category": "security",
+      "title": "Script egress protection unwraps embedded IPv4 in IPv6 forms (Q14 A, S-17)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__evidence_period_reversed",
+      "category": "policy",
+      "title": "Zone matrix evidence report refuses a reversed period (sheet Z-17, Q15 A)",
+      "status": "done",
+      "priority": "P1",
+      "target": "Contract 7.3, ZoneMatrixEvidenceReport/Inputs/Builder, ReportService, ReportsScreen; tests green",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__safeguard3_blackout",
+      "category": "policy",
+      "title": "Event trigger: backup blackout and non-starvation in the submit path (safeguard 3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__name_lone_surrogate",
+      "category": "policy",
+      "title": "Zone matrix refuses an unpaired UTF-16 surrogate in free text (service-set and application names, description, rationale, references, confirmation fields, template origin) at validation (sheet Z-22) - done when tests green and contract 3.1 sentence added",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT.md 3.1, 3.5; OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md Z-22",
+      "note": ""
+    },
+    {
+      "id": "notification__combined_alert_digest",
+      "category": "notification",
+      "title": "Notification: one combined alert mail per send cycle and recipient set instead of one mail per type (notification.mail.mode combined|per_type)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__deep_links",
+      "category": "policy",
+      "title": "Policy Insights: fleet hygiene counts and the Rule object usage rule view deep-link into the Insights queue or rule - done when both links and the URL state are on main",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__cp_gateway_object_reason",
+      "category": "policy",
+      "title": "Zone matrix names the Check Point gateway object address-list reason (D-1 follow-up)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__glued_ipv6_literal",
+      "category": "ui2",
+      "title": "Masking: an IPv6 literal glued to a label by three colons is masked (M-09, Q9 A)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__part_r_lanes_r1_r7",
+      "category": "policy",
+      "title": "Policy Insights Part R lanes R-1..R-7 on main: six action queues and basket, ledgered proposals with approval and drift refusal, passive observation, CLI parity; R-7 recertification bridge is a seam only (no bean in src/main, badges never render); automated only",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "R-2 fa727009, R-5 1c6da920, R-6 4202dcd1; proposal ledger V344",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__pol01_proposal_report",
+      "category": "policy",
+      "title": "Policy Insights POL-01 proposal change-list report (PDF, CSV, formatted XLSX) from a stored proposal; V353; automated only",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "4202dcd1",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__i13_i14_usage_ledger",
+      "category": "policy",
+      "title": "Policy Insights I13 unused member and I14 observed narrower from the usage ledger (SUPPORTED, 90 covered days for I13); under observation until enough uploads; I14 not a proposal option; automated only",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "usage ledger amendment (FROZEN 2026-11-30)",
+      "note": ""
+    },
+    {
+      "id": "platform__local_identities_session_cli",
+      "category": "platform",
+      "title": "Session CLI verbs for the Local identities panel - done when list, add, set password, disable and enable match the screen's calls",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__withhold_unresolved_credential_output",
+      "category": "ui2",
+      "title": "Script run output is withheld when a declared credential no longer resolves at finish (S-10, Q6 A)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__merge_proposal_shape",
+      "category": "engineering",
+      "title": "Policy Insights S12 Part R: I5 merge proposal shape (new rule, disable members, carried name/comment/description, NOT_EVALUABLE reasons) on screen, preview, stored proposal, CLI answer and POL-01",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "PolicyMergeShape builder, design section 8 (PO 2026-12-09); read only, Part W prohibited",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__timing_settings",
+      "category": "policy",
+      "title": "Event trigger timing (blackout, guard, debounce, cooldown, hourly caps) is an audited setting with screen and CLI - done when a security_admin tightens each value and the debounce and the submit decision follow it",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__run_timing_settings",
+      "category": "ui2",
+      "title": "Script Execution: the scheduler catch-up window and the default timeout of a new script are audited operator settings (defaults 3600 s and 300 s) - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "overview_attention__log_pipeline_row",
+      "category": "overview",
+      "title": "Home attention list: a row when the log detection indexer has chunks it could not read, is stuck, or cannot be read - done when the row shows on Home and the design note lists rule 21",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__scheduled_run_held_when_busy",
+      "category": "collection",
+      "title": "A scheduled policy collection that finds its source busy is held durably and started when the source is free - done when the 00/06/12/18 run is no longer dropped and a FULL hold is never lowered",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "log_detection_tuning__fleet_finding_spread_setting",
+      "category": "engineering",
+      "title": "Log detection fleet findings: the first-seen spread in days (default 1, today's 24 h reading) is an audited operator setting used by the fleet findings list and its label - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__rule_label",
+      "category": "policy",
+      "title": "Rule label everywhere: number, then name or comment, never Unnamed rule (PI amendment 9.1)",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__resolved_window_setting",
+      "category": "policy",
+      "title": "Zone matrix: the resolved-by-version window in days (default 7) is an audited operator setting used by the Violations and Versions tabs, the stored summary and the evidence report text - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__run_follow",
+      "category": "operations",
+      "title": "Script Execution run history follows a run in progress: the history and the open run detail refresh until the run reaches a final state - done when Run now shows COMPLETED, FAILED or TIMED_OUT without a manual reload",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "overview_attention__script_runs_row",
+      "category": "overview",
+      "title": "Home attention list: a row when an enabled script's latest finished run failed or timed out, or the script runner is unavailable - done when the row shows on Home and the design note lists rule 22",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__coverage_run_follow",
+      "category": "policy",
+      "title": "Zone matrix Coverage tab: after Run evaluation the tab follows the run and shows COMPLETE or FAILED without a manual reload - done when the tab re-reads the summary while a run is RUNNING and stops when none is",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s9_change_trace",
+      "category": "policy",
+      "title": "Policy Insights S9: the insight detail names the last recorded change of each involved rule - done when the detail shows it from stored history only, masked for aiview, and the CLI insight read carries the new key",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__silence_days_setting",
+      "category": "policy",
+      "title": "Event trigger status: the silent-source notice day count is an audited operator setting (default 14) used by the one live projection, with screen and CLI - done when a security_admin changes it and the status rows follow",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "overview_attention__automatic_reads_row",
+      "category": "policy",
+      "title": "Home attention row when the scheduled configuration or discovery (policy) reads are switched off or locked - done when Home shows it from the change feed's automatic_reads block and says UNKNOWN when the block is unreadable",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p2__ha_role_history_source",
+      "category": "engineering",
+      "title": "Log detection HA role: DRAFT amendment naming the role-change event source and the role segment storage - done when the draft is committed with options, a recommendation and its UNKNOWN list",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__export_one_label_and_columns",
+      "category": "policy",
+      "title": "Policy exports: Export selected rules uses the server rules CSV; hygiene CSV carries the rule label and time status - done when both files match the screens and the tests pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "ui_design_language_v2__operations_stat_strip",
+      "category": "ui2",
+      "title": "Operations stat strip on Jobs and Device health - done when both tabs show the 40 px single-line strip of UI design language v2 section 12 and the four-card grids are gone",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__snapshot_freshness_setting",
+      "category": "collection",
+      "title": "Policy snapshot freshness: stale-after hours (default 24) and old-after days (default 7) are audited operator settings used by every Policy screen chip and list - done when screen, CLI and tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s4_count_storage_contract",
+      "category": "engineering",
+      "title": "Policy Insights S4: insight-count storage contract drafted - done when the DRAFT contract is committed with its UNKNOWN list and freeze questions",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__fleet_summary_access_nat_counts",
+      "category": "engineering",
+      "title": "Insights fleet summary counts access rules and NAT rules apart - done when the container table, its total and the fleet CSV show them separately",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__rule_counts_by_rulebase",
+      "category": "policy",
+      "title": "Zone matrix Coverage and Evaluate tabs show access and NAT rule counts apart, UNKNOWN when the policy was not counted by rulebase - done when both tabs and the summary and policy-list answers carry the split",
+      "status": "done",
+      "priority": "P1",
+      "target": "POLICY_INSIGHTS_NEXT_PHASE_DESIGN section 9 item 4; POLICY_RULE_COUNT_COMPLETENESS_FINDINGS section 4 (not changed here list)",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_never_in_export",
+      "category": "policy",
+      "title": "ROU ledger: a logging rule never seen in any upload is flagged NEVER_IN_EXPORT (amendment 6.5)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__halt_controls",
+      "category": "policy",
+      "title": "Event trigger screen: halt a vendor or a source that is on (kill switch levels VENDOR and EVENT_SOURCE)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_26_POLICY_CHANGE_EVENT_TRIGGER.md",
+      "note": ""
+    },
+    {
+      "id": "log_detection_tuning__unparsed_share_setting",
+      "category": "engineering",
+      "title": "Log detection: the unparsed-lines share that makes a window UNPARSED_HIGH is an audited operator setting (default 5 %)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__history_outcome_words",
+      "category": "engineering",
+      "title": "Failover History, outcome filter and CSV: FAILED_PRECHECK and OUTCOME_UNKNOWN read as words; FortiGate stop reasons have labels",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_nat_where_used_parity",
+      "category": "policy",
+      "title": "PAN object where-used counts translated-source-fallback and translated-destination-dynamic NAT references (PANINV-21)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__state_uses_expiring_horizon",
+      "category": "policy",
+      "title": "Rule schedule state lines and rules CSV days-left use the configured expiring horizon (not a fixed 14 days)",
+      "status": "done",
+      "priority": "P1",
+      "target": "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyQueryService.java",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__device_templates",
+      "category": "policy",
+      "title": "Log detection: per-device template list (evidence kept visible) and the four versions on each finding card",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_insights_usage_reasons",
+      "category": "policy",
+      "title": "Insights: Palo Alto I11 rows name the where-used evidence gaps; Insights CSV carries object scope and evidence age",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__catalog_linked_cards",
+      "category": "engineering",
+      "title": "Log detection catalog: each template lists the scenario cards it feeds (design section 9 linked cards)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__ha_pair_outcome_on_findings",
+      "category": "policy",
+      "title": "Zone matrix: findings show the HA pair outcome, the same-content member and the binding context; the report no longer labels a same-content member as counted (A.1 Q1/Q2/Q4, AF-8)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__device_findings_window_filters",
+      "category": "engineering",
+      "title": "Log detection: device findings panel window, severity and state selector and CSV export",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__jobs_run_detail_and_history",
+      "category": "ui2",
+      "title": "Script Execution: Jobs run detail integrity words and run history cut notice with limit",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__hygiene_schedule_state",
+      "category": "policy",
+      "title": "Policy Hygiene: expired and expiring rules show their schedules, state and end date in the table and the CSV",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__source_status_truth",
+      "category": "policy",
+      "title": "Event trigger Sources table shows the listener's effective transport; unenrolled oversize datagrams count as UNKNOWN_SOURCE (PO record 2026-12-02 sections 1, 2, 2.1)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__objects_type_filter",
+      "category": "policy",
+      "title": "ASA and FortiGate Objects tab: every Object type the dropdown offers filters the list instead of returning 400 (PO record 2026-11-14 item 5)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__source_removal_kill_switch_off",
+      "category": "policy",
+      "title": "Event trigger: source removal turns that source's kill-switch row OFF and halted-source lists show only enrolled sources (PO record 2026-12-02 section 2 controls 1 and 8)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__changes_badge",
+      "category": "engineering",
+      "title": "Policy Manager > Changes shows the identity-free event trigger intake badge (module structure contract 4.5 item 3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/OVERWATCH_MODULE_STRUCTURE_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "log_detection_tuning__card_thresholds_setting",
+      "category": "engineering",
+      "title": "Log detection scenario cards: the CE-per-slot and I/O-errors-per-hour card thresholds are audited operator settings (defaults 10 and 3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_export_summary",
+      "category": "engineering",
+      "title": "ROU exports carry the rule summary and the unknown-object reasons the screen shows (contract 5, ROU-4, ROU-10)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__run_checks_table",
+      "category": "engineering",
+      "title": "Failover run view: compact check / before / after / result table (CP failover contract section 6)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__violations_resolved_state",
+      "category": "policy",
+      "title": "Zone matrix Violations tab: Resolved state lists findings resolved for any reason (contract 7.1, ZM-32)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_removed_rules",
+      "category": "policy",
+      "title": "ROU ledger: removed rules listed with removal day, last seen in logs and retention (amendment 7.4)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_calendar_facts",
+      "category": "policy",
+      "title": "ROU ledger rule detail: not-seen window and calendar facts (month, quarter, year end)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__retention_cards",
+      "category": "policy",
+      "title": "Event trigger screen: event retention and counter retention settings cards (direct UDP syslog decision 2.1)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
+      "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__stop_code_words",
+      "category": "engineering",
+      "title": "Failover run and refusal codes read as plain words in the run view, history and request dialogs for CP, PAN and FortiGate",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_i11_not_seen_objects",
+      "category": "policy",
+      "title": "ROU ledger: I11 unused object from the ledger (object not seen in any rule that uses it, 90 covered days)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__degraded_seven_day_counters",
+      "category": "policy",
+      "title": "Event trigger status: DEGRADED reads the stored hourly counters of the last 7 days, not only the pod's memory (design 7.1)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md",
+      "note": ""
+    }
+  ]
+}
