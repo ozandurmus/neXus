@@ -12,6 +12,7 @@
 import { PRODUCT_NAME } from "../brand/product";
 import { DISPLAY_TZ, formatDuration, formatStamp } from "./time";
 import type { Tone } from "./tone";
+import { FAILOVER_CHECK_STOP_WORDS, isClosedStopCode, unlistedStopWords } from "./failoverStopWords";
 
 /** A presented value: the plain label, and the raw identifier it came from (null when the raw value is the label). */
 export interface PresentedValue {
@@ -426,6 +427,14 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   SETTING_UNAVAILABLE: "The setting could not be read or changed; nothing was changed.",
   SETTING_NOT_SUPPORTED: "This setting exists for FortiGate only.",
   FAILOVER_MUTATION_DISABLED: "Failover writes are switched off on this server; nothing was sent.",
+  WRONG_INITIATOR: "Only the person who asked for this failover may start it; nothing was sent.",
+  NONCE_MISMATCH: "The execution token does not match the approved request; read the request again and use its current token. Nothing was sent.",
+  WRONG_POLICY: "This request is not under the two-person policy, so it takes no second approval.",
+  POLICY_CHANGED: "The approval policy changed after the approval; request a new approval. Nothing was sent.",
+  OUTSIDE_WINDOW: "The approval window is not open now; request a new approval if the failover is still wanted. Nothing was sent.",
+  FLEET_MUTATION_ACTIVE: "Another failover or resume is already in progress; ask again when it has finished. Nothing was sent.",
+  UNRESOLVED_DISPATCH: "Another run has a device write whose outcome is not resolved; resolve and release that run's incident first. Nothing was sent.",
+  CONFIG_SYNC_ACTIVE: "A configuration sync is open on this unit; ask again when it has finished. Nothing was sent.",
 };
 
 /**
@@ -485,18 +494,27 @@ export function readinessReasonLabel(code: string | null | undefined): string {
   return REASON_LABELS[value] ?? value;
 }
 
-/** The stop words of the return step (CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md), shared by the run's Reason line and the resume panel. */
+/**
+ * The stop words of a failover run: the return step (CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md), shared by the run's Reason line
+ * and the resume panel, and the check reasons of the FortiGate and Check Point executors (`failoverStopWords.ts`).
+ */
 export const RETURN_STOP_WORDS: Readonly<Record<string, string>> = {
   RETURN_PREEMPTION_POSSIBLE: "Stopped before the write: the cluster is not in Active Up mode. Nothing was sent.",
   RETURN_TIMEOUT: "The former active did not rejoin as Standby within 60 s.",
   UNEXPECTED_ROLES: "Unexpected roles after the return command (possible preemption).",
   OUTCOME_UNCERTAIN: "The return command's outcome is uncertain. It is not resent.",
+  ...FAILOVER_CHECK_STOP_WORDS,
 };
 
-/** A stopped run's reason code in words: the return-step words first, then the readiness words; an unknown code is shown as sent. */
+/**
+ * A stopped run's reason code in words: the stop words first, then the readiness words. A closed code with no words at all (a
+ * future executor code) reads "Stopped with an unlisted code (CODE)", so the operator has a sentence and the code to quote;
+ * free text the server wrote passes through.
+ */
 export function runStopLabel(code: string | null | undefined): string {
   const value = (code ?? "").trim();
-  return RETURN_STOP_WORDS[value] ?? readinessReasonLabel(value);
+  const words = RETURN_STOP_WORDS[value] ?? readinessReasonLabel(value);
+  return words === value && isClosedStopCode(value) ? unlistedStopWords(value) : words;
 }
 
 /**

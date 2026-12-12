@@ -120,9 +120,18 @@ it("a run whose window ended while its job waited for a worker says so in words,
   expect(screen.getByText("Nothing was sent to a device.")).toBeInTheDocument();
 });
 
-it("an unknown stop code is shown as sent, once", () => {
+it("an unknown stop code reads as an unlisted code: a sentence with the code in it, the code once", () => {
   render(<FailoverRunView unit={unit} run={run({ mutationPossible: true, message: "SOME_FUTURE_CODE" })} />);
-  expect(screen.getByText(/^Reason:/).textContent).toBe("Reason: SOME_FUTURE_CODE");
+  expect(screen.getByText(/^Reason:/).textContent).toBe("Reason: Stopped with an unlisted code (SOME_FUTURE_CODE)");
+});
+
+it("a FAILED_PRECHECK run stopped with OVERRIDE_ENABLED words the Reason line and leaves the failed check line as it was", () => {
+  const pre = post("FAIL", 8).map(c => ({ ...c, phase: "pre", title: "Switch preconditions" }));
+  render(<FailoverRunView unit={unit} run={run({ outcome: "FAILED_PRECHECK", message: "OVERRIDE_ENABLED", checks: pre as never })} />);
+  const line = screen.getByText(/^Reason:/);
+  expect(line).toHaveTextContent("HA override is enabled in the HA configuration, which the switch preconditions do not allow");
+  expect(line).toHaveTextContent("· OVERRIDE_ENABLED");
+  expect(screen.getByText(/Failed or unknown check: Switch preconditions · \w+ · FW-ROMEO-01, FW-ROMEO-02/)).toBeInTheDocument();
 });
 
 const resumeOf = (over: object) => ({ eligible: true, refusal: null, canResume: false, businessHoursInside: false, businessHours: "08:00-20:00", ...over }) as CpFailoverRunDetail["resume"];

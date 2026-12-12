@@ -290,9 +290,68 @@ describe("stop codes of a failover run read in words (G2403-D37)", () => {
     }
   });
 
-  it("an unknown stop code and a free-text message are shown as they came", () => {
+  it("an unknown closed stop code reads as an unlisted code with the code in it; free text and UNKNOWN are shown as they came", () => {
+    // Other screens keep the raw fallback of readinessReasonLabel; only the run's stop label adds the sentence.
     expect(readinessReasonLabel("SOME_NEW_STOP_CODE")).toBe("SOME_NEW_STOP_CODE");
-    expect(runStopLabel("SOME_NEW_STOP_CODE")).toBe("SOME_NEW_STOP_CODE");
+    expect(runStopLabel("SOME_NEW_STOP_CODE")).toBe("Stopped with an unlisted code (SOME_NEW_STOP_CODE)");
+    expect(runStopLabel("  SOME_NEW_STOP_CODE ")).toBe("Stopped with an unlisted code (SOME_NEW_STOP_CODE)");
+    expect(runStopLabel("The run stopped because the device said so.")).toBe("The run stopped because the device said so.");
+    expect(runStopLabel("UNKNOWN")).toBe("UNKNOWN");
+    expect(runStopLabel(null)).toBe("UNKNOWN");
+  });
+});
+
+// The codes the executors can raise as a check stop today, copied from the Java sources and pinned there by
+// `FailoverStopCodePinTest` (a new code fails that test until it is worded here): FgtFailoverChecks reasons of the blocking
+// checks and the non-blocking ones the readiness views print, and the `checkFailed` codes of CpFailoverJobExecutor.
+const FORTIGATE_CHECK_REASONS = [
+  "HA_OFF", "HA_STATUS_NOT_RECOGNISED", "HA_MODE_NOT_RECOGNISED", "VCLUSTER_NOT_REPORTED", "MEMBER_LINES_INCONSISTENT", "NOT_TWO_MEMBERS",
+  "ROLES_NOT_PRIMARY_SECONDARY", "RECORDED_SERIAL_MISSING", "ANSWERING_UNIT_NOT_IN_CLUSTER", "HA_HEALTH_NOT_REPORTED", "HA_HEALTH_NOT_OK",
+  "HEARTBEAT_NOT_UP", "HBDEV_LINES_MISSING", "MONITORED_INTERFACE_DOWN", "MONITORED_COUNT_DIFFERS", "MONDEV_LINES_MISSING",
+  "NO_MONITORED_INTERFACE", "DEVICE_BLOCK_FOR_UNKNOWN_MEMBER", "SYNC_NOT_DONE", "CONFIGURATION_STATUS_MISSING", "CHECKSUM_NOT_READ",
+  "CHECKSUM_NOT_RECOGNISED", "CHECKSUM_DIFFERS", "SESSION_PICKUP_OFF", "SESSION_PICKUP_NOT_REPORTED", "SESSION_PICKUP_NOT_RECOGNISED",
+  "HA_CONFIG_NOT_RECOGNISED", "SECONDARY_VERSION_NOT_OBSERVED", "OVERRIDE_ENABLED", "OVERRIDE_NOT_REPORTED", "OVERRIDE_NOT_RECOGNISED",
+  "FAILOVER_FLAG_LATCHED", "FAILOVER_FLAG_NOT_RECOGNISED", "SWITCH_READS_NOT_AVAILABLE", "HISTORY_NOT_REPORTED", "DEVICE_CLOCK_NOT_READ",
+  "TIME_IN_THE_FUTURE", "MEMBERS_NOT_RESOLVED", "ANSWERED_BY_SECONDARY", "IDENTITY_MISMATCH",
+] as const;
+const CHECK_POINT_STOP_CODES = [
+  "CLUSTER_STATE_NOT_READY", "CLUSTER_RECOVERY_MODE_NOT_ACTIVE_UP", "CLUSTER_IP_TABLE_MISMATCH", "INTERFACE_NOT_READY", "STATE_SYNC_NOT_READY",
+  "POLICY_NOT_MATCHED", "PNOTES_NOT_READY", "ROUTING_NOT_READY", "BOND_NOT_READY", "TRAFFIC_BELOW_TOLERANCE", "TRAFFIC_SCOPE_CHANGED",
+] as const;
+const REFUSAL_CODES = [
+  "WRONG_INITIATOR", "NONCE_MISMATCH", "WRONG_POLICY", "POLICY_CHANGED", "OUTSIDE_WINDOW", "FLEET_MUTATION_ACTIVE", "UNRESOLVED_DISPATCH",
+  "CONFIG_SYNC_ACTIVE", "WARNING_CONFIRMATION_REQUIRED", "MEMBER_SET_CHANGED",
+] as const;
+
+describe("every check stop code of the FortiGate and Check Point executors reads in a sentence", () => {
+  it.each([...FORTIGATE_CHECK_REASONS, ...CHECK_POINT_STOP_CODES])("%s", code => {
+    const words = runStopLabel(code);
+    expect(words).not.toBe(code);
+    expect(words.length).toBeGreaterThan(20);
+    expect(words).not.toMatch(/^[A-Z][A-Z0-9_]+$/);
+    expect(words).not.toMatch(/^Stopped with an unlisted code/);
+  });
+  it.each(FORTIGATE_CHECK_REASONS.filter(c => /NOT_REPORTED|NOT_RECOGNISED|NOT_READ|_MISSING|NOT_OBSERVED|NOT_AVAILABLE/.test(c)))(
+    "%s says the check could not decide, never healthy and never a fault of the device", code => {
+      const words = runStopLabel(code);
+      expect(words).toContain("UNKNOWN");
+      expect(words).not.toMatch(/\b(healthy|is fine|passed)\b/i);
+    });
+  it("an unlisted code reads as one, with the code to quote", () => {
+    expect(runStopLabel("FUTURE_EXECUTOR_CODE")).toBe("Stopped with an unlisted code (FUTURE_EXECUTOR_CODE)");
+  });
+});
+
+describe("the refusal codes of a failover start read in words", () => {
+  it.each(REFUSAL_CODES)("%s", code => {
+    const words = failoverRefusalLabel(code);
+    expect(words).not.toBeNull();
+    expect(words).not.toBe(code);
+    expect(words!.length).toBeGreaterThan(20);
+  });
+  it("names the person who asked and the execution token", () => {
+    expect(failoverRefusalLabel("WRONG_INITIATOR")).toContain("Only the person who asked");
+    expect(failoverRefusalLabel("NONCE_MISMATCH")).toContain("execution token does not match");
   });
 });
 
@@ -308,7 +367,7 @@ describe("failoverRefusalLabel", () => {
     expect(failoverRefusalLabel(code)).toBe(words);
   });
   it("falls back to a stop word the screen has, and is null for an unknown, empty or missing code", () => {
-    expect(failoverRefusalLabel("FLEET_MUTATION_ACTIVE")).toBe(readinessReasonLabel("FLEET_MUTATION_ACTIVE"));
+    expect(failoverRefusalLabel("MEMBERSHIP_CHANGED")).toBe(readinessReasonLabel("MEMBERSHIP_CHANGED"));
     expect(failoverRefusalLabel("SOME_NEW_REFUSAL")).toBeNull();
     expect(failoverRefusalLabel("")).toBeNull();
     expect(failoverRefusalLabel(undefined)).toBeNull();

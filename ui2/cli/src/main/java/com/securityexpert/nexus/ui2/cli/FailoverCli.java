@@ -103,7 +103,19 @@ final class FailoverCli {
             Map.entry("FGT_SCHEDULE_NOT_OFFERED", "A FortiGate failover starts immediately; it cannot be scheduled."),
             Map.entry("SETTING_UNAVAILABLE", "The setting could not be read or changed; nothing was changed."),
             Map.entry("SETTING_NOT_SUPPORTED", "This setting exists for FortiGate only."),
-            Map.entry("FAILOVER_MUTATION_DISABLED", "Failover writes are switched off on this server; nothing was sent."));
+            Map.entry("FAILOVER_MUTATION_DISABLED", "Failover writes are switched off on this server; nothing was sent."),
+            Map.entry("WRONG_INITIATOR", "Only the person who asked for this failover may start it; nothing was sent."),
+            Map.entry("NONCE_MISMATCH", "The execution token does not match the approved request; read the request again and use its current token. "
+                    + "Nothing was sent."),
+            Map.entry("WRONG_POLICY", "This request is not under the two-person policy, so it takes no second approval."),
+            Map.entry("POLICY_CHANGED", "The approval policy changed after the approval; request a new approval. Nothing was sent."),
+            Map.entry("OUTSIDE_WINDOW", "The approval window is not open now; request a new approval if the failover is still wanted. "
+                    + "Nothing was sent."),
+            Map.entry("FLEET_MUTATION_ACTIVE", "Another failover or resume is already in progress; ask again when it has finished. "
+                    + "Nothing was sent."),
+            Map.entry("UNRESOLVED_DISPATCH", "Another run has a device write whose outcome is not resolved; resolve and release that run's "
+                    + "incident first. Nothing was sent."),
+            Map.entry("CONFIG_SYNC_ACTIVE", "A configuration sync is open on this unit; ask again when it has finished. Nothing was sent."));
 
     private final NexusSessionCli cli;
 

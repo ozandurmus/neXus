@@ -32,7 +32,7 @@ it("offers the button to an allowed role and confirms with the contract text, re
   await waitFor(() => expect(screen.getByRole("button", { name: "Resume return step" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Resume return step" }));
   expect(screen.getByText("Resume the return step of this failover run?")).toBeInTheDocument();
-  expect(screen.getByText(/Run run-opaque on CLS-ROMEO-01 stopped after clusterXL_admin down \(TRAFFIC_BELOW_TOLERANCE\)\. FW-ROMEO-01 is down by admin and FW-ROMEO-02 carries the traffic\./)).toBeInTheDocument();
+  expect(screen.getByText(/Run run-opaque on CLS-ROMEO-01 stopped after clusterXL_admin down \(After the switch the new active member carries less traffic[^)]*\)\. FW-ROMEO-01 is down by admin and FW-ROMEO-02 carries the traffic\./)).toBeInTheDocument();
   expect(screen.getByText(/Only if FW-ROMEO-02 is Active, FW-ROMEO-01 is Down and the cluster is in Active Up mode, it sends clusterXL_admin up once to FW-ROMEO-01\. Then it waits up to 60 s/)).toBeInTheDocument();
   expect(screen.getByText("Nothing is retried. If anything does not match, Overwatch stops and the incident stays open.")).toBeInTheDocument();
   // Outside business hours: no acknowledgement is shown.
