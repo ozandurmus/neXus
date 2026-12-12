@@ -115,10 +115,43 @@ class EventTriggerStatusServiceTest {
     void readableSettingsAreSummarised() {
         EventTriggerStatusResponse response = service(
                 () -> new SettingsSnapshot(true, Map.of("checkpoint", true, "paloalto", false), Map.of("src-1", false)),
-                EventTriggerStatusSource.none()).status(false);
+                fake(List.of(tls("src-1", 1)), List.of(), Optional.empty())).status(false);
         assertThat(response.killSwitch().failClosedUnknown()).isFalse();
         assertThat(response.killSwitch().haltedVendors()).containsExactly("paloalto");
         assertThat(response.killSwitch().haltedSources()).containsExactly("src-1");
+    }
+
+    @Test
+    void aRemovedSourcesSwitchRowIsNotAHaltedSource() {
+        EventTriggerStatusResponse response = service(
+                () -> new SettingsSnapshot(true, Map.of("checkpoint", true), Map.of("src-1", false, "src-removed", false)),
+                fake(List.of(tls("src-1", 1)), List.of(), Optional.empty())).status(false);
+        assertThat(response.killSwitch().haltedSources()).containsExactly("src-1");
+        assertThat(response.killSwitch().haltedSourcesMore()).isZero();
+    }
+
+    @Test
+    void anUnreadableEnrolledListListsEveryHaltedSourceRow() {
+        EventTriggerStatusSource unreadable = new EventTriggerStatusSource() {
+            @Override
+            public List<SourceStatus> sources() {
+                throw new IllegalStateException("store down");
+            }
+
+            @Override
+            public List<UnitActivity> units() {
+                return List.of();
+            }
+
+            @Override
+            public Optional<TrafficCounters> traffic() {
+                return Optional.empty();
+            }
+        };
+        EventTriggerStatusService service = service(
+                () -> new SettingsSnapshot(true, Map.of("checkpoint", true), Map.of("src-1", false, "src-removed", false)), unreadable);
+        assertThat(service.status(false).killSwitch().haltedSources()).containsExactly("src-1", "src-removed");
+        assertThat(service.enrolledSourceIds()).isNull();
     }
 
     @Test

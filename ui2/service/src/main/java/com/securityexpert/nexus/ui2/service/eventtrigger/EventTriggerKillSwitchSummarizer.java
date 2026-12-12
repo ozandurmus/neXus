@@ -2,8 +2,10 @@ package com.securityexpert.nexus.ui2.service.eventtrigger;
 
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 
@@ -14,7 +16,8 @@ import java.util.function.UnaryOperator;
  * <p>A {@code null} snapshot or one with an unreadable map is never "enabled": it gives
  * {@code failClosedUnknown = true} and {@code globalEnabled = false}. A vendor or source whose switch is anything
  * but an explicit {@code true} is listed as halted, matching {@link EventTriggerKillSwitch#evaluate}. Halted lists
- * are capped; the number left out is carried in {@code haltedVendorsMore} / {@code haltedSourcesMore}.</p>
+ * are capped; the number left out is carried in {@code haltedVendorsMore} / {@code haltedSourcesMore}. When the enrolled source ids are given, only
+ * those sources are listed or counted as halted sources (a removed source's OFF row is not a halted source).</p>
  */
 public final class EventTriggerKillSwitchSummarizer {
 
@@ -53,16 +56,39 @@ public final class EventTriggerKillSwitchSummarizer {
      *                    the masked persona); applied before sorting so the order is stable per view
      */
     public static Summary summarize(SettingsSnapshot snapshot, UnaryOperator<String> sourceLabel) {
+        return summarize(snapshot, sourceLabel, null);
+    }
+
+    /**
+     * @param sourceLabel    how an event-source id is written in the list (see above)
+     * @param enrolledSources the ids of the sources that are enrolled now; a source switch row whose id is not in it (a removed
+     *                       source) is neither listed nor counted. {@code null} = the enrolled list could not be read: every
+     *                       halted source row is listed, so an unreadable list never hides a row (fail closed)
+     */
+    public static Summary summarize(SettingsSnapshot snapshot, UnaryOperator<String> sourceLabel, Set<String> enrolledSources) {
         if (snapshot == null || !snapshot.isReadable()) {
             return unreadable();
         }
         TreeSet<String> vendors = halted(snapshot.vendorEnabled(), UnaryOperator.identity());
-        TreeSet<String> sources = halted(snapshot.eventSourceEnabled(), sourceLabel);
+        Map<String, Boolean> sourceSwitches = enrolledSources == null
+                ? snapshot.eventSourceEnabled()
+                : onlyEnrolled(snapshot.eventSourceEnabled(), enrolledSources);
+        TreeSet<String> sources = halted(sourceSwitches, sourceLabel);
         return new Summary(
                 snapshot.globalEnabled(),
                 capped(vendors), Math.max(0, vendors.size() - MAX_LISTED),
                 capped(sources), Math.max(0, sources.size() - MAX_LISTED),
                 false);
+    }
+
+    private static Map<String, Boolean> onlyEnrolled(Map<String, Boolean> switches, Set<String> enrolled) {
+        Map<String, Boolean> out = new HashMap<>();
+        for (Map.Entry<String, Boolean> entry : switches.entrySet()) {
+            if (enrolled.contains(entry.getKey())) {
+                out.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return out;
     }
 
     private static TreeSet<String> halted(Map<String, Boolean> switches, UnaryOperator<String> label) {

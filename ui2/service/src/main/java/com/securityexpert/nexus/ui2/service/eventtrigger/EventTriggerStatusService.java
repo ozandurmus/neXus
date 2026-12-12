@@ -16,9 +16,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -147,9 +149,6 @@ public final class EventTriggerStatusService {
     public EventTriggerStatusResponse status(boolean masked, boolean mayWrite) {
         Instant now = clock.instant();
 
-        Summary killSwitch = EventTriggerKillSwitchSummarizer.summarize(
-                readSettings(), id -> sourceRef(id, masked));
-
         boolean sourceStatusAvailable = true;
         List<SourceStatus> sources = List.of();
         List<UnitActivity> units = List.of();
@@ -175,6 +174,10 @@ public final class EventTriggerStatusService {
                     + unreadable.getClass().getSimpleName() + "); reporting UNKNOWN");
             receiver = null;
         }
+
+        // Only enrolled sources are listed as halted; an unreadable enrolled list lists every halted row (fail closed).
+        Summary killSwitch = EventTriggerKillSwitchSummarizer.summarize(
+                readSettings(), id -> sourceRef(id, masked), sourceStatusAvailable ? enrolledIds(sources) : null);
 
         boolean configured = sourceStatusAvailable && (!sources.isEmpty() || !units.isEmpty());
         String emptyState = sourceStatusAvailable && !configured ? NO_EVENT_SOURCE_MESSAGE : null;
@@ -217,6 +220,28 @@ public final class EventTriggerStatusService {
                 traffic.map(EventTriggerStatusService::toTraffic).orElse(null),
                 receiver,
                 decisionOutcomes(now));
+    }
+
+    private static Set<String> enrolledIds(List<SourceStatus> sources) {
+        Set<String> ids = new HashSet<>();
+        for (SourceStatus status : sources) {
+            ids.add(status.sourceId());
+        }
+        return ids;
+    }
+
+    /**
+     * The ids of the sources enrolled now; {@code null} when the enrolled list cannot be read, which the kill-switch summary
+     * answers by listing every halted source row.
+     */
+    public Set<String> enrolledSourceIds() {
+        try {
+            return enrolledIds(nullToEmpty(source.sources()));
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] enrolled sources unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); every halted source row is listed");
+            return null;
+        }
     }
 
     /** The stored threshold; the shipped value when it cannot be read or is out of range, so a settings failure never breaks the status read. */

@@ -19,6 +19,7 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeReceiverStore.DuplicateSourceException;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeReceiverRepository;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSettingsRepository;
 
 /**
  * The receiver's stored listener setting and enrolled sources (V330) on PostgreSQL: the table CHECKs, the uniqueness, the
@@ -45,6 +46,25 @@ class EventIntakeReceiverPostgresTest {
         } catch (SQLException refused) {
             st.execute("ROLLBACK TO SAVEPOINT probe");
             return false;
+        }
+    }
+
+    /** The EVENT_SOURCE kill-switch row of one source: its enabled flag, or null when no row exists. */
+    private static Boolean switchState(Ui2PostgresFixture fixture, String sourceId) throws SQLException {
+        try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement();
+                ResultSet rows = st.executeQuery("select enabled from event_trigger_settings where level = 'EVENT_SOURCE' and setting_key = '"
+                        + sourceId + "'")) {
+            return rows.next() ? rows.getBoolean(1) : null;
+        }
+    }
+
+    /** How many audit rows the EVENT_SOURCE kill-switch row of one source has. */
+    private static long switchAuditRows(Ui2PostgresFixture fixture, String sourceId) throws SQLException {
+        try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement();
+                ResultSet rows = st.executeQuery("select count(*) from audit_log where table_name = 'event_trigger_settings' "
+                        + "and coalesce(after_state, before_state)::jsonb ->> 'setting_key' = '" + sourceId + "'")) {
+            rows.next();
+            return rows.getLong(1);
         }
     }
 
@@ -125,17 +145,43 @@ class EventIntakeReceiverPostgresTest {
                     assertThrows(DuplicateSourceException.class, () -> repository.addSource(ADMIN, "cp-src-9", ADDRESS, null, REASON)).kind());
             assertEquals(2, repository.readSources().size());
 
-            // Enrollment created the source's kill-switch row, OFF; a removal leaves it as it is.
-            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement();
-                    ResultSet rows = st.executeQuery("select enabled from event_trigger_settings where level = 'EVENT_SOURCE' and setting_key = 'cp-src-1'")) {
-                assertTrue(rows.next(), "the EVENT_SOURCE kill-switch row exists");
-                assertFalse(rows.getBoolean(1), "and it is OFF");
-            }
+            // Enrollment created the source's kill-switch row, OFF.
+            assertEquals(Boolean.FALSE, switchState(fixture, "cp-src-1"), "the EVENT_SOURCE kill-switch row exists and is OFF");
+            assertEquals(1, switchAuditRows(fixture, "cp-src-1"), "the seeding is audited");
+
+            // The PO turns it ON; removing the source switches it OFF again in an audited change, and the row stays.
+            var settings = new JooqEventTriggerSettingsRepository(
+                    new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertTrue(settings.update(ADMIN, "EVENT_SOURCE", "cp-src-1", true, REASON).orElseThrow().enabled());
+            assertEquals(Boolean.TRUE, switchState(fixture, "cp-src-1"));
+            assertEquals(2, switchAuditRows(fixture, "cp-src-1"));
             assertTrue(repository.removeSource(ADMIN, "cp-src-1", "gateway retired from the pilot"));
+            assertEquals(Boolean.FALSE, switchState(fixture, "cp-src-1"), "a removal switches the source's kill-switch row OFF");
+            assertEquals(3, switchAuditRows(fixture, "cp-src-1"), "the removal's switch change is audited");
             assertFalse(repository.removeSource(ADMIN, "cp-src-1", "gateway retired from the pilot"));
+            assertEquals(3, switchAuditRows(fixture, "cp-src-1"), "a refused removal changes nothing");
             assertEquals(1, repository.readSources().size());
+            assertEquals(null, switchState(fixture, "cp-src-9"), "an absent row stays absent");
+
+            // Turned ON while enrolled again, the same id must still start OFF after a removal and a re-enrollment.
             assertTrue(repository.addSource(ADMIN, "cp-src-1", ADDRESS, null, REASON).sourceId().equals("cp-src-1"),
-                    "an id can be enrolled again; the existing kill-switch row keeps its state");
+                    "an id can be enrolled again");
+            assertEquals(Boolean.FALSE, switchState(fixture, "cp-src-1"), "a re-enrolled source starts OFF");
+            assertEquals(4, switchAuditRows(fixture, "cp-src-1"));
+            assertTrue(settings.update(ADMIN, "EVENT_SOURCE", "cp-src-1", true, REASON).orElseThrow().enabled());
+            assertTrue(repository.removeSource(ADMIN, "cp-src-1", "gateway retired from the pilot"));
+            assertEquals(Boolean.FALSE, switchState(fixture, "cp-src-1"));
+            // A row left ON by any other path is still reset by an enrollment (fail closed only).
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute("SET LOCAL app.actor_fingerprint = 'fixture'");
+                st.execute("SET LOCAL app.action_id = 'fixture.switch_on'");
+                st.execute("update event_trigger_settings set enabled = true where level = 'EVENT_SOURCE' and setting_key = 'cp-src-1'");
+                db.commit();
+            }
+            assertEquals(Boolean.TRUE, switchState(fixture, "cp-src-1"));
+            repository.addSource(ADMIN, "cp-src-1", ADDRESS, null, REASON);
+            assertEquals(Boolean.FALSE, switchState(fixture, "cp-src-1"), "enrollment never resumes a previous ON state");
         }
     }
 
