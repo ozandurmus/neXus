@@ -1,21 +1,25 @@
 import { SeverityPill } from "../../ui-kit/severity";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import TextField from "@mui/material/TextField";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import {
-  getLogCoverage, getLogFindings, getLogRetention, getLogSuppressions, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
-  type LogFindingsAnswer,
+  getLogCoverage, getLogFindings, getLogRetention, getLogSuppressions, responsesAreMasked, type LogCoverageAnswer, type LogFinding,
+  type LogFindingChipData, type LogFindingReviewState, type LogFindingSeverity, type LogFindingsAnswer,
 } from "../../auth/adminApi";
 import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
 import { PLANE_OPERATIONS } from "../../app-shell/actionAccess";
 import { describeApiError } from "../../ui-kit/apiErrorText";
 import { StatePanel } from "../../ui-kit/States";
+import { downloadText } from "../../ui-kit/csv";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { LogFindingAcknowledgeDialog } from "./LogFindingAcknowledgeDialog";
 import { LogFindingCards } from "../../shared-domain/LogFindingCards";
+import { deviceExportTitle, deviceFindingsCsv, deviceFindingsFileName } from "../../shared-domain/logFindingsCsv";
 import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import { LogFindingPeerLine } from "./LogFindingPeerLine";
@@ -60,6 +64,75 @@ export function chipFromAnswers(deviceId: string, findings: LogFindingsAnswer, c
     text: allEvaluated ? "No findings" : "No findings in the evaluated windows",
     coverage: coverage.summary,
   };
+}
+
+/** The windows the list control offers (days; the server reads 1 to 180). */
+const LIST_WINDOWS = [7, 14, 30, 90, 180] as const;
+const LIST_SEVERITIES: readonly LogFindingSeverity[] = ["CRITICAL", "ATTENTION", "INFO", "UNKNOWN"];
+const LIST_STATES: readonly LogFindingReviewState[] = ["OPEN", "ACKNOWLEDGED", "SUPPRESSED", "CLOSED"];
+
+/** What the card list shows: the window and the two narrowings. The default is the 7-day answer the chip already reads. */
+interface ListSelection {
+  readonly days: number;
+  readonly severity: "" | LogFindingSeverity;
+  readonly state: "" | LogFindingReviewState;
+}
+const DEFAULT_SELECTION: ListSelection = { days: 7, severity: "", state: "" };
+const isDefaultSelection = (s: ListSelection) => s.days === 7 && s.severity === "" && s.state === "";
+
+/** The second read of a non-default selection; the default selection makes no request. A new selection or refresh reads again. */
+function useSelectedList(deviceId: string, selection: ListSelection, active: boolean) {
+  const [generation, setGeneration] = useState(0);
+  const [result, setResult] = useState<{ readonly key: string; readonly data?: LogFindingsAnswer; readonly error?: string } | null>(null);
+  const key = `${deviceId}|${selection.days}|${selection.severity}|${selection.state}|${generation}`;
+  useEffect(() => {
+    if (!active) return undefined;
+    let cancelled = false;
+    getLogFindings(deviceId, {
+      days: selection.days,
+      ...(selection.severity ? { severity: selection.severity } : {}),
+      ...(selection.state ? { state: selection.state } : {}),
+    }).then(
+      (data) => { if (!cancelled) setResult({ key, data }); },
+      (err: unknown) => { if (!cancelled) setResult({ key, error: describeApiError(err) }); },
+    );
+    return () => { cancelled = true; };
+    // `key` carries the device, the selection and the refresh generation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, active]);
+  const current = active && result?.key === key ? result : null;
+  return { data: current?.data ?? null, error: current?.error ?? null, refresh: () => setGeneration((g) => g + 1) };
+}
+
+/** "severity CRITICAL, review state ACKNOWLEDGED" or "any severity, any review state": what a selection narrows to. */
+const selectionWords = (s: ListSelection) => `${s.severity ? `severity ${s.severity}` : "any severity"}, ${s.state ? `review state ${s.state}` : "any review state"}`;
+
+/** The "List" control row: window, severity and review state of the card list below (the chip, timeline and coverage stay on 7 days). */
+function ListControls({ selection, onChange }: { readonly selection: ListSelection; readonly onChange: (s: ListSelection) => void }) {
+  return (
+    <Stack spacing={0.5} data-testid="log-findings-list-controls">
+      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Typography component="h4" sx={{ fontSize: 14, fontWeight: 650 }}>List</Typography>
+        <TextField select size="small" label="Window" value={String(selection.days)} SelectProps={{ native: true }} sx={{ minWidth: 120 }}
+          onChange={(e) => onChange({ ...selection, days: Number(e.target.value) })} inputProps={{ "data-testid": "log-list-days" }}>
+          {LIST_WINDOWS.map((d) => <option key={d} value={String(d)}>{`${d} days`}</option>)}
+        </TextField>
+        <TextField select size="small" label="Severity" value={selection.severity} SelectProps={{ native: true }} sx={{ minWidth: 140 }}
+          onChange={(e) => onChange({ ...selection, severity: e.target.value as ListSelection["severity"] })} inputProps={{ "data-testid": "log-list-severity" }}>
+          <option value="">any</option>
+          {LIST_SEVERITIES.map((v) => <option key={v} value={v}>{v}</option>)}
+        </TextField>
+        <TextField select size="small" label="Review state" value={selection.state} SelectProps={{ native: true }} sx={{ minWidth: 160 }}
+          onChange={(e) => onChange({ ...selection, state: e.target.value as ListSelection["state"] })} inputProps={{ "data-testid": "log-list-state" }}>
+          <option value="">any</option>
+          {LIST_STATES.map((v) => <option key={v} value={v}>{v}</option>)}
+        </TextField>
+      </Stack>
+      <Typography variant="caption" data-testid="log-list-caption" sx={{ color: m3.onSurfaceVar }}>
+        The chip, the timeline, the cards above and the coverage always read the last 7 days; only the findings list below follows this selection.
+      </Typography>
+    </Stack>
+  );
 }
 
 function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false }: {
@@ -157,6 +230,9 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   // The sentence of what is kept comes from the server (the retention ages are settings); a failed read only means the default text.
   const retention = useFetchOnMount(() => getLogRetention(), describeApiError);
   const [showSuppressed, setShowSuppressed] = useState(false);
+  const [selection, setSelection] = useState<ListSelection>(DEFAULT_SELECTION);
+  const selected = !isDefaultSelection(selection);
+  const selectedList = useSelectedList(deviceId, selection, selected);
 
   if (findings.error || coverage.error) {
     // A failed read is UNKNOWN, never "no findings".
@@ -179,6 +255,20 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   const refreshAll = () => {
     findings.refresh();
     suppressions.refresh();
+    selectedList.refresh();
+  };
+  // The list below follows the selection; the default selection is the 7-day answer already read (no second request).
+  const list = selected ? selectedList.data : f;
+  const listSplit = list ? splitSuppressed(list.findings) : { open: [], suppressed: [] };
+  // A review-state selection shows exactly that state; only "any" hides the suppressed rows behind the toggle.
+  const splitList = !selected || selection.state === "";
+  const listShown = !list ? [] : splitList && !showSuppressed ? listSplit.open : list.findings;
+  const exportRows = () => {
+    if (list && listShown.length > 0) {
+      downloadText(deviceFindingsFileName(new Date()), deviceFindingsCsv({ ...list, findings: listShown }, {
+        masked: responsesAreMasked(), severity: selection.severity, reviewState: selection.state,
+      }));
+    }
   };
   return (
     <Stack spacing={1.5} data-testid="log-findings-panel">
@@ -220,31 +310,58 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
       <Typography data-testid="log-findings-kept" variant="caption" sx={{ color: m3.onSurfaceVar }}>{logRetentionNote(retention.data?.kept)}</Typography>
       <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} />
       <LogFindingCards cards={cardsOf(f)} complete={f.cards_complete} />
-      {f.findings.length === 0 ? (
+      <ListControls selection={selection} onChange={setSelection} />
+      {selected && !list && selectedList.error === null && (
+        <Typography data-testid="log-findings-list-loading" variant="body2" sx={{ color: m3.onSurfaceVar }}>Reading log findings…</Typography>
+      )}
+      {selected && selectedList.error !== null && (
+        <Typography data-testid="log-findings-list-unknown" variant="body2">{`Log findings list: UNKNOWN (${selectedList.error})`}</Typography>
+      )}
+      {list && list.findings.length === 0 && selected && (
+        <Typography variant="body2" data-testid="log-findings-list-empty">
+          {`No findings match this selection in the last ${list.days} days (${selectionWords(selection)}).`}
+        </Typography>
+      )}
+      {list && list.findings.length === 0 && !selected && (
         <Typography variant="body2" data-testid="log-findings-empty">
           {chip.state === "NO_FINDINGS"
             ? `No findings; ${coverageLine(c.summary)}.`
             : `No findings in the evaluated windows; ${coverageLine(c.summary)}. This is not a statement of health.`}
         </Typography>
-      ) : (
+      )}
+      {list && list.findings.length > 0 && (
         <Stack spacing={1}>
-          {suppressed.length > 0 && (
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Button variant="outlined" size="small" disabled={listShown.length === 0} onClick={exportRows} data-testid="log-findings-list-export"
+              title={deviceExportTitle({ shown: listShown.length, truncated: list.truncated })} sx={{ textTransform: "none" }}>
+              Download CSV
+            </Button>
+            {selected && <Typography variant="caption" data-testid="log-findings-list-counts" sx={{ color: m3.onSurfaceVar }}>
+              {`${list.findings.length} finding${list.findings.length === 1 ? "" : "s"} in the last ${list.days} days (${selectionWords(selection)})`}
+            </Typography>}
+          </Stack>
+          {splitList && listSplit.suppressed.length > 0 && (
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="log-findings-suppressed-summary">
-              <Typography variant="body2">{suppressedCountLine(suppressed.length, f.days)}</Typography>
+              <Typography variant="body2">{suppressedCountLine(listSplit.suppressed.length, list.days)}</Typography>
               <M3Button emphasis="outlined" onClick={() => setShowSuppressed((v) => !v)}>
                 {showSuppressed ? "Hide suppressed" : "Show suppressed"}
               </M3Button>
             </Stack>
           )}
-          {shown.length === 0 && (
+          {listShown.length === 0 && (
             <Typography variant="body2" data-testid="log-findings-all-suppressed">
-              {`Every finding in the last ${f.days} days is suppressed (${suppressed.length}); none is counted in the chip. ${coverageLine(c.summary)}.`}
+              {`Every finding in the last ${list.days} days is suppressed (${listSplit.suppressed.length}); none is counted in the chip. ${coverageLine(c.summary)}.`}
             </Typography>
           )}
-          {shown.map((finding) => (
+          {listShown.map((finding) => (
             <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={refreshAll} clusterMember={clusterMember} mayWrite={mayWrite} />
           ))}
-          {f.truncated && <Typography variant="caption">list truncated: narrow with the CLI (log-findings)</Typography>}
+          {list.truncated && !selected && <Typography variant="caption">list truncated: narrow with the selection above or the CLI (log-findings)</Typography>}
+          {list.truncated && selected && (
+            <Typography variant="caption" data-testid="log-findings-list-truncated">
+              {`${list.truncated_note?.trim() ? `${list.truncated_note.trim()} ` : ""}List truncated: first ${list.findings.length} of the selection; narrow the window, severity or review state.`}
+            </Typography>
+          )}
         </Stack>
       )}
       <LogDeviceTemplates deviceId={deviceId} />

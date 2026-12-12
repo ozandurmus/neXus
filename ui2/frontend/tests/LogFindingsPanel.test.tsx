@@ -9,15 +9,17 @@ import { InventoryScreen } from "../src/product-modules/inventory/InventoryScree
 import { LogFindingChip } from "../src/product-modules/inventory/LogFindingChip";
 import { LogFindingsPanel, chipFromAnswers } from "../src/product-modules/inventory/LogFindingsPanel";
 import { formatStamp } from "../src/ui-kit/time";
+import { downloadText } from "../src/ui-kit/csv";
 import type { LogCoverageAnswer, LogDeviceTemplate, LogDeviceTemplatesAnswer, LogFinding, LogScenarioCard, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
 
 /**
  * The log findings panel and chip of the detection engine's phase P1. Masked synthetic state only (FW-TANGO-04): the
  * trigger case G1 as the screen shows it, a switched-off engine, a failed read, and the shadow banner.
  */
+vi.mock("../src/ui-kit/csv", async (original) => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 const DEVICE = "FW-TANGO-04";
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-afterEach(() => { vi.unstubAllGlobals(); retentionKept = undefined; deviceTemplates = undefined; deviceTemplatesUrls = []; });
+afterEach(() => { vi.useRealTimers(); vi.mocked(downloadText).mockClear(); vi.unstubAllGlobals(); retentionKept = undefined; deviceTemplates = undefined; deviceTemplatesUrls = []; });
 
 const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
 const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
@@ -773,5 +775,124 @@ describe("Templates seen: one device's own template list", () => {
     await open();
     expect((await screen.findByTestId("device-templates-unknown")).textContent).toContain("this is not an empty list");
     expect(document.body.textContent).not.toContain("No templates in the window");
+  });
+});
+
+describe("Log findings list: window, severity and review-state selector and CSV (design sections 7.2 and 9)", () => {
+  const pick = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
+  /** The default (7-day) read answers `base`; a read with other query values answers `list` (a status number is an HTTP error). */
+  function stubLists(base: LogFindingsAnswer, list: LogFindingsAnswer | number) {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.startsWith("/api/v2/log-findings?")) {
+        urls.push(url);
+        if (url === `/api/v2/log-findings?device_id=${DEVICE}&days=7`) return json(base);
+        return typeof list === "number" ? json({ error: "X" }, list) : json(list);
+      }
+      if (url.startsWith("/api/v2/log-findings/coverage")) return json(coverage(4, 4));
+      if (url.startsWith("/api/v2/log-findings/retention")) return json({}, 404);
+      if (url.includes("csrf") || url.includes("/session")) return json({ token: "t", csrf_token: "t" });
+      return json({}, 404);
+    }));
+    return urls;
+  }
+  const older = (over: Partial<LogFinding> = {}) => finding({
+    finding_id: "d".repeat(32), marker_id: "hw.mce", key_token: "", severity: "CRITICAL", severity_rule: "ANY_UE", review_state: "ACKNOWLEDGED",
+    window_day: "2026-11-10", updated_at: "2026-11-11T08:00:00Z", ...over,
+  });
+
+  it("keeps the default selection on today's one request: no second read, and the caption says the chip reads 7 days", async () => {
+    const urls = stubLists(findings([finding()]), findings([]));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(urls).toEqual([`/api/v2/log-findings?device_id=${DEVICE}&days=7`]);
+    expect(screen.getByTestId("log-list-caption").textContent).toContain("always read the last 7 days");
+    pick("log-list-days", "30");
+    pick("log-list-days", "7");
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(urls.filter((u) => !u.endsWith("&days=7")).length).toBe(1);
+  });
+
+  it("reads one second answer for 30 days + CRITICAL + ACKNOWLEDGED with exactly those query values, and the chip and the timeline stay on the 7-day answer", async () => {
+    const urls = stubLists(findings([finding()]), findings([older()], { days: 30 }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "30");
+    pick("log-list-severity", "CRITICAL");
+    pick("log-list-state", "ACKNOWLEDGED");
+    await waitFor(() => expect(screen.getByTestId("log-findings-list-counts").textContent).toBe("1 finding in the last 30 days (severity CRITICAL, review state ACKNOWLEDGED)"));
+    expect(urls).toContain(`/api/v2/log-findings?device_id=${DEVICE}&days=30&severity=CRITICAL&state=ACKNOWLEDGED`);
+    // each change reads once; the final read carries all three values
+    expect(urls[urls.length - 1]).toBe(`/api/v2/log-findings?device_id=${DEVICE}&days=30&severity=CRITICAL&state=ACKNOWLEDGED`);
+    expect(document.getElementById(`log-finding-${"d".repeat(32)}`)).not.toBeNull();
+    expect(document.getElementById(`log-finding-${"a".repeat(32)}`)).toBeNull();
+    // the chip is still the 7-day answer: one open ATTENTION finding
+    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("FINDINGS");
+    expect(screen.getByText("ATTENTION 1")).toBeTruthy();
+    expect(screen.getByTestId("log-findings-coverage")).toBeTruthy();
+  });
+
+  it("shows 'Reading log findings…' while the list loads and the UNKNOWN sentence when it fails, keeping the chip", async () => {
+    stubLists(findings([finding()]), 500);
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-severity", "CRITICAL");
+    expect(screen.getByTestId("log-findings-list-loading").textContent).toBe("Reading log findings…");
+    const unknown = await screen.findByTestId("log-findings-list-unknown");
+    expect(unknown.textContent).toMatch(/^Log findings list: UNKNOWN \(.+\)$/);
+    expect(screen.queryByTestId("log-findings-list-empty")).toBeNull();
+    expect(screen.queryByTestId("log-findings-list-export")).toBeNull();
+    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("FINDINGS");
+  });
+
+  it("says what an empty successful list counted: the window and the filters", async () => {
+    stubLists(findings([finding()]), findings([], { days: 90 }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "90");
+    pick("log-list-state", "CLOSED");
+    const empty = await screen.findByTestId("log-findings-list-empty");
+    expect(empty.textContent).toBe("No findings match this selection in the last 90 days (any severity, review state CLOSED).");
+    expect(screen.queryByTestId("log-findings-list-export")).toBeNull();
+  });
+
+  it("names the cut of a truncated list (the server's note and the count shown) and the export title says it is not everything", async () => {
+    stubLists(findings([finding()]), findings([older(), older({ finding_id: "e".repeat(32) })], { days: 180, truncated: true, truncated_note: "More findings exist than the list cap." }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "180");
+    const note = await screen.findByTestId("log-findings-list-truncated");
+    expect(note.textContent).toContain("More findings exist than the list cap.");
+    expect(note.textContent).toContain("first 2 of the selection");
+    expect(screen.getByTestId("log-findings-list-export").getAttribute("title")).toContain("first 2 findings of the selection, not all of them");
+  });
+
+  it("downloads exactly the list on screen as CSV, named by the export day only (no device in the file name)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T10:00:00Z"));
+    stubLists(findings([finding()]), findings([older(), older({ finding_id: "e".repeat(32), severity: "UNKNOWN", marker_id: "" })], { days: 30 }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "30");
+    const button = await screen.findByTestId("log-findings-list-export");
+    expect(button.getAttribute("title")).toBe("Exports the 2 rows shown as CSV");
+    fireEvent.click(button);
+    expect(downloadText).toHaveBeenCalledTimes(1);
+    const [name, text] = vi.mocked(downloadText).mock.calls[0];
+    expect(name).toBe("log-findings-2026-12-12.csv");
+    expect(name).not.toContain(DEVICE);
+    const lines = String(text).trim().split("\r\n");
+    expect(lines.length).toBe(3);
+    expect(lines[0]).toContain("finding_id,severity,severity_rule,review_state,kind,marker,window_start,window_end,time_basis,lines,baseline_days,provenance");
+    expect(lines[1]).toContain("OK,30,any,any,DEVICE_LOCAL,2026-11-11T08:00:00Z,2,no,unmasked");
+    expect(lines[2]).toContain(`${"e".repeat(32)},UNKNOWN,ANY_UE,ACKNOWLEDGED,MARKER,UNKNOWN,`);
+    expect(String(text)).not.toContain(DEVICE);
+  });
+
+  it("offers no CSV for a readable but empty default list", async () => {
+    stubLists(findings([]), findings([]));
+    view();
+    await screen.findByTestId("log-findings-empty");
+    expect(screen.queryByTestId("log-findings-list-export")).toBeNull();
   });
 });

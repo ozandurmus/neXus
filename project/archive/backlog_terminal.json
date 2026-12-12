@@ -873,6 +873,15 @@
       "priority": "P1",
       "target": "docs/design/ZONE_MATRIX_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__device_findings_window_filters",
+      "category": "engineering",
+      "title": "Log detection: device findings panel window, severity and state selector and CSV export",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }
