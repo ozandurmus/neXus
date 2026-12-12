@@ -39,7 +39,7 @@ import { buildReadinessCsv, readinessCsvText } from "./failover/haReadinessCsv";
 import { downloadText } from "../../ui-kit/csv";
 import { CLUSTER_COUNT_NOTE, groupClusters, haReadinessItems, readinessCounts, readinessFreshness } from "../../shared-domain/haReadinessSummary";
 export { CLUSTER_COUNT_NOTE, groupClusters, haReadinessItems, readinessCounts, readinessFreshness };
-import { INCIDENTS_UNREADABLE, incidentsUnreadableRow, STATE_ORDER, SEGMENTS, chassisRollup, ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisVs0Offered, failoverButtonLabel, failoverExecutionDisabled, failoverVendorLabel, inSegment, reasonLine, rowState,
+import { INCIDENTS_UNREADABLE, incidentsUnreadableRow, STATE_ORDER, SEGMENTS, chassisRollup, ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisVs0Offered, failoverButtonLabel, failoverExecutionDisabled, failoverExecutionWord, fgtExecutionSentence, failoverVendorLabel, inSegment, reasonLine, rowState,
   segmentCounts, segmentFromReadiness, type RowState, type Segment, type Status } from "./failover/failoverRowModel";
 export { failoverExecutionDisabled, failoverVendorLabel };
 
@@ -265,7 +265,11 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
     const rowBusy = Boolean(row && running === row.unitId);
     const canRun = Boolean(row && canRunReadiness(row)) && hasActions;
     const open = () => onOpen(cluster.ref, row?.unitId ?? null);
-    const vendorSentence = `${PRODUCT_NAME} does not execute failover for ${failoverVendorLabel(vendor)}. The checks describe the pair's state; fail over on the device.`;
+    // A FortiGate says whether its switch is off or unreadable and where to change it; only Cisco ASA "does not execute".
+    const executionWord = failoverExecutionWord(vendor, row?.executionOffered) ?? "Readiness only";
+    const fgtSentence = fgtExecutionSentence(vendor, row?.executionOffered);
+    const vendorSentence = fgtSentence ? `${fgtSentence} Open the unit to change the switch.`
+      : `${PRODUCT_NAME} does not execute failover for ${failoverVendorLabel(vendor)}. The checks describe the pair's state; fail over on the device.`;
     const action = (() => {
       if (state === "CAN_FAIL_OVER" && row && !row.masked) {
         // PO 2026-11-23: on a chassis, VS0 is its own failover unit ("Fail over VS0", HA or VSLS mode) and "Fail over all virtual
@@ -283,7 +287,7 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
       }
       if (state === "READINESS_ONLY") return <Typography variant="caption" data-failover-execution-disabled
         title={`${vendorSentence} (${row?.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"})`} sx={{ color: m3.onSurfaceVar, display: "inline-flex", alignItems: "center", gap: 0.5 }}>
-        <Icon name="lock" size={14} />Readiness only</Typography>;
+        <Icon name="lock" size={14} />{executionWord}</Typography>;
       if (state === "BLOCKED" || state === "INCIDENT") return <Button size="small" onClick={open} aria-label={`${state === "INCIDENT" ? "Open incident" : "See blockers"} ${title}`}
         sx={{ textTransform: "none", whiteSpace: "nowrap" }}>{state === "INCIDENT" ? "Open incident" : "See blockers"}</Button>;
       if (state === "UNKNOWN" && row && canRun && !unreadable) return <JobButton size="small" variant="outlined" aria-label={`Run pre-checks ${title}`} aria-busy={rowBusy} disabled={busy}
@@ -371,7 +375,7 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
   };
   const segmentButton = (id: Segment, label: string) => {
     const n = counts[id];
-    return <Tooltip key={id} title={`${CLUSTER_COUNT_NOTE}.`}>
+    return <Tooltip key={id} title={id === "readiness-only" ? `${CLUSTER_COUNT_NOTE}. ${READINESS_ONLY_SEGMENT_NOTE}` : `${CLUSTER_COUNT_NOTE}.`}>
       <Button size="small" aria-label={`${label}: ${n} clusters`} aria-pressed={segment === id} onClick={() => setChoice(id)}
         sx={{ textTransform: "none", px: 1.5, borderRadius: 2, bgcolor: segment === id ? m3.secondaryContainer : "transparent",
           color: segment === id ? m3.onSecondaryContainer : m3.onSurfaceVar, border: `1px solid ${segment === id ? m3.primary : m3.outlineVar}` }}>
@@ -454,6 +458,8 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
 }
 
 /** The platform setting that is the reason a Cisco ASA or FortiGate pair has no readiness; the server's booleans, never a guess. */
+/** The split behind the "Readiness only" segment: Cisco ASA never executes; a FortiGate is counted while its execution switch is off or unreadable. */
+export const READINESS_ONLY_SEGMENT_NOTE = "Includes Cisco ASA pairs (failover is not executed) and FortiGate pairs whose execution switch is off or could not be read.";
 export const SWITCH_OFF_LINE = "Readiness is switched off for this vendor in the platform settings";
 export const SWITCH_ON_LINE = "Readiness is on; no result stored yet";
 export const SWITCH_UNKNOWN_LINE = "Readiness state unknown";

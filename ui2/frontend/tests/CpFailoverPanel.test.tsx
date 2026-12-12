@@ -457,6 +457,12 @@ it.each([
   const caption = document.querySelector("[data-failover-refusal-caption]") as HTMLElement;
   expect(caption).toHaveTextContent("Failover is not available for this vendor"); expect(caption.textContent).not.toContain("FAILOVER_VENDOR_NOT_AVAILABLE");
   expect(caption).toHaveAttribute("title", "FAILOVER_VENDOR_NOT_AVAILABLE");
+  if (vendor === "fortinet") {
+    // The switch above is the way to turn execution on: an unreadable answer is "not offered", never worded as a fixed fact about the product.
+    expect(caption).toHaveTextContent("The execution switch could not be read, so failover is not offered.");
+    expect(caption).toHaveTextContent("The switch above turns execution on or off.");
+    expect(caption.textContent).not.toContain("does not execute");
+  } else expect(caption).toHaveTextContent("does not execute failover for Cisco ASA. The checks below describe the pair's state; fail over on the device.");
   await waitFor(() => expect(api.runs).toHaveBeenCalled());
   expect(api.approvals).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /Start failover|Fail over/ })).toBeNull();
@@ -496,6 +502,14 @@ it("a FortiGate unit whose execution the server does not offer has no Fail over 
   render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" vendor="fortinet" /></ThemeProvider>);
   expect(await screen.findByText("Failover execution not enabled for FortiGate")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Fail over$/ })).toBeNull();
+  // The caption says the switch is off and points at the switch rendered above it (the same for a reader who cannot change it).
+  const caption = document.querySelector("[data-failover-refusal-caption]") as HTMLElement;
+  expect(caption).toHaveTextContent("FortiGate failover execution is switched off; a security_admin turns it on with a reason.");
+  expect(caption).toHaveTextContent("The checks below describe the pair's state. The switch above turns execution on or off.");
+  expect(caption.textContent).not.toContain("does not execute");
+  expect(caption).toHaveAttribute("title", "FAILOVER_VENDOR_NOT_AVAILABLE");
+  expect(await screen.findByText("Off")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
 });
 
 // ---- VSX chassis refusal and stop codes in plain words (the code stays on hover or beside the words) ----

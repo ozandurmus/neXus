@@ -28,7 +28,7 @@ import { FailoverHistory } from "./FailoverHistory";
 import { FailoverRunView } from "./FailoverRunView";
 import { FgtExecutionSwitchControl } from "./FgtExecutionSwitchControl";
 import { HaPairVerdict } from "../HaPairLine";
-import { ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisRollup, failoverButtonLabel, failoverVendorLabel, fortigateFailoverGate, fortigatePairUnit, reasonLine, vsLastRunWord, vsWindowWord } from "./failoverRowModel";
+import { ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisRollup, failoverButtonLabel, failoverVendorLabel, fgtExecutionSentence, fortigateFailoverGate, fortigatePairUnit, reasonLine, vsLastRunWord, vsWindowWord } from "./failoverRowModel";
 import { DEFAULT_VALIDITY_MINUTES, VALIDITY_MINUTES, WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX, recoveryLabel } from "./failoverShared";
 import { useFailoverUnit } from "./useFailoverUnit";
 
@@ -84,6 +84,7 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
   // FortiGate: the button waits for a READY readiness (contract section 8); the server and the worker's pre-check still refuse on their own.
   // A readiness run that recorded no verdict is UNKNOWN here, never the older summary's READY (the dialog says the same).
   const gateOutcome = uf.readinessActive ? "RUNNING" : uf.readinessRun ? uf.readinessRun.outcome ?? "UNKNOWN" : summary?.readiness?.status ?? null;
+  const fgtSentence = fgtExecutionSentence(unit.vendor, unit.executionOffered);
   const fgtGate = unit.vendor === "fortinet" && uf.failoverOffered ? fortigateFailoverGate(gateOutcome, checkedAt, new Date()) : null;
   const vsRows = virtualSystems.map(vs => summaryRows.find(row => row.unitId === vs.unitId)).filter((row): row is CpFailoverSummary => Boolean(row));
   const dialogOpen = uf.dialog;
@@ -117,7 +118,9 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
         ? <>
           <Typography variant="body2" data-failover-execution-disabled title={unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"}>
             Failover execution not enabled for {failoverVendorLabel(unit.vendor)}</Typography>
-          <Typography variant="caption" data-failover-refusal-caption title={unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"} sx={{ color: m3.onSurfaceVar }}>{PRODUCT_NAME} does not execute failover for {failoverVendorLabel(unit.vendor)}. The checks below describe the pair's state; fail over on the device. · {readinessReasonLabel(unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE")}</Typography></>
+          <Typography variant="caption" data-failover-refusal-caption title={unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"} sx={{ color: m3.onSurfaceVar }}>{
+            fgtSentence ? `${fgtSentence} The checks below describe the pair's state. The switch above turns execution on or off.`
+              : `${PRODUCT_NAME} does not execute failover for ${failoverVendorLabel(unit.vendor)}. The checks below describe the pair's state; fail over on the device.`} · {readinessReasonLabel(unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE")}</Typography></>
         : unit.failoverRefusal && <Typography variant="body2" data-failover-refusal title={unit.failoverRefusal}>
             {readinessReasonLabel(unit.failoverRefusal)}: its pre-checks run here; each Virtual System below is failed over on its own.</Typography>}
       {chassis && unit.chassisAction && <Typography variant="body2" data-chassis-action={unit.chassisAction}>
