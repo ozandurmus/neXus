@@ -60,7 +60,11 @@ public record EventTriggerStatusResponse(
         }
     }
 
-    /** One enrolled event source; {@code sourceRef} is the opaque id, or a keyed token when masked. */
+    /**
+     * One enrolled event source; {@code sourceRef} is the opaque id, or a keyed token when masked. {@code livenessWindowNote} names
+     * the liveness window in use and the age of the evidence it was measured against ("No heartbeat for 20 min, window 15 min");
+     * {@code null} when no window applies to the source.
+     */
     public record SourceRow(
             String sourceRef,
             String vendor,
@@ -72,7 +76,25 @@ public record EventTriggerStatusResponse(
             String domainLabel,
             Map<String, Long> countsSinceStart,
             Long eventsStoredTotal24h,
-            Scope scope) {
+            Scope scope,
+            String livenessWindowNote) {
+
+        /** A source row without a liveness window note. */
+        public SourceRow(
+                String sourceRef,
+                String vendor,
+                String transport,
+                String livenessState,
+                boolean livenessHealthy,
+                Instant lastEventAt,
+                Instant lastHeartbeatAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart,
+                Long eventsStoredTotal24h,
+                Scope scope) {
+            this(sourceRef, vendor, transport, livenessState, livenessHealthy, lastEventAt, lastHeartbeatAt, domainLabel,
+                    countsSinceStart, eventsStoredTotal24h, scope, null);
+        }
 
         /** A source row without durable evidence (no durable store behind the status). */
         public SourceRow(
@@ -86,7 +108,7 @@ public record EventTriggerStatusResponse(
                 String domainLabel,
                 Map<String, Long> countsSinceStart) {
             this(sourceRef, vendor, transport, livenessState, livenessHealthy, lastEventAt, lastHeartbeatAt, domainLabel,
-                    countsSinceStart, null, null);
+                    countsSinceStart, null, null, null);
         }
     }
 

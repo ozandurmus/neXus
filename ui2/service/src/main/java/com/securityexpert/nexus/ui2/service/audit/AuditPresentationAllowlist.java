@@ -406,7 +406,8 @@ public final class AuditPresentationAllowlist {
             // Reports: the one settings row (retention days of newly generated report files); a number, a time and the actor fingerprint.
             Map.entry("report_settings", Set.of("retention_days", "settings_id", "updated_at", "updated_by")),
             // V380: the silent-source notice setting singleton: the number of days and a timestamp in full; the reason and the actor are tier-2 redacted.
-            Map.entry("event_trigger_silence_setting", Set.of("silence_days", "singleton", "updated_at")),
+            // V386: the relay heartbeat window and the reconnect grace are two whole numbers of minutes (not secret).
+            Map.entry("event_trigger_silence_setting", Set.of("heartbeat_window_minutes", "reconnect_grace_minutes", "silence_days", "singleton", "updated_at")),
             // V360 / V364 / V381 (policy schedule settings): the singleton row holds the horizon, the unused and the snapshot old thresholds in days, the snapshot stale threshold in hours, a timestamp and the writer's opaque fingerprint.
             Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "settings_id", "snapshot_old_days", "snapshot_stale_hours", "unused_days", "updated_at", "updated_by")),
             // V367 (event trigger timing): the singleton row holds eight whole numbers (minutes after local midnight, seconds, counts), a

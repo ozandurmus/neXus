@@ -15,7 +15,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
  */
 public final class JooqEventTriggerSilenceSettingRepository implements EventTriggerSilenceSettingStore {
 
-    private static final String COLUMNS = "silence_days, reason, updated_by, updated_at";
+    private static final String COLUMNS = "silence_days, heartbeat_window_minutes, reconnect_grace_minutes, reason, updated_by, updated_at";
 
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
@@ -33,20 +33,25 @@ public final class JooqEventTriggerSilenceSettingRepository implements EventTrig
     }
 
     @Override
-    public SettingRow writeSilenceDays(String actorFingerprint, int days, String reason) {
+    public SettingRow write(String actorFingerprint, int silenceDays, int heartbeatWindowMinutes, int reconnectGraceMinutes,
+            String reason) {
         Objects.requireNonNull(reason, "reason");
         return audited.inTransaction(actorFingerprint, SILENCE_SET_ACTION, dsl -> row(dsl.fetchOne(
-                "insert into event_trigger_silence_setting (singleton, silence_days, reason, updated_by, updated_at) "
-                        + "values (true, {0}, {1}, {2}, now()) "
+                "insert into event_trigger_silence_setting (singleton, silence_days, heartbeat_window_minutes, "
+                        + "reconnect_grace_minutes, reason, updated_by, updated_at) "
+                        + "values (true, {0}, {1}, {2}, {3}, {4}, now()) "
                         + "on conflict (singleton) do update set silence_days = excluded.silence_days, "
+                        + "heartbeat_window_minutes = excluded.heartbeat_window_minutes, "
+                        + "reconnect_grace_minutes = excluded.reconnect_grace_minutes, "
                         + "reason = excluded.reason, updated_by = excluded.updated_by, updated_at = excluded.updated_at "
                         + "returning " + COLUMNS,
-                days, reason, actorFingerprint)));
+                silenceDays, heartbeatWindowMinutes, reconnectGraceMinutes, reason, actorFingerprint)));
     }
 
     private static SettingRow row(Record r) {
         OffsetDateTime updatedAt = r.get("updated_at", OffsetDateTime.class);
-        return new SettingRow(r.get("silence_days", Integer.class), r.get("reason", String.class),
+        return new SettingRow(r.get("silence_days", Integer.class), r.get("heartbeat_window_minutes", Integer.class),
+                r.get("reconnect_grace_minutes", Integer.class), r.get("reason", String.class),
                 r.get("updated_by", String.class), updatedAt == null ? null : updatedAt.toInstant());
     }
 }

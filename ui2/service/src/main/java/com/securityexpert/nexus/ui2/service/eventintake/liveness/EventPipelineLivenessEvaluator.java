@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventintake.liveness;
 
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSilenceDays;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,11 +22,11 @@ import java.util.TreeMap;
  */
 public final class EventPipelineLivenessEvaluator {
 
-    /** Reconnect grace for persistent {@code TLS_MUTUAL} sessions before marking {@code DISCONNECTED}. */
-    public static final Duration RECONNECT_GRACE = Duration.ofMinutes(5);
+    /** Shipped reconnect grace for persistent {@code TLS_MUTUAL} sessions before marking {@code DISCONNECTED}; the default of the operator setting. */
+    public static final Duration RECONNECT_GRACE = EventLivenessWindows.SHIPPED.reconnectGrace();
 
-    /** Maximum age of a relay canary heartbeat to still qualify as {@code HEARTBEAT_OK}. */
-    public static final Duration HEARTBEAT_FRESHNESS_THRESHOLD = Duration.ofMinutes(15);
+    /** Shipped maximum age of a relay canary heartbeat to still qualify as {@code HEARTBEAT_OK}; the default of the operator setting. */
+    public static final Duration HEARTBEAT_FRESHNESS_THRESHOLD = EventLivenessWindows.SHIPPED.heartbeat();
 
     /** Default quiet-period window (days) for the informational {@code NO_CHANGE_EVENTS_N_DAYS} notice. */
     public static final int DEFAULT_NO_CHANGE_EVENTS_DAYS = EventSilenceDays.SHIPPED_DAYS;
@@ -180,8 +181,17 @@ public final class EventPipelineLivenessEvaluator {
      * Classifies the real-time pipeline liveness of an {@code event_source} at {@code now}.
      */
     public EventPipelineLivenessState evaluate(SourceSnapshot snapshot, Instant now) {
+        return evaluate(snapshot, now, EventLivenessWindows.SHIPPED);
+    }
+
+    /**
+     * Classifies the real-time pipeline liveness of an {@code event_source} at {@code now} with the operator's liveness windows
+     * ({@code event_trigger_silence_setting}); {@link #evaluate(SourceSnapshot, Instant)} uses the shipped 15 and 5 minutes.
+     */
+    public EventPipelineLivenessState evaluate(SourceSnapshot snapshot, Instant now, EventLivenessWindows windows) {
         Objects.requireNonNull(snapshot, "snapshot must not be null");
         Objects.requireNonNull(now, "now must not be null");
+        Objects.requireNonNull(windows, "windows must not be null");
 
         if (!snapshot.enrolled()) {
             return EventPipelineLivenessState.NOT_ENROLLED;
@@ -192,8 +202,8 @@ public final class EventPipelineLivenessEvaluator {
             base = EventPipelineLivenessState.HEARTBEAT_STALE;
         } else {
             base = switch (snapshot.transport()) {
-                case TLS_MUTUAL -> evaluateTlsMutual(snapshot, now);
-                case RELAY_HTTPS, SYSLOG_RELAY -> evaluateRelay(snapshot, now);
+                case TLS_MUTUAL -> evaluateTlsMutual(snapshot, now, windows);
+                case RELAY_HTTPS, SYSLOG_RELAY -> evaluateRelay(snapshot, now, windows);
                 case ONE_SHOT_WEBHOOK, UDP_LEGACY -> EventPipelineLivenessState.PASSIVE_NO_HEARTBEAT;
             };
         }
@@ -205,7 +215,7 @@ public final class EventPipelineLivenessEvaluator {
         return base;
     }
 
-    private EventPipelineLivenessState evaluateTlsMutual(SourceSnapshot snapshot, Instant now) {
+    private EventPipelineLivenessState evaluateTlsMutual(SourceSnapshot snapshot, Instant now, EventLivenessWindows windows) {
         if (snapshot.openSessions() >= 1) {
             return EventPipelineLivenessState.CONNECTED;
         }
@@ -213,13 +223,13 @@ public final class EventPipelineLivenessEvaluator {
             return EventPipelineLivenessState.DISCONNECTED;
         }
         Duration disconnectedFor = Duration.between(snapshot.disconnectedSince(), now);
-        if (disconnectedFor.isNegative() || disconnectedFor.compareTo(RECONNECT_GRACE) > 0) {
+        if (disconnectedFor.isNegative() || disconnectedFor.compareTo(windows.reconnectGrace()) > 0) {
             return EventPipelineLivenessState.DISCONNECTED;
         }
         return EventPipelineLivenessState.CONNECTED;
     }
 
-    private EventPipelineLivenessState evaluateRelay(SourceSnapshot snapshot, Instant now) {
+    private EventPipelineLivenessState evaluateRelay(SourceSnapshot snapshot, Instant now, EventLivenessWindows windows) {
         if (!snapshot.heartbeatConfigured()) {
             return EventPipelineLivenessState.PASSIVE_NO_HEARTBEAT;
         }
@@ -227,7 +237,7 @@ public final class EventPipelineLivenessEvaluator {
             return EventPipelineLivenessState.HEARTBEAT_STALE;
         }
         Duration heartbeatAge = Duration.between(snapshot.lastHeartbeatAt(), now);
-        if (!heartbeatAge.isNegative() && heartbeatAge.compareTo(HEARTBEAT_FRESHNESS_THRESHOLD) <= 0) {
+        if (!heartbeatAge.isNegative() && heartbeatAge.compareTo(windows.heartbeat()) <= 0) {
             return EventPipelineLivenessState.HEARTBEAT_OK;
         }
         return EventPipelineLivenessState.HEARTBEAT_STALE;

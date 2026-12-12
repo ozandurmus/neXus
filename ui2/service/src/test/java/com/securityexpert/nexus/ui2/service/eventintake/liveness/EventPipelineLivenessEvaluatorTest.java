@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventintake.liveness;
 
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows;
 import com.securityexpert.nexus.ui2.service.eventintake.liveness.EventPipelineLivenessEvaluator.ActivityStatus;
 import com.securityexpert.nexus.ui2.service.eventintake.liveness.EventPipelineLivenessEvaluator.ActivitySummary;
 import com.securityexpert.nexus.ui2.service.eventintake.liveness.EventPipelineLivenessEvaluator.DegradationCounters;
@@ -258,5 +259,42 @@ class EventPipelineLivenessEvaluatorTest {
         assertEquals(new VendorCoverage("checkpoint", 2, 5), coverage.get("checkpoint"));
         assertEquals(new VendorCoverage("paloalto", 1, 2), coverage.get("paloalto"));
         assertEquals(new VendorCoverage("cisco_asa", 0, 1), coverage.get("cisco_asa"));
+    }
+
+    private static final EventLivenessWindows THIRTY_MINUTES = new EventLivenessWindows(30, 5);
+    private static final EventLivenessWindows TWO_MINUTE_GRACE = new EventLivenessWindows(15, 2);
+
+    @Test
+    void theShippedWindowsGiveTodaysStatesAndTheConstantsAreTheirDefaults() {
+        assertEquals(Duration.ofMinutes(15), EventPipelineLivenessEvaluator.HEARTBEAT_FRESHNESS_THRESHOLD);
+        assertEquals(Duration.ofMinutes(5), EventPipelineLivenessEvaluator.RECONNECT_GRACE);
+        SourceSnapshot relay20 = new SourceSnapshot(true, TransportKind.RELAY_HTTPS, true, 0, null,
+                NOW.minus(Duration.ofMinutes(20)), MdsExporterHealth.NOT_APPLICABLE, DegradationCounters.ZERO);
+        assertEquals(EventPipelineLivenessState.HEARTBEAT_STALE, evaluator.evaluate(relay20, NOW));
+        assertEquals(EventPipelineLivenessState.HEARTBEAT_STALE, evaluator.evaluate(relay20, NOW, EventLivenessWindows.SHIPPED));
+        SourceSnapshot tls3 = new SourceSnapshot(true, TransportKind.TLS_MUTUAL, false, 0, NOW.minus(Duration.ofMinutes(3)), null,
+                MdsExporterHealth.NOT_APPLICABLE, DegradationCounters.ZERO);
+        assertEquals(EventPipelineLivenessState.CONNECTED, evaluator.evaluate(tls3, NOW));
+        assertEquals(EventPipelineLivenessState.CONNECTED, evaluator.evaluate(tls3, NOW, EventLivenessWindows.SHIPPED));
+    }
+
+    @Test
+    void aThirtyMinuteWindowTurnsATwentyMinuteOldHeartbeatFromStaleToOk() {
+        SourceSnapshot relay20 = new SourceSnapshot(true, TransportKind.SYSLOG_RELAY, true, 0, null,
+                NOW.minus(Duration.ofMinutes(20)), MdsExporterHealth.NOT_APPLICABLE, DegradationCounters.ZERO);
+        assertEquals(EventPipelineLivenessState.HEARTBEAT_OK, evaluator.evaluate(relay20, NOW, THIRTY_MINUTES));
+        SourceSnapshot relay31 = new SourceSnapshot(true, TransportKind.SYSLOG_RELAY, true, 0, null,
+                NOW.minus(Duration.ofMinutes(31)), MdsExporterHealth.NOT_APPLICABLE, DegradationCounters.ZERO);
+        assertEquals(EventPipelineLivenessState.HEARTBEAT_STALE, evaluator.evaluate(relay31, NOW, THIRTY_MINUTES));
+    }
+
+    @Test
+    void aTwoMinuteGraceTurnsAThreeMinuteGapIntoDisconnected() {
+        SourceSnapshot tls3 = new SourceSnapshot(true, TransportKind.TLS_MUTUAL, false, 0, NOW.minus(Duration.ofMinutes(3)), null,
+                MdsExporterHealth.NOT_APPLICABLE, DegradationCounters.ZERO);
+        assertEquals(EventPipelineLivenessState.DISCONNECTED, evaluator.evaluate(tls3, NOW, TWO_MINUTE_GRACE));
+        SourceSnapshot tls8 = new SourceSnapshot(true, TransportKind.TLS_MUTUAL, false, 0, NOW.minus(Duration.ofMinutes(8)), null,
+                MdsExporterHealth.NOT_APPLICABLE, DegradationCounters.ZERO);
+        assertEquals(EventPipelineLivenessState.CONNECTED, evaluator.evaluate(tls8, NOW, new EventLivenessWindows(15, 10)));
     }
 }

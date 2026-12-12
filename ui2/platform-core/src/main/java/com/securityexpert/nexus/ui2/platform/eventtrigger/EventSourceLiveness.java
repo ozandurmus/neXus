@@ -14,11 +14,11 @@ import java.util.Objects;
  */
 public final class EventSourceLiveness {
 
-    /** Reconnect grace window for persistent {@code TLS_MUTUAL} sessions (5 minutes). */
-    public static final Duration RECONNECT_GRACE = Duration.ofMinutes(5);
+    /** Shipped reconnect grace window for persistent {@code TLS_MUTUAL} sessions (5 minutes); the default of the operator setting. */
+    public static final Duration RECONNECT_GRACE = EventLivenessWindows.SHIPPED.reconnectGrace();
 
-    /** Maximum healthy age for relay canary heartbeats (15 minutes). */
-    public static final Duration HEARTBEAT_THRESHOLD = Duration.ofMinutes(15);
+    /** Shipped maximum healthy age for relay canary heartbeats (15 minutes); the default of the operator setting. */
+    public static final Duration HEARTBEAT_THRESHOLD = EventLivenessWindows.SHIPPED.heartbeat();
 
     /** Default informational silence threshold in days ({@code NO_CHANGE_EVENTS_N_DAYS}). */
     public static final int DEFAULT_SILENCE_DAYS = EventSilenceDays.SHIPPED_DAYS;
@@ -162,8 +162,14 @@ public final class EventSourceLiveness {
 
     /** Classifies transport & pipeline liveness at {@code now}. */
     public LivenessState classify(LivenessInput input, Instant now) {
+        return classify(input, now, EventLivenessWindows.SHIPPED);
+    }
+
+    /** Classifies transport & pipeline liveness at {@code now} with the operator's liveness windows. */
+    public LivenessState classify(LivenessInput input, Instant now, EventLivenessWindows windows) {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(windows, "windows");
 
         if (!input.enrolled()) {
             return LivenessState.NOT_ENROLLED;
@@ -179,18 +185,18 @@ public final class EventSourceLiveness {
         boolean mdsUnhealthy = input.mdsLogExporterHealth().isUnhealthy();
 
         return switch (input.transport()) {
-            case TLS_MUTUAL -> classifyTlsMutual(input, now, mdsUnhealthy);
+            case TLS_MUTUAL -> classifyTlsMutual(input, now, mdsUnhealthy, windows);
             case RELAY_HTTPS, RELAY_SYSLOG_HEARTBEAT -> {
                 if (!input.heartbeatConfigured()) {
                     yield mdsUnhealthy
                             ? LivenessState.HEARTBEAT_STALE
                             : LivenessState.PASSIVE_NO_HEARTBEAT;
                 }
-                yield classifyHeartbeatRelay(input, now, mdsUnhealthy);
+                yield classifyHeartbeatRelay(input, now, mdsUnhealthy, windows);
             }
             case WEBHOOK_ONE_SHOT, UDP_LEGACY -> {
                 if (input.heartbeatConfigured()) {
-                    yield classifyHeartbeatRelay(input, now, mdsUnhealthy);
+                    yield classifyHeartbeatRelay(input, now, mdsUnhealthy, windows);
                 }
                 yield mdsUnhealthy
                         ? LivenessState.HEARTBEAT_STALE
@@ -200,7 +206,7 @@ public final class EventSourceLiveness {
     }
 
     private static LivenessState classifyTlsMutual(
-            LivenessInput input, Instant now, boolean mdsUnhealthy) {
+            LivenessInput input, Instant now, boolean mdsUnhealthy, EventLivenessWindows windows) {
         if (mdsUnhealthy) {
             return LivenessState.HEARTBEAT_STALE;
         }
@@ -208,14 +214,14 @@ public final class EventSourceLiveness {
             return LivenessState.CONNECTED;
         }
         if (input.disconnectedSince() != null
-                && Duration.between(input.disconnectedSince(), now).compareTo(RECONNECT_GRACE) <= 0) {
+                && Duration.between(input.disconnectedSince(), now).compareTo(windows.reconnectGrace()) <= 0) {
             return LivenessState.CONNECTED;
         }
         return LivenessState.DISCONNECTED;
     }
 
     private static LivenessState classifyHeartbeatRelay(
-            LivenessInput input, Instant now, boolean mdsUnhealthy) {
+            LivenessInput input, Instant now, boolean mdsUnhealthy, EventLivenessWindows windows) {
         if (mdsUnhealthy) {
             return LivenessState.HEARTBEAT_STALE;
         }
@@ -223,7 +229,7 @@ public final class EventSourceLiveness {
             return LivenessState.HEARTBEAT_STALE;
         }
         Duration age = Duration.between(input.lastHeartbeatAt(), now);
-        if (age.compareTo(HEARTBEAT_THRESHOLD) <= 0) {
+        if (age.compareTo(windows.heartbeat()) <= 0) {
             return LivenessState.HEARTBEAT_OK;
         }
         return LivenessState.HEARTBEAT_STALE;

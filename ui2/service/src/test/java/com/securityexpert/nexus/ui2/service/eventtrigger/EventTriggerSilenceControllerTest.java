@@ -88,7 +88,18 @@ class EventTriggerSilenceControllerTest {
     void theReadAnswersTheDefaultAndTheLimitsAndWhetherTheSessionMayWrite() {
         var asAdmin = controller(true).read(admin());
         assertEquals(200, asAdmin.getStatusCode().value());
-        assertEquals(List.of("silence_days", "default", "min", "max", "warn_above", "source", "updated_at", "may_write"), List.copyOf(inner(asAdmin).keySet()));
+        assertEquals(List.of("silence_days", "default", "min", "max", "warn_above",
+                "heartbeat_window_minutes", "heartbeat_window_default", "heartbeat_window_min", "heartbeat_window_max", "heartbeat_window_warn_above",
+                "reconnect_grace_minutes", "reconnect_grace_default", "reconnect_grace_min", "reconnect_grace_max", "reconnect_grace_warn_above",
+                "source", "updated_at", "may_write"), List.copyOf(inner(asAdmin).keySet()));
+        assertEquals(15, inner(asAdmin).get("heartbeat_window_minutes"));
+        assertEquals(15, inner(asAdmin).get("heartbeat_window_default"));
+        assertEquals(2, inner(asAdmin).get("heartbeat_window_min"));
+        assertEquals(120, inner(asAdmin).get("heartbeat_window_max"));
+        assertEquals(5, inner(asAdmin).get("reconnect_grace_minutes"));
+        assertEquals(5, inner(asAdmin).get("reconnect_grace_default"));
+        assertEquals(1, inner(asAdmin).get("reconnect_grace_min"));
+        assertEquals(60, inner(asAdmin).get("reconnect_grace_max"));
         assertEquals(14, inner(asAdmin).get("silence_days"));
         assertEquals(14, inner(asAdmin).get("default"));
         assertEquals(1, inner(asAdmin).get("min"));
@@ -113,9 +124,86 @@ class EventTriggerSilenceControllerTest {
     }
 
     @Test
-    void anUnreadableStoreIsA503NotTheDefault() {
+    void anUnreadableStoreAnswersTheShippedDefaultsAndSaysSoNeverAStoredValue() {
         store.failReads = true;
-        assertRefusal(controller(true).read(admin()), 503, "STORE_UNAVAILABLE");
+        var response = controller(true).read(admin());
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals("DEFAULT_UNREADABLE", inner(response).get("source"));
+        assertEquals(14, inner(response).get("silence_days"));
+        assertEquals(15, inner(response).get("heartbeat_window_minutes"));
+        assertEquals(5, inner(response).get("reconnect_grace_minutes"));
+        assertNull(inner(response).get("updated_at"));
+    }
+
+    @Test
+    void theReadShowsTheStoredLivenessWindowsToAViewerAndTheMaskedPersonaWithoutWriteRights() {
+        store.row = new SettingRow(14, 30, 2, REASON, "actor-synthetic", Instant.parse("2026-12-04T08:00:00Z"));
+        var viewer = controller(false).read(admin());
+        assertEquals(30, inner(viewer).get("heartbeat_window_minutes"));
+        assertEquals(2, inner(viewer).get("reconnect_grace_minutes"));
+        assertEquals(false, inner(viewer).get("may_write"));
+        var aiview = controller(true).read(request(true, true));
+        assertEquals(30, inner(aiview).get("heartbeat_window_minutes"), "the numbers are not secret");
+        assertEquals(false, inner(aiview).get("may_write"));
+    }
+
+    @Test
+    void aSecurityAdminChangesTheLivenessWindowsAloneAndTheWriteIsAuditedOnce() {
+        var response = controller(true).set(map("heartbeat_window_minutes", 30, "reconnect_grace_minutes", 10, "reason", REASON), admin());
+        assertEquals(200, response.getStatusCode().value(), String.valueOf(response.getBody()));
+        assertEquals(30, inner(response).get("heartbeat_window_minutes"));
+        assertEquals(10, inner(response).get("reconnect_grace_minutes"));
+        assertEquals(14, inner(response).get("silence_days"), "a number the body leaves out stays");
+        assertEquals("STORED", inner(response).get("source"));
+        assertEquals(true, response.getBody().get("changed"));
+        assertFalse(response.getBody().containsKey("warning"));
+        assertEquals(List.of("14/30/10"), store.numbers);
+        assertEquals(1, store.writes.size());
+    }
+
+    @Test
+    void aWindowWriteKeepsTheStoredDaysAndTheSameWindowsAreAnOkNoOp() {
+        store.row = new SettingRow(21, 15, 5, REASON, "actor-synthetic", Instant.parse("2026-12-04T08:00:00Z"));
+        var admin = controller(true);
+        var first = admin.set(map("heartbeat_window_minutes", 45, "reason", REASON), admin());
+        assertEquals(21, inner(first).get("silence_days"));
+        assertEquals(45, inner(first).get("heartbeat_window_minutes"));
+        assertEquals(5, inner(first).get("reconnect_grace_minutes"));
+        var same = admin.set(map("heartbeat_window_minutes", 45, "reason", REASON), admin());
+        assertEquals(false, same.getBody().get("changed"));
+        assertEquals(1, store.writes.size(), "an unchanged value writes and audits nothing");
+    }
+
+    @Test
+    void aLongWindowOrGraceWarnsAndNeverRefuses() {
+        var response = controller(true).set(map("heartbeat_window_minutes", 90, "reconnect_grace_minutes", 45, "reason", REASON), admin());
+        assertEquals(200, response.getStatusCode().value());
+        String warning = String.valueOf(response.getBody().get("warning"));
+        assertTrue(warning.contains("heartbeat window above 60 minutes"), warning);
+        assertTrue(warning.contains("reconnect grace above 30 minutes"), warning);
+    }
+
+    @Test
+    void anOutOfRangeWindowIsAClosedRefusalThatWritesNoAuditRow() {
+        var admin = controller(true);
+        assertRefusal(admin.set(map("heartbeat_window_minutes", 1, "reason", REASON), admin()), 400, "HEARTBEAT_WINDOW_BELOW_MINIMUM");
+        assertRefusal(admin.set(map("heartbeat_window_minutes", 121, "reason", REASON), admin()), 400, "HEARTBEAT_WINDOW_ABOVE_CEILING");
+        assertRefusal(admin.set(map("heartbeat_window_minutes", MARKER, "reason", REASON), admin()), 400, "HEARTBEAT_WINDOW_NOT_A_WHOLE_NUMBER");
+        assertRefusal(admin.set(map("heartbeat_window_minutes", null, "reason", REASON), admin()), 400, "HEARTBEAT_WINDOW_NOT_A_WHOLE_NUMBER");
+        assertRefusal(admin.set(map("reconnect_grace_minutes", 0, "reason", REASON), admin()), 400, "RECONNECT_GRACE_BELOW_MINIMUM");
+        assertRefusal(admin.set(map("reconnect_grace_minutes", 61, "reason", REASON), admin()), 400, "RECONNECT_GRACE_ABOVE_CEILING");
+        assertRefusal(admin.set(map("reconnect_grace_minutes", 2.5, "reason", REASON), admin()), 400, "RECONNECT_GRACE_NOT_A_WHOLE_NUMBER");
+        assertRefusal(admin.set(map("silence_days", 30, "heartbeat_window_minutes", 1, "reason", REASON), admin()), 400, "HEARTBEAT_WINDOW_BELOW_MINIMUM");
+        assertRefusal(admin.set(map("heartbeat_window_minutes", 30, "reason", "short"), admin()), 400, "REASON_TOO_SHORT");
+        assertEquals(List.of(), store.writes, "a refused write reaches the store and the audit log never");
+    }
+
+    @Test
+    void aViewerAndTheMaskedPersonaCannotWriteTheWindows() {
+        var body = map("heartbeat_window_minutes", 30, "reason", REASON);
+        assertRefusal(controller(false).set(body, admin()), 403, "EVENT_TRIGGER_NOT_PERMITTED");
+        assertRefusal(controller(true).set(body, request(true, true)), 403, "EVENT_TRIGGER_NOT_PERMITTED");
+        assertTrue(store.writes.isEmpty());
     }
 
     @Test
@@ -150,7 +238,7 @@ class EventTriggerSilenceControllerTest {
         assertRefusal(admin.set(map("silence_days", 91, "reason", REASON), admin()), 400, "SILENCE_DAYS_ABOVE_CEILING");
         assertRefusal(admin.set(map("silence_days", MARKER, "reason", REASON), admin()), 400, "SILENCE_DAYS_NOT_A_WHOLE_NUMBER");
         assertRefusal(admin.set(map("silence_days", 30.5, "reason", REASON), admin()), 400, "SILENCE_DAYS_NOT_A_WHOLE_NUMBER");
-        assertRefusal(admin.set(map("reason", REASON), admin()), 400, "SILENCE_DAYS_NOT_A_WHOLE_NUMBER");
+        assertRefusal(admin.set(map("reason", REASON), admin()), 400, "NO_SETTING_GIVEN");
         assertRefusal(admin.set(map("silence_days", null, "reason", REASON), admin()), 400, "SILENCE_DAYS_NOT_A_WHOLE_NUMBER");
         assertRefusal(admin.set(map("silence_days", 30, "reason", "short"), admin()), 400, "REASON_TOO_SHORT");
         assertRefusal(admin.set(map("silence_days", 30), admin()), 400, "REASON_TOO_SHORT");

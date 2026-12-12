@@ -1589,6 +1589,8 @@ export interface EventTriggerStatusSourceRow {
   readonly eventsStoredTotal24h?: number | null;
   /** The per-source debounce scope; absent = not reported. `UNKNOWN` carries a `reason` word. */
   readonly scope?: EventTriggerStatusScope | null;
+  /** The liveness window in use with the age of its evidence ("No heartbeat for 20 min, window 15 min"); absent or null = no window applies to this source. */
+  readonly livenessWindowNote?: string | null;
 }
 
 export interface EventTriggerStatusScope {
