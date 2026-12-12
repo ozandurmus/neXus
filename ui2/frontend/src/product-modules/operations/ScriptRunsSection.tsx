@@ -31,6 +31,7 @@ import { FOLLOW_CAP_SENTENCE, FOLLOW_INTERVAL_MS, useScriptRunFollow, type Scrip
 import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
 import {
   outputExpiredSentence,
+  scriptRunDeviceEgressWarning,
   scriptRunDownloadSizeNote,
   scriptRunOutputExpired,
   scriptRunStoredOutput,
@@ -201,6 +202,7 @@ export function ScriptRunsSection({
 
   const canRunNow = !isMasked && canRun && runnerAvailable && script.enabled;
   const storedOutput = selectedRunDetail ? scriptRunStoredOutput(selectedRunDetail, isMasked, outputRetentionDays) : null;
+  const deviceEgressWarning = selectedRunDetail ? scriptRunDeviceEgressWarning(selectedRunDetail) : null;
 
   const handleRunNow = async () => {
     if (!canRunNow || runBusy) return;
@@ -402,6 +404,17 @@ export function ScriptRunsSection({
                         >
                           {run.run_id}
                         </Box>
+                        {(run.egress_device_targets?.length ?? 0) > 0 ? (
+                          <Box data-testid="script-run-row-device-egress" sx={{ mt: 0.25 }}>
+                            <StatusPill
+                              tone="warn"
+                              word="Device egress"
+                              count={run.egress_device_targets.length}
+                              title={`Enrolled device target(s): ${run.egress_device_targets.join(", ")}`}
+                              dense
+                            />
+                          </Box>
+                        ) : null}
                       </TableCell>
                       <TableCell sx={{ ...TYPE.mono, whiteSpace: "nowrap" }}>v{run.version}</TableCell>
                       <TableCell sx={{ ...TYPE.mono, whiteSpace: "nowrap" }}>{run.trigger_kind}</TableCell>
@@ -559,6 +572,17 @@ export function ScriptRunsSection({
                       {selectedRunDetail.egress.length > 0 ? selectedRunDetail.egress.join(", ") : "None"}
                     </Typography>
                   </Box>
+                  {deviceEgressWarning === null ? null : (
+                    <Box data-testid="script-run-device-egress" sx={{ gridColumn: { xs: "auto", sm: "1 / -1" } }}>
+                      <Typography sx={{ ...LABEL_UPPER, color: m3.warningInk }}>Device egress</Typography>
+                      <Typography sx={{ ...TYPE.body, fontWeight: 600, color: m3.warningInk }}>
+                        {deviceEgressWarning.headline}
+                      </Typography>
+                      <Typography sx={{ ...TYPE.mono }} data-testid="script-run-device-egress-ids">
+                        {deviceEgressWarning.ids.join(", ")}
+                      </Typography>
+                    </Box>
+                  )}
                   <Box>
                     <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Credential refs injected</Typography>
                     <Typography sx={{ ...TYPE.mono }}>
