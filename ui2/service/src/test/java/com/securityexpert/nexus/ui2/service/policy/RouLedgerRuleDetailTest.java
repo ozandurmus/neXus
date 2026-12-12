@@ -172,6 +172,84 @@ class RouLedgerRuleDetailTest {
         assertEquals("UNDER_OBSERVATION", member(body, "source", "host-1").get("ledgerObservation"));
     }
 
+    // ---------------------------------------------------------------------------------------------- not-seen window and calendar facts
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> facts(Map<String, Object> entry) {
+        return (Map<String, Object>) entry.get("calendarFacts");
+    }
+
+    @Test
+    void aNotSeenMemberCarriesTheWindowItsCountCoversAndItsCalendarFacts() {
+        var ledger = new Ledger();
+        // The fixed clock puts FIRST at 2026-05-15.
+        assertEquals(LocalDate.parse("2026-05-15"), FIRST);
+        ledger.days(KEY, FIRST, 100, CoverageWord.COVERED);
+        // host-2: never seen, member since FIRST: the window starts at memberSince and ends on the last covered day (2026-08-22).
+        ledger.member(KEY, Dimension.SOURCE, "host-2", FIRST);
+        // host-1: last seen on 2026-05-25; the window starts the day after.
+        ledger.seen(KEY, Dimension.SOURCE, "host-1", FIRST, FIRST.plusDays(3), FIRST.plusDays(10), 9, 2);
+        var body = run(ledger);
+        var never = member(body, "source", "host-2");
+        assertEquals("NOT_SEEN", never.get("ledgerState"));
+        assertEquals("2026-05-15", never.get("notSeenWindowFrom"));
+        assertEquals("2026-08-22", never.get("notSeenWindowTo"));
+        assertEquals(Map.of("monthEnd", true, "quarterEnd", true, "yearEnd", false, "spanDays", 100), facts(never));
+        var seen = member(body, "source", "host-1");
+        assertEquals(89, seen.get("notSeenCoveredDays"));
+        assertEquals("2026-05-26", seen.get("notSeenWindowFrom"));
+        assertEquals("2026-08-22", seen.get("notSeenWindowTo"));
+        assertEquals(Map.of("monthEnd", true, "quarterEnd", true, "yearEnd", false, "spanDays", 89), facts(seen));
+        // The rule has no ledger row of its own: every covered day counts and the window starts at the first one.
+        assertEquals("NOT_SEEN", body.get("ledgerState"));
+        assertEquals("2026-05-15", body.get("notSeenWindowFrom"));
+        assertEquals("2026-08-22", body.get("notSeenWindowTo"));
+        assertEquals(Map.of("monthEnd", true, "quarterEnd", true, "yearEnd", false, "spanDays", 100), facts(body));
+    }
+
+    @Test
+    void theWindowEndsOnTheLastCoveredDayCountedNotOnALaterUncoveredDay() {
+        var ledger = new Ledger();
+        ledger.days(KEY, FIRST, 20, CoverageWord.COVERED);
+        ledger.days(KEY, FIRST.plusDays(20), 5, CoverageWord.PARTIAL_GATEWAYS);
+        ledger.member(KEY, Dimension.SOURCE, "host-1", FIRST);
+        var host = member(run(ledger), "source", "host-1");
+        assertEquals("2026-05-15", host.get("notSeenWindowFrom"));
+        assertEquals(FIRST.plusDays(19).toString(), host.get("notSeenWindowTo"));
+        // 2026-05-15 .. 2026-06-03 holds 31 May, no quarter end, no year end.
+        assertEquals(Map.of("monthEnd", true, "quarterEnd", false, "yearEnd", false, "spanDays", 20), facts(host));
+    }
+
+    @Test
+    void everyOtherStateCarriesNullsNeverFalse() {
+        var ledger = new Ledger();
+        ledger.days(KEY, FIRST, 30, CoverageWord.COVERED);
+        ledger.seen(KEY, Dimension.SOURCE, "host-1", FIRST, FIRST.plusDays(2), FIRST.plusDays(29), 4321, 17);
+        var body = run(ledger);
+        for (Map<String, Object> entry : List.of(member(body, "source", "host-1"), member(body, "destination", "host-d"))) {
+            assertTrue(entry.containsKey("notSeenWindowFrom") && entry.containsKey("notSeenWindowTo") && entry.containsKey("calendarFacts"), "the keys are always present");
+            assertNull(entry.get("notSeenWindowFrom"));
+            assertNull(entry.get("notSeenWindowTo"));
+            assertNull(entry.get("calendarFacts"));
+        }
+        assertEquals("USED", member(body, "source", "host-1").get("ledgerState"));
+        assertEquals("UNKNOWN", member(body, "destination", "host-d").get("ledgerState"));
+
+        var notLogged = new Ledger();
+        notLogged.days(KEY, FIRST, 100, CoverageWord.NOT_LOGGED);
+        notLogged.member(KEY, Dimension.SOURCE, "host-1", FIRST);
+        var host = member(run(notLogged), "source", "host-1");
+        assertEquals("NOT_AUDITABLE", host.get("ledgerState"));
+        assertNull(host.get("notSeenWindowFrom"));
+        assertNull(host.get("calendarFacts"));
+
+        var empty = new Ledger();
+        var rule = run(empty);
+        assertEquals("UNKNOWN", rule.get("ledgerState"));
+        assertNull(rule.get("notSeenWindowTo"));
+        assertNull(rule.get("calendarFacts"));
+    }
+
     // ---------------------------------------------------------------------------------------------- coverage day strip
 
     @Test

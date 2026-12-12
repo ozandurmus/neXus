@@ -580,6 +580,8 @@ export const getPolicyRule = (id: string, rule: string, days = 90) =>
   call<PolicyRuleDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules?ruleId=${encodeURIComponent(rule)}&days=${days}`, "GET");
 /** The closed states of one ledger entry (ledger amendment section 13); REMOVED_FROM_RULE is history only. */
 export type ObjectLedgerState = "USED" | "NOT_SEEN" | "NOT_AUDITABLE" | "UNKNOWN" | "REMOVED_FROM_RULE";
+/** The calendar facts of a not-seen window (ledger amendment 6.8; Policy Insights design 3.3): does it contain a month end, a quarter end, a year end. */
+export interface RuleCalendarFacts { monthEnd: boolean; quarterEnd: boolean; yearEnd: boolean; spanDays: number }
 /** One object or member of a rule as the ledger judges it. Dates are ledger days (YYYY-MM-DD); every count says what it counts in its name. */
 export interface RuleLedgerMember {
   dimension: "source" | "destination" | "service" | (string & {});
@@ -591,6 +593,8 @@ export interface RuleLedgerMember {
   ledgerObservation: "UNDER_OBSERVATION" | "CANDIDATE" | null;
   /** Covered days since max(last seen day, member since); null unless NOT_SEEN. */
   notSeenCoveredDays: number | null;
+  /** The window the not-seen count covers (first day counted, last covered day counted) and its calendar facts; null unless NOT_SEEN, absent from an older server. */
+  notSeenWindowFrom?: string | null; notSeenWindowTo?: string | null; calendarFacts?: RuleCalendarFacts | null;
   ledgerFirstSeen: string | null; ledgerLastSeen: string | null;
   /** Days on which the ledger saw traffic for the object. */
   daysSeen: number; flowCount: number;
@@ -606,6 +610,7 @@ export interface RuleLedgerDetail {
   policyId: string; ruleId: string; ruleName: string; vendor: string;
   ledgerKeyed: boolean; identityFallback: boolean;
   ledgerState: ObjectLedgerState; ledgerReason: string | null; ledgerObservation: "UNDER_OBSERVATION" | "CANDIDATE" | null; notSeenCoveredDays: number | null;
+  notSeenWindowFrom?: string | null; notSeenWindowTo?: string | null; calendarFacts?: RuleCalendarFacts | null;
   ledgerFirstSeen: string | null; ledgerLastSeen: string | null; daysSeen: number; flowCount: number;
   /** Days on which every gateway of the rule was uploaded and the rule logs (the counted words are in `countedWords`). */
   coveredDays: number; calendarSpanDays: number; countedWords: string[];

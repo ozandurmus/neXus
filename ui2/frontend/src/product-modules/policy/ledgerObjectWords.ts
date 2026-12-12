@@ -54,6 +54,39 @@ export function observationLine(member: Pick<RuleLedgerMember, "ledgerState" | "
   return `Under observation, not seen for ${days(member.notSeenCoveredDays)}`;
 }
 
+type WindowFields = Pick<RuleLedgerMember, "ledgerState" | "notSeenWindowFrom" | "notSeenWindowTo" | "calendarFacts">;
+const isDay = (day: string | null | undefined): day is string => !!day && /^\d{4}-\d{2}-\d{2}$/.test(day);
+
+/** The window of a not-seen count and its calendar span as words ("2026-09-01 - 2026-11-30, 91 calendar days"); empty when the entry has no window. */
+export function notSeenWindowLine(member: WindowFields): string {
+  if (member.ledgerState !== "NOT_SEEN" || !isDay(member.notSeenWindowFrom) || !isDay(member.notSeenWindowTo)) return "";
+  const span = member.calendarFacts?.spanDays;
+  const spanText = typeof span === "number" && Number.isFinite(span) ? `, ${span.toLocaleString("en-US")} calendar ${span === 1 ? "day" : "days"}` : "";
+  return `${member.notSeenWindowFrom} - ${member.notSeenWindowTo}${spanText}`;
+}
+
+/**
+ * The calendar facts as words ("contains a month end, a quarter end; no year end"), no probability, no percentage (design 3.3). Empty
+ * when the entry has no window or the server sent no facts: a missing window is never worded "no year end".
+ */
+export function calendarFactsLine(member: WindowFields): string {
+  const facts = member.calendarFacts;
+  if (member.ledgerState !== "NOT_SEEN" || !facts || !isDay(member.notSeenWindowFrom) || !isDay(member.notSeenWindowTo)) return "";
+  const has = [facts.monthEnd && "a month end", facts.quarterEnd && "a quarter end", facts.yearEnd && "a year end"].filter(Boolean);
+  const lacks = [!facts.monthEnd && "month end", !facts.quarterEnd && "quarter end", !facts.yearEnd && "year end"].filter(Boolean);
+  const contains = has.length ? `contains ${has.join(", ")}` : "";
+  const no = lacks.length ? `no ${lacks.join(", ")}` : "";
+  return [contains, no].filter(Boolean).join("; ");
+}
+
+/** The sentence a window without a year end carries (Policy Insights design 3.3); empty when the window has a year end or there is no window. */
+export const NO_YEAR_END_SENTENCE = "This window does not contain a year end; a yearly job would not show in it.";
+export function noYearEndSentence(member: WindowFields): string {
+  const facts = member.calendarFacts;
+  if (member.ledgerState !== "NOT_SEEN" || !facts || !isDay(member.notSeenWindowFrom) || !isDay(member.notSeenWindowTo)) return "";
+  return facts.yearEnd ? "" : NO_YEAR_END_SENTENCE;
+}
+
 /** A ledger day as written; a missing day is "—". */
 export const dayText = (day: string | null | undefined) => day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : "—";
 export const countLabel = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "UNKNOWN";
