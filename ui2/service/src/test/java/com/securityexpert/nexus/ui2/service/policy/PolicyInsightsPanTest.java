@@ -704,4 +704,71 @@ class PolicyInsightsPanTest {
         var maskedDetail = masked(query.insightDetail(shadowPackage(), id, 90).orElseThrow().body()).toString();
         assertFalse(maskedDetail.contains("FW-TANGO") || maskedDetail.contains("DG-ALPHA"), maskedDetail);
     }
+
+    private static final java.util.regex.Pattern CSV_CELL = java.util.regex.Pattern.compile("\"((?:[^\"]|\"\")*)\"");
+    private static List<String> csvCells(String line) {
+        List<String> out = new ArrayList<>();
+        var m = CSV_CELL.matcher(line);
+        while (m.find()) out.add(m.group(1).replace("\"\"", "\""));
+        return out;
+    }
+    private static List<List<String>> csvRows(byte[] csv) {
+        return Arrays.stream(new String(csv, java.nio.charset.StandardCharsets.UTF_8).split("\r\n")).skip(1).map(PolicyInsightsPanTest::csvCells).toList();
+    }
+    private PanObjectInsights.Result sharedAndGroupObjects() {
+        var defs = Map.of(SH, List.of(addr(SH, "FW-TANGO-20", "198.51.100.5/32")),
+            DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32"), addr(DGA, "FW-TANGO-12", "192.0.2.30/32"), addr(DGA, "FW-TANGO-13", "192.0.2.30/32")));
+        return evaluate(new PanObjectInsights.Source(tree(), items(defs), everyGroup(refs(), refs(), refs())), SH, DGA);
+    }
+    private static final int TYPE = 1, CAVEATS = 11, SCOPE = 15, COLLECTED = 16;
+
+    /** PANINV-14 / 4.3 on the export: a Palo Alto I11 row names its object scope, the age of that scope's evidence and the where-used gaps; an I12 row names scope and age only. */
+    @Test void theCsvNamesTheObjectScopeTheEvidenceAgeAndTheWhereUsedGapsOfAPaloAltoObjectRow() {
+        var result = sharedAndGroupObjects();
+        query.panObjectsReader = snapshot -> result;
+        var rows = csvRows(query.insightsCsv(shadowPackage(), "", "", 90, false));
+        var gaps = String.join("; ", PanObjectInsights.USAGE_GAPS);
+        var i11 = rows.stream().filter(r -> r.get(TYPE).equals("I11")).toList();
+        var i12 = rows.stream().filter(r -> r.get(TYPE).equals("I12")).toList();
+        assertEquals(Set.of("Shared", "DG-ALPHA"), i11.stream().map(r -> r.get(SCOPE)).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of("DG-ALPHA"), i12.stream().map(r -> r.get(SCOPE)).toList());
+        for (var row : i11) {
+            assertEquals(RUN.toString(), row.get(COLLECTED));
+            assertEquals(gaps, row.get(CAVEATS), "the Caveats cell ends with the K7, K6 and K8 gaps; an I11 row has no other caveat");
+        }
+        assertEquals(RUN.toString(), i12.get(0).get(COLLECTED));
+        assertFalse(i12.get(0).get(CAVEATS).contains(gaps), "the gaps belong to the unused-object row only");
+        // Every other row of the package keeps both new cells empty.
+        for (var row : rows) if (!row.get(TYPE).matches("I1[12]")) { assertEquals("", row.get(SCOPE)); assertEquals("", row.get(COLLECTED)); }
+    }
+
+    @Test void aMaskedCsvNamesTheDeviceGroupByItsMaskedNameAndKeepsTheSharedWord() {
+        var result = sharedAndGroupObjects();
+        query.panObjectsReader = snapshot -> result;
+        var raw = csvRows(query.insightsCsv(shadowPackage(), "", "", 90, false));
+        var maskedBytes = query.insightsCsv(shadowPackage(), "", "", 90, true);
+        var masked = csvRows(maskedBytes);
+        assertEquals(raw.size(), masked.size());
+        assertFalse(new String(maskedBytes, java.nio.charset.StandardCharsets.UTF_8).contains("DG-ALPHA"), "the planted device group name never reaches the masked file");
+        var maskedGroup = names.maskDomainName("DG-ALPHA");
+        assertNotEquals("DG-ALPHA", maskedGroup);
+        var scopes = masked.stream().filter(r -> r.get(TYPE).matches("I1[12]")).map(r -> r.get(SCOPE)).collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of("Shared", maskedGroup), scopes);
+        for (var row : masked) if (row.get(TYPE).equals("I11")) {
+            assertEquals(RUN.toString(), row.get(COLLECTED));
+            assertEquals(String.join("; ", PanObjectInsights.USAGE_GAPS), row.get(CAVEATS), "the gaps are closed-vocabulary words and pass the projection");
+        }
+    }
+
+    @Test void theObjectScopeWordIsSharedTheGroupNameOrUnknownAndEmptyForOtherRows() {
+        assertEquals("Shared", PolicyQueryService.objectScopeWord("I11", Map.of("scopeKind", "SHARED", "scopeName", "Shared")));
+        assertEquals("DG-ALPHA", PolicyQueryService.objectScopeWord("I12", Map.of("scopeKind", "DEVICE_GROUP", "scopeName", "DG-ALPHA")));
+        assertEquals("UNKNOWN", PolicyQueryService.objectScopeWord("I11", Map.of("scopeKind", "DEVICE_GROUP", "scopeName", " ")));
+        assertEquals("UNKNOWN", PolicyQueryService.objectScopeWord("I11", Map.of("scopeKind", "SOMETHING_ELSE")));
+        assertEquals("", PolicyQueryService.objectScopeWord("I11", Map.of()), "no scope key, no word");
+        assertEquals("", PolicyQueryService.objectScopeWord("I10", Map.of("scopeKind", "SHARED")));
+        assertEquals(RUN.toString(), PolicyQueryService.evidenceCollectedWord("I11", Map.of("collectedAt", RUN.toString())));
+        assertEquals("", PolicyQueryService.evidenceCollectedWord("I11", Map.of("scopeKind", "SHARED")), "an absent age is empty, never a guessed one");
+        assertEquals("", PolicyQueryService.evidenceCollectedWord("I9", Map.of("collectedAt", RUN.toString())));
+    }
 }

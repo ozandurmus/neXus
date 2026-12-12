@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
@@ -109,4 +109,31 @@ it("words a scope by its fixed word or its masked name, never a guessed name", (
   expect(scopeWord({ scopeKind: "SHARED", scopeName: "Shared" })).toBe("Shared");
   expect(scopeWord({ scopeKind: "DEVICE_GROUP", scopeName: "DG-ROMEO-02" })).toBe("DG-ROMEO-02");
   expect(scopeWord({ scopeKind: "DEVICE_GROUP", scopeName: null })).toBe("an unnamed device group");
+});
+
+const GAPS = ["Other rulebases are not read.", "Object tags and dynamic address group filters are not read.", "Templates, template stacks and local firewall rules are not read."];
+const rowOf = (id: string) => document.querySelector(`[data-insight-id="${id}"]`) as HTMLElement;
+
+it("lists the where-used evidence gaps under an I11 row and none under other rows", async () => {
+  mount(page({ insights: [{ ...i11, counter: { ...i11.counter, usageReasons: GAPS } }, i12] }));
+  await screen.findByRole("table", { name: "Policy insights" });
+  const note = within(rowOf(i11.insightId)).getByRole("note", { name: "Where-used evidence gaps" });
+  const items = Array.from(note.querySelectorAll("span, p")).map(e => e.textContent);
+  expect(items).toEqual(GAPS.map(g => `• ${g}`));
+  expect(within(rowOf(i11.insightId)).queryByText("Where-used evidence is incomplete.")).toBeNull();
+  // No gap text on the duplicate-object row.
+  expect(within(rowOf(i12.insightId)).queryByRole("note")).toBeNull();
+  for (const g of GAPS) expect(rowOf(i12.insightId)).not.toHaveTextContent(g);
+});
+
+it("says the where-used evidence is incomplete when an I11 row carries no reasons, never silence", async () => {
+  const { usageReasons: _dropped, ...bare } = i11.counter;
+  mount(page({ insights: [{ ...i11, counter: bare }, i12] }));
+  await screen.findByRole("table", { name: "Policy insights" });
+  expect(within(rowOf(i11.insightId)).getByRole("note", { name: "Where-used evidence gaps" })).toHaveTextContent("• Where-used evidence is incomplete.");
+  cleanup();
+  // An empty list is the same silence and gets the same sentence (the Objects tab does likewise).
+  mount(page());
+  await screen.findByRole("table", { name: "Policy insights" });
+  expect(within(rowOf(i11.insightId)).getByRole("note", { name: "Where-used evidence gaps" })).toHaveTextContent("• Where-used evidence is incomplete.");
 });

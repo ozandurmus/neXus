@@ -91,8 +91,8 @@ class PolicyInsightsScheduleStateSurfacesTest {
     }
     private static String header(byte[] csv) { return new String(csv, StandardCharsets.UTF_8).split("\r\n")[0]; }
 
-    @Test void theCsvHeaderEndsWithTheTwoScheduleColumnsAndKeepsTheOldOnesInOrder() {
-        assertEquals("Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end\r\n",
+    @Test void theCsvHeaderCarriesTheTwoScheduleColumnsThenTheTwoObjectColumnsAndKeepsTheOldOnesInOrder() {
+        assertEquals("Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected\r\n",
             PolicyQueryService.INSIGHTS_CSV_HEADER);
         assertEquals(PolicyQueryService.INSIGHTS_CSV_HEADER.strip(), header(query(30).insightsCsv(snapshot(), "", "", 90, false)));
     }
@@ -100,12 +100,17 @@ class PolicyInsightsScheduleStateSurfacesTest {
     @Test void anI9RowSaysTheStateAndTheEndInWordsAndEveryOtherRowLeavesBothCellsEmpty() {
         var rows = rows(query(30).insightsCsv(snapshot(), "", "", 90, false));
         int state = rows.get(0).indexOf("Schedule state"), end = rows.get(0).indexOf("Schedule end");
-        assertEquals(rows.get(0).size() - 2, state);
-        assertEquals(rows.get(0).size() - 1, end);
+        assertEquals(rows.get(0).size() - 4, state);
+        assertEquals(rows.get(0).size() - 3, end);
+        int scope = rows.get(0).indexOf("Object scope"), collected = rows.get(0).indexOf("Evidence collected");
+        assertEquals(rows.get(0).size() - 2, scope);
+        assertEquals(rows.get(0).size() - 1, collected);
         Map<String, List<String>> byRule = new LinkedHashMap<>();
         int i9 = 0, other = 0;
         for (var row : rows.subList(1, rows.size())) {
             assertEquals(rows.get(0).size(), row.size(), "every row has every column");
+            assertEquals("", row.get(scope), "a Check Point row carries no object scope: " + row.get(1));
+            assertEquals("", row.get(collected), "a Check Point row carries no evidence age: " + row.get(1));
             if ("I9".equals(row.get(1))) { i9++; byRule.put(row.get(8), row); }
             else { other++; assertEquals("", row.get(state), "no schedule state for " + row.get(1)); assertEquals("", row.get(end)); }
         }
@@ -126,7 +131,7 @@ class PolicyInsightsScheduleStateSurfacesTest {
         var raw = rows(service.insightsCsv(snapshot(), "", "", 90, false));
         var masked = rows(service.insightsCsv(snapshot(), "", "", 90, true));
         assertEquals(raw.size(), masked.size());
-        int state = raw.get(0).size() - 2, end = raw.get(0).size() - 1;
+        int state = raw.get(0).indexOf("Schedule state"), end = raw.get(0).indexOf("Schedule end");
         for (int i = 1; i < raw.size(); i++) {
             assertEquals(raw.get(i).get(state), masked.get(i).get(state), "state of row " + i);
             assertEquals(raw.get(i).get(end), masked.get(i).get(end), "end of row " + i);

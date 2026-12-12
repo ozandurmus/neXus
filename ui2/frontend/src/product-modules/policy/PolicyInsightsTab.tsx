@@ -27,7 +27,7 @@ import {
 import { downloadText } from "../../ui-kit/csv";
 import { PolicyReportButtons } from "./PolicyReportButtons";
 import type { PolicyReportTarget } from "./policyReportRun";
-import { BasketDrawerPanel, ChangeListPanel, InsightDetail, type BasketProposalMeta } from "./PolicyInsightDetail";
+import { BasketDrawerPanel, ChangeListPanel, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import {
@@ -2209,9 +2209,10 @@ export function PolicyInsightsTab({
               <TableCell>{insight.rules.length > 0
                 ? <>{cappedRules.shown.map(r => `#${r.number || "?"} ${r.name}`).join(" · ")}{cappedRules.moreLabel ? <Box component="span" data-more-count sx={{ ml: 0.75, fontSize: 12, color: m3.onSurfaceVar }}>{cappedRules.moreLabel}</Box> : null}
                   {renderRuleBadgesAndSeam(insight)}</>
-                : typeof insight.counter?.scopeKind === "string"
+                : <>{typeof insight.counter?.scopeKind === "string"
                   ? `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} defined in ${scopeWord({ scopeKind: insight.counter.scopeKind, scopeName: typeof insight.counter.scopeName === "string" ? insight.counter.scopeName : null })}`
-                  : `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} (${insight.insightScope === "domain" ? "domain-wide" : "package"})`}</TableCell>
+                  : `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} (${insight.insightScope === "domain" ? "domain-wide" : "package"})`}
+                  <UsageGapsNote insight={insight} /></>}</TableCell>
               <TableCell>{insightSuggestion(insight)}</TableCell>
               <TableCell><Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} title={GRADE_EXPLAIN[insight.evidenceGrade]} /></TableCell>
               <TableCell><Typography variant="caption">{raiseText(insight)}</Typography></TableCell>
