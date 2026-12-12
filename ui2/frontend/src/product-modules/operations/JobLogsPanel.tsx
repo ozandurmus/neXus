@@ -36,6 +36,14 @@ import { JobReconcileDialog } from "./JobReconcileDialog";
 import { FAILOVER_RELEASE_NOTE, RECONCILE_STATUS_WORD, isFailoverRunJob, isReconcilable } from "../../shared-domain/jobReconcile";
 import { PLANE_OPERATIONS, planeGranted, useCanReconcileJobs } from "../../app-shell/actionAccess";
 import { describeApiError } from "./ScriptFormHelpers";
+import { useOutputRetentionDays } from "./ScriptOutputRetentionControl";
+import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
+import {
+  outputExpiredSentence,
+  scriptRunOutputExpired,
+  scriptRunStoredOutput,
+  scriptRunTriggerLine,
+} from "./scriptRunIntegrityLines";
 import {
   cancelJob,
   downloadJobsCsv,
@@ -316,6 +324,10 @@ function JobScriptRunDetail({
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
+  // The retention number is read only for a run whose output expired; without it the sentence names no number.
+  const outputExpired = detail !== null && scriptRunOutputExpired(detail);
+  const retentionDays = useOutputRetentionDays(outputExpired);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -377,6 +389,7 @@ function JobScriptRunDetail({
   const sessionMasked = Boolean(session && primaryRoleLabel(session.roleTokens).startsWith("aiview"));
   const isMasked = pageMasked || sessionMasked || (session === null && responsesAreMasked());
   const canReadOutput = canSessionReadScriptOutput(session, isMasked, detail);
+  const storedOutput = scriptRunStoredOutput(detail, isMasked, retentionDays);
 
   const handleDownload = async () => {
     if (!detail.has_output || downloadBusy) return;
@@ -424,13 +437,71 @@ function JobScriptRunDetail({
         </Typography>
       </Stack>
 
+      <Stack spacing={0.25} data-testid="job-script-integrity">
+        <Box data-testid="job-script-trigger">
+          <Typography component="span" variant="caption" sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mr: 1 }}>
+            Trigger
+          </Typography>
+          <Typography component="span" variant="body2">
+            {scriptRunTriggerLine(detail, isMasked)}
+          </Typography>
+        </Box>
+        <Box data-testid="job-script-credential-refs">
+          <Typography component="span" variant="caption" sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mr: 1 }}>
+            Credential refs injected
+          </Typography>
+          <Typography component="span" variant="body2" sx={{ fontFamily: MONO }}>
+            {detail.credential_refs_used.length > 0 ? detail.credential_refs_used.join(", ") : "None"}
+          </Typography>
+        </Box>
+        <Box data-testid="job-script-stored-output">
+          <Typography component="span" variant="caption" sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mr: 1 }}>
+            Stored output
+          </Typography>
+          {storedOutput.kind !== "stored" ? (
+            <Typography component="span" variant="body2">
+              {storedOutput.sentence}
+            </Typography>
+          ) : (
+            <>
+              <Typography component="span" variant="body2" sx={{ fontFamily: MONO }} data-testid="job-script-stored-output-size">
+                {storedOutput.sizeLine}
+              </Typography>
+              <Typography component="div" variant="caption" sx={{ color: m3.onSurfaceVar }}>
+                {storedOutput.checksumLabel}
+              </Typography>
+              <Typography
+                component="div"
+                variant="body2"
+                sx={{ fontFamily: MONO, wordBreak: "break-all" }}
+                data-testid="job-script-stored-output-checksum"
+              >
+                {storedOutput.checksum}
+              </Typography>
+            </>
+          )}
+        </Box>
+      </Stack>
+
       {detail.failure_reason ? (
         <Alert severity="warning" data-testid="job-script-failure-reason">
-          Failure reason: {detail.failure_reason}
+          <Box>Failure reason:</Box>
+          {startAttemptRefused(detail.failure_reason) !== null ? (
+            <Box data-testid="job-script-failure-attempt-refused">{startAttemptRefused(detail.failure_reason)}</Box>
+          ) : null}
+          {scriptRunFailureParts(detail.failure_reason).map((part, index) => (
+            <Box key={`${index}:${part.token}`} data-testid="job-script-failure-part">
+              {scriptRunFailureLine(part)}
+            </Box>
+          ))}
         </Alert>
       ) : null}
 
-      {canReadOutput && typeof detail.output_tail === "string" && detail.output_tail.length > 0 ? (
+      {canReadOutput && outputExpired ? (
+        <Typography variant="body2" sx={{ color: m3.onSurfaceVar }} data-testid="job-script-output-expired">
+          {outputExpiredSentence(retentionDays)}
+        </Typography>
+      ) : canReadOutput && typeof detail.output_tail === "string" && detail.output_tail.length > 0 ? (
         <Box>
           <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mb: 0.5 }}>
             Captured output tail (masked, up to 4 KiB)
@@ -472,7 +543,7 @@ function JobScriptRunDetail({
         </Typography>
       )}
 
-      {canReadOutput && detail.has_output ? (
+      {canReadOutput && detail.has_output && !outputExpired ? (
         <Stack spacing={0.75} data-testid="job-script-output-download-section">
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Button

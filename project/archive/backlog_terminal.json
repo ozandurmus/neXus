@@ -882,6 +882,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__jobs_run_detail_and_history",
+      "category": "ui2",
+      "title": "Script Execution: Jobs run detail integrity words and run history cut notice with limit",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md",
+      "note": ""
     }
   ]
 }

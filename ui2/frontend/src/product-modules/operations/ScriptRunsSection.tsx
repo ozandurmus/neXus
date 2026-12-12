@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -15,6 +15,7 @@ import {
   getScriptRun,
   listScriptRuns,
   runScriptNow,
+  SCRIPT_RUNS_MAX_LIMIT,
   type ScriptRunSummary,
   type ScriptSummary,
 } from "../../auth/adminApi";
@@ -26,7 +27,7 @@ import { Timestamp } from "../../ui-kit/Timestamp";
 import { m3, MONO } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";
-import { FOLLOW_CAP_SENTENCE, FOLLOW_INTERVAL_MS, useScriptRunFollow } from "./scriptRunFollow";
+import { FOLLOW_CAP_SENTENCE, FOLLOW_INTERVAL_MS, useScriptRunFollow, type ScriptRunsPage } from "./scriptRunFollow";
 import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
 import {
   outputExpiredSentence,
@@ -91,6 +92,10 @@ export function ScriptRunsSection({
   readonly onRunFinished?: () => void;
 }) {
   const [runs, setRuns] = useState<readonly ScriptRunSummary[]>([]);
+  // The cut of the run history: null reads the server's default (100); the operator may widen it to the largest (499).
+  const [runsLimit, setRunsLimit] = useState<number | null>(null);
+  const runsLimitRef = useRef<number | null>(null);
+  const [runsPage, setRunsPage] = useState<ScriptRunsPage>({ limit: null, truncated: false });
   const [runsLoading, setRunsLoading] = useState(true);
   const [runsError, setRunsError] = useState<string | null>(null);
   const [runBusy, setRunBusy] = useState(false);
@@ -111,8 +116,10 @@ export function ScriptRunsSection({
     runs,
     selectedRunId,
     selectedRunDetail,
-    applyRuns: (next) => {
+    limit: runsLimit,
+    applyRuns: (next, page) => {
       setRuns(next);
+      setRunsPage(page);
       setRunsError(null);
     },
     applyDetail: (detail) => {
@@ -133,8 +140,9 @@ export function ScriptRunsSection({
     setRunsLoading(true);
     setRunsError(null);
     try {
-      const response = await listScriptRuns(script.script_id);
+      const response = await listScriptRuns(script.script_id, runsLimitRef.current ?? undefined);
       setRuns(response.runs);
+      setRunsPage({ limit: response.limit, truncated: response.truncated });
     } catch (err) {
       setRunsError(describeApiError(err));
     } finally {
@@ -144,6 +152,9 @@ export function ScriptRunsSection({
 
   useEffect(() => {
     setRuns([]);
+    runsLimitRef.current = null;
+    setRunsLimit(null);
+    setRunsPage({ limit: null, truncated: false });
     setRunFinishedNote(null);
     setSelectedRunId(null);
     setSelectedRunDetail(null);
@@ -153,6 +164,12 @@ export function ScriptRunsSection({
     setDownloadError(null);
     void loadRuns();
   }, [loadRuns]);
+
+  const showMoreRuns = () => {
+    runsLimitRef.current = SCRIPT_RUNS_MAX_LIMIT;
+    setRunsLimit(SCRIPT_RUNS_MAX_LIMIT);
+    void loadRuns();
+  };
 
   const inspectRun = useCallback(async (runId: string, fallback?: ScriptRunSummary) => {
     followManualRead();
@@ -301,6 +318,30 @@ export function ScriptRunsSection({
               ? `Refreshing every ${FOLLOW_INTERVAL_MS / 1000} s while a run is in progress.`
               : `Refreshing every ${FOLLOW_INTERVAL_MS / 1000} s until the run-end notification is recorded.`}
           </Typography>
+        ) : null}
+
+        {!runsError && runsPage.truncated && runs.length > 0 ? (
+          <Alert
+            severity="info"
+            data-testid="script-runs-truncated"
+            action={
+              <Stack direction="row" spacing={1} alignItems="center">
+                {runs.length < SCRIPT_RUNS_MAX_LIMIT ? (
+                  <M3Button emphasis="text" disabled={runsLoading} onClick={showMoreRuns}>
+                    Show up to {SCRIPT_RUNS_MAX_LIMIT}
+                  </M3Button>
+                ) : null}
+                <M3Button
+                  emphasis="text"
+                  href={`?screen=operations&tab=jobs&script_id=${encodeURIComponent(script.script_id)}`}
+                >
+                  Open all runs in Jobs
+                </M3Button>
+              </Stack>
+            }
+          >
+            Showing the newest {runs.length} runs; older runs exist.
+          </Alert>
         ) : null}
 
         {runsError ? (

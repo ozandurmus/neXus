@@ -14,12 +14,20 @@ export const FOLLOW_NOTIFICATION_EXTRA_READS = 3;
 
 export const FOLLOW_CAP_SENTENCE = "Stopped refreshing after 70 minutes. Reload to see the latest state.";
 
+/** What a run history read said about its own cut. */
+export interface ScriptRunsPage {
+  readonly limit: number | null;
+  readonly truncated: boolean;
+}
+
 interface FollowInput {
   readonly scriptId: string;
   readonly runs: readonly ScriptRunSummary[];
   readonly selectedRunId: string | null;
   readonly selectedRunDetail: ScriptRunSummary | null;
-  readonly applyRuns: (runs: readonly ScriptRunSummary[]) => void;
+  /** The run history cut the screen asked for (1-499); null reads the server's default. A re-read keeps it. */
+  readonly limit?: number | null;
+  readonly applyRuns: (runs: readonly ScriptRunSummary[], page: ScriptRunsPage) => void;
   readonly applyDetail: (detail: ScriptRunSummary) => void;
   readonly failRuns: (message: string) => void;
   readonly failDetail: (message: string) => void;
@@ -143,8 +151,11 @@ export function useScriptRunFollow(input: FollowInput): ScriptRunFollow {
     const cur = snapshot.input;
     try {
       let freshRuns: readonly ScriptRunSummary[];
+      let freshPage: ScriptRunsPage;
       try {
-        freshRuns = (await listScriptRuns(cur.scriptId)).runs;
+        const answer = await listScriptRuns(cur.scriptId, cur.limit ?? undefined);
+        freshRuns = answer.runs;
+        freshPage = { limit: answer.limit, truncated: answer.truncated };
       } catch (err) {
         if (epoch === epochRef.current) {
           cur.failRuns(describeApiError(err));
@@ -153,7 +164,7 @@ export function useScriptRunFollow(input: FollowInput): ScriptRunFollow {
         return;
       }
       if (epoch !== epochRef.current) return;
-      cur.applyRuns(freshRuns);
+      cur.applyRuns(freshRuns, freshPage);
 
       let freshDetail: ScriptRunSummary | null = null;
       const detail = cur.selectedRunDetail;

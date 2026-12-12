@@ -56,6 +56,30 @@ export function useScriptSettings(): {
 }
 
 /**
+ * The stored output retention in days, read once and only while `enabled` (the Jobs screen asks only for a run whose
+ * output expired). `null` while loading, when not enabled, and when the read failed: the expired sentence then names no
+ * number.
+ */
+export function useOutputRetentionDays(enabled: boolean): number | null {
+  const [days, setDays] = useState<number | null>(null);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let cancelled = false;
+    getScriptSettings()
+      .then((res) => {
+        if (!cancelled && res && typeof res.output_retention_days === "number") setDays(res.output_retention_days);
+      })
+      .catch(() => {
+        // The sentence stays number-free; nothing is invented.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
+  return days;
+}
+
+/**
  * "Output retention": how many days a run's captured output is kept (default 30, 1 to 365). A security_admin edits it
  * (`canEdit`); everyone else reads it. The server decides the range again and audits the change.
  */
