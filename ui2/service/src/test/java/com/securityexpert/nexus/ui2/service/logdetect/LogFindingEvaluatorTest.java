@@ -148,6 +148,65 @@ class LogFindingEvaluatorTest {
         assertFalse(by.get("hw.mce").equals(by.get("io.error")));
     }
 
+    /** Two single-minute findings of one device: hw.mce at 02:00 to 02:01 and kern.oops starting {@code secondsAfterFirstEnd} after 02:01 on {@code day}. */
+    private void twoFindings(LocalDate day, long secondsAfterFirstEnd) {
+        LocalDateTime t = day.atTime(2, 0);
+        LocalDateTime second = t.plusMinutes(1).plusSeconds(secondsAfterFirstEnd);
+        repo.events.add(new EventRow("a" + day, "ca" + day, DEV, "cp_messages", "hw.mce", "", t, 0.8, 2, t, t.plusMinutes(1), List.of(new Pointer("ca", 0, 5))));
+        repo.events.add(new EventRow("b" + day, "cb" + day, DEV, "cp_messages", "kern.oops", "", second, 0.8, 2, second, second.plusMinutes(1), List.of(new Pointer("cb", 0, 5))));
+    }
+
+    private boolean oneIncident(LocalDate day) {
+        var by = repo.findings.values().stream().filter(f -> f.windowDay().equals(day))
+                .collect(java.util.stream.Collectors.toMap(FindingRow::markerId, FindingRow::incidentGroup));
+        assertEquals(2, by.size());
+        return by.get("hw.mce").equals(by.get("kern.oops"));
+    }
+
+    @Test
+    void theIncidentGapIsTheSettingTwelveMinutesApartAreTwoIncidentsAtTenAndOneAtFifteen() {
+        twoFindings(DAY, 12 * 60);
+        evaluator.evaluate(DEV, DAY, java.time.Duration.ofMinutes(10));
+        assertFalse(oneIncident(DAY), "today's behaviour: 12 minutes is more than the 10 minute gap");
+        evaluator.evaluate(DEV, DAY, java.time.Duration.ofMinutes(15));
+        assertTrue(oneIncident(DAY), "the same evidence under a 15 minute gap is one incident");
+        evaluator.evaluate(DEV, DAY);
+        assertFalse(oneIncident(DAY), "the two-argument form is the contract default of 10 minutes");
+    }
+
+    @Test
+    void aGapOfExactlyTheSettingStaysOneIncidentAndOneSecondMoreSplitsIt() {
+        // The boundary of the code: a finding starts a new incident only when its window starts AFTER the incident end plus the gap.
+        twoFindings(DAY, 10 * 60);
+        evaluator.evaluate(DEV, DAY, java.time.Duration.ofMinutes(10));
+        assertTrue(oneIncident(DAY), "exactly the gap apart: still one incident");
+        repo.events.clear();
+        twoFindings(DAY, 10 * 60 + 1);
+        evaluator.evaluate(DEV, DAY, java.time.Duration.ofMinutes(10));
+        assertFalse(oneIncident(DAY), "one second more than the gap: a new incident");
+        evaluator.evaluate(DEV, DAY, java.time.Duration.ofMinutes(1));
+        assertFalse(oneIncident(DAY));
+        evaluator.evaluate(DEV, DAY, java.time.Duration.ofMinutes(240));
+        assertTrue(oneIncident(DAY), "the widest setting of 240 minutes joins them");
+    }
+
+    @Test
+    void aSettingChangeDoesNotRewriteStoredFindingsOnlyLaterEvaluationsUseIt() {
+        LocalDate earlier = DAY.minusDays(1);
+        twoFindings(earlier, 12 * 60);
+        twoFindings(DAY, 12 * 60);
+        evaluator.evaluate(DEV, earlier, java.time.Duration.ofMinutes(10));
+        assertFalse(oneIncident(earlier));
+        var storedBefore = new java.util.HashMap<>(repo.findings);
+        // the operator widens the gap: nothing is regrouped by the write, and evaluating another day leaves the earlier day as stored
+        evaluator.evaluate(DEV, DAY, java.time.Duration.ofMinutes(15));
+        assertTrue(oneIncident(DAY), "the evaluation made after the change groups by the new gap");
+        for (var e : storedBefore.entrySet()) {
+            assertEquals(e.getValue(), repo.findings.get(e.getKey()), "the stored finding of the earlier day is unchanged");
+        }
+        assertFalse(oneIncident(earlier));
+    }
+
     @Test
     void anAcknowledgedFindingStaysAcknowledgedUntilItsSeverityRisesOrNewEvidenceComesLater() {
         evidence("cp_messages", "kern.oops", "", 3, 0.8);

@@ -91,9 +91,24 @@ public final class LogDetectionService {
         }
     }
 
+    /**
+     * The live incident gap, read once per pass like the unparsed share limit. A settings row that cannot be read falls back to the
+     * default, with a log line: grouping never fails an evaluation.
+     */
+    private Duration incidentGap() {
+        try {
+            return repository.settings().tuning().incidentGap();
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection: incident gap could not be read ({0}); the default {1} minutes applies",
+                    e.getClass().getSimpleName(), Tuning.DEFAULT_INCIDENT_GAP_MINUTES);
+            return LogFindingEvaluator.DEFAULT_INCIDENT_GAP;
+        }
+    }
+
     private PassSummary pass(int maxChunks, Duration budget) {
         long deadline = nanoClock.get() + budget.toNanos();
         double unparsedLimit = unparsedShareLimit();
+        Duration incidentGap = incidentGap();
         List<PendingChunk> pending = repository.pendingChunks(LogMasking.RULE_SET, HardwareMarkers.LIST_VERSION, maxChunks);
         Set<String[]> touchedWindows = new LinkedHashSet<>();
         Set<String> seenWindows = new LinkedHashSet<>();
@@ -164,7 +179,7 @@ public final class LogDetectionService {
             }
             for (String deviceId : devices) {
                 try {
-                    findings += evaluator.evaluate(deviceId, day);
+                    findings += evaluator.evaluate(deviceId, day, incidentGap);
                 } catch (RuntimeException e) {
                     recordEvaluationFailure(deviceId, day, e);
                 }
@@ -176,7 +191,7 @@ public final class LogDetectionService {
             LocalDate day = LocalDate.parse(key.substring(nul + 1));
             if (touchedDays.contains(day)) continue;
             try {
-                findings += evaluator.evaluate(dev, day);
+                findings += evaluator.evaluate(dev, day, incidentGap);
             } catch (RuntimeException e) {
                 recordEvaluationFailure(dev, day, e);
             }

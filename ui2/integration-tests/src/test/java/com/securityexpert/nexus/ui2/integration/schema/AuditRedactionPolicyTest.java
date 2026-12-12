@@ -425,6 +425,8 @@ class AuditRedactionPolicyTest {
             "log_detection_settings.unparsed_share_bp",
             // log_detection_settings (V384): the two scenario card thresholds, whole numbers of lines (2 to 1000 per slot per day, 1 to 100 per hour)
             "log_detection_settings.card_ce_threshold", "log_detection_settings.card_io_error_threshold",
+            // log_detection_settings (V387): the incident grouping gap, one whole number of minutes, 1 to 240
+            "log_detection_settings.incident_gap_minutes",
             // rou_ledger_settings (V342): the one settings row; two limits (counts), a timestamp and the opaque actor
             // fingerprint of the writer (same classification as log_detection_settings)
             "rou_ledger_settings.settings_id", "rou_ledger_settings.max_rows", "rou_ledger_settings.max_bytes",

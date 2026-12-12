@@ -1116,6 +1116,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__incident_gap_setting",
+      "category": "policy",
+      "title": "Log detection: the incident grouping gap is an audited operator setting",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

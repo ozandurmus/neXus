@@ -82,7 +82,7 @@ const storedSettings: LogDetectionSettings = {
   fleet_finding_min_devices: 3,
   budget_median_device_week: 1,
   budget_p95_device_week: 5,
-  budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500, card_ce_threshold: 10, card_io_error_threshold: 3,
+  budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500, card_ce_threshold: 10, card_io_error_threshold: 3, incident_gap_minutes: 10,
   tuning_limits: {
     fleet_finding_min_devices: { default: 3, min: 2, max: 50 },
     budget_median_device_week: { default: 1, min: 1, max: 20 },
@@ -92,6 +92,7 @@ const storedSettings: LogDetectionSettings = {
     unparsed_share_bp: { default: 500, min: 100, max: 5000 },
     card_ce_threshold: { default: 10, min: 2, max: 1000 },
     card_io_error_threshold: { default: 3, min: 1, max: 100 },
+    incident_gap_minutes: { default: 10, min: 1, max: 240 },
   },
   retention_event_count_days: 30,
   retention_keep_days: 180,
@@ -441,6 +442,34 @@ describe("LogDetectionCatalogPanel", () => {
     expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
     expect(screen.getByTestId("log-tuning-card_ce_threshold")).toHaveTextContent("Now 5; default 10; range 2 to 1000");
     expect(screen.queryByTestId("log-tuning-card-ce-warning")).not.toBeInTheDocument();
+  });
+
+  it("shows the incident gap with default, range, PROVISIONAL label and the one-sentence regrouping note, warns on a change and sends the right key", async () => {
+    api.saveSettings.mockResolvedValue({ ...storedSettings, incident_gap_minutes: 15 });
+    mountPanel();
+    const gap = await screen.findByLabelText("Incident gap: findings of one device and template within (minutes) form one incident");
+    expect(gap).toHaveValue("10");
+    const row = screen.getByTestId("log-tuning-incident_gap_minutes");
+    expect(row).toHaveTextContent("Now 10; default 10; range 1 to 240");
+    expect(row).toHaveTextContent("PROVISIONAL");
+    expect(row).toHaveTextContent("A change regroups only evaluations made after it; findings already stored are not rewritten.");
+    expect(screen.queryByTestId("log-tuning-incident-gap-warning")).not.toBeInTheDocument();
+    for (const bad of ["0", "241", "abc", "5.5", ""]) {
+      fireEvent.change(gap, { target: { value: bad } });
+      expect(row).toHaveTextContent("Whole number from 1 to 240");
+      expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    }
+    fireEvent.change(gap, { target: { value: "15" } });
+    expect(screen.getByTestId("log-tuning-incident-gap-warning")).toHaveTextContent("A wider gap joins findings that are further apart into one incident");
+    fireEvent.change(gap, { target: { value: "5" } });
+    expect(screen.getByTestId("log-tuning-incident-gap-warning")).toHaveTextContent("A narrower gap splits a burst into more incidents");
+    fireEvent.change(gap, { target: { value: "15" } });
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ incident_gap_minutes: 15 }));
+    expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
+    expect(screen.getByTestId("log-tuning-incident_gap_minutes")).toHaveTextContent("Now 15; default 10; range 1 to 240");
+    expect(screen.queryByTestId("log-tuning-incident-gap-warning")).not.toBeInTheDocument();
   });
 
   it("accepts a percentage with decimals and sends it as basis points, and shows a stored 4.5 % as such", async () => {

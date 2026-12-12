@@ -85,8 +85,12 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     /** Makes the next N settings reads fail (the tuning fallback test). */
     int failNextSettingsReads;
 
+    /** How many audited tuning writes the service made (one per changed write, none for an unchanged value). */
+    int tuningWrites;
+
     @Override
     public Settings writeTuning(String actor, Tuning tuning) {
+        tuningWrites++;
         settings = new Settings(settings.enabled(), settings.shadowUntil(), Instant.now(), actor, settings.p2Enabled(),
                 settings.notifyCritical(), tuning, settings.retention());
         return settings;

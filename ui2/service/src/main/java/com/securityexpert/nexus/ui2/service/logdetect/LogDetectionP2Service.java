@@ -337,11 +337,25 @@ public final class LogDetectionP2Service {
     }
 
     /**
+     * The live incident gap ({@code incident_gap_minutes}). A settings row that cannot be read falls back to the default, with a
+     * log line: grouping never fails an evaluation.
+     */
+    private Duration incidentGap() {
+        try {
+            return findings.settings().tuning().incidentGap();
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection P2: incident gap could not be read cause={0}; the default applies",
+                    e.getClass().getSimpleName());
+            return LayerBEvaluator.DEFAULT_INCIDENT_GAP;
+        }
+    }
+
+    /**
      * The pure compute step both the live evaluation and the dry replay share: the device-day's layer-B findings in score
      * order. It reads the stored evidence and writes nothing.
      */
     List<FindingRow> compute(LogTemplateMatcher m, String deviceId, String source, LocalDate day, boolean markersOff) {
-        return LayerBEvaluator.evaluate(input(m, deviceId, source, day, markersOff));
+        return LayerBEvaluator.evaluate(input(m, deviceId, source, day, markersOff), incidentGap());
     }
 
     /**

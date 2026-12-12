@@ -357,6 +357,56 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void theIncidentGapDefaultsToTenIsBoundedAuditedByNameAndItsMigrationRunsTwice() throws Exception {
+        Path migration;
+        try (Stream<Path> files = Files.list(Path.of("..", "service", "src", "main", "resources", "db", "migration"))) {
+            migration = files.filter(p -> p.getFileName().toString().endsWith("__log_incident_gap_setting.sql"))
+                    .findFirst().orElseThrow();
+        }
+        String sql = Files.readString(migration);
+        try (var fixture = Ui2PostgresFixture.create("log_incident_gap")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(10, repository.settings().tuning().incidentGapMinutes(), "the shipped 10 minutes is the default");
+            assertEquals(java.time.Duration.ofMinutes(10), repository.settings().tuning().incidentGap());
+            assertFalse(repository.settings().tuning().incidentGapIsOperatorSet());
+            var written = repository.writeTuning("actor-gap", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, 15));
+            assertEquals(15, written.tuning().incidentGapMinutes());
+            assertTrue(written.tuning().incidentGapIsOperatorSet());
+            for (int bad : new int[] {0, 241, -1}) {
+                assertThrows(RuntimeException.class,
+                        () -> repository.writeTuning("actor-gap", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, bad)),
+                        "gap " + bad);
+            }
+            for (int edge : new int[] {1, 240}) {
+                assertEquals(edge, repository.writeTuning("actor-gap",
+                        new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, edge)).tuning().incidentGapMinutes());
+            }
+            repository.writeTuning("actor-gap", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, 15));
+            assertEquals(15, repository.settings().tuning().incidentGapMinutes(), "a refused write changes nothing");
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
+                            + "and actor_fingerprint = 'actor-gap' and action_id = 'log_detection_settings_write' "
+                            + "and (after_state->>'incident_gap_minutes') = '15'")) {
+                rs.next();
+                assertTrue(rs.getInt(1) >= 1, "the audit row names the new column with the stored number");
+            }
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute(sql);
+                st.execute(sql);
+                try (ResultSet rs = st.executeQuery("select count(*) from information_schema.columns where table_name = 'log_detection_settings' "
+                        + "and column_name = 'incident_gap_minutes'")) {
+                    rs.next();
+                    assertEquals(1, rs.getInt(1), "the column is not duplicated by a second run");
+                }
+                db.rollback();
+            }
+            assertEquals(15, repository.settings().tuning().incidentGapMinutes(), "the rolled-back dry run left the stored number");
+        }
+    }
+
+    @Test
     void theTuningColumnsRefuseValuesOutsideTheirRangeAndAMedianAboveTheP95() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_tuning_checks")) {
             fixture.runFlyway();
