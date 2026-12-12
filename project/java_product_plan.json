@@ -570,6 +570,7 @@
     "policy_change_event_trigger__safeguard3_blackout": "java_feature",
     "policy_change_event_trigger__timing_settings": "java_feature",
     "policy_change_event_trigger__silence_days_setting": "java_feature",
+    "policy_change_event_trigger__retention_cards": "java_feature",
     "script_execution_module__slices_1_2_runner": "java_feature",
     "script_execution_module__create_form_next_fires": "java_feature",
     "script_execution_module__slice3_notify": "java_feature",

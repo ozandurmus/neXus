@@ -123,6 +123,16 @@ describe("Operations > Event trigger", () => {
     expect(await within(receiverCard).findByTestId("event-trigger-limits")).toBeInTheDocument();
   });
 
+  it("mounts the silent-source, event retention and counter retention setting cards under the sources", async () => {
+    stubStatus(status({
+      receiver: { configured: { transport: "UDP", port: 5514 }, effective: { transport: "UDP", port: 5514 }, listening: true, problem: "NONE", warnings: [], mayWrite: false },
+    }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(await screen.findByTestId("event-trigger-silence")).toBeInTheDocument();
+    expect(screen.getByTestId("event-trigger-event-retention")).toBeInTheDocument();
+    expect(screen.getByTestId("event-trigger-counter-retention")).toBeInTheDocument();
+  });
+
   it("renders rate caps expanded as a standalone card when the receiver is listening (M10)", () => {
     stubStatus({}, 404);
     render(withTheme(<EventTriggerStatusBody data={status({
