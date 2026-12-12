@@ -688,7 +688,19 @@ The two windows of the table, the relay heartbeat window (shipped 15 min) and th
 operator settings in the same `event_trigger_silence_setting` row (V386; heartbeat window 2 to 120 min, reconnect grace 1 to 60 min;
 Operations > Event trigger > Event trigger settings or `nexus-cli event-trigger-silence-days-set heartbeat=… grace=…`). The Sources
 table names the window that decided the state ("No heartbeat for 20 min, window 15 min"); a setting that cannot be read falls back to
-the shipped numbers and says "default in use (setting unreadable)". The 7-day `DEGRADED` lookback is not part of this setting.
+the shipped numbers and says "default in use (setting unreadable)". The 7-day `DEGRADED` lookback was not part of that
+setting; it is now (see the 2026-12-13 note below).
+
+**Note 2026-12-13 (V389): the `DEGRADED` lookback is an audited operator setting.** The "last 7 days" of the `DEGRADED` row is the third
+number of the same `event_trigger_silence_setting` row (`degraded_lookback_days`, default 7, 1 to 14 days; same audit trigger, same
+`security_admin` write action `event_trigger_silence_set`; Operations > Event trigger > Event trigger settings or
+`nexus-cli event-trigger-silence-days-set lookback=N`). The ceiling 14 is the smallest counter retention the retention setting accepts, so
+the lookback never reaches past the stored hourly counters; the status read clamps to the retention in force anyway and says "lookback
+limited by counter retention" (response `degradedLookbackLimitedByRetention`). The status body names the number the read used
+(`degradedLookbackDays`), the `DEGRADED` wording prints it ("... in the last N days") and so does the Sources table detail; a setting
+that cannot be read falls back to 7 and says "default in use (setting unreadable)". The per-source flag keeps its wire name
+`degradedLast7d` (compatibility; only the number is live). The wire-speed shedder keeps its own compiled 7 days: it is not on the
+status read path.
 
 ### 7.2 Change-event activity & collection freshness (per Domain / DG / device, informational)
 

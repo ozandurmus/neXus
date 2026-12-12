@@ -2,7 +2,7 @@
  * Event trigger settings client (Operations > Event trigger; `GET/PUT /api/v2/event-trigger/silence-days`; CLI
  * `event-trigger-silence-days` / `event-trigger-silence-days-set`): after how many days without a policy-install event a
  * source gets the informational notice, and the two liveness windows of an event source (relay heartbeat window, reconnect
- * grace). Kept out of adminApi.ts on purpose. The server owns the bounds, the default and whether
+ * grace), and how many days of stored receiver counters decide that a source is degraded (the DEGRADED lookback). Kept out of adminApi.ts on purpose. The server owns the bounds, the default and whether
  * the caller may write; the card prints only what the answer says.
  */
 import { call } from "./apiClient";
@@ -29,6 +29,15 @@ export interface EventTriggerSilenceSetting {
   readonly reconnect_grace_min: number;
   readonly reconnect_grace_max: number;
   readonly reconnect_grace_warn_above: number;
+  /** DEGRADED lookback in days: dropped or unmatched frames in the stored counters of this many days make a source degraded. */
+  readonly degraded_lookback_days: number;
+  readonly degraded_lookback_default: number;
+  readonly degraded_lookback_min: number;
+  readonly degraded_lookback_max: number;
+  /** The days the status read really uses: the stored lookback cut to the counter retention that is kept. */
+  readonly degraded_lookback_effective_days: number;
+  /** True when the counter retention cut the stored lookback; the card then says so. */
+  readonly degraded_lookback_limited_by_retention: boolean;
   readonly source: EventTriggerSilenceSource;
   readonly updated_at: string | null;
   readonly may_write: boolean;
@@ -51,6 +60,7 @@ export interface EventTriggerSilenceWrite {
   readonly silence_days?: number;
   readonly heartbeat_window_minutes?: number;
   readonly reconnect_grace_minutes?: number;
+  readonly degraded_lookback_days?: number;
   readonly reason: string;
 }
 

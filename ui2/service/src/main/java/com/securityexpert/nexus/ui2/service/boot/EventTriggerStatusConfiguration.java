@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.boot;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventTriggerSilenceSettingStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSilenceSettingRepository;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeCounterSettingsService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerDecisionLog;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSilenceSettingsService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
@@ -42,8 +43,13 @@ public class EventTriggerStatusConfiguration {
 
     @Bean
     public EventTriggerSilenceSettingsService eventTriggerSilenceSettingsService(
-            EventTriggerSilenceSettingStore store, ObjectProvider<Clock> clock) {
-        return new EventTriggerSilenceSettingsService(store, clock.getIfAvailable(Clock::systemUTC));
+            EventTriggerSilenceSettingStore store, ObjectProvider<Clock> clock,
+            ObjectProvider<EventIntakeCounterSettingsService> counterRetention) {
+        // The DEGRADED lookback never reaches past the counters that are kept: the retention in force clamps it (V389).
+        EventIntakeCounterSettingsService retention = counterRetention.getIfAvailable();
+        return retention == null
+                ? new EventTriggerSilenceSettingsService(store, clock.getIfAvailable(Clock::systemUTC))
+                : new EventTriggerSilenceSettingsService(store, clock.getIfAvailable(Clock::systemUTC), retention::effectiveDays);
     }
 
     @Bean
@@ -61,6 +67,7 @@ public class EventTriggerStatusConfiguration {
                 clock.getIfAvailable(Clock::systemUTC),
                 decisions,
                 silence::effectiveDays,
-                silence::effectiveWindows);
+                silence::effectiveWindows,
+                silence::effectiveDegradedLookback);
     }
 }

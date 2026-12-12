@@ -23,6 +23,8 @@ import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogRec
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiverRuntime;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.InMemoryCountingIntakeSink;
 import com.securityexpert.nexus.ui2.service.eventtrigger.DirectSyslogEventTriggerStatusSource;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EffectiveDegradedLookback;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSilenceSettingsService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverLimitsService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverService;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverSync;
@@ -136,9 +138,12 @@ public class EventIntakeReceiverConfiguration {
     @Bean
     public EventTriggerStatusSource directSyslogEventTriggerStatusSource(
             EventIntakeReceiverService service, ObjectProvider<Clock> clock, ObjectProvider<EventIntakeEventStore> events,
-            ObjectProvider<EventIntakeCounterStore> counters) {
+            ObjectProvider<EventIntakeCounterStore> counters, ObjectProvider<EventTriggerSilenceSettingsService> silence) {
+        // The DEGRADED lookback is the operator setting (V389); without the settings service the shipped 7 days apply.
+        EventTriggerSilenceSettingsService settings = silence.getIfAvailable();
         return new DirectSyslogEventTriggerStatusSource(
-                service, clock.getIfAvailable(Clock::systemUTC), events.getIfAvailable(), counters.getIfAvailable());
+                service, clock.getIfAvailable(Clock::systemUTC), events.getIfAvailable(), counters.getIfAvailable(),
+                settings == null ? () -> EffectiveDegradedLookback.SHIPPED : settings::effectiveDegradedLookback);
     }
 
     @Bean

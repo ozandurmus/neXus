@@ -37,6 +37,7 @@ import {
   type EventTriggerKillSwitchSummary,
   type EventTriggerProjection,
 } from "./eventTriggerModel";
+import { LOOKBACK_LIMITED_LINE } from "./eventTriggerSilenceModel";
 
 /**
  * Operations › Event trigger: the operator view of the policy-change event trigger
@@ -208,7 +209,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
             </TableHead>
             <TableBody>
               {data.sources.map((row, index) => {
-                const liveness = describeLiveness(row.livenessState);
+                const liveness = describeLiveness(row.livenessState, data.degradedLookbackDays);
                 return (
                   <TableRow key={`${row.sourceRef}:${index}`} data-testid={`event-trigger-source-${index}`}>
                     <TableCell>
@@ -248,6 +249,10 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
           </Table>
         </TableContainer>
         {more ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="event-trigger-sources-more">{more}</Typography> : null}
+        {data.degradedLookbackLimitedByRetention === true
+          ? <Typography sx={{ ...TYPE.label, color: m3.onSurface }} role="status" data-testid="event-trigger-lookback-limited">
+            {`${LOOKBACK_LIMITED_LINE} Degraded is read over the last ${data.degradedLookbackDays ?? "?"} days only.`}
+          </Typography> : null}
       </Stack>
       {dialogs}
     </Card>
@@ -354,6 +359,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
       killSwitch={killSwitch}
       now={now}
       allowUnmasked
+      degradedLookbackDays={data.degradedLookbackDays}
       eventSources={!data.sourceStatusAvailable ? "UNKNOWN" : data.eventSourceConfigured ? "CONFIGURED" : "NONE"}
       controlsSlot={data.receiver?.mayWrite === true ? <EventTriggerKillSwitchControls killSwitch={killSwitch} sources={data.sources} sourcesMore={data.sourcesMore} onChanged={onChanged} /> : null}
       sourcesSlot={

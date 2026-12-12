@@ -19,6 +19,12 @@ import java.util.Map;
  *                              rows are left out
  * @param traffic               {@code null} = traffic counters are not measured
  * @param receiver              the direct syslog receiver; {@code null} = the server cannot read it (UNKNOWN, never "not listening")
+ * @param degradedLookbackDays  the DEGRADED lookback in days the source liveness was read with (operator setting, V389; the
+ *                              shipped 7 when the setting could not be read); the wire name of the per-source flag stays
+ *                              {@code degradedLast7d} on the source status record, only the number is live
+ * @param degradedLookbackLimitedByRetention the stored lookback is longer than the counter retention that is kept, so the read
+ *                              was cut to {@code degradedLookbackDays}; the screen says "lookback limited by counter retention"
+ * @param degradedLookbackSettingUnreadable the stored setting could not be read and the shipped 7 days apply
  */
 public record EventTriggerStatusResponse(
         boolean masked,
@@ -34,10 +40,23 @@ public record EventTriggerStatusResponse(
         int unitsMore,
         Traffic traffic,
         Receiver receiver,
-        DecisionOutcomes decisionOutcomes) {
+        DecisionOutcomes decisionOutcomes,
+        int degradedLookbackDays,
+        boolean degradedLookbackLimitedByRetention,
+        boolean degradedLookbackSettingUnreadable) {
 
     public EventTriggerStatusResponse {
         sources = sources == null ? List.of() : List.copyOf(sources);
+    }
+
+    /** With the shipped 7-day DEGRADED lookback (a caller that predates V389). */
+    public EventTriggerStatusResponse(
+            boolean masked, Instant generatedAt, Summary killSwitch, boolean sourceStatusAvailable,
+            boolean eventSourceConfigured, String emptyStateMessage, String fallbackMessage, List<SourceRow> sources,
+            int sourcesMore, Projection projection, int unitsMore, Traffic traffic, Receiver receiver,
+            DecisionOutcomes decisionOutcomes) {
+        this(masked, generatedAt, killSwitch, sourceStatusAvailable, eventSourceConfigured, emptyStateMessage,
+                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, decisionOutcomes, 7, false, false);
     }
 
     /** Without decision counts (not measured). */
@@ -46,7 +65,7 @@ public record EventTriggerStatusResponse(
             boolean eventSourceConfigured, String emptyStateMessage, String fallbackMessage, List<SourceRow> sources,
             int sourcesMore, Projection projection, int unitsMore, Traffic traffic, Receiver receiver) {
         this(masked, generatedAt, killSwitch, sourceStatusAvailable, eventSourceConfigured, emptyStateMessage,
-                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, null);
+                fallbackMessage, sources, sourcesMore, projection, unitsMore, traffic, receiver, null, 7, false, false);
     }
 
     /**

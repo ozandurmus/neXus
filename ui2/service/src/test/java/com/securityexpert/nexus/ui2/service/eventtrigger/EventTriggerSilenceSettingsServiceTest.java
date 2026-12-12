@@ -180,7 +180,7 @@ class EventTriggerSilenceSettingsServiceTest {
         assertEquals(List.of(), store.writes, "a refused write is never audited");
         assertTrue(service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 2, 60, REASON).ok());
         assertTrue(service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 120, 1, REASON).ok());
-        assertEquals(List.of("14/2/60", "14/120/1"), store.numbers);
+        assertEquals(List.of("14/2/60/7", "14/120/1/7"), store.numbers);
     }
 
     @Test
@@ -188,10 +188,10 @@ class EventTriggerSilenceSettingsServiceTest {
         store.row = new SettingRow(21, 45, 10, REASON, "actor-synthetic", NOW);
         Result days = service.set("actor-synthetic", 30, REASON);
         assertTrue(days.changed());
-        assertEquals(List.of("30/45/10"), store.numbers);
+        assertEquals(List.of("30/45/10/7"), store.numbers);
         Result grace = service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, EventTriggerSilenceSettingsService.ABSENT, 3, REASON);
         assertTrue(grace.changed());
-        assertEquals(List.of("30/45/10", "30/45/3"), store.numbers);
+        assertEquals(List.of("30/45/10/7", "30/45/3/7"), store.numbers);
         Result same = service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 45, EventTriggerSilenceSettingsService.ABSENT, REASON);
         assertFalse(same.changed(), "the stored number again is a no-op");
         assertEquals(2, store.writes.size());
@@ -233,5 +233,76 @@ class EventTriggerSilenceSettingsServiceTest {
         var back = service.effectiveWindows();
         assertEquals(30, back.windows().heartbeatMinutes(), "the failure was not remembered");
         assertFalse(back.settingUnreadable());
+    }
+
+    private static final Object ABSENT = EventTriggerSilenceSettingsService.ABSENT;
+
+    @Test
+    void theDegradedLookbackDefaultsToSevenDaysAndAcceptsOneAndFourteen() {
+        var read = service.read();
+        assertEquals(7, read.degradedLookbackDays());
+        assertEquals(7, service.effectiveWindows().windows().degradedLookbackDays());
+        assertEquals(7, service.effectiveDegradedLookback().days());
+        assertFalse(service.effectiveDegradedLookback().limitedByRetention());
+        assertTrue(service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, 1, REASON).ok());
+        assertTrue(service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, 14, REASON).ok());
+        assertEquals(List.of("14/15/5/1", "14/15/5/14"), store.numbers);
+        assertEquals(14, service.effectiveWindows().windows().degradedLookbackDays());
+    }
+
+    @Test
+    void theDegradedLookbackRefusesZeroAndFifteenAndNonNumbersWithClosedWordsAndAuditsNothing() {
+        assertEquals(Refusal.DEGRADED_LOOKBACK_BELOW_MINIMUM, service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, 0, REASON).refusal());
+        assertEquals(Refusal.DEGRADED_LOOKBACK_ABOVE_CEILING, service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, 15, REASON).refusal());
+        assertEquals(Refusal.DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER, service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, "a week", REASON).refusal());
+        assertEquals(Refusal.DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER, service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, 3.5, REASON).refusal());
+        assertEquals(Refusal.DEGRADED_LOOKBACK_NOT_A_WHOLE_NUMBER, service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, null, REASON).refusal());
+        assertEquals(List.of(), store.writes, "a refused write is never audited");
+    }
+
+    @Test
+    void aLookbackWriteIsAuditedOnceKeepsTheOtherNumbersAndTheSameValueIsANoOp() {
+        store.row = new SettingRow(21, 45, 10, 7, REASON, "actor-synthetic", NOW);
+        Result changed = service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, 3, REASON);
+        assertTrue(changed.changed());
+        assertNull(changed.warning(), "an engineering range, no policy warning");
+        assertEquals(List.of("21/45/10/3"), store.numbers);
+        assertEquals(1, store.writes.size(), "audited once");
+        assertFalse(service.set("actor-synthetic", ABSENT, ABSENT, ABSENT, 3, REASON).changed());
+        assertEquals(1, store.writes.size());
+        service.set("actor-synthetic", 30, REASON);
+        assertEquals("30/45/10/3", store.numbers.get(1), "a days-only write keeps the stored lookback");
+    }
+
+    @Test
+    void theLookbackIsCutToTheCounterRetentionAndSaysSo() {
+        store.row = new SettingRow(14, 15, 5, 14, REASON, "actor-synthetic", NOW);
+        int[] retention = {90};
+        var shortRetention = new EventTriggerSilenceSettingsService(store, clock, () -> retention[0]);
+        assertEquals(14, shortRetention.effectiveDegradedLookback().days());
+        assertFalse(shortRetention.effectiveDegradedLookback().limitedByRetention());
+        retention[0] = 10;
+        var limited = shortRetention.effectiveDegradedLookback();
+        assertEquals(10, limited.days());
+        assertEquals(14, limited.requestedDays());
+        assertTrue(limited.limitedByRetention());
+        var broken = new EventTriggerSilenceSettingsService(store, clock, () -> {
+            throw new IllegalStateException("retention store down");
+        });
+        assertEquals(14, broken.effectiveDegradedLookback().days(), "an unreadable retention falls to the smallest accepted one (14)");
+        assertEquals(EventIntakeCounterSettingsService.MIN_DAYS, EventTriggerSilenceSettingsService.MAX_LOOKBACK_DAYS,
+                "the lookback ceiling is the smallest counter retention");
+    }
+
+    @Test
+    void anUnreadableSettingGivesSevenDaysAndSaysSo() {
+        store.row = new SettingRow(14, 15, 5, 12, REASON, "actor-synthetic", NOW);
+        store.failReads = true;
+        var effective = service.effectiveDegradedLookback();
+        assertEquals(7, effective.days());
+        assertTrue(effective.settingUnreadable());
+        assertTrue(service.effectiveWindows().settingUnreadable());
+        store.failReads = false;
+        assertEquals(12, service.effectiveDegradedLookback().days(), "the failure was not remembered");
     }
 }

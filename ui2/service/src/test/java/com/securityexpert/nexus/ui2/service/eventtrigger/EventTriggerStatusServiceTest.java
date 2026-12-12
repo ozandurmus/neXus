@@ -394,4 +394,68 @@ class EventTriggerStatusServiceTest {
                 com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows.SHIPPED, true)).status(true).sources().get(0);
         assertThat(flagged.livenessWindowNote()).endsWith("default in use (setting unreadable)");
     }
+
+    private static SourceStatus degradedPassive(String id) {
+        return new SourceStatus(id, "checkpoint", Transport.UDP_LEGACY, null, null, false, null,
+                ExporterHealth.NOT_MONITORED, true, NOW.minus(Duration.ofMinutes(3)));
+    }
+
+    private EventTriggerStatusService withLookback(EventTriggerStatusSource source, Supplier<EffectiveDegradedLookback> lookback) {
+        return new EventTriggerStatusService(() -> ALL_ON, source, pseudonymizer, CLOCK, null, () -> 14,
+                () -> EffectiveLivenessWindows.SHIPPED, lookback);
+    }
+
+    @Test
+    void theDegradedLookbackIsInTheResponseAndTheDegradedRowNamesTheLiveNumber() {
+        var source = fake(List.of(degradedPassive("src-1")), List.of(), Optional.empty());
+        var shipped = service(() -> ALL_ON, source).status(false);
+        assertThat(shipped.degradedLookbackDays()).isEqualTo(7);
+        assertThat(shipped.degradedLookbackLimitedByRetention()).isFalse();
+        assertThat(shipped.degradedLookbackSettingUnreadable()).isFalse();
+        assertThat(shipped.sources().get(0).livenessState()).isEqualTo("DEGRADED");
+        assertThat(shipped.sources().get(0).livenessWindowNote()).isEqualTo("Dropped or unmatched frames in the last 7 days");
+
+        var fourteen = withLookback(source, () -> EffectiveDegradedLookback.of(14, 90, false)).status(false);
+        assertThat(fourteen.degradedLookbackDays()).isEqualTo(14);
+        assertThat(fourteen.sources().get(0).livenessWindowNote()).isEqualTo("Dropped or unmatched frames in the last 14 days");
+        var one = withLookback(source, () -> EffectiveDegradedLookback.of(1, 90, false)).status(false);
+        assertThat(one.sources().get(0).livenessWindowNote()).isEqualTo("Dropped or unmatched frames in the last 1 day");
+    }
+
+    @Test
+    void aLookbackCutByTheCounterRetentionSaysSo() {
+        var source = fake(List.of(degradedPassive("src-1")), List.of(), Optional.empty());
+        var cut = withLookback(source, () -> EffectiveDegradedLookback.of(14, 10, false)).status(false);
+        assertThat(cut.degradedLookbackDays()).isEqualTo(10);
+        assertThat(cut.degradedLookbackLimitedByRetention()).isTrue();
+        assertThat(cut.sources().get(0).livenessWindowNote())
+                .isEqualTo("Dropped or unmatched frames in the last 10 days; lookback limited by counter retention");
+    }
+
+    @Test
+    void anUnreadableLookbackSettingShowsTheShippedSevenDaysAndSaysSoOnceNeverASilentGuess() {
+        var source = fake(List.of(degradedPassive("src-1")), List.of(), Optional.empty());
+        var thrown = withLookback(source, () -> { throw new IllegalStateException("store down"); }).status(true);
+        assertThat(thrown.degradedLookbackDays()).isEqualTo(7);
+        assertThat(thrown.degradedLookbackSettingUnreadable()).isTrue();
+        assertThat(thrown.sources().get(0).livenessWindowNote())
+                .isEqualTo("Dropped or unmatched frames in the last 7 days; default in use (setting unreadable)");
+        // Both settings come from the same row: when the windows say it already, the note does not repeat it.
+        var relay = new SourceStatus("src-1", "checkpoint", Transport.RELAY_HTTPS, null, null, true, NOW.minus(Duration.ofMinutes(2)),
+                ExporterHealth.NOT_MONITORED, true, NOW.minus(Duration.ofMinutes(3)));
+        var both = new EventTriggerStatusService(() -> ALL_ON, fake(List.of(relay), List.of(), Optional.empty()), pseudonymizer, CLOCK, null,
+                () -> 14, () -> new EffectiveLivenessWindows(
+                        com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows.SHIPPED, true),
+                () -> new EffectiveDegradedLookback(7, 7, false, true)).status(false);
+        String note = both.sources().get(0).livenessWindowNote();
+        assertThat(note).contains("in the last 7 days");
+        assertThat(note.split("default in use \\(setting unreadable\\)", -1)).hasSize(2);
+    }
+
+    @Test
+    void aSourceThatIsNotDegradedKeepsItsWindowNoteWithoutTheLookback() {
+        var source = fake(List.of(relayHeartbeat("src-1", Duration.ofMinutes(20))), List.of(), Optional.empty());
+        var row = withLookback(source, () -> EffectiveDegradedLookback.of(14, 90, false)).status(false).sources().get(0);
+        assertThat(row.livenessWindowNote()).isEqualTo("No heartbeat for 20 min, window 15 min");
+    }
 }

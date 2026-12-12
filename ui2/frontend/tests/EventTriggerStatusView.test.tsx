@@ -306,3 +306,41 @@ describe("Sources table liveness window", () => {
     expect(await screen.findByTestId("source-liveness-window")).toHaveTextContent("default in use (setting unreadable)");
   });
 });
+
+describe("DEGRADED lookback in the status", () => {
+  const degradedSource = (note: string | null) => ({
+    sourceRef: "EVSRC-0A1B2C3D4E", vendor: "checkpoint", transport: "UDP", livenessState: "DEGRADED", livenessHealthy: false,
+    lastEventAt: "2026-12-01T11:55:00Z", lastHeartbeatAt: null, livenessWindowNote: note,
+  });
+
+  it("prints the live number in the DEGRADED wording and in the Sources table detail", async () => {
+    stubStatus(status({
+      degradedLookbackDays: 14, degradedLookbackLimitedByRetention: false, degradedLookbackSettingUnreadable: false,
+      sources: [degradedSource("Dropped or unmatched frames in the last 14 days")],
+    }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    const note = await screen.findByTestId("source-liveness-window");
+    expect(note).toHaveTextContent("Dropped or unmatched frames in the last 14 days");
+    const row = screen.getByTestId("event-trigger-source-0");
+    expect(row.querySelector("td[data-liveness-state]")).toHaveTextContent("frames in the last 14 days); see source counters.");
+    expect(screen.queryByTestId("event-trigger-lookback-limited")).toBeNull();
+  });
+
+  it("says 'lookback limited by counter retention' when the retention cut the lookback", async () => {
+    stubStatus(status({
+      degradedLookbackDays: 10, degradedLookbackLimitedByRetention: true, degradedLookbackSettingUnreadable: false,
+      sources: [degradedSource("Dropped or unmatched frames in the last 10 days; lookback limited by counter retention")],
+    }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(await screen.findByTestId("event-trigger-lookback-limited")).toHaveTextContent("Lookback limited by counter retention. Degraded is read over the last 10 days only.");
+    expect(screen.getByTestId("source-liveness-window")).toHaveTextContent("lookback limited by counter retention");
+  });
+
+  it("an older server without the number claims none", async () => {
+    stubStatus(status({ sources: [degradedSource(null)] }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    const row = await screen.findByTestId("event-trigger-source-0");
+    expect(row.querySelector("td[data-liveness-state]")).toHaveTextContent("in the lookback window");
+    expect(row.querySelector("td[data-liveness-state]")?.textContent ?? "").not.toMatch(/\d+ days?\)/);
+  });
+});

@@ -66,6 +66,7 @@ public final class EventTriggerStatusService {
     private final EventTriggerDecisionLog decisions;
     private final IntSupplier silenceDays;
     private final Supplier<EffectiveLivenessWindows> livenessWindows;
+    private final Supplier<EffectiveDegradedLookback> degradedLookback;
 
     public EventTriggerStatusService(
             Supplier<SettingsSnapshot> settings,
@@ -112,6 +113,23 @@ public final class EventTriggerStatusService {
             EventTriggerDecisionLog decisions,
             IntSupplier silenceDays,
             Supplier<EffectiveLivenessWindows> livenessWindows) {
+        this(settings, source, pseudonymizer, clock, decisions, silenceDays, livenessWindows, () -> EffectiveDegradedLookback.SHIPPED);
+    }
+
+    /**
+     * @param degradedLookback the DEGRADED lookback the source status read used ({@code EventTriggerSilenceSettingsService::effectiveDegradedLookback});
+     *                         it never throws and falls back to the shipped 7 days, saying so, so the status read never depends on it
+     */
+    public EventTriggerStatusService(
+            Supplier<SettingsSnapshot> settings,
+            EventTriggerStatusSource source,
+            TopologyNamePseudonymizer pseudonymizer,
+            Clock clock,
+            EventTriggerDecisionLog decisions,
+            IntSupplier silenceDays,
+            Supplier<EffectiveLivenessWindows> livenessWindows,
+            Supplier<EffectiveDegradedLookback> degradedLookback) {
+        this.degradedLookback = Objects.requireNonNull(degradedLookback, "degradedLookback");
         this.livenessWindows = Objects.requireNonNull(livenessWindows, "livenessWindows");
         this.silenceDays = Objects.requireNonNull(silenceDays, "silenceDays");
         this.decisions = decisions;
@@ -201,9 +219,10 @@ public final class EventTriggerStatusService {
         String emptyState = sourceStatusAvailable && !configured ? NO_EVENT_SOURCE_MESSAGE : null;
 
         EffectiveLivenessWindows windows = windowsNow();
+        EffectiveDegradedLookback lookback = lookbackNow();
         List<SourceRow> sourceRows = new ArrayList<>(sources.size());
         for (SourceStatus status : sources) {
-            sourceRows.add(toSourceRow(status, now, masked, windows));
+            sourceRows.add(toSourceRow(status, now, masked, windows, lookback));
         }
         sourceRows.sort(Comparator.comparing(SourceRow::livenessHealthy)
                 .thenComparing(SourceRow::sourceRef));
@@ -238,7 +257,10 @@ public final class EventTriggerStatusService {
                 unitsMore,
                 traffic.map(EventTriggerStatusService::toTraffic).orElse(null),
                 receiver,
-                decisionOutcomes(now));
+                decisionOutcomes(now),
+                lookback.days(),
+                lookback.limitedByRetention(),
+                lookback.settingUnreadable());
     }
 
     private static Set<String> enrolledIds(List<SourceStatus> sources) {
@@ -294,7 +316,7 @@ public final class EventTriggerStatusService {
         try {
             for (SourceStatus status : nullToEmpty(source.sources())) {
                 if (status.sourceId().equals(sourceId)) {
-                    return Optional.of(toSourceRow(status, clock.instant(), masked, windowsNow()));
+                    return Optional.of(toSourceRow(status, clock.instant(), masked, windowsNow(), lookbackNow()));
                 }
             }
         } catch (RuntimeException unreadable) {
@@ -313,7 +335,8 @@ public final class EventTriggerStatusService {
         }
     }
 
-    private SourceRow toSourceRow(SourceStatus status, Instant now, boolean masked, EffectiveLivenessWindows windows) {
+    private SourceRow toSourceRow(SourceStatus status, Instant now, boolean masked, EffectiveLivenessWindows windows,
+            EffectiveDegradedLookback lookback) {
         String liveness = EventSourceLiveness.derive(status, now, windows.windows());
         return new SourceRow(
                 sourceRef(status.sourceId(), masked),
@@ -327,7 +350,42 @@ public final class EventTriggerStatusService {
                 status.countsSinceStart(),
                 status.durable() == null ? null : status.durable().eventsStored24h(),
                 toScope(status.durable()),
-                EventSourceLiveness.windowNote(status, now, windows.windows(), windows.settingUnreadable()));
+                withLookbackNote(
+                        EventSourceLiveness.windowNote(status, now, windows.windows(), windows.settingUnreadable()), liveness, lookback));
+    }
+
+    /**
+     * A DEGRADED source names the lookback that decided it ("Dropped or unmatched frames in the last 14 days"), and says when the
+     * counter retention cut it or the shipped number is in use because the setting could not be read; any other state keeps its
+     * window note.
+     */
+    private static String withLookbackNote(String windowNote, String liveness, EffectiveDegradedLookback lookback) {
+        if (!"DEGRADED".equals(liveness)) {
+            return windowNote;
+        }
+        StringBuilder note = new StringBuilder("Dropped or unmatched frames in the last ").append(lookback.days())
+                .append(lookback.days() == 1 ? " day" : " days");
+        if (lookback.limitedByRetention()) {
+            note.append("; ").append(EffectiveDegradedLookback.LIMITED_BY_RETENTION_NOTE);
+        }
+        if (lookback.settingUnreadable() && (windowNote == null || !windowNote.contains(EventSourceLiveness.SETTING_UNREADABLE_NOTE))) {
+            note.append("; ").append(EventSourceLiveness.SETTING_UNREADABLE_NOTE);
+        }
+        return windowNote == null ? note.toString() : windowNote + "; " + note;
+    }
+
+    /** The lookback the source read used; the shipped 7 days, flagged unreadable, when it cannot be read, so a settings failure never breaks the status read. */
+    private EffectiveDegradedLookback lookbackNow() {
+        try {
+            EffectiveDegradedLookback lookback = degradedLookback.get();
+            if (lookback != null) {
+                return lookback;
+            }
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] degraded lookback unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); the shipped value applies");
+        }
+        return new EffectiveDegradedLookback(EffectiveDegradedLookback.SHIPPED.days(), EffectiveDegradedLookback.SHIPPED.days(), false, true);
     }
 
     /** The stored liveness windows; the shipped default, flagged unreadable, when they cannot be read, so a settings failure never breaks the status read. */

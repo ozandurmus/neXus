@@ -3,7 +3,8 @@ import { isRecord } from "../../../ui-kit/malformedResponse";
 
 /**
  * Words and validators of the "Event trigger settings" card (PO decision record 2026-11-26 Q4; PO rule 2026-12-02 01:00): the
- * silent-source notice days and the two liveness windows of an event source (relay heartbeat window, reconnect grace). Pure: the
+ * silent-source notice days, the two liveness windows of an event source (relay heartbeat window, reconnect grace) and the DEGRADED
+ * lookback in days. Pure: the
  * bounds, the defaults and the warning limits are the server's, read from its answer; nothing here is a number of the page's own
  * except what a draft is checked against after the server said it.
  */
@@ -14,6 +15,10 @@ export const HEARTBEAT_CAPTION =
   "A relay heartbeat older than this many minutes shows the source as stale in the Sources table.";
 export const GRACE_CAPTION =
   "A persistent TLS source with no open session for longer than this many minutes shows as disconnected in the Sources table.";
+export const LOOKBACK_CAPTION =
+  "Dropped or unmatched frames in the stored receiver counters of this many days show the source as degraded in the Sources table.";
+/** Said when the counter retention that is kept is shorter than the stored lookback, so the status read uses fewer days. */
+export const LOOKBACK_LIMITED_LINE = "Lookback limited by counter retention.";
 export const SILENCE_READ_FAILED = "The event trigger settings could not be read: UNKNOWN, nothing is claimed about them.";
 export const SILENCE_NOT_REPORTED = "The event trigger settings are not reported by this server.";
 export const SILENCE_READ_ONLY = "Only a Security Admin can change these values.";
@@ -25,6 +30,7 @@ export interface SilenceDraft {
   readonly days: string;
   readonly heartbeat: string;
   readonly grace: string;
+  readonly lookback: string;
 }
 
 export function draftOf(setting: EventTriggerSilenceSetting): SilenceDraft {
@@ -32,6 +38,7 @@ export function draftOf(setting: EventTriggerSilenceSetting): SilenceDraft {
     days: String(setting.silence_days),
     heartbeat: String(setting.heartbeat_window_minutes),
     grace: String(setting.reconnect_grace_minutes),
+    lookback: String(setting.degraded_lookback_days),
   };
 }
 
@@ -40,6 +47,7 @@ export function shippedDraft(setting: EventTriggerSilenceSetting): SilenceDraft 
     days: String(setting.default),
     heartbeat: String(setting.heartbeat_window_default),
     grace: String(setting.reconnect_grace_default),
+    lookback: String(setting.degraded_lookback_default),
   };
 }
 
@@ -52,9 +60,11 @@ export function readSilenceSetting(raw: unknown): EventTriggerSilenceSetting | n
     "silence_days", "default", "min", "max", "warn_above",
     "heartbeat_window_minutes", "heartbeat_window_default", "heartbeat_window_min", "heartbeat_window_max", "heartbeat_window_warn_above",
     "reconnect_grace_minutes", "reconnect_grace_default", "reconnect_grace_min", "reconnect_grace_max", "reconnect_grace_warn_above",
+    "degraded_lookback_days", "degraded_lookback_default", "degraded_lookback_min", "degraded_lookback_max", "degraded_lookback_effective_days",
   ];
   if (!numbers.every((key) => whole(inner[key]))) return null;
   if (inner.source !== "STORED" && inner.source !== "DEFAULT" && inner.source !== "DEFAULT_UNREADABLE") return null;
+  if (typeof inner.degraded_lookback_limited_by_retention !== "boolean") return null;
   if (typeof inner.may_write !== "boolean") return null;
   if (inner.updated_at !== null && typeof inner.updated_at !== "string") return null;
   return inner as unknown as EventTriggerSilenceSetting;
@@ -87,12 +97,21 @@ export function reconnectGraceProblem(
   return wholeProblem(text, setting.reconnect_grace_min, setting.reconnect_grace_max, "minute");
 }
 
+export function degradedLookbackProblem(
+  text: string, setting: Pick<EventTriggerSilenceSetting, "degraded_lookback_min" | "degraded_lookback_max">,
+): string | null {
+  return wholeProblem(text, setting.degraded_lookback_min, setting.degraded_lookback_max, "day");
+}
+
 /** The numbers of the draft that differ from the stored ones, as the write body (without the reason). */
 export function changedNumbers(draft: SilenceDraft, setting: EventTriggerSilenceSetting): Omit<EventTriggerSilenceWrite, "reason"> {
-  const out: { silence_days?: number; heartbeat_window_minutes?: number; reconnect_grace_minutes?: number } = {};
+  const out: {
+    silence_days?: number; heartbeat_window_minutes?: number; reconnect_grace_minutes?: number; degraded_lookback_days?: number;
+  } = {};
   if (Number(draft.days.trim()) !== setting.silence_days) out.silence_days = Number(draft.days.trim());
   if (Number(draft.heartbeat.trim()) !== setting.heartbeat_window_minutes) out.heartbeat_window_minutes = Number(draft.heartbeat.trim());
   if (Number(draft.grace.trim()) !== setting.reconnect_grace_minutes) out.reconnect_grace_minutes = Number(draft.grace.trim());
+  if (Number(draft.lookback.trim()) !== setting.degraded_lookback_days) out.degraded_lookback_days = Number(draft.lookback.trim());
   return out;
 }
 
@@ -100,7 +119,8 @@ export function changedNumbers(draft: SilenceDraft, setting: EventTriggerSilence
 export function silenceFieldsProblem(draft: SilenceDraft, setting: EventTriggerSilenceSetting): string | null {
   const problem = silenceDaysProblem(draft.days, setting)
     ?? heartbeatWindowProblem(draft.heartbeat, setting)
-    ?? reconnectGraceProblem(draft.grace, setting);
+    ?? reconnectGraceProblem(draft.grace, setting)
+    ?? degradedLookbackProblem(draft.lookback, setting);
   if (problem) return problem;
   return Object.keys(changedNumbers(draft, setting)).length === 0 ? "Change the value." : null;
 }
