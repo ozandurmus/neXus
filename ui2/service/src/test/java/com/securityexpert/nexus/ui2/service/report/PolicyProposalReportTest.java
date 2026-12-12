@@ -314,7 +314,7 @@ class PolicyProposalReportTest {
         fx.firstI9Evidence = List.of("Stored schedule expires within 30 days.");
         ReportDocument doc = build(queue("expired", null), RAW);
         String evidence = ReportFixtures.rows(doc, "change_board").get(0).get(7);
-        assertEquals("Stored schedule expires within 30 days. [expiring]", evidence);
+        assertEquals("Stored schedule expires within 30 days. [expiring; schedule end 20 Dec 2026]", evidence);
         assertFalse(evidence.contains("14"), evidence);
         assertFalse(evidence.contains("EXPIRING_14D"), evidence);
         for (var entry : Map.of("EXPIRED", "[expired]", "SCHEDULE_UNKNOWN", "[schedule unknown]", "LEAK", "[schedule unknown]").entrySet()) {
@@ -326,6 +326,57 @@ class PolicyProposalReportTest {
         // The same words in the file a masked caller downloads: no wire name in any format's cell text.
         fx.firstI9Counter = counter;
         assertFalse(csv(build(queue("expired", null), RAW), ProjectionMode.MASKED).contains("EXPIRING_14D"));
+    }
+
+    private String firstQueueEvidenceFor(Map<String, Object> counter) {
+        fx.firstI9Counter = counter;
+        fx.firstI9Evidence = List.of("Schedule ended");
+        return ReportFixtures.rows(build(queue("expired", null), RAW), "change_board").get(0).get(7);
+    }
+
+    @Test
+    void anI9QueueRowPrintsTheStoredScheduleEndWithTheUnknownTimeZoneNoteAndTheStoredMargin() {
+        Map<String, Object> unknownZone = new java.util.LinkedHashMap<>();
+        unknownZone.put("scheduleSubKind", "EXPIRED");
+        unknownZone.put("scheduleEnd", "2026-12-01T00:00:00Z");
+        unknownZone.put("timezoneKnown", false);
+        unknownZone.put("expiryMarginHours", 26);
+        assertEquals("Schedule ended [expired; schedule end 1 Dec 2026 (time zone unknown, ended only once 26 h have passed)]",
+                firstQueueEvidenceFor(unknownZone));
+        // The margin is the stored one, never a constant.
+        unknownZone.put("expiryMarginHours", 30);
+        assertEquals("Schedule ended [expired; schedule end 1 Dec 2026 (time zone unknown, ended only once 30 h have passed)]",
+                firstQueueEvidenceFor(unknownZone));
+        Map<String, Object> knownZone = new java.util.LinkedHashMap<>();
+        knownZone.put("scheduleSubKind", "EXPIRED");
+        knownZone.put("scheduleEnd", "2026-12-01T00:00:00Z");
+        knownZone.put("timezoneKnown", true);
+        knownZone.put("expiryMarginHours", 0);
+        assertEquals("Schedule ended [expired; schedule end 1 Dec 2026]", firstQueueEvidenceFor(knownZone));
+    }
+
+    @Test
+    void anI9QueueRowWithNoEndOrAnUnreadableEndPrintsNothingExtra() {
+        Map<String, Object> missing = new java.util.LinkedHashMap<>();
+        missing.put("scheduleSubKind", "EXPIRED");
+        missing.put("timezoneKnown", false);
+        missing.put("expiryMarginHours", 26);
+        assertEquals("Schedule ended [expired]", firstQueueEvidenceFor(missing));
+        Map<String, Object> unreadable = new java.util.LinkedHashMap<>(missing);
+        unreadable.put("scheduleEnd", "not-a-date");
+        assertEquals("Schedule ended [expired]", firstQueueEvidenceFor(unreadable));
+        Map<String, Object> notText = new java.util.LinkedHashMap<>(missing);
+        notText.put("scheduleEnd", 12345);
+        assertEquals("Schedule ended [expired]", firstQueueEvidenceFor(notText));
+    }
+
+    @Test
+    void aRowThatIsNotAnI9PrintsNoScheduleEndEvenIfItsCounterCarriesOne() {
+        fx.secondCounter = Map.of("hits", 0, "scheduleEnd", "2026-12-01T00:00:00Z", "timezoneKnown", false, "expiryMarginHours", 26);
+        List<List<String>> board = ReportFixtures.rows(build(queue("all", null), RAW), "change_board");
+        String evidence = board.get(1).get(7);
+        assertTrue(evidence.endsWith(" [hits 0]"), evidence);
+        assertFalse(evidence.contains("schedule end"), evidence);
     }
 
     @Test

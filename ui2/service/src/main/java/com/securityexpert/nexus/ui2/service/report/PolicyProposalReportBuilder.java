@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import com.securityexpert.nexus.ui2.service.policy.PolicyInsights;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalObservation;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
@@ -539,7 +540,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             r.type = orUnknown(str(insight, "insightType"));
             r.finding = r.type + " " + TYPE_LABEL.getOrDefault(r.type, UNKNOWN);
             r.grade = orUnknown(str(insight, "evidenceGrade"));
-            r.evidence = joined(insight.get("evidence")) + counterText(insight.get("counter"));
+            r.evidence = joined(insight.get("evidence")) + counterText(r.type, insight.get("counter"));
             out.add(r);
         }
         return out;
@@ -548,7 +549,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     /** The words of the I9 sub-kinds in the report (the wire name {@code EXPIRING_14D} never prints; the horizon is in the evidence sentence). */
     private static final Map<String, String> SCHEDULE_WORDS = Map.of("EXPIRED", "expired", "EXPIRING_14D", "expiring", "SCHEDULE_UNKNOWN", "schedule unknown");
 
-    private static String counterText(Object counter) {
+    private static String counterText(String insightType, Object counter) {
         if (!(counter instanceof Map<?, ?> c)) return "";
         List<String> parts = new ArrayList<>();
         Object hits = c.get("hits");
@@ -557,6 +558,9 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         if (age instanceof Number n) parts.add("disabled " + n.longValue() + " d at the snapshot");
         // An I9 sub-kind prints as words, never as its frozen wire name; no number that the stored insight does not carry.
         if (c.get("scheduleSubKind") instanceof String sub) parts.add(SCHEDULE_WORDS.getOrDefault(sub, "schedule unknown"));
+        // The stored end as the insights CSV words it (same method); nothing when there is no readable end, never a guess.
+        String end = PolicyInsights.scheduleEndWord(insightType, c);
+        if (!end.isEmpty()) parts.add("schedule end " + end);
         for (String key : List.of("reorderResult", "mergeResult")) {
             if (c.get(key) instanceof String s && s.matches("[A-Z_0-9]{1,40}")) parts.add(s);
         }

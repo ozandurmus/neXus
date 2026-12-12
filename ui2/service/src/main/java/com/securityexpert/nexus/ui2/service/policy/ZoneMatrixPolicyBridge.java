@@ -757,60 +757,39 @@ public final class ZoneMatrixPolicyBridge {
                 continue;
             }
             anyNonAny = true;
-            if (obj == null || !"RESOLVED".equals(obj.status()) || obj.schedule() == null
-                    || !"one-time".equals(obj.schedule().kind()) || obj.schedule().end() == null) {
+            // The same proof as lookup, Trace and Hygiene (PolicySchedule.status), whatever the schedule kind: a Check Point
+            // one-time object with hours-ranges is stored as "recurring" with bounds and is ended just the same. A group, an
+            // unresolved object, a recurring schedule without an end and a start after the end are never ended.
+            if (obj == null || !"RESOLVED".equals(obj.status()) || "time-group".equals(obj.type()) || obj.schedule() == null) {
                 allEndedOneTime = false;
                 continue;
             }
-            PolicySchedule sched = obj.schedule();
             // A zone claimed as known but blank or UNKNOWN is no zone: it is read as unknown (nominal UTC offset, 26 h margin),
-            // never as UTC with a zero margin.
+            // never as UTC with a zero margin (PolicySchedule itself fails closed on it).
+            PolicySchedule sched = obj.schedule();
             boolean zoneKnown = sched.timezoneKnown() && !(sched.timezone() == null || sched.timezone().isBlank()
                     || PolicySchedule.UNKNOWN_ZONE.equals(sched.timezone()));
-            Instant endInstant = parseScheduleEnd(sched.end(), sched.timezone());
-            if (endInstant == null) {
+            if (sched.timezoneKnown() && !zoneKnown) {
+                sched = new PolicySchedule(sched.kind(), sched.start(), sched.end(), sched.windows(), PolicySchedule.UNKNOWN_ZONE, false);
+            }
+            Instant endInstant = sched.endInstant();
+            if (endInstant == null || !"expired".equals(sched.status(now))) {
                 allEndedOneTime = false;
                 continue;
             }
-            Instant cutoff = zoneKnown ? now : now.minus(SCHEDULE_TIMEZONE_MARGIN);
-            if (!endInstant.isBefore(cutoff)) {
+            LocalDate endDate;
+            try {
+                endDate = endInstant.atZone(zoneKnown ? ZoneId.of(sched.timezone()) : ZoneOffset.UTC).toLocalDate();
+            } catch (RuntimeException unreadableZone) {
                 allEndedOneTime = false;
-            } else {
-                LocalDate endDate = extractScheduleDate(sched.end(), sched.timezone());
-                if (endDate != null && (latestEndDate == null || endDate.isAfter(latestEndDate))) {
-                    latestEndDate = endDate;
-                }
+                continue;
             }
+            if (latestEndDate == null || endDate.isAfter(latestEndDate)) latestEndDate = endDate;
         }
         if (anyNonAny && allEndedOneTime && latestEndDate != null) {
             return new ScheduleCheck(true, latestEndDate.format(DateTimeFormatter.ISO_LOCAL_DATE));
         }
         return new ScheduleCheck(anyNonAny, null);
-    }
-
-    /** The zone a schedule's wall-clock end is read in; an UNKNOWN zone is read at a nominal UTC offset, bounded by the margin. */
-    private static ZoneId scheduleZone(String timezone) {
-        return timezone == null || timezone.isBlank() || PolicySchedule.UNKNOWN_ZONE.equals(timezone) ? ZoneOffset.UTC : ZoneId.of(timezone);
-    }
-
-    private static Instant parseScheduleEnd(String endText, String timezone) {
-        try {
-            ZoneId zone = scheduleZone(timezone);
-            try { return OffsetDateTime.parse(endText).toInstant(); }
-            catch (RuntimeException ignored) { return LocalDateTime.parse(endText).atZone(zone).toInstant(); }
-        } catch (RuntimeException invalid) {
-            return null;
-        }
-    }
-
-    private static LocalDate extractScheduleDate(String endText, String timezone) {
-        try {
-            ZoneId zone = scheduleZone(timezone);
-            try { return OffsetDateTime.parse(endText).atZoneSameInstant(zone).toLocalDate(); }
-            catch (RuntimeException ignored) { return LocalDateTime.parse(endText).toLocalDate(); }
-        } catch (RuntimeException invalid) {
-            return null;
-        }
     }
 
     private static String inspectExtrasAndFlags(

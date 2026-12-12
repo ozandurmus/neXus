@@ -270,9 +270,16 @@ on one cell stands even when another part is undecided; the undecided part is li
 Identity- and time-limited rules (council Q4): Palo Alto source-user and schedules, Check Point VPN, content and time
 columns are dropped by the upper bound. When the upper bound violates, the outcome is VIOLATION with flag
 `IDENTITY_IGNORED`, `TIME_IGNORED` or `CONDITION_IGNORED` (VPN, content), worded "conditionally permits", and counted
-in the headline. A one-time window that has ended (end before now minus the 14-hour timezone margin) is
+in the headline. A schedule window that has ended (a known time zone: end before now; an unknown time zone: end before now
+minus the 26-hour margin, PO 2026-12-01) is
 `NOT_APPLICABLE` "schedule ended <date>". A schedule that cannot be resolved does not change this: VIOLATION with
-`TIME_IGNORED` when the upper bound violates. Dynamic address objects (Check Point dynamic, updatable, DNS domain;
+`TIME_IGNORED` when the upper bound violates.
+*Note 2026-12-12 (kind-independent, presentation of the existing status proof):* "ended" is decided by
+`PolicySchedule.status(now) == expired`, the same proof as lookup, Trace and Policy Hygiene, whatever the schedule kind.
+A Check Point one-time time object with hours-ranges is stored as recurring with a start and an end and is therefore
+ended after its end too. A recurring schedule with no end, an unresolved object, a group, a start after the end, and an
+unknown-zone end inside the 26-hour margin stay `TIME_IGNORED`. A rule is ended only when every non-`any` schedule it
+names is ended (the latest end date is shown). ASA and FortiGate stay `TIME_IGNORED` (AF-4). Dynamic address objects (Check Point dynamic, updatable, DNS domain;
 Palo Alto dynamic address group, external dynamic list, FQDN) are not narrowing: NOT_EVALUABLE "dynamic or
 unsupported object type", unless the rule is compliant with the object read as any address.
 
