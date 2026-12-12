@@ -1026,6 +1026,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__failure_notice_unit_and_step",
+      "category": "failover",
+      "title": "Failover failure notices (mail job_failure and syslog JOB_FAILED) name the masked failover unit, the step and the stop reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/NOTIFICATION_ROUTING_CONTRACT.md",
+      "note": ""
     }
   ]
 }

@@ -252,8 +252,10 @@ public class NotificationForwarder {
         List<Record> rows = transactionBoundary.inTransaction(dsl -> {
             identity.warm(dsl);
             return dsl.fetch(
-                "select j.job_id, j.job_type, j.target_device_id, d.observed_hostname, j.terminal_reason, j.finished_at "
+                "select j.job_id, j.job_type, j.target_device_id, d.observed_hostname, j.terminal_reason, j.finished_at, "
+                        + "fr.cluster_ref as cluster_ref, fr.vs_id as vs_id, fr.step as step, fr.failed_check as failed_check "
                         + "from jobs j left join devices d on d.device_id = j.target_device_id "
+                        + "left join failover_run fr on fr.job_id = j.job_id "
                         + "where (j.state = 'FAILED' or (j.job_type in ('cp_cluster_failover','pan_cluster_failover','fgt_cluster_failover','cp_mds_export') "
                         + "and j.state = 'OUTCOME_UNKNOWN')) and j.finished_at > {0} "
                         + "order by j.finished_at limit 200",
@@ -269,14 +271,14 @@ public class NotificationForwarder {
             if (finished.isAfter(newest)) {
                 newest = finished;
             }
-            String device = "cp_cluster_failover".equals(r.get("job_type", String.class)) ? "CP failover unit"
-                    : "pan_cluster_failover".equals(r.get("job_type", String.class)) ? "PAN failover unit"
-                    : "fgt_cluster_failover".equals(r.get("job_type", String.class)) ? "FortiGate failover unit"
+            String vendor = NotificationIdentity.failoverVendorWord(r.get("job_type", String.class));
+            String device = vendor != null ? identity.failoverUnit(r, vendor)
                     : identity.isRaw() ? (r.get("observed_hostname", String.class) != null
                             ? r.get("observed_hostname", String.class) : r.get("target_device_id", String.class))
                     : identity.device(r, "target_device_id");
             // Mask first, then clamp: clamping first could leave a half hostname that no longer matches.
-            String reason = identity.text(r.get("terminal_reason", String.class));
+            String reason = vendor != null ? identity.failoverReason(r, r.get("terminal_reason", String.class))
+                    : identity.text(r.get("terminal_reason", String.class));
             lines.add(finished + "  " + r.get("job_type", String.class) + "  " + device + "  "
                     + (reason == null ? "" : reason.length() > 300 ? reason.substring(0, 300) + "..." : reason)
                     + "  (job " + r.get("job_id", String.class) + ")");

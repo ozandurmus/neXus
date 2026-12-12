@@ -253,18 +253,20 @@ final class NotificationMailRouter {
                             + "(j.job_type in ('cp_cluster_failover','pan_cluster_failover','fgt_cluster_failover') and j.state = 'OUTCOME_UNKNOWN'))";
                 rows = dsl.fetch("select j.job_id, j.job_type, j.terminal_reason, j.finished_at, "
                         + "coalesce(d.observed_hostname, j.target_device_id) as device_name, d.observed_hostname as observed_hostname, "
-                        + "j.target_device_id as target_device_id from jobs j "
-                        + "left join devices d on d.device_id = j.target_device_id where j.finished_at > {0} and "
+                        + "j.target_device_id as target_device_id, "
+                        + "fr.cluster_ref as cluster_ref, fr.vs_id as vs_id, fr.step as step, fr.failed_check as failed_check "
+                        + "from jobs j left join devices d on d.device_id = j.target_device_id "
+                        + "left join failover_run fr on fr.job_id = j.job_id where j.finished_at > {0} and "
                         + predicate + " order by j.finished_at, j.job_id", Timestamp.from(from));
                 for (Record r : rows) {
                     Instant finishedAt = at(r, "finished_at");
                     newestTime = max(newestTime, finishedAt);
                     String jobType = r.get("job_type", String.class);
-                    String deviceName = "cp_cluster_failover".equals(jobType)
-                            ? "CP failover unit" : "pan_cluster_failover".equals(jobType)
-                            ? "PAN failover unit" : "fgt_cluster_failover".equals(jobType)
-                            ? "FortiGate failover unit" : safe(identity.device(r, "target_device_id"));
-                    String reason = safe(identity.text(r.get("terminal_reason", String.class)));
+                    String vendor = NotificationIdentity.failoverVendorWord(jobType);
+                    String deviceName = vendor != null ? safe(identity.failoverUnit(r, vendor))
+                            : safe(identity.device(r, "target_device_id"));
+                    String reason = safe(vendor != null ? identity.failoverReason(r, r.get("terminal_reason", String.class))
+                            : identity.text(r.get("terminal_reason", String.class)));
                     String ref = "/operations/jobs/" + r.get("job_id", String.class);
                     lines.add(finishedAt + "  " + deviceName + "  " + jobType + ": " + reason + "  " + ref);
                     structuredRows.add(List.of(finishedAt.toString(), deviceName, safe(jobType), reason, safe(ref)));
