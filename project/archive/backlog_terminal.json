@@ -1107,6 +1107,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__disabled_queue_wire_keys",
+      "category": "policy",
+      "title": "Policy Insights Disabled queue: read the observed-disabled facts under the keys the server sends",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md",
+      "note": ""
     }
   ]
 }

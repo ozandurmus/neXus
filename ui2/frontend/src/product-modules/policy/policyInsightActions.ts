@@ -732,35 +732,44 @@ export interface DisabledObservation {
   readonly since: string | null;
   /** Observed disabled days at `snapshotCollectedAt` (never wall-clock click time); null unless `kind === "TRANSITION"` with valid timestamps. */
   readonly days: number | null;
+  /** The closed attribution word of the last modifier: VENDOR_STAMPED, MATCHED, AMBIGUOUS or UNKNOWN. */
   readonly attribution: string;
+  /** The last modifier's name as the server sends it (a pseudonym for AIView), only for a VENDOR_STAMPED or MATCHED attribution; else null. */
+  readonly actorName: string | null;
   readonly label: string;
 }
 
+/** The attribution words of the last modifier of a disabled rule (closed: anything else reads UNKNOWN). */
+export const DISABLED_ATTRIBUTION_WORDS: readonly string[] = ["VENDOR_STAMPED", "MATCHED", "AMBIGUOUS", "UNKNOWN"];
+
 /**
- * Observed disabled-since metadata for an I8 insight (§2.2 row 2). Rules already disabled at the oldest stored
- * snapshot report `Disabled at first collection <date>`, never an invented duration. Ages are computed strictly
- * against `snapshotCollectedAt` (age of the stored evidence).
+ * Observed disabled-since metadata for an I8 insight (§2.2 row 2), read from the keys the server writes into the I8
+ * counter: `disabledSinceState` (OBSERVED / FIRST_COLLECTION / UNKNOWN), `observedDisabledSince`, `observedDisabledDays`,
+ * `firstCollectionAt`, `attributionState`, `actorName`. Rules already disabled at the oldest stored snapshot report
+ * `Disabled at first collection <date>`, never an invented duration. When the server sends no day count for an OBSERVED
+ * rule the age is computed strictly against `snapshotCollectedAt` (age of the stored evidence).
  */
 export function disabledObservation(insight: PolicyInsight, snapshotCollectedAt?: string | null): DisabledObservation {
   const c = insight.counter ?? {};
-  const rawAttr = typeof c.lastModifierAttribution === "string" ? c.lastModifierAttribution
-    : typeof c.actorAttribution === "string" ? c.actorAttribution : "UNKNOWN";
-  const attribution = ["VENDOR_STAMPED", "MATCHED", "AMBIGUOUS", "UNKNOWN"].includes(rawAttr) ? rawAttr : "UNKNOWN";
-  const firstAt = typeof c.firstCollectionAt === "string" && c.firstCollectionAt ? c.firstCollectionAt
-    : typeof c.disabledSince === "string" && c.disabledSince ? c.disabledSince : null;
-  if (c.disabledSinceKind === "FIRST_COLLECTION" || c.disabledAtFirstCollection === true || (typeof c.firstCollectionAt === "string" && !c.disabledSince)) {
+  const rawAttr = typeof c.attributionState === "string" ? c.attributionState : "UNKNOWN";
+  const attribution = DISABLED_ATTRIBUTION_WORDS.includes(rawAttr) ? rawAttr : "UNKNOWN";
+  const actorName = (attribution === "VENDOR_STAMPED" || attribution === "MATCHED") && typeof c.actorName === "string" && c.actorName ? c.actorName : null;
+  const state = typeof c.disabledSinceState === "string" ? c.disabledSinceState : "UNKNOWN";
+  if (state === "FIRST_COLLECTION") {
+    const firstAt = typeof c.firstCollectionAt === "string" && c.firstCollectionAt ? c.firstCollectionAt : null;
     return {
       kind: "FIRST_COLLECTION",
       since: firstAt,
       days: null,
       attribution,
+      actorName,
       label: firstAt ? `Disabled at first collection ${formatTimestamp(firstAt)}` : "Disabled at first collection (timestamp UNKNOWN)",
     };
   }
-  const since = typeof c.disabledSince === "string" && c.disabledSince ? c.disabledSince : null;
+  const since = state === "OBSERVED" && typeof c.observedDisabledSince === "string" && c.observedDisabledSince ? c.observedDisabledSince : null;
   if (since) {
-    let days: number | null = typeof c.disabledAgeDays === "number" && Number.isFinite(c.disabledAgeDays) && c.disabledAgeDays >= 0
-      ? Math.floor(c.disabledAgeDays) : null;
+    let days: number | null = typeof c.observedDisabledDays === "number" && Number.isFinite(c.observedDisabledDays) && c.observedDisabledDays >= 0
+      ? Math.floor(c.observedDisabledDays) : null;
     if (days === null && snapshotCollectedAt) {
       const endMs = Date.parse(snapshotCollectedAt), startMs = Date.parse(since);
       if (Number.isFinite(endMs) && Number.isFinite(startMs) && endMs >= startMs) {
@@ -772,10 +781,11 @@ export function disabledObservation(insight: PolicyInsight, snapshotCollectedAt?
       since,
       days,
       attribution,
+      actorName,
       label: days !== null ? `Observed disabled ${formatCount(days)} d (since ${formatTimestamp(since)})` : `Observed disabled since ${formatTimestamp(since)}`,
     };
   }
-  return { kind: "UNKNOWN", since: null, days: null, attribution, label: "Observed disabled since: UNKNOWN" };
+  return { kind: "UNKNOWN", since: null, days: null, attribution, actorName, label: "Observed disabled since: UNKNOWN" };
 }
 
 export type ShadowSubKind = "REDUNDANT" | "CONFLICT" | "PARTIAL" | "NOT_EVALUABLE";

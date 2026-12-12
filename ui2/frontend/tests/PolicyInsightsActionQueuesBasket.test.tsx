@@ -94,15 +94,15 @@ const i9Unknown = makeInsight("i9-unk", "I9", "NOT_EVALUABLE", "r130", 130, "RUL
 // Note: r108 also appears in I8 to test cross-finding ruleKey de-duplication!
 const i8Old95d = makeInsight("i8-95d", "I8", "PROVEN", "r108", 108, "RULE-ALPHA-108", {
   evidence: ["Rule is disabled."],
-  counter: { disabledSince: "2026-09-03T10:00:00Z", lastModifierAttribution: "MATCHED" },
+  counter: { disabledSinceState: "OBSERVED", observedDisabledSince: "2026-09-03T10:00:00Z", observedDisabledDays: 95, firstCollectionAt: null, attributionState: "MATCHED", actorName: "USR-ALPHA-01", actorReason: null },
 });
 const i8Recent10d = makeInsight("i8-10d", "I8", "PROVEN", "r205", 205, "RULE-ALPHA-205", {
   evidence: ["Rule is disabled."],
-  counter: { disabledSince: "2026-11-27T10:00:00Z", lastModifierAttribution: "VENDOR_STAMPED" },
+  counter: { disabledSinceState: "OBSERVED", observedDisabledSince: "2026-11-27T10:00:00Z", observedDisabledDays: null, firstCollectionAt: null, attributionState: "VENDOR_STAMPED", actorName: "USR-BRAVO-02", actorReason: null },
 });
 const i8FirstCol = makeInsight("i8-first", "I8", "PROVEN", "r210", 210, "RULE-ALPHA-210", {
   evidence: ["Rule is disabled."],
-  counter: { disabledSinceKind: "FIRST_COLLECTION", firstCollectionAt: "2026-06-01T00:00:00Z", lastModifierAttribution: "UNKNOWN" },
+  counter: { disabledSinceState: "FIRST_COLLECTION", observedDisabledSince: null, observedDisabledDays: null, firstCollectionAt: "2026-06-01T00:00:00Z", disabledSinceMarker: "Disabled at first collection 2026-06-01", attributionState: "UNKNOWN", actorName: null, actorReason: "NO_LINK_RECORDED" },
 });
 
 // Queue 3: Shadowed (I1, I2, I3, I4) — including >2 peers for "+N more"
@@ -531,6 +531,9 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
     const table = screen.getByRole("table", { name: "Policy insights" });
     expect(within(table).getAllByRole("row")).toHaveLength(4); // header + 3 disabled rules
     expect(table).toHaveTextContent("Disabled at first collection");
+    expect(table).toHaveTextContent("Observed disabled 95 d (since ");
+    expect(table).toHaveTextContent("Observed disabled 10 d (since ");
+    expect(table).toHaveTextContent("USR-ALPHA-01 · MATCHED");
 
     // Sub-filter Observed >= 90 d keeps only r108 (95 d) and excludes 10 d and first-collection!
     fireEvent.click(document.querySelector<HTMLElement>('[data-subfilter="gte_90d"]')!);

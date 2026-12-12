@@ -554,8 +554,11 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         List<String> parts = new ArrayList<>();
         Object hits = c.get("hits");
         if (hits instanceof Number n) parts.add("hits " + n.longValue());
-        Object age = c.get("disabledAgeDays");
-        if (age instanceof Number n) parts.add("disabled " + n.longValue() + " d at the snapshot");
+        // I8: only an OBSERVED rule carries a day count; FIRST_COLLECTION and UNKNOWN print nothing (never an invented duration).
+        Object age = c.get("observedDisabledDays");
+        if ("OBSERVED".equals(c.get("disabledSinceState")) && age instanceof Number n && n.longValue() >= 0) {
+            parts.add("disabled " + n.longValue() + " d at the snapshot");
+        }
         // An I9 sub-kind prints as words, never as its frozen wire name; no number that the stored insight does not carry.
         if (c.get("scheduleSubKind") instanceof String sub) parts.add(SCHEDULE_WORDS.getOrDefault(sub, "schedule unknown"));
         // The stored end as the insights CSV words it (same method); nothing when there is no readable end, never a guess.
