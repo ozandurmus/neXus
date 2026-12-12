@@ -262,16 +262,18 @@ describe("whole-policy result: the rule's objects", () => {
   });
 });
 
+const alphaReasons = `${objectReasonWords("member object not in snapshot")}: 7; ${objectReasonWords("a member is not resolved")}: 2`;
+
 describe("whole-policy result: export and masking", () => {
   it("exports the rule table: one line per rule, counts per cell, an unknown count as an empty cell, formula-safe", () => {
     const lines = policyRulesCsv({ ...analysis, rules: [ruleAlpha, { ...ruleCharlie, name: "=SYNTHETIC()" }, baseRule("r8", 8, "RULE-HOTEL", 5, { memberStatus: "UNKNOWN", lookupReason: "unresolved object" })] }, "POLICY-ALPHA").split("\r\n");
     expect(lines[0]).toBe('"Policy","Period start","Period end","Rule number","Rule name","Section","Action","Traffic","Flows","First seen in logs","Last seen in logs","Source used","Source not seen","Source unknown","Source not auditable",'
       + '"Destination used","Destination not seen","Destination unknown","Destination not auditable","Service used","Service not seen","Service unknown","Service not auditable",'
-      + '"Counts are lower bounds","Rows attributed differently from the lookup engine","Narrowing hint","Note"');
-    expect(lines[1]).toBe(`"POLICY-ALPHA","2026-11-01T00:00:00Z","2026-11-08T00:00:00Z","12","RULE-ALPHA","SECTION-ALPHA","Accept","Traffic seen","1200","2026-11-01T06:00:00Z","2026-11-07T18:00:00Z","2","29","1","0","0","0","0","1","1","1","0","0","","40","Review source (29 not seen), service (1 not seen)","${NOT_SEEN_WORDING}"`);
+      + '"Counts are lower bounds","Rows attributed differently from the lookup engine","Narrowing hint","Unknown objects by reason","Snapshot collected","Note"');
+    expect(lines[1]).toBe(`"POLICY-ALPHA","2026-11-01T00:00:00Z","2026-11-08T00:00:00Z","12","RULE-ALPHA","SECTION-ALPHA","Accept","Traffic seen","1200","2026-11-01T06:00:00Z","2026-11-07T18:00:00Z","2","29","1","0","0","0","0","1","1","1","0","0","","40","Review source (29 not seen), service (1 not seen)","${alphaReasons}","2026-11-29T12:00:00Z","${NOT_SEEN_WORDING}"`);
     expect(lines[2]).toContain(`"'=SYNTHETIC()"`); expect(lines[2]).toContain('"No traffic in this sample","0","",""');
-    // a rule whose objects could not be evaluated: twelve empty cells, never twelve zeros
-    expect(lines[3]).toContain('"Traffic seen","5","2026-11-01T06:00:00Z","2026-11-07T18:00:00Z","","","","","","","","","","","","","","","",""');
+    // a rule whose objects could not be evaluated: empty cells, never zeros; no unknown object, so no reason text; the snapshot time stays
+    expect(lines[3]).toContain(`"Traffic seen","5","2026-11-01T06:00:00Z","2026-11-07T18:00:00Z",${Array(15).fill('""').join(",")},"","2026-11-29T12:00:00Z",""`);
     expect(lines).toHaveLength(4);
   });
 

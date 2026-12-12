@@ -92,14 +92,34 @@ export function seenText(entry: RuleObjectUsage): string {
 const number = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "UNKNOWN";
 const ROW_STEP = 200;
 
-/** The object list as CSV: one line per object or member, in tree order, from the stored aggregates only. */
+/** The sentence the "Logging coverage" column always holds: the screen's own words, because no export proves coverage. */
+export const LOGGING_COVERAGE_UNKNOWN = "UNKNOWN: the export does not say";
+/** A count for a CSV cell: a plain number, or UNKNOWN where the screen prints UNKNOWN. */
+const csvCount = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? String(value) : "UNKNOWN";
+
+/**
+ * The object list as CSV: one line per object or member, in tree order, from the stored aggregates only. The rule summary
+ * the screen prints (contract section 5) is repeated on every line, because a flat file has no header block; a rule with no
+ * object lines still writes one line, with the object cells and State empty, so the summary is never lost. The set-aside
+ * count the lookup engine would give this rule is an empty cell when the analysis does not hold it (the screen prints nothing
+ * then); every other summary count is UNKNOWN when absent, as on the screen.
+ */
 export function ruleUsageCsv(result: OfflineAnalysisResult): string {
   const rule = result.rules[0];
-  const rows: string[][] = [["Rule number", "Rule name", "Period start", "Period end", "Dimension", "Object", "Object id", "Parent id", "Depth", "State", "Flows", "First seen", "Last seen", "Reason", "Note"]];
-  for (const entry of rule?.objectUsage ?? []) {
+  const rows: string[][] = [["Rule number", "Rule name", "Period start", "Period end", "Dimension", "Object", "Object id", "Parent id", "Depth", "State", "Flows", "First seen", "Last seen", "Reason", "Note",
+    "Rows read", "Flows attributed to this rule", "Rows set aside for other rules", "Set aside rows the lookup engine would give this rule", "Unknown flows", "Invalid rows", "Snapshot collected", "Logging coverage"]];
+  if (!rule) return csvText(rows);
+  const unknownFlows = (result.unknownStats ?? []).reduce((sum, stat) => sum + (stat.count ?? 0), 0);
+  const summary = [csvCount(result.rowCount), csvCount(rule.flowCount), csvCount(result.otherRuleRows),
+    typeof result.otherRuleRowsEngineThisRule === "number" && Number.isFinite(result.otherRuleRowsEngineThisRule) ? String(result.otherRuleRowsEngineThisRule) : "",
+    String(unknownFlows), csvCount(result.invalidRows), result.collectedAt || "UNKNOWN", LOGGING_COVERAGE_UNKNOWN];
+  const head = [String(rule.number ?? ""), rule.name ?? "", result.periodStart || "UNKNOWN", result.periodEnd || "UNKNOWN"];
+  const usage = rule.objectUsage ?? [];
+  if (usage.length === 0) rows.push([...head, ...Array<string>(11).fill(""), ...summary]);
+  for (const entry of usage) {
     const times = seenTimes(entry);
-    rows.push([String(rule.number ?? ""), rule.name ?? "", result.periodStart || "UNKNOWN", result.periodEnd || "UNKNOWN", entry.dimension, entry.name ?? "", entry.objectId ?? "",
-      entry.parentId ?? "", String(entry.depth ?? 0), entry.state, judged(entry.state) ? String(entry.flowCount ?? 0) : "", times?.first ?? "", times?.last ?? "", usageReason(entry), entry.state === "NOT_SEEN" ? NOT_SEEN_WORDING : ""]);
+    rows.push([...head, entry.dimension, entry.name ?? "", entry.objectId ?? "",
+      entry.parentId ?? "", String(entry.depth ?? 0), entry.state, judged(entry.state) ? String(entry.flowCount ?? 0) : "", times?.first ?? "", times?.last ?? "", usageReason(entry), entry.state === "NOT_SEEN" ? NOT_SEEN_WORDING : "", ...summary]);
   }
   return csvText(rows);
 }

@@ -150,6 +150,19 @@ export function objectReasonWords(reason: string | null | undefined): string {
   return sentence(text);
 }
 
+/** One unknown-object reason of a rule with its words, as the screen and the exports both read it. */
+export interface ObjectReasonLine { readonly reason: string; readonly words: string; readonly count: number }
+/**
+ * The reasons that hold at least one object, covering every object of the rule and not only the listed ones (ROU-4),
+ * in the order the server sent them. The whole-policy screen prints these lines and the rule table CSV joins the same
+ * lines, so the two cannot drift.
+ */
+export function objectReasonLines(stats: readonly { readonly objectReason: string; readonly count: number }[] | null | undefined): ObjectReasonLine[] {
+  return (stats ?? []).filter((s) => (s.count ?? 0) > 0).map((s) => ({ reason: s.objectReason, words: objectReasonWords(s.objectReason), count: s.count }));
+}
+/** The lines as one CSV cell: `reason words: N; reason words: N`, counts as plain numbers; empty when the rule has no unknown object. */
+export const objectReasonsCellText = (lines: readonly ObjectReasonLine[]): string => lines.map((l) => `${l.words}: ${l.count}`).join("; ");
+
 /** What became of the rows of an upload bound by rule identity (ledger amendment D17); zero counts are not shown. */
 export const BINDING_OUTCOME_WORDS: readonly (readonly [string, string])[] = [
   ["RESOLVED", "Bound to the one stored policy that holds the rule"],
