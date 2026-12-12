@@ -1483,6 +1483,13 @@ export interface LogCatalogTemplate {
   /** Active suppressions whose rule is this template or its marker; null with NOT_MEASURED when the read failed. */
   readonly active_suppressions?: number | null;
   readonly suppressions_state?: "OK" | "NOT_MEASURED";
+  /** Scenario cards derived from this template's marker (fixed ids and names); [] when none; absent in an older answer. */
+  readonly linked_cards?: readonly LogCatalogLinkedCard[];
+}
+
+export interface LogCatalogLinkedCard {
+  readonly card_id: string;
+  readonly name: string;
 }
 
 export interface LogCatalogTemplatesAnswer {

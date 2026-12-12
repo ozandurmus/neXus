@@ -73,6 +73,12 @@ export function suppressedText(t: Pick<LogCatalogTemplate, "active_suppressions"
   return t.suppressions_state === "OK" && typeof t.active_suppressions === "number" ? String(t.active_suppressions) : NOT_MEASURED;
 }
 
+/** The scenario cards derived from the template's marker: their names, "No scenario card", or "Not reported" for an older answer. */
+export function linkedCardsText(t: Pick<LogCatalogTemplate, "linked_cards">): string {
+  if (!Array.isArray(t.linked_cards)) return "Not reported";
+  return t.linked_cards.length === 0 ? "No scenario card" : t.linked_cards.map((c) => c.name).join(", ");
+}
+
 function Figure({ label, id, value }: { readonly label: string; readonly id: string; readonly value: string }) {
   return (
     <Box data-testid={id} sx={{ minWidth: 120 }}>
@@ -306,6 +312,18 @@ export function LogCatalogTemplatesSection({
                       dense
                       label={t.suppressions_state === "OK" ? `${suppressedText(t)} active` : NOT_MEASURED}
                     />
+                  </Box>
+                  <Box data-testid={`template-linked-cards-${t.template_id}`} sx={{ minWidth: 160 }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                      Feeds cards (scenario cards derived from this template's marker)
+                    </Typography>
+                    <Typography
+                      variant="body2"
+                      color={Array.isArray(t.linked_cards) && t.linked_cards.length > 0 ? undefined : "text.secondary"}
+                      sx={{ fontWeight: Array.isArray(t.linked_cards) && t.linked_cards.length > 0 ? 600 : 400 }}
+                    >
+                      {linkedCardsText(t)}
+                    </Typography>
                   </Box>
                 </Stack>
                 <Box data-testid={`template-example-${t.template_id}`} sx={{ mt: 0.5 }}>

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogCatalogTemplate, LogCatalogTemplatesAnswer } from "../src/auth/adminApi";
-import { chronicText, linesPerDayText, LogCatalogTemplatesSection, suppressedText } from "../src/app-shell/admin/settings/LogCatalogTemplatesSection";
+import { chronicText, linesPerDayText, linkedCardsText, LogCatalogTemplatesSection, suppressedText } from "../src/app-shell/admin/settings/LogCatalogTemplatesSection";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**
@@ -85,7 +85,32 @@ describe("template catalog figures", () => {
     expect(screen.getByTestId(`template-suppressed-${id(4)}`)).toHaveTextContent("not measured");
   });
 
+  it("names the scenario cards a marker feeds, says none when empty, and not reported for an older answer", async () => {
+    const dimm = { card_id: "card.memory.dimm", name: "DIMM memory errors" };
+    const disk = { card_id: "card.disk", name: "Disk I/O errors or read-only filesystem" };
+    api.list.mockResolvedValue(answer([
+      { ...measured, marker_id: "hw.edac.ue", linked_cards: [dimm] },
+      { ...noBaseline, linked_cards: [] },
+      { ...unread, marker_id: "io.error", linked_cards: [dimm, disk] },
+      { ...base, template_id: id(4) },
+    ]));
+    mount();
+    await screen.findByTestId(`template-row-${id(1)}`);
+    const first = screen.getByTestId(`template-linked-cards-${id(1)}`);
+    expect(first).toHaveTextContent("scenario cards derived from this template's marker");
+    expect(first).toHaveTextContent("DIMM memory errors");
+    expect(first).not.toHaveTextContent("No scenario card");
+    expect(screen.getByTestId(`template-linked-cards-${id(2)}`)).toHaveTextContent("No scenario card");
+    expect(screen.getByTestId(`template-linked-cards-${id(3)}`)).toHaveTextContent("DIMM memory errors, Disk I/O errors or read-only filesystem");
+    const old = screen.getByTestId(`template-linked-cards-${id(4)}`);
+    expect(old).toHaveTextContent("Not reported");
+    expect(old).not.toHaveTextContent("No scenario card");
+  });
+
   it("the text helpers", () => {
+    expect(linkedCardsText({})).toBe("Not reported");
+    expect(linkedCardsText({ linked_cards: [] })).toBe("No scenario card");
+    expect(linkedCardsText({ linked_cards: [{ card_id: "card.disk", name: "Disk" }] })).toBe("Disk");
     expect(linesPerDayText({ lines_per_day: 0, lines_per_day_state: "OK" })).toBe("0");
     expect(linesPerDayText({ lines_per_day: null, lines_per_day_state: "NOT_MEASURED" })).toBe("not measured");
     expect(chronicText({ chronic_devices: 0, stat_devices: 12, chronic_state: "OK" })).toBe("0 of 12 devices, 0 %");

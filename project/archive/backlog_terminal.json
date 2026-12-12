@@ -855,6 +855,15 @@
       "priority": "P1",
       "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__catalog_linked_cards",
+      "category": "engineering",
+      "title": "Log detection catalog: each template lists the scenario cards it feeds (design section 9 linked cards)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }
