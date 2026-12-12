@@ -492,6 +492,7 @@
     "policy_insights_p2__pol01_proposal_report": "java_feature",
     "policy_insights_p2__i13_i14_usage_ledger": "java_feature",
     "policy_insights_p2__distinct_rule_count": "java_feature",
+    "policy_insights_p2__unused_queue_log_evidence": "java_feature",
     "zone_matrix_attention_severity_po": "java_feature",
     "zone_matrix_asa_fortigate_amendment_decision": "java_feature",
     "asa_mask_token_real_unit_check": "java_debt",

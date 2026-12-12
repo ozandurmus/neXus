@@ -15,6 +15,7 @@ import static org.mockito.Mockito.mock;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageWord;
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
@@ -26,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -92,7 +94,7 @@ class PolicyInsightsScheduleStateSurfacesTest {
     private static String header(byte[] csv) { return new String(csv, StandardCharsets.UTF_8).split("\r\n")[0]; }
 
     @Test void theCsvHeaderCarriesTheTwoScheduleColumnsThenTheTwoObjectColumnsAndKeepsTheOldOnesInOrder() {
-        assertEquals("Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected\r\n",
+        assertEquals("Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected,Seen in logs state,Seen in logs last day (UTC),Covered log days\r\n",
             PolicyQueryService.INSIGHTS_CSV_HEADER);
         assertEquals(PolicyQueryService.INSIGHTS_CSV_HEADER.strip(), header(query(30).insightsCsv(snapshot(), "", "", 90, false)));
     }
@@ -100,11 +102,11 @@ class PolicyInsightsScheduleStateSurfacesTest {
     @Test void anI9RowSaysTheStateAndTheEndInWordsAndEveryOtherRowLeavesBothCellsEmpty() {
         var rows = rows(query(30).insightsCsv(snapshot(), "", "", 90, false));
         int state = rows.get(0).indexOf("Schedule state"), end = rows.get(0).indexOf("Schedule end");
-        assertEquals(rows.get(0).size() - 4, state);
-        assertEquals(rows.get(0).size() - 3, end);
+        assertEquals(rows.get(0).size() - 7, state);
+        assertEquals(rows.get(0).size() - 6, end);
         int scope = rows.get(0).indexOf("Object scope"), collected = rows.get(0).indexOf("Evidence collected");
-        assertEquals(rows.get(0).size() - 2, scope);
-        assertEquals(rows.get(0).size() - 1, collected);
+        assertEquals(rows.get(0).size() - 5, scope);
+        assertEquals(rows.get(0).size() - 4, collected);
         Map<String, List<String>> byRule = new LinkedHashMap<>();
         int i9 = 0, other = 0;
         for (var row : rows.subList(1, rows.size())) {
@@ -168,5 +170,84 @@ class PolicyInsightsScheduleStateSurfacesTest {
         assertEquals(NOW.toString(), masked.path("schedulesAsOf").asText(), "an instant passes the AIView projection");
         assertNull(service.analysisInstant(PolicyHygieneTest.snapshot(List.of(), PolicyHygieneTest.objects())), "no cached analysis of another snapshot");
         assertNotNull(service.analysisInstant(snapshot));
+    }
+
+    // ---- Unused queue log evidence: the three ledger columns of an I10 row (Part R section 2.2 row 4; amendment sections 12 and 13).
+
+    private static RouRuleLedgerView.RuleLedger entry(String id, RouRuleLedgerView.State state, RouRuleLedgerView.Reason reason, Instant lastSeen, int covered) {
+        return new RouRuleLedgerView.RuleLedger(id, state, reason, lastSeen, lastSeen, lastSeen == null ? 0 : 12L, lastSeen == null ? 0 : 5, covered, 60,
+            CoverageWord.COVERED, LocalDate.parse("2026-11-30"), 0, false, false);
+    }
+    private static List<RouRuleLedgerView.RuleLedger> answer(List<String> ids, RouRuleLedgerView.RuleLedger entry) {
+        return ids.contains(entry.ruleId()) ? List.of(entry) : List.of();
+    }
+    private static List<String> ledgerColumns(List<String> header) {
+        return header.subList(header.size() - 3, header.size());
+    }
+
+    @Test void theThreeLedgerColumnsAreTheLastThreeAndNoEarlierColumnMoved() {
+        var header = rows(query(30).insightsCsv(snapshot(), "", "", 90, false)).get(0);
+        assertEquals(List.of("Seen in logs state", "Seen in logs last day (UTC)", "Covered log days"), ledgerColumns(header));
+        assertEquals(List.of("Insight id", "Type", "Evidence grade", "Can be raised to", "Needs", "Scope", "Rule numbers", "Rule names", "Rule ids", "Rule roles", "Object ids",
+            "Caveats", "Evidence", "Schedule state", "Schedule end", "Object scope", "Evidence collected"), header.subList(0, header.size() - 3));
+    }
+
+    @Test void anI10RowWithASeenLedgerEntryGetsTheStateTheLastDayAndTheCoveredDaysAndEveryOtherRowLeavesThemEmpty() {
+        var csv = query(30).insightsCsv(snapshot(), "", "", 90, false,
+            ids -> answer(ids, entry("r-e", RouRuleLedgerView.State.SEEN, null, Instant.parse("2026-11-29T23:59:00Z"), 41)));
+        var rows = rows(csv);
+        int state = rows.get(0).size() - 3, last = state + 1, covered = state + 2;
+        int i10 = 0;
+        for (var row : rows.subList(1, rows.size())) {
+            assertEquals(rows.get(0).size(), row.size(), "every row has every column");
+            if ("I10".equals(row.get(1)) && "r-e".equals(row.get(8))) {
+                i10++;
+                assertEquals("SEEN", row.get(state));
+                assertEquals("2026-11-29", row.get(last), "a UTC calendar day, never a time or an age");
+                assertEquals("41", row.get(covered));
+            } else {
+                assertEquals(List.of("", "", ""), row.subList(state, state + 3), "no ledger cell for " + row.get(1));
+            }
+        }
+        assertEquals(1, i10, "the fixture carries the I10 row of rule r-e; a row the ledger did not answer for stays empty");
+    }
+
+    @Test void aNotSeenEntryPrintsItsStateAndNeverADayAndAnUnreadableLedgerLeavesAllThreeCellsEmpty() {
+        var service = query(30);
+        var notSeen = rows(service.insightsCsv(snapshot(), "", "", 90, false,
+            ids -> answer(ids, entry("r-e", RouRuleLedgerView.State.NOT_SEEN_IN_COVERED_PERIOD, null, null, 55))));
+        int state = notSeen.get(0).size() - 3;
+        var notSeenRow = notSeen.stream().skip(1).filter(row -> "I10".equals(row.get(1)) && "r-e".equals(row.get(8))).findFirst().orElseThrow();
+        assertEquals(List.of("NOT_SEEN_IN_COVERED_PERIOD", "", "55"), notSeenRow.subList(state, state + 3), "the state and the covered days, no invented day");
+        var baseline = rows(service.insightsCsv(snapshot(), "", "", 90, false));
+        // Unreadable in four ways: the call throws, answers nothing, answers null, or says the ledger could not be read.
+        List<java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>>> unreadable = List.of(
+            ids -> { throw new IllegalStateException("ledger down"); },
+            ids -> List.of(),
+            ids -> null,
+            ids -> List.of(entry("r-e", RouRuleLedgerView.State.UNKNOWN, RouRuleLedgerView.Reason.LEDGER_UNREADABLE, null, 0)));
+        for (var function : unreadable) {
+            var rows = rows(service.insightsCsv(snapshot(), "", "", 90, false, function));
+            assertEquals(baseline.size(), rows.size(), "the same header and the same number of rows");
+            assertEquals(baseline.get(0), rows.get(0));
+            for (var row : rows.subList(1, rows.size())) assertEquals(List.of("", "", ""), row.subList(state, state + 3), "never 0, never not seen: " + row.get(1));
+        }
+    }
+
+    @Test void aMaskedCallerGetsTheSameClosedLedgerWordsAndNothingTheMaskedListDoesNotCarry() {
+        var service = query(30);
+        java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger =
+            ids -> answer(ids, entry("r-e", RouRuleLedgerView.State.SEEN, null, Instant.parse("2026-11-29T10:00:00Z"), 41));
+        var raw = rows(service.insightsCsv(snapshot(), "", "", 90, false, ledger));
+        var masked = rows(service.insightsCsv(snapshot(), "", "", 90, true, ledger));
+        assertEquals(raw.size(), masked.size());
+        assertEquals(raw.get(0), masked.get(0), "the masked file has no column the plain file lacks");
+        int state = raw.get(0).size() - 3;
+        for (int i = 1; i < raw.size(); i++) assertEquals(raw.get(i).subList(state, state + 3), masked.get(i).subList(state, state + 3), "row " + i);
+        var i10 = masked.stream().skip(1).filter(row -> "I10".equals(row.get(1)) && "r-e".equals(row.get(8))).findFirst().orElseThrow();
+        assertEquals(List.of("SEEN", "2026-11-29", "41"), i10.subList(state, state + 3));
+        // The three cells hold only closed words, a UTC day and a count: no name, address or time of day.
+        for (var row : masked.subList(1, masked.size())) for (String cell : row.subList(state, state + 3))
+            assertTrue(cell.matches("|[A-Z_]+|\\d{4}-\\d{2}-\\d{2}|\\d+"), "closed word, day or count: " + cell);
     }
 }

@@ -1788,7 +1788,8 @@ public final class PolicyQueryService {
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
     /** Header of {@link #insightsCsv}: fixed order, one row per insight, the rule cells joined with "; " in the insight's own rule order. */
-    static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected\r\n";
+    static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected"
+        + ",Seen in logs state,Seen in logs last day (UTC),Covered log days\r\n";
     /**
      * Policy Insights: the insight list of {@link #insights} as CSV (design section 8 item 2), every insight that matches the
      * filters in the list's order, unpaged. The columns are the closed-vocabulary and name fields the list already returns for
@@ -1798,13 +1799,33 @@ public final class PolicyQueryService {
      * "Evidence collected", say for a Palo Alto I11 or I12 row which scope the object is defined in ("Shared", the device group name
      * the list carries, or "UNKNOWN") and when that scope was collected (ISO instant; empty when absent); both are empty for every
      * other row. An I11 row's Caveats cell ends with the where-used evidence gaps its counter names (contract PANINV-14).
-     * An unsupported package answers the header row only, never invented rows.
+     * An unsupported package answers the header row only, never invented rows. The last three columns, "Seen in logs state",
+     * "Seen in logs last day (UTC)" and "Covered log days", carry the usage ledger's log evidence of an I10 row's rule (closed
+     * state word, UTC day, covered-day count; {@link #insightsCsv(PolicySnapshot, String, String, int, boolean, java.util.function.Function)});
+     * this overload has no ledger, so they are empty.
      */
     public byte[] insightsCsv(PolicySnapshot snapshot, String type, String grade, int days, boolean masked) {
+        return insightsCsv(snapshot, type, grade, days, masked, null);
+    }
+    /**
+     * The same file with the usage ledger's log evidence on every I10 row, built the way {@link #rulesCsv} builds its ledger columns:
+     * {@code ledger} maps the rule ids of the I10 rows to their ledger entries (one call for the whole file; it lives in the caller
+     * because the ledger view depends on this service). Closed words only: the state word, the last day seen (a UTC calendar day)
+     * and the covered days. Every other insight type leaves the three cells empty. A null function, a call that throws, a rule the
+     * answer does not hold and an entry the ledger could not read all leave them empty, never 0 and never "not seen", and the file
+     * still downloads with one header and the same rows. The cells are closed words, days and counts the rule-usage ledger route
+     * serves to the same caller, so a masked caller gets no more than the masked list and that route carry.
+     */
+    public byte[] insightsCsv(PolicySnapshot snapshot, String type, String grade, int days, boolean masked,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
         StringBuilder csv = new StringBuilder(INSIGHTS_CSV_HEADER);
         if (PolicyInsights.VENDORS.contains(snapshot.metadata().vendor())) {
             var rows = insightReport(snapshot, days).insights().stream().filter(i -> type.isEmpty() || i.type().equals(type))
                 .filter(i -> grade.isEmpty() || i.grade().equals(grade)).map(this::insightRow).toList();
+            // The ledger is asked once, for the rules of the I10 rows, from the unmasked rows (the ids are the snapshot's own).
+            Map<String, RouRuleLedgerView.RuleLedger> entries = ledgerEntriesOfI10Rows(rows, ledger);
+            List<String> ledgerIds = rows.stream().map(r -> ledgerRuleId(r.get("rules"))).toList(); // by row position: masking keeps the order
+            int position = 0;
             // The same projection the JSON list gets: the rows masked in the context of the list body.
             List<?> safeRows = rows;
             if (masked) {
@@ -1812,6 +1833,8 @@ public final class PolicyQueryService {
                 safeRows = (List<?>) ((Map<?, ?>) PolicyPrivacy.mask(wrapper, "", names, ips)).get("insights");
             }
             for (Object item : safeRows) {
+                String ledgerId = position < ledgerIds.size() ? ledgerIds.get(position) : null;
+                position++;
                 Map<?, ?> row = (Map<?, ?>) item;
                 List<?> rules = row.get("rules") instanceof List<?> l ? l : List.of();
                 Map<?, ?> raise = row.get("raiseTo") instanceof Map<?, ?> m ? m : Map.of();
@@ -1820,11 +1843,46 @@ public final class PolicyQueryService {
                     row.get("insightScope"), joinField(rules, "number"), joinField(rules, "name"), joinField(rules, "ruleId"), joinField(rules, "insightRole"),
                     joinList(row.get("objectIds")), caveatsCell(String.valueOf(row.get("insightType")), row.get("insightCaveats"), counter), joinList(row.get("evidence")),
                     PolicyInsights.scheduleStateWord(String.valueOf(row.get("insightType")), counter), PolicyInsights.scheduleEndWord(String.valueOf(row.get("insightType")), counter),
-                    objectScopeWord(String.valueOf(row.get("insightType")), counter), evidenceCollectedWord(String.valueOf(row.get("insightType")), counter));
+                    objectScopeWord(String.valueOf(row.get("insightType")), counter), evidenceCollectedWord(String.valueOf(row.get("insightType")), counter),
+                    insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 0), insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 1),
+                    insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 2));
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
         }
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+    /** The ledger entries of the rules of the I10 rows, by rule id; empty when there is no ledger, no I10 row, or the call failed (every cell then reads empty). */
+    private static Map<String, RouRuleLedgerView.RuleLedger> ledgerEntriesOfI10Rows(List<Map<String, Object>> rows,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
+        Map<String, RouRuleLedgerView.RuleLedger> entries = new HashMap<>();
+        if (ledger == null) return entries;
+        List<String> ids = rows.stream().filter(row -> "I10".equals(row.get("insightType"))).map(row -> ledgerRuleId(row.get("rules")))
+            .filter(id -> id != null).distinct().toList();
+        if (ids.isEmpty()) return entries;
+        try {
+            var answer = ledger.apply(ids);
+            if (answer != null) for (var entry : answer) if (entry != null && entry.ruleId() != null) entries.putIfAbsent(entry.ruleId(), entry);
+        } catch (RuntimeException unreadable) {
+            entries.clear(); // the file still downloads; the three cells stay empty
+        }
+        return entries;
+    }
+    private static String ledgerRuleId(Object rules) {
+        return rules instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map<?, ?> first && first.get("ruleId") instanceof String id && !id.isBlank() ? id : null;
+    }
+    /**
+     * One of the three ledger cells of an insight row: 0 the state word, 1 the last day seen (UTC), 2 the covered days. Empty for any
+     * type but I10, for a rule the ledger did not answer for, and for an entry that says it could not be read; the figures are empty
+     * where {@link PolicyRulesCsv#ledgerCells} leaves them empty (no uploaded day, unknown), so an absence never reads as 0.
+     */
+    private static String insightLedgerCell(String insightType, String ruleId, Map<String, RouRuleLedgerView.RuleLedger> entries, int which) {
+        if (!"I10".equals(insightType)) return "";
+        var entry = ruleId == null ? null : entries.get(ruleId);
+        if (entry == null) return "";
+        if (entry.state() == RouRuleLedgerView.State.UNKNOWN && (entry.reason() == RouRuleLedgerView.Reason.LEDGER_UNREADABLE
+                || entry.reason() == RouRuleLedgerView.Reason.SNAPSHOT_UNREADABLE)) return "";
+        String[] cells = PolicyRulesCsv.ledgerCells(entry);
+        return cells[which == 0 ? 0 : which == 1 ? 1 : 5];
     }
     private static String joinField(List<?> maps, String key) {
         return maps.stream().map(m -> m instanceof Map<?, ?> row && row.get(key) != null ? String.valueOf(row.get(key)) : "").collect(java.util.stream.Collectors.joining("; "));

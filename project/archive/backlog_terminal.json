@@ -1062,6 +1062,15 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__unused_queue_log_evidence",
+      "category": "policy",
+      "title": "Policy Insights Unused queue: per-rule log evidence from the usage ledger and a counter-versus-logs contradiction flag, in the screen and insights.csv",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md",
+      "note": ""
     }
   ]
 }

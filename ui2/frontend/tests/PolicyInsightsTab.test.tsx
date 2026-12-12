@@ -5,7 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { COVER_ACTION_WORDS, INSIGHT_TYPES, INSTALL_CAVEAT, PolicyInsightsTab, packageNumbers, raiseText } from "../src/product-modules/policy/PolicyInsightsTab";
 import { I7_INSPECTION_SUGGESTION, TYPE_SUGGESTION } from "../src/product-modules/policy/policyInsightActions";
 import { POLICY_TAB_GROUPS, policyTabFromSlug } from "../src/product-modules/policy/PolicyScreen";
-import type { PolicyInsight, PolicyInsightCounts, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
+import type { PolicyInsight, PolicyInsightCounts, PolicyInsightDetail, PolicyInsightsPage, RuleLedgerEntry } from "../src/auth/adminApi";
 
 const counts: PolicyInsightCounts = {
   rules: 10, decided: 4, upToWithLogs: 7, logResolvable: 3, collectionResolvable: 1, notResolvable: 2,
@@ -309,4 +309,98 @@ it("lists I6 between I5 and I7 with its label, suggestion and raise-to words, of
   expect(line).toHaveTextContent("I6 Overly broad: Permissiveness cannot be established from resolved selectors. · 2 rules · Raise to: PROVEN with nothing in this design");
   fireEvent.click(screen.getByText("I6 Overly broad: 1"));
   await waitFor(() => expect(fetchMock.mock.calls.some(call => String(call[0]).includes("type=I6") && String(call[0]).includes("page=0"))).toBe(true));
+});
+
+// ---- The Unused queue's log evidence from the usage ledger (Part R section 2.2 row 4). Fixed fixture days; no clock is read.
+const unusedRow = (id: string, ruleId: string, number: number): PolicyInsight => ({ ...zero, insightId: id, rules: [{ ruleId, number, name: `RULE-ALPHA-0${number}`, insightRole: "subject" }] });
+const unusedRows = [unusedRow("33333333-3333-3333-3333-333333333333", "r3", 3), unusedRow("44444444-4444-4444-4444-444444444444", "r4", 4), unusedRow("55555555-5555-5555-5555-555555555555", "r5", 5)];
+const ledgerEntry = (ruleId: string, state: RuleLedgerEntry["state"], lastSeen: string | null): RuleLedgerEntry => ({ ruleId, state, reason: null, lastSeen, firstSeen: lastSeen, flowCount: lastSeen ? 12 : 0,
+  daysSeen: lastSeen ? 5 : 0, coveredDays: 41, calendarSpanDays: 60, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false, neverInExport: false });
+const LEDGER = [ledgerEntry("r3", "SEEN", "2026-11-29T10:00:00Z"), ledgerEntry("r4", "NOT_SEEN_IN_COVERED_PERIOD", null), ledgerEntry("r5", "SEEN", "2026-11-20T10:00:00Z")];
+
+function mountUnused(opts: { vendor?: string; ledger?: RuleLedgerEntry[] | "fail"; rows?: PolicyInsight[] } = {}) {
+  const rows = opts.rows ?? unusedRows;
+  const list: PolicyInsightsPage = { ...page, vendor: opts.vendor ?? "CP", insights: rows, total: rows.length, byType: { ...page.byType, I1: 0, I10: rows.length } };
+  const fetchMock = vi.fn(async (url: string) => {
+    if (String(url).includes("/rule-usage-ledger/rules")) {
+      return opts.ledger === "fail" ? new Response(JSON.stringify({ message: "unavailable" }), { status: 500 }) : new Response(JSON.stringify({ rules: opts.ledger ?? LEDGER, countedWords: [] }), { status: 200 });
+    }
+    return new Response(JSON.stringify(list), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ThemeProvider theme={m3Theme}><PolicyInsightsTab policy="p1" openRule={vi.fn()} initialQueue="unused" /></ThemeProvider>);
+  return { fetchMock };
+}
+const ledgerCalls = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.map(call => String(call[0])).filter(url => url.includes("/rule-usage-ledger/rules"));
+const queueRows = async () => within(await screen.findByRole("table", { name: "Policy insights" })).getAllByRole("row").slice(1);
+
+it("Unused queue: every I10 row shows the ledger's own words next to the counters, from one bulk read for the page", async () => {
+  const { fetchMock } = mountUnused();
+  const table = await screen.findByRole("table", { name: "Policy insights" });
+  await waitFor(() => expect(table).toHaveTextContent("Last seen 2026-11-29"));
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent("1 day before the newest log day (2026-11-30)");
+  expect(rows[0]).toHaveTextContent("41 covered days");
+  expect(rows[1]).toHaveTextContent("Not seen in the covered period");
+  expect(rows[1]).not.toHaveTextContent("Seen in logs");
+  expect(rows[2]).toHaveTextContent("Last seen 2026-11-20");
+  expect(table).toHaveTextContent("Seen in logs (usage ledger)");
+  const calls = ledgerCalls(fetchMock);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toContain("/api/v2/policy/policies/p1/rule-usage-ledger/rules?rule=r3&rule=r4&rule=r5");
+});
+
+it("Unused queue: a counter-unused rule the logs saw carries the warn pill and the filter chip counts only the loaded rows, saying so", async () => {
+  mountUnused();
+  const chip = await screen.findByRole("button", { name: "Counter unused, seen in logs (2)" });
+  expect(chip).toHaveAttribute("aria-pressed", "false");
+  expect(document.querySelector("[data-seen-in-logs-count]")).toHaveTextContent("2 of the 3 rows loaded");
+  const pills = Array.from(document.querySelectorAll("[data-fact=counter-unused-seen-in-logs]"));
+  expect(pills).toHaveLength(2);
+  expect(pills[0]).toHaveTextContent("Seen in logs");
+  expect(pills[0]).toHaveTextContent("last seen 2026-11-29");
+  expect(pills[0]).toHaveAttribute("data-pill", "warn");
+  // The flag is information: the grade of every row is unchanged and the filter only narrows the loaded page.
+  for (const row of await queueRows()) expect(row).toHaveTextContent("SUPPORTED");
+  fireEvent.click(chip);
+  expect(chip).toHaveAttribute("aria-pressed", "true");
+  const narrowed = await queueRows();
+  expect(narrowed).toHaveLength(2);
+  expect(narrowed[0]).toHaveTextContent("RULE-ALPHA-03");
+  expect(narrowed[1]).toHaveTextContent("RULE-ALPHA-05");
+  for (const row of narrowed) expect(row).toHaveTextContent("SUPPORTED");
+  fireEvent.click(chip);
+  expect(await queueRows()).toHaveLength(3);
+});
+
+it("Unused queue: a ledger answer that misses a rule makes the count 'at least' and the missing row says Log evidence unavailable", async () => {
+  mountUnused({ ledger: [LEDGER[0], LEDGER[1]] });
+  await screen.findByRole("button", { name: "Counter unused, seen in logs (at least 1)" });
+  expect(document.querySelector("[data-seen-in-logs-count]")).toHaveTextContent("at least 1 of the 2 rows loaded");
+  expect((await queueRows())[2]).toHaveTextContent("Log evidence unavailable");
+  expect((await queueRows())[2]).not.toHaveTextContent("Not seen");
+});
+
+it("Unused queue: a failed ledger read says Log evidence unavailable in every row, never an empty cell and never not seen", async () => {
+  mountUnused({ ledger: "fail" });
+  const chip = await screen.findByRole("button", { name: "Counter unused, seen in logs (unavailable)" });
+  expect(chip).toBeDisabled();
+  const rows = await queueRows();
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    expect(row).toHaveTextContent("Log evidence unavailable");
+    expect(row).not.toHaveTextContent("Not seen");
+    expect(row.querySelector("[data-fact=counter-unused-seen-in-logs]")).toBeNull();
+  }
+});
+
+it("Unused queue: a vendor without a ledger shows no ledger cell, no chip and makes no ledger request", async () => {
+  const { fetchMock } = mountUnused({ vendor: "ASA" });
+  const table = await screen.findByRole("table", { name: "Policy insights" });
+  expect(await queueRows()).toHaveLength(3);
+  expect(table).not.toHaveTextContent("Seen in logs");
+  expect(table).not.toHaveTextContent("Log evidence");
+  expect(screen.queryByRole("button", { name: /Counter unused, seen in logs/ })).toBeNull();
+  expect(ledgerCalls(fetchMock)).toHaveLength(0);
 });
