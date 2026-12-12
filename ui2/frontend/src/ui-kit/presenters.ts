@@ -314,7 +314,130 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   DISPATCH_OWNER_LOST: "The job running this failover lost its claim on the run and stopped; check the role of both members and any open incident before starting another failover.",
   POLL_BUDGET_EXHAUSTED: "The run used its whole allowance of device reads and stopped before the return command was sent; the former active member may still be down, so check both members and use Resume return step if the run offers it.",
   READINESS_WRITE_REFUSED: "A readiness run reached a command that changes a device and the gate refused it before it was sent; nothing was changed, and the run should be reported to the product owner.",
+  // Stop codes of the Check Point, Palo Alto and FortiGate executors and of the admission check that runs before each write
+  // (G2403-D37; FortiGate contract sections 6 and 8, CP contract section 1 step 7). Each sentence says what stopped, whether a
+  // device write may have happened ONLY where the Java stop site proves it, otherwise that the steps of the run show it, and what
+  // the operator can do. Where the CLI words the same code (FailoverCli REFUSALS) the screen sentence says the same thing.
+  // Admission: checked before the first command and again before every write, so the command it guards was not sent.
+  ADMISSION_UNAVAILABLE: "The check that a command may still be sent could not be completed, so the run stopped and its next command was not sent; the steps of the run show whether an earlier command was sent. Check the role of both members, then ask again.",
+  FLEET_MUTATION_ACTIVE: "Another failover or resume is already in progress, so the run stopped and its next command was not sent; the steps of the run show whether an earlier command was sent. Ask again when the other run has finished.",
+  UNRESOLVED_DISPATCH: "Another run has a device write whose outcome is not resolved, so the run stopped and its next command was not sent; the steps of the run show whether an earlier command was sent. Resolve and release that run's incident first.",
+  CONFIG_SYNC_ACTIVE: "A configuration sync is open on this unit, so the run stopped and its next command was not sent; the steps of the run show whether an earlier command was sent. Ask again when the sync has finished.",
+  FAILOVER_MUTATION_DISABLED: "Failover writes are switched off on this server, so the next command was not sent; the steps of the run show whether an earlier command was sent. A security_admin turns the switch on.",
+  GENERIC_FAILOVER_EXECUTION_DISABLED: "Generic failover execution is switched off, so the command was not sent.",
+  WRONG_UNIT: "The run no longer matches the unit it was requested for, so the next command was not sent; the steps of the run show whether an earlier command was sent. Request a new approval.",
+  RUN_TERMINAL: "The run had already finished when its next command was due, so that command was not sent; the steps of the run show whether an earlier command was sent.",
+  REQUEST_CHANGED: "The approval request changed after it was approved, so the next command was not sent; the steps of the run show whether an earlier command was sent. Request a new approval.",
+  REQUEST_BINDING_REQUIRED: "The run is not bound to an approved request, so the next command was not sent; the steps of the run show whether an earlier command was sent. Request a new approval.",
+  MEMBER_SET_CHANGED: "The cluster members are not the members the request named, so the next command was not sent; the steps of the run show whether an earlier command was sent. Request a new approval.",
+  OUTSIDE_WINDOW: "The approval window was not open when the next command was due, so that command was not sent; the steps of the run show whether an earlier command was sent. Request a new approval if the failover is still wanted.",
+  OWNERSHIP_LOST: "The job running this failover no longer owns the run, so the next command was not sent; the steps of the run show whether an earlier command was sent. Check the role of both members and any open incident before starting another failover.",
+  DISPATCH_AUTHORITY_EXPIRED: "The authority of the person who started the run had expired when the next command was due, so that command was not sent; the steps of the run show whether an earlier command was sent. Start it again with a current authority.",
+  POLICY_CHANGED: "The approval policy changed after the approval, so the next command was not sent; the steps of the run show whether an earlier command was sent. Request a new approval.",
+  APPROVAL_REVOKED: "The approval was revoked, so the next command was not sent; the steps of the run show whether an earlier command was sent.",
+  SECOND_APPROVAL_REQUIRED: "A second administrator has not approved this request, so the next command was not sent; the steps of the run show whether an earlier command was sent.",
+  BUSINESS_HOURS_ACK_REQUIRED: "Business hours began and the start was not acknowledged, so the first command was not sent; start it again and confirm the business-hours acknowledgement.",
+  RUN_STILL_OWNED: "A worker still owns the run; its incident cannot be released yet.",
+  INCIDENT_RUN_STILL_OWNED: "A worker still owns the run; its incident cannot be released yet.",
+  // Executor stops shared by the three vendors. "Nothing was sent" only where the stop site is before any command of the run.
+  PRECHECK_UNAVAILABLE: "The pre-checks could not be completed because of an unexpected error before any switch command was written; no failover command was sent. Run the pre-checks again.",
+  PRE_CONTACT_RECORD_FAILED: "The run could not record a read before sending it, so that read was not sent and the run stopped; the steps of the run show whether an earlier command was sent.",
+  PRE_CONTACT_UNCERTAIN: "The run could not mark that a read was about to be sent, so whether that read reached the device is not known; it was not repeated and the run stopped. Check the role of both members.",
+  ATTEMPT_RECORD_FAILED: "A read finished but its result could not be recorded, so the run stopped; the steps of the run show whether an earlier command was sent. Check the role of both members.",
+  ENDPOINT_MISSING: "A member has no management endpoint recorded, so the run stopped before contacting it; nothing was sent to that member. Record the endpoint and run the pre-checks again.",
+  IDENTITY_NOT_VERIFIED: "A member did not answer with its recorded identity, or no identity is recorded for it, so the run stopped; the steps of the run show whether an earlier command was sent. Read the member's identity again before asking for another failover.",
+  COMMAND_GATE_MISMATCH: "A command the run was about to send resolves to another approved command than the run expects, so that command was not sent and the run stopped; the steps of the run show whether an earlier command was sent.",
+  COMMAND_NOT_APPROVED: "A command the run was about to send is not on the approved list, so that command was not sent and the run stopped; the steps of the run show whether an earlier command was sent.",
+  AUTH_UNAVAILABLE: "The management API did not issue a key for a member, so the run stopped at the start, before any failover command; nothing was sent. Check the credential of the device and run the pre-checks again.",
+  OUTPUT_UNAVAILABLE: "A read returned empty or oversized output, so the run stopped without using it; the steps of the run show whether an earlier command was sent.",
+  VSID_INVALID: "The virtual system id is not valid, so the command for it was not sent and the run stopped.",
+  OBSERVERS_NOT_DISTINCT: "Both members answered as the same device, so the run stopped before sending any command of this step. Check the management addresses of both members.",
+  MEMBERSHIP_CHANGED: "The members of this cluster, or their recorded identities, changed since the run, so the return command was not sent.",
+  RESUME_STATE_UNKNOWN: "The cluster state was not recognised before the return step, so nothing was sent.",
+  RESUME_PEER_NOT_ACTIVE: "The peer was not Active on both members before the return step, so nothing was sent.",
+  RESUME_MEMBER_NOT_DOWN: "The former active member is no longer down, so the return command was not sent. Verify it out of band, then release the incident.",
+  RESUME_BASELINE_UNAVAILABLE: "The pre-check baseline of the run is incomplete, so the return step was not sent.",
+  RESUME_WRITE_NOT_BOUND: "The return command is not bound to the member of this resume, so it was not sent.",
 };
+
+/**
+ * The words of a start, approve or release refusal (the code a failover route answers with). The sentences are those of the
+ * command line (`FailoverCli` REFUSALS) so the two surfaces say the same thing; the two that name a command-line flag name the
+ * screen's control instead. An unknown code has no entry: the caller prints it as sent.
+ */
+const REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  BUSINESS_HOURS_ACK_REQUIRED: "This is inside business hours (08:00-20:00 GMT+3) and needs your acknowledgement; nothing was sent. Tick the business-hours acknowledgement to confirm.",
+  OPEN_INCIDENT: "An open failover incident blocks this; a security_admin must release it first.",
+  WRONG_ROLE: "Your role may not do this.",
+  SELF_APPROVAL: "The person who asked cannot approve their own request; a second administrator must.",
+  RUN_ALREADY_ACTIVE: "Another failover or resume is already running for this unit or fleet.",
+  REQUEST_NOT_FOUND: "No such approval request.",
+  REQUEST_CHANGED: "The approval request changed after you looked at it; read it again and use the new revision.",
+  REQUEST_BINDING_REQUIRED: "The start must name the approved request, its revision and its execution token.",
+  REQUEST_ID_REQUIRED: "The approval request needs a request id.",
+  WARNING_CONFIRMATION_REQUIRED: "The failover warning must be confirmed; tick the confirmation and repeat.",
+  REASON_REQUIRED: "A reason is required.",
+  RELEASE_REASON_REQUIRED: "A reason is required to release an incident.",
+  INVALID_WINDOW: "The approval window must last 30 to 120 minutes.",
+  INVALID_REQUEST: "The server did not accept the request body.",
+  UNIT_NOT_FOUND: "No such failover unit.",
+  CLUSTER_NOT_FOUND: "No such cluster.",
+  CLUSTER_NOT_ELIGIBLE: "This cluster is not eligible for failover.",
+  CLUSTER_STATE_NOT_READY: "The cluster state is not ready for failover.",
+  UNSUPPORTED_HA_MODE: "This HA mode is not supported.",
+  VSX_CONTEXT_INCOMPLETE: "The VSX context of this unit is incomplete.",
+  INVENTORY_REQUIRED: "Inventory evidence is required first.",
+  ENDPOINT_MISSING: "A member has no management endpoint recorded.",
+  ENDPOINT_INVALID: "A member's management endpoint is not valid.",
+  TRUSTED_HOST_KEY_REQUIRED: "A member's host key is not trusted.",
+  TRUST_NOT_EVALUABLE: "The trust of a member's host key could not be evaluated.",
+  RUN_NOT_FOUND: "No such run.",
+  INCIDENT_NOT_FOUND: "No such incident.",
+  INCIDENT_NOT_OPEN: "That incident is not open.",
+  INCIDENT_RELEASED: "That incident is already released.",
+  INCIDENT_MISMATCH: "The incident id does not match the run's current incident.",
+  INCIDENT_RUN_NOT_TERMINAL: "The run has not finished; its incident cannot be released yet.",
+  INCIDENT_RUN_STILL_OWNED: "A worker still owns the run; its incident cannot be released yet.",
+  RUN_STILL_OWNED: "A worker still owns the run; its incident cannot be released yet.",
+  INCIDENT_RELEASE_FENCE: "The release was refused by the incident fence.",
+  INCIDENT_RELEASE_INVALID: "The release request is not valid.",
+  INCIDENT_RELEASE_REASON_NOT_RECORDED: "The release reason could not be recorded; nothing was released.",
+  RESUME_RUN_NOT_ELIGIBLE: "This run cannot resume the return step (it must be a stopped Check Point failover run).",
+  RESUME_NOT_FOUND: "No such resume request.",
+  RESUME_NOT_PENDING: "That resume is not waiting for approval.",
+  RESUME_REQUEST_EXPIRED: "The resume request expired; ask again.",
+  RESUME_ALREADY_USED: "That resume was already used.",
+  RESUME_TERMINAL: "That resume has finished.",
+  RESUME_DOWN_NOT_CONFIRMED: "The member's DOWN state was not confirmed, so the return step cannot resume.",
+  RESUME_RETURN_ALREADY_ATTEMPTED: "The return step was already attempted for this run; it is never sent twice.",
+  RESUME_WRITE_NOT_BOUND: "The return step is not bound to a member; nothing was sent.",
+  CONFIG_SYNC_NOT_SUPPORTED: "Configuration sync is offered for Palo Alto HA pairs only.",
+  CONFIG_SYNC_NOT_FAILED: "The latest readiness did not record Configuration sync as FAIL; nothing was sent.",
+  READINESS_REQUIRED: "Run the readiness check first; nothing was sent.",
+  READINESS_NOT_FRESH: "The latest readiness is older than 60 minutes; run the readiness check again first.",
+  ROLES_CHANGED: "The source is not the active member or the target is not the passive one; nothing was sent.",
+  MEMBER_SET_CHANGED: "The cluster members are not the source and target named; nothing was sent.",
+  CONFIG_SYNC_ALREADY_ACTIVE: "A configuration sync is already in progress for this unit.",
+  CONFIG_SYNC_NOT_FOUND: "No such configuration sync.",
+  VENDOR_NOT_AVAILABLE: "Failover execution is not offered for this vendor; only readiness checks are supported.",
+  FAILOVER_VENDOR_NOT_AVAILABLE: "Failover execution is not offered for this vendor now; only readiness checks are supported.",
+  FGT_FAILOVER_EXECUTION_OFF: "FortiGate failover execution is switched off; a security_admin turns it on with a reason.",
+  FGT_SCHEDULE_NOT_OFFERED: "A FortiGate failover starts immediately; it cannot be scheduled.",
+  SETTING_UNAVAILABLE: "The setting could not be read or changed; nothing was changed.",
+  SETTING_NOT_SUPPORTED: "This setting exists for FortiGate only.",
+  FAILOVER_MUTATION_DISABLED: "Failover writes are switched off on this server; nothing was sent.",
+};
+
+/**
+ * A refused failover request's code in words (start, approve, release, setting): the command-line sentence first, then a stop
+ * word the screen already has for the code; null for a code with neither, so the caller prints it as sent and never guesses.
+ */
+export function failoverRefusalLabel(code: string | null | undefined): string | null {
+  const value = (code ?? "").trim();
+  if (!value) return null;
+  const words = REFUSAL_WORDS[value] ?? REASON_LABELS[value];
+  return words && words !== value ? words : null;
+}
 
 /** `READ_SIZE_BELOW_OFFSET` as plain words, `read size below offset`; only for codes a prefix already names. */
 function codeWords(code: string): string {

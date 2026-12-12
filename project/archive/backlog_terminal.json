@@ -999,6 +999,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__stop_code_words",
+      "category": "engineering",
+      "title": "Failover run and refusal codes read as plain words in the run view, history and request dialogs for CP, PAN and FortiGate",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
+      "note": ""
     }
   ]
 }
