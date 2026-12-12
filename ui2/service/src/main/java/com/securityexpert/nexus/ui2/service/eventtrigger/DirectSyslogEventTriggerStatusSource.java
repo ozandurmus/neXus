@@ -41,6 +41,9 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProf
  */
 public final class DirectSyslogEventTriggerStatusSource implements EventTriggerStatusSource {
 
+    /** The Transport cell word when the effective transport cannot be named. */
+    public static final String UNKNOWN_TRANSPORT = "UNKNOWN";
+
     private static final Logger LOG = Logger.getLogger(DirectSyslogEventTriggerStatusSource.class.getName());
 
     /** The reason word of a durable store that could not be read. */
@@ -68,6 +71,7 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
         List<SourceStatus> rows = new ArrayList<>();
         List<StoredSource> storedSources = service.readSources();
         Map<String, SourceSummary> summaries = readSummaries();
+        String transportWord = effectiveTransportWord();
         for (StoredSource stored : storedSources) {
             SourceCounters counters = runtime.measuresCounters() ? runtime.countersFor(stored.sourceId()) : null;
             Map<String, Long> counts = counters == null ? null : countsByWord(counters);
@@ -86,9 +90,26 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
                     newest(durable(summaries, stored.sourceId()), counters == null ? null : counters.lastAcceptedAt()),
                     stored.domainLabel(),
                     counts,
-                    durable(summaries, stored.sourceId())));
+                    durable(summaries, stored.sourceId()),
+                    transportWord));
         }
         return rows;
+    }
+
+    /**
+     * The transport the listener really uses, for the Transport cell of every direct-feed row ({@code UDP} or {@code TCP}); UNKNOWN
+     * when the listener is not listening or its status cannot be read, never a guessed {@code UDP}. The enrolled-source liveness
+     * keeps reading the retired transport token and never this word.
+     */
+    private String effectiveTransportWord() {
+        try {
+            return service.liveStatus()
+                    .filter(live -> live.listening() && live.effective().listens())
+                    .map(live -> live.effective().transport().name())
+                    .orElse(UNKNOWN_TRANSPORT);
+        } catch (RuntimeException unreadable) {
+            return UNKNOWN_TRANSPORT;
+        }
     }
 
     /** The stored summaries per source; {@code null} when the store cannot be read (never an empty map, which would read as zero). */

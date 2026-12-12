@@ -900,6 +900,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__source_status_truth",
+      "category": "policy",
+      "title": "Event trigger Sources table shows the listener's effective transport; unenrolled oversize datagrams count as UNKNOWN_SOURCE (PO record 2026-12-02 sections 1, 2, 2.1)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
+      "note": ""
     }
   ]
 }

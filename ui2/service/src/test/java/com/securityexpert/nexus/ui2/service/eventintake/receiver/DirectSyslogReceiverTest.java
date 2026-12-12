@@ -141,12 +141,12 @@ class DirectSyslogReceiverTest {
         // A UDP datagram cut at the buffer still reports its wire length.
         byte[] cut = Arrays.copyOf(big, DirectSyslogReceiver.MAX_FRAME_BYTES);
         assertEquals(ReceiveOutcome.OVERSIZE, receiver.receive(enrolledAddress, cut, 9000, null));
-        // An oversize frame from an unknown sender is counted without an address too.
-        assertEquals(ReceiveOutcome.OVERSIZE, send(unknownAddress, big));
+        // An oversize frame from an unknown sender is an unknown source (PO record 2026-12-02 control 1), counted without an address.
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE, send(unknownAddress, big));
 
         assertTrue(recorded.isEmpty());
         assertEquals(2, receiver.countersFor("cp-src-alpha").count(ReceiveOutcome.OVERSIZE));
-        assertEquals(1L, receiver.unenrolledCounts().get(ReceiveOutcome.OVERSIZE));
+        assertEquals(Map.of(ReceiveOutcome.UNKNOWN_SOURCE, 1L), receiver.unenrolledCounts());
     }
 
     @Test
@@ -301,13 +301,38 @@ class DirectSyslogReceiverTest {
     }
 
     @Test
-    void oversizeFromAnUnenrolledSenderIsOversizeNotAnUnenrolledClassCount() {
+    void oversizeUdpDatagramFromAnUnenrolledSenderIsAnUnknownSourceCountedByAddressClass() {
         byte[] huge = new byte[DirectSyslogReceiver.MAX_FRAME_BYTES + 1];
-        assertEquals(ReceiveOutcome.OVERSIZE, receiver.receive(unknownAddress, huge, huge.length, null));
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE, receiver.receive(unknownAddress, huge, huge.length, null));
+        // A datagram cut at the buffer reports its wire length: still an unknown source.
+        byte[] cut = Arrays.copyOf(huge, DirectSyslogReceiver.MAX_FRAME_BYTES);
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE, receiver.receive(unknownAddress, cut, 9000, null));
 
         DirectSyslogReceiver.TrafficTotals totals = receiver.trafficTotals();
-        assertEquals(0, totals.unenrolledOtherIpv4());
-        assertEquals(Map.of(ReceiveOutcome.OVERSIZE, 1L), receiver.unenrolledCounts());
+        assertEquals(2, totals.unenrolledOtherIpv4());
+        assertEquals(Map.of(ReceiveOutcome.UNKNOWN_SOURCE, 2L), receiver.unenrolledCounts());
+        assertTrue(recorded.isEmpty());
+    }
+
+    @Test
+    void oversizeTcpFrameFromAnUnenrolledSenderIsAnUnknownSourceLikeUdp() {
+        assertEquals(ReceiveOutcome.UNKNOWN_SOURCE,
+                receiver.recordTransportRefusal(unknownAddress, ReceiveOutcome.OVERSIZE, "tcp:conn-1", 9000));
+
+        assertEquals(1, receiver.trafficTotals().unenrolledOtherIpv4());
+        assertEquals(Map.of(ReceiveOutcome.UNKNOWN_SOURCE, 1L), receiver.unenrolledCounts());
+    }
+
+    @Test
+    void oversizeFrameFromAnEnrolledSenderStaysOversizeAndIsNotAnUnknownSource() {
+        byte[] huge = new byte[DirectSyslogReceiver.MAX_FRAME_BYTES + 1];
+        assertEquals(ReceiveOutcome.OVERSIZE, receiver.receive(enrolledAddress, huge, huge.length, null));
+        assertEquals(ReceiveOutcome.OVERSIZE,
+                receiver.recordTransportRefusal(enrolledAddress, ReceiveOutcome.OVERSIZE, "tcp:conn-2", 9000));
+
+        assertEquals(2, receiver.countersFor("cp-src-alpha").count(ReceiveOutcome.OVERSIZE));
+        assertEquals(0, receiver.trafficTotals().unenrolledOtherIpv4());
+        assertTrue(receiver.unenrolledCounts().isEmpty());
     }
 
     @Test
