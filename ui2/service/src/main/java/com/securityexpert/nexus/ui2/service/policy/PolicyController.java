@@ -82,7 +82,8 @@ public final class PolicyController {
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-insights.csv")
             .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-            .body(policies.insightsCsv(s, type, grade, days, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+            .body(ledger == null ? policies.insightsCsv(s, type, grade, days, masked)
+                : policies.insightsCsv(s, type, grade, days, masked, ids -> ledger.rulesForPolicy(id, ids)))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     @GetMapping("/api/v2/policy/policies/{id}/insight")
     public ResponseEntity<?> insight(@PathVariable String id, @RequestParam String insightId, @RequestParam(name = "days", required = false) Integer requestedDays) {

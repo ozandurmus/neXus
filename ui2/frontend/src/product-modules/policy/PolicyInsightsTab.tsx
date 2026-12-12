@@ -60,6 +60,8 @@ import {
   type InsightsViewSlug, type OptionKind, type SuggestedAction,
 } from "./policyInsightActions";
 import { filterInsightsByRule, ruleFilterEmptyWords } from "./policyInsightsDeepLink";
+import { LEDGER_UNAVAILABLE, hasRuleLedger, ledgerDate, ruleLedgerWords, type LedgerTone } from "./ruleLedgerWords";
+import { useRuleLedger } from "./useRuleLedger";
 import { PLANE_ADMIN, useRoleAllows } from "../../app-shell/actionAccess";
 import { SelectField } from "../../ui-kit/SelectField";
 import { StatusPill } from "../../ui-kit/StatusPill";
@@ -208,6 +210,27 @@ function UnusedThresholdPills({ days, customOpen, onSelectDays, onOpenCustom }: 
       data-unused-pill="custom" onClick={onOpenCustom} sx={{ minHeight: 32 }}>
       Custom
     </Button>
+  </Stack>;
+}
+
+/** The Unused queue's "Counter unused, seen in logs" chip: it counts only the rows of this page whose ledger answer has loaded, and says so. */
+function SeenInLogsFilter({ on, state, ledgerStatus, onToggle }: {
+  readonly on: boolean;
+  readonly state: { readonly seenIds: ReadonlySet<string>; readonly loaded: number; readonly candidates: number; readonly ready: boolean };
+  readonly ledgerStatus: "loading" | "unavailable" | "ready";
+  readonly onToggle: () => void;
+}) {
+  const seen = state.seenIds.size;
+  const partial = state.loaded < state.candidates;
+  const count = ledgerStatus === "loading" ? "loading" : ledgerStatus === "unavailable" ? "unavailable" : `${partial ? "at least " : ""}${formatCount(seen)}`;
+  const words = ledgerStatus !== "ready" ? "Log evidence is not read yet, so no row can be counted."
+    : `${partial ? "at least " : ""}${formatCount(seen)} of the ${formatCount(state.loaded)} rows loaded${partial ? ` (${formatCount(state.candidates - state.loaded)} of this page have no ledger answer)` : ""}`;
+  return <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" data-seen-in-logs-filter>
+    <Button size="small" variant={on ? "contained" : "outlined"} color="warning" aria-pressed={on} disabled={ledgerStatus !== "ready"} data-subfilter="counter_unused_seen_in_logs"
+      onClick={onToggle} sx={{ minHeight: 30, textTransform: "none", fontSize: 12.5 }}>
+      Counter unused, seen in logs ({count})
+    </Button>
+    <Typography variant="caption" data-seen-in-logs-count sx={{ color: m3.onSurfaceVar }}>{words}</Typography>
   </Stack>;
 }
 
@@ -1372,6 +1395,40 @@ export function PolicyInsightsTab({
     [matchingQueueInsights, queuePage, effectivePageSize],
   );
 
+  // The Unused queue's log evidence (Part R section 2.2 row 4): the usage ledger's facts for the rules of the visible page, read
+  // with the same bulk call the rule table uses. Only for vendors with a ledger identity; no other vendor makes a request.
+  const ledgerVendor = hasRuleLedger(baseData?.vendor ?? data?.vendor);
+  const ledgerRuleIds = useMemo(() => {
+    if (activeQueueSlug !== "unused" || !ledgerVendor) return [] as string[];
+    const ids = new Set<string>();
+    for (const row of pagedQueueRows) { const ruleId = row.insightType === "I10" ? primaryRuleRef(row)?.ruleId : undefined; if (ruleId) ids.add(ruleId); }
+    return [...ids];
+  }, [activeQueueSlug, ledgerVendor, pagedQueueRows]);
+  const unusedLedger = useRuleLedger(policy, ledgerRuleIds);
+  const counterUnusedRows = useMemo(
+    () => pagedQueueRows.filter(row => row.insightType === "I10" && row.evidenceGrade !== "NOT_EVALUABLE" && primaryRuleRef(row)),
+    [pagedQueueRows],
+  );
+  const seenCounterUnused = useMemo(() => {
+    const entries = unusedLedger.status === "ready" ? unusedLedger.entries : null;
+    const seenIds = new Set<string>();
+    let loaded = 0;
+    for (const row of counterUnusedRows) {
+      const entry = entries?.get(primaryRuleRef(row)!.ruleId);
+      if (!entry) continue;
+      loaded += 1;
+      if (entry.state === "SEEN") seenIds.add(row.insightId);
+    }
+    return { seenIds, loaded, candidates: counterUnusedRows.length, ready: unusedLedger.status === "ready" };
+  }, [counterUnusedRows, unusedLedger]);
+  // The filter belongs to the page it was set on: another page is another set of loaded rows.
+  const [seenFilterPage, setSeenFilterPage] = useState<number | null>(null);
+  const seenFilterOn = seenFilterPage === queuePage && seenCounterUnused.ready;
+  const displayedQueueRows = useMemo(
+    () => seenFilterOn ? pagedQueueRows.filter(row => seenCounterUnused.seenIds.has(row.insightId)) : pagedQueueRows,
+    [seenFilterOn, pagedQueueRows, seenCounterUnused],
+  );
+
   const basketSummary = useMemo(() => summarizeBasket(basket), [basket]);
   const basketReplaceNotices = useMemo(() => basket.filter(b => b.replaceNotice).map(b => b.replaceNotice!), [basket]);
   const cappedReplaceNotices = useMemo(() => formatCappedItems(basketReplaceNotices, 2), [basketReplaceNotices]);
@@ -1562,6 +1619,25 @@ export function PolicyInsightsTab({
     </Typography>;
   };
 
+  /**
+   * The log evidence of one Unused row, next to (never merged with) the counters: the usage ledger's closed state word and its last
+   * day seen or covered days, worded by `ruleLedgerWords` unchanged. A counter-unused rule the logs saw carries the warn pill; the
+   * pill is information for the reviewer and never changes the grade, the selection or the proposal options.
+   */
+  const renderLedgerCell = (insight: PolicyInsight) => {
+    const sub = primaryRuleRef(insight);
+    const words = sub ? ruleLedgerWords(unusedLedger, sub.ruleId) : ruleLedgerWords(LEDGER_UNAVAILABLE, "");
+    const flagged = seenCounterUnused.seenIds.has(insight.insightId);
+    const entry = flagged && sub && unusedLedger.status === "ready" ? unusedLedger.entries.get(sub.ruleId) : undefined;
+    const toneColor = (tone: LedgerTone) => tone === "warn" ? m3.warningInk : tone === "seen" ? m3.onSurface : m3.neutralInk;
+    return <Box title={words.detail} data-ledger-state={words.kind} sx={{ minWidth: 0 }}>
+      <Typography variant="body2" data-field="ledgerHead" sx={{ fontWeight: words.tone === "seen" ? 500 : 600, color: toneColor(words.tone) }}>{words.head}</Typography>
+      {!!words.sub && <Typography variant="caption" display="block" data-field="ledgerSub" sx={{ color: m3.onSurfaceVar }}>{words.sub}</Typography>}
+      {flagged && <Box sx={{ mt: 0.5 }}><StatusPill dense tone="warn" word="Seen in logs" suffix={`last seen ${ledgerDate(entry?.lastSeen)}`} fact="counter-unused-seen-in-logs"
+        title="The counters say unused, but an uploaded log saw traffic for this rule. Information for the reviewer: the grade and the proposal options are unchanged." /></Box>}
+    </Box>;
+  };
+
   const renderQueueRowCells = (insight: PolicyInsight, queue: ActionQueueSlug): ReactNode => {
     const c = insight.counter ?? {};
     switch (queue) {
@@ -1632,7 +1708,6 @@ export function PolicyInsightsTab({
         const collected = typeof c.hitsCollectedAt === "string" && c.hitsCollectedAt ? formatStamp(c.hitsCollectedAt) : "collection time not recorded";
         const sourceWord = c.hitSource === "mds" ? "Management server counter" : c.hitSource === "device" ? "Firewall counters, summed over the targets" : "Source not recorded";
         const sub = primaryRuleRef(insight);
-        const coveredDays = typeof c.coveredDays === "number" ? `${formatCount(c.coveredDays)} log d` : null;
         return <>
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>
@@ -1642,10 +1717,10 @@ export function PolicyInsightsTab({
             <Typography variant="caption" display="block">{sourceWord}</Typography>
             <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Collected {collected}</Typography>
           </TableCell>
+          {ledgerVendor && <TableCell>{renderLedgerCell(insight)}</TableCell>}
           <TableCell onClick={e => e.stopPropagation()}>
             <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
               <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} />
-              {coveredDays && <Typography variant="caption">{coveredDays}</Typography>}
               {sub && <Box component="a" href={`?screen=rule_usage&policy_id=${encodeURIComponent(policy)}&rule=${encodeURIComponent(sub.ruleId)}`}
                 sx={{ fontSize: 12, color: m3.primary }}>Rule usage</Box>}
             </Stack>
@@ -1736,7 +1811,7 @@ export function PolicyInsightsTab({
         case "expired": return ["Rule", "Layer / section", "Schedule & evidence", "Status"];
         case "disabled": return ["Rule", "Layer / section", "Observed disabled since", "Last modifier"];
         case "shadowed": return ["Rule", "Sub-kind", "Covering / overlapping", "Reorder status"];
-        case "unused": return ["Rule", "Hits & last hit, as the manager reports them", "Source & collection time", "Grade & usage"];
+        case "unused": return ["Rule", "Hits & last hit, as the manager reports them", "Source & collection time", ...(ledgerVendor ? ["Seen in logs (usage ledger)"] : []), "Grade & usage"];
         case "broad": return ["Rule", "Breadth / member evidence", "Grade & usage"];
         case "reorder": return ["Candidate & target", "Proof / differing cell", "Effect"];
       }
@@ -1989,6 +2064,9 @@ export function PolicyInsightsTab({
                   {opt.label} · {opt.count === null ? "UNKNOWN" : formatCount(opt.count)}
                 </Button>;
               })}
+              {activeQueueSlug === "unused" && ledgerVendor && <SeenInLogsFilter
+                on={seenFilterOn} state={seenCounterUnused} ledgerStatus={unusedLedger.status}
+                onToggle={() => setSeenFilterPage(seenFilterPage === queuePage ? null : queuePage)} />}
             </Stack>
             <ReviewFilterPills
               value={reviewFilter}
@@ -2044,9 +2122,10 @@ export function PolicyInsightsTab({
           <Typography role="status" data-rule-filter-empty={ruleFilter !== "" ? "true" : undefined} sx={{ my: 2 }}>{ruleFilter !== "" ? ruleFilterEmptyWords(data.complete) : "No insight matches this queue and sub-filter."}</Typography>
         )}
 
-        {pagedQueueRows.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">
+        {seenFilterOn && displayedQueueRows.length === 0 && <Typography role="status" data-seen-filter-empty sx={{ my: 2 }}>No loaded row is counter unused and seen in logs.</Typography>}
+        {displayedQueueRows.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">
           <TableHead><TableRow>{queueTableHeaders(activeQueueSlug).map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{pagedQueueRows.map(insight => {
+          <TableBody>{displayedQueueRows.map(insight => {
             const key = ruleKeyOf(insight);
             const inBasket = basketByRuleKey.has(key);
             const sub = primaryRuleRef(insight);

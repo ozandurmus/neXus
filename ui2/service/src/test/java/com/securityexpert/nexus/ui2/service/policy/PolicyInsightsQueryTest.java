@@ -180,7 +180,7 @@ class PolicyInsightsQueryTest {
 
     @Test void csvHasAFixedHeaderAndOneRowPerListedInsightForEveryFilter() {
         var snapshot = csvSnapshot("RULE-ALPHA-02");
-        String header = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected";
+        String header = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected,Seen in logs state,Seen in logs last day (UTC),Covered log days";
         var all = json(query.insights(snapshot, 0, "", "", 90).body());
         assertTrue(all.path("total").asInt() >= 3, "the fixture carries several insight types");
         var types = new TreeSet<String>(); var grades = new TreeSet<String>();
@@ -244,6 +244,27 @@ class PolicyInsightsQueryTest {
         assertTrue(ok.getHeaders().getFirst("Cache-Control").contains("no-store"));
         assertTrue(String.valueOf(ok.getHeaders().getContentType()).startsWith("text/csv"));
         verify(mocked).insightsCsv(snapshot, "", "", 90, false);
+    }
+    @SuppressWarnings("unchecked")
+    @Test void theCsvRouteHandsTheUsageLedgerToTheFileAndTheLedgerFunctionAsksForThePoliciesRules() {
+        var snapshot = csvSnapshot("RULE-ALPHA-02");
+        var mocked = mock(PolicyQueryService.class);
+        when(mocked.find("p1")).thenReturn(Optional.of(snapshot));
+        var view = mock(RouRuleLedgerView.class);
+        var seen = new RouRuleLedgerView.RuleLedger("r3", RouRuleLedgerView.State.SEEN, null, java.time.Instant.parse("2026-11-29T10:00:00Z"), java.time.Instant.parse("2026-11-01T10:00:00Z"),
+            9L, 3, 40, 60, null, null, 0, false, false);
+        when(view.rulesForPolicy(eq("p1"), anyList())).thenReturn(List.of(seen));
+        when(mocked.insightsCsv(any(), anyString(), anyString(), anyInt(), anyBoolean(), any())).thenAnswer(inv ->
+            query.insightsCsv(snapshot, inv.getArgument(1), inv.getArgument(2), inv.getArgument(3), inv.getArgument(4), inv.getArgument(5)));
+        var controller = new PolicyController(mocked, new PolicyBulkhead(), new PolicyHygieneFleetSummary(mocked), null, view);
+        var ok = controller.insightsCsv("p1", "", "", 90, mock(jakarta.servlet.http.HttpServletRequest.class));
+        assertEquals(200, ok.getStatusCode().value());
+        var rows = lines(new String((byte[]) ok.getBody(), java.nio.charset.StandardCharsets.UTF_8));
+        var i10 = rows.stream().filter(line -> line.contains("\"I10\"")).toList();
+        assertEquals(1, i10.size());
+        assertTrue(i10.get(0).endsWith("\"SEEN\",\"2026-11-29\",\"40\""), "the three ledger cells close the I10 row: " + i10.get(0));
+        verify(view).rulesForPolicy(eq("p1"), eq(List.of("r3")));
+        for (String line : rows) if (!line.contains("\"I10\"") && !line.startsWith("Insight id")) assertTrue(line.endsWith("\"\",\"\",\"\""), "empty ledger cells: " + line);
     }
     @Test void anUnsupportedPackageAnswersTheHeaderRowOnly() {
         for (String vendor : List.of("ASA", "FGT")) {
