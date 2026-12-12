@@ -954,6 +954,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__run_checks_table",
+      "category": "engineering",
+      "title": "Failover run view: compact check / before / after / result table (CP failover contract section 6)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
+      "note": ""
     }
   ]
 }
