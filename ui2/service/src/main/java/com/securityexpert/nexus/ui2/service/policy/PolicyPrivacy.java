@@ -130,6 +130,8 @@ public final class PolicyPrivacy {
                     else if (field.equals("reason")) out.put(field, objectUsageReason(text));
                     else out.put(field, mask(v, field, names, ips));
                 }
+                // The counter of an I11 read from the usage ledger names its evidence source by this one closed word, not a source device name.
+                else if (field.equals("source") && "ledger".equals(v) && map.containsKey("minNotSeenCoveredDays")) out.put(field, "ledger");
                 else if (field.equals("reason") && map.containsKey("crossedRules") && v instanceof String text)
                     out.put(field, PolicyProposal.BUDGET.equals(text) ? text : "UNKNOWN");
                 else out.put(field, mask(v, field, names, ips));
