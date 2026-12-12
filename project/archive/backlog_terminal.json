@@ -1044,6 +1044,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__cluster_logs_tab_findings",
+      "category": "engineering",
+      "title": "Log detection: the cluster pane Logs tab shows the selected member's findings; the Devices chip separates sources not analysed from real UNKNOWN",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

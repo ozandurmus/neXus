@@ -1,6 +1,6 @@
 import type { LogFindingChipData } from "../../auth/adminApi";
 import { StatusChip } from "../../ui-kit/M3Widgets";
-import { chipLabel, chipTone, coverageLine } from "./logFindingsModel";
+import { chipCoverageText, chipLabel, chipTone } from "./logFindingsModel";
 
 /**
  * The log chip of one device (design section 9): the worst open finding and its count, or the coverage state when there is
@@ -9,7 +9,7 @@ import { chipLabel, chipTone, coverageLine } from "./logFindingsModel";
 export function LogFindingChip({ chip }: { readonly chip: LogFindingChipData }) {
   return (
     <span data-testid="log-finding-chip" data-state={chip.state}>
-      <StatusChip tone={chipTone(chip)} label={chipLabel(chip)} dense title={`${chip.text}. ${coverageLine(chip.coverage)}.`} />
+      <StatusChip tone={chipTone(chip)} label={chipLabel(chip)} dense title={`${chip.text}. ${chipCoverageText(chip.coverage)}.`} />
     </span>
   );
 }

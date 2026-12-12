@@ -456,6 +456,18 @@ describe("LogFindingChip and chipFromAnswers", () => {
     expect(screen.getByText("UNKNOWN")).toBeTruthy();
   });
 
+  it("says in the tooltip which non-evaluated windows come from sources not analysed, and keeps the unknown tone", () => {
+    const tip = () => screen.getByTestId("log-finding-chip").querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
+    const { rerender } = render(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "UNKNOWN", severity: null, count: 0, text: "no open finding", coverage: summary(5, 2, { EVALUATED: 2, UNSUPPORTED: 3 }) })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip").querySelector("[data-pill]")?.getAttribute("data-pill")).toBe("unknown");
+    expect(tip()).toContain("2 of 5 recorded windows evaluated; 3 UNKNOWN");
+    expect(tip()).toContain("3 windows are from sources not analysed in this phase");
+    rerender(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "UNKNOWN", severity: null, count: 0, text: "no open finding", coverage: summary(5, 4, { EVALUATED: 4, GAP: 1 }) })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip").querySelector("[data-pill]")?.getAttribute("data-pill")).toBe("unknown");
+    expect(tip()).toContain("4 of 5 recorded windows evaluated; 1 UNKNOWN");
+    expect(tip()).not.toContain("not analysed");
+  });
+
   it("builds the chip from the findings and coverage answers: INFO is not counted, acknowledged findings leave the chip, higher Layer-B score wins ties", () => {
     const lowScore = finding({ finding_id: "1".repeat(32), marker_id: "hw.mce", score: { s: 0.8, r: 0.3, c: 1.0, score: 24, note: "" } });
     const highScore = finding({ finding_id: "2".repeat(32), marker_id: "hw.edac.ce", score: { s: 0.8, r: 0.73, c: 1.0, score: 58.4, note: "" } });

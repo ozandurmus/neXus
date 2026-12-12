@@ -53,7 +53,26 @@ export function coverageLine(c: LogCoverageSummary): string {
 }
 
 /** The sources layer A analyses when the server does not say (design 3.1); every other source is UNSUPPORTED until the template census. */
-const DEFAULT_ANALYSED_SOURCES: readonly string[] = ["cp_messages", "pan_system"];
+export const DEFAULT_ANALYSED_SOURCES: readonly string[] = ["cp_messages", "pan_system"];
+
+/**
+ * The chip's coverage text: `coverageLine` unchanged, then, when some recorded windows are `UNSUPPORTED` (their source is not
+ * analysed in this phase), a sentence that says how many of the non-evaluated windows those are. The chip carries no per-source
+ * rows, so the not-analysed count is the `UNSUPPORTED` state count, capped by the non-evaluated total. Those windows stay UNKNOWN
+ * (the chip tone is not changed by this wording); a non-evaluated window of an analysed source stays "UNKNOWN" only.
+ */
+export function chipCoverageText(c: LogCoverageSummary): string {
+  const base = coverageLine(c);
+  const unknown = c.windows_total - c.windows_evaluated;
+  const notAnalysed = Math.min(Math.max(0, c.by_state?.UNSUPPORTED ?? 0), Math.max(0, unknown));
+  if (notAnalysed === 0) return base;
+  const head = notAnalysed === 1
+    ? "1 window is from a source not analysed in this phase"
+    : `${notAnalysed} windows are from sources not analysed in this phase`;
+  const rest = unknown - notAnalysed;
+  const tail = rest > 0 ? `; ${rest} more ${rest === 1 ? "window is" : "windows are"} UNKNOWN in analysed sources` : "";
+  return `${base}. ${head} (analysed: ${DEFAULT_ANALYSED_SOURCES.join(", ")}), they stay UNKNOWN${tail}`;
+}
 
 /**
  * The coverage split: analysed sources against the sources not analysed in P1 (their windows are UNSUPPORTED, hence UNKNOWN).

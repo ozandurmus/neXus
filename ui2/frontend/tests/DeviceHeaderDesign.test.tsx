@@ -617,3 +617,96 @@ describe("the cluster Logs tab (F-21)", () => {
     expect(screen.queryByText("This cluster in:")).toBeNull();
   });
 });
+
+describe("the cluster Logs tab shows the selected member's log findings", () => {
+  // Masked synthetic state only; fixed date strings, and the clock is pinned (no test reads the real one).
+  const M1 = "a".repeat(32);
+  const M2 = "b".repeat(32);
+  const members: DeviceSummary[] = [
+    device({ device_id: "m-1", hostname: "FW-TANGO-04", cluster_member_ref: "CLS-ROMEO-01", ha_role: "ACTIVE" }),
+    device({ device_id: "m-2", hostname: "FW-TANGO-05", cluster_member_ref: "CLS-ROMEO-01", ha_role: "STANDBY" }),
+  ];
+  const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
+  const summary = { windows_total: 4, windows_evaluated: 4, by_state: { EVALUATED: 4 }, counts: "recorded windows" };
+  const finding = (id: string, deviceId: string, marker: string) => ({
+    finding_id: id, device_id: deviceId, source_key: "cp_messages", layer: "A", rule_id: "layer-a-severity", kind: "MARKER",
+    marker_id: marker, key_token: "", window_day: "2026-11-24", window_start: "2026-11-24T00:30:00",
+    window_end: "2026-11-24T04:54:00", time_basis: "DEVICE_LOCAL", severity: "ATTENTION", severity_rule: "WEIGHT_AT_LEAST_0_5",
+    score: { s: 0.8, r: null, c: null, score: null, note: "" }, provenance: "PROVISIONAL",
+    counts: { lines: 45, peak_bucket_lines: 10, history_days: 1, baseline_days: 0, presence_days: 0, cohort_devices: 0, prevalence_devices: 0, counts: "" },
+    chronic: false, fleet_background: false, labels: [], incident_group: "0123456789abcdef", coverage_state: "EVALUATED",
+    evidence_pointers: [], versions: { masking_rule_set: "logmask-v8", marker_list: "markers-p1-1", config: "p1-config-1", catalog: null },
+    review_state: "OPEN", review_at: null, first_raised_at: null, updated_at: null,
+  });
+  const sources = (id: string) => ({ device_id: id, collection_state: "NO_COLLECTION_YET", can_view_unmasked: false, default_page_bytes: 65536, max_page_bytes: 262144, last_job: null, sources: [] });
+
+  /** One stub for both members: `failing` lists the device ids whose findings read answers 500. */
+  function stubFindings(failing: readonly string[] = []) {
+    const fetchMock = vi.fn((url: string) => {
+      const q = new URL(url, "http://localhost");
+      const id = q.searchParams.get("device_id") ?? "";
+      if (url.includes("csrf") || url.includes("/session")) return json({ token: "t", csrf_token: "t" });
+      if (url.startsWith("/api/v2/system-logs/")) return json(sources(url.split("/")[4]));
+      if (url.startsWith("/api/v2/log-findings/coverage")) {
+        return json({ ...envelope, device_id: id, window_days: 7, summary, sources: [{ source_key: "cp_messages", ...summary }], windows: [] });
+      }
+      if (url.startsWith("/api/v2/log-findings?")) {
+        if (failing.includes(id)) return json({ error: "X" }, 500);
+        return json({ ...envelope, device_id: id, days: 7, truncated: false, findings: [id === "m-1" ? finding(M1, "m-1", "hw.edac.ce") : finding(M2, "m-2", "hw.mce")] });
+      }
+      if (url === `/api/v2/log-findings/${M1}`) {
+        return json({ ...envelope, finding: { ...finding(M1, "m-1", "hw.edac.ce"), peer: { device_ref: "peer-ref", label: "FW-TANGO-05", source: "cp_messages", marker_id: "hw.edac.ce", day: "2026-11-24", state: "COUNT", lines: 12, note: "n" } } });
+      }
+      return json({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+  /** The member device ids the findings list was asked for, in call order. */
+  const findingsRequestedFor = (m: ReturnType<typeof stubFindings>) => m.mock.calls
+    .map(([u]) => String(u)).filter((u) => u.startsWith("/api/v2/log-findings?")).map((u) => new URL(u, "http://localhost").searchParams.get("device_id"));
+
+  afterEach(() => vi.useRealTimers());
+  const pin = () => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-25T12:00:00Z")); };
+
+  it("renders the findings panel for member 1 and, after the M2 pill, requests the findings of member 2", async () => {
+    pin();
+    const m = stubFindings();
+    mount(<ClusterLogsPanel members={members} allMembers={members} vendorHint="check_point" />);
+    expect((await screen.findAllByText("hw.edac.ce")).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("log-findings-panel")).toBeInTheDocument();
+    expect(new Set(findingsRequestedFor(m))).toEqual(new Set(["m-1"]));
+    // the findings panel stands above the member's log viewer
+    const panel = screen.getByTestId("log-findings-panel");
+    expect(screen.getByRole("group", { name: "Cluster member" }).compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("group", { name: "Cluster member" })).getAllByRole("button")[1]);
+    expect((await screen.findAllByText("hw.mce")).length).toBeGreaterThan(0);
+    expect(new Set(findingsRequestedFor(m))).toEqual(new Set(["m-1", "m-2"]));
+    expect(screen.queryByText("hw.edac.ce")).toBeNull();
+    expect(m.mock.calls.some(([u]) => String(u).startsWith("/api/v2/log-findings/coverage?device_id=m-2"))).toBe(true);
+  });
+
+  it("offers the peer member line on a finding of a cluster member and reads that finding's detail", async () => {
+    pin();
+    const m = stubFindings();
+    mount(<ClusterLogsPanel members={members} allMembers={members} vendorHint="check_point" />);
+    await screen.findAllByText("hw.edac.ce");
+    fireEvent.click(screen.getByRole("button", { name: "Peer member" }));
+    const line = await screen.findByTestId("finding-peer-line");
+    expect(line.textContent).toContain("peer member FW-TANGO-05: 12 lines");
+    expect(m.mock.calls.some(([u]) => u === `/api/v2/log-findings/${M1}`)).toBe(true);
+  });
+
+  it("shows the panel's UNKNOWN state, not an empty list, for a member whose findings read fails", async () => {
+    pin();
+    stubFindings(["m-2"]);
+    mount(<ClusterLogsPanel members={members} allMembers={members} vendorHint="check_point" />);
+    await screen.findAllByText("hw.edac.ce");
+    expect(screen.queryByText("Log findings: UNKNOWN")).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "Cluster member" })).getAllByRole("button")[1]);
+    expect(await screen.findByText("Log findings: UNKNOWN")).toBeInTheDocument();
+    expect(screen.getByTestId("log-findings-panel")).toHaveTextContent("could not be read");
+    expect(screen.queryByText("hw.mce")).toBeNull();
+    expect(screen.queryByText(/No findings/)).toBeNull();
+  });
+});

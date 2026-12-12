@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
+  chipCoverageText, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
@@ -39,6 +39,31 @@ describe("log findings model", () => {
     expect(chipTone(chip({ state: "NO_FINDINGS", severity: null, count: 0 }))).toBe("ok");
     expect(chipLabel(chip({ state: "UNKNOWN", severity: null, count: 0 }))).toBe("UNKNOWN");
     expect(chipTone(chip({ state: "UNKNOWN", severity: null, count: 0 }))).toBe("unknown");
+  });
+
+  it("words the chip coverage: windows of sources not analysed are named apart from UNKNOWN windows of analysed sources", () => {
+    const by = (total: number, evaluated: number, states: Record<string, number>) => ({ ...summary(total, evaluated), by_state: states });
+    // every non-evaluated window is UNSUPPORTED: the numbers of coverageLine are unchanged, the sentence says where they come from
+    const allNotAnalysed = by(5, 2, { EVALUATED: 2, UNSUPPORTED: 3 });
+    expect(chipCoverageText(allNotAnalysed)).toContain(coverageLine(allNotAnalysed));
+    expect(chipCoverageText(allNotAnalysed)).toContain("3 windows are from sources not analysed in this phase");
+    expect(chipCoverageText(allNotAnalysed)).toContain("cp_messages, pan_system");
+    expect(chipCoverageText(allNotAnalysed)).toContain("they stay UNKNOWN");
+    expect(chipCoverageText(allNotAnalysed)).not.toMatch(/more windows? (is|are) UNKNOWN/);
+    expect(chipCoverageText(by(3, 2, { EVALUATED: 2, UNSUPPORTED: 1 }))).toContain("1 window is from a source not analysed in this phase");
+    // a real non-evaluated analysed window keeps "N UNKNOWN" and carries no not-analysed sentence
+    const analysedGap = by(5, 4, { EVALUATED: 4, GAP: 1 });
+    expect(chipCoverageText(analysedGap)).toBe("4 of 5 recorded windows evaluated; 1 UNKNOWN");
+    expect(chipCoverageText(analysedGap)).not.toContain("not analysed");
+    // both kinds: the split is said, the total is still the unchanged count
+    const mixed = by(6, 2, { EVALUATED: 2, UNSUPPORTED: 3, GAP: 1 });
+    expect(chipCoverageText(mixed)).toContain("2 of 6 recorded windows evaluated; 4 UNKNOWN");
+    expect(chipCoverageText(mixed)).toContain("3 windows are from sources not analysed in this phase");
+    expect(chipCoverageText(mixed)).toContain("1 more window is UNKNOWN in analysed sources");
+    // fully evaluated, nothing recorded, or no state breakdown: the text is the coverage line alone
+    expect(chipCoverageText(by(4, 4, { EVALUATED: 4 }))).toBe("4 of 4 recorded windows evaluated");
+    expect(chipCoverageText(summary(0, 0))).toBe("UNKNOWN: no window has been evaluated yet");
+    expect(chipCoverageText(summary(4, 3))).toBe("3 of 4 recorded windows evaluated; 1 UNKNOWN");
   });
 
   it("says what the coverage counts and names the unknown windows", () => {
