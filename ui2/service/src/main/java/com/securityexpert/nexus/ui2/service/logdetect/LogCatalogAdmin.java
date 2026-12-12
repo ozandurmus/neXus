@@ -199,7 +199,8 @@ public final class LogCatalogAdmin {
      * <p>Each row also carries what an administrator needs to tell a background template from a rare one (design section 9):
      * {@code lines_per_day} (lines divided by usable days, summed over the devices that have the template, one decimal),
      * {@code stat_devices} and {@code chronic_devices} with {@code chronic_share}, and {@code active_suppressions} (the
-     * suppressions active now whose rule key is the template id or its marker id). A figure that could not be read, or has
+     * suppressions active now whose rule key is the template id or its marker id) and {@code linked_cards} (the scenario
+     * cards derived from the template's marker, {@code card_id} and {@code name}; an empty list when none). A figure that could not be read, or has
      * nothing to divide, is {@code null} with a {@code *_state} of {@code NOT_MEASURED} (or {@code NO_BASELINE}): never 0.
      * Counts only; no log text.</p>
      */
@@ -242,6 +243,7 @@ public final class LogCatalogAdmin {
             m.put("line_count", t.lineCount());
             putStats(m, stats == null ? null : stats.get(t.templateId()), stats == null);
             putSuppressions(m, active, t);
+            m.put("linked_cards", linkedCards(t.markerId()));
             Reclassification r = last.get(t.templateId());
             m.put("reclassified", r != null);
             if (r != null) {
@@ -264,6 +266,18 @@ public final class LogCatalogAdmin {
                 + " usable days; suppressions = active ones whose rule is this template or its marker; NOT_MEASURED = not read, "
                 + "never zero");
         return Answer.ok(body);
+    }
+
+    /** The scenario cards derived from a template's marker (design section 9, linked cards): fixed ids and names, [] when none. */
+    private static List<Map<String, Object>> linkedCards(String markerId) {
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (String id : LogScenarioCards.cardsForMarker(markerId)) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("card_id", id);
+            c.put("name", LogScenarioCards.cardName(id));
+            out.add(c);
+        }
+        return out;
     }
 
     /** The per-template baseline aggregates of the version, or {@code null} when the read failed (UNKNOWN, never empty). */

@@ -103,9 +103,10 @@ final class LogTemplateCli {
     private static final Pattern ROW_START = Pattern.compile("\"template_id\"\\s*:\\s*\"(t[0-9a-f]{31})\"");
 
     /**
-     * The four catalog figures of each template row of a {@code log-templates-draft} answer (design section 9): lines per day,
-     * chronic share with its device counts, and active suppressions. A figure the service could not read prints "not measured"
-     * (a template with no baseline prints "no baseline"); it is never printed as 0. Rows are cut at each template id; the
+     * The catalog figures of each template row of a {@code log-templates-draft} answer (design section 9): lines per day,
+     * chronic share with its device counts, active suppressions, and the scenario cards its marker feeds. A figure the service
+     * could not read prints "not measured" (a template with no baseline prints "no baseline"); it is never printed as 0. A row
+     * without the {@code linked_cards} key (an older answer) prints "not reported"; an empty list prints "none". Rows are cut at each template id; the
      * stored vocabulary form may hold braces, so no object is cut by brace. Counts only, no log text.
      */
     static void printCatalogStats(String body) {
@@ -118,13 +119,26 @@ final class LogTemplateCli {
             ids.add(rows.group(1));
         }
         if (ids.isEmpty()) return;
-        System.out.println("per template: lines/day, chronic, suppressed (lines / usable days over the devices that have it; "
-                + "chronic = present on >=80 % of >=7 usable days; not measured = not read, never zero)");
+        System.out.println("per template: lines/day, chronic, suppressed, feeds cards (lines / usable days over the devices that have it; "
+                + "chronic = present on >=80 % of >=7 usable days; not measured = not read, never zero; feeds cards = scenario cards "
+                + "derived from this template's marker)");
         for (int i = 0; i < ids.size(); i++) {
             String row = body.substring(spans.get(i)[0], spans.get(i)[1]);
             System.out.println("  " + ids.get(i) + "  lines/day " + linesPerDay(row) + " | chronic " + chronic(row) + " | suppressed "
-                    + suppressed(row));
+                    + suppressed(row) + " | feeds cards " + linkedCards(row));
         }
+    }
+
+    private static final Pattern LINKED_CARDS = Pattern.compile("\"linked_cards\"\\s*:\\s*\\[([^\\]]*)\\]");
+    private static final Pattern CARD_NAME = Pattern.compile("\"name\"\\s*:\\s*\"([^\"]*)\"");
+
+    private static String linkedCards(String row) {
+        Matcher list = LINKED_CARDS.matcher(row);
+        if (!list.find()) return "not reported";
+        List<String> names = new ArrayList<>();
+        Matcher n = CARD_NAME.matcher(list.group(1));
+        while (n.find()) names.add(n.group(1));
+        return names.isEmpty() ? "none" : String.join(", ", names);
     }
 
     private static String linesPerDay(String row) {

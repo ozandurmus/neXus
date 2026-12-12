@@ -159,10 +159,12 @@ class LogTemplateCliTest {
         String json = "{\"templates\":["
                 + "{\"template_id\":\"" + bg + "\",\"template_text\":\"kernel: {<*>} [x] link is down\",\"lines_per_day\":34.3,"
                 + "\"lines_per_day_state\":\"OK\",\"stat_devices\":40,\"chronic_devices\":3,\"chronic_share\":0.075,"
-                + "\"chronic_state\":\"OK\",\"active_suppressions\":2,\"suppressions_state\":\"OK\"},"
+                + "\"chronic_state\":\"OK\",\"active_suppressions\":2,\"suppressions_state\":\"OK\","
+                + "\"linked_cards\":[{\"card_id\":\"card.memory.dimm\",\"name\":\"DIMM memory errors\"},"
+                + "{\"card_id\":\"card.disk\",\"name\":\"Disk I/O errors or read-only filesystem\"}]},"
                 + "{\"template_id\":\"" + none + "\",\"template_text\":\"service <*> restarted\",\"lines_per_day\":null,"
                 + "\"lines_per_day_state\":\"NOT_MEASURED\",\"stat_devices\":0,\"chronic_devices\":0,\"chronic_share\":null,"
-                + "\"chronic_state\":\"NO_BASELINE\",\"active_suppressions\":0,\"suppressions_state\":\"OK\"},"
+                + "\"chronic_state\":\"NO_BASELINE\",\"active_suppressions\":0,\"suppressions_state\":\"OK\",\"linked_cards\":[]},"
                 + "{\"template_id\":\"" + unread + "\",\"template_text\":\"sshd: login failed\",\"lines_per_day\":null,"
                 + "\"lines_per_day_state\":\"NOT_MEASURED\",\"stat_devices\":null,\"chronic_devices\":null,\"chronic_share\":null,"
                 + "\"chronic_state\":\"NOT_MEASURED\",\"active_suppressions\":null,\"suppressions_state\":\"NOT_MEASURED\"}]}";
@@ -186,8 +188,8 @@ class LogTemplateCliTest {
             server.stop(0);
         }
         String out = captured.toString(StandardCharsets.UTF_8);
-        assertTrue(out.contains(bg + "  lines/day 34.3 | chronic 3 of 40 devices, 8 % | suppressed 2"), out);
-        assertTrue(out.contains(none + "  lines/day not measured | chronic no baseline | suppressed 0"), out);
-        assertTrue(out.contains(unread + "  lines/day not measured | chronic not measured | suppressed not measured"), out);
+        assertTrue(out.contains(bg + "  lines/day 34.3 | chronic 3 of 40 devices, 8 % | suppressed 2 | feeds cards DIMM memory errors, Disk I/O errors or read-only filesystem"), out);
+        assertTrue(out.contains(none + "  lines/day not measured | chronic no baseline | suppressed 0 | feeds cards none"), out);
+        assertTrue(out.contains(unread + "  lines/day not measured | chronic not measured | suppressed not measured | feeds cards not reported"), out);
     }
 }

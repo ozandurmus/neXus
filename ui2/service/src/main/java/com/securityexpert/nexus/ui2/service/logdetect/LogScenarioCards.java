@@ -36,8 +36,20 @@ public final class LogScenarioCards {
     public static final String CARD_DISK = "card.disk";
     /** The reboot card is not derived yet (its corroboration line says so); its id is part of the closed notification list. */
     public static final String CARD_REBOOT_UNEXPECTED_ID = "card.reboot.unexpected";
+    static final String DIMM_NAME = "DIMM memory errors";
+    static final String DISK_NAME = "Disk I/O errors or read-only filesystem";
+    static final String M_EDAC_CE = "hw.edac.ce";
+    static final String M_EDAC_UE = "hw.edac.ue";
+    static final String M_MCE = "hw.mce";
+    static final String M_OOM = "kern.oom";
+    static final String M_FS_READONLY = "fs.readonly";
+    static final String M_IO_ERROR = "io.error";
+    /** The layer A markers {@code card.memory.dimm} reads (CE and UE trigger it; MCE and OOM are context lines). */
+    static final List<String> DIMM_MARKERS = List.of(M_EDAC_CE, M_EDAC_UE, M_MCE, M_OOM);
+    /** The layer A markers {@code card.disk} reads. */
+    static final List<String> DISK_MARKERS = List.of(M_FS_READONLY, M_IO_ERROR);
     /** The layer A markers the derivation of the cards above reads (the input of {@link #derive}). */
-    public static final List<String> INPUT_MARKERS = List.of("hw.edac.ce", "hw.edac.ue", "hw.mce", "kern.oom", "fs.readonly", "io.error");
+    public static final List<String> INPUT_MARKERS = java.util.stream.Stream.concat(DIMM_MARKERS.stream(), DISK_MARKERS.stream()).toList();
     /** No measurement record or vendor citation exists for the card (design 5): PROVISIONAL until a lane records one. */
     static final LogProvenance DIMM_PROVENANCE = LogProvenance.PROVISIONAL;
     static final LogProvenance DISK_PROVENANCE = LogProvenance.PROVISIONAL;
@@ -124,6 +136,26 @@ public final class LogScenarioCards {
     private LogScenarioCards() {
     }
 
+    /**
+     * The ids of the derived cards whose derivation reads {@code markerId}, in card order (dimm, then disk); empty for a null,
+     * blank or unread marker. {@code card.reboot.unexpected} is never listed while it is not derived. Built from the same
+     * marker constants {@link #derive} reads, so a later card cannot drift from the template catalog.
+     */
+    public static List<String> cardsForMarker(String markerId) {
+        if (markerId == null) return List.of();
+        List<String> out = new ArrayList<>();
+        if (DIMM_MARKERS.contains(markerId)) out.add(CARD_DIMM);
+        if (DISK_MARKERS.contains(markerId)) out.add(CARD_DISK);
+        return List.copyOf(out);
+    }
+
+    /** The display name of a derived card id, or null when the id is not a derived card. */
+    public static String cardName(String cardId) {
+        if (CARD_DIMM.equals(cardId)) return DIMM_NAME;
+        if (CARD_DISK.equals(cardId)) return DISK_NAME;
+        return null;
+    }
+
     /** The cards of {@code rows} (any number of devices and days, any order) with the stored provenance constants. */
     public static List<Card> derive(List<FindingRow> rows, Lookups lookups) {
         return derive(rows, lookups, DIMM_PROVENANCE, DISK_PROVENANCE);
@@ -151,14 +183,14 @@ public final class LogScenarioCards {
     // ------------------------------------------------------------ card.memory.dimm
 
     private static Optional<Card> memoryDimm(String device, LocalDate day, List<FindingRow> dayRows, Lookups lookups, LogProvenance provenance) {
-        List<FindingRow> ce = marker(dayRows, "hw.edac.ce");
-        List<FindingRow> ue = marker(dayRows, "hw.edac.ue");
+        List<FindingRow> ce = marker(dayRows, M_EDAC_CE);
+        List<FindingRow> ue = marker(dayRows, M_EDAC_UE);
         if (ce.isEmpty() && ue.isEmpty()) return Optional.empty();
-        List<FindingRow> mce = marker(dayRows, "hw.mce");
-        List<FindingRow> oom = marker(dayRows, "kern.oom");
+        List<FindingRow> mce = marker(dayRows, M_MCE);
+        List<FindingRow> oom = marker(dayRows, M_OOM);
         List<FindingRow> read = concat(ce, ue, mce, oom);
         Optional<String> unevaluated = unevaluatedCoverage(concat(ce, ue));
-        if (unevaluated.isPresent()) return Optional.of(notEvaluated(CARD_DIMM, "DIMM memory errors", device, day, provenance, read, unevaluated.get()));
+        if (unevaluated.isPresent()) return Optional.of(notEvaluated(CARD_DIMM, DIMM_NAME, device, day, provenance, read, unevaluated.get()));
 
         Map<String, Long> cePerToken = new TreeMap<>();
         for (FindingRow r : ce) cePerToken.merge(slotOrNone(r.keyToken()), r.eventCount(), Long::sum);
@@ -197,7 +229,7 @@ public final class LogScenarioCards {
 
         List<FindingRow> triggers = new ArrayList<>(ue);
         for (FindingRow r : ce) if (r.eventCount() >= CE_THRESHOLD) triggers.add(r);
-        return Optional.of(raised(CARD_DIMM, "DIMM memory errors", device, day, capped, provenance, ev, DIMM_ACTION, read, triggers));
+        return Optional.of(raised(CARD_DIMM, DIMM_NAME, device, day, capped, provenance, ev, DIMM_ACTION, read, triggers));
     }
 
     private static final String CARD_REBOOT_UNEXPECTED = "card.reboot.unexpected";
@@ -205,14 +237,14 @@ public final class LogScenarioCards {
     // ------------------------------------------------------------ card.disk
 
     private static Optional<Card> disk(String device, LocalDate day, List<FindingRow> dayRows, LogProvenance provenance) {
-        List<FindingRow> ro = marker(dayRows, "fs.readonly");
-        List<FindingRow> io = marker(dayRows, "io.error");
+        List<FindingRow> ro = marker(dayRows, M_FS_READONLY);
+        List<FindingRow> io = marker(dayRows, M_IO_ERROR);
         List<FindingRow> ioTriggers = io.stream().filter(r -> r.peakBucketCount() >= IO_PEAK_THRESHOLD).toList();
         if (ro.isEmpty() && ioTriggers.isEmpty() && !hasUnevaluated(io)) return Optional.empty();
         List<FindingRow> read = concat(ro, io);
         Optional<String> unevaluated = unevaluatedCoverage(read);
         if (unevaluated.isPresent()) {
-            return Optional.of(notEvaluated(CARD_DISK, "Disk I/O errors or read-only filesystem", device, day, provenance, read, unevaluated.get()));
+            return Optional.of(notEvaluated(CARD_DISK, DISK_NAME, device, day, provenance, read, unevaluated.get()));
         }
         if (ro.isEmpty() && ioTriggers.isEmpty()) return Optional.empty();
 
@@ -231,7 +263,7 @@ public final class LogScenarioCards {
         ev.add(new Line("Disk context", "disk context not read"));
         List<FindingRow> triggers = new ArrayList<>(ro);
         triggers.addAll(ioTriggers);
-        return Optional.of(raised(CARD_DISK, "Disk I/O errors or read-only filesystem", device, day, capped, provenance, ev, DISK_ACTION, read, triggers));
+        return Optional.of(raised(CARD_DISK, DISK_NAME, device, day, capped, provenance, ev, DISK_ACTION, read, triggers));
     }
 
     // ------------------------------------------------------------ shared
