@@ -220,4 +220,21 @@ class EventSourceLivenessTest {
         assertFalse(s.silent());
         assertFalse(s.isHealthySilence());
     }
+
+    @Test
+    void operatorWindowsMoveTheBoundariesAndTheShippedOnesReproduceTodaysStates() {
+        var hb20 = new LivenessInput(
+                true, TransportKind.RELAY_HTTPS, true, 0, null, NOW.minus(Duration.ofMinutes(20)),
+                MdsLogExporterHealth.HEALTHY, false, false, false, false);
+        assertEquals(LivenessState.HEARTBEAT_STALE, classifier.classify(hb20, NOW));
+        assertEquals(LivenessState.HEARTBEAT_STALE, classifier.classify(hb20, NOW, EventLivenessWindows.SHIPPED));
+        assertEquals(LivenessState.HEARTBEAT_OK, classifier.classify(hb20, NOW, new EventLivenessWindows(30, 5)));
+        var gap3 = new LivenessInput(
+                true, TransportKind.TLS_MUTUAL, false, 0, NOW.minus(Duration.ofMinutes(3)), null,
+                MdsLogExporterHealth.HEALTHY, false, false, false, false);
+        assertEquals(LivenessState.CONNECTED, classifier.classify(gap3, NOW));
+        assertEquals(LivenessState.DISCONNECTED, classifier.classify(gap3, NOW, new EventLivenessWindows(15, 2)));
+        assertEquals(java.time.Duration.ofMinutes(15), EventSourceLiveness.HEARTBEAT_THRESHOLD);
+        assertEquals(java.time.Duration.ofMinutes(5), EventSourceLiveness.RECONNECT_GRACE);
+    }
 }

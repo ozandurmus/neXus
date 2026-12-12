@@ -684,6 +684,12 @@ displays **two separate, orthogonal facts** per Domain / device group / device:
 | `DEGRADED` | `FLOOD_FUSE_TRIPPED`, `RATE_DROPPED`/`OVERSIZE`/`QUEUE_FULL`, `IDENTITY_PROBLEM` (`MISMATCH`/`NOT_EVALUABLE`/`AMBIGUOUS`), or confirmed `MISSED_EVENT` in last 7 days | "Event stream degraded (dropped or unmatched frames in last 7d); see source counters." |
 | `NOT_ENROLLED` | No `event_source` speaks for this unit | "Not covered by change events; collected on schedule (6h policy / 00:00 daily config)." |
 
+The two windows of the table, the relay heartbeat window (shipped 15 min) and the reconnect grace (shipped 5 min), are audited
+operator settings in the same `event_trigger_silence_setting` row (V386; heartbeat window 2 to 120 min, reconnect grace 1 to 60 min;
+Operations > Event trigger > Event trigger settings or `nexus-cli event-trigger-silence-days-set heartbeat=… grace=…`). The Sources
+table names the window that decided the state ("No heartbeat for 20 min, window 15 min"); a setting that cannot be read falls back to
+the shipped numbers and says "default in use (setting unreadable)". The 7-day `DEGRADED` lookback is not part of this setting.
+
 ### 7.2 Change-event activity & collection freshness (per Domain / DG / device, informational)
 
 - **Last change event at** (`device_event_time` as sent + Overwatch `received_at`) and **policy collected at** (with
@@ -692,7 +698,7 @@ displays **two separate, orthogonal facts** per Domain / device group / device:
 - **`NO_CHANGE_EVENTS_N_DAYS` (`N = 14`, informational only, never an alarm when liveness is `CONNECTED`/`HEARTBEAT_OK`):**
   worded strictly as *"No policy-install events received for N days"* (never *"no changes"* when liveness is
   `DISCONNECTED`, `HEARTBEAT_STALE`, or `PASSIVE_NO_HEARTBEAT`). `N` is the audited operator setting
-  `event_trigger_silence_setting` (1 to 90, shipped 14; Operations > Event trigger > Silent source notice or
+  `event_trigger_silence_setting` (1 to 90, shipped 14; Operations > Event trigger > Event trigger settings or
   `nexus-cli event-trigger-silence-days-set`), read by the one live projection and returned as `silenceThresholdDays`.
 - **Fleet coverage** on the policy overview: units with healthy live event coverage (`CONNECTED` or `HEARTBEAT_OK`) /
   total policy units per vendor.

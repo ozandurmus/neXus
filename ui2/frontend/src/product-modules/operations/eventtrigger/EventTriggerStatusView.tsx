@@ -220,6 +220,8 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                       <Stack spacing={0.5} alignItems="flex-start">
                         <StatusPill tone={liveness.tone} word={liveness.label} title={liveness.state} dense />
                         <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 320 }}>{liveness.wording}</Typography>
+                        {row.livenessWindowNote
+                          ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 320 }} data-testid="source-liveness-window">{row.livenessWindowNote}</Typography> : null}
                       </Stack>
                     </TableCell>
                     <TableCell><Timestamp at={row.lastEventAt} now={now} /></TableCell>

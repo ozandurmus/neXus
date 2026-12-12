@@ -60,6 +60,7 @@ public class EventTriggerStatusConfiguration {
                 names,
                 clock.getIfAvailable(Clock::systemUTC),
                 decisions,
-                silence::effectiveDays);
+                silence::effectiveDays,
+                silence::effectiveWindows);
     }
 }

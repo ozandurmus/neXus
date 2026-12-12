@@ -20,10 +20,13 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSilenceSett
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
- * Operations &gt; Event trigger: after how many silent days a source gets the informational notice (PO decision record
- * 2026-11-26 Q4; PO rule 2026-12-02 01:00). {@code GET} is the status route's read action (aiview masked) and says whether the
- * caller may write; {@code PUT} is {@code security_admin} only (never aiview, never a machine session), audited with the actor
- * and a reason of 8 to 500 characters. A value above 30 answers with a plain {@code warning} and never refuses. Nothing here
+ * Operations &gt; Event trigger: after how many silent days a source gets the informational notice, and the two liveness windows of
+ * an event source (relay heartbeat window, reconnect grace; V386) (PO decision record 2026-11-26 Q4; PO rule 2026-12-02 01:00).
+ * {@code GET} is the status route's read action (aiview masked; the numbers are not secret) and says whether the caller may write;
+ * when the stored setting cannot be read it answers the shipped defaults with {@code source = DEFAULT_UNREADABLE} instead of
+ * guessing silently. {@code PUT} is {@code security_admin} only (never aiview, never a machine session), audited with the actor
+ * and a reason of 8 to 500 characters; a number the body leaves out stays as stored. A value above a warning line answers with a
+ * plain {@code warning} and never refuses. Nothing here
  * starts a job or touches a device. An error carries a closed code and a fixed sentence, never the input.
  */
 @RestController
@@ -33,15 +36,24 @@ public final class EventTriggerSilenceController {
     static final String BODY_INVALID = "BODY_INVALID";
     private static final String STORE_UNAVAILABLE = "STORE_UNAVAILABLE";
 
-    private static final Map<String, String> MESSAGES = Map.of(
-            NOT_PERMITTED, "Changing the event trigger needs the Security Admin role; the aiview persona never changes it.",
-            BODY_INVALID, "The request body is not in the expected shape.",
-            Refusal.SILENCE_DAYS_NOT_A_WHOLE_NUMBER.name(), "The silence day count must be a whole number of days.",
-            Refusal.SILENCE_DAYS_BELOW_MINIMUM.name(), "The silence day count must be at least " + EventTriggerSilenceSettingsService.MIN_DAYS + " day.",
-            Refusal.SILENCE_DAYS_ABOVE_CEILING.name(), "The silence day count must be at most " + EventTriggerSilenceSettingsService.MAX_DAYS + " days.",
-            Refusal.REASON_TOO_SHORT.name(), "The reason must be at least 8 characters.",
-            Refusal.REASON_TOO_LONG.name(), "The reason must be at most 500 characters.",
-            STORE_UNAVAILABLE, "The setting store is unavailable; nothing was changed.");
+    private static final Map<String, String> MESSAGES = Map.ofEntries(
+            Map.entry(NOT_PERMITTED, "Changing the event trigger needs the Security Admin role; the aiview persona never changes it."),
+            Map.entry(BODY_INVALID, "The request body is not in the expected shape."),
+            Map.entry(Refusal.SILENCE_DAYS_NOT_A_WHOLE_NUMBER.name(), "The silence day count must be a whole number of days."),
+            Map.entry(Refusal.SILENCE_DAYS_BELOW_MINIMUM.name(), "The silence day count must be at least " + EventTriggerSilenceSettingsService.MIN_DAYS + " day."),
+            Map.entry(Refusal.SILENCE_DAYS_ABOVE_CEILING.name(), "The silence day count must be at most " + EventTriggerSilenceSettingsService.MAX_DAYS + " days."),
+            Map.entry(Refusal.NO_SETTING_GIVEN.name(), "Name at least one of the silence day count, the heartbeat window or the reconnect grace."),
+            Map.entry(Refusal.HEARTBEAT_WINDOW_NOT_A_WHOLE_NUMBER.name(), "The heartbeat window must be a whole number of minutes."),
+            Map.entry(Refusal.HEARTBEAT_WINDOW_BELOW_MINIMUM.name(), "The heartbeat window must be at least " + EventTriggerSilenceSettingsService.MIN_HEARTBEAT_MINUTES + " minutes."),
+            Map.entry(Refusal.HEARTBEAT_WINDOW_ABOVE_CEILING.name(), "The heartbeat window must be at most " + EventTriggerSilenceSettingsService.MAX_HEARTBEAT_MINUTES + " minutes."),
+            Map.entry(Refusal.RECONNECT_GRACE_NOT_A_WHOLE_NUMBER.name(), "The reconnect grace must be a whole number of minutes."),
+            Map.entry(Refusal.RECONNECT_GRACE_BELOW_MINIMUM.name(), "The reconnect grace must be at least " + EventTriggerSilenceSettingsService.MIN_GRACE_MINUTES + " minute."),
+            Map.entry(Refusal.RECONNECT_GRACE_ABOVE_CEILING.name(), "The reconnect grace must be at most " + EventTriggerSilenceSettingsService.MAX_GRACE_MINUTES + " minutes."),
+            Map.entry(Refusal.REASON_TOO_SHORT.name(), "The reason must be at least 8 characters."),
+            Map.entry(Refusal.REASON_TOO_LONG.name(), "The reason must be at most 500 characters."),
+            Map.entry(STORE_UNAVAILABLE, "The setting store is unavailable; nothing was changed."));
+
+    private static final java.util.Set<String> SETTING_KEYS = java.util.Set.of("silence_days", "heartbeat_window_minutes", "reconnect_grace_minutes");
 
     private final EventTriggerSilenceSettingsService settings;
     private final EventTriggerWriteGuard guard;
@@ -57,7 +69,8 @@ public final class EventTriggerSilenceController {
         try {
             silence = settings.read();
         } catch (RuntimeException unreadable) {
-            return error(HttpStatus.SERVICE_UNAVAILABLE, STORE_UNAVAILABLE);
+            // The status read uses the shipped defaults when the setting cannot be read; the screen says so (source DEFAULT_UNREADABLE).
+            silence = SilenceDays.unreadableDefault();
         }
         return ok(body(silence, guard.mayWrite(request, ActionRegistry.EVENT_TRIGGER_SILENCE_SET), null, null));
     }
@@ -67,16 +80,22 @@ public final class EventTriggerSilenceController {
         if (!guard.mayWrite(request, ActionRegistry.EVENT_TRIGGER_SILENCE_SET)) {
             return error(HttpStatus.FORBIDDEN, NOT_PERMITTED);
         }
-        if (body == null || !body.keySet().stream().allMatch(key -> key.equals("silence_days") || key.equals("reason"))
+        if (body == null || !body.keySet().stream().allMatch(key -> SETTING_KEYS.contains(key) || key.equals("reason"))
                 || !(body.get("reason") == null || body.get("reason") instanceof String)) {
             return error(HttpStatus.BAD_REQUEST, BODY_INVALID);
         }
-        Result result = settings.set(EventTriggerWriteGuard.actor(request), body.get("silence_days"), (String) body.get("reason"));
+        Result result = settings.set(EventTriggerWriteGuard.actor(request), input(body, "silence_days"),
+                input(body, "heartbeat_window_minutes"), input(body, "reconnect_grace_minutes"), (String) body.get("reason"));
         if (!result.ok()) {
             return error(result.refusal() == Refusal.STORE_UNAVAILABLE ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_REQUEST,
                     result.refusal().name());
         }
         return ok(body(result.silence(), true, result.changed(), result.warning()));
+    }
+
+    /** A number the body names (even as null, which is then refused), or {@link EventTriggerSilenceSettingsService#ABSENT}. */
+    private static Object input(Map<String, Object> body, String key) {
+        return body.containsKey(key) ? body.get(key) : EventTriggerSilenceSettingsService.ABSENT;
     }
 
     private static Map<String, Object> body(SilenceDays silence, boolean mayWrite, Boolean changed, String warning) {
@@ -86,6 +105,16 @@ public final class EventTriggerSilenceController {
         inner.put("min", EventTriggerSilenceSettingsService.MIN_DAYS);
         inner.put("max", EventTriggerSilenceSettingsService.MAX_DAYS);
         inner.put("warn_above", EventTriggerSilenceSettingsService.WARN_ABOVE_DAYS);
+        inner.put("heartbeat_window_minutes", silence.heartbeatWindowMinutes());
+        inner.put("heartbeat_window_default", EventTriggerSilenceSettingsService.DEFAULT_HEARTBEAT_MINUTES);
+        inner.put("heartbeat_window_min", EventTriggerSilenceSettingsService.MIN_HEARTBEAT_MINUTES);
+        inner.put("heartbeat_window_max", EventTriggerSilenceSettingsService.MAX_HEARTBEAT_MINUTES);
+        inner.put("heartbeat_window_warn_above", EventTriggerSilenceSettingsService.WARN_ABOVE_HEARTBEAT_MINUTES);
+        inner.put("reconnect_grace_minutes", silence.reconnectGraceMinutes());
+        inner.put("reconnect_grace_default", EventTriggerSilenceSettingsService.DEFAULT_GRACE_MINUTES);
+        inner.put("reconnect_grace_min", EventTriggerSilenceSettingsService.MIN_GRACE_MINUTES);
+        inner.put("reconnect_grace_max", EventTriggerSilenceSettingsService.MAX_GRACE_MINUTES);
+        inner.put("reconnect_grace_warn_above", EventTriggerSilenceSettingsService.WARN_ABOVE_GRACE_MINUTES);
         inner.put("source", silence.source().name());
         inner.put("updated_at", silence.updatedAt() == null ? null : silence.updatedAt().toString());
         inner.put("may_write", mayWrite);

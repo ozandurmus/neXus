@@ -157,4 +157,81 @@ class EventTriggerSilenceSettingsServiceTest {
         assertEquals(Refusal.STORE_UNAVAILABLE, service.set("actor-synthetic", 10, REASON).refusal());
         assertEquals(List.of(), store.writes);
     }
+
+    @Test
+    void withoutAStoredRowTheLivenessWindowsAreFifteenAndFiveMinutes() {
+        var effective = service.effectiveWindows();
+        assertEquals(new com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows(15, 5), effective.windows());
+        assertFalse(effective.settingUnreadable());
+        var read = service.read();
+        assertEquals(15, read.heartbeatWindowMinutes());
+        assertEquals(5, read.reconnectGraceMinutes());
+    }
+
+    @Test
+    void theWindowBoundsAreTwoToOneTwentyAndOneToSixtyWithClosedWords() {
+        assertEquals(Refusal.HEARTBEAT_WINDOW_BELOW_MINIMUM, service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 1, EventTriggerSilenceSettingsService.ABSENT, REASON).refusal());
+        assertEquals(Refusal.HEARTBEAT_WINDOW_ABOVE_CEILING, service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 121, EventTriggerSilenceSettingsService.ABSENT, REASON).refusal());
+        assertEquals(Refusal.HEARTBEAT_WINDOW_NOT_A_WHOLE_NUMBER, service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, "soon", EventTriggerSilenceSettingsService.ABSENT, REASON).refusal());
+        assertEquals(Refusal.RECONNECT_GRACE_BELOW_MINIMUM, service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, EventTriggerSilenceSettingsService.ABSENT, 0, REASON).refusal());
+        assertEquals(Refusal.RECONNECT_GRACE_ABOVE_CEILING, service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, EventTriggerSilenceSettingsService.ABSENT, 61, REASON).refusal());
+        assertEquals(Refusal.RECONNECT_GRACE_NOT_A_WHOLE_NUMBER, service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, EventTriggerSilenceSettingsService.ABSENT, 2.5, REASON).refusal());
+        assertEquals(Refusal.NO_SETTING_GIVEN, service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, EventTriggerSilenceSettingsService.ABSENT, EventTriggerSilenceSettingsService.ABSENT, REASON).refusal());
+        assertEquals(List.of(), store.writes, "a refused write is never audited");
+        assertTrue(service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 2, 60, REASON).ok());
+        assertTrue(service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 120, 1, REASON).ok());
+        assertEquals(List.of("14/2/60", "14/120/1"), store.numbers);
+    }
+
+    @Test
+    void aWriteNamingOneNumberKeepsTheOthersAsStored() {
+        store.row = new SettingRow(21, 45, 10, REASON, "actor-synthetic", NOW);
+        Result days = service.set("actor-synthetic", 30, REASON);
+        assertTrue(days.changed());
+        assertEquals(List.of("30/45/10"), store.numbers);
+        Result grace = service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, EventTriggerSilenceSettingsService.ABSENT, 3, REASON);
+        assertTrue(grace.changed());
+        assertEquals(List.of("30/45/10", "30/45/3"), store.numbers);
+        Result same = service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 45, EventTriggerSilenceSettingsService.ABSENT, REASON);
+        assertFalse(same.changed(), "the stored number again is a no-op");
+        assertEquals(2, store.writes.size());
+    }
+
+    @Test
+    void aLongWindowWarnsAndStores() {
+        Result result = service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 61, 31, REASON);
+        assertTrue(result.ok());
+        assertTrue(result.changed());
+        assertTrue(result.warning().contains(EventTriggerSilenceSettingsService.LONG_HEARTBEAT_WARNING), result.warning());
+        assertTrue(result.warning().contains(EventTriggerSilenceSettingsService.LONG_GRACE_WARNING), result.warning());
+        Result atTheLine = service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 60, 30, REASON);
+        assertNull(atTheLine.warning(), "60 and 30 are not above the lines");
+    }
+
+    @Test
+    void theEffectiveWindowsAreCachedAndAWriteRefreshesThem() {
+        store.row = new SettingRow(14, 30, 2, REASON, "actor-synthetic", NOW);
+        assertEquals(30, service.effectiveWindows().windows().heartbeatMinutes());
+        store.row = new SettingRow(14, 40, 2, REASON, "actor-synthetic", NOW);
+        clock.instant = NOW.plusSeconds(59);
+        assertEquals(30, service.effectiveWindows().windows().heartbeatMinutes(), "inside the cache window");
+        clock.instant = NOW.plusSeconds(60);
+        assertEquals(40, service.effectiveWindows().windows().heartbeatMinutes());
+        assertTrue(service.set("actor-synthetic", EventTriggerSilenceSettingsService.ABSENT, 50, EventTriggerSilenceSettingsService.ABSENT, REASON).changed());
+        assertEquals(50, service.effectiveWindows().windows().heartbeatMinutes(), "this pod follows its own write at once");
+    }
+
+    @Test
+    void anUnreadableSettingGivesTheShippedWindowsAndSaysSoNeverASilentGuess() {
+        store.row = new SettingRow(14, 30, 2, REASON, "actor-synthetic", NOW);
+        store.failReads = true;
+        var effective = service.effectiveWindows();
+        assertEquals(15, effective.windows().heartbeatMinutes());
+        assertEquals(5, effective.windows().reconnectGraceMinutes());
+        assertTrue(effective.settingUnreadable());
+        store.failReads = false;
+        var back = service.effectiveWindows();
+        assertEquals(30, back.windows().heartbeatMinutes(), "the failure was not remembered");
+        assertFalse(back.settingUnreadable());
+    }
 }

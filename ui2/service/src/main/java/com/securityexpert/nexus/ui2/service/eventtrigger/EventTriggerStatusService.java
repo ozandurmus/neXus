@@ -65,6 +65,7 @@ public final class EventTriggerStatusService {
     private final Clock clock;
     private final EventTriggerDecisionLog decisions;
     private final IntSupplier silenceDays;
+    private final Supplier<EffectiveLivenessWindows> livenessWindows;
 
     public EventTriggerStatusService(
             Supplier<SettingsSnapshot> settings,
@@ -95,6 +96,23 @@ public final class EventTriggerStatusService {
             Clock clock,
             EventTriggerDecisionLog decisions,
             IntSupplier silenceDays) {
+        this(settings, source, pseudonymizer, clock, decisions, silenceDays, () -> EffectiveLivenessWindows.SHIPPED);
+    }
+
+    /**
+     * @param livenessWindows the relay heartbeat window and reconnect grace of the source liveness
+     *                        ({@code EventTriggerSilenceSettingsService::effectiveWindows}); it never throws and falls back to the
+     *                        shipped 15 and 5 minutes, saying so, so the status read never depends on it
+     */
+    public EventTriggerStatusService(
+            Supplier<SettingsSnapshot> settings,
+            EventTriggerStatusSource source,
+            TopologyNamePseudonymizer pseudonymizer,
+            Clock clock,
+            EventTriggerDecisionLog decisions,
+            IntSupplier silenceDays,
+            Supplier<EffectiveLivenessWindows> livenessWindows) {
+        this.livenessWindows = Objects.requireNonNull(livenessWindows, "livenessWindows");
         this.silenceDays = Objects.requireNonNull(silenceDays, "silenceDays");
         this.decisions = decisions;
         this.settings = settings;
@@ -182,9 +200,10 @@ public final class EventTriggerStatusService {
         boolean configured = sourceStatusAvailable && (!sources.isEmpty() || !units.isEmpty());
         String emptyState = sourceStatusAvailable && !configured ? NO_EVENT_SOURCE_MESSAGE : null;
 
+        EffectiveLivenessWindows windows = windowsNow();
         List<SourceRow> sourceRows = new ArrayList<>(sources.size());
         for (SourceStatus status : sources) {
-            sourceRows.add(toSourceRow(status, now, masked));
+            sourceRows.add(toSourceRow(status, now, masked, windows));
         }
         sourceRows.sort(Comparator.comparing(SourceRow::livenessHealthy)
                 .thenComparing(SourceRow::sourceRef));
@@ -275,7 +294,7 @@ public final class EventTriggerStatusService {
         try {
             for (SourceStatus status : nullToEmpty(source.sources())) {
                 if (status.sourceId().equals(sourceId)) {
-                    return Optional.of(toSourceRow(status, clock.instant(), masked));
+                    return Optional.of(toSourceRow(status, clock.instant(), masked, windowsNow()));
                 }
             }
         } catch (RuntimeException unreadable) {
@@ -294,8 +313,8 @@ public final class EventTriggerStatusService {
         }
     }
 
-    private SourceRow toSourceRow(SourceStatus status, Instant now, boolean masked) {
-        String liveness = EventSourceLiveness.derive(status, now);
+    private SourceRow toSourceRow(SourceStatus status, Instant now, boolean masked, EffectiveLivenessWindows windows) {
+        String liveness = EventSourceLiveness.derive(status, now, windows.windows());
         return new SourceRow(
                 sourceRef(status.sourceId(), masked),
                 vendorOrUnknown(status.vendor()),
@@ -307,7 +326,22 @@ public final class EventTriggerStatusService {
                 maskLabel(status.domainLabel(), masked),
                 status.countsSinceStart(),
                 status.durable() == null ? null : status.durable().eventsStored24h(),
-                toScope(status.durable()));
+                toScope(status.durable()),
+                EventSourceLiveness.windowNote(status, now, windows.windows(), windows.settingUnreadable()));
+    }
+
+    /** The stored liveness windows; the shipped default, flagged unreadable, when they cannot be read, so a settings failure never breaks the status read. */
+    private EffectiveLivenessWindows windowsNow() {
+        try {
+            EffectiveLivenessWindows windows = livenessWindows.get();
+            if (windows != null) {
+                return windows;
+            }
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] liveness windows unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); the shipped values apply");
+        }
+        return new EffectiveLivenessWindows(com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows.SHIPPED, true);
     }
 
     /** The Transport cell: the source's display word when it carries one, else the enrolled transport token, else UNKNOWN. */

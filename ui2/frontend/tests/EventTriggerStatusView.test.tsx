@@ -277,3 +277,32 @@ describe("Operations > Event trigger", () => {
     await waitFor(() => expect(screen.getByText("Event trigger status is unavailable")).toBeInTheDocument());
   });
 });
+
+describe("Sources table liveness window", () => {
+  it("names the window that decided the state, with the age of its evidence, and prints nothing where no window applies", async () => {
+    stubStatus(status({
+      sources: [
+        { sourceRef: "EVSRC-0A1B2C3D4E", vendor: "checkpoint", transport: "RELAY_HTTPS", livenessState: "HEARTBEAT_STALE", livenessHealthy: false,
+          lastEventAt: "2026-12-01T11:55:00Z", lastHeartbeatAt: "2026-12-01T11:40:00Z", livenessWindowNote: "No heartbeat for 20 min, window 15 min" },
+        { sourceRef: "EVSRC-1A2B3C4D5E", vendor: "checkpoint", transport: "UDP", livenessState: "PASSIVE_NO_HEARTBEAT", livenessHealthy: false,
+          lastEventAt: "2026-12-01T11:55:00Z", lastHeartbeatAt: null, livenessWindowNote: null },
+      ],
+    }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    const notes = await screen.findAllByTestId("source-liveness-window");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toHaveTextContent("No heartbeat for 20 min, window 15 min");
+  });
+
+  it("says that the shipped default is in use when the server could not read the setting", async () => {
+    stubStatus(status({
+      sources: [
+        { sourceRef: "EVSRC-0A1B2C3D4E", vendor: "checkpoint", transport: "RELAY_HTTPS", livenessState: "HEARTBEAT_STALE", livenessHealthy: false,
+          lastEventAt: "2026-12-01T11:55:00Z", lastHeartbeatAt: "2026-12-01T11:40:00Z",
+          livenessWindowNote: "No heartbeat for 20 min, window 15 min; default in use (setting unreadable)" },
+      ],
+    }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(await screen.findByTestId("source-liveness-window")).toHaveTextContent("default in use (setting unreadable)");
+  });
+});

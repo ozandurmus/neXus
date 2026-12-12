@@ -361,4 +361,37 @@ class EventTriggerStatusServiceTest {
 
         assertThat(service(() -> ALL_ON, EventTriggerStatusSource.none()).status(true).decisionOutcomes()).isNull();
     }
+
+    private static SourceStatus relayHeartbeat(String id, Duration age) {
+        return new SourceStatus(id, "checkpoint", Transport.RELAY_HTTPS, null, null, true, NOW.minus(age),
+                ExporterHealth.NOT_MONITORED, false, NOW.minus(Duration.ofMinutes(3)));
+    }
+
+    private EventTriggerStatusService withWindows(EventTriggerStatusSource source, Supplier<EffectiveLivenessWindows> windows) {
+        return new EventTriggerStatusService(() -> ALL_ON, source, pseudonymizer, CLOCK, null, () -> 14, windows);
+    }
+
+    @Test
+    void theSourcesTableStateFollowsTheStoredWindowsAndNamesTheNumberInUse() {
+        var source = fake(List.of(relayHeartbeat("src-1", Duration.ofMinutes(20))), List.of(), Optional.empty());
+        var shipped = service(() -> ALL_ON, source).status(false).sources().get(0);
+        assertThat(shipped.livenessState()).isEqualTo("HEARTBEAT_STALE");
+        assertThat(shipped.livenessWindowNote()).isEqualTo("No heartbeat for 20 min, window 15 min");
+        var widened = withWindows(source, () -> new EffectiveLivenessWindows(
+                new com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows(30, 5), false)).status(false).sources().get(0);
+        assertThat(widened.livenessState()).isEqualTo("HEARTBEAT_OK");
+        assertThat(widened.livenessHealthy()).isTrue();
+        assertThat(widened.livenessWindowNote()).isEqualTo("Last heartbeat 20 min ago, window 30 min");
+    }
+
+    @Test
+    void anUnreadableWindowSettingUsesTheShippedWindowsAndTheRowSaysSo() {
+        var source = fake(List.of(relayHeartbeat("src-1", Duration.ofMinutes(20))), List.of(), Optional.empty());
+        var row = withWindows(source, () -> { throw new IllegalStateException("store down"); }).status(false).sources().get(0);
+        assertThat(row.livenessState()).isEqualTo("HEARTBEAT_STALE");
+        assertThat(row.livenessWindowNote()).isEqualTo("No heartbeat for 20 min, window 15 min; default in use (setting unreadable)");
+        var flagged = withWindows(source, () -> new EffectiveLivenessWindows(
+                com.securityexpert.nexus.ui2.platform.eventtrigger.EventLivenessWindows.SHIPPED, true)).status(true).sources().get(0);
+        assertThat(flagged.livenessWindowNote()).endsWith("default in use (setting unreadable)");
+    }
 }

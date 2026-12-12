@@ -141,7 +141,7 @@ public final class ActionRegistry {
     public static final String EVENT_TRIGGER_TIMING_SET = "event_trigger_timing_set";
     /** Event trigger (PO rule 2026-12-02 01:00): sets how many days the hourly receiver counters are kept, 14 to 90 ({@code PUT /api/v2/event-trigger/counter-retention}); security_admin, audited, never aiview. */
     public static final String EVENT_TRIGGER_COUNTER_RETENTION_SET = "event_trigger_counter_retention_set";
-    /** Event trigger (PO decision record 2026-11-26 Q4, PO rule 2026-12-02 01:00): sets after how many silent days the status shows its informational notice, 1 to 90 ({@code PUT /api/v2/event-trigger/silence-days}); security_admin, audited, never aiview. */
+    /** Event trigger (PO decision record 2026-11-26 Q4, PO rule 2026-12-02 01:00): sets after how many silent days the status shows its informational notice, 1 to 90, and (V386) the relay heartbeat window and the reconnect grace of the source liveness ({@code PUT /api/v2/event-trigger/silence-days}); security_admin, audited, never aiview. */
     public static final String EVENT_TRIGGER_SILENCE_SET = "event_trigger_silence_set";
     /** Log detection engine (design section 6.2 item 5): draws the stratified review sample of findings; security_admin, audited, never aiview. */
     public static final String LOG_REVIEW_SAMPLE_DRAW = "log_review_sample_draw";

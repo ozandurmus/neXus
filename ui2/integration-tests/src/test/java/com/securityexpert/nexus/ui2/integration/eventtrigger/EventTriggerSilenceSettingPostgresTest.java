@@ -20,9 +20,9 @@ import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSilenceSettingRepository;
 
 /**
- * The silent-source notice setting (V380) on PostgreSQL: the singleton table refuses 0 and 91 days and a second row, the column
- * default is 14, a write is audited with the days in full and the reason and the actor redacted, and the migration file is
- * repeatable.
+ * The silent-source notice setting (V380) and the two liveness windows (V386) on PostgreSQL: the singleton table refuses 0 and 91
+ * days and a second row, the column defaults are 14 days, 15 and 5 minutes, the windows refuse 1 / 121 and 0 / 61 minutes, a write
+ * is audited with the numbers in full and the reason and the actor redacted, and both migration files are repeatable.
  */
 class EventTriggerSilenceSettingPostgresTest {
 
@@ -80,12 +80,15 @@ class EventTriggerSilenceSettingPostgresTest {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_silence_setting_audit")) {
             var repository = new JooqEventTriggerSilenceSettingRepository(transactions(fixture));
             assertEquals(Optional.empty(), repository.read(), "no row = the default");
-            var stored = repository.writeSilenceDays(ADMIN, 37, REASON);
+            var stored = repository.write(ADMIN, 37, 30, 2, REASON);
             assertEquals(37, stored.silenceDays());
+            assertEquals(30, stored.heartbeatWindowMinutes());
+            assertEquals(2, stored.reconnectGraceMinutes());
             assertEquals(ADMIN, stored.updatedBy());
             assertEquals(REASON, stored.reason());
             assertEquals(37, repository.read().orElseThrow().silenceDays());
-            assertEquals(5, repository.writeSilenceDays(ADMIN, 5, REASON).silenceDays());
+            assertEquals(30, repository.read().orElseThrow().heartbeatWindowMinutes());
+            assertEquals(5, repository.write(ADMIN, 5, 30, 2, REASON).silenceDays());
 
             try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement();
                     ResultSet rows = st.executeQuery("select operation, coalesce(before_state::text, ''), coalesce(after_state::text, ''), action_id "
@@ -100,9 +103,65 @@ class EventTriggerSilenceSettingPostgresTest {
                     if (seen == 1) {
                         assertEquals("INSERT", rows.getString(1));
                         assertTrue(state.contains("37"), "the number of days is audited in full: " + state);
+                        assertTrue(state.contains("heartbeat_window_minutes") && state.contains("30"),
+                                "the heartbeat window is audited in full: " + state);
+                        assertTrue(state.contains("reconnect_grace_minutes"), "the reconnect grace is audited: " + state);
                     }
                 }
                 assertEquals(2, seen, "one audit row per write");
+            }
+        }
+    }
+
+    @Test
+    void theLivenessWindowsDefaultToFifteenAndFiveMinutesAndRefuseValuesOutsideTheEngineeringRange() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_liveness_window_checks")) {
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute("SET LOCAL app.actor_fingerprint = 'fixture'");
+                st.execute("SET LOCAL app.action_id = 'fixture.liveness_window_setting'");
+                assertTrue(accepted(st, "insert into event_trigger_silence_setting(reason, updated_by) values ('fixture: the column defaults', 'f')"));
+                try (ResultSet row = st.executeQuery("select heartbeat_window_minutes, reconnect_grace_minutes from event_trigger_silence_setting")) {
+                    assertTrue(row.next());
+                    assertEquals(15, row.getInt(1), "the heartbeat window default is the shipped 15");
+                    assertEquals(5, row.getInt(2), "the reconnect grace default is the shipped 5");
+                }
+                assertFalse(accepted(st, "update event_trigger_silence_setting set heartbeat_window_minutes = 1"));
+                assertFalse(accepted(st, "update event_trigger_silence_setting set heartbeat_window_minutes = 121"));
+                assertFalse(accepted(st, "update event_trigger_silence_setting set heartbeat_window_minutes = NULL"));
+                assertFalse(accepted(st, "update event_trigger_silence_setting set reconnect_grace_minutes = 0"));
+                assertFalse(accepted(st, "update event_trigger_silence_setting set reconnect_grace_minutes = 61"));
+                assertFalse(accepted(st, "update event_trigger_silence_setting set reconnect_grace_minutes = NULL"));
+                assertTrue(accepted(st, "update event_trigger_silence_setting set heartbeat_window_minutes = 2, reconnect_grace_minutes = 1"));
+                assertTrue(accepted(st, "update event_trigger_silence_setting set heartbeat_window_minutes = 120, reconnect_grace_minutes = 60"));
+                db.rollback();
+            }
+        }
+    }
+
+    @Test
+    void aSilenceDaysOnlyWriteOfTheRowKeepsTheStoredWindows() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_liveness_window_keep")) {
+            var repository = new JooqEventTriggerSilenceSettingRepository(transactions(fixture));
+            var first = repository.write(ADMIN, 14, 15, 5, REASON);
+            assertEquals(15, first.heartbeatWindowMinutes());
+            var second = repository.write(ADMIN, 20, 45, 10, REASON);
+            assertEquals(20, second.silenceDays());
+            assertEquals(45, second.heartbeatWindowMinutes());
+            assertEquals(10, second.reconnectGraceMinutes());
+            assertEquals(second, repository.read().orElseThrow());
+        }
+    }
+
+    @Test
+    void theLivenessWindowMigrationRunsTwiceInOneRolledBackTransaction() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("event_trigger_liveness_window_twice")) {
+            String sql = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V386__event_trigger_liveness_window_settings.sql"));
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute(sql);
+                st.execute(sql);
+                db.rollback();
             }
         }
     }
