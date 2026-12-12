@@ -1,4 +1,4 @@
-import { readinessReasonLabel, requestFailure } from "../../../ui-kit/presenters";
+import { failoverRefusalLabel, readinessReasonLabel, requestFailure } from "../../../ui-kit/presenters";
 import type { CpFailoverOperation, CpFailoverRunDetail, CpFailoverState, CpFailoverUnit } from "../../../auth/adminApi";
 
 export const activeStates: CpFailoverState[] = ["PLANNED", "PRECHECK", "FAILING_OVER", "SWITCHED", "POSTCHECK", "RETURNING"];
@@ -8,7 +8,8 @@ export function runStep(state: CpFailoverState, step: string): number {
   return ({ PLANNED: 0, PRECHECK: 0, FAILING_OVER: 1, SWITCHED: 2, POSTCHECK: 3, RETURNING: 4, DONE: 6 } as Record<string, number>)[current] ?? 0;
 }
 /** The server's reason for a refused request: its `code`, else its `error` (ACTION_MAPPING_REQUIRED, ACTION_REFUSED ...
- * bodies carry only `error`), with the HTTP status; never a bare "Request failed". */
+ * bodies carry only `error`), with the HTTP status; never a bare "Request failed". A code the screen has words for is read in
+ * words with the code and status beside them. */
 export const errorText = (error: unknown) => {
   const failure = error as { status?: number; body?: { code?: string; error?: string; message?: string } } | null | undefined;
   const body = failure?.body;
@@ -19,6 +20,12 @@ export const errorText = (error: unknown) => {
   // A VSX chassis refusal (mode, sequence, per-VS readiness) is read in words first; the code and HTTP status stay beside it.
   const code = body?.code ?? body?.error;
   if (code && CHASSIS_CODE.test(code)) return `${readinessReasonLabel(code)} (${requestFailure(failure)})`;
+  // Any other refusal with words reads `<words> (<CODE>, HTTP n)`; a code with none keeps `CODE (HTTP n)`, never a guessed sentence.
+  const words = failoverRefusalLabel(code);
+  if (code && words) {
+    const status = typeof failure?.status === "number" && failure.status > 0 ? `, HTTP ${failure.status}` : "";
+    return `${words} (${code}${status})`;
+  }
   return requestFailure(failure);
 };
 const CHASSIS_CODE = /^(VSX_|VIRTUAL_SYSTEM_|SEQUENCE_|VS_RUN_|CHASSIS_RUN_)/;

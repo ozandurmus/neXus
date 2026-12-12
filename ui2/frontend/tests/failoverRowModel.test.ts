@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck, ReadinessMember } from "../src/auth/adminApi";
 import { haReadinessItems } from "../src/product-modules/operations/HaReadinessList";
-import { allVirtualSystemsLabel, chassisRollup, incidentsUnreadableRow, failoverButtonLabel, groupChecks, readyBreakdownLine, reasonLine, rowState, segmentCounts, segmentFromReadiness, splitSummary } from "../src/product-modules/operations/failover/failoverRowModel";
+import { allVirtualSystemsLabel, chassisRollup, incidentsUnreadableRow, failoverButtonLabel, failoverOutcomeCodeWord, groupChecks, readyBreakdownLine, reasonLine, rowState, segmentCounts, segmentFromReadiness, splitSummary } from "../src/product-modules/operations/failover/failoverRowModel";
 
 const AT = "2026-11-20T09:00:00Z";
 const members: ReadinessMember[] = [
@@ -242,5 +242,17 @@ describe("groupChecks", () => {
     expect(blocker.cells.map(c => c.memberLabel)).toEqual(["FW-ROMEO-01", "FW-ROMEO-02"]);
     expect(blocker.cells[0].role).toBe("active");
     expect(groups.passed.every(e => e.same)).toBe(true);
+  });
+});
+
+describe("failoverOutcomeCodeWord for the newly worded stop codes", () => {
+  it.each(["ADMISSION_UNAVAILABLE", "PRECHECK_UNAVAILABLE", "PRE_CONTACT_RECORD_FAILED", "PRE_CONTACT_UNCERTAIN", "ATTEMPT_RECORD_FAILED", "ENDPOINT_MISSING",
+    "IDENTITY_NOT_VERIFIED", "COMMAND_GATE_MISMATCH", "AUTH_UNAVAILABLE", "FLEET_MUTATION_ACTIVE", "UNRESOLVED_DISPATCH"])("%s reads in words", code => {
+    const words = failoverOutcomeCodeWord(code);
+    expect(words).not.toBeNull();
+    expect(words).not.toBe(code);
+  });
+  it("an unlabelled code has no words, so the caller keeps it apart", () => {
+    expect(failoverOutcomeCodeWord("ODD_NEW_CODE")).toBeNull();
   });
 });

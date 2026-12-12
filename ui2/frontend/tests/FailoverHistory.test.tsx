@@ -210,3 +210,35 @@ it("Export CSV downloads every run once, past the ten-row page and the pre-check
     expect(api.detail).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
+
+const WORDED = ["ADMISSION_UNAVAILABLE", "PRECHECK_UNAVAILABLE", "PRE_CONTACT_RECORD_FAILED", "PRE_CONTACT_UNCERTAIN", "ATTEMPT_RECORD_FAILED", "ENDPOINT_MISSING",
+  "IDENTITY_NOT_VERIFIED", "COMMAND_GATE_MISMATCH", "AUTH_UNAVAILABLE", "FLEET_MUTATION_ACTIVE", "UNRESOLVED_DISPATCH"];
+
+it.each(WORDED)("a run stopped by %s (outcome and message are the code) reads in words and is not filed under the unrecognised outcome", code => {
+  const stopped = run(1, { state: "STOPPED", outcome: code, message: code });
+  const word = runOutcomeWord(stopped);
+  expect(word).not.toBe(code);
+  expect(runOutcomeFilterValue(stopped)).toBe(word);
+  expect(runOutcomeFilterValue(stopped)).not.toBe(UNRECOGNISED_OUTCOME);
+  // Message only (no outcome recorded) reads the same.
+  expect(runOutcomeWord(run(2, { state: "STOPPED", outcome: null, message: code }))).toBe(word);
+});
+
+it("a stop code with no words still lands in the unrecognised outcome bucket, beside a worded one in its own chip", () => {
+  const runs = [run(1, { state: "STOPPED", outcome: "ENDPOINT_MISSING", message: "ENDPOINT_MISSING" }), run(2, { state: "STOPPED", outcome: "ODD_NEW_CODE", message: "ODD_NEW_CODE" })];
+  expect(runOutcomeFilterValue(runs[1])).toBe(UNRECOGNISED_OUTCOME);
+  render(<FailoverHistory runs={runs} unit={unit} />);
+  const chips = filterButtons();
+  expect(chips).toContain(`${UNRECOGNISED_OUTCOME} (1)`);
+  expect(chips.filter(c => c?.startsWith("A member has no management endpoint"))).toHaveLength(1);
+  expect(chips).not.toContain("ENDPOINT_MISSING (1)");
+});
+
+it("the History CSV row of a worded stop carries the words in the Outcome and Stop reason columns", () => {
+  render(<FailoverHistory runs={[run(1, { state: "STOPPED", outcome: "UNRESOLVED_DISPATCH", message: "UNRESOLVED_DISPATCH", mutationPossible: null })]} unit={unit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Export failover history as CSV" }));
+  expect(csv.download).toHaveBeenCalledTimes(1);
+  const text = (csv.download.mock.calls[0] as [string, string])[1];
+  expect(text).toContain("outcome is not resolved");
+  expect(text).not.toContain("UNRECOGNISED");
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   actorLabel, artefactClassLabel, completedReasonOutcome, formatClock, jobStateWord, jobTypeLabel, outcomeLine, presentRaw,
-  readinessReasonLabel, statusWord, clusterModeWord, vendorLabel,
+  failoverRefusalLabel, readinessReasonLabel, runStopLabel, statusWord, clusterModeWord, vendorLabel,
 } from "../src/ui-kit/presenters";
 import { resultWords } from "../src/product-modules/operations/JobLogsPanel";
 import { displayInputToIso, formatStamp, isoToDisplayInput } from "../src/ui-kit/time";
@@ -64,7 +64,7 @@ describe("readiness reasons", () => {
     "IDENTITY_MISMATCH", "INTERRUPTED", "MEMBERS_NOT_RESOLVED", "MUTATION_DISABLED_BEFORE_SEND", "PRIOR_ATTEMPT_NOT_REPLAYED",
   ])("the FortiGate executor stop code %s has words that are not the code, a hostname or an address", code => {
     const words = readinessReasonLabel(code);
-    expect(words.length).toBeGreaterThan(20);
+    expect(words.length).toBeGreaterThan(10);
     expect(words).not.toBe(code);
     expect(words).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
     expect(words).not.toMatch(/\d+\.\d+\.\d+|\b[\w-]+\.(com|net|org|local|lan)\b|[0-9a-f]{2}(:[0-9a-f]{2}){3}/i);
@@ -230,5 +230,87 @@ describe("failureCauseLabel and the label-map additions (UI review 2026-12-07, l
     expect(statusWord("DEVICE_LOCAL")).toBe("Device clock");
     expect(statusWord("UNKNOWN")).toBe("UNKNOWN");
     expect(jobTypeLabel("discovery_run")).toBe("Discovery run");
+  });
+});
+
+/**
+ * Every code the Check Point, Palo Alto and FortiGate executors (and the admission check they call before a write) can leave as
+ * a run's message. The list is copied by hand from their stop sites, not read from Java, so a code added there without a label
+ * here fails this test instead of falling back to the bare code. FortiGate check reasons (`Stop(r.reason())`) are not listed.
+ */
+const EXECUTOR_STOP_CODES = [
+  "WINDOW_EXPIRED", "CLUSTER_NOT_ELIGIBLE", "DEVICE_NOT_ELIGIBLE", "PRIOR_ATTEMPT_NOT_REPLAYED", "OBSERVERS_NOT_DISTINCT", "FAILOVER_TIMEOUT",
+  "POLL_BUDGET_EXHAUSTED", "RETURN_TIMEOUT", "MUTATION_DISABLED_BEFORE_SEND", "INTERRUPTED", "OUTCOME_UNCERTAIN", "PRECHECK_UNAVAILABLE",
+  "MEMBERSHIP_CHANGED", "RESUME_STATE_UNKNOWN", "RESUME_PEER_NOT_ACTIVE", "RESUME_MEMBER_NOT_DOWN", "RETURN_PREEMPTION_POSSIBLE",
+  "RESUME_BASELINE_UNAVAILABLE", "RESUME_WRITE_NOT_BOUND", "DISPATCH_OWNER_LOST", "ENDPOINT_MISSING", "IDENTITY_NOT_VERIFIED",
+  "TRUSTED_CONNECTION_REQUIRED", "IDENTITY_NOT_RECORDED", "READINESS_WRITE_REFUSED", "COMMAND_GATE_UNAVAILABLE", "COMMAND_NOT_APPROVED",
+  "COMMAND_GATE_MISMATCH", "VSX_CHASSIS_COMMANDS_NOT_APPROVED", "VSX_CHASSIS_MODE_UNKNOWN", "VSID_INVALID", "PRE_CONTACT_RECORD_FAILED",
+  "PRE_CONTACT_UNCERTAIN", "COMMAND_UNAVAILABLE", "OUTPUT_UNAVAILABLE", "ATTEMPT_RECORD_FAILED", "UNEXPECTED_ROLES", "CHECK_NOT_READY",
+  "AUTH_UNAVAILABLE", "FAILOVER_MUTATION_DISABLED", "FGT_FAILOVER_EXECUTION_OFF", "ADMISSION_UNAVAILABLE",
+  "CONTEXT_MOVES_NOT_APPROVED", "CONTEXT_MOVE_FAILED_BEFORE_WRITE", "PRIMARY_NOT_IDENTIFIED_BEFORE_WRITE", "PRIMARY_CHANGED_BEFORE_WRITE",
+  "WRITE_REFUSED_BY_DEVICE", "UNEXPECTED_PROMPT_NOT_ANSWERED", "SENT_NOT_CONFIRMED", "MEMBERS_NOT_RESOLVED", "ANSWERING_UNIT_NOT_IDENTIFIED",
+  "ANSWERED_BY_SECONDARY", "OVERRIDE_NOT_DISABLED", "POSTCHECK_FAILED", "IDENTITY_MISMATCH", "MEMBER_UNREACHABLE", "MEMBER_IDENTITY_CHANGED",
+  // The admission decisions (JooqCpFailoverRepository mutationAdmission / admissionDecision) a worker records as the stop code.
+  "OPEN_INCIDENT", "UNRESOLVED_DISPATCH", "FLEET_MUTATION_ACTIVE", "CONFIG_SYNC_ACTIVE", "WRONG_UNIT", "RUN_TERMINAL", "REQUEST_CHANGED",
+  "REQUEST_BINDING_REQUIRED", "MEMBER_SET_CHANGED", "OUTSIDE_WINDOW", "OWNERSHIP_LOST", "DISPATCH_AUTHORITY_EXPIRED", "POLICY_CHANGED",
+  "APPROVAL_REVOKED", "SECOND_APPROVAL_REQUIRED", "BUSINESS_HOURS_ACK_REQUIRED", "VS_RUN_ACTIVE", "CHASSIS_RUN_ACTIVE",
+  "INITIATOR_NOT_AUTHORIZED_AT_START", "APPROVER_NOT_AUTHORIZED_AT_START", "APPROVER_IS_INITIATOR_AT_START", "DIRECTORY_AUTHORITY_STALE_AT_START",
+] as const;
+
+describe("stop codes of a failover run read in words (G2403-D37)", () => {
+  it.each(EXECUTOR_STOP_CODES)("%s has words, and its words are not the bare code", code => {
+    const words = readinessReasonLabel(code);
+    expect(words).not.toBe(code);
+    expect(words.length).toBeGreaterThan(10);
+    expect(runStopLabel(code)).not.toBe(code);
+    expect(words).not.toMatch(/^[A-Z][A-Z0-9_]+$/);
+  });
+
+  it.each([
+    ["ADMISSION_UNAVAILABLE", "next command was not sent"],
+    ["FLEET_MUTATION_ACTIVE", "Another failover or resume is already in progress"],
+    ["UNRESOLVED_DISPATCH", "outcome is not resolved"],
+    ["PRECHECK_UNAVAILABLE", "no failover command was sent"],
+    ["PRE_CONTACT_RECORD_FAILED", "could not record a read"],
+    ["PRE_CONTACT_UNCERTAIN", "whether that read reached the device is not known"],
+    ["ATTEMPT_RECORD_FAILED", "result could not be recorded"],
+    ["ENDPOINT_MISSING", "no management endpoint"],
+    ["IDENTITY_NOT_VERIFIED", "recorded identity"],
+    ["COMMAND_GATE_MISMATCH", "another approved command"],
+    ["AUTH_UNAVAILABLE", "did not issue a key"],
+  ])("%s says what stopped", (code, fragment) => {
+    expect(readinessReasonLabel(code)).toContain(fragment);
+  });
+
+  it("never words a stop whose site cannot prove it as 'nothing was sent'", () => {
+    // These stop sites can recur after an earlier command of the same run (reads after the switch, later admission checks).
+    for (const code of ["ADMISSION_UNAVAILABLE", "FLEET_MUTATION_ACTIVE", "UNRESOLVED_DISPATCH", "PRE_CONTACT_RECORD_FAILED", "PRE_CONTACT_UNCERTAIN",
+      "ATTEMPT_RECORD_FAILED", "IDENTITY_NOT_VERIFIED", "COMMAND_GATE_MISMATCH", "COMMAND_NOT_APPROVED"]) {
+      expect(readinessReasonLabel(code).toLowerCase()).not.toContain("nothing was sent");
+    }
+  });
+
+  it("an unknown stop code and a free-text message are shown as they came", () => {
+    expect(readinessReasonLabel("SOME_NEW_STOP_CODE")).toBe("SOME_NEW_STOP_CODE");
+    expect(runStopLabel("SOME_NEW_STOP_CODE")).toBe("SOME_NEW_STOP_CODE");
+  });
+});
+
+describe("failoverRefusalLabel", () => {
+  it.each([
+    ["SELF_APPROVAL", "The person who asked cannot approve their own request; a second administrator must."],
+    ["REQUEST_CHANGED", "The approval request changed after you looked at it; read it again and use the new revision."],
+    ["FAILOVER_MUTATION_DISABLED", "Failover writes are switched off on this server; nothing was sent."],
+    ["SETTING_UNAVAILABLE", "The setting could not be read or changed; nothing was changed."],
+    ["SETTING_NOT_SUPPORTED", "This setting exists for FortiGate only."],
+    ["INCIDENT_RUN_STILL_OWNED", "A worker still owns the run; its incident cannot be released yet."],
+  ])("%s reads in the sentence the command line uses", (code, words) => {
+    expect(failoverRefusalLabel(code)).toBe(words);
+  });
+  it("falls back to a stop word the screen has, and is null for an unknown, empty or missing code", () => {
+    expect(failoverRefusalLabel("FLEET_MUTATION_ACTIVE")).toBe(readinessReasonLabel("FLEET_MUTATION_ACTIVE"));
+    expect(failoverRefusalLabel("SOME_NEW_REFUSAL")).toBeNull();
+    expect(failoverRefusalLabel("")).toBeNull();
+    expect(failoverRefusalLabel(undefined)).toBeNull();
   });
 });

@@ -326,7 +326,7 @@ it("a remembered request shows its note and its end in Turkey time, and is sent 
 it.each([
   [{ status: 403, body: { error: "ACTION_MAPPING_REQUIRED" } }, "ACTION_MAPPING_REQUIRED (HTTP 403)"],
   [{ status: 403, body: { error: "ACTION_REFUSED" } }, "ACTION_REFUSED (HTTP 403)"],
-  [{ status: 409, body: { code: "OPEN_INCIDENT", error: "ignored" } }, "OPEN_INCIDENT (HTTP 409)"],
+  [{ status: 409, body: { code: "OPEN_INCIDENT", error: "ignored" } }, "An open failover incident blocks this; a security_admin must release it first. (OPEN_INCIDENT, HTTP 409)"],
   [{ status: 500, body: {} }, "Request failed (HTTP 500)"],
 ])("a refused start names the server's reason and HTTP status (%#)", async (failure, text) => {
   api.approve.mockRejectedValue(failure);
@@ -513,8 +513,9 @@ it.each([
 it("an invalid approval window reads in words: 30 to 120 minutes", () => {
   expect(errorText({ status: 422, body: { code: "INVALID_WINDOW" } })).toBe("The approval window must last 30 to 120 minutes.");
 });
-it("a non-chassis refusal keeps the bare code and status", () => {
-  expect(errorText({ status: 409, body: { code: "OPEN_INCIDENT" } })).toBe("OPEN_INCIDENT (HTTP 409)");
+it("a refusal with words reads in words with the code and status; one without keeps the bare code and status", () => {
+  expect(errorText({ status: 409, body: { code: "OPEN_INCIDENT" } })).toBe("An open failover incident blocks this; a security_admin must release it first. (OPEN_INCIDENT, HTTP 409)");
+  expect(errorText({ status: 409, body: { code: "SOME_NEW_REFUSAL" } })).toBe("SOME_NEW_REFUSAL (HTTP 409)");
 });
 it.each([
   ["VSX_VIRTUAL_SYSTEM_NOT_MOVED", "Stopped: a virtual system did not move with the chassis"],

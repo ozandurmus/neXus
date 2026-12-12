@@ -86,3 +86,15 @@ it("guards a unit name or an id that starts with = through toCsv, and sanitizes 
   expect(fileName).toMatch(/^[A-Za-z0-9_-]+\.csv$/);
   expect(fileName).toBe("failover-history-check_point-HYPERLINK-x-a-b-2026-12-05.csv");
 });
+
+it.each(["ADMISSION_UNAVAILABLE", "PRECHECK_UNAVAILABLE", "PRE_CONTACT_RECORD_FAILED", "PRE_CONTACT_UNCERTAIN", "ATTEMPT_RECORD_FAILED", "ENDPOINT_MISSING",
+  "IDENTITY_NOT_VERIFIED", "COMMAND_GATE_MISMATCH", "AUTH_UNAVAILABLE", "FLEET_MUTATION_ACTIVE", "UNRESOLVED_DISPATCH"])(
+  "the Stop reason cell of a run stopped by %s is its words, never the bare code or UNRECOGNISED", code => {
+    const { rows } = build([run(1, { state: "STOPPED", outcome: code, message: code, mutationPossible: null })]);
+    const cell = rows[1][col("Stop reason")];
+    expect(cell).not.toBe("UNRECOGNISED");
+    expect(cell).not.toBe(code);
+    expect(cell.length).toBeGreaterThan(20);
+    // The unknown device outcome stays UNKNOWN beside the words: the words never turn it into a pass.
+    expect(rows[1][col("May have changed the device")]).toBe("UNKNOWN");
+  });
