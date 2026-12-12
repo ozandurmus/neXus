@@ -14,6 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunReposito
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.Witness;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ZoneDefinitionGap;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.StoredFinding;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.StoredSummary;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.PolicyCatalog;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.Principals;
@@ -898,5 +899,110 @@ class ZoneMatrixSummaryViewTest {
         assertNull(byId.get("P-BAD").get("access_rule_count"), "a non-numeric value is unknown");
         assertEquals(7, byId.get("P-BAD").get("nat_rule_count"));
         assertNull(byId.get("P-BAD").get("other_rule_count"));
+    }
+
+    // ------------------------------------------------------------------ HA pair outcome and binding context (A.1 Q1, Q2, Q4)
+
+    private static final String BINDING_TEXT = "acl-planted-outside, acl-planted-dmz";
+
+    private static Finding inSection(Finding f, String section) {
+        return new Finding(f.policySourceId(), f.ruleUid(), f.inlineParentPath(), f.violatedPairs(), f.ruleId(),
+                f.ruleNumber(), f.ruleName(), f.sectionId(), section, f.targetDeviceIds(), f.outcome(), f.reason(),
+                f.highestSeverity(), f.flags(), f.coveringRuleId(), f.violatedCells(), f.undecidedParts(), f.natView(),
+                f.firstObservedAt(), f.firstObservedAnyVersion(), f.lastObservedAt(), f.resolvedAt(), f.resolutionReason());
+    }
+
+    private static StoredFinding withPair(StoredFinding s, String outcome, boolean sameContent) {
+        return new StoredFinding(s.runId(), s.versionId(), s.versionNumber(), s.contentSha256(), s.policyStaleness(),
+                s.snapshotAge(), s.finding(), s.findingId(), outcome, sameContent);
+    }
+
+    private static StoredSummary withFindings(StoredSummary c, List<StoredFinding> findings) {
+        return new StoredSummary(c.evaluatedAt(), c.stalenessThreshold(), c.activeVersion(), c.policies(), c.notEvaluated(),
+                findings, c.headline(), c.resolvedByVersionChangeLast7Days(), c.resolvedByVersionChangeByVersion(),
+                c.cellCounts(), c.zoneDefinitionGaps(), c.resolvedWindowDays());
+    }
+
+    /** One policy, six findings: a SAME representative, a SAME same-content member, divergent, unknown, unpaired, odd word. */
+    private StoredSummary pairedSummary() {
+        activeVersion();
+        policy("P-CUR", "CP", hoursAgo(1));
+        completeRun("P-CUR", "COMPLETE", 0, List.of(
+                finding("P-CUR", "u-rep", 1, "VIOLATION", "HIGH", List.of()),
+                finding("P-CUR", "u-same", 2, "VIOLATION", "HIGH", List.of()),
+                finding("P-CUR", "u-div", 3, "VIOLATION", "HIGH", List.of()),
+                finding("P-CUR", "u-unk", 4, "VIOLATION", "HIGH", List.of()),
+                finding("P-CUR", "u-none", 5, "VIOLATION", "HIGH", List.of()),
+                inSection(finding("P-CUR", "u-odd", 6, "VIOLATION", "HIGH", List.of()), BINDING_TEXT)));
+        StoredSummary c = runService().storedSummary();
+        List<StoredFinding> out = new ArrayList<>();
+        for (StoredFinding s : c.findings()) {
+            out.add(switch (s.finding().ruleUid()) {
+                case "u-rep" -> withPair(s, "SAME", false);
+                case "u-same" -> withPair(s, "SAME", true);
+                case "u-div" -> withPair(s, "HA_POLICY_DIVERGENT", false);
+                case "u-unk" -> withPair(s, "UNKNOWN", false);
+                case "u-odd" -> withPair(s, "A_WORD_THIS_BUILD_DOES_NOT_KNOW", false);
+                default -> s;
+            });
+        }
+        return withFindings(c, out);
+    }
+
+    private Map<String, Map<String, Object>> findingsByUid(StoredSummary summary, ZoneMatrixSummaryView.Labels labels) {
+        var body = ZoneMatrixSummaryView.project(summary, labels, ZoneMatrixSummaryView.Query.defaults());
+        Map<String, Map<String, Object>> byUid = new LinkedHashMap<>();
+        for (Map<String, Object> f : this.<List<Map<String, Object>>>get(body, "findings")) byUid.put((String) f.get("rule_uid"), f);
+        return byUid;
+    }
+
+    @Test
+    void everyStoredFindingCarriesTheClosedPairOutcomeAndTheSameContentFlag() {
+        for (var labels : List.of(masked(), namesWithoutPolicyRead(), namesWithPolicyRead())) {
+            var byUid = findingsByUid(pairedSummary(), labels);
+            assertEquals(6, byUid.size());
+            assertEquals("SAME", byUid.get("u-rep").get("ha_pair_outcome"));
+            assertEquals(false, byUid.get("u-rep").get("same_content_as_peer"), "the representative is the counted member");
+            assertEquals("SAME", byUid.get("u-same").get("ha_pair_outcome"));
+            assertEquals(true, byUid.get("u-same").get("same_content_as_peer"));
+            assertEquals("HA_POLICY_DIVERGENT", byUid.get("u-div").get("ha_pair_outcome"));
+            assertEquals(false, byUid.get("u-div").get("same_content_as_peer"));
+            assertEquals("UNKNOWN", byUid.get("u-unk").get("ha_pair_outcome"));
+            assertEquals(false, byUid.get("u-unk").get("same_content_as_peer"));
+            assertTrue(byUid.get("u-none").containsKey("ha_pair_outcome"));
+            assertNull(byUid.get("u-none").get("ha_pair_outcome"), "no pairing is null, never a guessed word");
+            assertEquals(false, byUid.get("u-none").get("same_content_as_peer"));
+            assertEquals("UNKNOWN", byUid.get("u-odd").get("ha_pair_outcome"), "a word this build does not know reads UNKNOWN");
+        }
+    }
+
+    @Test
+    void theBindingContextIsTheStoredTextForPolicyReadAndMaskedOtherwise() throws Exception {
+        StoredSummary summary = pairedSummary();
+        assertEquals(BINDING_TEXT, findingsByUid(summary, namesWithPolicyRead()).get("u-odd").get("binding_context"));
+        assertEquals("Pre rules", findingsByUid(summary, namesWithPolicyRead()).get("u-rep").get("binding_context"));
+
+        for (var labels : List.of(masked(), namesWithoutPolicyRead())) {
+            var odd = findingsByUid(summary, labels).get("u-odd");
+            String text = (String) odd.get("binding_context");
+            assertNotNull(text);
+            assertNotEquals(BINDING_TEXT, text);
+            assertFalse(text.contains("planted"), "the binding text passes the section-name masking");
+            assertFalse(json(ZoneMatrixSummaryView.project(summary, labels, ZoneMatrixSummaryView.Query.defaults()))
+                    .contains("acl-planted"));
+        }
+    }
+
+    @Test
+    void aFindingWithoutAStoredBindingTextHasANullBindingContext() {
+        activeVersion();
+        policy("P-CUR", "CP", hoursAgo(1));
+        completeRun("P-CUR", "COMPLETE", 0, List.of(
+                inSection(finding("P-CUR", "u-null", 1, "VIOLATION", "HIGH", List.of()), null),
+                inSection(finding("P-CUR", "u-blank", 2, "VIOLATION", "HIGH", List.of()), "  ")));
+        var byUid = findingsByUid(runService().storedSummary(), namesWithPolicyRead());
+        assertTrue(byUid.get("u-null").containsKey("binding_context"));
+        assertNull(byUid.get("u-null").get("binding_context"));
+        assertNull(byUid.get("u-blank").get("binding_context"));
     }
 }

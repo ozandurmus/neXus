@@ -22,6 +22,7 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceReport.
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceReport.PolicyScope;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceReport.Regulation;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceReportInputs.Request;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.StoredFinding;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.StoredSummary;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.PolicyCatalog;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.Principals;
@@ -912,5 +913,76 @@ class ZoneMatrixEvidenceReportInputsTest {
             assertFalse(lower.contains("bddk compliant") || lower.contains("bddk pass") || lower.contains("score")
                     || lower.contains("%") || lower.contains("percent"), "a report text claims compliance or a figure");
         }
+    }
+
+    // ------------------------------------------------------------------ HA pair outcome on the report rows (A.1 Q2)
+
+    private static StoredFinding withPair(StoredFinding s, String outcome, boolean sameContent) {
+        return new StoredFinding(s.runId(), s.versionId(), s.versionNumber(), s.contentSha256(), s.policyStaleness(),
+                s.snapshotAge(), s.finding(), s.findingId(), outcome, sameContent);
+    }
+
+    private StoredSummary pairedSummary() {
+        defaultVersion();
+        policy("P-CUR", "CP", hoursAgo(1));
+        completeRun("P-CUR", "COMPLETE", 0, List.of(
+                finding("P-CUR", "u-rep", 1, RULE_NAME, "VIOLATION", "HIGH", List.of(), zoneB, zoneA),
+                finding("P-CUR", "u-same", 2, RULE_NAME, "VIOLATION", "HIGH", List.of(), zoneB, zoneA),
+                finding("P-CUR", "u-div", 3, RULE_NAME, "VIOLATION", "HIGH", List.of(), zoneB, zoneA),
+                finding("P-CUR", "u-unk", 4, RULE_NAME, "VIOLATION", "HIGH", List.of(), zoneB, zoneA),
+                finding("P-CUR", "u-none", 5, RULE_NAME, "VIOLATION", "HIGH", List.of(), zoneB, zoneA),
+                finding("P-CUR", "u-same-outside", 6, RULE_NAME, "VIOLATION", "HIGH",
+                        List.of("DENIED_BY_OTHER_ORDERED_LAYER"), zoneB, zoneA),
+                finding("P-CUR", "u-same-ne", 7, RULE_NAME, "NOT_EVALUABLE", null, List.of(), zoneB, zoneA)));
+        StoredSummary c = runService().storedSummary();
+        List<StoredFinding> out = new ArrayList<>();
+        for (StoredFinding s : c.findings()) {
+            out.add(switch (s.finding().ruleUid()) {
+                case "u-rep" -> withPair(s, "SAME", false);
+                case "u-same", "u-same-outside", "u-same-ne" -> withPair(s, "SAME", true);
+                case "u-div" -> withPair(s, "HA_POLICY_DIVERGENT", false);
+                case "u-unk" -> withPair(s, "UNKNOWN", false);
+                default -> s;
+            });
+        }
+        return new StoredSummary(c.evaluatedAt(), c.stalenessThreshold(), c.activeVersion(), c.policies(), c.notEvaluated(),
+                out, c.headline(), c.resolvedByVersionChangeLast7Days(), c.resolvedByVersionChangeByVersion(),
+                c.cellCounts(), c.zoneDefinitionGaps(), c.resolvedWindowDays());
+    }
+
+    @Test
+    void aSameContentMemberIsNotLabelledAsCountedAndEveryPairedRowNamesItsPairOutcome() {
+        Input in = assemble(pairedSummary(), raw(), request());
+        Map<String, FindingRow> byNumber = new LinkedHashMap<>();
+        for (FindingRow r : in.findings()) byNumber.put(r.rule().substring(r.rule().indexOf("(rule #") + 7, r.rule().length() - 1), r);
+        assertEquals(7, byNumber.size());
+        assertEquals("SAME", byNumber.get("1").haPairOutcome());
+        assertFalse(byNumber.get("1").sameContentAsPeer());
+        assertEquals("SAME", byNumber.get("2").haPairOutcome());
+        assertTrue(byNumber.get("2").sameContentAsPeer());
+        assertEquals("HA_POLICY_DIVERGENT", byNumber.get("3").haPairOutcome());
+        assertEquals("UNKNOWN", byNumber.get("4").haPairOutcome());
+        assertNull(byNumber.get("5").haPairOutcome(), "no pairing is never invented");
+        assertFalse(byNumber.get("5").sameContentAsPeer());
+
+        Built built = ZoneMatrixEvidenceReport.build(in, NOW);
+        Map<String, List<String>> printed = new LinkedHashMap<>();
+        for (List<String> row : table(built, "findings")) {
+            printed.put(row.get(1).substring(row.get(1).indexOf("(rule #") + 7, row.get(1).length() - 1),
+                    List.of(row.get(5), row.get(8)));
+        }
+        assertEquals("COUNTS_TOWARD_HEADLINE", printed.get("1").get(0));
+        assertTrue(printed.get("2").get(0).startsWith("SAME_CONTENT_AS_PEER"), printed.get("2").get(0));
+        assertEquals("COUNTS_TOWARD_HEADLINE", printed.get("3").get(0));
+        assertEquals("COUNTS_TOWARD_HEADLINE", printed.get("4").get(0));
+        assertEquals("COUNTS_TOWARD_HEADLINE", printed.get("5").get(0));
+        assertTrue(printed.get("6").get(0).startsWith("OUTSIDE_HEADLINE"), "outside the headline wins over same content");
+        assertTrue(printed.get("7").get(0).startsWith("NOT_COUNTED"));
+
+        assertTrue(printed.get("1").get(1).endsWith("HA pair outcome: SAME"), printed.get("1").get(1));
+        assertTrue(printed.get("2").get(1).endsWith("HA pair outcome: SAME"));
+        assertTrue(printed.get("3").get(1).endsWith("HA pair outcome: HA_POLICY_DIVERGENT"));
+        assertTrue(printed.get("4").get(1).endsWith("HA pair outcome: UNKNOWN"));
+        assertFalse(printed.get("5").get(1).contains("HA pair"), "an unpaired row prints no pair text");
     }
 }

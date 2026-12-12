@@ -686,6 +686,11 @@ export interface SummaryFindingBase {
   readonly first_observed_at: string | null;
   readonly first_observed_any_version: string | null;
   readonly last_observed_at: string | null;
+  /**
+   * The ACL / interface / zone / VDOM bindings of the finding as the stored section name, context shown beside the
+   * finding (contract amendment 2026-11-30 A.1 Q1/Q4); never a zone, never a filter key. Absent in an older answer.
+   */
+  readonly binding_context?: string | null;
 }
 
 export interface SummaryFinding extends SummaryFindingBase {
@@ -699,7 +704,17 @@ export interface SummaryFinding extends SummaryFindingBase {
   /** CURRENT or STALE: the staleness verdict of the finding's policy. */
   readonly policy_staleness: StalenessVerdict | string;
   readonly snapshot_age_seconds: number | null;
+  /**
+   * The policy pairing outcome of the HA pair the finding's unit belongs to (contract amendment 2026-11-30 A.1 Q2):
+   * `SAME`, `HA_POLICY_DIVERGENT` or `UNKNOWN`; `null` when the unit is in no pair. Absent from an older answer means the
+   * pairing is unknown, never "not paired".
+   */
+  readonly ha_pair_outcome?: HaPairOutcome | string | null;
+  /** True for the member of a `SAME` pair that the headline does not count because its peer carries the same content. */
+  readonly same_content_as_peer?: boolean;
 }
+
+export type HaPairOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN";
 
 export interface SummaryResolvedFinding extends SummaryFindingBase {
   readonly resolved_from_version_id: string;

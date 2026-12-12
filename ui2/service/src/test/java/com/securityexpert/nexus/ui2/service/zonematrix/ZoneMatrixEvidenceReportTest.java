@@ -425,6 +425,34 @@ class ZoneMatrixEvidenceReportTest {
     }
 
     @Test
+    void aSameContentHaMemberPrintsItsOwnMembershipAndThePairOutcomeInTheDetail() {
+        FindingRow representative = new FindingRow("FW-TANGO-04", "rule-rep", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH",
+                "VIOLATION", "r", List.of(), "services outside the cell: tcp/22", null, "SAME", false);
+        FindingRow sameContent = new FindingRow("FW-TANGO-04", "rule-same", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH",
+                "VIOLATION", "r", List.of(), "", null, "SAME", true);
+        FindingRow divergent = new FindingRow("FW-TANGO-04", "rule-div", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH",
+                "VIOLATION", "r", List.of(), null, null, "HA_POLICY_DIVERGENT", false);
+        FindingRow unknownPair = new FindingRow("FW-TANGO-04", "rule-unk", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH",
+                "VIOLATION", "r", List.of(), null, null, "UNKNOWN", false);
+        FindingRow unpaired = row("rule-none", "VIOLATION", "HIGH", List.of(), null);
+        Table findings = table(ZoneMatrixEvidenceReport.build(withFindings(
+                List.of(representative, sameContent, divergent, unknownPair, unpaired), null, null), NOW), "findings");
+        List<String> rules = column(findings, "rule");
+        List<String> membership = column(findings, "headline");
+        List<String> detail = column(findings, "detail");
+        assertEquals("COUNTS_TOWARD_HEADLINE", membership.get(rules.indexOf("rule-rep")));
+        assertEquals("SAME_CONTENT_AS_PEER (counted once through the HA peer)", membership.get(rules.indexOf("rule-same")));
+        assertEquals("COUNTS_TOWARD_HEADLINE", membership.get(rules.indexOf("rule-div")));
+        assertEquals("COUNTS_TOWARD_HEADLINE", membership.get(rules.indexOf("rule-unk")));
+        assertEquals("COUNTS_TOWARD_HEADLINE", membership.get(rules.indexOf("rule-none")));
+        assertEquals("services outside the cell: tcp/22; HA pair outcome: SAME", detail.get(rules.indexOf("rule-rep")));
+        assertEquals("HA pair outcome: SAME", detail.get(rules.indexOf("rule-same")));
+        assertEquals("HA pair outcome: HA_POLICY_DIVERGENT", detail.get(rules.indexOf("rule-div")));
+        assertEquals("HA pair outcome: UNKNOWN", detail.get(rules.indexOf("rule-unk")));
+        assertEquals("services outside the cell: tcp/22", detail.get(rules.indexOf("rule-none")));
+    }
+
+    @Test
     void sameInputTwiceGivesEqualBuilt() {
         Input in = input(List.of(cell("A", "CONFIRMED"), cell("B", "PROPOSED")));
         assertEquals(ZoneMatrixEvidenceReport.build(in, NOW), ZoneMatrixEvidenceReport.build(in, NOW));

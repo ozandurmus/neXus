@@ -185,7 +185,7 @@ public final class ZoneMatrixEvidenceReportInputs {
             whole++;
             if (!matches(filter, s.finding())) continue;
             filtered++;
-            rows.add(row(s.finding(), s.versionId(), policyNames, labels));
+            rows.add(withPair(row(s.finding(), s.versionId(), policyNames, labels), s));
             if (s.finding().resolvedAt() != null) listed.add(resolvedKey(s.finding()));
         }
         if (period) {
@@ -459,6 +459,19 @@ public final class ZoneMatrixEvidenceReportInputs {
                 : Transition.REPRODUCED;
         return findingRow(f, versionId, policyNames, labels, lifecycle(f, versionId, transition,
                 resolutionReason(f.resolutionReason()), f.resolvedAt(), null, null));
+    }
+
+    /**
+     * The row of a stored finding carries its HA pair outcome and whether the headline counted its peer instead
+     * (Amendment 2026-11-30 A.1 Q2); a pair word this build does not know prints {@code UNKNOWN}, never a guess.
+     */
+    private static FindingRow withPair(FindingRow r, StoredFinding s) {
+        String outcome = s.haPairOutcome() == null ? null
+                : List.of("SAME", "HA_POLICY_DIVERGENT", "UNKNOWN").contains(s.haPairOutcome()) ? s.haPairOutcome()
+                : UNKNOWN;
+        if (outcome == null && !s.sameContentAsPeer()) return r;
+        return new FindingRow(r.policy(), r.rule(), r.cells(), r.severity(), r.outcome(), r.reason(), r.flags(),
+                r.detail(), r.lifecycle(), outcome, s.sameContentAsPeer());
     }
 
     private static FindingRow resolvedRow(ResolvedByVersionFinding r, Map<String, String> policyNames, Labels labels) {
