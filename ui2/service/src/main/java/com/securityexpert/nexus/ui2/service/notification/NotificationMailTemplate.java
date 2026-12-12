@@ -557,7 +557,9 @@ public final class NotificationMailTemplate {
     }
 
     private static boolean outcomeUnknown(String reason) {
-        return reason != null && reason.startsWith("OUTCOME_UNKNOWN");
+        // A failover notice puts "step <step>[, check <check>]: " in front of the stop reason (NotificationIdentity.failoverReason).
+        return reason != null && (reason.startsWith("OUTCOME_UNKNOWN")
+                || (reason.startsWith("step ") && reason.contains(": OUTCOME_UNKNOWN")));
     }
 
     private static String jobLabel(String jobType, String reason) {
@@ -1263,12 +1265,12 @@ public final class NotificationMailTemplate {
             case "job_failure" -> new NotificationMailRouter.Batch(
                     List.of(
                             t1 + "  FW-BRAVO-02  inventory: connection timed out reaching 192.0.2.22  /operations/jobs/job-inv-204",
-                            t2 + "  CP failover unit  cp_cluster_failover: OUTCOME_UNKNOWN peer state unconfirmed on CLS-ROMEO-01  /operations/jobs/job-fo-205"),
+                            t2 + "  CLS-ROMEO-01 VSID 3 (CP failover)  cp_cluster_failover: step POSTCHECK, check peer_state: OUTCOME_UNKNOWN peer state unconfirmed on CLS-ROMEO-01  /operations/jobs/job-fo-205"),
                     List.of(
                             List.of(t1.toString(), "FW-BRAVO-02", "inventory",
                                     "connection timed out reaching 192.0.2.22", "/operations/jobs/job-inv-204"),
-                            List.of(t2.toString(), "CP failover unit", "cp_cluster_failover",
-                                    "OUTCOME_UNKNOWN peer state unconfirmed on CLS-ROMEO-01", "/operations/jobs/job-fo-205")),
+                            List.of(t2.toString(), "CLS-ROMEO-01 VSID 3 (CP failover)", "cp_cluster_failover",
+                                    "step POSTCHECK, check peer_state: OUTCOME_UNKNOWN peer state unconfirmed on CLS-ROMEO-01", "/operations/jobs/job-fo-205")),
                     0L, t2, Map.of());
             case "config_change" -> new NotificationMailRouter.Batch(
                     List.of(
