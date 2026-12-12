@@ -17,6 +17,7 @@ import { RuleUsageLedgerLimitsControl } from "./RuleUsageLedgerLimitsControl";
 import { RuleUsageLedgerEvidenceControl } from "./RuleUsageLedgerEvidenceControl";
 import { RuleUsageLedgerRetentionControl } from "./RuleUsageLedgerRetentionControl";
 import { RuleUsageLedgerValueSets } from "./RuleUsageLedgerValueSets";
+import { RuleUsageLedgerRemovedRules } from "./RuleUsageLedgerRemovedRules";
 
 type Mapping = Partial<Record<LedgerField, string>>;
 const reasons = (counts: Record<string, number>) => Object.entries(counts).filter(([, n]) => n > 0).map(([word, n]) => `${n} ${ledgerRowReason(word)}`);
@@ -267,6 +268,7 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
         </Table>
       </Box>}
       {summary.moreDays > 0 && <Typography variant="body2" data-ledger-more>+{summary.moreDays} more {summary.moreDays === 1 ? "day" : "days"} held, older than the days listed.</Typography>}
+      {summary.removedRules && <RuleUsageLedgerRemovedRules removed={summary.removedRules} />}
       {summary.canConfirmAliases && <Box role="group" aria-label="Gateway aliases" sx={{ mt: 2 }}>
         <Typography variant="subtitle1">Gateway aliases · {plural(summary.aliasCount, "alias", "aliases")} confirmed</Typography>
         <Typography variant="caption" display="block">The log names a gateway by a value of its own. Confirm once which enrolled gateway of this policy that exact value is; rows naming a value with no confirmed alias are counted and never attributed, and cover no gateway.</Typography>

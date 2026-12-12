@@ -74,8 +74,12 @@ public final class RuleUsageLedgerController {
 
     @GetMapping(BASE)
     public ResponseEntity<?> summary(@PathVariable String id, HttpServletRequest request) {
-        if (policies.find(id).isEmpty()) return error(404, "POLICY_NOT_FOUND");
+        var stored = policies.find(id);
+        if (stored.isEmpty()) return error(404, "POLICY_NOT_FOUND");
         var body = new LinkedHashMap<>(admin.summary(id));
+        // The rules the ledger saw removed (7.4): an additive block; a read that fails is {unreadable: true} and the rest of the summary still answers.
+        var metadata = stored.get().metadata();
+        body.put("removedRules", admin.removedRules(id, metadata == null ? null : metadata.vendor()));
         body.put("canManage", canManage(request));
         body.put("canConfirmAliases", canConfirm(request));
         body.put("aliasCount", admin.aliasCount(id));

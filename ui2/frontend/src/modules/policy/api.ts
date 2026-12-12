@@ -1302,7 +1302,22 @@ export interface RuleUsageLedgerDay {
   day: string; status: "LIVE" | "SEALED"; uploads: number; uploadList?: RuleUsageLedgerUpload[]; rows: number; attributedRows: number; unattributableRows: number;
   notInSnapshotRows: number; gatewayCount: number; invalidByReason: Record<string, number>; uploadedAt: string; coverage: string;
 }
+/**
+ * One rule the ledger saw removed from the policy (amendment 7.4). `label` is null when the rule history kept no revision of it (never guessed by
+ * name); `lastSeenInLogs`, `daysSeen`, `flowCount` and `coveredDays` are null when the ledger holds no row for it (unknown, never 0); `keptUntil` is
+ * null when the removal retention setting could not be read.
+ */
+export interface RuleUsageLedgerRemovedRule {
+  label: string | null; removedOn: string; addedOn: string | null; lastSeenInLogs: string | null; daysSeen: number | null; flowCount: number | null;
+  coveredDays: number | null; keptUntil: string | null; identityFallback: boolean;
+}
+/** The removed rules of the summary: the list (newest removal first, capped, `notShown` counts the rest), or `unreadable` when it could not be read. */
+export type RuleUsageLedgerRemovedRules =
+  | { unreadable: true; rules?: undefined; notShown?: undefined; removalRetentionDays?: undefined }
+  | { unreadable?: false; rules: RuleUsageLedgerRemovedRule[]; notShown: number; removalRetentionDays: number | null };
 export interface RuleUsageLedgerSummary {
+  /** Absent from an older service; then the card is not shown. */
+  removedRules?: RuleUsageLedgerRemovedRules;
   days: RuleUsageLedgerDay[]; daysHeld: number; moreDays: number; coverage: string; canManage: boolean; canConfirmAliases: boolean; aliasCount: number;
   /** How many observed value sets the policy holds; absent or null when the count could not be read (printed UNKNOWN, never 0). */
   valueSetsHeld?: number | null;

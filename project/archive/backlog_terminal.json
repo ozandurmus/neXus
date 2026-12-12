@@ -972,6 +972,15 @@
       "priority": "P1",
       "target": "docs/design/ZONE_MATRIX_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_removed_rules",
+      "category": "policy",
+      "title": "ROU ledger: removed rules listed with removal day, last seen in logs and retention (amendment 7.4)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

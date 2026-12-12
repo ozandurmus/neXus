@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { REMOVED_RULES_EMPTY, REMOVED_RULES_UNREADABLE, removedRuleSeen } from "../src/product-modules/policy/ruleUsageLedgerWords";
+import type { RuleUsageLedgerRemovedRule } from "../src/modules/policy/api";
 import { RuleUsageLedgerPanel } from "../src/product-modules/policy/RuleUsageLedgerPanel";
 import { elapsedWords, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/product-modules/policy/ruleUsageLedgerWords";
 import { confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerReadiness, type RuleUsageLedgerReadinessKnown, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
@@ -396,5 +398,84 @@ describe("Evidence readiness card", () => {
     expect(await within(region).findByText(/2 days held for this policy/)).toBeTruthy();
     expect(within(region).getByLabelText("Daily CSV files")).toBeTruthy();
     expect(region.querySelectorAll('[data-ledger-readiness-failure]').length).toBe(1);
+  });
+});
+
+describe("Removed rules card", () => {
+  const removedRule = (over: Partial<RuleUsageLedgerRemovedRule> = {}): RuleUsageLedgerRemovedRule => ({ label: "7 · RULE-SYNTH-OLD", removedOn: "2026-11-20", addedOn: "2026-10-01",
+    lastSeenInLogs: "2026-11-10", daysSeen: 12, flowCount: 120_000, coveredDays: 30, keptUntil: "2027-12-25", identityFallback: false, ...over });
+  const withRemoved = (removedRules: RuleUsageLedgerSummary["removedRules"]) => vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ removedRules }));
+  const card = async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    return await screen.findByRole("region", { name: "Removed rules" });
+  };
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-12T08:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("lists one row per removed rule with its removal day, last day seen, days, flows and the day its history is kept until", async () => {
+    withRemoved({ rules: [removedRule(), removedRule({ label: "9 · RULE-SYNTH-TWO", removedOn: "2026-11-01", lastSeenInLogs: "2026-10-30", daysSeen: 1, flowCount: 1, keptUntil: "2027-12-06" })], notShown: 0, removalRetentionDays: 400 });
+    const region = await card();
+    const rows = region.querySelectorAll("[data-ledger-removed-rule]");
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain("7 · RULE-SYNTH-OLD");
+    expect(rows[0].textContent).toContain("Removed 2026-11-20");
+    expect(rows[0].textContent).toContain("Last seen in logs 2026-11-10");
+    expect(rows[0].textContent).toContain("12 days");
+    expect(rows[0].textContent).toContain("120,000");
+    expect(rows[0].textContent).toContain("History kept until 2027-12-25");
+    expect(rows[1].textContent).toContain("1 day");
+    expect(region.querySelector("[data-ledger-removed-more]")).toBeNull();
+    expect(region.textContent).not.toContain("Unnamed rule");
+  });
+
+  it("prints +N more when the list is capped", async () => {
+    withRemoved({ rules: [removedRule()], notShown: 5, removalRetentionDays: 400 });
+    const region = await card();
+    expect(region.querySelector("[data-ledger-removed-more]")?.textContent).toContain("+5 more removed rules");
+  });
+
+  it("says Rule name not recorded for a rule with no label, never a guess or Unnamed rule", async () => {
+    withRemoved({ rules: [removedRule({ label: null })], notShown: 0, removalRetentionDays: 400 });
+    const region = await card();
+    expect(region.querySelector("[data-ledger-removed-label]")?.textContent).toBe("Rule name not recorded");
+    expect(region.textContent).not.toContain("Unnamed rule");
+  });
+
+  it("says Never seen in logs only when the ledger proves it, otherwise UNKNOWN, and never prints 0 for a count it does not hold", async () => {
+    const unknown = removedRule({ label: "3 · RULE-SYNTH-UNKNOWN", lastSeenInLogs: null, daysSeen: null, flowCount: null, coveredDays: null, keptUntil: null });
+    const never = removedRule({ label: "4 · RULE-SYNTH-NEVER", lastSeenInLogs: null, daysSeen: null, flowCount: null, coveredDays: 31 });
+    withRemoved({ rules: [never, unknown], notShown: 0, removalRetentionDays: null });
+    const region = await card();
+    const [first, second] = Array.from(region.querySelectorAll("[data-ledger-removed-rule]"));
+    expect(first.textContent).toContain("Never seen in logs (31 covered days before removal)");
+    expect(second.textContent).toContain("Last seen in logs: UNKNOWN");
+    expect(second.textContent).not.toContain("Never seen");
+    expect(second.textContent).toContain("History kept until UNKNOWN");
+    expect(second.textContent).not.toMatch(/\b0 days\b/);
+    expect(removedRuleSeen(unknown)).toBe("Last seen in logs: UNKNOWN");
+  });
+
+  it("says in words that no rule was removed, only when the read succeeded", async () => {
+    withRemoved({ rules: [], notShown: 0, removalRetentionDays: 400 });
+    const region = await card();
+    expect(region.querySelector("[data-ledger-removed-empty]")?.textContent).toBe(REMOVED_RULES_EMPTY);
+    expect(region.querySelector("[data-ledger-removed-unreadable]")).toBeNull();
+  });
+
+  it("says an unreadable list in words and never draws it as an empty list", async () => {
+    withRemoved({ unreadable: true });
+    const region = await card();
+    expect(region.querySelector("[data-ledger-removed-unreadable]")?.textContent).toContain(REMOVED_RULES_UNREADABLE);
+    expect(region.querySelector("[data-ledger-removed-empty]")).toBeNull();
+    expect(region.querySelector("[data-ledger-removed-rule]")).toBeNull();
+    // The rest of the screen is unaffected.
+    expect(await screen.findByText(/2 days held for this policy/)).toBeTruthy();
+  });
+
+  it("shows no card when an older service sends no removed rules at all", async () => {
+    withRemoved(undefined);
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect(await screen.findByText(/2 days held for this policy/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Removed rules" })).toBeNull();
   });
 });

@@ -52,16 +52,23 @@ final class RouLedgerRuleKeys {
     }
 
     static Optional<Keyed> key(PolicySnapshot snapshot, Section section, Rule rule) {
-        String policy = snapshot.metadata().id();
-        String vendor = snapshot.metadata().vendor();
-        boolean uuid = rule.uuid() != null && !rule.uuid().isBlank();
-        if ("CP".equals(vendor)) return uuid ? Optional.of(new Keyed(ref("cp", policy, rule.uuid()), false)) : Optional.empty();
+        return key(snapshot.metadata().vendor(), snapshot.metadata().id(), rule.uuid(), rule.id(), rule.name(), section.id());
+    }
+
+    /**
+     * The one key function: the ledger key from a rule's identity parts, without a snapshot rule object (the removed-rules read has only
+     * the parts the rule history kept). {@code uuid} is the vendor uid or uuid, {@code ruleId} the stored rule id; {@code name} and
+     * {@code sectionId} only matter for the Palo Alto name fallback. A part that is not known is {@code null}.
+     */
+    static Optional<Keyed> key(String vendor, String policy, String ruleUuid, String ruleId, String name, String sectionId) {
+        boolean uuid = ruleUuid != null && !ruleUuid.isBlank();
+        if ("CP".equals(vendor)) return uuid ? Optional.of(new Keyed(ref("cp", policy, ruleUuid), false)) : Optional.empty();
         if ("PAN".equals(vendor)) {
-            if (uuid) return Optional.of(new Keyed(ref("pan", policy, rule.uuid()), false));
-            if (rule.name() == null || rule.name().isBlank()) return Optional.empty();
-            return Optional.of(new Keyed(ref("pan-name", policy, section.id(), rule.name()), true));
+            if (uuid) return Optional.of(new Keyed(ref("pan", policy, ruleUuid), false));
+            if (name == null || name.isBlank() || sectionId == null) return Optional.empty();
+            return Optional.of(new Keyed(ref("pan-name", policy, sectionId, name), true));
         }
-        if ("FGT".equals(vendor)) return Optional.of(new Keyed(ref("fgt", policy, rule.id(), uuid ? rule.uuid() : ""), false));
+        if ("FGT".equals(vendor)) return ruleId == null ? Optional.empty() : Optional.of(new Keyed(ref("fgt", policy, ruleId, uuid ? ruleUuid : ""), false));
         return Optional.empty();
     }
 
