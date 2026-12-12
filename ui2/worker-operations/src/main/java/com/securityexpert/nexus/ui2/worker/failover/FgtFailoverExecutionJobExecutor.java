@@ -115,6 +115,8 @@ public final class FgtFailoverExecutionJobExecutor {
     /** Why a run stopped: the code, the check it names (0 = none) and whether a check failed before the write. */
     private static final class Stop extends RuntimeException {
         final String code; final int check; final boolean checkFailed;
+        /** The run message when it says more than the code (a window refusal's queue wait); null = the code. */
+        String message;
         Stop(String code) { this(code, 0, false); }
         Stop(String code, int check, boolean checkFailed) { super(code); this.code = code; this.check = check; this.checkFailed = checkFailed; }
     }
@@ -243,7 +245,12 @@ public final class FgtFailoverExecutionJobExecutor {
     private void run() throws InterruptedException {
         if (!mutationSwitch.enabled()) throw new Stop(FailoverMutationSwitch.DISABLED);
         if (!executionSwitch.enabled()) throw new Stop(FgtFailoverExecutionSwitch.OFF_CODE);
-        if (!store.windowValid(runId)) throw new Stop("WINDOW_EXPIRED");
+        if (!store.windowValid(runId)) {
+            Stop expired = new Stop("WINDOW_EXPIRED");
+            try { expired.message = store.windowExpiredMessage(jobId); }
+            catch (RuntimeException unread) { expired.message = null; }
+            throw expired;
+        }
         if (identities != null && clusterRef != null && clusterRef.startsWith(FgtFailoverJobExecutor.PAIR_PREFIX)) {
             runPair();
             return;
@@ -891,7 +898,7 @@ public final class FgtFailoverExecutionJobExecutor {
     private void stop(Stop stopped) {
         String outcome = stopped.checkFailed ? "FAILED_PRECHECK" : "FAILED";
         String check = stopped.check == 0 ? null : FgtFailoverJobExecutor.checkName(stopped.check);
-        store.workerState(runId, epoch, "STOPPED", "STOPPED", outcome, check, stopped.code);
+        store.workerState(runId, epoch, "STOPPED", "STOPPED", outcome, check, stopped.message == null ? stopped.code : stopped.message);
     }
 
     private void safeDisconnect(TransportSession session) {

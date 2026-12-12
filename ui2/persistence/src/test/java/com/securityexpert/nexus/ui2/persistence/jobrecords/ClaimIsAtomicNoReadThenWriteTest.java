@@ -73,6 +73,27 @@ class ClaimIsAtomicNoReadThenWriteTest {
         assertTrue(sql.contains("END, submitted_at, job_id"));
     }
 
+    /**
+     * Live 2026-12-12: a failover job queued behind a collection wave expired in the queue. Failover execution jobs sort
+     * first and one global slot is theirs: every other job needs fewer than nine active, a failover job fewer than ten.
+     */
+    @Test
+    void failoverExecutionJobsSortFirstAndKeepOneGlobalSlot() {
+        String sql = JooqJobLeaseDao.CLAIM_SQL;
+        String family = "ARRAY['cp_cluster_failover', 'pan_cluster_failover', 'fgt_cluster_failover']";
+        String first = "WHEN capability_id = ANY(" + family + ") THEN -1";
+        assertTrue(sql.matches("(?s).*ORDER BY CASE\\s+" + java.util.regex.Pattern.quote(first) + ".*"),
+                "failover execution sorts before every queue class");
+        assertTrue(sql.indexOf(first) < sql.indexOf("WHEN capability_id = 'diagnostic_read' THEN 0"));
+        assertTrue(sql.matches("(?s).*owner_role='service'\\)\\)\\s+" + java.util.regex.Pattern.quote(
+                "< CASE WHEN capability_id <> ALL(" + family + ") THEN 9 ELSE 10 END") + ".*"),
+                "one of the ten global slots is kept for a failover execution job");
+        // The family stays the three execution job types that run on a worker; readiness jobs are routine work.
+        assertFalse(sql.contains("'cp_failover_readiness'"));
+        assertFalse(sql.contains("'asa_cluster_failover'"));
+        assertEquals(1, countOccurrences(sql, "THEN 9 ELSE 10 END"));
+    }
+
     @Test
     void claimSqlMatchesJobEnginesSharedConstantByteForByte() throws IOException {
         String persistenceSql = extractTextBlock(readSource("persistence/src/main/java/com/securityexpert/"

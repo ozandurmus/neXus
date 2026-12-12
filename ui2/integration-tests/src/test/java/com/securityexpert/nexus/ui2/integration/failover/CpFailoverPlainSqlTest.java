@@ -75,6 +75,20 @@ class CpFailoverPlainSqlTest {
             var detail = repository.detail(immediate.runId()).orElseThrow();
             assertEquals(1, detail.checks().size());
             assertTrue(repository.runByJob(detail.run().jobId()).isPresent());
+            // Live 2026-12-12: the stop message of a window refusal names the job's measured queue wait in whole minutes.
+            assertEquals("WINDOW_EXPIRED", repository.windowExpiredMessage(detail.run().jobId()));
+            assertEquals("WINDOW_EXPIRED", repository.windowExpiredMessage("job-not-present"));
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var st = db.createStatement()) {
+                    st.execute("SET LOCAL app.actor_fingerprint = 'fixture'");
+                    st.execute("SET LOCAL app.action_id = 'fixture.queue_wait'");
+                    st.execute("update jobs set submitted_at = clock_timestamp() - interval '6 minutes 30 seconds' where job_id = '"
+                        + detail.run().jobId() + "'");
+                }
+                db.commit();
+            }
+            assertEquals("WINDOW_EXPIRED_QUEUED:6", repository.windowExpiredMessage(detail.run().jobId()));
             assertEquals(1, repository.runs(cluster, null).size());
             assertEquals(1, repository.summaryStatuses().size());
             repository.state(immediate.runId(), "DONE", "DONE", "SYNTHETIC", null, null);

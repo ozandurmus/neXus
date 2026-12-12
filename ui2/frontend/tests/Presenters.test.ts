@@ -92,6 +92,16 @@ describe("readiness reasons", () => {
     expect(words).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
   });
 
+  it("says why a failover run that waited for a worker did not start, never as OK", () => {
+    const words = readinessReasonLabel("WINDOW_EXPIRED_QUEUED:4");
+    expect(words).toMatch(/^Did not start: waited 4 min for a worker behind routine collections; nothing was changed on the device\./);
+    expect(words).not.toMatch(/\b(safe|safely|ok)\b/i);
+    expect(words).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
+    // A malformed wait is not invented: it passes through as sent, and the bare code keeps its own sentence.
+    expect(readinessReasonLabel("WINDOW_EXPIRED_QUEUED:")).toBe("WINDOW_EXPIRED_QUEUED:");
+    expect(readinessReasonLabel("WINDOW_EXPIRED")).toMatch(/^The approval window ended/);
+  });
+
   it("passes a sentence the server wrote, or an unknown code, through unchanged", () => {
     expect(readinessReasonLabel("the readiness job was cancelled before the run started")).toBe("the readiness job was cancelled before the run started");
     expect(readinessReasonLabel("SOME_FUTURE_CODE")).toBe("SOME_FUTURE_CODE");

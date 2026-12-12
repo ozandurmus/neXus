@@ -67,6 +67,12 @@ class CpFailoverJobExecutorTest {
             return admissionCount==1 ? admission : admissionCount==2 ? writeAdmission : returnAdmission;
         }
         @Override public boolean windowValid(String id) { return valid; }
+        String expiredMessage="WINDOW_EXPIRED_QUEUED:4"; boolean expiredReadFails; String expiredJob;
+        @Override public String windowExpiredMessage(String jobId) {
+            expiredJob=jobId;
+            if (expiredReadFails) throw new IllegalStateException("SYNTHETIC_DB_FAILURE");
+            return expiredMessage;
+        }
         @Override public void state(String id,String next,String step,String result,String failed,String message) {
             state=next; outcome=result; stopCode=message;
         }
@@ -1325,6 +1331,25 @@ class CpFailoverJobExecutorTest {
     @Test void expiredWindowNeverContactsDevice() {
         Store store=new Store(); store.valid=false; Script script=new Script(); run(store,script);
         check(store.state.equals("STOPPED") && script.connectCount==0 && script.downCount==0);
+    }
+    /**
+     * Live 2026-12-12: a failover job claimed after its approval window ended (it waited behind a collection wave) is
+     * still refused at the start, before admission and before any contact; the outcome stays WINDOW_EXPIRED and the
+     * message carries the measured queue wait for the screen. If the wait cannot be read, the message is the bare code.
+     */
+    @Test void lateStartIsStillRefusedAndTheMessageNamesTheQueueWait() {
+        Store store=new Store(); store.valid=false; Script script=new Script(); run(store,script);
+        assertEquals("STOPPED",store.state); assertEquals("WINDOW_EXPIRED",store.outcome);
+        assertEquals("WINDOW_EXPIRED_QUEUED:4",store.stopCode);
+        assertEquals("job-1",store.expiredJob);
+        assertEquals(0,store.admissionCount); assertEquals(0,store.prepared);
+        assertEquals(0,script.connectCount); assertEquals(0,script.downCount+script.upCount);
+        Store unread=new Store(); unread.valid=false; unread.expiredReadFails=true; Script none=new Script(); run(unread,none);
+        assertEquals("WINDOW_EXPIRED",unread.outcome); assertEquals("WINDOW_EXPIRED",unread.stopCode);
+        assertEquals(0,none.connectCount);
+        // A valid window never asks for the wait: the run goes on as before.
+        Store open=new Store(); Script runs=new Script(); run(open,runs);
+        assertEquals("SUCCEEDED",open.outcome); assertEquals(null,open.expiredJob);
     }
     @Test void vsxNeverUsesChassisContext() {
         Store store=new Store(); store.vsId="12"; Script script=new Script(); run(store,script);

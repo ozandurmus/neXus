@@ -87,7 +87,8 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
                         AND (active.lease_expires_at IS NULL OR active.lease_expires_at >= now())
                   ))
                   AND ((SELECT count(*) FROM jobs WHERE state IN ('CLAIMED', 'EXECUTING'))
-                    + (SELECT count(*) FROM runtime_task_lease WHERE task_key='fleet.failover.execution' AND owner_role='service')) < 10
+                    + (SELECT count(*) FROM runtime_task_lease WHERE task_key='fleet.failover.execution' AND owner_role='service'))
+                    < CASE WHEN capability_id <> ALL(ARRAY['cp_cluster_failover', 'pan_cluster_failover', 'fgt_cluster_failover']) THEN 9 ELSE 10 END
                   AND EXISTS (SELECT 1 FROM owner_control m JOIN owner_control r ON r.module=m.effective_owner
                     WHERE m.module=ui2_job_module(jobs.capability_id)
                       AND m.effective_owner=split_part({0}, '-', 1)
@@ -98,6 +99,7 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
                         WHERE state IN ('CLAIMED', 'EXECUTING')
                           AND capability_id = ANY(ARRAY['cp_inventory_collect', 'pan_inventory_collect'])) < 10)
                 ORDER BY CASE
+                    WHEN capability_id = ANY(ARRAY['cp_cluster_failover', 'pan_cluster_failover', 'fgt_cluster_failover']) THEN -1
                     WHEN capability_id = 'diagnostic_read' THEN 0
                     WHEN capability_id = ANY(ARRAY['cp_inventory_collect', 'pan_inventory_collect']) THEN 1
                     WHEN capability_id = ANY(ARRAY['cp_configuration_collect', 'pan_configuration_collect']) THEN 2

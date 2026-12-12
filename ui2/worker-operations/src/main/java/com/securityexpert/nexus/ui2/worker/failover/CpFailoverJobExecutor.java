@@ -132,8 +132,17 @@ public final class CpFailoverJobExecutor {
     private String unavailableDetail;
     private static final class Stop extends RuntimeException {
         final String code; final int check; final String status;
+        /** The run message when it says more than the code (a window refusal's queue wait); null = the code. */
+        String message;
         Stop(String code,int check) { this(code,check,"FAIL"); }
         Stop(String code,int check,String status) { super(code); this.code=code; this.check=check; this.status=status; }
+    }
+    /** The start window refusal: outcome WINDOW_EXPIRED, the message naming the queue wait when the job waited for a worker. */
+    private Stop windowExpired() {
+        Stop stop=new Stop("WINDOW_EXPIRED",0);
+        try { stop.message=store.windowExpiredMessage(jobId); }
+        catch (RuntimeException unread) { stop.message=null; }
+        return stop;
     }
 
     public CpFailoverJobExecutor(JooqCpFailoverRepository store, DeviceRepository devices,
@@ -202,7 +211,7 @@ public final class CpFailoverJobExecutor {
         Member first=null,second=null;
         try {
             if (!readiness && !mutationSwitch.enabled()) throw new Stop(FailoverMutationSwitch.DISABLED,0);
-            if(!readiness && !store.windowValid(runId)) throw new Stop("WINDOW_EXPIRED",0);
+            if(!readiness && !store.windowValid(runId)) throw windowExpired();
             List<DeviceSummaryRecord> members=devices.findMembersByClusterRef(run.get().clusterRef());
             if(members.size()!=2 || members.get(0).deviceId().equals(members.get(1).deviceId())
                     || members.stream().anyMatch(m -> !"check_point".equals(m.vendorHint())))
@@ -257,7 +266,7 @@ public final class CpFailoverJobExecutor {
             stop("MUTATION_DISABLED_BEFORE_SEND",0);
         } catch (Stop stopped) {
             if (readiness) finishReadiness(stopped.code,stopped.check,stopped.check==0?"UNKNOWN":stopped.status);
-            else stop(stopped.code,stopped.check);
+            else stop(stopped.code,stopped.check,stopped.message);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             if (readiness) finishReadiness("INTERRUPTED",0,"UNKNOWN"); else stop("INTERRUPTED",0);
@@ -401,12 +410,14 @@ public final class CpFailoverJobExecutor {
         else if (!store.workerState(runId,epoch,state,step,outcome,check,message))
             throw new Stop("DISPATCH_OWNER_LOST",0);
     }
-    private void stop(String code,int check) {
+    private void stop(String code,int check) { stop(code,check,null); }
+    private void stop(String code,int check,String message) {
+        if (message==null) message=code;
         if (resume!=null) {
-            store.resumeState(resume.id(),epoch,"STOPPED","STOPPED",code,check==0?null:String.valueOf(check),code);
+            store.resumeState(resume.id(),epoch,"STOPPED","STOPPED",code,check==0?null:String.valueOf(check),message);
             return;
         }
-        store.workerState(runId,epoch,"STOPPED","STOPPED",code,check==0?null:String.valueOf(check),code);
+        store.workerState(runId,epoch,"STOPPED","STOPPED",code,check==0?null:String.valueOf(check),message);
     }
     private void confirmDispatch() {
         if (dispatch==null || !store.confirmDispatch(dispatch)) throw new Stop("OUTCOME_UNCERTAIN",0);

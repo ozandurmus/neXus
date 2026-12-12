@@ -341,6 +341,15 @@ function unavailableReadLabel(reason: string, command: string): string {
   return `Command not available on device: "${command}" ${how}`;
 }
 
+/**
+ * A failover run the start-window check refused after its job waited for a worker (`WINDOW_EXPIRED_QUEUED:<minutes>`, the
+ * worker's measured wait between the request and the check, before any contact): the wait and that nothing was changed.
+ */
+function windowExpiredQueuedLabel(minutes: number): string {
+  return `Did not start: waited ${minutes} min for a worker behind routine collections; nothing was changed on the device. `
+    + "The approval window ended first; request a new approval if the failover is still wanted.";
+}
+
 export function readinessReasonLabel(code: string | null | undefined): string {
   const value = (code ?? "").trim();
   if (!value) return "UNKNOWN";
@@ -348,6 +357,8 @@ export function readinessReasonLabel(code: string | null | undefined): string {
   if (unavailable) return unavailableReadLabel(unavailable[1], unavailable[2]);
   const partial = /^partial:([A-Z0-9_]+)$/.exec(value);
   if (partial) return `Partial \u2014 ${codeWords(partial[1])}`;
+  const queued = /^WINDOW_EXPIRED_QUEUED:(\d+)$/.exec(value);
+  if (queued) return windowExpiredQueuedLabel(Number(queued[1]));
   return REASON_LABELS[value] ?? value;
 }
 
