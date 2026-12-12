@@ -85,7 +85,8 @@ public final class RuleUsageLedgerController {
         body.put("aliasCount", admin.aliasCount(id));
         var limits = this.limits.get();
         body.put("limits", Map.of("maxRows", limits.maxRows(), "maxBytes", limits.maxBytes(), "maxCompressedBytes", limits.maxCompressedBytes(),
-            "source", limits.source().name()));
+            // The two limits of one file that are constants (ROU-L14): shown next to the settable ones, never settable.
+            "maxAggregates", RouLedgerDayIntake.MAX_AGGREGATES, "maxGatewayValues", RouLedgerDayIntake.MAX_GATEWAY_VALUES, "source", limits.source().name()));
         return ok(body);
     }
 
@@ -203,7 +204,13 @@ public final class RuleUsageLedgerController {
             return answer(result);
         } catch (IOException invalid) {
             // Multipart exceptions may contain filenames or raw data: never echo or log them.
-            if (sizeExceeded(invalid)) return error(413, "LIMIT_EXCEEDED: the upload is larger than the ledger limit: " + RouLedgerDayIntake.SPLIT_ADVICE);
+            if (sizeExceeded(invalid)) {
+                // The multipart reader stopped the file at the byte limit this upload started with: the same BYTES word and value the intake gives.
+                var body = new LinkedHashMap<String, Object>();
+                body.put("error", "LIMIT_EXCEEDED: the upload is larger than the ledger limit: " + RouLedgerDayIntake.SPLIT_ADVICE);
+                body.put("limit", RouLedgerDayIntake.Limit.BYTES.name()); body.put("limitValue", this.limits.get().maxBytes());
+                return ResponseEntity.status(413).cacheControl(CacheControl.noStore()).body(body);
+            }
             return error(400, "CSV_UPLOAD_INVALID: UTF-8 CSV only, valid multipart required");
         } finally { permit.close(); uploads.release(); }
     }
@@ -241,6 +248,8 @@ public final class RuleUsageLedgerController {
         body.put("notEnrolledGatewayValues", result.notEnrolledGatewayValues());
         body.put("identityFactsRecorded", result.identityFactsRecorded()); body.put("coverageRecomputed", result.coverageRecomputed());
         body.put("valueSetsStored", result.valueSetsStored());
+        // The closed word of the limit that stopped a LIMIT_EXCEEDED file and the number in force when it did (ROU-L14); absent for every other answer.
+        if (result.limit() != null) { body.put("limit", result.limit().name()); body.put("limitValue", result.limitValue()); }
         int status = switch (result.outcome()) {
             case ACCEPTED, SUPERSEDED -> 201;
             case ALREADY_INGESTED -> 200;

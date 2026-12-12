@@ -95,6 +95,9 @@ public class RouLedgerDayIntake {
         DAY_MISMATCH, LIMIT_EXCEEDED, NO_COVERED_GATEWAY, EMPTY_DAY, UNREADABLE, MAPPING_INCOMPLETE, VENDOR_NOT_EVALUABLE, POLICY_NOT_FOUND
     }
 
+    /** The four limits that stop one file (ROU-L14): the structured answer behind the {@code LIMIT_EXCEEDED: <word>} prefix of a refusal reason. */
+    public enum Limit { ROWS, BYTES, AGGREGATES, GATEWAY_VALUES }
+
     /** Recomputes the rule-day coverage words of one day after an upload was ACCEPTED or SUPERSEDED (G1455, RouCoverageService.recomputeDay). */
     public interface CoverageRecompute {
         void recomputeDay(String actor, String scope, LocalDate day);
@@ -102,17 +105,26 @@ public class RouLedgerDayIntake {
 
     /**
      * What one upload did. Counts only: no gateway value, rule value, row or digest. {@code reason} is a closed word or a fixed refusal
-     * text, never an echo of the file.
+     * text, never an echo of the file. {@code limit} names the limit that stopped a {@link Outcome#LIMIT_EXCEEDED} file and {@code limitValue}
+     * the number in force at that moment (the stored setting for rows and bytes, the constant for the other two); both are absent (null, 0) otherwise.
      */
     public record Result(Outcome outcome, String uploadId, LocalDate day, long rows, long attributedRows, long unattributableRows,
             long notInSnapshotRows, long dayMismatchRows, Map<String, Long> invalidByReason, int coveredGateways, int unresolvedGatewayValues,
-            int notEnrolledGatewayValues, boolean identityFactsRecorded, boolean coverageRecomputed, String reason, boolean valueSetsStored) {
+            int notEnrolledGatewayValues, boolean identityFactsRecorded, boolean coverageRecomputed, String reason, boolean valueSetsStored,
+            Limit limit, long limitValue) {
+        /** An upload that no limit stopped: {@code limit} is absent and {@code limitValue} is 0. */
+        public Result(Outcome outcome, String uploadId, LocalDate day, long rows, long attributedRows, long unattributableRows,
+                long notInSnapshotRows, long dayMismatchRows, Map<String, Long> invalidByReason, int coveredGateways, int unresolvedGatewayValues,
+                int notEnrolledGatewayValues, boolean identityFactsRecorded, boolean coverageRecomputed, String reason, boolean valueSetsStored) {
+            this(outcome, uploadId, day, rows, attributedRows, unattributableRows, notInSnapshotRows, dayMismatchRows, invalidByReason, coveredGateways,
+                unresolvedGatewayValues, notEnrolledGatewayValues, identityFactsRecorded, coverageRecomputed, reason, valueSetsStored, null, 0);
+        }
         /** A result that stored no value set (every refusal; an upload whose value sets the caller does not report). */
         public Result(Outcome outcome, String uploadId, LocalDate day, long rows, long attributedRows, long unattributableRows,
                 long notInSnapshotRows, long dayMismatchRows, Map<String, Long> invalidByReason, int coveredGateways, int unresolvedGatewayValues,
                 int notEnrolledGatewayValues, boolean identityFactsRecorded, boolean coverageRecomputed, String reason) {
             this(outcome, uploadId, day, rows, attributedRows, unattributableRows, notInSnapshotRows, dayMismatchRows, invalidByReason, coveredGateways,
-                unresolvedGatewayValues, notEnrolledGatewayValues, identityFactsRecorded, coverageRecomputed, reason, false);
+                unresolvedGatewayValues, notEnrolledGatewayValues, identityFactsRecorded, coverageRecomputed, reason, false, null, 0);
         }
         static Result refused(Outcome outcome, String reason) {
             return new Result(outcome, null, null, 0, 0, 0, 0, 0, Map.of(), 0, 0, 0, false, false, reason);
@@ -125,6 +137,8 @@ public class RouLedgerDayIntake {
     private final ZoneId zone;
     /** The limits are read once at the start of each upload and kept for all of it: a setting changed mid-stream applies to the next upload. */
     private volatile Supplier<LedgerUploadLimits.Current> limits;
+    /** The distinct-aggregate cap one upload runs under: {@link #MAX_AGGREGATES} in production (a constant, not a setting); a test lowers it to reach the cap without half a million rows. */
+    private volatile int maxAggregates = MAX_AGGREGATES;
     private volatile CoverageRecompute coverage;
     /** The most ranges one rule x cell x day keeps in an observed value set: the operator setting, read at the start of each day's value sets. */
     private volatile java.util.function.IntSupplier valueSetMaxEntries = () -> LedgerEvidenceThresholds.DEFAULT_VALUE_SET_MAX_ENTRIES;
@@ -185,6 +199,9 @@ public class RouLedgerDayIntake {
         this.coverage = coverage;
     }
 
+    /** Test seam, like the {@code maxRows} constructor: lowers the aggregate cap of this intake; the answer then reports the cap actually in force. */
+    void setMaxAggregates(int cap) { this.maxAggregates = cap; }
+
     /** The one-rule bookkeeping of an upload: its ledger key, the aggregated traffic and the rule-level span. */
     private static final class RuleDay {
         final RouLedgerRuleKeys.KeyedRule rule; final OfflineAnalysis.Traffic traffic;
@@ -195,7 +212,8 @@ public class RouLedgerDayIntake {
     }
 
     private static final class LimitExceeded extends RuntimeException {
-        LimitExceeded(String what) { super(what, null, false, false); }
+        final Limit limit;
+        LimitExceeded(Limit limit) { super(limit.name(), null, false, false); this.limit = limit; }
     }
 
     /**
@@ -207,6 +225,7 @@ public class RouLedgerDayIntake {
     public Result ingest(String actor, String policyId, InputStream decompressed, Map<String, String> mapping) throws IOException {
         String uploader = actor == null || actor.isBlank() ? ACTOR_FALLBACK : actor;
         final LedgerUploadLimits.Current limits = this.limits.get();
+        final int maxAggregates = this.maxAggregates;
         Optional<PolicySnapshot> found = policies.find(policyId);
         if (found.isEmpty()) return Result.refused(Outcome.POLICY_NOT_FOUND, "POLICY_NOT_FOUND");
         PolicySnapshot snapshot = found.get();
@@ -250,7 +269,7 @@ public class RouLedgerDayIntake {
             Map<String, Integer> columns = OfflineCsv.mapping(headers, mapping);
             List<String> row;
             while ((row = csv.next()) != null) {
-                if (++rows > limits.maxRows()) throw new LimitExceeded("ROWS");
+                if (++rows > limits.maxRows()) throw new LimitExceeded(Limit.ROWS);
                 if (Thread.currentThread().isInterrupted()) throw new IOException("ANALYSIS_INTERRUPTED");
                 long count; Instant first, last; String source, destination, port, protocol;
                 try {
@@ -276,7 +295,7 @@ public class RouLedgerDayIntake {
                 // The gateway named by the log itself (the exact value, never trimmed): it is coverage evidence even when the row is later not attributable.
                 String gateway = OfflineAnalysis.rawValue(row, columns, "device");
                 if (gateway.isEmpty()) { invalid.merge("GATEWAY_MISSING", 1L, Long::sum); continue; }
-                if (gatewayValues.add(gateway) && gatewayValues.size() > MAX_GATEWAY_VALUES) throw new LimitExceeded("GATEWAY_VALUES");
+                if (gatewayValues.add(gateway) && gatewayValues.size() > MAX_GATEWAY_VALUES) throw new LimitExceeded(Limit.GATEWAY_VALUES);
                 Optional<String> device = alias.apply(gateway);
                 if (device.isEmpty()) { invalid.merge("GATEWAY_NOT_CONFIRMED", 1L, Long::sum); continue; }
                 if (!enrolled.contains(device.get())) { invalid.merge("GATEWAY_NOT_ENROLLED", 1L, Long::sum); continue; }
@@ -298,10 +317,11 @@ public class RouLedgerDayIntake {
                     continue;
                 }
                 aggregates += OfflineAnalysis.feedSpan(ruleDay.traffic, count, first, last, source, destination, protocol, port);
-                if (aggregates > MAX_AGGREGATES) throw new LimitExceeded("AGGREGATES");
+                if (aggregates > maxAggregates) throw new LimitExceeded(Limit.AGGREGATES);
             }
         } catch (LimitExceeded limit) {
-            return new Result(Outcome.LIMIT_EXCEEDED, null, day, rows, 0, 0, 0, 0, Map.of(), 0, 0, 0, false, false, "LIMIT_EXCEEDED: " + limit.getMessage() + ": " + SPLIT_ADVICE);
+            return new Result(Outcome.LIMIT_EXCEEDED, null, day, rows, 0, 0, 0, 0, Map.of(), 0, 0, 0, false, false,
+                "LIMIT_EXCEEDED: " + limit.getMessage() + ": " + SPLIT_ADVICE, false, limit.limit, valueInForce(limit.limit, limits, maxAggregates));
         } catch (IllegalArgumentException invalidInput) {
             // An unreadable file gives no coverage for any gateway (UNKNOWN / fail-closed): nothing is derived and nothing is stored.
             String message = invalidInput.getMessage();
@@ -429,6 +449,16 @@ public class RouLedgerDayIntake {
         }
     }
 
+    /** The number of one limit as this upload ran under it: the settings it read at its start for rows and bytes, the fixed constant for the other two. */
+    static long valueInForce(Limit limit, LedgerUploadLimits.Current limits, int maxAggregates) {
+        return switch (limit) {
+            case ROWS -> limits.maxRows();
+            case BYTES -> limits.maxBytes();
+            case AGGREGATES -> maxAggregates;
+            case GATEWAY_VALUES -> MAX_GATEWAY_VALUES;
+        };
+    }
+
     /** Maps a row problem of the shared row reader to the closed reason words of the registry. */
     private static String reasonWord(String problem) {
         if (problem == null) return "ROW_INVALID";
@@ -445,7 +475,7 @@ public class RouLedgerDayIntake {
     private static final class CountingStream extends java.io.FilterInputStream {
         private final long limit; private long bytes;
         CountingStream(InputStream in, long limit) { super(in); this.limit = limit; }
-        private void count(long n) { if (n > 0 && (bytes += n) > limit) throw new LimitExceeded("BYTES"); }
+        private void count(long n) { if (n > 0 && (bytes += n) > limit) throw new LimitExceeded(Limit.BYTES); }
         @Override public int read() throws IOException { int b = in.read(); if (b >= 0) count(1); return b; }
         @Override public int read(byte[] b, int off, int len) throws IOException { int n = in.read(b, off, len); count(n); return n; }
     }

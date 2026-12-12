@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REMOVED_RULES_EMPTY, REMOVED_RULES_UNREADABLE, removedRuleSeen } from "../src/product-modules/policy/ruleUsageLedgerWords";
 import type { RuleUsageLedgerRemovedRule } from "../src/modules/policy/api";
 import { RuleUsageLedgerPanel } from "../src/product-modules/policy/RuleUsageLedgerPanel";
-import { elapsedWords, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/product-modules/policy/ruleUsageLedgerWords";
+import { elapsedWords, ledgerLimitSentence, ledgerLimitsCaption, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/product-modules/policy/ruleUsageLedgerWords";
 import { confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerReadiness, type RuleUsageLedgerReadinessKnown, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({
@@ -48,6 +48,22 @@ describe("column suggestion", () => {
     expect(ledgerMappingValid(mapping)).toBe(true);
     expect(ledgerMappingValid({ ...mapping, device: undefined })).toBe(false);
     expect(ledgerMappingValid({ ...mapping, lastTime: "first_time" })).toBe(false);
+  });
+});
+
+describe("the words of a refused limit", () => {
+  it("has one sentence per limit word with the value, none for an unknown word or a missing value", () => {
+    expect(ledgerLimitSentence({ limit: "ROWS", limitValue: 10_000_000 })).toContain("more than 10,000,000 rows");
+    expect(ledgerLimitSentence({ limit: "BYTES", limitValue: 1_000_000_000 })).toContain("larger than 1,000,000,000 bytes");
+    expect(ledgerLimitSentence({ limit: "AGGREGATES", limitValue: 500_000 })).toContain("more than 500,000 distinct rule/value combinations");
+    expect(ledgerLimitSentence({ limit: "GATEWAY_VALUES", limitValue: 1_000 })).toContain("more than 1,000 distinct gateway values");
+    expect(ledgerLimitSentence({ limit: "NEW_WORD", limitValue: 1 })).toBeNull();
+    expect(ledgerLimitSentence({ limit: "ROWS" })).toBeNull();
+    expect(ledgerLimitSentence({})).toBeNull();
+  });
+  it("leaves a fixed cap the service did not send out of the caption instead of guessing it", () => {
+    const caption = ledgerLimitsCaption({ maxRows: 1_000_000, maxBytes: 50_000_000, maxCompressedBytes: 12_500_000 });
+    expect(caption).toContain("rows 1,000,000"); expect(caption).not.toContain("distinct");
   });
 });
 
@@ -226,6 +242,40 @@ describe("Daily uploads queue (several files of one day)", () => {
     fireEvent.click(retry);
     await waitFor(() => expect(queueItem("part-oversize.csv").getAttribute("data-ledger-queue-state")).toBe("recorded"));
     expect(order).toEqual(["part-oversize.csv"]);
+  });
+
+  it("names the limit that stopped each refused file of the queue, with its value and what to do next, and keeps the generic sentence for an unknown word", async () => {
+    const refusals: Partial<RuleUsageLedgerOutcome>[] = [
+      { limit: "ROWS", limitValue: 2_000_000 }, { limit: "BYTES", limitValue: 50_000_000 }, { limit: "AGGREGATES", limitValue: 500_000 },
+      { limit: "GATEWAY_VALUES", limitValue: 1_000 }, { limit: "SOMETHING_NEW", limitValue: 7 },
+    ];
+    const names = ["part-rows.csv", "part-bytes.csv", "part-aggregates.csv", "part-gateways.csv", "part-unknown.csv"];
+    let at = 0;
+    vi.mocked(uploadRuleUsageLedgerDay).mockImplementation(async () => outcome("LIMIT_EXCEEDED", { uploadId: undefined, coveredGateways: 0, ...refusals[at++] }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await pick(...names.map((name, i) => part(`GW-LOG-${i + 1}`, name)));
+    const button = screen.getByRole("button", { name: "Upload 5 files in order" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(queueItem("part-unknown.csv").getAttribute("data-ledger-queue-state")).toBe("refused"));
+    const text = (name: string) => queueItem(name).textContent ?? "";
+    expect(text("part-rows.csv")).toContain("more than 2,000,000 rows"); expect(text("part-rows.csv")).toContain("Split this day's export by gateway (origin) and upload the parts together.");
+    expect(text("part-bytes.csv")).toContain("larger than 50,000,000 bytes after decompression"); expect(text("part-bytes.csv")).toContain("Split this day's export by gateway (origin)");
+    expect(text("part-aggregates.csv")).toContain("more than 500,000 distinct rule/value combinations"); expect(text("part-aggregates.csv")).toContain("per file and fixed");
+    expect(text("part-aggregates.csv")).toContain("by gateway (origin) or by time of day gives each part its own count");
+    expect(text("part-gateways.csv")).toContain("more than 1,000 distinct gateway values"); expect(text("part-gateways.csv")).toContain("probably not one policy's gateways");
+    expect(text("part-gateways.csv")).toContain("Check the export filter");
+    expect(text("part-unknown.csv")).toContain("(rows, bytes or distinct values)");
+    expect(queueItem("part-aggregates.csv").querySelector("[data-ledger-limit]")?.getAttribute("data-ledger-limit")).toBe("AGGREGATES");
+    expect(queueItem("part-unknown.csv").querySelector("[data-ledger-limit]")).toBeNull();
+  });
+
+  it("prints all four limits in force in the caption above the upload button", async () => {
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ limits: { maxRows: 10_000_000, maxBytes: 1_000_000_000, maxCompressedBytes: 250_000_000, maxAggregates: 500_000, maxGatewayValues: 1_000 } }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const caption = (await screen.findByText(/Limits for each file:/)).textContent ?? "";
+    expect(caption).toContain("rows 10,000,000"); expect(caption).toContain("bytes 1,000,000,000 after decompression (250,000,000 compressed)");
+    expect(caption).toContain("distinct rule/value combinations 500,000 (fixed)"); expect(caption).toContain("distinct gateway values 1,000 (fixed)");
   });
 
   it("tells before it runs that a later file follows the supersede rule when its previewed rows name a gateway an earlier file named", async () => {

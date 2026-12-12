@@ -12,7 +12,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * CLI parity for the rule object usage ledger screen. Table driven commands (rou-ledger, rou-ledger-aliases, rou-ledger-alias-confirm,
@@ -96,7 +99,7 @@ final class RuleUsageLedgerCli {
     static void printUsage() {
         System.out.println("  " + USAGE + "   " + DESCRIPTION);
         for (Command command : COMMANDS) System.out.println("  " + command.usage() + "   " + command.description());
-        System.out.println("  " + SETTINGS + "   the upload limits per file (rows, decompressed bytes), the retention windows (observed value sets, removed rules and members) and the evidence thresholds (unattributable-row tolerance in basis points, value-set cap, Observed narrower minimum days), their defaults, bounds and sources");
+        System.out.println("  " + SETTINGS + "   the upload limits per file (rows, decompressed bytes, and the two fixed caps: distinct rule/value combinations, distinct gateway values; the fixed ones are read-only), the retention windows (observed value sets, removed rules and members) and the evidence thresholds (unattributable-row tolerance in basis points, value-set cap, Observed narrower minimum days), their defaults, bounds and sources");
         System.out.println("  " + SETTINGS_SET_USAGE + "   set any of the limits and retention windows, or default (alone: all four) for the defaults 10 000 000 rows / 1 GB / 90 days / 400 days; lowering a window deletes older rows at the next hourly pass and cannot be undone; the evidence thresholds default to 0 % / 200 ranges / 30 days, each with key=default (the bare default leaves them alone); the long forms --unattributable-tolerance-percent, --value-set-max-entries and --min-value-set-days take the same values (security_admin)");
         System.out.println("  " + UPLOAD_USAGE + "   upload one day of an S1 export; the mapping needs rule, device and time (and source, destination, port, protocol, count)");
     }
@@ -226,7 +229,30 @@ final class RuleUsageLedgerCli {
                         HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n", StandardCharsets.UTF_8)))
                 .build();
         System.err.println("uploading " + Files.size(file) + " bytes");
-        return NexusSessionCli.print(cli.client().send(request, HttpResponse.BodyHandlers.ofByteArray()));
+        return printUpload(cli.client().send(request, HttpResponse.BodyHandlers.ofByteArray()));
+    }
+
+    /** Prints the answer as it came; a LIMIT_EXCEEDED refusal that names its limit also gets one plain line with the word, the value in force and what to do next. */
+    private static int printUpload(HttpResponse<byte[]> response) {
+        int code = NexusSessionCli.print(response);
+        if (response.statusCode() == 413) {
+            String body = new String(response.body(), StandardCharsets.UTF_8);
+            Optional<String> limit = NexusSessionCli.jsonString(body, "limit");
+            Matcher value = Pattern.compile("\"limitValue\"\\s*:\\s*([0-9]{1,18})").matcher(body);
+            if (limit.isPresent() && value.find()) System.err.println(limitLine(limit.get(), value.group(1)));
+        }
+        return code;
+    }
+
+    /** The one line printed for a file stopped by a limit: the closed word, its value, and the next step (the same words as the Daily uploads screen). */
+    static String limitLine(String limit, String value) {
+        return "LIMIT_EXCEEDED: limit " + limit + " " + value + " - " + switch (limit) {
+            case "ROWS" -> "the file has more than " + value + " rows; split the day by gateway (origin) and upload the parts together";
+            case "BYTES" -> "the file is larger than " + value + " bytes decompressed; split the day by gateway (origin) and upload the parts together";
+            case "AGGREGATES" -> "the file holds more than " + value + " distinct rule/value combinations (fixed per file); split by gateway or by time of day, each part is counted on its own";
+            case "GATEWAY_VALUES" -> "the file names more than " + value + " distinct gateway values (fixed per file); it is probably not one policy's gateways, check the export filter";
+            default -> "split this day's export by gateway (origin) and upload the parts together";
+        };
     }
 
     private int uploadQueue(String[] args) throws IOException, InterruptedException {
@@ -253,7 +279,7 @@ final class RuleUsageLedgerCli {
             }
             System.err.println(label + ": uploading");
             HttpResponse<byte[]> response = cli.client().send(request(session, route, mapping, file), HttpResponse.BodyHandlers.ofByteArray());
-            int code = NexusSessionCli.print(response);
+            int code = printUpload(response);
             if (code != 0) exit = exit == 3 ? 3 : code;
             int status = response.statusCode();
             if (status / 100 != 2 && status != 409 && status != 413 && status != 422) halted = true;

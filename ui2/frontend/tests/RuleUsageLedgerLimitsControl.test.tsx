@@ -129,6 +129,20 @@ describe("Upload limits control", () => {
     expect(screen.getByRole("group", { name: "Upload limits" }).textContent).toContain("2,000,000 rows");
   });
 
+  it("lists the two fixed caps as read-only text next to the settable limits, with no input for them", async () => {
+    vi.mocked(getLedgerSettings).mockResolvedValue(settings({ max_aggregates: 500_000, max_gateway_values: 1_000, fixed: { max_aggregates: true, max_gateway_values: true } }));
+    render(<RuleUsageLedgerLimitsControl onChanged={vi.fn()} />);
+    await screen.findByRole("group", { name: "Upload limits" });
+    expect(document.querySelector("[data-ledger-limits-fixed]")?.textContent).toContain("Fixed per file, not settings: 500,000 distinct rule/value combinations and 1,000 distinct gateway values.");
+    expect(document.querySelectorAll("input")).toHaveLength(2);
+  });
+
+  it("says nothing of the fixed caps when an older server does not send them", async () => {
+    render(<RuleUsageLedgerLimitsControl onChanged={vi.fn()} />);
+    await screen.findByRole("group", { name: "Upload limits" });
+    expect(document.querySelector("[data-ledger-limits-fixed]")).toBeNull();
+  });
+
   it("says UNKNOWN, never a value, when the setting cannot be read", async () => {
     vi.mocked(getLedgerSettings).mockRejectedValue({ status: 503, body: { error: "SETTINGS_UNAVAILABLE: the ledger limits could not be read" } });
     render(<RuleUsageLedgerLimitsControl onChanged={vi.fn()} />);
@@ -140,17 +154,17 @@ describe("Upload limits control", () => {
 describe("the caption of the Daily uploads panel", () => {
   const summary = (limits: RuleUsageLedgerSummary["limits"]): RuleUsageLedgerSummary => ({ days: [], daysHeld: 0, moreDays: 0, coverage: "UNKNOWN", canManage: true, canConfirmAliases: true, aliasCount: 0, limits });
   it("prints the stored limits and takes the saved ones at once without reading the summary again", async () => {
-    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ maxRows: 2_000_000, maxBytes: 50_000_000, maxCompressedBytes: 12_500_000, source: "SETTING" }));
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ maxRows: 2_000_000, maxBytes: 50_000_000, maxCompressedBytes: 12_500_000, maxAggregates: 500_000, maxGatewayValues: 1_000, source: "SETTING" }));
     vi.mocked(listRuleUsageLedgerAliases).mockResolvedValue({ aliasCount: 0, aliases: [], canConfirmAliases: true });
     vi.mocked(getLedgerSettings).mockResolvedValue(stored(2_000_000, 50_000_000));
     vi.mocked(putLedgerSettings).mockResolvedValue(stored(3_000_000, 100_000_000, { changed: true }));
     render(<RuleUsageLedgerPanel policy="p1" targets={[]} />);
-    expect(await screen.findByText(/Up to 2,000,000 rows and 50 MB after decompression \(13 MB compressed\)/)).toBeTruthy();
+    expect(await screen.findByText(/rows 2,000,000, bytes 50,000,000 after decompression \(12,500,000 compressed\), distinct rule\/value combinations 500,000 \(fixed\), distinct gateway values 1,000 \(fixed\)/)).toBeTruthy();
     await screen.findByRole("group", { name: "Upload limits" });
     fireEvent.change(rowsInput(), { target: { value: "3000000" } }); fireEvent.change(bytesInput(), { target: { value: "100000000" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Save limits" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
-    expect(await screen.findByText(/Up to 3,000,000 rows and 100 MB after decompression \(25 MB compressed\)/)).toBeTruthy();
+    expect(await screen.findByText(/rows 3,000,000, bytes 100,000,000 after decompression \(25,000,000 compressed\), distinct rule\/value combinations 500,000 \(fixed\), distinct gateway values 1,000 \(fixed\)/)).toBeTruthy();
     expect(vi.mocked(getRuleUsageLedger)).toHaveBeenCalledTimes(1);
   });
 });

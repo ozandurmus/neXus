@@ -254,8 +254,31 @@ class RouLedgerDayIntakeTest {
     @Test void moreGatewayValuesThanAnyPolicyEnrolsIsLimitExceeded() throws Exception {
         StringBuilder rows = new StringBuilder();
         for (int i = 0; i <= RouLedgerDayIntake.MAX_GATEWAY_VALUES; i++) rows.append(row("192.0.2.8", RULE_1, "GW-MANY-" + i, 1, t(D1, "01:00:00"), t(D1, "01:00:01")));
-        assertEquals(Outcome.LIMIT_EXCEEDED, ingest(rows.toString()).outcome());
+        var result = ingest(rows.toString());
+        assertEquals(Outcome.LIMIT_EXCEEDED, result.outcome());
+        assertEquals(RouLedgerDayIntake.Limit.GATEWAY_VALUES, result.limit());
+        assertEquals(1_000L, result.limitValue());
+        assertTrue(result.reason().startsWith("LIMIT_EXCEEDED: GATEWAY_VALUES"), result.reason());
         assertTrue(ledger.uploads.isEmpty());
+    }
+
+    @Test void moreDistinctRuleValueAggregatesThanTheCapIsLimitExceededWithTheCapInForce() throws Exception {
+        assertEquals(500_000, RouLedgerDayIntake.MAX_AGGREGATES, "the recorded cap of the ledger is a constant, not a setting");
+        intake.setMaxAggregates(3);   // the first row opens three values (source, destination, service); a second source is the fourth
+        var result = ingest(row("192.0.2.8", RULE_1, "GW-LOG-1", 1, t(D1, "01:00:00"), t(D1, "01:00:01"))
+            + row("192.0.2.9", RULE_1, "GW-LOG-1", 1, t(D1, "01:00:02"), t(D1, "01:00:03")));
+        assertEquals(Outcome.LIMIT_EXCEEDED, result.outcome());
+        assertEquals(RouLedgerDayIntake.Limit.AGGREGATES, result.limit());
+        assertEquals(3L, result.limitValue());
+        assertTrue(result.reason().startsWith("LIMIT_EXCEEDED: AGGREGATES"), result.reason());
+        assertNull(result.uploadId());
+        assertTrue(ledger.uploads.isEmpty(), "a refused file stores nothing");
+    }
+
+    @Test void aFileInsideEveryLimitCarriesNoLimitWord() throws Exception {
+        var result = ingest(standardDay(D1, 1, 2));
+        assertEquals(Outcome.ACCEPTED, result.outcome());
+        assertNull(result.limit()); assertEquals(0L, result.limitValue());
     }
 
     // ---- a day split by gateway into several files, uploaded one after another (PO 2026-12-02)
@@ -293,6 +316,7 @@ class RouLedgerDayIntakeTest {
         assertEquals(Outcome.LIMIT_EXCEEDED, result.outcome());
         assertTrue(result.reason().startsWith("LIMIT_EXCEEDED: ROWS"), result.reason());
         assertTrue(result.reason().endsWith(RouLedgerDayIntake.SPLIT_ADVICE), result.reason());
+        assertEquals(RouLedgerDayIntake.Limit.ROWS, result.limit()); assertEquals(2L, result.limitValue());
         assertTrue(ledger.uploads.isEmpty());
     }
 

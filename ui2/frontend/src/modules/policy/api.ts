@@ -1330,8 +1330,14 @@ export interface RuleUsageLedgerSummary {
   days: RuleUsageLedgerDay[]; daysHeld: number; moreDays: number; coverage: string; canManage: boolean; canConfirmAliases: boolean; aliasCount: number;
   /** How many observed value sets the policy holds; absent or null when the count could not be read (printed UNKNOWN, never 0). */
   valueSetsHeld?: number | null;
-  limits: { maxRows: number; maxBytes: number; maxCompressedBytes: number; source?: "DEFAULT" | "SETTING" };
+  limits: {
+    maxRows: number; maxBytes: number; maxCompressedBytes: number; source?: "DEFAULT" | "SETTING";
+    /** The two fixed per-file caps (distinct rule/value combinations, distinct gateway values); absent from an older service. */
+    maxAggregates?: number; maxGatewayValues?: number;
+  };
 }
+/** The limit that stopped a LIMIT_EXCEEDED file; any other word is an unknown limit and gets the generic sentence. */
+export type RuleUsageLedgerLimitWord = "ROWS" | "BYTES" | "AGGREGATES" | "GATEWAY_VALUES";
 /** The word an upload answered with: ACCEPTED, SUPERSEDED, ALREADY_INGESTED, DAY_OVERLAP, DAY_SEALED or a named refusal. */
 export type RuleUsageLedgerOutcomeWord = "ACCEPTED" | "SUPERSEDED" | "ALREADY_INGESTED" | "DAY_OVERLAP" | "DAY_SEALED" | "DAY_MISMATCH" | "LIMIT_EXCEEDED"
   | "NO_COVERED_GATEWAY" | "EMPTY_DAY" | "UNREADABLE" | "MAPPING_INCOMPLETE" | "VENDOR_NOT_EVALUABLE" | "POLICY_NOT_FOUND";
@@ -1339,6 +1345,8 @@ export interface RuleUsageLedgerOutcome {
   outcome: RuleUsageLedgerOutcomeWord; uploadId?: string; day?: string; rows: number; attributedRows: number; unattributableRows: number;
   notInSnapshotRows: number; dayMismatchRows: number; invalidByReason: Record<string, number>; coveredGateways: number;
   unresolvedGatewayValues: number; notEnrolledGatewayValues: number; identityFactsRecorded: boolean; coverageRecomputed: boolean; /** False when the pod has no artefact key: the day was stored without its observed value sets. Absent from an older service. */ valueSetsStored?: boolean; error?: string;
+  /** Which limit stopped a LIMIT_EXCEEDED file and the number in force when it did; absent from an older service or for another outcome. `limit` may be a word this screen does not know. */
+  limit?: RuleUsageLedgerLimitWord | string; limitValue?: number;
 }
 export interface RuleUsageLedgerAlias { aliasId: string; logValue: string; deviceId: string; confirmedAt: string }
 export function getRuleUsageLedger(policy: string): Promise<RuleUsageLedgerSummary> {

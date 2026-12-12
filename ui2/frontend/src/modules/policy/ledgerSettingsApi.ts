@@ -31,6 +31,9 @@ export interface LedgerSettings {
   readonly max_bytes: number;
   /** A quarter of `max_bytes`; derived by the server, never set. */
   readonly max_compressed_bytes: number;
+  /** The two fixed per-file caps (distinct rule/value combinations, distinct gateway values): read-only, listed in `fixed`; absent from an older server. */
+  readonly max_aggregates?: number; readonly max_gateway_values?: number;
+  readonly fixed?: Readonly<Record<string, boolean>>;
   /** `DEFAULT` while both stored limits equal the defaults, else `SETTING`. */
   readonly source: "DEFAULT" | "SETTING";
   /** Days an observed value set is kept (tuple-derived traffic metadata; at most 90, the PO's ceiling). */
