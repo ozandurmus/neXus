@@ -1008,6 +1008,15 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_i11_not_seen_objects",
+      "category": "policy",
+      "title": "ROU ledger: I11 unused object from the ledger (object not seen in any rule that uses it, 90 covered days)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

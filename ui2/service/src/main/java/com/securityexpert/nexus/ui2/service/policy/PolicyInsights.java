@@ -99,11 +99,16 @@ public final class PolicyInsights {
     /** Why I11 and I12 are not evaluable for a Palo Alto package (object inventory, plan step 2c, is not collected). */
     static final String I11_NOT_COLLECTED = "The Palo Alto object inventory is not collected; the snapshot holds only the objects its rules reference, so an unused object cannot be established.",
         I12_NOT_COMPARABLE = "The Palo Alto object inventory is not collected; stored object values hold only what rule evaluation reads, so equal stored values do not prove duplicate objects.";
+    /**
+     * Why a Palo Alto package gets no ledger I11 (unused object from the usage ledger): the stored object inventory holds no count of
+     * the rules of other device groups that use an object, so "no rule outside this package uses it" cannot be proven.
+     */
+    static final String I11_LEDGER_PAN = "An unused object from the usage ledger is not evaluated for a Palo Alto package: references from other device groups are not counted, so an object seen in no rule of this package may be used elsewhere.";
     /** The I10 named reason for a Palo Alto counter that some target of the device group did not answer; the hygiene evidence word. */
     static final String HITS_TARGET_MISSING = "Hit counts are missing for a target.";
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
     public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
-        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I12_NOT_COMPARABLE,
+        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I11_LEDGER_PAN, I12_NOT_COMPARABLE,
         PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
         PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, PanObjectInsights.INDICATED_EVIDENCE,
         PolicyInsightsObservedNarrower.PROPOSAL, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
@@ -358,6 +363,7 @@ public final class PolicyInsights {
         }
         if (index != null) objects(meta, index, insights);
         unusedMembers(snapshot, members, insights);
+        if (index != null && !pan) ledgerObjects(snapshot, index, members, insights);
         observedNarrower(snapshot, narrower, insights);
         if (panObjects != null && "PAN".equals(meta.vendor())) panObjects(panObjects, insights);
         List<Blocked> notDecidable = blocked.entrySet().stream().map(e -> {
@@ -395,6 +401,7 @@ public final class PolicyInsights {
         narrower.notEvaluable().forEach((reason, rulesLeftOut) -> notEvaluable.add(new NotEvaluable("I14", reason, rulesLeftOut, SUPPORTED,
             PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON.equals(reason) ? TRAFFIC_LOGS : NOT_RESOLVABLE_NEEDS)));
         if (pan) {
+            if (!members.items().isEmpty()) notEvaluable.add(new NotEvaluable("I11", I11_LEDGER_PAN, null, SUPPORTED, NOT_RESOLVABLE_NEEDS));
             hitsMissingByReason.forEach((reason, n) -> notEvaluable.add(new NotEvaluable("I10", reason, n[0], SUPPORTED, NEW_COLLECTION)));
             if (panObjects == null) {
                 notEvaluable.add(new NotEvaluable("I11", I11_NOT_COLLECTED, null, INDICATED, NEW_COLLECTION));
@@ -833,6 +840,91 @@ public final class PolicyInsights {
                 List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(f.objectId()), SUPPORTED, NONE, List.of(),
                 List.of(f.evidence(), f.proposal()), Collections.unmodifiableMap(counter)));
         }
+    }
+    /**
+     * I11 from the usage ledger (amendment section 12, row "I10 / I11 (existing)"; ROU-L8, ROU-L9, D1 = 90 covered days; Policy Insights
+     * design section 4, I11 "With logs"): an object that the ledger did not see in any rule of the package that uses it, for at least 90
+     * covered days in each of them. SUPPORTED, never PROVEN: it is a statement about the covered period only, and the evidence carries the
+     * contract wording. Fail closed, any doubt gives no row. An object qualifies only when
+     * <ul>
+     * <li>no group holds it ({@code groupCount} 0) and the number of rules the domain index counts for it equals the number of rules of
+     * this package that refer to it, so no rule of another package, and no rule the ledger did not judge, uses it;</li>
+     * <li>every one of those rules is an enabled rule that refers to it directly in a source, destination or service cell only (never in
+     * an application, time, install-on or other cell), and each such (rule, cell) holds an I13 finding for it: the ledger saw it in none;</li>
+     * <li>every rule of the package is collected ({@link PolicySnapshot#ruleComplete()}), the object is resolved, and the management does not report it in use outside the
+     * collected rules; any, unresolved, tag and dynamic objects are left out as the unreferenced-object I11 leaves them out.</li>
+     * </ul>
+     * Palo Alto is not evaluated (see {@link #I11_LEDGER_PAN}). The finding is graded from the I13 rows it rests on; those rows stay.
+     */
+    private static void ledgerObjects(PolicySnapshot snapshot, PolicyDomainIndex index, PolicyInsightsUnusedMemberFacts.Result members, List<Insight> out) {
+        if (members.items().isEmpty() || !snapshot.ruleComplete()) return;
+        var meta = snapshot.metadata();
+        Map<String, Rule> byId = new HashMap<>();
+        for (var section : snapshot.sections()) for (var rule : section.rules()) byId.put(rule.id(), rule);
+        Map<String, PolicyInsightsUnusedMemberFacts.Item> itemsByCell = new HashMap<>();
+        for (var item : members.items()) itemsByCell.put(item.ruleId() + "\u0000" + item.dimension().name() + "\u0000" + item.finding().objectId(), item);
+        for (var row : index.objects) {
+            String uid = String.valueOf(row.get("uid")), type = String.valueOf(row.get("type"));
+            if (Set.of("any", "unresolved", "tag", "dynamic-object").contains(type) || !"RESOLVED".equals(row.get("status"))
+                || Boolean.TRUE.equals(row.get("managementInUse")) || number(row.get("groupCount")) != 0) continue;
+            var refs = index.rules.get(uid);
+            if (refs == null || refs.isEmpty() || refs.size() != number(row.get("ruleCount"))) continue;
+            Set<String> ruleIds = new LinkedHashSet<>();
+            boolean elsewhere = false;
+            for (var ref : refs) {
+                if (!meta.id().equals(ref.get("policyId"))) { elsewhere = true; break; }
+                ruleIds.add(String.valueOf(ref.get("ruleId")));
+            }
+            if (elsewhere || ruleIds.size() != refs.size()) continue;
+            List<Rule> rules = new ArrayList<>();
+            List<PolicyInsightsUnusedMemberFacts.Item> found = new ArrayList<>();
+            boolean qualifies = true;
+            for (String ruleId : ruleIds) {
+                var rule = byId.get(ruleId);
+                if (rule == null || Boolean.FALSE.equals(rule.enabled()) || referencedOutsideTheJudgedCells(index, rule, uid)) { qualifies = false; break; }
+                int direct = 0;
+                for (var cell : List.of(Map.entry(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Dimension.SOURCE, rule.source().refs()),
+                        Map.entry(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Dimension.DESTINATION, rule.destination().refs()),
+                        Map.entry(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Dimension.SERVICE, rule.service().refs()))) {
+                    for (String ref : cell.getValue()) {
+                        if (!uid.equals(index.aliases.getOrDefault(ref, ref))) continue;
+                        var item = itemsByCell.get(rule.id() + "\u0000" + cell.getKey().name() + "\u0000" + ref);
+                        if (item == null) { qualifies = false; break; }
+                        found.add(item); direct++;
+                    }
+                    if (!qualifies) break;
+                }
+                if (!qualifies || direct == 0) { qualifies = false; break; }
+                rules.add(rule);
+            }
+            if (!qualifies || rules.isEmpty()) continue;
+            int minNotSeen = Integer.MAX_VALUE;
+            java.time.LocalDate from = null, to = null;
+            for (var item : found) {
+                var f = item.finding();
+                minNotSeen = Math.min(minNotSeen, f.notSeenCoveredDays());
+                if (f.windowFrom() != null && (from == null || f.windowFrom().isBefore(from))) from = f.windowFrom();
+                if (f.windowTo() != null && (to == null || f.windowTo().isAfter(to))) to = f.windowTo();
+            }
+            if (minNotSeen < PolicyInsightsUnusedMember.MIN_COVERED_DAYS) continue;
+            @SuppressWarnings("unchecked") var reasons = (List<String>) row.get("usageReasons");
+            Map<String, Object> counter = new LinkedHashMap<>();
+            counter.put("source", "ledger");
+            counter.put("rules", rules.size());
+            counter.put("minNotSeenCoveredDays", minNotSeen);
+            if (from != null) counter.put("rangeStart", from.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toString());
+            if (to != null) counter.put("rangeEnd", to.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toString());
+            counter.put("usageReasons", reasons == null ? List.of() : reasons);
+            counter.put("ruleCount", number(row.get("ruleCount"))); counter.put("groupCount", 0);
+            out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I11", "ledger", uid), "I11", SUPPORTED, "package", List.of(), List.of(uid),
+                SUPPORTED, NONE, List.of(), List.of(PolicyInsightsUnusedMember.EVIDENCE), Collections.unmodifiableMap(counter)));
+        }
+    }
+    /** True when the rule names the object in its application cell or in a field the ledger does not judge (time, install-on, vpn, content, translated cells...). */
+    private static boolean referencedOutsideTheJudgedCells(PolicyDomainIndex index, Rule rule, String uid) {
+        for (String ref : rule.application().refs()) if (uid.equals(index.aliases.getOrDefault(ref, ref))) return true;
+        for (var field : rule.extras().values()) for (String ref : field) if (uid.equals(index.aliases.getOrDefault(ref, ref))) return true;
+        return false;
     }
     /**
      * I14 (amendment section 12; ROU-L9, ROU-L11, D15; design 6.2): a High-permissiveness rule whose cell the usage ledger saw only a

@@ -80,8 +80,22 @@ export const I5_NOT_PROVEN_SUGGESTION = "Not proven (work budget): whether these
 /** I7 (design 4, decision record Q2): the inspection-change variant of the suggestion, and the one for a move the budget left unproven. */
 export const I7_INSPECTION_SUGGESTION = `${TYPE_SUGGESTION.I7} Verdict-safe, inspection changes: review the profile and log differences first.`;
 export const I7_NOT_PROVEN_SUGGESTION = "Not proven (work budget): whether this rule can move above the broad rule it overlaps is UNKNOWN.";
+
+/** The contract wording of every finding the usage ledger raises (amendment section 12): a statement about the covered period only. */
+export const LEDGER_NOT_SEEN_WORDING = "Not seen in the covered period. This is not proof that the object is unused.";
+/** An I11 the usage ledger raised: the object is referenced by rules but was not seen in any of them (not the unreferenced-object I11). */
+export const isLedgerObjectInsight = (insight: PolicyInsight): boolean => insight.insightType === "I11" && insight.counter?.source === "ledger";
+/** The suggestion of a ledger I11: the object is still referenced, so it leaves the rules that use it before it leaves the management. */
+export const LEDGER_OBJECT_SUGGESTION = "Remove the object from the rules that use it, then remove the object.";
+/** What a ledger I11 counts: the rules that use the object and the fewest covered days it was not seen in one of them; null when the row does not carry the number. */
+export function ledgerObjectCounts(insight: PolicyInsight): { readonly rules: number | null; readonly days: number | null } {
+  const rules = insight.counter?.rules, days = insight.counter?.minNotSeenCoveredDays;
+  return { rules: typeof rules === "number" && Number.isFinite(rules) && rules >= 0 ? rules : null, days: typeof days === "number" && Number.isFinite(days) && days >= 0 ? days : null };
+}
+
 /** The suggestion sentence of one insight: the type's own, except the I5 budget and two I7 variants. */
 export function insightSuggestion(insight: PolicyInsight): string {
+  if (isLedgerObjectInsight(insight)) return LEDGER_OBJECT_SUGGESTION;
   if (insight.insightType === "I5" && insight.evidenceGrade === "NOT_EVALUABLE") return I5_NOT_PROVEN_SUGGESTION;
   if (insight.insightType === "I7") {
     if (insight.evidenceGrade === "NOT_EVALUABLE") return I7_NOT_PROVEN_SUGGESTION;
@@ -255,6 +269,10 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
     }
     case "I11": {
       const object = names.length === 1 ? `Object ${names[0]}` : "This object";
+      if (isLedgerObjectInsight(insight)) {
+        const { rules, days } = ledgerObjectCounts(insight);
+        return `${object} was not seen in ${rules === null ? "any rule that uses it" : `${rules === 1 ? "the 1 rule that uses it" : `any of the ${formatCount(rules)} rules that use it`}`}${days === null ? "" : ` for at least ${formatCount(days)} covered days`}. ${LEDGER_NOT_SEEN_WORDING}`;
+      }
       return insight.evidenceGrade === "PROVEN"
         ? `${object} is unused: the management's unused-object report lists it and no stored rule or group refers to it.`
         : `${object} has no stored reference from a rule or group. Without the management's unused-object report this is a lower bound, not proof that it is unused.`;
@@ -495,8 +513,18 @@ export function suggestedActions(insight: PolicyInsight, detail?: PolicyInsightD
     case "I10": return [action("DISABLE_ONE_WINDOW", "Disable for one window with logging on", true,
       `Disable ${rule} for one observation window with logging on, and remove it only after that window shows no need for it.`, "Behaviour may change",
       "The stored counters do not prove the rule is unused.")];
-    case "I11": return [action("REMOVE_OBJECT", "Remove object", true,
-      `Remove ${names.length === 1 ? `object ${names[0]}` : "the object"}: no stored rule or group refers to it.`, "Behaviour may change")];
+    case "I11": {
+      const objectWords = names.length === 1 ? `object ${names[0]}` : "the object";
+      if (isLedgerObjectInsight(insight)) {
+        const { rules, days } = ledgerObjectCounts(insight);
+        const used = rules === null ? "it is used by rules" : `it is used by ${formatCount(rules)} ${rules === 1 ? "rule" : "rules"}`;
+        return [action("REMOVE_OBJECT", "Remove object", true,
+          `Remove ${objectWords}: ${used} and was not seen in traffic${days === null ? "" : ` for at least ${formatCount(days)} covered days`}. Remove it from those rules first.`,
+          "Behaviour may change", LEDGER_NOT_SEEN_WORDING)];
+      }
+      return [action("REMOVE_OBJECT", "Remove object", true,
+        `Remove ${objectWords}: no stored rule or group refers to it.`, "Behaviour may change")];
+    }
     case "I12": return [action("MERGE_OBJECTS", "Merge duplicate objects", true,
       `Merge ${insight.objectIds.length} objects with the same type and values into one, point their references to it and remove the others${names.length ? `: ${names.join(", ")}` : ""}.`, "Behaviour may change")];
     default: return [];
