@@ -1188,6 +1188,13 @@ public final class PolicyQueryService {
     private static Map<String, PolicyObject> joinedObjects(PolicySnapshot snapshot, PolicyHygiene.Result analysis) {
         return analysis.objects() == null ? snapshot.objects() : analysis.objects();
     }
+    /** A rule's stored schedules read on the joined objects at {@code now}, with the analysis's expiring horizon: the one reading {@link #ruleView} and the hygiene rows share. */
+    private PolicyRuleMetrics.Time ruleSchedules(Rule rule, PolicySnapshot snapshot, PolicyHygiene.Result analysis, java.time.Instant now) {
+        return PolicyRuleMetrics.time(rule, joinedObjects(snapshot, analysis), now, snapshot.metadata().vendor(), analysis.expiringHorizon());
+    }
+    private static List<Map<String, Object>> scheduleStates(PolicyRuleMetrics.Time time, java.time.Instant now, PolicyHygiene.Result analysis) {
+        return time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now, analysis.expiringHorizon())).toList();
+    }
     /**
      * The rule as the table and the detail show it, its time restriction judged at {@code now} (the request's one instant) on the
      * joined objects: status, expiring flag and one {@code scheduleStates} entry per schedule alternative, in the order of
@@ -1245,7 +1252,17 @@ public final class PolicyQueryService {
      * strings, so the AIView projection passes it unchanged.
      */
     public PolicyResponse hygiene(PolicySnapshot snapshot, int page, String cls, String severity, int days) {
-        var analysis = analysis(snapshot, days);
+        return hygiene(snapshot, page, cls, severity, days, requestInstant());
+    }
+    /**
+     * {@link #hygiene(PolicySnapshot, int, String, String, int)} at the request's one instant {@code now}. A row of class
+     * {@code expired} (ended or expiring), or whose cached assessment says its time status is {@code unknown}, also carries the
+     * rule's {@code schedules} and one {@code scheduleStates} entry per schedule, evaluated at {@code now} on the joined objects
+     * exactly like {@link #ruleView}; the answer names that instant as {@code schedulesAsOf}. The cached assessment's
+     * {@code timeStatus} only selects the rows, it is never the state shown. Rows of other classes carry neither key.
+     */
+    PolicyResponse hygiene(PolicySnapshot snapshot, int page, String cls, String severity, int days, java.time.Instant now) {
+        var analysis = analysis(snapshot, days, now);
         Map<String, Integer> counts = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> counts.put(c, 0));
         Map<String, Integer> reasons = new LinkedHashMap<>();
         int rules = 0, shadowProven = 0, hitsCollected = 0;
@@ -1267,8 +1284,15 @@ public final class PolicyQueryService {
                 .filter(f -> severity.isEmpty() || f.severity().equals(severity)).toList();
             if (findings.isEmpty()) continue;
             if (cls.isEmpty() && findings.stream().allMatch(PolicyQueryService::unknownFinding)) continue;
-            rows.add(Map.of("ruleId", rule.id(), "number", rule.number(), "name", rule.name(), "sectionId", section.id(),
-                "findings", findings.stream().map(this::map).toList(), "hygiene", map(assessment)));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("ruleId", rule.id()); row.put("number", rule.number()); row.put("name", rule.name()); row.put("sectionId", section.id());
+            row.put("findings", findings.stream().map(this::map).toList()); row.put("hygiene", map(assessment));
+            if (findings.stream().anyMatch(f -> f.findingClass().equals("expired")) || "unknown".equals(assessment.timeStatus())) {
+                var time = ruleSchedules(rule, snapshot, analysis, now);
+                row.put("schedules", time.schedules().stream().map(this::map).toList());
+                row.put("scheduleStates", scheduleStates(time, now, analysis));
+            }
+            rows.add(row);
         }
         Map<String, Object> coverage = new LinkedHashMap<>();
         coverage.put("rules", rules); coverage.put("shadowProven", shadowProven); coverage.put("shadowUnknown", rules - shadowProven);
@@ -1280,6 +1304,7 @@ public final class PolicyQueryService {
         body.put("rows", rows.stream().skip((long) page * 200).limit(200).toList()); body.put("total", rows.size());
         body.put("page", page); body.put("pageSize", 200); body.put("counts", counts); body.put("budgetReached", analysis.budgetReached()); body.put("days", days);
         body.put("expiringHorizonDays", analysis.expiringHorizonDays());
+        body.put("schedulesAsOf", now.toString());
         body.put("coverage", coverage); body.put("unknownReasons", unknownReasons);
         body.put("blockers", blockersWithSplit(snapshot, blocked, blockerNumbers));
         return new PolicyResponse(body);
@@ -1703,18 +1728,24 @@ public final class PolicyQueryService {
     private static String shown(String stored, Object projected) {
         return stored == null || stored.isBlank() || projected == null ? "" : String.valueOf(projected);
     }
-    /** Header of {@link #hygieneCsv}: the original nine columns in their original order, then the rule's time status and expiring flag. */
-    static final String HYGIENE_CSV_HEADER = "Rule,Number,Class,Severity,Evidence,Covering rule,Counter window,Hit source,Collected at,Time status,Expiring\r\n";
+    /** Header of {@link #hygieneCsv}: the original nine columns in their original order, then the rule's time status and expiring flag, then the end and state of each stored schedule. */
+    static final String HYGIENE_CSV_HEADER = "Rule,Number,Class,Severity,Evidence,Covering rule,Counter window,Hit source,Collected at,Time status,Expiring,Schedule end,Schedule state\r\n";
     /**
      * The hygiene findings as CSV, one row per finding that matches the class and severity filters. The {@code Rule} column is
      * the one rule label ({@link RuleLabel#of}: the number, then the name, else the comment, else the number alone; the same
      * label as every screen and report), built from the masked projection's name and comment for a masked caller, so no
      * unmasked text leaves for aiview. {@code Number} and every other original column keep their place; the last two columns,
      * {@code Time status} and {@code Expiring}, are the assessment's own {@code timeStatus} word and {@code expiring} flag
-     * (empty when the rule has no assessment, never a guessed "active"). Nothing here reads the clock.
+     * (empty when the rule has no assessment, never a guessed "active"). The two columns after them, {@code Schedule end} and
+     * {@code Schedule state}, say per stored schedule of the rule (joined with "; ", in the rule's schedule order) the date of its end
+     * and its state at the request's one instant {@code now} ({@link PolicyHygieneScheduleWords}); both are empty for a rule without a
+     * schedule. They are evaluated again at {@code now} on the joined objects, never read from the cached assessment. Nothing here reads the clock.
      */
     public byte[] hygieneCsv(PolicySnapshot snapshot, String cls, String severity, int days, boolean masked) {
-        var analysis = analysis(snapshot, days);
+        return hygieneCsv(snapshot, cls, severity, days, masked, requestInstant());
+    }
+    byte[] hygieneCsv(PolicySnapshot snapshot, String cls, String severity, int days, boolean masked, java.time.Instant now) {
+        var analysis = analysis(snapshot, days, now);
         StringBuilder csv = new StringBuilder(HYGIENE_CSV_HEADER);
         for (var section : snapshot.sections()) for (var rule : section.rules()) {
             var assessment = analysis.rules().get(rule.id());
@@ -1726,13 +1757,18 @@ public final class PolicyQueryService {
             String label = RuleLabel.of(String.valueOf(rule.number()), shown(rule.name(), identity.get("name")), shown(rule.comment(), identity.get("comment")));
             var safe = searchable(map(assessment), masked);
             List<?> safeFindings = safe.get("findings") instanceof List<?> list ? list : List.of();
+            String[] scheduleCells = null;   // read once per rule, only when a finding of the rule is written
             for (int i = 0; i < assessment.findings().size(); i++) {
                 var finding = assessment.findings().get(i);
                 if ((!cls.isEmpty() && !cls.equals(finding.findingClass())) || (!severity.isEmpty() && !severity.equals(finding.severity()))) continue;
                 Map<?, ?> projected = i < safeFindings.size() && safeFindings.get(i) instanceof Map<?, ?> m ? m : Map.of();
+                if (scheduleCells == null) {
+                    var time = ruleSchedules(rule, snapshot, analysis, now);
+                    scheduleCells = new String[] {PolicyHygieneScheduleWords.endCell(time.schedules()), PolicyHygieneScheduleWords.stateCell(scheduleStates(time, now, analysis))};
+                }
                 var fields = Arrays.asList(label, rule.number(), projected.get("findingClass"), projected.get("severity"), projected.get("evidence"),
                     safe.get("coveringRuleId"), safe.get("counterWindow"), safe.get("hitSource"), safe.get("hitsCollectedAt"),
-                    safe.get("timeStatus"), safe.get("expiring"));
+                    safe.get("timeStatus"), safe.get("expiring"), scheduleCells[0], scheduleCells[1]);
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
         }

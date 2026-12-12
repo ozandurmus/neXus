@@ -22,7 +22,8 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 /**
  * The hygiene CSV names each rule by the one rule label (number, then name, else comment, else the number alone) and ends with the
- * rule's time status and expiring flag (PI amendment 2026-12-09 section 9 item 1). Synthetic snapshot; the assessments are injected
+ * rule's time status and expiring flag (PI amendment 2026-12-09 section 9 item 1) and the end and state of each stored schedule
+ * (empty here: the synthetic rules carry no schedule). Synthetic snapshot; the assessments are injected
  * so each time status is known in advance and nothing reads the clock.
  */
 class PolicyHygieneCsvLabelTest {
@@ -96,8 +97,8 @@ class PolicyHygieneCsvLabelTest {
         assessments.put("c", assessment("always", false, "Stored schedule has expired."));
         for (boolean masked : new boolean[] {false, true}) {
             var rows = records(rules, assessments, masked);
-            assertEquals(ORIGINAL_NINE + ",Time status,Expiring", String.join(",", rows.get(0)));
-            assertEquals(11, rows.get(0).size());
+            assertEquals(ORIGINAL_NINE + ",Time status,Expiring,Schedule end,Schedule state", String.join(",", rows.get(0)));
+            assertEquals(13, rows.get(0).size());
             assertEquals(List.of("expired", "false"), rows.get(1).subList(9, 11));
             assertEquals(List.of("active", "true"), rows.get(2).subList(9, 11));
             assertEquals(List.of("always", "false"), rows.get(3).subList(9, 11), "the assessment's own word for a rule with no schedule; never a guessed active");

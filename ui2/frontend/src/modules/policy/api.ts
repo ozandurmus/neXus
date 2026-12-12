@@ -78,8 +78,12 @@ export interface PolicyHygieneAssessment {
 export interface PolicyHygieneCoverage { rules: number; shadowProven: number; shadowUnknown: number; hitsCollected: number; hitsMissing: number }
 
 export interface PolicyHygienePage {
-  rows: { ruleId: string; number: number; name: string; sectionId: string; findings: PolicyHygieneFinding[]; hygiene: PolicyHygieneAssessment }[];
+  rows: { ruleId: string; number: number; name: string; sectionId: string; findings: PolicyHygieneFinding[]; hygiene: PolicyHygieneAssessment;
+    /** Only on a row of class `expired` or whose time status is unknown: the rule's stored schedules and one state per schedule, judged at `schedulesAsOf`. Absent from an older service and from every other row. */
+    schedules?: PolicySchedule[]; scheduleStates?: PolicyScheduleState[] }[];
   counts: Record<string, number>; total: number; page: number; pageSize: number; budgetReached: boolean; days: number;
+  /** The one instant the rows' `scheduleStates` were evaluated at (ISO); absent from an older service. */
+  schedulesAsOf?: string;
   /** The expiring horizon (days) the `expired` class and the `expiring` flags were computed with; absent from an older service (14 then). */
   expiringHorizonDays?: number;
   /** Absent from an older service; the tab then says the coverage is UNKNOWN rather than deriving it from a page. */
