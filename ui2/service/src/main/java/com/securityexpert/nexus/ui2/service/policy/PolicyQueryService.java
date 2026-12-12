@@ -421,7 +421,7 @@ public final class PolicyQueryService {
             : objectComparator(objects, views, sortKey, order);
         // The masked search/sort projection is built once per index; per request only filtering and sorting remain.
         var items = java.util.stream.IntStream.range(0, objects.size())
-            .filter(i -> type.isEmpty() || objectType(String.valueOf(objects.get(i).get("type"))).equals(type))
+            .filter(i -> type.isEmpty() || objectTypeMatches(String.valueOf(objects.get(i).get("type")), type))
             .filter(i -> switch (hygiene) {
                 case "unused" -> Boolean.TRUE.equals(objects.get(i).get("unused"));
                 case "duplicates" -> objects.get(i).get("duplicateId") != null;
@@ -583,7 +583,20 @@ public final class PolicyQueryService {
             return searchable(fields, masked);
         });
     }
-    private static String objectType(String type) {
+    /**
+     * The closed set of Object type filter words the Objects list and its CSV accept. A word is either a filter word
+     * {@link #objectType} produces from a stored type, or a stored type itself (the ASA and FortiGate policy mappers store
+     * address, address-group, address-range, any, unresolved, schedule, zone, sdwan-zone and the two interface rows under those names).
+     * The Objects tab dropdown offers exactly these words; an unknown word is refused, never passed through.
+     */
+    public static final List<String> OBJECT_TYPE_WORDS = List.of("host", "network", "range", "group", "service", "service-group", "time",
+        "access-role", "dynamic", "dns-domain", "zone", "address", "schedule", "address-group", "address-range", "any", "unresolved",
+        "sdwan-zone", "asa-interfaces", "fgt-interfaces");
+    /** An empty type means no type filter; otherwise the word must be one of {@link #OBJECT_TYPE_WORDS}. */
+    public static boolean validObjectType(String type) { return type != null && (type.isEmpty() || OBJECT_TYPE_WORDS.contains(type)); }
+    /** A stored type matches a filter word when it is that word itself or maps to it. */
+    static boolean objectTypeMatches(String storedType, String filter) { return storedType.equals(filter) || objectType(storedType).equals(filter); }
+    static String objectType(String type) {
         if (type.startsWith("service-") && !type.equals("service-group")) return "service";
         return switch (type) {
             case "address-range" -> "range"; case "group-with-exclusion", "address-group" -> "group";

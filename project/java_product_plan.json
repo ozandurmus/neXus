@@ -538,6 +538,7 @@
     "asa_fortigate_policy_model__hapol1_comment_po": "java_feature",
     "asa_fortigate_policy_model__real_env_checklist": "java_feature",
     "asa_fortigate_policy_model__change_feed_vendors": "java_feature",
+    "asa_fortigate_policy_model__objects_type_filter": "java_feature",
     "rule_recertification_campaigns__rules_csv_seen_in_logs": "java_feature",
     "rule_recertification_campaigns__rules_filter_seen_in_logs": "java_feature",
     "rule_recertification_campaigns__bank_q6_q16": "java_feature",
