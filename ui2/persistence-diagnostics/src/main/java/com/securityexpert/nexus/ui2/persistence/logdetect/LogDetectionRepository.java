@@ -18,16 +18,24 @@ public interface LogDetectionRepository {
      * The tuning numbers (V340): the fleet finding device threshold and the three alert budget targets of design section 7.2;
      * plus the fleet finding first-seen spread in days (the migration of 2026-12-09, PO rule 2026-12-02 "configurable, not
      * constant") and the share of unparsed lines that makes a window UNPARSED_HIGH (V383, basis points) and the two scenario card thresholds of layer C
-     * (V384: corrected memory error lines per slot per day, io.error lines per hour). Operator settings with the contract defaults; the budget is a tuning target and a release gate, not a
+     * (V384: corrected memory error lines per slot per day, io.error lines per hour) and the incident grouping gap in minutes (the migration of 2026-12-12). Operator settings with the contract defaults; the budget is a tuning target and a release gate, not a
      * runtime filter.
      */
     record Tuning(int fleetFindingMinDevices, int budgetMedianDeviceWeek, int budgetP95DeviceWeek, int budgetFleetDay,
-            int fleetFindingSpreadDays, int unparsedShareBp, int cardCeThreshold, int cardIoErrorThreshold) {
-        /** The tuning of before V384: the two card thresholds are their contract defaults. */
+            int fleetFindingSpreadDays, int unparsedShareBp, int cardCeThreshold, int cardIoErrorThreshold,
+            int incidentGapMinutes) {
+        /** The tuning of before V384: the two card thresholds and the incident gap are their contract defaults. */
         public Tuning(int fleetFindingMinDevices, int budgetMedianDeviceWeek, int budgetP95DeviceWeek, int budgetFleetDay,
                 int fleetFindingSpreadDays, int unparsedShareBp) {
             this(fleetFindingMinDevices, budgetMedianDeviceWeek, budgetP95DeviceWeek, budgetFleetDay, fleetFindingSpreadDays,
-                    unparsedShareBp, DEFAULT_CARD_CE_THRESHOLD, DEFAULT_CARD_IO_ERROR_THRESHOLD);
+                    unparsedShareBp, DEFAULT_CARD_CE_THRESHOLD, DEFAULT_CARD_IO_ERROR_THRESHOLD, DEFAULT_INCIDENT_GAP_MINUTES);
+        }
+
+        /** The tuning of before the incident gap setting: the gap is its contract default. */
+        public Tuning(int fleetFindingMinDevices, int budgetMedianDeviceWeek, int budgetP95DeviceWeek, int budgetFleetDay,
+                int fleetFindingSpreadDays, int unparsedShareBp, int cardCeThreshold, int cardIoErrorThreshold) {
+            this(fleetFindingMinDevices, budgetMedianDeviceWeek, budgetP95DeviceWeek, budgetFleetDay, fleetFindingSpreadDays,
+                    unparsedShareBp, cardCeThreshold, cardIoErrorThreshold, DEFAULT_INCIDENT_GAP_MINUTES);
         }
 
         public static final int DEFAULT_FLEET_FINDING_MIN_DEVICES = 3;
@@ -42,6 +50,8 @@ public interface LogDetectionRepository {
         public static final int DEFAULT_CARD_CE_THRESHOLD = 10;
         /** card.disk: io.error lines in one device-local hour (PROVISIONAL, design 5). */
         public static final int DEFAULT_CARD_IO_ERROR_THRESHOLD = 3;
+        /** Findings of one device and one template at most this many minutes apart form one incident (design 3.4 item 2, PROVISIONAL). */
+        public static final int DEFAULT_INCIDENT_GAP_MINUTES = 10;
         public static final int MIN_FLEET_FINDING_MIN_DEVICES = 2;
         public static final int MAX_FLEET_FINDING_MIN_DEVICES = 50;
         /** The data is per device-local day: one day is the finest grain, seven the longest plausible staged rollout. */
@@ -55,6 +65,8 @@ public interface LogDetectionRepository {
         public static final int MAX_CARD_CE_THRESHOLD = 1000;
         public static final int MIN_CARD_IO_ERROR_THRESHOLD = 1;
         public static final int MAX_CARD_IO_ERROR_THRESHOLD = 100;
+        public static final int MIN_INCIDENT_GAP_MINUTES = 1;
+        public static final int MAX_INCIDENT_GAP_MINUTES = 240;
         public static final int MIN_BUDGET_MEDIAN_DEVICE_WEEK = 1;
         public static final int MAX_BUDGET_MEDIAN_DEVICE_WEEK = 20;
         public static final int MIN_BUDGET_P95_DEVICE_WEEK = 1;
@@ -63,7 +75,17 @@ public interface LogDetectionRepository {
         public static final int MAX_BUDGET_FLEET_DAY = 500;
         public static final Tuning DEFAULTS = new Tuning(DEFAULT_FLEET_FINDING_MIN_DEVICES, DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK,
                 DEFAULT_BUDGET_P95_DEVICE_WEEK, DEFAULT_BUDGET_FLEET_DAY, DEFAULT_FLEET_FINDING_SPREAD_DAYS, DEFAULT_UNPARSED_SHARE_BP,
-                DEFAULT_CARD_CE_THRESHOLD, DEFAULT_CARD_IO_ERROR_THRESHOLD);
+                DEFAULT_CARD_CE_THRESHOLD, DEFAULT_CARD_IO_ERROR_THRESHOLD, DEFAULT_INCIDENT_GAP_MINUTES);
+
+        /** The incident grouping gap as a duration. */
+        public java.time.Duration incidentGap() {
+            return java.time.Duration.ofMinutes(incidentGapMinutes);
+        }
+
+        /** Whether the incident gap differs from its contract default (an operator changed it). */
+        public boolean incidentGapIsOperatorSet() {
+            return incidentGapMinutes != DEFAULT_INCIDENT_GAP_MINUTES;
+        }
 
         /** The unparsed share limit as a fraction of lines (500 basis points = 0.05). */
         public double unparsedShareLimit() {

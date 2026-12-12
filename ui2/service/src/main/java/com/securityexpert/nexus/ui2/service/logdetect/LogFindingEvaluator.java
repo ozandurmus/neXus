@@ -27,7 +27,8 @@ import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
  *       devices. The hardware exemption of rule 5 is {@link HardwareMarkers.Marker#exemptFromChronic()}.</li>
  *   <li><b>History</b> under 7 days is labelled {@code HISTORY_UNDER_7_DAYS} and the finding is still shown (PO decision
  *       2026-11-24, question 1); it is never a model question.</li>
- *   <li><b>Incident grouping</b> (rule 2): findings of one device whose windows are within 10 minutes share a group.</li>
+ *   <li><b>Incident grouping</b> (rule 2): findings of one device whose windows are within the incident gap share a group (the
+ *       operator setting {@code incident_gap_minutes}, default 10, PROVISIONAL; two findings exactly the gap apart still share one).</li>
  *   <li><b>Acknowledgement</b> (section 7.3): an acknowledged finding returns to OPEN when its severity rises; the
  *       return is recorded as a {@code REOPEN} row of {@code log_finding_action} (actor {@link #SYSTEM_ACTOR}). The
  *       "evidence more than 24 hours later" clause is carried by the finding key itself: a finding is one per device,
@@ -40,7 +41,8 @@ public final class LogFindingEvaluator {
     public static final String RULE_ID = "layer-a-severity";
     public static final String RULE_VERSION = "p1-1";
     public static final String CONFIG_VERSION = "p1-config-1";
-    static final Duration INCIDENT_GAP = Duration.ofMinutes(10);
+    /** The contract default of the incident gap (design 3.4 item 2): the live value is the operator setting {@code incident_gap_minutes}. */
+    static final Duration DEFAULT_INCIDENT_GAP = Duration.ofMinutes(LogDetectionRepository.Tuning.DEFAULT_INCIDENT_GAP_MINUTES);
     /** The actor of an engine-made review change (a {@code REOPEN} action); not an operator. */
     public static final String SYSTEM_ACTOR = "system:log-detection";
 
@@ -50,8 +52,17 @@ public final class LogFindingEvaluator {
         this.repository = repository;
     }
 
-    /** Evaluates one device-day and stores its findings; returns how many findings the day has. */
+    /** Evaluates one device-day with the contract default incident gap; production passes the live setting through the other overload. */
     public int evaluate(String deviceId, LocalDate day) {
+        return evaluate(deviceId, day, DEFAULT_INCIDENT_GAP);
+    }
+
+    /**
+     * Evaluates one device-day and stores its findings; returns how many findings the day has. {@code incidentGap} is the live
+     * {@code incident_gap_minutes} setting: it groups only this evaluation, stored findings of earlier evaluations are not regrouped
+     * until their day is evaluated again.
+     */
+    public int evaluate(String deviceId, LocalDate day, Duration incidentGap) {
         List<DayEvidence> evidence = repository.dayEvidence(deviceId, day);
         List<CoverageRow> coverage = repository.coverage(deviceId, day).stream()
                 .filter(c -> !c.windowDay().isBefore(day) && !c.windowDay().isAfter(day.plusDays(1))).toList();
@@ -60,7 +71,7 @@ public final class LogFindingEvaluator {
             build(deviceId, day, e, coverage).ifPresent(built::add);
         }
         built.sort(Comparator.comparing(FindingRow::windowStart).thenComparing(FindingRow::findingId));
-        List<FindingRow> grouped = groupIncidents(deviceId, day, built);
+        List<FindingRow> grouped = groupIncidents(deviceId, day, built, incidentGap);
         for (FindingRow f : grouped) {
             Optional<FindingRow> existing = repository.findingStored(f.findingId());
             FindingRow carried = carryReview(f, existing);
@@ -127,13 +138,13 @@ public final class LogFindingEvaluator {
         return LogEvidenceExtractor.sha256Hex(deviceId + "|" + markerId + "|" + keyToken + "|" + day).substring(0, 32);
     }
 
-    private static List<FindingRow> groupIncidents(String deviceId, LocalDate day, List<FindingRow> sorted) {
+    private static List<FindingRow> groupIncidents(String deviceId, LocalDate day, List<FindingRow> sorted, Duration incidentGap) {
         List<FindingRow> out = new ArrayList<>();
         LocalDateTime clusterStart = null;
         LocalDateTime clusterEnd = null;
         String group = null;
         for (FindingRow f : sorted) {
-            if (clusterEnd == null || f.windowStart().isAfter(clusterEnd.plus(INCIDENT_GAP))) {
+            if (clusterEnd == null || f.windowStart().isAfter(clusterEnd.plus(incidentGap))) {
                 clusterStart = f.windowStart();
                 clusterEnd = f.windowEnd();
                 group = LogEvidenceExtractor.sha256Hex(deviceId + "|" + day + "|" + clusterStart).substring(0, 16);

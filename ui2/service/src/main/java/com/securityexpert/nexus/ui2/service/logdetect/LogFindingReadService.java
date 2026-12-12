@@ -56,7 +56,7 @@ public final class LogFindingReadService {
     /** The tuning keys of the settings write and read, in screen order. */
     static final List<String> TUNING_KEYS = List.of("fleet_finding_min_devices", "budget_median_device_week",
             "budget_p95_device_week", "budget_fleet_day", "fleet_finding_spread_days", "unparsed_share_bp",
-            "card_ce_threshold", "card_io_error_threshold");
+            "card_ce_threshold", "card_io_error_threshold", "incident_gap_minutes");
     /** The retention keys (V356), in screen order: the roll-up age and the keep age, in days. */
     static final List<String> RETENTION_KEYS = List.of("retention_event_count_days", "retention_keep_days");
     private static final Pattern FINDING_ID = Pattern.compile("[0-9a-f]{32}");
@@ -830,6 +830,7 @@ public final class LogFindingReadService {
         m.put("unparsed_share_bp", t.unparsedShareBp());
         m.put("card_ce_threshold", t.cardCeThreshold());
         m.put("card_io_error_threshold", t.cardIoErrorThreshold());
+        m.put("incident_gap_minutes", t.incidentGapMinutes());
         m.put("tuning_limits", tuningLimits());
         Retention ret = s.retention();
         m.put("retention_event_count_days", ret.eventCountDays());
@@ -858,6 +859,8 @@ public final class LogFindingReadService {
                 Tuning.MAX_CARD_CE_THRESHOLD));
         limits.put("card_io_error_threshold", limit(Tuning.DEFAULT_CARD_IO_ERROR_THRESHOLD, Tuning.MIN_CARD_IO_ERROR_THRESHOLD,
                 Tuning.MAX_CARD_IO_ERROR_THRESHOLD));
+        limits.put("incident_gap_minutes", limit(Tuning.DEFAULT_INCIDENT_GAP_MINUTES, Tuning.MIN_INCIDENT_GAP_MINUTES,
+                Tuning.MAX_INCIDENT_GAP_MINUTES));
         return limits;
     }
 
@@ -889,6 +892,7 @@ public final class LogFindingReadService {
             case "unparsed_share_bp" -> new int[] {Tuning.MIN_UNPARSED_SHARE_BP, Tuning.MAX_UNPARSED_SHARE_BP};
             case "card_ce_threshold" -> new int[] {Tuning.MIN_CARD_CE_THRESHOLD, Tuning.MAX_CARD_CE_THRESHOLD};
             case "card_io_error_threshold" -> new int[] {Tuning.MIN_CARD_IO_ERROR_THRESHOLD, Tuning.MAX_CARD_IO_ERROR_THRESHOLD};
+            case "incident_gap_minutes" -> new int[] {Tuning.MIN_INCIDENT_GAP_MINUTES, Tuning.MAX_INCIDENT_GAP_MINUTES};
             default -> new int[] {Tuning.MIN_BUDGET_FLEET_DAY, Tuning.MAX_BUDGET_FLEET_DAY};
         };
     }
@@ -901,10 +905,12 @@ public final class LogFindingReadService {
      * switched on only while P1 is on and its shadow period has ended (design section 10: no phase starts before the
      * previous phase's exit check, which follows the shadow period); switching it off is always allowed.
      *
-     * <p>The eight tuning numbers (V340: {@code fleet_finding_min_devices}, {@code budget_median_device_week},
+     * <p>The nine tuning numbers (V340: {@code fleet_finding_min_devices}, {@code budget_median_device_week},
      * {@code budget_p95_device_week}, {@code budget_fleet_day}; the migration of 2026-12-09: {@code fleet_finding_spread_days},
      * 1 to 7; V383: {@code unparsed_share_bp}, 100 to 5000 basis points of lines; V384: {@code card_ce_threshold}, 2 to 1000, and
-     * {@code card_io_error_threshold}, 1 to 100) are patch fields too: whole numbers inside their range (the
+     * {@code card_io_error_threshold}, 1 to 100; the migration of 2026-12-12: {@code incident_gap_minutes}, 1 to 240, the
+     * gap within which findings of one device and one template form one incident, applied to evaluations made after the change
+     * only: stored findings are not regrouped) are patch fields too: whole numbers inside their range (the
      * refusal names the range, never the input), the median not above the effective p95; a value equal to the stored one is
      * not written. They change what the fleet view and the budget counters compare against, never what a finding is.</p>
      *
@@ -946,7 +952,7 @@ public final class LogFindingReadService {
         Tuning currentTuning = current.tuning();
         int[] wanted = {currentTuning.fleetFindingMinDevices(), currentTuning.budgetMedianDeviceWeek(),
                 currentTuning.budgetP95DeviceWeek(), currentTuning.budgetFleetDay(), currentTuning.fleetFindingSpreadDays(), currentTuning.unparsedShareBp(),
-                currentTuning.cardCeThreshold(), currentTuning.cardIoErrorThreshold()};
+                currentTuning.cardCeThreshold(), currentTuning.cardIoErrorThreshold(), currentTuning.incidentGapMinutes()};
         for (int i = 0; i < TUNING_KEYS.size(); i++) {
             String key = TUNING_KEYS.get(i);
             if (!body.containsKey(key)) continue;
@@ -965,7 +971,7 @@ public final class LogFindingReadService {
                     ? "budget_median_device_week: must not be above budget_p95_device_week"
                     : "budget_p95_device_week: must not be below budget_median_device_week");
         }
-        Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3], wanted[4], wanted[5], wanted[6], wanted[7]);
+        Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3], wanted[4], wanted[5], wanted[6], wanted[7], wanted[8]);
         Retention currentRetention = current.retention();
         int[] wantedAges = {currentRetention.eventCountDays(), currentRetention.keepDays()};
         for (int i = 0; i < RETENTION_KEYS.size(); i++) {

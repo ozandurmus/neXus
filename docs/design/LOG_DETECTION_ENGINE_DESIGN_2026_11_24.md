@@ -286,6 +286,18 @@ one vendor; ...; set by an operator"). The PROVISIONAL label is unchanged and th
    keep accumulating on the open finding.
 7. **Suppression and acknowledgement** (§7.3) apply after all of the above.
 
+**Amendment 2026-12-12 (incident gap setting).** The 10 minutes of item 2 (PROVISIONAL, revisited at the shadow review) are the
+default of an operator setting, not a constant (PO rule 2026-12-02 01:00 "configurable, not constant"). It is an audited
+`security_admin` setting, `log_detection_settings.incident_gap_minutes` (migration V387, whole minutes, 1 to 240, default 10),
+written through the existing log detection settings write (action `log_detection_settings_write`), on Administration > Log
+detection and through `log-detection-set incident_gap_minutes=N`. Both the layer A evaluation and the layer B evaluation take the
+live number as an explicit input, read once per pass (layer B: once per device-day compute); a settings row that cannot be read
+falls back to the default with a log line, never failing the evaluation. The boundary of the code is unchanged: a finding starts a
+new incident only when its window starts after the end of the open incident plus the gap, so two findings exactly the gap apart
+stay one incident. A change regroups only evaluations made after it: findings already stored are not rewritten, and the settings
+screen says so. At the default nothing changes. The layer B constants (z-score, rare share, learning days) are not part of this
+setting; they belong to `CONFIG_VERSION`. The PROVISIONAL label is unchanged and this document's status line stays FROZEN.
+
 ## 4. Layer B — statistics learned from the pool
 
 ### 4.1 Mining on masked text

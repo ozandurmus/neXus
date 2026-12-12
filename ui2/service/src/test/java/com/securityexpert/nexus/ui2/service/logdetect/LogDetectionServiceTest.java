@@ -177,6 +177,31 @@ class LogDetectionServiceTest {
         assertEquals("NOT_EVALUABLE", repo.coverage.get("FW-TANGO-04|cp_messages|job-c-share").state(), "the default 5 % applied");
     }
 
+    /** One chunk with two different hardware markers 12 minutes apart, run by a pass whose settings row carries {@code gapMinutes}. */
+    private static StrictRepository twoMarkersTwelveMinutesApart(Path dir, int gapMinutes) throws Exception {
+        var fixture = new SystemLogReadFixture(java.nio.file.Files.createDirectories(dir.resolve("gap-" + gapMinutes)));
+        fixture.chunk("c-gap", SystemLogReadFixture.bytes(
+                line(1, "kernel: Out of memory: Killed process 1 (fwk_wd) score 900")
+                        + line(13, "kernel: BUG: unable to handle kernel paging request at 0x0")));
+        var repo = new StrictRepository();
+        repo.settings = new Settings(true, null, null, null, false, false, new Tuning(3, 1, 5, 20, 1, 500, 10, 3, gapMinutes));
+        repo.pending.add(pending("c-gap", "FW-TANGO-04"));
+        service(repo, fixture).runOnce(10, Duration.ofMinutes(1));
+        return repo;
+    }
+
+    @Test
+    void theIncidentGapOfTheSettingsRowGroupsTheFindingsOfAPass(@TempDir Path dir) throws Exception {
+        var atDefault = twoMarkersTwelveMinutesApart(dir, 10);
+        assertEquals(2, atDefault.findings.size());
+        assertEquals(2, atDefault.findings.values().stream().map(FindingRow::incidentGroup).distinct().count(),
+                "12 minutes apart at the default 10 minute gap: two incidents, as before the setting existed");
+        var widened = twoMarkersTwelveMinutesApart(dir, 15);
+        assertEquals(2, widened.findings.size());
+        assertEquals(1, widened.findings.values().stream().map(FindingRow::incidentGroup).distinct().count(),
+                "the same lines at a 15 minute gap: one incident");
+    }
+
     @Test
     void aChunkWhoseFailureCannotEvenBeRecordedStillDoesNotStopThePass(@TempDir Path dir) throws Exception {
         var fixture = new SystemLogReadFixture(dir);

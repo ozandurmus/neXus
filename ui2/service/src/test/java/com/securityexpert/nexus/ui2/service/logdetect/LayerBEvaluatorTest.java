@@ -430,4 +430,43 @@ class LayerBEvaluatorTest {
         DayInput in = withSegment(input(30, true, List.of(t), Set.of(RARE), Map.of()), segment(3, 12, 6));
         assertEquals(List.of(), LayerBEvaluator.evaluate(in), "known and unchanged: no finding, as before");
     }
+
+    /** Two layer-B findings of one device: RARE from 02:00 to 02:05 and PANIC starting {@code secondsAfterFirstEnd} after 02:05. */
+    private static DayInput twoTemplates(long secondsAfterFirstEnd) {
+        LocalDateTime second = DAY.atTime(2, 5).plusSeconds(secondsAfterFirstEnd);
+        return input(30, true, List.of(spanDay(RARE, 0.5, null, DAY.atTime(2, 0), DAY.atTime(2, 5)),
+                spanDay(PANIC, 0.5, null, second, second.plusMinutes(5))), Set.of(), Map.of());
+    }
+
+    private static boolean oneIncident(List<FindingRow> rows) {
+        assertEquals(2, rows.size());
+        return only(rows, RARE).incidentGroup().equals(only(rows, PANIC).incidentGroup());
+    }
+
+    @Test
+    void theIncidentGapIsTheSettingTwelveMinutesApartAreTwoIncidentsAtTenAndOneAtFifteen() {
+        assertFalse(oneIncident(LayerBEvaluator.evaluate(twoTemplates(12 * 60), Duration.ofMinutes(10))),
+                "today's behaviour: 12 minutes is more than the 10 minute gap");
+        assertTrue(oneIncident(LayerBEvaluator.evaluate(twoTemplates(12 * 60), Duration.ofMinutes(15))));
+        assertFalse(oneIncident(LayerBEvaluator.evaluate(twoTemplates(12 * 60))), "the one-argument form is the contract default of 10 minutes");
+    }
+
+    @Test
+    void aGapOfExactlyTheSettingStaysOneIncidentAndOneSecondMoreSplitsIt() {
+        // The boundary of the code: a finding starts a new incident only when its window starts AFTER the incident end plus the gap.
+        assertTrue(oneIncident(LayerBEvaluator.evaluate(twoTemplates(10 * 60), Duration.ofMinutes(10))), "exactly the gap apart: one incident");
+        assertFalse(oneIncident(LayerBEvaluator.evaluate(twoTemplates(10 * 60 + 1), Duration.ofMinutes(10))), "one second more: two incidents");
+        assertFalse(oneIncident(LayerBEvaluator.evaluate(twoTemplates(10 * 60), Duration.ofMinutes(1))));
+        assertTrue(oneIncident(LayerBEvaluator.evaluate(twoTemplates(10 * 60 + 1), Duration.ofMinutes(240))), "the widest setting of 240 minutes");
+    }
+
+    @Test
+    void theSameInputIsRegroupedOnlyByTheEvaluationThatReceivesTheNewGap() {
+        DayInput in = twoTemplates(12 * 60);
+        var before = LayerBEvaluator.evaluate(in, Duration.ofMinutes(10));
+        var after = LayerBEvaluator.evaluate(in, Duration.ofMinutes(15));
+        assertFalse(oneIncident(before), "rows evaluated earlier keep their groups: grouping is a property of the evaluation, not of a stored setting");
+        assertTrue(oneIncident(after));
+        assertNotEquals(only(before, PANIC).incidentGroup(), only(after, PANIC).incidentGroup());
+    }
 }

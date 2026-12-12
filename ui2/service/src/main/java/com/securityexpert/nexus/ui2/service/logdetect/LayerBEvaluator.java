@@ -69,7 +69,9 @@ public final class LayerBEvaluator {
     static final int LEARNING_DAYS = 14;
     static final double ATTENTION_MIN_WEIGHT = 0.3;
     static final int MAX_POINTERS = 40;
-    static final Duration INCIDENT_GAP = Duration.ofMinutes(10);
+    /** The contract default of the incident gap (design 3.4 item 2): the live value is the operator setting {@code incident_gap_minutes}. */
+    static final Duration DEFAULT_INCIDENT_GAP = Duration.ofMinutes(
+            com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning.DEFAULT_INCIDENT_GAP_MINUTES);
     /** The severity rule (and the reason shown) of a finding inside a failover run Overwatch ran (design 4.6). */
     public static final String EXPECTED_WINDOW_RULE = "B_EXPECTED_WINDOW_FAILOVER_RUN";
     /** The severity rule of a finding inside the window after a software version change on the device (design 4.6). */
@@ -221,8 +223,13 @@ public final class LayerBEvaluator {
     private LayerBEvaluator() {
     }
 
-    /** The findings of the day, ordered by score (highest first), then template id. */
+    /** The findings of the day with the contract default incident gap, ordered by score (highest first), then template id. */
     public static List<FindingRow> evaluate(DayInput in) {
+        return evaluate(in, DEFAULT_INCIDENT_GAP);
+    }
+
+    /** The findings of the day, ordered by score (highest first), then template id; {@code incidentGap} is the live {@code incident_gap_minutes} setting. */
+    public static List<FindingRow> evaluate(DayInput in, Duration incidentGap) {
         if (in.historyDays() < LogCoverage.NOT_EVALUABLE_BELOW_DAYS) return List.of();
         boolean learning = in.historyDays() < LEARNING_DAYS;
         boolean rateEvaluable = !learning && in.baselineDays() >= LogSeverity.MIN_BASELINE_DAYS && in.dayFullyEvaluated();
@@ -268,7 +275,7 @@ public final class LayerBEvaluator {
                         List.of(), p, b.presenceDays(), learning, false));
             }
         }
-        List<FindingRow> grouped = groupIncidents(in.deviceId(), in.day(), out);
+        List<FindingRow> grouped = groupIncidents(in.deviceId(), in.day(), out, incidentGap);
         grouped.sort(Comparator.comparingDouble((FindingRow f) -> -f.layerB().score()).thenComparing(f -> f.layerB().templateId()));
         return grouped;
     }
@@ -372,15 +379,18 @@ public final class LayerBEvaluator {
         return LogEvidenceExtractor.sha256Hex(deviceId + "|" + marker + "|" + templateId + "|" + day).substring(0, 32);
     }
 
-    /** Findings of the day whose windows lie within 10 minutes of each other share one incident group (design 3.4 rule 2). */
-    static List<FindingRow> groupIncidents(String deviceId, LocalDate day, List<FindingRow> rows) {
+    /**
+     * Findings of the day whose windows lie within {@code incidentGap} of each other share one incident group (design 3.4 rule 2;
+     * the gap is the operator setting {@code incident_gap_minutes}, a window exactly the gap away still joins the group).
+     */
+    static List<FindingRow> groupIncidents(String deviceId, LocalDate day, List<FindingRow> rows, Duration incidentGap) {
         List<FindingRow> sorted = new ArrayList<>(rows);
         sorted.sort(Comparator.comparing(FindingRow::windowStart).thenComparing(FindingRow::findingId));
         List<FindingRow> out = new ArrayList<>();
         LocalDateTime clusterEnd = null;
         String group = null;
         for (FindingRow f : sorted) {
-            if (clusterEnd == null || f.windowStart().isAfter(clusterEnd.plus(INCIDENT_GAP))) {
+            if (clusterEnd == null || f.windowStart().isAfter(clusterEnd.plus(incidentGap))) {
                 clusterEnd = f.windowEnd();
                 group = LogEvidenceExtractor.sha256Hex(deviceId + "|B|" + day + "|" + f.windowStart()).substring(0, 16);
             } else if (f.windowEnd().isAfter(clusterEnd)) {
