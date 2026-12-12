@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import java.time.Duration;
@@ -32,5 +33,27 @@ class ZoneMatrixScheduleExpiryMarginTest {
 
     @Test void knownTimezoneEndOneHourAgoIsExpired() {
         assertEquals("expired", oneTime("2026-12-01T11:00", true).status(NOW));
+    }
+
+    private static PolicySchedule checkPointHours(String start, String end, boolean timezoneKnown) {
+        var hours = List.of(new PolicySchedule.Window(List.of(), List.of(), "08:00", "18:00"));
+        return new PolicySchedule("recurring", start, end, hours, "UTC", timezoneKnown);
+    }
+
+    // The bridge decides "ended" from PolicySchedule.status (the proof of lookup, Trace and Hygiene), whatever the kind.
+    @Test void checkPointHoursRangesScheduleIsExpiredPastItsEndLikeAOneTime() {
+        assertEquals("expired", checkPointHours("2026-11-01T00:00", "2026-11-30T00:00", true).status(NOW));
+        assertEquals("expired", checkPointHours("2026-11-01T00:00", "2026-11-28T00:00", false).status(NOW));
+    }
+
+    @Test void checkPointHoursRangesScheduleInsideItsBoundsOrInsideTheMarginIsNotExpired() {
+        assertEquals("active", checkPointHours("2026-11-01T00:00", "2026-12-31T00:00", true).status(NOW));
+        assertEquals("unknown", checkPointHours("2026-11-01T00:00", "2026-11-30T16:00", false).status(NOW));
+    }
+
+    @Test void startAfterEndAndNoEndAreNeverExpired() {
+        assertEquals("unknown", checkPointHours("2026-12-20T00:00", "2026-11-30T00:00", true).status(NOW));
+        assertNotEquals("expired", new PolicySchedule("recurring", null, null,
+                List.of(new PolicySchedule.Window(List.of(), List.of(), "08:00", "18:00")), "UTC", true).status(NOW));
     }
 }

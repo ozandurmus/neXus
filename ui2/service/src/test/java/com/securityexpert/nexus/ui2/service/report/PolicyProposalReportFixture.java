@@ -57,6 +57,8 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     /** When set, the first I9 finding (r-1) carries this stored counter and this evidence sentence instead of the plain ones. */
     Map<String, Object> firstI9Counter;
     List<String> firstI9Evidence = List.of("Schedule ended");
+    /** When set, the I10 finding (r-2) carries this stored counter (a non-I9 row must print no schedule end). */
+    Map<String, Object> secondCounter;
     int proposalReads;
     /** When set, a fifth item (a merge) carries this mergeShape and a target rule. */
     Map<String, Object> mergeShape;
@@ -115,8 +117,10 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
                     firstI9Evidence);
             if (firstI9Counter != null) first.put("counter", firstI9Counter);
             insights.add(first);
-            insights.add(insight("i-2", "I10", "INDICATED", rule("r-2", 8, RULE_NAME_2, "subject"),
-                    List.of("No hits in the counter window", "last seen from " + ADDRESS_IN_EVIDENCE)));
+            var second = insight("i-2", "I10", "INDICATED", rule("r-2", 8, RULE_NAME_2, "subject"),
+                    List.of("No hits in the counter window", "last seen from " + ADDRESS_IN_EVIDENCE));
+            if (secondCounter != null) second.put("counter", secondCounter);
+            insights.add(second);
             insights.add(insight("i-3", "I9", "NOT_EVALUABLE", rule("r-3", 9, RULE_NAME_3, "subject"),
                     List.of("schedule evidence not collected")));
         }

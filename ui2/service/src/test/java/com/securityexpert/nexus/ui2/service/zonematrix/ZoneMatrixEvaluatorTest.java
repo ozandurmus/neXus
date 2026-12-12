@@ -246,7 +246,7 @@ class ZoneMatrixEvaluatorTest {
         objects.put("https", svc("https", "HTTPS", "tcp/443"));
         objects.put("sched-ended", new PolicyObject("sched-ended", "OLD-MAINT", "schedule", List.of(), List.of(), "RESOLVED",
                 new PolicySchedule("one-time", "2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z", List.of(), "UTC", true)));
-        // Unknown timezone ended only 2 hours ago (< 14h margin) -> NOT ended yet, stays TIME_IGNORED!
+        // Unknown timezone ended only 2 hours ago (< 26h margin) -> NOT ended yet, stays TIME_IGNORED!
         objects.put("sched-recent-unknown-tz", new PolicyObject("sched-recent-unknown-tz", "RECENT-LOCAL", "schedule", List.of(), List.of(), "RESOLVED",
                 new PolicySchedule("one-time", "2026-11-15T01:00", "2026-11-15T07:00", List.of(), "UTC", false)));
 
@@ -352,6 +352,65 @@ class ZoneMatrixEvaluatorTest {
         for (String id : rules) {
             boolean ended = res.notApplicable().endedSchedules().stream().anyMatch(e -> e.ruleId().equals(id));
             assertEquals(id.endsWith("-27h"), ended, id);
+        }
+    }
+
+    /**
+     * Contract 5.3 / Q4 (note 2026-12-12): a Check Point time object with hours-ranges is stored as "recurring" with bounds; once
+     * its end has passed it is NOT_APPLICABLE like lookup and Hygiene say, whatever the kind. Every case evaluates at the fixed NOW.
+     */
+    @Test
+    void zm24_cpRecurringWithBoundsEndedIsNotApplicableWithDateAndTheRestStaysTimeIgnored() {
+        var fx = buildStandardMatrix(null);
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        objects.put("obj-any", OBJ_ANY);
+        objects.put("u1", addr("u1", "USER", "192.0.2.0/26"));
+        objects.put("d1", addr("d1", "DB", "203.0.113.0/26"));
+        objects.put("https", svc("https", "HTTPS", "tcp/443"));
+        var hours = List.of(new PolicySchedule.Window(List.of(), List.of(), "08:00", "18:00"));
+        String twentyHoursAgo = java.time.LocalDateTime.ofInstant(NOW.minus(java.time.Duration.ofHours(20)), ZoneOffset.UTC).toString();
+        String twentySevenHoursAgo = java.time.LocalDateTime.ofInstant(NOW.minus(java.time.Duration.ofHours(27)), ZoneOffset.UTC).toString();
+        Map<String, PolicySchedule> schedules = new LinkedHashMap<>();
+        schedules.put("t-ended", new PolicySchedule("recurring", "2026-10-01T00:00", "2026-11-10T00:00", hours, "UTC", true));
+        schedules.put("t-ended-later", new PolicySchedule("recurring", "2026-10-01T00:00", "2026-11-12T00:00", hours, "UTC", true));
+        schedules.put("t-open", new PolicySchedule("recurring", "2026-10-01T00:00", "2026-12-01T00:00", hours, "UTC", true));
+        schedules.put("t-start-after-end", new PolicySchedule("recurring", "2026-11-20T00:00", "2026-11-10T00:00", hours, "UTC", true));
+        schedules.put("t-no-end", new PolicySchedule("recurring", null, null, hours, "UTC", true));
+        schedules.put("t-unknown-20h", new PolicySchedule("recurring", null, twentyHoursAgo, hours, PolicySchedule.UNKNOWN_ZONE, false));
+        schedules.put("t-unknown-27h", new PolicySchedule("recurring", null, twentySevenHoursAgo, hours, PolicySchedule.UNKNOWN_ZONE, false));
+        schedules.forEach((id, schedule) -> objects.put(id,
+                new PolicyObject(id, "OBJ-" + id, "time", List.of(), List.of(), "RESOLVED", schedule)));
+        objects.put("t-unresolved", new PolicyObject("t-unresolved", "OBJ-t-unresolved", "time", List.of(), List.of(), "UNRESOLVED"));
+
+        var number = new java.util.concurrent.atomic.AtomicInteger();
+        List<Rule> built = new java.util.ArrayList<>();
+        java.util.function.BiConsumer<String, List<String>> add = (ruleId, refs) -> built.add(rule(ruleId, number.incrementAndGet(), ruleId, true,
+                new Cell(List.of("u1"), false), new Cell(List.of("d1"), false), new Cell(List.of("https"), false), ANY_CELL, "Accept",
+                Map.of("layer-name", List.of("Network"), "time", refs)));
+        add.accept("r-ended", List.of("t-ended"));
+        add.accept("r-open", List.of("t-open"));
+        add.accept("r-start-after-end", List.of("t-start-after-end"));
+        add.accept("r-no-end", List.of("t-no-end"));
+        add.accept("r-unknown-20h", List.of("t-unknown-20h"));
+        add.accept("r-unknown-27h", List.of("t-unknown-27h"));
+        add.accept("r-unresolved", List.of("t-unresolved"));
+        add.accept("r-both-ended", List.of("t-ended", "t-ended-later"));
+        add.accept("r-one-open", List.of("t-ended", "t-open"));
+        PolicySnapshot snap = new PolicySnapshot(meta("pol-cp-time", "CP", "CP-Time"),
+                List.of(new Section("s1", "Network", "CP access layer", null, built)), objects);
+
+        EvaluationResult res = ZoneMatrixEvaluator.evaluate(snap, fx.versionId(), fx.versionNumber(), fx.content(), NOW);
+        Map<String, String> ended = new LinkedHashMap<>();
+        res.notApplicable().endedSchedules().forEach(e -> ended.put(e.ruleId(), e.detail()));
+        assertEquals(Map.of(
+                "r-ended", "schedule ended 2026-11-10",
+                "r-unknown-27h", "schedule ended " + twentySevenHoursAgo.substring(0, 10),
+                "r-both-ended", "schedule ended 2026-11-12"), ended);
+        assertEquals(3, res.notApplicable().scheduleEnded());
+        for (String id : List.of("r-open", "r-start-after-end", "r-no-end", "r-unknown-20h", "r-unresolved", "r-one-open")) {
+            RuleEvaluation evaluation = res.rules().stream().filter(r -> id.equals(r.ruleId())).findFirst().orElseThrow();
+            assertEquals(OUTCOME_VIOLATION, evaluation.outcome(), id);
+            assertTrue(evaluation.flags().contains("TIME_IGNORED"), id);
         }
     }
 
