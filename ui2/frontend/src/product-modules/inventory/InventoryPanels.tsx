@@ -1449,7 +1449,17 @@ export function ClusterLogsPanel({ members, allMembers, vendorHint, selectedInde
   return (
     <Stack spacing={1.5}>
       <MemberPills members={members} allMembers={allMembers} selected={member} onSelect={handleSelect} ariaLabel="Cluster member" />
-      <DeviceLogsPanel key={member.device_id} deviceId={member.device_id} vendorHint={vendorHint} />
+      {/* The selected member's findings above its log viewer, as on the device Logs tab: one focus scope per member (a finding's
+          "Open in log viewer" moves this member's viewer only), the panel loads its own data for this member's device id, and the
+          peer line reads the other member (clusterMember). */}
+      <LogViewerFocusScope key={`focus-${member.device_id}`}>
+        {({ focus, onFocusHandled }) => (
+          <Stack spacing={2}>
+            <LogFindingsPanel key={`findings-${member.device_id}`} deviceId={member.device_id} clusterMember />
+            <DeviceLogsPanel key={member.device_id} deviceId={member.device_id} vendorHint={vendorHint} focus={focus} onFocusHandled={onFocusHandled} />
+          </Stack>
+        )}
+      </LogViewerFocusScope>
     </Stack>
   );
 }

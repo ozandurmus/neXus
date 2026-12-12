@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "log_detection_p1_shadow_validation__cluster_logs_tab_findings": "java_feature",
     "failover_controlled_execution__stop_code_words": "java_feature",
     "failover_controlled_execution__run_checks_table": "java_feature",
     "policy_change_event_trigger__degraded_seven_day_counters": "java_feature",
