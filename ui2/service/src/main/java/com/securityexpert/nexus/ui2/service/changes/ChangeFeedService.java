@@ -645,7 +645,7 @@ public final class ChangeFeedService {
                     deviceTime = row.changeTime();
                 }
             }
-            String actor = adminWords(row.adminRef());
+            String actor = evidenceActor(row, p);
             boolean cp = "CP_SHOW_CHANGES".equals(row.evidenceKind());
             String what = cp
                     ? "published session · " + count(row.addedCount()) + " added · " + count(row.modifiedCount()) + " modified · "
@@ -664,10 +664,27 @@ public final class ChangeFeedService {
                 : "Check Point show-changes: " + cpStored + " rows stored")
                 + "; " + (panStored == 0 ? "Panorama config log: no evidence stored (the V163 reader is off by default)"
                 : "Panorama config log: " + panStored + " rows stored")
-                + "; admins are stored as keyed references, never names";
+                + "; a Panorama configuration-change entry names its administrator (PO D2 2026-11-12), every other entry keeps a keyed reference, never a name";
         SourceResult result = SourceResult.of("policy_change_evidence", Kind.USER, events, capped, note);
         if (cpStored == 0 && panStored == 0) return new SourceResult(result.source(), result.kind(), result.events(), false, null, "OFF", note);
         return result;
+    }
+
+    /**
+     * The actor of one evidence row: the stored administrator name, through the projection (the aiview persona gets the
+     * keyed {@code USR-} token), for a {@code PAN_CONFIG_LOG} row that stored one; the keyed reference otherwise. Fails
+     * closed to the keyed reference when the projection cannot answer, never to the raw name.
+     */
+    static String evidenceActor(EvidenceRow row, Projection p) {
+        String name = row.adminName();
+        if (!"PAN_CONFIG_LOG".equals(row.evidenceKind()) || name == null || name.isBlank()) return adminWords(row.adminRef());
+        try {
+            String shown = p.principal(name.strip());
+            if (shown == null || shown.isBlank() || (p.masked() && shown.equals(name.strip()))) return adminWords(row.adminRef());
+            return shown;
+        } catch (RuntimeException e) {
+            return adminWords(row.adminRef());
+        }
     }
 
     static String adminWords(String adminRef) {

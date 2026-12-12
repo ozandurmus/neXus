@@ -8,9 +8,14 @@ import java.sql.SQLException;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
+import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository;
+import com.securityexpert.nexus.ui2.persistence.changes.JooqChangeFeedRepository;
 
 /**
  * V208 (Palo Alto change actor from the Panorama config log; PO decision record 2026-11-12): the administrator name column is
@@ -72,6 +77,25 @@ class PolicyChangeActorLinkSchemaTest {
         assertThrows(SQLException.class, () -> run(HEAD + "('n8', 'pan-1', 'palo_alto', 'PAN_CONFIG_LOG', null, 'j1', '8', " + when + ", 'edit', 'Succeeded', null, repeat('a', 129), '" + HEX + "')"));
         assertThrows(SQLException.class, () -> run(HEAD + "('n9', 'pan-1', 'palo_alto', 'PAN_CONFIG_LOG', null, 'j1', '9', " + when + ", 'edit', 'Succeeded', null, E'a\\nb', '" + HEX + "')"));
         assertThrows(SQLException.class, () -> run(HEAD + "('n10', 'pan-1', 'palo_alto', 'PAN_CONFIG_LOG', null, 'j1', '10', " + when + ", 'edit', 'Succeeded', null, null, 'not-a-digest')"));
+    }
+
+    /** The Changes Timeline read returns the stored name of a Panorama change entry and null for every row that stored none. */
+    @Test void theChangeFeedEvidenceReadReturnsTheAdministratorNameOnlyWhereOneIsStored() throws Exception {
+        String observed = "timestamptz '2026-11-12 10:30:00+00'";
+        String when = "timestamp '2026-11-12 10:00:00', 'DEVICE_LOCAL', '" + HEX + "'";
+        String head = "insert into policy_change_evidence(evidence_id, source_id, vendor, evidence_kind, container_ref, job_id, observed_at, entry_ref, "
+                + "change_time, time_basis, admin_ref, command_class, result_class, path_hmac, admin_name, rule_ref_hmac) values ";
+        run(head + "('feed-named', 'pan-1', 'palo_alto', 'PAN_CONFIG_LOG', null, 'j1', " + observed + ", 'f1', " + when + ", 'edit', 'Succeeded', null, 'synthetic-admin', '" + HEX + "')");
+        run(head + "('feed-commit', 'pan-1', 'palo_alto', 'PAN_CONFIG_LOG', null, 'j1', " + observed + ", 'f2', " + when + ", 'commit', 'Succeeded', null, null, null)");
+        run(head + "('feed-cp', 'mds-1', 'check_point', 'CP_SHOW_CHANGES', 'd1', 'j1', " + observed + ", 'sess-f3', timestamp '2026-11-12 10:00:00', 'UTC', 'UNKNOWN', null, null, null, null, null)");
+        var repository = new JooqChangeFeedRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+        var rows = repository.evidence(java.time.Instant.parse("2026-11-12T10:00:00Z"), java.time.Instant.parse("2026-11-12T11:00:00Z"), 50);
+        var byId = new java.util.HashMap<String, ChangeFeedRepository.EvidenceRow>();
+        for (var row : rows) byId.put(row.evidenceId(), row);
+        assertEquals("synthetic-admin", byId.get("feed-named").adminName());
+        assertEquals(HEX, byId.get("feed-named").adminRef());
+        assertNull(byId.get("feed-commit").adminName(), "a commit keeps the keyed reference only");
+        assertNull(byId.get("feed-cp").adminName(), "a Check Point row never carries a name");
     }
 
     @Test void linkRowsKeepTheirStateCountPairingAndGoWithTheHistoryRow() throws Exception {

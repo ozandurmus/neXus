@@ -436,9 +436,9 @@ class ChangeFeedServiceTest {
     @Test
     void evidenceEventsCarryTheDeviceLinkOfTheirSource() {
         repository.evidence.add(new ChangeFeedRepository.EvidenceRow("ev1", FeedFixtures.CP_DEVICE, "check_point", "CP_SHOW_CHANGES", "ses-1", "j-1",
-                Instant.parse("2026-10-17T05:00:00Z"), "e1", null, null, null, null, null, 1, 2, 3, false));
+                Instant.parse("2026-10-17T05:00:00Z"), "e1", null, null, null, null, null, null, 1, 2, 3, false));
         repository.evidence.add(new ChangeFeedRepository.EvidenceRow("ev2", " ", "palo_alto", "PAN_CONFIG_LOG", null, null,
-                Instant.parse("2026-10-17T04:00:00Z"), "e2", null, null, null, "commit", "Succeeded", null, null, null, false));
+                Instant.parse("2026-10-17T04:00:00Z"), "e2", null, null, null, null, "commit", "Succeeded", null, null, null, false));
         List<Map<String, Object>> evidence = events(service.feed(request("USER", "", 50), false, all, NOW)).stream()
                 .filter(e -> "policy_change_evidence".equals(e.get("source"))).toList();
         assertEquals(2, evidence.size());
@@ -447,6 +447,85 @@ class ChangeFeedServiceTest {
         assertEquals("j-1", ((Map<?, ?>) withLink.get("links")).get("job_id"));
         Map<String, Object> blank = evidence.stream().filter(e -> "evidence:ev2".equals(e.get("key"))).findFirst().orElseThrow();
         assertNull(((Map<?, ?>) blank.get("links")).get("device"));
+    }
+
+    private static final String NAMED_ADMIN = "synthetic-admin";
+    private static final String HASH = "3fa9c1d27b6e4c0a9d1e";
+
+    private ChangeFeedRepository.EvidenceRow evidenceRow(String id, String kind, String adminRef, String adminName) {
+        boolean cp = "CP_SHOW_CHANGES".equals(kind);
+        return new ChangeFeedRepository.EvidenceRow(id, cp ? FeedFixtures.CP_DEVICE : FeedFixtures.PAN_DEVICE, cp ? "check_point" : "palo_alto",
+                kind, null, null, Instant.parse("2026-10-17T05:00:00Z"), "e-" + id, null, null, adminRef, adminName,
+                cp ? null : "edit", cp ? null : "Succeeded", cp ? 1 : null, cp ? 0 : null, cp ? 0 : null, false);
+    }
+
+    private Map<String, Object> evidenceEvent(ChangeFeedResponse response, String id) {
+        return events(response).stream().filter(e -> ("evidence:" + id).equals(e.get("key"))).findFirst().orElseThrow();
+    }
+
+    @Test
+    void aPanoramaChangeEntryShowsItsStoredAdministratorNameInThePlainView() {
+        repository.panEvidence = 1;
+        repository.evidence.add(evidenceRow("named", "PAN_CONFIG_LOG", HASH, NAMED_ADMIN));
+        ChangeFeedResponse response = service.feed(request("USER", "", 50), false, all, NOW);
+        assertEquals(NAMED_ADMIN, evidenceEvent(response, "named").get("actor"));
+        assertFalse(response.body().toString().contains("admin ref"), "a stored name replaces the keyed reference words");
+        String note = (String) coverage(response).get("policy_change_evidence").get("note");
+        assertFalse(note.contains("never names"), note);
+        assertTrue(note.contains("keyed reference"), note);
+    }
+
+    @Test
+    void theAiviewProjectionShowsTheKeyedTokenOfTheAdministratorAndTheRawNameAppearsNowhere() throws Exception {
+        repository.panEvidence = 1;
+        repository.evidence.add(evidenceRow("named", "PAN_CONFIG_LOG", HASH, NAMED_ADMIN));
+        ChangeFeedResponse masked = service.feed(request("USER", "", 50), true, all, NOW);
+        assertTrue(masked.masked());
+        String token = FeedFixtures.names().identityTokens().user(NAMED_ADMIN);
+        assertTrue(token.startsWith("USR-"), token);
+        assertEquals(token, evidenceEvent(masked, "named").get("actor"));
+        String body = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(masked.body());
+        assertFalse(body.contains(NAMED_ADMIN), body);
+    }
+
+    @Test
+    void aNullNameKeepsTheKeyedReferenceWordsAndACheckPointRowNeverShowsAName() {
+        repository.cpEvidence = 1;
+        repository.panEvidence = 2;
+        repository.evidence.add(evidenceRow("commit", "PAN_CONFIG_LOG", HASH, null));
+        repository.evidence.add(evidenceRow("blank", "PAN_CONFIG_LOG", "masked:2", " "));
+        // The read returns null for a Check Point row; were a name ever to reach the service it is still not shown.
+        repository.evidence.add(evidenceRow("cp", "CP_SHOW_CHANGES", HASH, NAMED_ADMIN));
+        for (boolean maskedView : new boolean[] {false, true}) {
+            ChangeFeedResponse response = service.feed(request("USER", "", 50), maskedView, all, NOW);
+            assertEquals("admin ref " + HASH.substring(0, 8), evidenceEvent(response, "commit").get("actor"));
+            assertEquals("admin (masked)", evidenceEvent(response, "blank").get("actor"));
+            assertEquals("admin ref " + HASH.substring(0, 8), evidenceEvent(response, "cp").get("actor"));
+            assertFalse(response.body().toString().contains(NAMED_ADMIN));
+        }
+    }
+
+    @Test
+    void theNameFailsClosedToTheKeyedReferenceWhenTheProjectionCannotAnswer() {
+        repository.panEvidence = 1;
+        repository.evidence.add(evidenceRow("named", "PAN_CONFIG_LOG", HASH, NAMED_ADMIN));
+        Projection broken = new Projection() {
+            @Override public boolean masked() { return true; }
+            @Override public String device(String deviceId) { return "UNKNOWN"; }
+            @Override public String vendor(String deviceId) { return null; }
+            @Override public String principal(String raw) { throw new IllegalStateException("token key unavailable"); }
+            @Override public String text(String raw) { throw new IllegalStateException("masking unavailable"); }
+        };
+        assertEquals("admin ref " + HASH.substring(0, 8), ChangeFeedService.evidenceActor(repository.evidence.get(0), broken));
+        Projection echo = new Projection() {
+            @Override public boolean masked() { return true; }
+            @Override public String device(String deviceId) { return "UNKNOWN"; }
+            @Override public String vendor(String deviceId) { return null; }
+            @Override public String principal(String raw) { return raw; }
+            @Override public String text(String raw) { return raw; }
+        };
+        assertEquals("admin ref " + HASH.substring(0, 8), ChangeFeedService.evidenceActor(repository.evidence.get(0), echo),
+                "a masked projection that returns the raw name is never shown");
     }
 
     private String refusal(ChangeFeedService.Request request) {
