@@ -1739,14 +1739,17 @@ public final class PolicyQueryService {
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
     /** Header of {@link #insightsCsv}: fixed order, one row per insight, the rule cells joined with "; " in the insight's own rule order. */
-    static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end\r\n";
+    static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected\r\n";
     /**
      * Policy Insights: the insight list of {@link #insights} as CSV (design section 8 item 2), every insight that matches the
      * filters in the list's order, unpaged. The columns are the closed-vocabulary and name fields the list already returns for
      * one insight; a masked caller gets the AIView projection of the same rows (the one the JSON list receives), so no column
      * carries more than the list. The last two columns, "Schedule state" and "Schedule end", say in words what an I9 insight's
-     * counter stores (empty for every other type; {@link PolicyInsights#scheduleStateWord}). An unsupported package answers the
-     * header row only, never invented rows.
+     * counter stores (empty for every other type; {@link PolicyInsights#scheduleStateWord}). The two after them, "Object scope" and
+     * "Evidence collected", say for a Palo Alto I11 or I12 row which scope the object is defined in ("Shared", the device group name
+     * the list carries, or "UNKNOWN") and when that scope was collected (ISO instant; empty when absent); both are empty for every
+     * other row. An I11 row's Caveats cell ends with the where-used evidence gaps its counter names (contract PANINV-14).
+     * An unsupported package answers the header row only, never invented rows.
      */
     public byte[] insightsCsv(PolicySnapshot snapshot, String type, String grade, int days, boolean masked) {
         StringBuilder csv = new StringBuilder(INSIGHTS_CSV_HEADER);
@@ -1766,8 +1769,9 @@ public final class PolicyQueryService {
                 Map<?, ?> counter = row.get("counter") instanceof Map<?, ?> m ? m : Map.of();
                 var fields = Arrays.asList(row.get("insightId"), row.get("insightType"), row.get("evidenceGrade"), raise.get("evidenceGrade"), raise.get("insightNeeds"),
                     row.get("insightScope"), joinField(rules, "number"), joinField(rules, "name"), joinField(rules, "ruleId"), joinField(rules, "insightRole"),
-                    joinList(row.get("objectIds")), joinList(row.get("insightCaveats")), joinList(row.get("evidence")),
-                    PolicyInsights.scheduleStateWord(String.valueOf(row.get("insightType")), counter), PolicyInsights.scheduleEndWord(String.valueOf(row.get("insightType")), counter));
+                    joinList(row.get("objectIds")), caveatsCell(String.valueOf(row.get("insightType")), row.get("insightCaveats"), counter), joinList(row.get("evidence")),
+                    PolicyInsights.scheduleStateWord(String.valueOf(row.get("insightType")), counter), PolicyInsights.scheduleEndWord(String.valueOf(row.get("insightType")), counter),
+                    objectScopeWord(String.valueOf(row.get("insightType")), counter), evidenceCollectedWord(String.valueOf(row.get("insightType")), counter));
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
         }
@@ -1778,6 +1782,25 @@ public final class PolicyQueryService {
     }
     private static String joinList(Object value) {
         return value instanceof List<?> list ? list.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining("; ")) : "";
+    }
+    private static boolean panObjectInsight(String insightType) { return "I11".equals(insightType) || "I12".equals(insightType); }
+    /** The Caveats cell: the insight's caveats, and for an I11 row the where-used evidence gaps its counter names (the sentence the screen shows when none is named, never silence). */
+    private static String caveatsCell(String insightType, Object caveats, Map<?, ?> counter) {
+        String cell = joinList(caveats);
+        if (!"I11".equals(insightType)) return cell;
+        String reasons = joinList(counter.get("usageReasons"));
+        if (reasons.isEmpty()) reasons = "Where-used evidence is incomplete.";
+        return cell.isEmpty() ? reasons : cell + "; " + reasons;
+    }
+    /** The scope of a Palo Alto object row: "Shared", the device group name as the list carries it (masked for AIView), or "UNKNOWN"; "" for a row without an object scope. */
+    static String objectScopeWord(String insightType, Map<?, ?> counter) {
+        if (!panObjectInsight(insightType) || !(counter.get("scopeKind") instanceof String kind)) return "";
+        if ("SHARED".equals(kind)) return "Shared";
+        return "DEVICE_GROUP".equals(kind) && counter.get("scopeName") instanceof String name && !name.isBlank() ? name : "UNKNOWN";
+    }
+    /** When the scope's evidence was collected, as the stored ISO instant; "" when the row has none. */
+    static String evidenceCollectedWord(String insightType, Map<?, ?> counter) {
+        return panObjectInsight(insightType) && counter.get("collectedAt") instanceof String at ? at : "";
     }
     /** Rows the rules export holds at most; a test hook ({@link #rulesCsvCap}) lowers it. */
     private volatile int rulesCsvCap = PolicyRulesCsv.MAX_ROWS;

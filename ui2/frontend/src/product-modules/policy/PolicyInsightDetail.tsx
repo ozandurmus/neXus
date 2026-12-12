@@ -50,6 +50,16 @@ const ROLE_TAG: Readonly<Record<InsightType, string>> = {
   I1: "Never reached", I2: "Never reached", I3: "Never reached", I4: "Partly shadowed", I5: "Top-most member", I6: "Broad rule", I7: "Promoted",
   I8: "Disabled", I9: "Time-limited", I10: "No recent hits", I11: "", I12: "", I13: "Used rule", I14: "Broad rule",
 };
+/** The reasons the unused-object (I11) judgement is a lower bound, copied from the Objects tab block "Where-used evidence gaps"; an I11 row that carries none says so (never silence). Other types render nothing. */
+export function UsageGapsNote({ insight }: { insight: Pick<PolicyInsight, "insightType" | "counter"> }) {
+  if (insight.insightType !== "I11") return null;
+  const raw: unknown = insight.counter?.usageReasons;
+  const reasons = Array.isArray(raw) ? raw.filter((r): r is string => typeof r === "string" && r !== "") : [];
+  return <Box role="note" aria-label="Where-used evidence gaps" data-usage-gaps>
+    {(reasons.length ? reasons : ["Where-used evidence is incomplete."]).map(r => <Typography key={r} variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>• {r}</Typography>)}
+  </Box>;
+}
+
 const sectionTitle = { fontSize: 10.5, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: m3.onSurfaceVar, display: "block", mt: 2.5, mb: 0.75 } as const;
 const plain = (text: string) => <Typography variant="body2" component="span">{text}</Typography>;
 
@@ -200,6 +210,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
       <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} title={GRADE_EXPLAIN[insight.evidenceGrade]} />)}
     <Typography data-insight-headline sx={{ mt: 1.5, fontSize: 15, fontWeight: 600, lineHeight: 1.45 }}>{insightHeadline(insight, detail, vendor)}</Typography>
     <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>{insight.evidenceGrade}: {GRADE_EXPLAIN[insight.evidenceGrade] ?? "UNKNOWN"} Raise to: {raiseText(insight)}.</Typography>
+    <UsageGapsNote insight={insight} />
     {insight.insightCaveats.includes("INSTALL_STATE_NOT_VERIFIED") && <Typography role="note" variant="caption" display="block" sx={{ mt: 0.5, color: m3.warningInk }}>{INSTALL_CAVEAT}</Typography>}
 
     {insight.rules.length > 0 && <RuleComparison insight={insight} detail={detail} vendor={vendor} days={days} openRule={openRule} openObject={openObject} />}

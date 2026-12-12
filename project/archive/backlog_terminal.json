@@ -846,6 +846,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_insights_usage_reasons",
+      "category": "policy",
+      "title": "Insights: Palo Alto I11 rows name the where-used evidence gaps; Insights CSV carries object scope and evidence age",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
     }
   ]
 }
