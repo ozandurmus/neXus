@@ -1673,7 +1673,7 @@ export function PolicyInsightsTab({
             <Typography variant="body2">{obs.kind === "UNKNOWN" ? <StatusPill dense tone="unknown" word="UNKNOWN" suffix="history not joined" /> : obs.label}</Typography>
           </TableCell>
           <TableCell>
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{obs.attribution === "UNKNOWN" ? "UNKNOWN" : obs.attribution}</Typography>
+            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{obs.actorName ? `${obs.actorName} · ${obs.attribution}` : obs.attribution}</Typography>
           </TableCell>
           {canPropose && <TableCell>{renderInlineControls(insight)}</TableCell>}
         </>;

@@ -769,7 +769,8 @@
     "failover_controlled_execution__failure_notice_unit_and_step": "java_feature",
     "failover_controlled_execution__fortigate_execution_off_state": "java_feature",
     "policy_schedule_objects__zm_cp_ended_schedule": "java_feature",
-    "policy_change_event_trigger__liveness_window_settings": "java_feature"
+    "policy_change_event_trigger__liveness_window_settings": "java_feature",
+    "policy_insights_p2__disabled_queue_wire_keys": "java_feature"
   },
   "converted_lessons": [
     {

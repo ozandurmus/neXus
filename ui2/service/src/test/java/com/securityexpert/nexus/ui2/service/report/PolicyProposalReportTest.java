@@ -380,6 +380,35 @@ class PolicyProposalReportTest {
     }
 
     @Test
+    void anObservedDisabledRulePrintsItsAgeAtTheSnapshotAndFirstCollectionAndUnknownPrintNoDuration() {
+        // The counter keys are the ones PolicyInsights.disabledRule writes (the fixture's first row only carries the counter).
+        Map<String, Object> observed = new java.util.LinkedHashMap<>();
+        observed.put("disabledSinceState", "OBSERVED");
+        observed.put("observedDisabledSince", "2026-09-01T12:00:00Z");
+        observed.put("observedDisabledDays", 97L);
+        observed.put("firstCollectionAt", null);
+        assertEquals("Schedule ended [disabled 97 d at the snapshot]", firstQueueEvidenceFor(observed));
+        observed.put("observedDisabledDays", 0L);
+        assertEquals("Schedule ended [disabled 0 d at the snapshot]", firstQueueEvidenceFor(observed));
+
+        Map<String, Object> first = new java.util.LinkedHashMap<>();
+        first.put("disabledSinceState", "FIRST_COLLECTION");
+        first.put("observedDisabledSince", null);
+        first.put("observedDisabledDays", null);
+        first.put("firstCollectionAt", "2026-05-20T06:15:00Z");
+        assertEquals("Schedule ended", firstQueueEvidenceFor(first));
+        first.put("observedDisabledDays", 200L); // a stray number beside a non-OBSERVED state is never printed
+        assertEquals("Schedule ended", firstQueueEvidenceFor(first));
+
+        Map<String, Object> unknown = new java.util.LinkedHashMap<>();
+        unknown.put("disabledSinceState", "UNKNOWN");
+        unknown.put("observedDisabledDays", null);
+        assertEquals("Schedule ended", firstQueueEvidenceFor(unknown));
+        // The old, never-sent key prints nothing.
+        assertEquals("Schedule ended", firstQueueEvidenceFor(Map.of("disabledAgeDays", 40)));
+    }
+
+    @Test
     void aCappedQueueSaysHowManyFindingsItDoesNotList() {
         fx.insightsTotal = 12;
         ReportDocument doc = build(queue("all", null), RAW);
