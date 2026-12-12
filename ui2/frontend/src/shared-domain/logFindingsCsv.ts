@@ -1,4 +1,4 @@
-import type { LogRareAnswer } from "../auth/adminApi";
+import type { LogFindingsAnswer, LogRareAnswer } from "../auth/adminApi";
 import type { LogFleetFindingsAnswer } from "../auth/logFleetFindingsApi";
 import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
 import { toCsv } from "../ui-kit/csv";
@@ -89,6 +89,55 @@ export function rareEventsFileName(answer: Pick<LogRareAnswer, "window">, source
 /** `log-fleet-findings-<yyyy-mm-dd of the export, UTC>[-<source>].csv`. */
 export function fleetFindingsFileName(now: Date, source: string): string {
   return `log-fleet-findings-${now.toISOString().slice(0, 10)}${sourcePart(source)}.csv`;
+}
+
+/** Narrowing of the device list the file was taken from; an absent one is "any". */
+export interface DeviceFindingsCsvContext extends LogFindingsCsvContext {
+  readonly severity?: string;
+  readonly reviewState?: string;
+}
+
+const DEVICE_ENVELOPE_HEADER = [
+  "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "view",
+] as const;
+
+const DEVICE_HEADER = [
+  "finding_id", "severity", "severity_rule", "review_state", "kind", "marker", "window_start", "window_end", "time_basis", "lines",
+  "baseline_days", "provenance",
+] as const;
+
+/**
+ * One device's Log findings list as CSV: one header row, one data row per finding, exactly as the server sent it (severity,
+ * rule and review state are never recomputed; a missing value is `UNKNOWN`). The envelope repeats the state (a readable answer is
+ * `OK`), the window in days, the narrowing, the evidence age (the newest `updated_at` among the rows) and whether the server capped
+ * the list. No device name or id is in the file: a masked session exports what the server sent.
+ */
+export function deviceFindingsCsv(answer: Pick<LogFindingsAnswer, "days" | "truncated" | "time_basis" | "findings">, ctx: DeviceFindingsCsvContext): string {
+  const newest = answer.findings.reduce<string | null>((a, f) => (f.updated_at && (a === null || f.updated_at > a) ? f.updated_at : a), null);
+  const env: Cell[] = [
+    "OK", known(answer.days), ctx.severity || "any", ctx.reviewState || "any", known(answer.time_basis), known(newest), answer.findings.length,
+    answer.truncated ? "yes" : "no", ctx.masked ? "masked" : "unmasked",
+  ];
+  return toCsv([
+    [...DEVICE_ENVELOPE_HEADER, ...DEVICE_HEADER],
+    ...answer.findings.map((f) => [
+      ...env, f.finding_id, known(f.severity), known(f.severity_rule), known(f.review_state), known(f.kind), known(f.marker_id),
+      known(f.window_start), known(f.window_end), known(f.time_basis), known(f.counts?.lines), known(f.counts?.baseline_days),
+      known(f.provenance),
+    ]),
+  ]);
+}
+
+/** `log-findings-<yyyy-mm-dd of the export, UTC>.csv`; no device name or id is in the name (a masked view uses pseudonyms). */
+export function deviceFindingsFileName(now: Date): string {
+  return `log-findings-${now.toISOString().slice(0, 10)}.csv`;
+}
+
+/** The title of the device list's export button: names the cut when the server capped the list (its full size is not known). */
+export function deviceExportTitle(a: { readonly shown: number; readonly truncated: boolean }): string {
+  return a.truncated
+    ? `Exports the first ${a.shown} findings of the selection, not all of them; narrow the window, severity or review state to see the rest`
+    : exportTitle({ shown: a.shown, total: a.shown, more: 0 });
 }
 
 /** The title of the export button: names the cut when the list is capped. */

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { LogRareAnswer, LogRareTemplate } from "../src/auth/adminApi";
+import type { LogFinding, LogFindingsAnswer, LogRareAnswer, LogRareTemplate } from "../src/auth/adminApi";
 import type { LogFleetFinding, LogFleetFindingsAnswer } from "../src/auth/logFleetFindingsApi";
 import {
-  exportTitle, fleetFindingsCsv, fleetFindingsFileName, rareEventsCsv, rareEventsFileName,
+  deviceExportTitle, deviceFindingsCsv, deviceFindingsFileName, exportTitle, fleetFindingsCsv, fleetFindingsFileName, rareEventsCsv, rareEventsFileName,
 } from "../src/shared-domain/logFindingsCsv";
 
 /** Pure CSV of the Rare log events and Fleet log findings screens. Synthetic data only: opaque ids and vocabulary forms. */
@@ -157,5 +157,52 @@ describe("file names and the button title", () => {
   it("names the cut in the title only when the list is capped", () => {
     expect(exportTitle({ shown: 2, total: 5, more: 3 })).toBe("Exports the 2 rows shown, not the 5; narrow the window or source to see the rest");
     expect(exportTitle({ shown: 2, total: 2, more: 0 })).not.toContain("not the");
+  });
+});
+
+describe("deviceFindingsCsv", () => {
+  const dev = (over: Partial<LogFinding> = {}): LogFinding => ({
+    finding_id: "a".repeat(32), device_id: "FW-TANGO-04", source_key: "cp_messages", layer: "A", rule_id: "layer-a-severity", kind: "MARKER",
+    marker_id: "hw.edac.ce", key_token: "", window_day: "2026-11-24", window_start: "2026-11-24T00:30:00", window_end: "2026-11-24T04:54:00",
+    time_basis: "DEVICE_LOCAL", severity: "ATTENTION", severity_rule: "WEIGHT_AT_LEAST_0_5",
+    score: { s: 0.8, r: null, c: null, score: null, note: "" }, provenance: "PROVISIONAL",
+    counts: { lines: 45, peak_bucket_lines: 10, history_days: 1, baseline_days: 0, presence_days: 0, cohort_devices: 0, prevalence_devices: 0, counts: "" },
+    chronic: false, fleet_background: false, labels: [], incident_group: "g", coverage_state: "EVALUATED", evidence_pointers: [],
+    versions: { masking_rule_set: "v", marker_list: "m", config: "c", catalog: null }, review_state: "OPEN", review_at: null,
+    first_raised_at: null, updated_at: "2026-11-24T05:00:00Z", ...over,
+  });
+  const answer = (list: LogFinding[], over: Partial<LogFindingsAnswer> = {}): LogFindingsAnswer => ({
+    enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL", device_id: "FW-TANGO-04",
+    days: 30, truncated: false, findings: list, ...over,
+  });
+
+  it("writes the header, the envelope and one row per finding, exactly as the server sent it", () => {
+    const rows = asObjects(deviceFindingsCsv(answer([dev(), dev({ finding_id: "b".repeat(32), severity: "CRITICAL", review_state: "ACKNOWLEDGED", updated_at: "2026-11-25T01:00:00Z" })]), { masked: true, severity: "", reviewState: "" }));
+    expect(rows).toHaveLength(2);
+    expect(Object.keys(rows[0])).toEqual([
+      "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "view",
+      "finding_id", "severity", "severity_rule", "review_state", "kind", "marker", "window_start", "window_end", "time_basis", "lines",
+      "baseline_days", "provenance",
+    ]);
+    expect(rows[0]).toMatchObject({ state: "OK", window_days: "30", window_time_basis: "DEVICE_LOCAL", time_basis: "DEVICE_LOCAL", severity_filter: "any", review_state_filter: "any", newest_finding_update: "2026-11-25T01:00:00Z", rows_shown: "2", list_capped: "no", view: "masked" });
+    expect(rows[1]).toMatchObject({ finding_id: "b".repeat(32), severity: "CRITICAL", review_state: "ACKNOWLEDGED", marker: "hw.edac.ce", lines: "45", baseline_days: "0", provenance: "PROVISIONAL" });
+  });
+
+  it("keeps UNKNOWN as UNKNOWN, escapes quotes and commas, and says when the list is capped and which filters were on", () => {
+    const csv = deviceFindingsCsv(answer([dev({ marker_id: 'a,"b"', severity: "UNKNOWN", updated_at: null, severity_rule: "" })], { truncated: true }), { masked: false, severity: "UNKNOWN", reviewState: "SUPPRESSED" });
+    const [row] = asObjects(csv);
+    expect(row).toMatchObject({ severity: "UNKNOWN", severity_rule: "UNKNOWN", marker: 'a,"b"', newest_finding_update: "UNKNOWN", list_capped: "yes", severity_filter: "UNKNOWN", review_state_filter: "SUPPRESSED", view: "unmasked" });
+    expect(csv).toContain('"a,""b"""');
+  });
+
+  it("is only the header for no findings, and the file name carries the export day and no device", () => {
+    expect(parse(deviceFindingsCsv(answer([]), { masked: false })).length).toBe(1);
+    expect(deviceFindingsFileName(new Date("2026-12-12T23:59:59Z"))).toBe("log-findings-2026-12-12.csv");
+    expect(deviceFindingsFileName(new Date("2026-12-12T23:59:59Z"))).not.toMatch(/FW-|[0-9a-f]{32}/);
+  });
+
+  it("titles the export with the cut when capped", () => {
+    expect(deviceExportTitle({ shown: 5, truncated: false })).toBe("Exports the 5 rows shown as CSV");
+    expect(deviceExportTitle({ shown: 5, truncated: true })).toContain("first 5 findings of the selection, not all of them");
   });
 });

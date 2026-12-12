@@ -645,6 +645,8 @@ export interface LogFindingsAnswer extends LogFindingEnvelope {
   readonly device_id: string | null;
   readonly days: number;
   readonly truncated: boolean;
+  /** The server's sentence for a capped list; absent when it sends none. */
+  readonly truncated_note?: string;
   readonly findings: readonly LogFinding[];
   /** Absent from a server that predates the cards. */
   readonly cards?: readonly LogScenarioCard[];
@@ -699,8 +701,28 @@ export interface LogFindingChipsAnswer extends LogFindingEnvelope {
   readonly truncated_note?: string;
 }
 
-export const getLogFindings = (deviceId: string, days = 7) =>
-  call<LogFindingsAnswer>(`/api/v2/log-findings?device_id=${encodeURIComponent(deviceId)}&days=${days}`, "GET");
+/** The review states of a finding, the server's closed set (`state` of `GET /api/v2/log-findings`). */
+export type LogFindingReviewState = LogFinding["review_state"];
+
+/** The narrowing of one device's findings read; every field is optional and an absent one is not sent. */
+export interface LogFindingsReadOptions {
+  /** Window in days, 1 to 180 (the server clamps); default 7. */
+  readonly days?: number;
+  readonly severity?: LogFindingSeverity;
+  readonly state?: LogFindingReviewState;
+  /** Rows, 1 to 500 (the server clamps); absent: the server's default. */
+  readonly limit?: number;
+}
+
+/** `getLogFindings(id)` and `getLogFindings(id, 7)` send exactly the query they always sent: `device_id` and `days`. */
+export const getLogFindings = (deviceId: string, options: number | LogFindingsReadOptions = {}) => {
+  const o: LogFindingsReadOptions = typeof options === "number" ? { days: options } : options;
+  let query = `device_id=${encodeURIComponent(deviceId)}&days=${o.days ?? 7}`;
+  if (o.severity) query += `&severity=${encodeURIComponent(o.severity)}`;
+  if (o.state) query += `&state=${encodeURIComponent(o.state)}`;
+  if (o.limit !== undefined) query += `&limit=${o.limit}`;
+  return call<LogFindingsAnswer>(`/api/v2/log-findings?${query}`, "GET");
+};
 
 export const getLogCoverage = (deviceId: string) =>
   call<LogCoverageAnswer>(`/api/v2/log-findings/coverage?device_id=${encodeURIComponent(deviceId)}`, "GET");

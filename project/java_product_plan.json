@@ -707,6 +707,7 @@
     "policy_time_objects__fleet_hygiene_csv": "java_feature",
     "log_detection_p1_shadow_validation__backtest_replay_check": "java_feature",
     "log_detection_engine_design_open_questions__catalog_template_stats": "java_feature",
+    "log_detection_engine_design_open_questions__device_findings_window_filters": "java_feature",
     "policy_change_event_trigger__receiver_settings_backend": "java_feature",
     "policy_change_event_trigger__event_retention_setting": "java_feature",
     "policy_change_event_trigger__durable_intake_scope": "java_feature",
