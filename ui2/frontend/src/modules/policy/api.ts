@@ -1052,6 +1052,16 @@ export interface ChangeFeedAutomaticReads {
   readonly note: string;
 }
 
+/**
+ * The identity-free intake state of the policy-change event trigger (module structure contract 4.5 item 3): the global switch, the
+ * kill switch and how many enrolled event sources are healthy. A value the server could not read is null (UNKNOWN), never false or 0.
+ */
+export interface ChangeFeedEventTriggerSummary {
+  readonly enabled: boolean | null;
+  readonly halted: boolean | null;
+  readonly active_sources_count: number | null;
+}
+
 export interface ChangeFeedPage {
   readonly events: readonly ChangeFeedEvent[];
   readonly next_cursor: string;
@@ -1071,6 +1081,8 @@ export interface ChangeFeedPage {
   readonly coverage_by_device?: ChangeFeedReadBlock | null;
   /** When each kind of change is next read on a schedule and whether that schedule is on; absent from an older service, null without a schedule service. */
   readonly automatic_reads?: ChangeFeedAutomaticReads | null;
+  /** The event-driven pull intake state (three fields, no names or addresses); absent from an older service, null when the server could not read it. */
+  readonly event_trigger_summary?: ChangeFeedEventTriggerSummary | null;
 }
 
 /** `unknown`: user changes whose actor could not be named; `known`: user changes with a named actor (a server-side filter). */

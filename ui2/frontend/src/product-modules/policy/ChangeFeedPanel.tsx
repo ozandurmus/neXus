@@ -1,4 +1,6 @@
-import { operationsJobsHref } from "../../contracts/links";
+import { canonicalAdminHref, operationsJobsHref } from "../../contracts/links";
+import { PLANE_COLLECT, planeGranted } from "../../app-shell/actionAccess";
+import { useSession } from "../../ui-kit/gateContext";
 import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
@@ -26,6 +28,7 @@ import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import {
   CONFIG_SOURCE, DETECTED_BETWEEN_COLLECTIONS, automaticReadWords, PARTIAL_READ_WORDS, READ_ROWS_SHOWN, isPartialSnapshot, plainTokens, STALE_AFTER_HOURS_DEFAULT, countsLine, failedReadsNote, moreWords, policyLink, readWords, sectionLineWord,
 } from "./changeFeedConfigModel";
+import { intakeWords, showIntakeBadge } from "./changeFeedIntakeWords";
 
 /**
  * Operations > Change feed (mockup "Cihaz logları için dört ekran" 2026-10-17, screen 3; PO 2026-10-20): one vertical
@@ -302,6 +305,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "", initia
         )}
 
         {data && <ReadCoverage data={data} />}
+        {data && showIntakeBadge(data) && <EventTriggerIntakeBadge page={data} />}
 
         {data && data.events.length === 0 && (
           <StatePanel variant="empty" title="No stored change in this range"
@@ -563,6 +567,22 @@ function EventDetail({ text }: { readonly text: string }) {
       <Box component="summary" sx={{ cursor: "pointer" }}>{PARTIAL_READ_WORDS}</Box>
       <Box component="span" sx={{ display: "block", overflowWrap: "anywhere" }}>{text}</Box>
     </Box>
+  );
+}
+
+/**
+ * The quiet event-driven pull intake line, from the feed's own identity-free `event_trigger_summary` (no Operations route is called).
+ * It is a link to Collection and intake only for a session that explicitly holds the Operations or Admin plane; otherwise plain text.
+ */
+function EventTriggerIntakeBadge({ page }: { readonly page: ChangeFeedPage }) {
+  const session = useSession();
+  const words = intakeWords(page.event_trigger_summary);
+  const canOpen = Boolean(session && session.permissions.length > 0 && planeGranted(session.permissions, PLANE_COLLECT));
+  return (
+    <PillRow testId="event-trigger-badge" ariaLabel="Event-driven pull intake">
+      <StatusPill tone={words.tone} word={words.text} dense fact={`event-trigger:${words.state}`} title={words.title}
+        href={canOpen ? canonicalAdminHref("collection", "event-trigger") : undefined} />
+    </PillRow>
   );
 }
 

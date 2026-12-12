@@ -5,6 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { batchCounts, foldBatches, foldJobRuns, ChangeFeedPanel, coverageTone, coverageWord, defaultRangeLabel, kindTone, rangeToQuery } from "../src/product-modules/policy/ChangeFeedPanel";
 import { automaticReadWords } from "../src/product-modules/policy/changeFeedConfigModel";
 import { loadErrorText } from "../e2e/safety";
+import { SessionContext } from "../src/ui-kit/gateContext";
 import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
 
 /** Synthetic, masked-shaped data: pseudonyms, USR- tokens, RFC 5737 addresses; nothing from a real estate. */
@@ -558,5 +559,66 @@ describe("product job rows", () => {
     const box = await screen.findByTestId("read-coverage");
     expect(box.tagName).toBe("DETAILS");
     expect(box.textContent).toMatch(/^Read coverage · /);
+  });
+});
+
+describe("ChangeFeedPanel event-driven pull intake line", () => {
+  const summary = { enabled: true, halted: false, active_sources_count: 3 };
+  const mountAs = (permissions: readonly string[] | null) => render(
+    <ThemeProvider theme={m3Theme}>
+      <SessionContext.Provider value={permissions ? { displayName: "FW-TANGO-04 operator", roleTokens: [], permissions, onSignOut: () => undefined } : null}>
+        <ChangeFeedPanel />
+      </SessionContext.Provider>
+    </ThemeProvider>,
+  );
+  it("shows one quiet line with the state and the healthy count from the feed's own field, with no event-trigger request", async () => {
+    const calls = stub(() => response({ ...page, event_trigger_summary: summary }));
+    mount();
+    const badge = await screen.findByTestId("event-trigger-badge");
+    expect(badge.textContent).toBe("Event-driven pull: on · 3 sources healthy");
+    expect(badge.querySelector("[data-fact]")).toHaveAttribute("data-fact", "event-trigger:on");
+    expect(calls.some((url) => url.includes("event-trigger"))).toBe(false);
+  });
+  it("says UNKNOWN for a summary the server could not read and halted for a halted trigger", async () => {
+    stub(() => response({ ...page, event_trigger_summary: { enabled: null, halted: null, active_sources_count: null } }));
+    const first = mount();
+    expect((await screen.findByTestId("event-trigger-badge")).textContent).toBe("Event-driven pull: UNKNOWN");
+    first.unmount();
+    stub(() => response({ ...page, event_trigger_summary: { enabled: true, halted: true, active_sources_count: 1 } }));
+    mount();
+    expect((await screen.findByTestId("event-trigger-badge")).textContent).toBe("Event-driven pull: halted");
+  });
+  it("draws nothing for an older server that sends neither the summary nor the automatic reads", async () => {
+    stub(() => response(page));
+    mount();
+    await screen.findByTestId("read-coverage");
+    expect(screen.queryByTestId("event-trigger-badge")).toBeNull();
+  });
+  it("says UNKNOWN when the automatic reads arrive but the summary key is absent", async () => {
+    stub(() => response({ ...page, automatic_reads: { as_of: "2026-10-17T09:00:00Z", items: [], note: "synthetic" } }));
+    mount();
+    expect((await screen.findByTestId("event-trigger-badge")).textContent).toBe("Event-driven pull: UNKNOWN");
+  });
+  it("prints no source, unit, device name, address or id in the line", async () => {
+    stub(() => response({ ...page, event_trigger_summary: summary }));
+    mount();
+    const badge = await screen.findByTestId("event-trigger-badge");
+    const text = `${badge.textContent} ${badge.innerHTML}`;
+    expect(text).not.toMatch(/FW-TANGO-04|FW-JULIET-06|USR-|192\.0\.2\.|198\.51\.100\.|d-cp|d-pan/);
+  });
+  it("is a link to Collection and intake only for a session that holds the Operations or Admin plane", async () => {
+    stub(() => response({ ...page, event_trigger_summary: summary }));
+    mountAs(["Operations"]);
+    const link = (await screen.findByTestId("event-trigger-badge")).querySelector("a");
+    expect(link).toHaveAttribute("href", "/admin/collection?section=event-trigger");
+  });
+  it("stays plain text without a session and for a session without those planes", async () => {
+    stub(() => response({ ...page, event_trigger_summary: summary }));
+    const none = mountAs(null);
+    expect((await screen.findByTestId("event-trigger-badge")).querySelector("a")).toBeNull();
+    none.unmount();
+    stub(() => response({ ...page, event_trigger_summary: summary }));
+    mountAs(["Policy"]);
+    expect((await screen.findByTestId("event-trigger-badge")).querySelector("a")).toBeNull();
   });
 });
