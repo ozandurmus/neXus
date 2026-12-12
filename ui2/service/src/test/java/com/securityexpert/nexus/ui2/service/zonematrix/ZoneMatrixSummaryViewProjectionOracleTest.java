@@ -226,7 +226,8 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
                     run == null ? "sha-orphan" : run.contentSha256(),
                     p == null ? Verdict.STALE : p.staleness().verdict(),
                     p == null || r.nextInt(8) == 0 ? null : p.staleness().snapshotAge(), f,
-                    r.nextInt(5) == 0 ? null : findingId++));
+                    r.nextInt(5) == 0 ? null : findingId++,
+                    PAIR_WORDS[k % PAIR_WORDS.length], k % PAIR_WORDS.length == PAIR_WORDS.length - 1));
         }
 
         // ---- headline
@@ -428,6 +429,9 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
                 w.witness("translated to 198.51.100." + r.nextInt(250)), first, first.minus(Duration.ofDays(2)),
                 NOW.minus(Duration.ofMinutes(5)), null, null);
     }
+
+    /** Pair outcome words in rotation: no pairing, SAME (representative), divergent, unknown, SAME (same content). */
+    private static final String[] PAIR_WORDS = {null, "SAME", "HA_POLICY_DIVERGENT", "UNKNOWN", "SAME"};
 
     private static boolean undecided(Finding f) {
         return f.outcome().equals("UNKNOWN") || f.outcome().equals("NOT_EVALUABLE") || f.flags().contains("BECAME_UNDECIDED");
@@ -816,6 +820,12 @@ class ZoneMatrixSummaryViewProjectionOracleTest {
             m.put("on_active_version", activeId != null && activeId.equals(f.versionId()));
             m.put("policy_staleness", f.policyStaleness().name());
             m.put("snapshot_age_seconds", secs(f.snapshotAge()));
+            // A.1 Q2 / Q1: closed pair words as stored (null = no pairing), the same-content flag, and the binding text
+            // through the caller's section-name projection (the stored section name; null when none).
+            m.put("ha_pair_outcome", f.haPairOutcome());
+            m.put("same_content_as_peer", f.sameContentAsPeer());
+            String binding = f.finding().sectionName();
+            m.put("binding_context", binding == null || binding.isBlank() ? null : labels.sectionName(binding));
             rows.add(m);
         }
         Map<String, Object> filters = new LinkedHashMap<>();

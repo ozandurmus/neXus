@@ -316,6 +316,14 @@ class ZoneMatrixAsaFgtRunsTest {
         assertEquals("SAME", memberB.haPairOutcome());
         assertFalse(memberA.sameContentAsPeer(), "member A is the deterministic representative");
         assertTrue(memberB.sameContentAsPeer(), "member B is shown as same content");
+
+        // The same words reach the answer of the summary route (A.1 Q2): the representative is the counted member.
+        Map<String, Object> jsonA = projected(summary, memberA);
+        Map<String, Object> jsonB = projected(summary, memberB);
+        assertEquals("SAME", jsonA.get("ha_pair_outcome"));
+        assertEquals(false, jsonA.get("same_content_as_peer"));
+        assertEquals("SAME", jsonB.get("ha_pair_outcome"));
+        assertEquals(true, jsonB.get("same_content_as_peer"));
     }
 
     @Test
@@ -337,6 +345,9 @@ class ZoneMatrixAsaFgtRunsTest {
             for (StoredFinding f : summary.findings()) {
                 assertEquals(outcome.name(), f.haPairOutcome(), outcome.name());
                 assertFalse(f.sameContentAsPeer(), outcome.name());
+                Map<String, Object> json = projected(summary, f);
+                assertEquals(outcome.name(), json.get("ha_pair_outcome"), outcome.name());
+                assertEquals(false, json.get("same_content_as_peer"), outcome.name());
             }
         }
     }
@@ -347,10 +358,38 @@ class ZoneMatrixAsaFgtRunsTest {
         StoredSummary summary = env.runService.storedSummary();
         assertEquals(2, summary.headline().distinctViolatingRules());
         assertTrue(summary.findings().stream().allMatch(f -> f.haPairOutcome() == null && !f.sameContentAsPeer()));
+        for (StoredFinding f : summary.findings()) {
+            Map<String, Object> json = projected(summary, f);
+            assertTrue(json.containsKey("ha_pair_outcome"));
+            assertNull(json.get("ha_pair_outcome"), "no pairing is null in the answer, never a guessed word");
+            assertEquals(false, json.get("same_content_as_peer"));
+        }
 
         env.runService.setHaPairResults(() -> { throw new IllegalStateException("pairing unavailable"); });
         assertEquals(2, env.runService.storedSummary().headline().distinctViolatingRules(),
                 "a failing pairing source never merges a pair");
+    }
+
+    /** The stored finding as the summary route answers it (names as stored), found by its finding id. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> projected(StoredSummary summary, StoredFinding f) {
+        ZoneMatrixSummaryView.Labels labels = new ZoneMatrixSummaryView.Labels() {
+            @Override public boolean masked() { return false; }
+            @Override public boolean policyNamesMasked() { return false; }
+            @Override public String policyName(String raw) { return raw; }
+            @Override public String sourceName(String raw, String sourceId) { return raw; }
+            @Override public String containerName(String raw) { return raw; }
+            @Override public String ruleName(String raw, Integer ruleNumber) { return raw; }
+            @Override public String zoneName(String versionId, String zoneId) { return "UNKNOWN"; }
+        };
+        var body = ZoneMatrixSummaryView.project(summary, labels, ZoneMatrixSummaryView.Query.defaults());
+        for (Map<String, Object> row : (List<Map<String, Object>>) body.get("findings")) {
+            if (java.util.Objects.equals(row.get("policy_source_id"), f.finding().policySourceId())
+                    && java.util.Objects.equals(row.get("rule_uid"), f.finding().ruleUid())) {
+                return row;
+            }
+        }
+        throw new AssertionError("the finding is not in the answer");
     }
 
     private static StoredFinding finding(StoredSummary summary, String deviceId) {

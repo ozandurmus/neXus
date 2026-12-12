@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { haPairMeaning } from "../src/product-modules/policy/zonematrix/zoneMatrixFlagMeanings";
 import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import type {
   SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse,
@@ -93,6 +94,7 @@ async function openViolationsTable() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
@@ -354,5 +356,77 @@ describe("Zone matrix Violations tab: contract 7.1 row fields and policy_read li
     const noPairsUndecided = within(within(table).getByText("#13 RULE-VIOLATION-NOPAIRS-UNDECIDED").closest("tr")!).getByTestId("finding-not-allowed");
     expect(noPairsUndecided).toHaveTextContent("UNKNOWN");
     expect(noPairsUndecided).toHaveTextContent("undecided: IPv6 not evaluated");
+  });
+});
+
+describe("Zone matrix Violations tab: HA pair outcome and binding context (amendment 2026-11-30 A.1 Q1, Q2, Q4)", () => {
+  const SAME_PEER = "Same content as its HA peer (counted once in the headline)";
+  const SAME_COUNTED = "HA pair, same content (this member is the counted one)";
+  const DIVERGENT = "HA pair differs: both members counted";
+  const UNKNOWN_PAIR = "HA pair unknown: both members counted";
+
+  const pairRow = (rule: string, over: Partial<SummaryFinding>) =>
+    finding({ rule_uid: `uid-${rule}`, rule_id: `rule-${rule}`, rule_number: Number(rule), rule_name: `RULE-PAIR-${rule}`, ...over });
+
+  const pairCell = (table: HTMLElement, rule: string) =>
+    within(within(table).getByText(`#${rule} RULE-PAIR-${rule}`).closest("tr")!).getByTestId("finding-ha-pair");
+
+  it("shows one chip per pair outcome and nothing for a finding with no pairing or an older answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-25T08:00:00Z"));
+    serve(summary({
+      findings: [
+        pairRow("1", { ha_pair_outcome: "SAME", same_content_as_peer: false }),
+        pairRow("2", { ha_pair_outcome: "SAME", same_content_as_peer: true }),
+        pairRow("3", { ha_pair_outcome: "HA_POLICY_DIVERGENT", same_content_as_peer: false }),
+        pairRow("4", { ha_pair_outcome: "UNKNOWN", same_content_as_peer: false }),
+        pairRow("5", { ha_pair_outcome: null, same_content_as_peer: false }),
+        pairRow("6", {}),
+        pairRow("7", { ha_pair_outcome: "A_WORD_THIS_SCREEN_DOES_NOT_KNOW", same_content_as_peer: true }),
+      ],
+    }));
+
+    const table = await openViolationsTable();
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toContain("HA pair");
+    expect(pairCell(table, "1")).toHaveTextContent(SAME_COUNTED);
+    expect(pairCell(table, "2")).toHaveTextContent(SAME_PEER);
+    expect(pairCell(table, "3")).toHaveTextContent(DIVERGENT);
+    expect(pairCell(table, "4")).toHaveTextContent(UNKNOWN_PAIR);
+    expect(pairCell(table, "5")).toBeEmptyDOMElement();
+    expect(pairCell(table, "6")).toBeEmptyDOMElement();
+    // A word this screen does not know is never drawn as an agreement: it reads as an unknown pairing, both counted.
+    expect(pairCell(table, "7")).toHaveTextContent(UNKNOWN_PAIR);
+    expect(pairCell(table, "7")).not.toHaveTextContent(/same content/i);
+    // The tooltip sentences state the contract's counting rule per outcome.
+    expect(haPairMeaning("UNKNOWN", false)?.sentence).toMatch(/never merged on a member's claim about its peer/);
+    expect(haPairMeaning("HA_POLICY_DIVERGENT", false)?.sentence).toMatch(/counts each member/);
+    expect(haPairMeaning("SAME", true)?.sentence).toMatch(/through the other member/);
+    expect(haPairMeaning(null, true)).toBeNull();
+    expect(haPairMeaning(undefined, undefined)).toBeNull();
+
+    // The staleness chip and every existing column are unchanged by the new column.
+    const row = within(table).getByText("#1 RULE-PAIR-1").closest("tr")!;
+    expect(row).toHaveTextContent("snapshot age");
+    expect(within(row).getByTestId("finding-devices")).toHaveTextContent("FW-TANGO-04, FW-BRAVO-02");
+  });
+
+  it("shows the binding context under the rule name as plain text, only when the answer carries one", async () => {
+    serve(summary({
+      findings: [
+        pairRow("1", { binding_context: "acl-outside-in (interface outside), acl-dmz-in (interface dmz)" }),
+        pairRow("2", { binding_context: null }),
+        pairRow("3", {}),
+      ],
+    }));
+
+    const table = await openViolationsTable();
+    const bound = within(table).getByText("#1 RULE-PAIR-1").closest("tr")!;
+    const context = within(bound).getByTestId("finding-binding-context");
+    expect(context).toHaveTextContent("acl-outside-in (interface outside), acl-dmz-in (interface dmz)");
+    expect(within(context).queryByRole("link")).toBeNull();
+    for (const rule of ["2", "3"]) {
+      expect(within(within(table).getByText(`#${rule} RULE-PAIR-${rule}`).closest("tr")!)
+        .queryByTestId("finding-binding-context")).toBeNull();
+    }
   });
 });

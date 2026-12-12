@@ -1,4 +1,5 @@
 import { flagWords } from "./zoneMatrixSummaryUi";
+import type { Tone } from "../../../ui-kit/tone";
 
 /**
  * What each Zone Matrix finding flag means, one closed table. The sentences follow
@@ -103,3 +104,47 @@ export function anyOutsideHeadline(flags: readonly string[]): boolean {
 }
 
 export const KNOWN_ZONE_MATRIX_FLAGS: readonly string[] = Object.keys(TABLE);
+
+/**
+ * The HA pair outcome of a finding in words (contract amendment 2026-11-30 A.1 Q2). A pair is counted once in the headline
+ * only when its outcome is `SAME`; `HA_POLICY_DIVERGENT` and `UNKNOWN` count each member. An outcome word this screen
+ * does not know reads as `UNKNOWN`; a finding with no outcome (null or absent) shows nothing: a pairing is never invented.
+ */
+export interface HaPairMeaning {
+  readonly word: string;
+  readonly sentence: string;
+  readonly tone: Tone;
+}
+
+export function haPairMeaning(
+  outcome: string | null | undefined, sameContentAsPeer: boolean | undefined,
+): HaPairMeaning | null {
+  if (outcome === null || outcome === undefined || outcome === "") return null;
+  if (outcome === "SAME") {
+    return sameContentAsPeer === true
+      ? {
+        word: "Same content as its HA peer (counted once in the headline)",
+        sentence: "The pair's policies carry the same content. The headline counts the pair once, through the other member; "
+          + "this member's finding stays listed.",
+        tone: "neutral",
+      }
+      : {
+        word: "HA pair, same content (this member is the counted one)",
+        sentence: "The pair's policies carry the same content. The headline counts the pair once, through this member.",
+        tone: "neutral",
+      };
+  }
+  if (outcome === "HA_POLICY_DIVERGENT") {
+    return {
+      word: "HA pair differs: both members counted",
+      sentence: "The two members of the HA pair carry different policy content, so the headline counts each member.",
+      tone: "attn",
+    };
+  }
+  return {
+    word: "HA pair unknown: both members counted",
+    sentence: "Whether the two members of the HA pair carry the same content could not be established, "
+      + "so the headline counts each member. Pairs are never merged on a member's claim about its peer.",
+    tone: "unknown",
+  };
+}

@@ -864,6 +864,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__ha_pair_outcome_on_findings",
+      "category": "policy",
+      "title": "Zone matrix: findings show the HA pair outcome, the same-content member and the binding context; the report no longer labels a same-content member as counted (A.1 Q1/Q2/Q4, AF-8)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md",
+      "note": ""
     }
   ]
 }

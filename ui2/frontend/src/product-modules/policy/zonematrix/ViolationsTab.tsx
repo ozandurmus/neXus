@@ -13,6 +13,7 @@ import type { Tone } from "../../../ui-kit/tone";
 import { parseTraceTuple, traceTupleHref } from "../../../contracts/traceTupleLink";
 import { m3 } from "../../../theme/m3Theme";
 import { FlagChips } from "./zoneMatrixFlagChips";
+import { haPairMeaning } from "./zoneMatrixFlagMeanings";
 import { Hint, SectionTitle, daysText, mono, panelSx } from "./zoneMatrixUi";
 import {
   BECAME_UNDECIDED, SummaryReadFailure, ThresholdNote, ageText, flagWords, summaryGate, useEnsureSummary,
@@ -445,6 +446,9 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
               ? <a href={href} aria-label={`Open ${label} in the policy viewer`}>{label}</a>
               : <span>{label}</span>}
             {showUid ? <Box data-testid="finding-rule-uid" sx={{ ...mono, color: m3.onSurfaceVar }}>{f.rule_uid}</Box> : null}
+            {f.binding_context
+              ? <Box data-testid="finding-binding-context" sx={{ color: m3.onSurfaceVar }}>{f.binding_context}</Box>
+              : null}
           </Box>
         );
       },
@@ -528,6 +532,15 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
           <Box sx={{ color: m3.onSurfaceVar }}>snapshot age {ageText(f.snapshot_age_seconds)}</Box>
         </Box>
       ),
+    },
+    {
+      key: "haPair", header: "HA pair", width: 200, wrap: true,
+      render: (f) => {
+        const meaning = haPairMeaning(f.ha_pair_outcome, f.same_content_as_peer);
+        return meaning === null
+          ? <span data-testid="finding-ha-pair" />
+          : <span data-testid="finding-ha-pair"><StatusChip tone={meaning.tone} label={meaning.word} title={meaning.sentence} /></span>;
+      },
     },
   ], [canWitness, canOpenPolicyViewer]);
 

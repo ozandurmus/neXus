@@ -78,6 +78,8 @@ public final class ZoneMatrixEvidenceReport {
 
     private static final String UNKNOWN = "UNKNOWN";
     private static final String CONFIRMED = "CONFIRMED";
+    /** The non-representative member of a SAME HA pair: the headline counts its peer once (A.1 Q2). */
+    static final String SAME_CONTENT_AS_PEER = "SAME_CONTENT_AS_PEER (counted once through the HA peer)";
 
     /** Findings whose rule is decided by another ordered layer are listed but outside the headline (5.5, 7.2). */
     private static final List<String> OUTSIDE_HEADLINE_FLAGS =
@@ -146,10 +148,17 @@ public final class ZoneMatrixEvidenceReport {
      * such a row is kept with {@code UNKNOWN} dates.
      */
     public record FindingRow(String policy, String rule, List<String> cells, String severity, String outcome,
-            String reason, List<String> flags, String detail, Finding lifecycle) {
+            String reason, List<String> flags, String detail, Finding lifecycle, String haPairOutcome,
+            boolean sameContentAsPeer) {
         public FindingRow {
             cells = cells == null ? List.of() : List.copyOf(cells);
             flags = flags == null ? List.of() : List.copyOf(flags);
+        }
+
+        /** A row of a rule that is in no HA pair, or whose pairing is unavailable: no pair outcome, counted as itself. */
+        public FindingRow(String policy, String rule, List<String> cells, String severity, String outcome,
+                String reason, List<String> flags, String detail, Finding lifecycle) {
+            this(policy, rule, cells, severity, outcome, reason, flags, detail, lifecycle, null, false);
         }
     }
 
@@ -725,7 +734,7 @@ public final class ZoneMatrixEvidenceReport {
                 Cell.status(membership(f)),
                 Cell.text(f.flags().isEmpty() ? "" : String.join(", ", f.flags())),
                 Cell.text(orUnknown(f.reason())),
-                Cell.text(asEntered(f.detail())),
+                Cell.text(detailText(f)),
                 Cell.status(l == null ? "UNKNOWN (no stored finding)" : stateOf(l)),
                 Cell.time(l == null ? null : l.firstObservedAt()),
                 Cell.time(l == null ? null : l.firstObservedAnyVersion()),
@@ -741,12 +750,27 @@ public final class ZoneMatrixEvidenceReport {
         return f.flags().stream().anyMatch(OUTSIDE_HEADLINE_FLAGS::contains);
     }
 
+    /**
+     * The row's detail; a finding of an HA pair member adds the pair outcome (Amendment 2026-11-30 A.1 Q2). The pair
+     * outcome is a closed word, never a member's claim about its peer.
+     */
+    private static String detailText(FindingRow f) {
+        String detail = asEntered(f.detail());
+        if (f.haPairOutcome() == null) {
+            return detail;
+        }
+        String pair = "HA pair outcome: " + f.haPairOutcome();
+        return detail.isEmpty() ? pair : detail + "; " + pair;
+    }
+
     private static String membership(FindingRow f) {
         if (!"VIOLATION".equals(f.outcome())) {
             return "NOT_COUNTED (undecided, never counted as compliant)";
         }
-        return outsideHeadline(f) ? "OUTSIDE_HEADLINE (another ordered layer decides or is unknown)"
-                : "COUNTS_TOWARD_HEADLINE";
+        if (outsideHeadline(f)) {
+            return "OUTSIDE_HEADLINE (another ordered layer decides or is unknown)";
+        }
+        return f.sameContentAsPeer() ? SAME_CONTENT_AS_PEER : "COUNTS_TOWARD_HEADLINE";
     }
 
     private static String stateOf(Finding l) {

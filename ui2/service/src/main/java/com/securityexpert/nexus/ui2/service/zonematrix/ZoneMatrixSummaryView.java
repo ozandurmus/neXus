@@ -410,7 +410,28 @@ public final class ZoneMatrixSummaryView {
         out.put("on_active_version", activeVersionId != null && activeVersionId.equals(s.versionId()));
         out.put("policy_staleness", s.policyStaleness().name());
         out.put("snapshot_age_seconds", seconds(s.snapshotAge()));
+        // Amendment 2026-11-30 A.1 Q2: the HA pair outcome (a closed word, null when no pairing exists) and whether the
+        // headline counted this member through its peer. Both are closed values, never a name or an address.
+        out.put("ha_pair_outcome", haPairOutcome(s.haPairOutcome()));
+        out.put("same_content_as_peer", s.sameContentAsPeer());
+        // A.1 Q1/Q4: the ACL / interface / zone / VDOM bindings (the stored section name) as context beside the finding;
+        // it goes through the same section-name masking as every other caller-visible name and is never a zone.
+        out.put("binding_context", bindingContext(s.finding().sectionName(), labels));
         return out;
+    }
+
+    private static final Set<String> HA_PAIR_OUTCOMES = Set.of("SAME", "HA_POLICY_DIVERGENT", "UNKNOWN");
+
+    /** The closed pair-outcome word; a word this build does not know reads {@code UNKNOWN}, never a guessed outcome. */
+    private static String haPairOutcome(String stored) {
+        if (stored == null) return null;
+        return HA_PAIR_OUTCOMES.contains(stored) ? stored : "UNKNOWN";
+    }
+
+    /** The stored binding text through the caller's section-name projection; {@code null} when none is stored. */
+    private static String bindingContext(String stored, Labels labels) {
+        if (stored == null || stored.isBlank()) return null;
+        return labels.sectionName(stored);
     }
 
     /** The named fields of one stored finding; zone names come from {@code versionId}'s content. */

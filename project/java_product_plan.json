@@ -583,6 +583,7 @@
     "zone_matrix_delivery__zones_tab_definition_gaps": "java_feature",
     "zone_matrix_step_4b2__lifecycle_routes": "java_feature",
     "zone_matrix_step_4b2__tabs": "java_feature",
+    "zone_matrix_step_4b2__ha_pair_outcome_on_findings": "java_feature",
     "zone_matrix_step_4b2__report_heap": "java_feature",
     "zone_matrix_step_4b2__ended_schedule_rules_list": "java_feature",
     "aci_segmentation_step1__assessment_screen": "java_feature",
