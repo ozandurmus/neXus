@@ -260,7 +260,7 @@ public final class PolicyPrivacy {
         if (key.equals("ledgerObservation")) return RouLedgerRuleDetail.OBSERVATIONS.contains(text) ? text : null;
         if (key.equals("latestCoverageWord")) return RouLedgerRuleDetail.COVERAGE_WORDS.contains(text) ? text : "UNKNOWN";
         if (key.equals("countedWords")) return Set.of("COVERED", "COUNTER_COVERED").contains(text) ? text : "UNKNOWN";
-        if (Set.of("ledgerFirstSeen", "ledgerLastSeen", "ledgerMemberSince", "ledgerRemovedOn", "lastCoveredDay").contains(key)) {
+        if (Set.of("ledgerFirstSeen", "ledgerLastSeen", "ledgerMemberSince", "ledgerRemovedOn", "lastCoveredDay", "notSeenWindowFrom", "notSeenWindowTo").contains(key)) {
             if (!text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return null;
             try { return java.time.LocalDate.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }

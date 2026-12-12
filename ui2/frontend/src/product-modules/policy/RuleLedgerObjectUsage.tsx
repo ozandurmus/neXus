@@ -6,7 +6,7 @@ import { RuleCoverageDays } from "./RuleCoverageDays";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { m3 } from "../../theme/m3Theme";
 import { downloadText, toCsv } from "../../ui-kit/csv";
-import { countLabel, dayText, dimensionLabel, ledgerReasonWords, ledgerStateWords, observationLine } from "./ledgerObjectWords";
+import { calendarFactsLine, countLabel, dayText, dimensionLabel, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "./ledgerObjectWords";
 import { ledgerObjectUsageCsv, ledgerObjectUsageFileName } from "./ledgerObjectUsageCsv";
 
 /**
@@ -128,6 +128,7 @@ function MemberRow({ member }: { readonly member: RuleLedgerMember }) {
   const words = ledgerStateWords(member.ledgerState);
   const line = observationLine(member);
   const reason = member.ledgerState === "UNKNOWN" || member.ledgerState === "NOT_AUDITABLE" ? ledgerReasonWords(member.ledgerReason) : "";
+  const window = notSeenWindowLine(member), facts = calendarFactsLine(member), noYearEnd = noYearEndSentence(member);
   return <TableRow data-state={member.ledgerState} data-object={member.objectId} data-dimension={member.dimension} data-observation={member.ledgerObservation ?? undefined}>
     <TableCell sx={{ pl: 1 + Math.min(Math.max(0, member.depth ?? 0), 12) * 2.5, overflowWrap: "anywhere" }}>
       <Box component="span" sx={{ color: m3.onSurfaceVar, fontSize: "0.75rem", mr: 0.75 }}>{label(member.dimension)}</Box>{member.name || member.objectId}
@@ -138,6 +139,9 @@ function MemberRow({ member }: { readonly member: RuleLedgerMember }) {
     <TableCell align="right" data-cell="flows" sx={{ fontVariantNumeric: "tabular-nums" }} title="Flows counted in the uploaded logs">{member.ledgerFirstSeen || member.flowCount ? countLabel(member.flowCount) : "—"}</TableCell>
     <TableCell data-cell="covered">
       {line ? <Typography variant="body2" data-ledger-observation={member.ledgerObservation ?? undefined} sx={{ color: member.ledgerObservation === "CANDIDATE" ? m3.error : undefined }}>{line}</Typography> : null}
+      {window ? <Typography variant="caption" display="block" data-ledger-window>{window}</Typography> : null}
+      {facts ? <Typography variant="caption" display="block" data-ledger-calendar-facts>{facts[0].toUpperCase()}{facts.slice(1)}</Typography> : null}
+      {noYearEnd ? <Typography variant="caption" display="block" data-ledger-no-year-end>{noYearEnd}</Typography> : null}
       {reason ? <Typography variant="caption" display="block" data-cell="why">{reason}</Typography> : null}
       {!line && !reason ? <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>—</Typography> : null}
     </TableCell>
