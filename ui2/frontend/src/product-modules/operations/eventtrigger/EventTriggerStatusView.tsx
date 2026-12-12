@@ -25,6 +25,7 @@ import { EventTriggerTimingCard } from "./EventTriggerTimingCard";
 import { EventTriggerPilotCard } from "./EventTriggerPilotCard";
 import { EventTriggerReceiverCard } from "./EventTriggerReceiverCard";
 import { EventTriggerSilenceCard } from "./EventTriggerSilenceCard";
+import { EventTriggerRetentionCards } from "./EventTriggerRetentionCard";
 import { EnrollSourceDialog, RemoveSourceDialog } from "./EventTriggerSourceDialogs";
 import { EventTriggerStatusPanel } from "./EventTriggerStatusPanel";
 import { describeEventsStored, describeScope, NOT_REPORTED } from "./eventTriggerPilotModel";
@@ -364,6 +365,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
           <EventTriggerTimingCard now={now} />
           <SourcesCard data={data} now={now} onChanged={onChanged} />
           <EventTriggerSilenceCard now={now} />
+          <EventTriggerRetentionCards now={now} />
         </Stack>
       }
       footerSlot={
