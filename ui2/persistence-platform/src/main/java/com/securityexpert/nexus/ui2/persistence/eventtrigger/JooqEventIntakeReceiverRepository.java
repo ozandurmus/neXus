@@ -20,6 +20,8 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
 
     private static final String LISTENER_COLUMNS = "transport, port, reason, updated_by, updated_at";
     private static final String SOURCE_COLUMNS = "source_id, vendor, host(source_address) as source_address, domain_label, created_by, created_at";
+    private static final String SEEDED_OFF_REASON = "Seeded OFF at source enrollment: fail-closed default";
+    private static final String REMOVED_OFF_REASON = "Switched OFF at source removal: fail-closed default";
     private static final String SOURCE_PK_CONSTRAINT = "event_intake_source_pkey";
     private static final String SOURCE_ADDRESS_CONSTRAINT = "event_intake_source_address_key";
 
@@ -74,9 +76,12 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
                         "insert into event_intake_source (source_id, vendor, source_address, domain_label, reason, created_by, created_at) "
                                 + "values ({0}, 'CHECK_POINT', {1}::inet, {2}, {3}, {4}, now()) returning " + SOURCE_COLUMNS,
                         sourceId, sourceAddress, domainLabel, reason, actorFingerprint));
+                // An enrollment always starts OFF (PO record 2026-12-02 control 8): a row left behind by an earlier enrollment of
+                // the same id is turned OFF too, so a re-enrolled source never resumes a previous ON state. Nothing here sets ON.
                 dsl.execute("insert into event_trigger_settings (level, setting_key, enabled, reason, updated_by, updated_at) "
-                        + "values ('EVENT_SOURCE', {0}, false, {1}, {2}, now()) on conflict (level, setting_key) do nothing",
-                        sourceId, "Seeded OFF at source enrollment: fail-closed default", actorFingerprint);
+                        + "values ('EVENT_SOURCE', {0}, false, {1}, {2}, now()) on conflict (level, setting_key) do update set "
+                        + "enabled = false, reason = excluded.reason, updated_by = excluded.updated_by, updated_at = excluded.updated_at",
+                        sourceId, SEEDED_OFF_REASON, actorFingerprint);
                 return created;
             });
         } catch (IntegrityConstraintViolationException raced) {
@@ -101,7 +106,12 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
             if (updated == 0) {
                 return false;
             }
-            return dsl.execute("delete from event_intake_source where source_id = {0}", sourceId) > 0;
+            boolean deleted = dsl.execute("delete from event_intake_source where source_id = {0}", sourceId) > 0;
+            // The source's kill-switch row goes OFF in the same audited transaction; the row stays (no DELETE privilege) and an
+            // absent row stays absent. Fail closed only: nothing here sets a switch ON.
+            dsl.execute("update event_trigger_settings set enabled = false, reason = {0}, updated_by = {1}, updated_at = now() "
+                    + "where level = 'EVENT_SOURCE' and setting_key = {2}", REMOVED_OFF_REASON, actorFingerprint, sourceId);
+            return deleted;
         });
     }
 

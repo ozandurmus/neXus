@@ -7,6 +7,8 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitchS
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 
 class EventTriggerKillSwitchSummarizerTest {
@@ -75,5 +77,39 @@ class EventTriggerKillSwitchSummarizerTest {
         Summary summary = EventTriggerKillSwitchSummarizer.summarize(
                 new SettingsSnapshot(true, Map.of(), Map.of("raw-id", false)), id -> "TOKEN-" + id.length());
         assertThat(summary.haltedSources()).containsExactly("TOKEN-6");
+    }
+
+    @Test
+    void aSwitchRowWithNoEnrolledSourceIsNeitherListedNorCounted() {
+        Map<String, Boolean> sources = new HashMap<>();
+        sources.put("src-enrolled", false);
+        sources.put("src-on", true);
+        sources.put("src-removed", false);
+        for (int i = 0; i < 25; i++) {
+            sources.put(String.format("orphan-%02d", i), false);
+        }
+
+        Summary summary = EventTriggerKillSwitchSummarizer.summarize(
+                new SettingsSnapshot(true, Map.of(), sources), UnaryOperator.identity(), Set.of("src-enrolled", "src-on"));
+
+        assertThat(summary.haltedSources()).containsExactly("src-enrolled");
+        assertThat(summary.haltedSourcesMore()).isZero();
+    }
+
+    @Test
+    void anEmptyEnrolledListHidesEverySourceRow() {
+        Summary summary = EventTriggerKillSwitchSummarizer.summarize(
+                new SettingsSnapshot(true, Map.of(), Map.of("src-removed", false)), UnaryOperator.identity(), Set.of());
+        assertThat(summary.haltedSources()).isEmpty();
+        assertThat(summary.haltedSourcesMore()).isZero();
+        assertThat(summary.failClosedUnknown()).isFalse();
+    }
+
+    @Test
+    void anUnreadableEnrolledListListsEveryHaltedSourceRow() {
+        Summary summary = EventTriggerKillSwitchSummarizer.summarize(
+                new SettingsSnapshot(true, Map.of(), Map.of("src-b", false, "src-a", false, "src-c", true)),
+                UnaryOperator.identity(), null);
+        assertThat(summary.haltedSources()).containsExactly("src-a", "src-b");
     }
 }

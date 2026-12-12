@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.eventtrigger;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -129,7 +130,7 @@ public final class EventTriggerWriteController {
             };
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("killSwitch", EventTriggerKillSwitchSummarizer.summarize(settings.load()));
+        out.put("killSwitch", EventTriggerKillSwitchSummarizer.summarize(settings.load(), UnaryOperator.identity(), status.enrolledSourceIds()));
         return ok(HttpStatus.OK, out);
     }
 

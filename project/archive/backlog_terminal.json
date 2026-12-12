@@ -918,6 +918,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__source_removal_kill_switch_off",
+      "category": "policy",
+      "title": "Event trigger: source removal turns that source's kill-switch row OFF and halted-source lists show only enrolled sources (PO record 2026-12-02 section 2 controls 1 and 8)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
+      "note": ""
     }
   ]
 }
