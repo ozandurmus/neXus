@@ -1,13 +1,16 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.ToLongFunction;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -17,6 +20,8 @@ import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSourceLivenessCla
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSourceLivenessClassifier.LivenessState;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSourceLivenessClassifier.MdsExporterHealth;
 import com.securityexpert.nexus.ui2.platform.eventtrigger.EventSourceLivenessClassifier.SourceMode;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeCounterStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeCounterStore.HourRow;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.ScopeRow;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.SourceSummary;
@@ -33,8 +38,11 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProf
  * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md}).
  *
  * <p>Read-only. A plain syslog source has no heartbeat, so its liveness is at best {@code PASSIVE_NO_HEARTBEAT} (never green);
- * the existing {@link EventSourceLivenessClassifier} turns observed drops into {@code DEGRADED}. Counts are frames since the pod
- * started, kept in memory; with no receiver (no dedupe key) they are {@code null}, not zero. No units are tracked here (the unit
+ * the existing {@link EventSourceLivenessClassifier} turns observed drops into {@code DEGRADED}. The per-source counts are frames
+ * since the pod started, kept in memory ({@code countsSinceStart}); the degraded flag covers the last 7 days: it is set when the
+ * pod's own counters or the stored hourly counters ({@link EventIntakeCounterStore}) of the window carry a degrading outcome (OR,
+ * never a sum: the flusher stores what memory also holds). A store that cannot be read falls back to the in-memory classification
+ * and is never read as clean; with no receiver (no dedupe key) they are {@code null}, not zero. No units are tracked here (the unit
  * scope store is a later lane). Traffic counters are published from the receiver: frames of unenrolled senders by address
  * class and the frames the rate cap, the queue and the flood fuse refused, since the receiver started; no address is kept. An unreadable store throws, which the status service
  * reports as UNKNOWN.</p>
@@ -49,20 +57,34 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
     /** The reason word of a durable store that could not be read. */
     public static final String STORE_UNREADABLE = "STORE_UNREADABLE";
 
+    /** The window of the degraded flag: the last 7 days (design 7.1), counted in whole UTC hours. */
+    static final Duration DEGRADED_WINDOW = Duration.ofDays(7);
+
     private final EventIntakeReceiverService service;
     private final Clock clock;
     private final EventIntakeEventStore events;
+    private final EventIntakeCounterStore counterStore;
 
     /** A status source with no durable event store: the durable keys are not reported. */
     public DirectSyslogEventTriggerStatusSource(EventIntakeReceiverService service, Clock clock) {
-        this(service, clock, null);
+        this(service, clock, null, null);
     }
 
     /** @param events the durable event store; {@code null} = none behind this pod (the durable keys are not reported) */
     public DirectSyslogEventTriggerStatusSource(EventIntakeReceiverService service, Clock clock, EventIntakeEventStore events) {
+        this(service, clock, events, null);
+    }
+
+    /**
+     * @param events the durable event store; {@code null} = none behind this pod (the durable keys are not reported)
+     * @param counterStore the stored hourly receiver counters; {@code null} = the degraded flag reads this pod's memory only
+     */
+    public DirectSyslogEventTriggerStatusSource(
+            EventIntakeReceiverService service, Clock clock, EventIntakeEventStore events, EventIntakeCounterStore counterStore) {
         this.service = Objects.requireNonNull(service, "service");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.events = events;
+        this.counterStore = counterStore;
     }
 
     @Override
@@ -72,10 +94,12 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
         List<StoredSource> storedSources = service.readSources();
         Map<String, SourceSummary> summaries = readSummaries();
         String transportWord = effectiveTransportWord();
+        Map<String, Map<String, Long>> stored7d = readStoredCounts();
         for (StoredSource stored : storedSources) {
             SourceCounters counters = runtime.measuresCounters() ? runtime.countersFor(stored.sourceId()) : null;
             Map<String, Long> counts = counters == null ? null : countsByWord(counters);
-            boolean degraded = counters != null && classify(counters) == LivenessState.DEGRADED;
+            boolean degraded = (counters != null && classify(counters::count) == LivenessState.DEGRADED)
+                    || (stored7d != null && storedDegraded(stored7d.get(stored.sourceId())));
             rows.add(new SourceStatus(
                     stored.sourceId(),
                     stored.vendor(),
@@ -85,7 +109,8 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
                     false,
                     null,
                     ExporterHealth.NOT_MONITORED,
-                    // Counts cover this pod since it started, not seven days: a clean count proves nothing, so it stays null.
+                    // Degraded covers this pod's memory and the stored hourly counters of the last 7 days (the counts map stays
+                    // since-start). A clean window proves nothing for a passive source, so it stays null, never FALSE.
                     degraded ? Boolean.TRUE : null,
                     newest(durable(summaries, stored.sourceId()), counters == null ? null : counters.lastAcceptedAt()),
                     stored.domainLabel(),
@@ -192,15 +217,50 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
         return counts;
     }
 
-    private LivenessState classify(SourceCounters counters) {
+    /**
+     * The stored hourly counts of the last 7 days per source id and outcome word, read once per call; {@code null} when no store is
+     * wired or it cannot be read (the caller then keeps the in-memory classification, which is never "clean" evidence).
+     */
+    private Map<String, Map<String, Long>> readStoredCounts() {
+        if (counterStore == null) {
+            return null;
+        }
+        try {
+            Instant hour = clock.instant().truncatedTo(ChronoUnit.HOURS);
+            List<HourRow> rows = counterStore.readRange(hour.minus(DEGRADED_WINDOW), hour.plus(1, ChronoUnit.HOURS));
+            Map<String, Map<String, Long>> bySource = new LinkedHashMap<>();
+            for (HourRow row : rows) {
+                // The unenrolled id and the heartbeat word never degrade an enrolled source.
+                if (row.sourceId() == null || row.sourceId().equals(EventIntakeCounterStore.UNENROLLED_SOURCE_ID)
+                        || row.outcome() == null || row.outcome().equals(EventIntakeCounterStore.FLUSH_TICK)) {
+                    continue;
+                }
+                bySource.computeIfAbsent(row.sourceId(), id -> new LinkedHashMap<>()).merge(row.outcome(), row.count(), Long::sum);
+            }
+            return bySource;
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] stored receiver counters unreadable ({0}); degraded flag from memory only",
+                    unreadable.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private boolean storedDegraded(Map<String, Long> stored) {
+        if (stored == null) {
+            return false;
+        }
+        return classify(outcome -> stored.getOrDefault(outcome.name(), 0L)) == LivenessState.DEGRADED;
+    }
+
+    private LivenessState classify(ToLongFunction<ReceiveOutcome> count) {
         DegradationSignals signals = new DegradationSignals(
-                counters.count(ReceiveOutcome.FLOOD_FUSE) > 0,
-                counters.count(ReceiveOutcome.RATE_LIMITED_SOURCE) + counters.count(ReceiveOutcome.RATE_LIMITED_GLOBAL)
-                        + counters.count(ReceiveOutcome.QUEUE_FULL) + counters.count(ReceiveOutcome.CONNECTION_LIMIT) > 0,
+                count.applyAsLong(ReceiveOutcome.FLOOD_FUSE) > 0,
+                count.applyAsLong(ReceiveOutcome.RATE_LIMITED_SOURCE) + count.applyAsLong(ReceiveOutcome.RATE_LIMITED_GLOBAL)
+                        + count.applyAsLong(ReceiveOutcome.QUEUE_FULL) + count.applyAsLong(ReceiveOutcome.CONNECTION_LIMIT) > 0,
                 false,
                 // A frame lost to oversize, broken framing or a failed record is a missed event the pipeline saw.
-                counters.count(ReceiveOutcome.OVERSIZE) + counters.count(ReceiveOutcome.FRAMING_ERROR)
-                        + counters.count(ReceiveOutcome.RECORD_FAILED) > 0);
+                count.applyAsLong(ReceiveOutcome.OVERSIZE) + count.applyAsLong(ReceiveOutcome.FRAMING_ERROR)
+                        + count.applyAsLong(ReceiveOutcome.RECORD_FAILED) > 0);
         return EventSourceLivenessClassifier.classify(
                 new LivenessInput(true, SourceMode.PASSIVE_NO_HEARTBEAT, 0, null, null, MdsExporterHealth.NOT_APPLICABLE, signals),
                 clock.instant());

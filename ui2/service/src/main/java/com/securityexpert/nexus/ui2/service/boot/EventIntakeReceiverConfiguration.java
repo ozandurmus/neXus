@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeCounterStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeLimitStore;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeReceiverStore;
@@ -134,8 +135,10 @@ public class EventIntakeReceiverConfiguration {
 
     @Bean
     public EventTriggerStatusSource directSyslogEventTriggerStatusSource(
-            EventIntakeReceiverService service, ObjectProvider<Clock> clock, ObjectProvider<EventIntakeEventStore> events) {
-        return new DirectSyslogEventTriggerStatusSource(service, clock.getIfAvailable(Clock::systemUTC), events.getIfAvailable());
+            EventIntakeReceiverService service, ObjectProvider<Clock> clock, ObjectProvider<EventIntakeEventStore> events,
+            ObjectProvider<EventIntakeCounterStore> counters) {
+        return new DirectSyslogEventTriggerStatusSource(
+                service, clock.getIfAvailable(Clock::systemUTC), events.getIfAvailable(), counters.getIfAvailable());
     }
 
     @Bean
