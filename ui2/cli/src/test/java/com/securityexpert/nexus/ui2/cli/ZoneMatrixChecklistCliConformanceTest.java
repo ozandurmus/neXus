@@ -86,7 +86,7 @@ class ZoneMatrixChecklistCliConformanceTest {
         EXPECTED.put("zone-matrix-run", RouteSpec.of("POST", "/api/v2/zone-matrix/runs", 4));
         EXPECTED.put("zone-matrix-finding-witness", RouteSpec.of("GET",
                 "/api/v2/zone-matrix/findings/" + SYNTHETIC_FINDING_ID + "/witness", 2));
-        EXPECTED.put("zone-matrix-summary", RouteSpec.of("GET", "/api/v2/zone-matrix/summary", 4));
+        EXPECTED.put("zone-matrix-summary", RouteSpec.of("GET", "/api/v2/zone-matrix/summary", 5));
     }
 
     @Test
@@ -272,6 +272,7 @@ class ZoneMatrixChecklistCliConformanceTest {
                         parts.add(names[i] + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8));
                     }
                 }
+                if (args.size() > 4 && "resolved".equals(args.get(4))) parts.add("state=resolved");
                 yield parts.isEmpty() ? null : String.join("&", parts);
             }
             default -> null;

@@ -231,6 +231,12 @@ public final class ZoneMatrixController {
      * Step 4b-2b: the stored summary of the latest {@code COMPLETE} run of each policy (Violations and Coverage tabs).
      * Read-only. The masked persona, and any caller without {@code policy_read}, get names through the masked
      * projection; no caller gets blocks, addresses or witness data here.
+     *
+     * <p>Optional {@code state=resolved} (contract 7.1, ZM-32; the only accepted value, anything else is a 400) adds a
+     * {@code resolved_findings} block: the findings resolved for any reason inside the operator's
+     * {@code resolved_window_days}, newest first, at most 500 rows ({@code resolved_total}, {@code resolved_truncated}),
+     * each with {@code resolved_at} and {@code resolution_reason}. Without it the answer is the open-finding one, unchanged.
+     * Read from the request so the route's parameter list and fail-closed name check stay the single authority.
      */
     @GetMapping("/api/v2/zone-matrix/summary")
     public ResponseEntity<?> summary(@RequestParam(name = "policy_id", required = false) String policyId,
@@ -240,9 +246,12 @@ public final class ZoneMatrixController {
         return run(() -> {
             ZoneMatrixSummaryView.Query.checkParameterNames(request.getParameterMap());
             var query = ZoneMatrixSummaryView.Query.parse(policyId, outcome, limit);
+            boolean resolved = ZoneMatrixSummaryView.Query.parseResolvedState(request.getParameter("state"));
             var labels = service.summaryLabels(masked ? View.MASKED : View.NAMES,
                     !masked && permitted(request, ActionRegistry.POLICY_READ));
-            return with(ZoneMatrixSummaryView.project(runs.storedSummary(), labels, query), request);
+            var summary = runs.storedSummary();
+            return with(ZoneMatrixSummaryView.project(summary, labels, query, resolved ? runs.resolvedWithinWindow() : null),
+                    request);
         });
     }
 

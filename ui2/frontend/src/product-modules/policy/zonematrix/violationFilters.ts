@@ -1,5 +1,5 @@
 import { BECAME_UNDECIDED, flagWords } from "./zoneMatrixSummaryUi";
-import type { SummaryFinding, SummaryPolicy } from "./zoneMatrixApi";
+import type { SummaryFindingBase, SummaryPolicy } from "./zoneMatrixApi";
 
 /**
  * Pure client-side option builders and finding predicate for the Violations tab (contract 7.1, 7.2; ZM-34, ZM-35).
@@ -22,6 +22,15 @@ export interface ViolationFilterOption {
   readonly value: string;
   readonly label: string;
 }
+
+/**
+ * What the filter predicate reads: the fields an open finding and a resolved row share. `run_id` and `policy_staleness`
+ * exist only on an open finding; a resolved row has neither (its vendor joins by policy, and staleness does not apply).
+ */
+export type FilterableFinding = SummaryFindingBase & {
+  readonly run_id?: string | null;
+  readonly policy_staleness?: string | null;
+};
 
 export const FIRST_OBSERVED_OPTIONS: readonly { readonly value: FirstObservedRange; readonly label: string }[] = [
   { value: "LAST_24_HOURS", label: "Last 24 hours" },
@@ -83,13 +92,33 @@ export function buildPolicyVendorByRunId(policies: readonly SummaryPolicy[]): Re
 }
 
 /**
+ * Maps `policies[].policy_id` (the finding's `policy_source_id`) to `policies[].vendor`: the join for a resolved row, which
+ * carries no `run_id`. A row whose policy is absent from the map has vendor UNKNOWN, never a guess.
+ */
+export function buildPolicyVendorByPolicyId(policies: readonly SummaryPolicy[]): ReadonlyMap<string, string> {
+  const byPolicyId = new Map<string, string>();
+  for (const policy of policies) {
+    if (policy.policy_id && policy.vendor) byPolicyId.set(policy.policy_id, policy.vendor);
+  }
+  return byPolicyId;
+}
+
+/** The key under which a finding's vendor is looked up: its run for an open finding. */
+export type VendorKeyOf = (finding: FilterableFinding) => string | undefined;
+
+const vendorKeyByRunId: VendorKeyOf = (f) => f.run_id || undefined;
+/** The vendor key of a resolved row: its policy. */
+export const vendorKeyByPolicyId: VendorKeyOf = (f) => f.policy_source_id || undefined;
+
+/**
  * Distinct sorted vendor options from `policies[].vendor`, plus `"Vendor unknown"` when at least one returned finding
- * has no joinable policy row by `run_id`.
+ * has no joinable policy row (by `run_id`, or by the `vendorKeyOf` the caller names).
  */
 export function buildVendorOptions(
   policies: readonly SummaryPolicy[],
-  findings: readonly SummaryFinding[] = [],
+  findings: readonly FilterableFinding[] = [],
   policyVendorByRunId: ReadonlyMap<string, string> = buildPolicyVendorByRunId(policies),
+  vendorKeyOf: VendorKeyOf = vendorKeyByRunId,
 ): readonly ViolationFilterOption[] {
   const distinct = new Set<string>();
   for (const policy of policies) {
@@ -100,7 +129,10 @@ export function buildVendorOptions(
   const options: ViolationFilterOption[] = [...distinct]
     .sort(compareSorted)
     .map((vendor) => ({ value: vendor, label: vendor }));
-  const hasUnknownVendorFinding = findings.some((f) => !f.run_id || !policyVendorByRunId.has(f.run_id));
+  const hasUnknownVendorFinding = findings.some((f) => {
+    const key = vendorKeyOf(f);
+    return !key || !policyVendorByRunId.has(key);
+  });
   if (hasUnknownVendorFinding) {
     options.push({ value: UNKNOWN_VENDOR_VALUE, label: "Vendor unknown" });
   }
@@ -112,7 +144,7 @@ export function buildVendorOptions(
  * `policies[].source_name` when present, else the opaque id verbatim (no case folding, no trimming).
  */
 export function buildPolicySourceOptions(
-  findings: readonly SummaryFinding[],
+  findings: readonly FilterableFinding[],
   policies: readonly SummaryPolicy[],
 ): readonly ViolationFilterOption[] {
   const sourceNameById = new Map<string, string>();
@@ -140,7 +172,7 @@ export function buildPolicySourceOptions(
 /**
  * Distinct sorted target device ids across the returned findings, kept verbatim as sent by the server.
  */
-export function buildDeviceOptions(findings: readonly SummaryFinding[]): readonly ViolationFilterOption[] {
+export function buildDeviceOptions(findings: readonly FilterableFinding[]): readonly ViolationFilterOption[] {
   const distinct = new Set<string>();
   for (const finding of findings) {
     for (const deviceId of finding.target_device_ids) {
@@ -167,7 +199,7 @@ export function reasonLabel(code: string): string {
 /**
  * Distinct sorted non-null reason options from the returned findings.
  */
-export function buildReasonOptions(findings: readonly SummaryFinding[]): readonly ViolationFilterOption[] {
+export function buildReasonOptions(findings: readonly FilterableFinding[]): readonly ViolationFilterOption[] {
   const distinct = new Set<string>();
   for (const finding of findings) {
     if (finding.reason !== null && finding.reason !== "") {
@@ -250,10 +282,11 @@ export function normalizePolicyStaleness(value: string | null | undefined): Poli
  * Pure AND predicate over all client-side Violations tab filters. Empty / omitted fields perform no narrowing.
  */
 export function matchesViolationFilters(
-  finding: SummaryFinding,
+  finding: FilterableFinding,
   policyVendorByRunId: ReadonlyMap<string, string>,
   filters: ViolationFilters,
   nowMs: number,
+  vendorKeyOf: VendorKeyOf = vendorKeyByRunId,
 ): boolean {
   const src = !filters.sourceZoneId || filters.sourceZoneId === ALL_ZONES_FILTER ? ALL_ZONES_FILTER : filters.sourceZoneId;
   const dst = !filters.destinationZoneId || filters.destinationZoneId === ALL_ZONES_FILTER ? ALL_ZONES_FILTER : filters.destinationZoneId;
@@ -271,7 +304,8 @@ export function matchesViolationFilters(
     return false;
   }
   if (filters.vendor) {
-    const joinedVendor = finding.run_id ? policyVendorByRunId.get(finding.run_id) : undefined;
+    const vendorKey = vendorKeyOf(finding);
+    const joinedVendor = vendorKey ? policyVendorByRunId.get(vendorKey) : undefined;
     if (filters.vendor === UNKNOWN_VENDOR_VALUE) {
       if (joinedVendor !== undefined) return false;
     } else if (joinedVendor !== filters.vendor) {

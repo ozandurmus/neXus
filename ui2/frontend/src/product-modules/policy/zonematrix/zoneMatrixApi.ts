@@ -724,6 +724,38 @@ export interface SummaryResolvedFinding extends SummaryFindingBase {
   readonly resolved_at: string | null;
 }
 
+/**
+ * Why a finding stopped being one (contract 5.9; `ZoneMatrixFindingLifecycle.ResolutionReason`). The server sends one of
+ * these words, or `UNKNOWN` for a stored value it does not know; the screen never guesses a reason from either.
+ */
+export type SummaryResolutionReason = "RULE_CHANGED" | "RULE_REMOVED_OR_DISABLED" | "MATRIX_VERSION_CHANGED" | "UNKNOWN";
+
+/**
+ * One finding resolved for any reason inside the resolved window (contract 7.1 state "resolved", ZM-32): the fields of an
+ * open row that apply to a closed finding, the matrix version it was found against, and when and why it was resolved. It
+ * carries no `finding_id` (the witness route reads open findings), so no trace link is offered for it.
+ */
+export interface SummaryResolvedRow extends SummaryFindingBase {
+  readonly version_id: string;
+  readonly version_number: number;
+  readonly resolved_at: string | null;
+  /** A closed word; typed as `string` because a newer server may send a word this build does not know. */
+  readonly resolution_reason: SummaryResolutionReason | string | null;
+}
+
+/** The `resolved_findings` block of `GET /api/v2/zone-matrix/summary?state=resolved`. */
+export interface SummaryResolvedFindings {
+  /** The operator's `resolved_window_days` in force. */
+  readonly window_days: number;
+  readonly evaluated_at: string | null;
+  /** Resolved findings in the window after the route's `policy_id` / `outcome` filters, before the 500-row cap. */
+  readonly resolved_total: number;
+  readonly resolved_returned: number;
+  readonly resolved_more: number;
+  readonly resolved_truncated: boolean;
+  readonly rows: readonly SummaryResolvedRow[];
+}
+
 export interface SummaryResolvedByVersion {
   readonly window_days: number;
   readonly total_last_7_days: number;
@@ -761,7 +793,7 @@ export interface ZoneMatrixSummaryResponse {
   readonly headline_absent_reason: string | null;
   readonly policies: readonly SummaryPolicy[];
   readonly not_evaluated: readonly SummaryNotEvaluated[];
-  readonly filters: { readonly policy_id: string | null; readonly outcome: string | null; readonly limit: number };
+  readonly filters: { readonly policy_id: string | null; readonly outcome: string | null; readonly limit: number; readonly state?: "resolved" };
   /** All findings of the latest complete runs, before the route's own filters. */
   readonly unfiltered_findings: number;
   /** Findings matching the route's filters; `returned` of them are in `findings`. */
@@ -771,6 +803,8 @@ export interface ZoneMatrixSummaryResponse {
   readonly capped: boolean;
   readonly findings: readonly SummaryFinding[];
   readonly resolved_by_version_change: SummaryResolvedByVersion;
+  /** Only with `state=resolved` in the request: the findings resolved for any reason inside the window. Absent otherwise. */
+  readonly resolved_findings?: SummaryResolvedFindings;
   /**
    * Per-cell open-violation counts of the active version, capped by the request limit. All six keys are `null` (or absent)
    * when there is no active version or no stored counts: that is never zero.
@@ -818,6 +852,8 @@ export interface ZoneMatrixSummaryParams {
   readonly policy_id?: string | null;
   readonly outcome?: SummaryOutcome | null;
   readonly limit?: number | null;
+  /** `"resolved"` adds the `resolved_findings` block (contract 7.1); absent or `null` is the open-finding answer alone. */
+  readonly state?: "resolved" | null;
 }
 
 /** The stored summary: findings of the latest COMPLETE run of each policy, coverage and staleness (contract 7.1, 7.2). */
@@ -826,6 +862,7 @@ export function getZoneMatrixSummary(params: ZoneMatrixSummaryParams = {}) {
   if (params.policy_id) query.set("policy_id", params.policy_id);
   if (params.outcome) query.set("outcome", params.outcome);
   if (params.limit) query.set("limit", String(params.limit));
+  if (params.state === "resolved") query.set("state", "resolved");
   const text = query.toString();
   return apiCall<ZoneMatrixSummaryResponse>(`${BASE}/summary${text ? `?${text}` : ""}`, "GET");
 }

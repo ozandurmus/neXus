@@ -158,6 +158,10 @@ class ZonesMatrixCliParityTest {
             assertEquals("outcome=VIOLATION&limit=20", one(cli, seen, "zone-matrix-summary", "-", "VIOLATION", "20").query());
             assertEquals("policy_id=POL-ALPHA&outcome=GAP&limit=5", one(cli, seen, "zone-matrix-summary", "POL-ALPHA", "GAP", "5").query());
             assertEquals("policy_id=a%26b%3Dc", one(cli, seen, "zone-matrix-summary", "a&b=c").query());
+            // ZM-32 / contract 7.1: the word resolved adds state=resolved, after the three positional filters.
+            assertEquals("state=resolved", one(cli, seen, "zone-matrix-summary", "-", "-", "-", "resolved").query());
+            assertEquals("policy_id=POL-ALPHA&outcome=VIOLATION&limit=20&state=resolved",
+                    one(cli, seen, "zone-matrix-summary", "POL-ALPHA", "VIOLATION", "20", "resolved").query());
 
             assertEquals("{\"address\":\"192.0.2.10\"}", one(cli, seen, "zone-matrix-lookup", "192.0.2.10").body());
             assertEquals("{\"address\":\"192.0.2.10\",\"version_id\":\"" + VERSION + "\"}", one(cli, seen, "zone-matrix-lookup", "192.0.2.10", VERSION).body());
@@ -248,6 +252,8 @@ class ZonesMatrixCliParityTest {
                 new String[] {"zone-matrix-run", "POL-ALPHA", VERSION},
                 new String[] {"zone-matrix-run", "POL-ALPHA", "--versions", VERSION},
                 new String[] {"zone-matrix-run", "POL-ALPHA", "--version", VERSION, "extra"},
+                new String[] {"zone-matrix-summary", "-", "-", "-", "open"},
+                new String[] {"zone-matrix-summary", "-", "-", "-", "resolved", "extra"},
                 new String[] {"zone-matrix-finding-witness"},
                 new String[] {"zone-matrix-finding-witness", "0"},
                 new String[] {"zone-matrix-finding-witness", "007"},

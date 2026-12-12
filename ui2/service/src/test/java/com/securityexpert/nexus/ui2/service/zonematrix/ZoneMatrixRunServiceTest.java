@@ -351,6 +351,50 @@ class ZoneMatrixRunServiceTest {
         assertNotNull(undecided.reason());
     }
 
+    /** A resolved finding of rule number {@code n} resolved at {@code at} for {@code reason} (synthetic, no witness). */
+    private static ZoneMatrixRunRepository.Finding resolvedFinding(int n, Instant at, String reason) {
+        return new ZoneMatrixRunRepository.Finding(POLICY, "uid-" + n, List.of(), List.of("zone-a->zone-b"), "rid-" + n, n,
+                "rule-fw-tango-04-" + n, "s", "Pre rules", List.of(), "VIOLATION", "statement DENY_ALL", "HIGH", List.of(),
+                null, List.of(), List.of(), null, at.minus(Duration.ofDays(20)), at.minus(Duration.ofDays(20)),
+                at.minus(Duration.ofDays(1)), at, reason);
+    }
+
+    @Test
+    void resolvedWithinWindowListsEveryReasonInsideTheOperatorWindowAndNothingOlder() {
+        var runs = new FakeRuns();
+        var row = FakeRuns.Row.running("run-resolved-1", POLICY, "version-1");
+        row.state = ZoneMatrixRunRepository.STATE_COMPLETE;
+        row.finishedAt = NOW;
+        runs.rows.put(row.runId, row);
+        record Seed(int n, Duration age, String reason) {}
+        for (var seed : List.of(
+                new Seed(1, Duration.ofHours(1), "RULE_CHANGED"),
+                new Seed(2, Duration.ofDays(2), "RULE_REMOVED_OR_DISABLED"),
+                new Seed(3, Duration.ofDays(6), "MATRIX_VERSION_CHANGED"),
+                new Seed(4, Duration.ofDays(8), "RULE_CHANGED"))) {
+            runs.storedRows.add(new FakeRuns.StoredRow(runs.nextFindingId.incrementAndGet(), row.runId,
+                    resolvedFinding(seed.n(), NOW.minus(seed.age()), seed.reason())));
+        }
+        var service = direct(new Matrix(), runs);
+
+        var inDefaultWindow = service.resolvedWithinWindow();
+        assertEquals(7, inDefaultWindow.windowDays(), "no settings source: the default seven days");
+        assertEquals(NOW, inDefaultWindow.evaluatedAt(), "the window ends at the injected clock, not the wall clock");
+        assertEquals(List.of("RULE_CHANGED", "RULE_REMOVED_OR_DISABLED", "MATRIX_VERSION_CHANGED"),
+                inDefaultWindow.findings().stream().map(r -> r.finding().resolutionReason()).toList(),
+                "the three in-window findings, newest resolution first; the eight-day-old one is outside");
+
+        service.setResolvedWindowDays(() -> 30);
+        var inThirty = service.resolvedWithinWindow();
+        assertEquals(30, inThirty.windowDays());
+        assertEquals(4, inThirty.findings().size(), "the operator setting is the window");
+
+        service.setResolvedWindowDays(() -> 0);
+        assertEquals(7, service.resolvedWithinWindow().windowDays(), "a value outside 1..90 is the default, never a guess");
+        service.setResolvedWindowDays(() -> { throw new IllegalStateException("settings unreadable"); });
+        assertEquals(7, service.resolvedWithinWindow().windowDays(), "a failing settings read is the default window");
+    }
+
     @Test
     void refusesWithoutPublishedVersionOrPolicy() {
         var runs = new FakeRuns();
