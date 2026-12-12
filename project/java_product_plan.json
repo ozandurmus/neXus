@@ -716,6 +716,7 @@
     "script_execution_module__unknown_extension_explicit_kind": "java_feature",
     "policy_schedule_objects__rule_filters_on_joined_time_objects": "java_feature",
     "policy_schedule_objects__state_uses_expiring_horizon": "java_feature",
+    "policy_schedule_objects__hygiene_schedule_state": "java_feature",
     "overview_attention__thresholds_as_settings": "java_feature",
     "policy_collection_gaps__policy_objects_csv": "java_feature",
     "local_password_policy__screen_and_cli": "java_feature",

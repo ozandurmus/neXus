@@ -3,7 +3,8 @@ import { DEFAULT_THRESHOLD_NOTE, useUnusedDays } from "./unusedDaysSetting";
 import { DEFAULT_EXPIRING_HORIZON_DAYS, expiringHorizonDays, horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
 import { Box, Button, Chip, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { downloadPolicyHygiene, getPolicyHygiene, getPolicyRule, type PolicyHygieneCoverage, type PolicyHygienePage, type PolicyRuleDetail } from "../../auth/adminApi";
-import { RuleFields, blockedByLabel, hitsNotReadVendorName, policyFailureText, reasonGroupFor, unknownReasonGroup, unknownReasons, type ReasonGroup } from "./PolicyRuleViewer";
+import { ScheduleStateLine } from "./ScheduleStateLine";
+import { RuleFields, blockedByLabel, scheduleLabel, hitsNotReadVendorName, policyFailureText, reasonGroupFor, unknownReasonGroup, unknownReasons, type ReasonGroup } from "./PolicyRuleViewer";
 import { formatStamp } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
@@ -181,6 +182,11 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
         {/* The shadow reason is the Shadow comparison column's own sentence; the `Shadowing: …` finding would print it twice. */}
         <TableCell>{row.findings.filter(f => !(f.findingClass === "unknown" && f.evidence.startsWith("Shadowing: "))).map((f, i) => <Typography key={i} variant="body2" sx={{ color: f.severity === "HIGH" ? m3.error : undefined }}>
           {f.findingClass === "unknown" ? "UNKNOWN because" : `${f.severity} · ${f.findingClass}:`} {f.evidence}</Typography>)}
+          {/* The stored schedules behind an expired, expiring or unknown time status, each with the state the server judged at one instant; an older answer without the keys shows nothing here. */}
+          {(row.schedules ?? []).map((schedule, i) => <Box key={i} data-field="hygiene-schedule" sx={{ mt: 0.5 }}>
+            <Typography variant="body2" component="span">{scheduleLabel(schedule)}</Typography>
+            <ScheduleStateLine object={{ schedule, scheduleState: row.scheduleStates?.[i] ?? null }} />
+          </Box>)}
           {row.findings.some(f => f.findingClass === "broad") && <Typography variant="caption">Why this level: {row.hygiene.permissiveness.reasons.join("; ")} · Score {row.hygiene.permissiveness.score ?? "UNKNOWN"}</Typography>}
         </TableCell>
         <TableCell><Typography variant="caption">{row.hygiene.counterWindow}<br />Source: {row.hygiene.hitSource} · Collected: {formatStamp(row.hygiene.hitsCollectedAt)}</Typography></TableCell>

@@ -173,9 +173,9 @@ class PolicyHygieneQueryTest {
         assertFalse(maskedCsv.contains("custom_class"));
         assertFalse(maskedCsv.contains("CRITICAL"));
         assertTrue(maskedCsv.contains("\"7 · " + names.maskPolicyName("rule", r.name())
-            + "\",\"7\",\"unknown\",\"LOW\",\"Evidence withheld in AIView.\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\",\"unknown\",\"false\"\r\n"));
+            + "\",\"7\",\"unknown\",\"LOW\",\"Evidence withheld in AIView.\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\",\"unknown\",\"false\",\"\",\"\"\r\n"));
         assertTrue(maskedCsv.contains("\"7 · " + names.maskPolicyName("rule", r.name())
-            + "\",\"7\",\"unused\",\"LOW\",\"" + PolicyHygiene.ASA_ACL_NOT_REFERENCED + "\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\",\"unknown\",\"false\"\r\n"));
+            + "\",\"7\",\"unused\",\"LOW\",\"" + PolicyHygiene.ASA_ACL_NOT_REFERENCED + "\",\"r-cover-1\",\"Counter window unknown.\",\"UNKNOWN\",\"\",\"unknown\",\"false\",\"\",\"\"\r\n"));
 
         String filteredMaskedCsv = new String(service.hygieneCsv(snapshot, "unused", "LOW", 90, true), StandardCharsets.UTF_8);
         assertFalse(filteredMaskedCsv.contains("Evidence withheld in AIView."));
@@ -183,7 +183,7 @@ class PolicyHygieneQueryTest {
 
         String adminCsv = new String(service.hygieneCsv(snapshot, "", "", 90, false), StandardCharsets.UTF_8);
         assertTrue(adminCsv.contains("\"7 · Synthetic rule 192.0.2.44\",\"7\",\"custom_class\",\"CRITICAL\",\"Synthetic raw leak 192.0.2.44\","
-            + "\"r-cover-1\",\"Synthetic window 192.0.2.44\",\"Synthetic source\",\"not-a-timestamp\",\"unknown\",\"false\"\r\n"));
+            + "\"r-cover-1\",\"Synthetic window 192.0.2.44\",\"Synthetic source\",\"not-a-timestamp\",\"unknown\",\"false\",\"\",\"\"\r\n"));
     }
     @Test void hygieneCsvPreservesAllowlistedEvidenceAndShadowReasonsAndMasksAsaUnboundAclNames() {
         String asaConfig = """
