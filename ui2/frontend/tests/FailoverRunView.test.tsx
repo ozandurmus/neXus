@@ -261,3 +261,84 @@ it("an agreeing or not yet answered shared read does not reload", async () => {
   await settle();
   expect(reload).not.toHaveBeenCalled();
 });
+
+// ---- "Checks before and after" (FAILOVER_EXECUTION_CP_CONTRACT.md section 6) -------------------------------------------------
+const baRow = (no: number, device: string, phase: string, status: string, over: Record<string, unknown> = {}) => ({ checkNo: no, phase, status, result: status, title: `Check ${no}`,
+  member: "x", device_id: device, hostname: device === "m1" ? "FW-ROMEO-01" : "FW-ROMEO-02", cluster_member_ref: "CLS-ROMEO-01", summary: `${phase} says ${status.toLowerCase()}`,
+  blocking: true, derived: "{}", observedAt: "2026-12-01T09:00:00Z", ...over });
+const baTable = (container: HTMLElement) => container.querySelector("[data-run-before-after]") as HTMLElement;
+
+it("a DONE Check Point run shows the table under the stepper and before the three groups, which stay", () => {
+  const { container } = render(<FailoverRunView unit={unit} run={run({ state: "DONE", step: "DONE", outcome: "SUCCESS", message: null, checks: [
+    baRow(1, "m1", "pre", "PASS"), baRow(1, "m1", "post", "PASS"), baRow(1, "m1", "post_return", "PASS"),
+    baRow(2, "m1", "pre", "PASS"), baRow(2, "m1", "post", "WARN"), baRow(2, "m2", "pre", "FAIL"), baRow(2, "m2", "final", "PASS", { derived: "RAW-DERIVED-TEXT" }),
+  ] as never })} />);
+  const table = baTable(container);
+  expect(table).toHaveAttribute("data-run-before-after", "table");
+  expect(within(table).getByRole("columnheader", { name: "Check" })).toBeInTheDocument();
+  for (const label of ["Member", "Before", "After", "Result"]) expect(within(table).getByRole("columnheader", { name: label })).toBeInTheDocument();
+  expect(table.querySelector("[data-before-after-counts]")).toHaveTextContent("3 checks compared: 1 unchanged, 1 changed, 0 worse, 1 recovered, 0 not compared");
+  const rows = [...table.querySelectorAll("[data-before-after-row]")];
+  expect(rows.map(r => r.getAttribute("data-result"))).toEqual(["Unchanged", "Changed", "Recovered"]);
+  expect(rows[2]).toHaveTextContent("2. Check 2");
+  expect(rows[2]).toHaveTextContent("FW-ROMEO-02");
+  expect(table.textContent).not.toContain("RAW-DERIVED-TEXT");
+  expect(table.textContent).not.toMatch(/ ago|min ago/);
+  const groups = [...container.querySelectorAll("[data-run-group]")].map(g => g.getAttribute("data-run-group"));
+  expect(groups).toEqual(["pre", "post", "final"]);
+  const position = table.compareDocumentPosition(container.querySelector("[data-run-group='pre']") as Element);
+  expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("a stopped FortiGate run (outcome uncertain) shows the table and keeps the failed check line", () => {
+  const fgt = { ...unit, vendor: "fortinet" as const, members: [{ device_id: "m1", hostname: "FW-TANGO-04", ha_role: "ACTIVE" }, { device_id: "m2", hostname: "FW-TANGO-05", ha_role: "STANDBY" }] } as CpFailoverUnit;
+  const { container } = render(<FailoverRunView unit={fgt} resumeActions={false} run={run({ mutationPossible: true, message: "OUTCOME_UNCERTAIN", step: "POSTCHECK", checks: [
+    baRow(3, "m1", "pre", "PASS", { hostname: "FW-TANGO-04" }), baRow(3, "m1", "post", "UNKNOWN", { hostname: "FW-TANGO-04" }),
+    baRow(4, "m2", "pre", "PASS", { hostname: "FW-TANGO-05" }),
+  ] as never })} />);
+  const table = baTable(container);
+  const rows = [...table.querySelectorAll("[data-before-after-row]")];
+  expect(rows.map(r => r.getAttribute("data-result"))).toEqual(["Worse", "Not compared"]);
+  expect(rows[0]).toHaveTextContent("not evaluated");
+  expect(rows[0]).not.toHaveTextContent(/After\s*Pass/);
+  expect(rows[1]).toHaveTextContent("no after row yet");
+  expect(table.querySelector("[data-before-after-counts]")).toHaveTextContent("1 check compared: 0 unchanged, 0 changed, 1 worse, 1 not compared");
+  expect(screen.getByText(/Failed or unknown check: Check 3 · UNKNOWN · FW-TANGO-04$/)).toBeInTheDocument();
+});
+
+it("a Palo Alto run shows the table", () => {
+  const pan = { ...unit, vendor: "palo_alto" as const } as CpFailoverUnit;
+  const { container } = render(<FailoverRunView unit={pan} resumeActions={false} run={run({ state: "DONE", step: "DONE", message: null, checks: [baRow(1, "m1", "pre", "PASS"), baRow(1, "m1", "final", "PASS")] as never })} />);
+  expect(baTable(container).querySelectorAll("[data-before-after-row]")).toHaveLength(1);
+  expect(baTable(container)).toHaveTextContent("Unchanged");
+});
+
+it("a masked unit names the table's members by their masked labels", () => {
+  const masked = { ...unit, masked: true, members: [{ device_id: "m1", hostname: null, ha_role: "ACTIVE" }, { device_id: "m2", hostname: null, ha_role: "STANDBY" }],
+    maskedMembers: [{ device_id: "m1", ha_role: "ACTIVE", maskedLabel: "FW-TANGO-04" }, { device_id: "m2", ha_role: "STANDBY", maskedLabel: "FW-TANGO-05" }] } as CpFailoverUnit;
+  const { container } = render(<FailoverRunView unit={masked} resumeActions={false} run={run({ state: "DONE", step: "DONE", message: null,
+    checks: [baRow(1, "m1", "pre", "PASS", { hostname: null }), baRow(1, "m1", "final", "PASS", { hostname: null })] as never })} />);
+  expect(baTable(container)).toHaveTextContent("FW-TANGO-04");
+  expect(container.textContent).not.toContain("FW-ROMEO");
+});
+
+it("more than 60 rows show the first 60, say +N more and Show all lists the rest", () => {
+  const checks = Array.from({ length: 31 }, (_, i) => i + 1).flatMap(no => ["m1", "m2"].flatMap(device => [baRow(no, device, "pre", "PASS"), baRow(no, device, "final", "PASS")]));
+  const { container } = render(<FailoverRunView unit={unit} resumeActions={false} run={run({ state: "DONE", step: "DONE", message: null, checks: checks as never })} />);
+  const table = baTable(container);
+  expect(table.querySelectorAll("[data-before-after-row]")).toHaveLength(60);
+  expect(table.querySelector("[data-before-after-more]")).toHaveTextContent("+2 more");
+  fireEvent.click(within(table).getByRole("button", { name: "Show all" }));
+  expect(table.querySelectorAll("[data-before-after-row]")).toHaveLength(62);
+  expect(table.querySelector("[data-before-after-more]")).toBeNull();
+});
+
+it("a planned run, and a run with no pre-check row, say so instead of showing an empty table", () => {
+  const planned = render(<FailoverRunView unit={unit} resumeActions={false} run={run({ state: "PLANNED", step: "PLANNED", message: null, checks: [baRow(1, "m1", "pre", "PASS")] as never })} />);
+  expect(baTable(planned.container)).toHaveTextContent("No pre-check values recorded for this run");
+  expect(planned.container.querySelector("table")).toBeNull();
+  planned.unmount();
+  const noPre = render(<FailoverRunView unit={unit} resumeActions={false} run={run({ state: "POSTCHECK", step: "POSTCHECK", message: null, checks: [baRow(1, "m1", "post", "PASS")] as never })} />);
+  expect(baTable(noPre.container)).toHaveTextContent("No pre-check values recorded for this run");
+  expect(noPre.container.querySelector("table")).toBeNull();
+});

@@ -8,6 +8,7 @@ import type { CpFailoverCheck, CpFailoverRunDetail, CpFailoverState, CpFailoverU
 import { m3 } from "../../../theme/m3Theme";
 import { runStopLabel, statusWord } from "../../../ui-kit/presenters";
 import { formatStamp, relativeAge } from "../../../ui-kit/time";
+import { BeforeAfterTable } from "./BeforeAfterTable";
 import { ChecksByConsequence } from "./ChecksByConsequence";
 import { FINAL_PHASES, runStep } from "./failoverShared";
 import { fortigatePairUnit, groupChecks } from "./failoverRowModel";
@@ -145,6 +146,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
       {run.mutationPossible !== false && <Typography data-run-incident-state>{incidentLine(run, incidentVendor ? incidentsRead?.data ?? null : null)}</Typography>}
       {(run.mutationPossible === false || !resumeOffered) && <Typography variant="body2">Nothing more is sent.</Typography>}
     </Stack>}
+    <BeforeAfterTable checks={run.checks} memberName={check => checkMemberName(unit, check)} planned={run.state === "PLANNED"} />
     {phaseGroups.map(group => {
       const checks = run.checks.filter(c => (group.phases as ReadonlyArray<string>).includes(c.phase));
       if (checks.length === 0) return null;
