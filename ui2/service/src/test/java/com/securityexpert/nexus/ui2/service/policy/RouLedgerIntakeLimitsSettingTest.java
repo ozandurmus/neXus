@@ -89,6 +89,7 @@ class RouLedgerIntakeLimitsSettingTest {
         var over = ingest(generated(100_001, "", Long.MAX_VALUE, () -> {}));
         assertEquals(Outcome.LIMIT_EXCEEDED, over.outcome());
         assertTrue(over.reason().startsWith("LIMIT_EXCEEDED: ROWS"), over.reason());
+        assertEquals(RouLedgerDayIntake.Limit.ROWS, over.limit()); assertEquals(100_000L, over.limitValue(), "the stored setting is the value in force");
         assertTrue(ledger.uploads.isEmpty(), "a refused file stores nothing");
         var at = ingest(generated(100_000, "", Long.MAX_VALUE, () -> {}));
         assertEquals(Outcome.ACCEPTED, at.outcome());
@@ -101,7 +102,32 @@ class RouLedgerIntakeLimitsSettingTest {
         var over = ingest(generated(10_100, pad, Long.MAX_VALUE, () -> {}));
         assertEquals(Outcome.LIMIT_EXCEEDED, over.outcome());
         assertTrue(over.reason().startsWith("LIMIT_EXCEEDED: BYTES"), over.reason());
+        assertEquals(RouLedgerDayIntake.Limit.BYTES, over.limit()); assertEquals(10_000_000L, over.limitValue(), "the stored setting is the value in force");
+        assertTrue(ledger.uploads.isEmpty(), "a refused file stores nothing");
         assertEquals(Outcome.ACCEPTED, ingest(generated(8_000, pad, Long.MAX_VALUE, () -> {})).outcome());
+    }
+
+    @Test void theSettingsReadListsTheTwoFixedCapsNextToTheSettableLimitsAndMarksThemFixed() {
+        store(2_000_000L, 50_000_000L);
+        var read = settings.read();
+        assertEquals(2_000_000L, read.get("max_rows")); assertEquals(50_000_000L, read.get("max_bytes"));
+        assertEquals(500_000, read.get("max_aggregates")); assertEquals(1_000, read.get("max_gateway_values"));
+        assertEquals(Map.of("max_aggregates", true, "max_gateway_values", true), read.get("fixed"));
+        // Without a stored row the same four are listed, the two fixed ones unchanged.
+        settingsStore.stored = null;
+        var defaults = settings.read();
+        assertEquals(500_000, defaults.get("max_aggregates")); assertEquals(1_000, defaults.get("max_gateway_values"));
+    }
+
+    @Test void aWriteNamingAFixedCapIsRefusedWithTheBoundsErrorWordAndStoresNothing() {
+        store(2_000_000L, 50_000_000L);
+        var aggregates = org.junit.jupiter.api.Assertions.assertThrows(RouLedgerSettingsService.Refused.class, () -> settings.set("actor-synth", Map.of("max_aggregates", 600_000L)));
+        assertEquals("INVALID_MAX_AGGREGATES", aggregates.code()); assertTrue(aggregates.getMessage().contains("fixed"), aggregates.getMessage());
+        var gateways = org.junit.jupiter.api.Assertions.assertThrows(RouLedgerSettingsService.Refused.class,
+            () -> settings.set("actor-synth", Map.of("max_rows", 3_000_000L, "max_gateway_values", 2_000L)));
+        assertEquals("INVALID_MAX_GATEWAY_VALUES", gateways.code());
+        assertEquals(2_000_000L, settingsStore.stored.maxRows(), "a refused request changes nothing, not even the settable field it also named");
+        assertEquals(500_000, RouLedgerDayIntake.MAX_AGGREGATES); assertEquals(1_000, RouLedgerDayIntake.MAX_GATEWAY_VALUES);
     }
 
     @Test void anUploadInFlightKeepsItsLimitsWhenTheSettingChangesMidStreamAndTheNextUploadUsesTheNewOnes() throws Exception {

@@ -23,6 +23,40 @@ export const LEDGER_OUTCOME_WORDS: Readonly<Record<RuleUsageLedgerOutcomeWord, {
   POLICY_NOT_FOUND: { accepted: false, sentence: "The policy is not stored." },
 };
 
+const wholeNumber = (n: number) => n.toLocaleString("en-US");
+
+/**
+ * What a LIMIT_EXCEEDED refusal says when the service names the limit that stopped the file (ROU-L14) and the number in force: the cause, the
+ * value, and what to do next. Rows and bytes are per-file settings, so splitting the day by gateway cures them; the two fixed caps say so.
+ * A missing or unknown limit word, or a missing value, returns `null` and the caller keeps the generic sentence.
+ */
+export function ledgerLimitSentence(outcome: { readonly limit?: string; readonly limitValue?: number }): string | null {
+  const { limit, limitValue } = outcome;
+  if (typeof limitValue !== "number" || !Number.isFinite(limitValue)) return null;
+  const n = wholeNumber(limitValue);
+  switch (limit) {
+    case "ROWS": return `The file has more than ${n} rows, the most one daily upload may hold. Nothing was stored. Split this day's export by gateway (origin) and upload the parts together.`;
+    case "BYTES": return `The file is larger than ${n} bytes after decompression, the most one daily upload may hold. Nothing was stored. Split this day's export by gateway (origin) and upload the parts together.`;
+    case "AGGREGATES": return `The file holds more than ${n} distinct rule/value combinations. This cap is per file and fixed. Nothing was stored. Splitting this day's export by gateway (origin) or by time of day gives each part its own count; upload the parts together.`;
+    case "GATEWAY_VALUES": return `The file names more than ${n} distinct gateway values, so it is probably not one policy's gateways. This cap is per file and fixed. Nothing was stored. Check the export filter.`;
+    default: return null;
+  }
+}
+
+/** The sentence of one outcome: the limit-specific one for a named limit, otherwise the closed word's own sentence. */
+export function ledgerOutcomeSentence(outcome: { readonly outcome: RuleUsageLedgerOutcomeWord; readonly limit?: string; readonly limitValue?: number }): string | undefined {
+  if (outcome.outcome === "LIMIT_EXCEEDED") { const specific = ledgerLimitSentence(outcome); if (specific) return specific; }
+  return LEDGER_OUTCOME_WORDS[outcome.outcome]?.sentence;
+}
+
+/** All limits in force, as one caption: each says what it counts; the two fixed ones say so. A figure the service did not send is left out, never guessed. */
+export function ledgerLimitsCaption(limits: { readonly maxRows: number; readonly maxBytes: number; readonly maxCompressedBytes: number; readonly maxAggregates?: number; readonly maxGatewayValues?: number }): string {
+  const parts = [`rows ${wholeNumber(limits.maxRows)}`, `bytes ${wholeNumber(limits.maxBytes)} after decompression (${wholeNumber(limits.maxCompressedBytes)} compressed)`];
+  if (typeof limits.maxAggregates === "number") parts.push(`distinct rule/value combinations ${wholeNumber(limits.maxAggregates)} (fixed)`);
+  if (typeof limits.maxGatewayValues === "number") parts.push(`distinct gateway values ${wholeNumber(limits.maxGatewayValues)} (fixed)`);
+  return `Limits for each file: ${parts.join(", ")}.`;
+}
+
 /** Why a row was read but not used (`invalidByReason`), as a short phrase that says what it counts. */
 export const LEDGER_ROW_REASONS: Readonly<Record<string, string>> = {
   GATEWAY_NOT_CONFIRMED: "rows naming a gateway value with no confirmed alias",

@@ -57,6 +57,8 @@ export function RuleUsageLedgerLimitsControl({ onChanged }: { readonly onChanged
       <Typography variant="body2" data-ledger-limits-current>
         {number(settings.max_rows)} rows and {number(settings.max_bytes)} bytes after decompression ({number(settings.max_compressed_bytes)} bytes compressed) for each file · source {source}.
         {" "}Defaults: {number(defaults.max_rows)} rows and {number(defaults.max_bytes)} bytes. A change applies to the next upload; days already stored are not touched.
+        {typeof settings.max_aggregates === "number" && typeof settings.max_gateway_values === "number" && <span data-ledger-limits-fixed>
+          {" "}Fixed per file, not settings: {number(settings.max_aggregates)} distinct rule/value combinations and {number(settings.max_gateway_values)} distinct gateway values.</span>}
       </Typography>
       {aboveDefault && settings.warning && <Alert severity="warning" sx={{ mt: 0.5 }} data-ledger-limits-warning>{settings.warning}</Alert>}
       {settings.can_set ? (

@@ -41,6 +41,11 @@ class RuleUsageLedgerCliTest {
 
     /** Answers request n with {@code statuses[n]}; {@code overlap} counts requests being handled at the same moment (it must stay at one). */
     private static void withServer(Path home, int[] statuses, Body body) throws Exception {
+        withServer(home, statuses, null, body);
+    }
+
+    /** As above; a non-null {@code answer} is the JSON every response carries instead of the numbered outcome word. */
+    private static void withServer(Path home, int[] statuses, String answer, Body body) throws Exception {
         List<Seen> seen = new ArrayList<>();
         AtomicInteger active = new AtomicInteger(), overlap = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -55,7 +60,7 @@ class RuleUsageLedgerCliTest {
                 seen.add(new Seen(exchange.getRequestMethod() + " " + exchange.getRequestURI(), name.find() ? name.group(1) : "", sent,
                         exchange.getRequestHeaders().getFirst("X-CSRF-Token"), exchange.getRequestHeaders().getFirst("Content-Type")));
             }
-            byte[] out = ("{\"outcome\":\"WORD-" + at + "\"}").getBytes(StandardCharsets.UTF_8);
+            byte[] out = (answer != null ? answer : "{\"outcome\":\"WORD-" + at + "\"}").getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(statuses[Math.min(at, statuses.length - 1)], out.length);
             exchange.getResponseBody().write(out);
             active.decrementAndGet();
@@ -123,6 +128,56 @@ class RuleUsageLedgerCliTest {
             assertEquals(1, run(cli, stdout, stderr, "rule-usage-ledger-upload", POLICY, MAPPING_JSON, a.toString(), b.toString(), c.toString()));
             assertEquals(List.of("part-1.csv", "part-2.csv", "part-3.csv"), seen.stream().map(Seen::filename).toList());
             assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("HTTP 413"));
+        });
+    }
+
+    @Test
+    @DisplayName("a LIMIT_EXCEEDED refusal that names its limit prints the limit word, its value and what to do next, next to the server's answer")
+    void aLimitRefusalPrintsTheLimitWordAndValue(@TempDir Path home) throws Exception {
+        Path a = file(home, "part-1.csv");
+        for (String[] limit : new String[][] {{"ROWS", "2000000", "split the day by gateway"}, {"BYTES", "50000000", "split the day by gateway"},
+                {"AGGREGATES", "500000", "fixed per file"}, {"GATEWAY_VALUES", "1000", "check the export filter"}}) {
+            String answer = "{\"outcome\":\"LIMIT_EXCEEDED\",\"limit\":\"" + limit[0] + "\",\"limitValue\":" + limit[1] + ",\"error\":\"LIMIT_EXCEEDED: " + limit[0] + ": x\"}";
+            for (String verb : new String[] {"rule-usage-ledger-upload", "rou-ledger-upload"}) {
+                withServer(home, new int[] {413}, answer, (cli, seen) -> {
+                    ByteArrayOutputStream stdout = new ByteArrayOutputStream(), stderr = new ByteArrayOutputStream();
+                    String[] args = verb.equals("rou-ledger-upload") ? new String[] {verb, POLICY, a.toString(), "rule=rule_uid", "device=origin", "time=first_time"}
+                        : new String[] {verb, POLICY, MAPPING_JSON, a.toString()};
+                    assertEquals(1, run(cli, stdout, stderr, args));
+                    String err = stderr.toString(StandardCharsets.UTF_8);
+                    assertTrue(err.contains("HTTP 413"), err);
+                    assertTrue(err.contains("LIMIT_EXCEEDED: limit " + limit[0] + " " + limit[1] + " - "), err);
+                    assertTrue(err.contains(limit[2]), err);
+                });
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a 413 without a limit word prints the server's answer only; an unknown limit word keeps the generic advice")
+    void aRefusalWithoutAKnownLimitKeepsTheGenericAdvice(@TempDir Path home) throws Exception {
+        Path a = file(home, "part-1.csv");
+        withServer(home, new int[] {413}, "{\"outcome\":\"LIMIT_EXCEEDED\",\"error\":\"LIMIT_EXCEEDED: compressed size\"}", (cli, seen) -> {
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream(), stderr = new ByteArrayOutputStream();
+            assertEquals(1, run(cli, stdout, stderr, "rule-usage-ledger-upload", POLICY, MAPPING_JSON, a.toString()));
+            assertFalse(stderr.toString(StandardCharsets.UTF_8).contains("limit "));
+        });
+        assertTrue(RuleUsageLedgerCli.limitLine("SOMETHING_NEW", "7").contains("split this day's export by gateway (origin)"));
+    }
+
+    @Test
+    @DisplayName("rou-ledger-settings prints the server's answer with the two fixed caps; a set that names a fixed cap exits 2 and sends nothing")
+    void settingsListTheFixedCapsAndRefuseToSetThem(@TempDir Path home) throws Exception {
+        String answer = "{\"max_rows\":10000000,\"max_bytes\":1000000000,\"max_aggregates\":500000,\"max_gateway_values\":1000,"
+            + "\"fixed\":{\"max_aggregates\":true,\"max_gateway_values\":true}}";
+        withServer(home, new int[] {200}, answer, (cli, seen) -> {
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream(), stderr = new ByteArrayOutputStream();
+            assertEquals(0, run(cli, stdout, stderr, "rou-ledger-settings"));
+            String printed = stdout.toString(StandardCharsets.UTF_8);
+            for (String word : List.of("\"max_rows\":10000000", "\"max_bytes\":1000000000", "\"max_aggregates\":500000", "\"max_gateway_values\":1000", "\"fixed\"")) assertTrue(printed.contains(word), word);
+            assertEquals(1, seen.size());
+            assertEquals(2, run(cli, new ByteArrayOutputStream(), stderr, "rou-ledger-settings-set", "max_aggregates=600000"));
+            assertEquals(1, seen.size(), "a fixed cap is never sent");
         });
     }
 

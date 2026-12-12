@@ -631,6 +631,7 @@
     "rule_recertification_campaigns__rou_ledger_l0_po": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l1_l3_measure": "java_feature",
     "rule_recertification_campaigns__rou_upload_limits_setting": "java_feature",
+    "rule_recertification_campaigns__rou_upload_limits_in_force": "java_feature",
     "rule_recertification_campaigns__rou_ledger_retention_settings": "java_feature",
     "rule_recertification_campaigns__rou_ledger_thresholds_settings": "java_feature",
     "rule_recertification_campaigns__rou_ledger_removed_rules": "java_feature",

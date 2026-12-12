@@ -138,6 +138,21 @@ class RuleUsageLedgerControllerTest {
         verify(rbac).evaluateAny(eq("synthetic-actor"), eq(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER)), any());
     }
 
+    @Test void aLimitRefusalCarriesTheClosedLimitWordAndTheValueInForceAndNoOtherAnswerDoes() throws Exception {
+        for (var limit : RouLedgerDayIntake.Limit.values()) {
+            var refused = new RouLedgerDayIntake.Result(Outcome.LIMIT_EXCEEDED, null, LocalDate.parse("2026-11-20"), 6, 0, 0, 0, 0, Map.of(), 0, 0, 0, false, false,
+                "LIMIT_EXCEEDED: " + limit.name() + ": " + RouLedgerDayIntake.SPLIT_ADVICE, false, limit, 1234L);
+            when(intake.ingest(anyString(), anyString(), any(), anyMap())).thenReturn(refused);
+            var response = controller.upload(POLICY, upload(false, "synthetic-day.csv", CSV.getBytes(StandardCharsets.UTF_8)));
+            assertEquals(413, response.getStatusCode().value());
+            assertEquals(limit.name(), body(response).get("limit")); assertEquals(1234L, body(response).get("limitValue"));
+            assertTrue(((String) body(response).get("error")).startsWith("LIMIT_EXCEEDED: " + limit.name()));
+        }
+        when(intake.ingest(anyString(), anyString(), any(), anyMap())).thenReturn(result(Outcome.ACCEPTED));
+        var accepted = body(controller.upload(POLICY, upload(false, "synthetic-day.csv", CSV.getBytes(StandardCharsets.UTF_8))));
+        assertFalse(accepted.containsKey("limit")); assertFalse(accepted.containsKey("limitValue"));
+    }
+
     @Test void everyOutcomeWordHasItsStatusAndKeepsTheWordInTheBody() throws Exception {
         Map<Outcome, Integer> expected = new LinkedHashMap<>();
         expected.put(Outcome.ACCEPTED, 201); expected.put(Outcome.SUPERSEDED, 201); expected.put(Outcome.ALREADY_INGESTED, 200);
@@ -169,6 +184,8 @@ class RuleUsageLedgerControllerTest {
         var admin1 = body(controller.summary(POLICY, request("GET", "/x", false)));
         assertEquals(true, admin1.get("canManage")); assertEquals(true, admin1.get("canConfirmAliases")); assertEquals(2, admin1.get("aliasCount"));
         assertEquals("UNKNOWN", admin1.get("coverage")); assertTrue(admin1.containsKey("limits"));
+        var shown = (Map<?, ?>) admin1.get("limits");
+        assertEquals(500_000, shown.get("maxAggregates")); assertEquals(1_000, shown.get("maxGatewayValues"));   // the two fixed caps sit next to the settable ones
         var masked = body(controller.summary(POLICY, request("GET", "/x", true)));
         assertEquals(false, masked.get("canManage")); assertEquals(false, masked.get("canConfirmAliases"));
         assertEquals(404, controller.summary("no-such-policy", request("GET", "/x", false)).getStatusCode().value());

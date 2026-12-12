@@ -9,7 +9,7 @@ import { plural } from "../../ui-kit/plural";
 import { m3 } from "../../theme/m3Theme";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, gzipPreviewText, isCsvName, isGzipName, parsePreview } from "./offlineCsv";
 import {
-  LEDGER_DELETE_WORDS, LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, READINESS_COVERED_DAY_NOTE, READINESS_UNKNOWN_WORDS, SUPERSEDE_NOTE, elapsedWords, ledgerMappingValid, ledgerRowReason, previewGateways,
+  LEDGER_DELETE_WORDS, LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, READINESS_COVERED_DAY_NOTE, READINESS_UNKNOWN_WORDS, SUPERSEDE_NOTE, elapsedWords, ledgerLimitSentence, ledgerLimitsCaption, ledgerMappingValid, ledgerOutcomeSentence, ledgerRowReason, previewGateways,
   readinessHeadline, readinessWhyNot, sharedGatewayNotes, suggestLedgerMapping, type LedgerField, type LedgerQueueState,
 } from "./ruleUsageLedgerWords";
 import { policyFailureText } from "./PolicyRuleViewer";
@@ -30,8 +30,9 @@ interface QueueItem {
 
 function OutcomeAlert({ outcome }: { outcome: RuleUsageLedgerOutcome }) {
   const words = LEDGER_OUTCOME_WORDS[outcome.outcome];
-  return <Alert severity={words?.accepted ? "success" : "warning"} sx={{ mt: 0.5 }} data-ledger-outcome={outcome.outcome}>
-    <strong>{outcome.outcome}</strong>{outcome.day ? ` · ${outcome.day}` : ""} · {words?.sentence ?? outcome.error ?? "The server gave a word this screen does not know."}
+  const limitNamed = outcome.outcome === "LIMIT_EXCEEDED" && ledgerLimitSentence(outcome) !== null;
+  return <Alert severity={words?.accepted ? "success" : "warning"} sx={{ mt: 0.5 }} data-ledger-outcome={outcome.outcome} data-ledger-limit={limitNamed ? outcome.limit : undefined}>
+    <strong>{outcome.outcome}</strong>{outcome.day ? ` · ${outcome.day}` : ""} · {ledgerOutcomeSentence(outcome) ?? outcome.error ?? "The server gave a word this screen does not know."}
     <Box component="div" data-ledger-outcome-counts>
       {outcome.rows} rows read · {outcome.attributedRows} attributed to a rule · {outcome.unattributableRows} with no usable rule identity · {outcome.notInSnapshotRows} whose rule is not in this policy
       {outcome.dayMismatchRows > 0 ? ` · ${outcome.dayMismatchRows} outside the day` : ""} · {outcome.coveredGateways} {outcome.coveredGateways === 1 ? "gateway" : "gateways"} covered
@@ -292,8 +293,8 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
               onChange={e => { void choose(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></Button>
             <Button variant="contained" disabled={busy || !pending.length || !valid} onClick={() => void upload()}>{pending.length > 1 ? `Upload ${pending.length} files in order` : "Upload this day"}</Button>
           </Stack>
-          <Typography variant="caption" display="block">Up to {summary.limits.maxRows.toLocaleString("en-US")} rows and {Math.round(summary.limits.maxBytes / 1_000_000).toLocaleString("en-US")} MB after decompression ({Math.round(summary.limits.maxCompressedBytes / 1_000_000).toLocaleString("en-US")} MB compressed). Every row must start and end on one day. The limits apply to each file; a larger day is split by gateway (origin) and the parts are chosen together.</Typography>
-          <RuleUsageLedgerLimitsControl onChanged={next => setSummary(held => held && { ...held, limits: { maxRows: next.max_rows, maxBytes: next.max_bytes, maxCompressedBytes: next.max_compressed_bytes, source: next.source } })} />
+          <Typography variant="caption" display="block"><span data-ledger-limits-caption>{ledgerLimitsCaption(summary.limits)}</span> Every row must start and end on one day. The limits apply to each file; a larger day is split by gateway (origin) and the parts are chosen together.</Typography>
+          <RuleUsageLedgerLimitsControl onChanged={next => setSummary(held => held && { ...held, limits: { ...held.limits, maxRows: next.max_rows, maxBytes: next.max_bytes, maxCompressedBytes: next.max_compressed_bytes, source: next.source } })} />
           <RuleUsageLedgerRetentionControl onChanged={reread} />
           <RuleUsageLedgerEvidenceControl onChanged={reread} />
           {queue.length > 0 && <Box data-ledger-queue-region sx={{ mt: 1 }}>

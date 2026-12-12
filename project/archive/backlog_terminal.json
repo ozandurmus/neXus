@@ -1125,6 +1125,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_upload_limits_in_force",
+      "category": "policy",
+      "title": "ROU daily upload: a refused file names the limit that stopped it and every limit in force is shown",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

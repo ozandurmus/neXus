@@ -38,6 +38,9 @@ public class RouLedgerSettingsService implements Supplier<LedgerUploadLimits.Cur
     static final long CACHE_SECONDS = 60;
     static final String ROWS = "max_rows";
     static final String BYTES = "max_bytes";
+    /** The two limits of one file that are constants, not settings (ROU-L14): shown by the read, never accepted by a write. */
+    static final String AGGREGATES = "max_aggregates";
+    static final String GATEWAY_VALUES = "max_gateway_values";
     static final String VALUE_SET_DAYS = "value_set_retention_days";
     static final String REMOVAL_DAYS = "removal_retention_days";
     static final String TOLERANCE_BP = "unattributable_tolerance_bp";
@@ -124,6 +127,8 @@ public class RouLedgerSettingsService implements Supplier<LedgerUploadLimits.Cur
      * shorter than the stored one (also alone as {@code retention_warning}); a warning never refuses.
      */
     public Map<String, Object> set(String actorFingerprint, Map<String, Object> body) {
+        if (body != null && body.containsKey(AGGREGATES)) throw fixed(AGGREGATES, RouLedgerDayIntake.MAX_AGGREGATES, "distinct rule/value combinations");
+        if (body != null && body.containsKey(GATEWAY_VALUES)) throw fixed(GATEWAY_VALUES, RouLedgerDayIntake.MAX_GATEWAY_VALUES, "distinct gateway values");
         if (body == null || body.isEmpty() || !(body.keySet().stream().allMatch(RouLedgerSettingsService::knownKey))) throw new Refused("INVALID_LIMITS", rangeWords());
         Optional<RouLedgerSettingsRepository.Settings> stored = repository.read();
         long rows = body.containsKey(ROWS) ? validate(ROWS, body.get(ROWS), LedgerUploadLimits.MIN_ROWS, LedgerUploadLimits.CEILING_ROWS)
@@ -190,6 +195,12 @@ public class RouLedgerSettingsService implements Supplier<LedgerUploadLimits.Cur
         return out;
     }
 
+    /** A request that names a fixed limit: refused with the closed word of the neighbouring bounds errors (INVALID_ + the field), never stored. */
+    private static Refused fixed(String field, long value, String what) {
+        return new Refused("INVALID_" + field.toUpperCase(java.util.Locale.ROOT),
+            field + " is fixed at " + value + " " + what + " per file and is not a setting: a larger day goes in as several files");
+    }
+
     private static boolean knownKey(String key) {
         return key.equals(ROWS) || key.equals(BYTES) || key.equals(VALUE_SET_DAYS) || key.equals(REMOVAL_DAYS)
             || key.equals(TOLERANCE_BP) || key.equals(MAX_ENTRIES) || key.equals(MIN_DAYS);
@@ -243,6 +254,12 @@ public class RouLedgerSettingsService implements Supplier<LedgerUploadLimits.Cur
         out.put(ROWS, current.maxRows());
         out.put(BYTES, current.maxBytes());
         out.put("max_compressed_bytes", current.maxCompressedBytes());
+        // The two limits of one file that no setting changes (ROU-L14), read-only; "fixed" names them so a screen or the CLI never offers to set them.
+        out.put(AGGREGATES, RouLedgerDayIntake.MAX_AGGREGATES);
+        out.put(GATEWAY_VALUES, RouLedgerDayIntake.MAX_GATEWAY_VALUES);
+        Map<String, Object> fixedLimits = new LinkedHashMap<>();
+        fixedLimits.put(AGGREGATES, true); fixedLimits.put(GATEWAY_VALUES, true);
+        out.put("fixed", fixedLimits);
         out.put("source", current.source().name());
         out.put(VALUE_SET_DAYS, retention.valueSetDays());
         out.put(REMOVAL_DAYS, retention.removalDays());
