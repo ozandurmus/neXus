@@ -26,12 +26,16 @@ const DEVICE_NOTE = "PROVISIONAL: revisited at the 2026-12-09 shadow review";
 const P95_FIELD = ["budget", "p95", "device", "week"].join("_") as LogDetectionTuningKey;
 const SPREAD_NOTE = "PROVISIONAL until the 2026-12-09 shadow review. The data is per device-local day, so 1 means the same or the neighbouring day";
 const UNPARSED_NOTE = "PROVISIONAL until the shadow review. A window with more unparsed lines than this share is UNPARSED_HIGH and is not evaluated (UNKNOWN), never shown as healthy. Default 5 %";
+const CE_NOTE = "PROVISIONAL until the shadow review. Corrected memory error lines (hw.edac.ce) on one slot-label token in one device-local day. Any uncorrected memory error (UE) raises the card at any value. Default 10";
+const IO_NOTE = "PROVISIONAL until the shadow review. Disk I/O error lines (io.error) in one device-local hour. A read-only filesystem raises the card at any value. Default 3";
 const BUDGET_NOTE = "target, not a filter: findings above the budget stay listed";
 
 const FIELDS: readonly Field[] = [
   { key: "fleet_finding_min_devices", label: "Fleet finding: devices of one vendor", note: DEVICE_NOTE },
   { key: "fleet_finding_spread_days", label: "Fleet finding: first seen within (days)", note: SPREAD_NOTE },
   { key: "unparsed_share_bp", label: "Unparsed lines share that makes a window UNPARSED_HIGH (%)", note: UNPARSED_NOTE, unit: "percent" },
+  { key: "card_ce_threshold", label: "Corrected memory errors on one slot that raise the memory card (per day)", note: CE_NOTE },
+  { key: "card_io_error_threshold", label: "Disk I/O errors in one hour that raise the disk card", note: IO_NOTE },
   { key: "budget_median_device_week", label: "Budget: median per device-week", note: BUDGET_NOTE },
   { key: P95_FIELD, label: "Budget: 95th percentile per device-week", note: BUDGET_NOTE },
   { key: "budget_fleet_day", label: "Budget: busiest fleet day", note: BUDGET_NOTE },
@@ -62,7 +66,7 @@ function percentOfBp(bp: number): string {
 
 /**
  * The tuning numbers of the log detection engine (V340): the fleet finding device threshold and first-seen spread in days and the three alert budget
- * targets of design section 7.2. A security_admin edits them here, the same five keys the CLI `log-detection-set` writes
+ * targets of design section 7.2, the unparsed share (V383) and the two scenario card thresholds (V384). A security_admin edits them here, the same keys the CLI `log-detection-set` writes
  * through `PUT /api/v2/config/log-detection`; hidden for a role that cannot write. Operator input is warned about, never refused on policy grounds (PO 2026-11-18):
  * only the technical range is checked, by the client as a hint and by the server as the rule. Only changed keys are sent.
  */
@@ -97,6 +101,17 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
     : unparsedDraft < stored("unparsed_share_bp")
       ? "A lower limit marks more windows UNPARSED_HIGH: they are not evaluated and read UNKNOWN until the share falls again. Windows already recorded change when the next pass reaches them."
       : "A higher limit evaluates windows in which more lines could not be read, so findings in the unread lines can be missed. Windows already recorded change when the next pass reaches them.";
+
+  // A raised or a lowered card threshold is a warning, never a refusal on policy grounds (PO 2026-11-18).
+  const cardWarning = (k: LogDetectionTuningKey, card: string): string | null => {
+    const n = draftValue(fieldOf(k), draftOf(k));
+    if (n === null || n === stored(k)) return null;
+    return n < stored(k)
+      ? `A lower threshold raises the ${card} card on fewer lines, so more device-days show it. Cards are derived when the list is read, so the Log findings panel and the CRITICAL notification follow the new number at once.`
+      : `A higher threshold raises the ${card} card only on more lines, so a device with fewer lines than this shows no card. Cards are derived when the list is read, so the Log findings panel follows the new number at once.`;
+  };
+  const ceWarning = cardWarning("card_ce_threshold", "memory");
+  const ioWarning = cardWarning("card_io_error_threshold", "disk");
 
   const patch: Record<string, number> = {};
   for (const f of FIELDS) {
@@ -135,7 +150,7 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
     <Stack spacing={1} sx={{ pt: 1.5, borderTop: 1, borderColor: "divider" }} data-testid="log-detection-tuning-row">
       <Typography variant="subtitle2">Tuning</Typography>
       <Typography variant="body2" color="text.secondary">
-        {"The numbers the fleet view and the alert budget compare with, and the unparsed lines share that makes a window UNPARSED_HIGH. Layer A and layer B thresholds belong to the catalog version and are not set here."}
+        {"The numbers the fleet view and the alert budget compare with, the unparsed lines share that makes a window UNPARSED_HIGH and the two line counts that raise the memory and disk scenario cards. Layer A and layer B thresholds belong to the catalog version and are not set here."}
       </Typography>
       {FIELDS.map((f) => {
         const limit = settings.tuning_limits[f.key];
@@ -157,6 +172,8 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
         );
       })}
       {unparsedWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-unparsed-warning">{unparsedWarning}</Typography>}
+      {ceWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-card-ce-warning">{ceWarning}</Typography>}
+      {ioWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-card-io-warning">{ioWarning}</Typography>}
       {pairWarning && <Typography role="alert" variant="body2" color="warning.main">{pairWarning}</Typography>}
       {notice && <Typography role="status" variant="body2">{notice}</Typography>}
       {error && <StatePanel variant="error" announce="status" title="Tuning numbers not saved" body={error.message} code={error.code} />}

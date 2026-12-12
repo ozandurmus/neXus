@@ -936,6 +936,15 @@
       "priority": "P1",
       "target": "docs/design/OVERWATCH_MODULE_STRUCTURE_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_tuning__card_thresholds_setting",
+      "category": "engineering",
+      "title": "Log detection scenario cards: the CE-per-slot and I/O-errors-per-hour card thresholds are audited operator settings (defaults 10 and 3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

@@ -423,6 +423,8 @@ class AuditRedactionPolicyTest {
             "log_detection_settings.fleet_finding_spread_days",
             // log_detection_settings (V383): the unparsed share limit, one whole number of basis points of lines, 100 to 5000
             "log_detection_settings.unparsed_share_bp",
+            // log_detection_settings (V384): the two scenario card thresholds, whole numbers of lines (2 to 1000 per slot per day, 1 to 100 per hour)
+            "log_detection_settings.card_ce_threshold", "log_detection_settings.card_io_error_threshold",
             // rou_ledger_settings (V342): the one settings row; two limits (counts), a timestamp and the opaque actor
             // fingerprint of the writer (same classification as log_detection_settings)
             "rou_ledger_settings.settings_id", "rou_ledger_settings.max_rows", "rou_ledger_settings.max_bytes",

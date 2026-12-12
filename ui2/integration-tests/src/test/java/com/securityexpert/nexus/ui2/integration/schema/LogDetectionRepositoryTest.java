@@ -302,6 +302,61 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void theCardThresholdsDefaultToTenAndThreeAreBoundedAuditedByNameAndTheirMigrationRunsTwice() throws Exception {
+        Path migration;
+        try (Stream<Path> files = Files.list(Path.of("..", "service", "src", "main", "resources", "db", "migration"))) {
+            migration = files.filter(p -> p.getFileName().toString().endsWith("__log_card_threshold_settings.sql"))
+                    .findFirst().orElseThrow();
+        }
+        String sql = Files.readString(migration);
+        try (var fixture = Ui2PostgresFixture.create("log_card_thresholds")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(10, repository.settings().tuning().cardCeThreshold(), "the shipped 10 is the default");
+            assertEquals(3, repository.settings().tuning().cardIoErrorThreshold(), "the shipped 3 is the default");
+            assertFalse(repository.settings().tuning().cardThresholdIsOperatorSet());
+            var written = repository.writeTuning("actor-card", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 5, 2));
+            assertEquals(5, written.tuning().cardCeThreshold());
+            assertEquals(2, written.tuning().cardIoErrorThreshold());
+            assertTrue(written.tuning().cardThresholdIsOperatorSet());
+            for (int bad : new int[] {1, 0, 1001, -1}) {
+                assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-card", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, bad, 2)),
+                        "ce " + bad);
+            }
+            for (int bad : new int[] {0, 101, -1}) {
+                assertThrows(RuntimeException.class, () -> repository.writeTuning("actor-card", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 5, bad)),
+                        "io " + bad);
+            }
+            for (int[] edge : new int[][] {{2, 1}, {1000, 100}}) {
+                var t = repository.writeTuning("actor-card", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, edge[0], edge[1])).tuning();
+                assertEquals(edge[0], t.cardCeThreshold());
+                assertEquals(edge[1], t.cardIoErrorThreshold());
+            }
+            repository.writeTuning("actor-card", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 5, 2));
+            assertEquals(5, repository.settings().tuning().cardCeThreshold(), "a refused write changes nothing");
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
+                            + "and actor_fingerprint = 'actor-card' and action_id = 'log_detection_settings_write' "
+                            + "and (after_state->>'card_ce_threshold') = '5' and (after_state->>'card_io_error_threshold') = '2'")) {
+                rs.next();
+                assertTrue(rs.getInt(1) >= 1, "the audit row names both new columns with the stored numbers");
+            }
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute(sql);
+                st.execute(sql);
+                try (ResultSet rs = st.executeQuery("select count(*) from information_schema.columns where table_name = 'log_detection_settings' "
+                        + "and column_name in ('card_ce_threshold', 'card_io_error_threshold')")) {
+                    rs.next();
+                    assertEquals(2, rs.getInt(1), "the columns are not duplicated by a second run");
+                }
+                db.rollback();
+            }
+            assertEquals(5, repository.settings().tuning().cardCeThreshold(), "the rolled-back dry run left the stored number");
+        }
+    }
+
+    @Test
     void theTuningColumnsRefuseValuesOutsideTheirRangeAndAMedianAboveTheP95() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_tuning_checks")) {
             fixture.runFlyway();

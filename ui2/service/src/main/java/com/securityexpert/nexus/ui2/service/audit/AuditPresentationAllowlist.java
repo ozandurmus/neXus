@@ -379,8 +379,9 @@ public final class AuditPresentationAllowlist {
             // V356: the two retention ages are whole numbers of days.
             // V373: the fleet finding first-seen spread is one whole number of days (1 to 7).
             // V383: the unparsed share limit is one whole number of basis points of lines (100 to 5000).
+            // V384: the two scenario card thresholds are whole numbers of lines (2 to 1000 per slot per day, 1 to 100 per hour).
             Map.entry("log_detection_settings", Set.of("budget_fleet_day", "budget_median_device_week", "budget_p95_device_week",
-                    "enabled", "fleet_finding_min_devices", "fleet_finding_spread_days", "notify_critical", "p2_enabled", "retention_event_count_days",
+                    "card_ce_threshold", "card_io_error_threshold", "enabled", "fleet_finding_min_devices", "fleet_finding_spread_days", "notify_critical", "p2_enabled", "retention_event_count_days",
                     "retention_keep_days", "settings_id", "shadow_until", "unparsed_share_bp", "updated_at", "updated_by")),
             // V354: the Changes screen's stale-read window, one integer and the writer's opaque fingerprint on a single row.
             Map.entry("change_feed_settings", Set.of("settings_id", "stale_after_hours", "default_range_hours", "max_range_days",

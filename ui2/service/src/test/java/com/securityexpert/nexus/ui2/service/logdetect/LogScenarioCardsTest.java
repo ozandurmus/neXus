@@ -264,4 +264,91 @@ class LogScenarioCardsTest {
     private static List<Map<String, Object>> maps(List<Card> cards) {
         return cards.stream().map(Card::toMap).toList();
     }
+
+    // ------------------------------------------------------------ operator thresholds (V384)
+
+    private static List<Card> cards(List<FindingRow> rows, LogScenarioCards.Thresholds thresholds) {
+        return LogScenarioCards.derive(rows, Lookups.NONE, thresholds);
+    }
+
+    @Test
+    void nineCorrectedErrorsRaiseNothingAtTheDefaultAndAttentionAtAThresholdOfFive() {
+        List<FindingRow> rows = List.of(row("hw.edac.ce", "DIMM_A1", 9));
+        assertTrue(cards(rows, LogScenarioCards.Thresholds.DEFAULTS).isEmpty());
+        List<Card> out = cards(rows, new LogScenarioCards.Thresholds(5, 3));
+        assertEquals(1, out.size());
+        Card c = out.get(0);
+        assertEquals("ATTENTION", c.severity());
+        assertEquals(LogScenarioCards.RULE_CE_THRESHOLD, c.severityRule());
+        assertEquals(List.of(LogScenarioCards.THRESHOLD_CHANGED_LABEL), c.labels());
+        assertEquals("threshold 5", value(c, "Threshold: CE lines"));
+    }
+
+    @Test
+    void aCorrectedErrorCountExactlyAtTheThresholdRaisesAndOneBelowDoesNot() {
+        LogScenarioCards.Thresholds t = new LogScenarioCards.Thresholds(7, 3);
+        assertEquals(1, cards(List.of(row("hw.edac.ce", "DIMM_A1", 7)), t).size());
+        assertTrue(cards(List.of(row("hw.edac.ce", "DIMM_A1", 6)), t).isEmpty());
+        assertTrue(cards(List.of(row("hw.edac.ce", "DIMM_A1", 10)), new LogScenarioCards.Thresholds(11, 3)).isEmpty(),
+                "a raised threshold hides what the default raised");
+    }
+
+    @Test
+    void anUncorrectedErrorAndAReadOnlyFilesystemRaiseAtAnyThreshold() {
+        for (LogScenarioCards.Thresholds t : List.of(new LogScenarioCards.Thresholds(1000, 100), new LogScenarioCards.Thresholds(2, 1))) {
+            Card ue = cards(List.of(row("hw.edac.ue", "DIMM_A1", 1)), t).get(0);
+            assertEquals(LogScenarioCards.RULE_UE, ue.severityRule());
+            Card ro = cards(List.of(row("fs.readonly", "sda1", 1)), t).get(0);
+            assertEquals(LogScenarioCards.RULE_FS_READONLY, ro.severityRule());
+        }
+    }
+
+    @Test
+    void twoIoErrorsInOneHourRaiseNothingAtTheDefaultAndRaiseAtTwo() {
+        List<FindingRow> rows = List.of(row(DEVICE, "io.error", "sda", 2, 2, "EVALUATED", "OPEN"));
+        assertTrue(cards(rows, LogScenarioCards.Thresholds.DEFAULTS).isEmpty());
+        Card c = cards(rows, new LogScenarioCards.Thresholds(10, 2)).get(0);
+        assertEquals("card.disk", c.cardId());
+        assertEquals(LogScenarioCards.RULE_IO_ERROR_THRESHOLD, c.severityRule());
+        assertEquals(List.of(LogScenarioCards.THRESHOLD_CHANGED_LABEL), c.labels());
+        assertEquals("threshold 2", value(c, "Threshold: io.error"));
+    }
+
+    @Test
+    void theNewRuleWordAndTheLabelAppearOnlyAtANonDefaultThreshold() {
+        Card ce = cards(List.of(row("hw.edac.ce", "DIMM_A1", 10)), LogScenarioCards.Thresholds.DEFAULTS).get(0);
+        assertEquals(LogScenarioCards.RULE_CE, ce.severityRule());
+        assertTrue(ce.labels().isEmpty());
+        assertEquals("threshold 10", value(ce, "Threshold: CE lines"));
+        Card io = cards(List.of(row(DEVICE, "io.error", "sda", 3, 3, "EVALUATED", "OPEN")), LogScenarioCards.Thresholds.DEFAULTS).get(0);
+        assertEquals(LogScenarioCards.RULE_IO_ERROR, io.severityRule());
+        assertTrue(io.labels().isEmpty());
+        assertEquals("threshold 3", value(io, "Threshold: io.error"));
+        assertTrue(cards(List.of(row("hw.edac.ce", "DIMM_A1", 10)), new LogScenarioCards.Thresholds(10, 4)).get(0).labels().isEmpty(),
+                "a changed io threshold leaves the memory card as the default");
+    }
+
+    @Test
+    void theCapLabelAndTheThresholdLabelTravelTogetherAndTheCapStillHolds() {
+        Card c = cards(List.of(row("fs.readonly", "sda1", 1)), new LogScenarioCards.Thresholds(10, 5)).get(0);
+        assertEquals("ATTENTION", c.severity(), "the PROVISIONAL cap holds at any threshold");
+        assertEquals(List.of(LogScenarioCards.CAP_LABEL, LogScenarioCards.THRESHOLD_CHANGED_LABEL), c.labels());
+    }
+
+    @Test
+    void theOldAndTheNewRuleWordsAreBothInTheClosedList() {
+        assertTrue(LogScenarioCards.RULE_WORDS.containsAll(List.of(LogScenarioCards.RULE_CE, LogScenarioCards.RULE_CE_THRESHOLD,
+                LogScenarioCards.RULE_IO_ERROR, LogScenarioCards.RULE_IO_ERROR_THRESHOLD, LogScenarioCards.RULE_UE,
+                LogScenarioCards.RULE_FS_READONLY)));
+        assertEquals("CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H", LogScenarioCards.RULE_CE, "the stored word of the default is unchanged");
+        assertEquals("IO_ERROR_AT_LEAST_3_IN_1H", LogScenarioCards.RULE_IO_ERROR);
+    }
+
+    @Test
+    void aNullThresholdSetIsTheDefaultsAndTheTuningMapsToThresholds() {
+        assertEquals(1, LogScenarioCards.derive(List.of(row("hw.edac.ce", "DIMM_A1", 10)), Lookups.NONE, null).size());
+        assertEquals(new LogScenarioCards.Thresholds(10, 3), LogScenarioCards.Thresholds.of(null));
+        assertEquals(new LogScenarioCards.Thresholds(5, 2), LogScenarioCards.Thresholds.of(
+                new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 5, 2)));
+    }
 }

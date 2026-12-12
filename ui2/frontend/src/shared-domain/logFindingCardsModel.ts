@@ -17,6 +17,14 @@ const RULE_WORDS: Record<string, string> = {
   IO_ERROR_AT_LEAST_3_IN_1H: "3 or more disk I/O errors inside one device-local hour",
 };
 
+/** The rule words of a card derived at an operator threshold (V384); the number is read from the card's own threshold evidence line. */
+const THRESHOLD_RULE_WORDS: Record<string, (count: string) => string> = {
+  CE_AT_LEAST_THRESHOLD_ON_ONE_SLOT_IN_24H: (count) => `${count} corrected memory errors (CE) on one slot-label token in one device-local day`,
+  IO_ERROR_AT_LEAST_THRESHOLD_IN_1H: (count) => `${count} disk I/O errors inside one device-local hour`,
+};
+
+export const THRESHOLD_CHANGED_WORD = "raised at an operator threshold, not the design default";
+
 const REASON_WORDS: Record<string, string> = {
   GAP: "the log window has a gap, so lines may be missing",
   NOT_COLLECTED: "the logs of the day were not collected",
@@ -49,10 +57,29 @@ export function isCapped(card: LogScenarioCard): boolean {
   return card.labels.includes("PROVISIONAL_CAP");
 }
 
-/** The rule that set the severity; for a capped card it is the rule that wanted CRITICAL. */
+/** A card derived at a threshold that is not the design default carries this label (V384). */
+export function isThresholdChanged(card: LogScenarioCard): boolean {
+  return card.labels.includes("THRESHOLD_CHANGED");
+}
+
+/** The threshold evidence line of a raised card ("threshold 10"), or null when the answer does not carry one (an older server). */
+export function thresholdLine(card: LogScenarioCard): string | null {
+  if (card.state !== "RAISED") return null;
+  const line = card.evidence.find((l) => l.label.startsWith("Threshold:"));
+  return line ? `${line.label.replace(/^Threshold: /, "")}: ${line.value}` : null;
+}
+
+function thresholdNumber(card: LogScenarioCard): string | null {
+  const m = /^threshold ([0-9]{1,4})$/.exec(card.evidence.find((l) => l.label.startsWith("Threshold:"))?.value ?? "");
+  return m ? m[1] : null;
+}
+
+/** The rule that set the severity; for a capped card it is the rule that wanted CRITICAL. Old and new rule words read alike. */
 export function severityRuleLine(card: LogScenarioCard): string | null {
   if (card.state !== "RAISED" || !card.severity_rule) return null;
-  const word = RULE_WORDS[card.severity_rule] ?? card.severity_rule;
+  const n = thresholdNumber(card);
+  const dynamic = THRESHOLD_RULE_WORDS[card.severity_rule];
+  const word = dynamic ? (dynamic(n !== null ? `${n} or more` : "the operator-set number or more of")) : (RULE_WORDS[card.severity_rule] ?? card.severity_rule);
   return isCapped(card) ? `Severity rule: ${word} (would be Critical)` : `Severity rule: ${word}`;
 }
 

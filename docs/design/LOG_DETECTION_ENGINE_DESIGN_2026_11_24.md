@@ -447,6 +447,22 @@ underlying A/B finding stays, unnamed.
 | `card.logserver.disconnect` | Log-transport disconnect templates (classed in the catalog), or `SILENCE` of the device's periodic log-transport templates | ATTENTION | Count, duration, silence window | "The device lost its log server connection; logs may be buffered or lost." |
 | `card.reboot.unexpected` | A `kern.boot` anchor with no shutdown-sequence template (classed in the catalog from planned reboots; PROVISIONAL) in the 30 min before the last line preceding it, and no gap overlapping that boundary. **With a gap there, the card is UNKNOWN**, never "unexpected" | ATTENTION; CRITICAL for two or more in 7 days, or together with `card.memory.dimm` | Boot count, boundary coverage, last-line time before each boot, shutdown templates found (0 shown as 0), uptime from inventory where it exists as corroboration | "The device rebooted without a clean shutdown sequence. Check the hardware event log and the crash files." |
 
+**Amendment 2026-12-12 (card thresholds).** The 10 and the 3 of the table above are the defaults of two operator settings, not
+constants (PO rule 2026-12-02 01:00 "configurable, not constant"; both stay PROVISIONAL and are revisited at the shadow
+review). They are audited `security_admin` settings, `log_detection_settings.card_ce_threshold` (migration V384, corrected
+memory error lines on one slot-label token in one device-local day, 2 to 1000, default 10) and
+`log_detection_settings.card_io_error_threshold` (`io.error` lines in one device-local hour, 1 to 100, default 3), written through
+the existing log detection settings write (action `log_detection_settings_write`), on Administration > Log detection and through
+`log-detection-set card_ce_threshold=N card_io_threshold=N`. Any `hw.edac.ue` and any `fs.readonly` stay unconditional triggers:
+they are not counts and raise their card at any value. `LogScenarioCards.derive` takes the thresholds as an explicit input, read
+once per request (the Log findings list and detail) and once per notifier pass; a settings row that cannot be read falls back to
+the defaults with a log line, never failing the read. At the defaults nothing changes: the stored rule words
+`CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H` and `IO_ERROR_AT_LEAST_3_IN_1H` stay in use. A card derived at a non-default threshold carries
+the closed rule word `CE_AT_LEAST_THRESHOLD_ON_ONE_SLOT_IN_24H` or `IO_ERROR_AT_LEAST_THRESHOLD_IN_1H` and the label
+`THRESHOLD_CHANGED` (next to `PROVISIONAL_CAP`), and every card prints the live number on a `Threshold:` evidence line
+("threshold 10"). Every reader accepts the old and the new word with the same meaning. The PROVISIONAL cap is unchanged: a
+raised or lowered threshold never lifts a card above ATTENTION.
+
 Each card carries:
 
 - provenance: `MEASURED` (tested against labelled pool events), `VENDOR_DOC` (with a citation) or `PROVISIONAL`;

@@ -1275,6 +1275,10 @@ export interface LogDetectionSettings {
   readonly fleet_finding_spread_days: number;
   /** Coverage: a window with more unparsed lines than this share (basis points of lines, 500 = 5 %) is UNPARSED_HIGH. PROVISIONAL (V383). */
   readonly unparsed_share_bp: number;
+  /** Layer C: corrected memory error lines on one slot-label token in one device-local day that raise the memory card. PROVISIONAL (V384). */
+  readonly card_ce_threshold: number;
+  /** Layer C: io.error lines in one device-local hour that raise the disk card. PROVISIONAL (V384). */
+  readonly card_io_error_threshold: number;
   /** The default and the technical range of each tuning number. */
   readonly tuning_limits: LogDetectionTuningLimits;
   /** Retention (design section 8.5, V356): event counts older than this many days are rolled up to days. */
@@ -1294,7 +1298,9 @@ export type LogDetectionTuningKey =
   | "budget_p95_device_week"
   | "budget_fleet_day"
   | "fleet_finding_spread_days"
-  | "unparsed_share_bp";
+  | "unparsed_share_bp"
+  | "card_ce_threshold"
+  | "card_io_error_threshold";
 
 export type LogDetectionRetentionKey = "retention_event_count_days" | "retention_keep_days";
 
@@ -1319,6 +1325,8 @@ export interface LogDetectionSettingsPatch {
   readonly budget_fleet_day?: number;
   readonly fleet_finding_spread_days?: number;
   readonly unparsed_share_bp?: number;
+  readonly card_ce_threshold?: number;
+  readonly card_io_error_threshold?: number;
   readonly retention_event_count_days?: number;
   readonly retention_keep_days?: number;
 }

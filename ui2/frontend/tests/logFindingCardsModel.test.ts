@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { LogScenarioCard } from "../src/auth/adminApi";
 import {
   PROVISIONAL_CAP_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, cardsOf, incompleteNote, isCapped, notEvaluatedLine, provenanceLine,
-  reviewLine, severityRuleLine, shortId,
+  reviewLine, severityRuleLine, shortId, THRESHOLD_CHANGED_WORD, isThresholdChanged, thresholdLine,
 } from "../src/shared-domain/logFindingCardsModel";
 
 const card = (over: Partial<LogScenarioCard> = {}): LogScenarioCard => ({
@@ -70,5 +70,33 @@ describe("logFindingCardsModel", () => {
   it("never words a card as safe, ok or healthy", () => {
     const words = [notEvaluatedLine(card({ state: "NOT_EVALUATED", reason: "COVERAGE_GAP" })), provenanceLine(card()), severityRuleLine(card())].join(" ");
     expect(words.toLowerCase()).not.toMatch(/\b(safe|healthy|all clear)\b/);
+  });
+
+  it("reads the old and the new rule words as the same kind of sentence, the new one with the live number", () => {
+    expect(severityRuleLine(card())).toBe("Severity rule: 10 or more corrected memory errors (CE) on one slot-label token in one device-local day");
+    const changed = card({
+      severity_rule: "CE_AT_LEAST_THRESHOLD_ON_ONE_SLOT_IN_24H", labels: ["THRESHOLD_CHANGED"],
+      evidence: [{ label: "Threshold: CE lines on one slot-label token in one device-local day that raise the card", value: "threshold 5" }],
+    });
+    expect(severityRuleLine(changed)).toBe("Severity rule: 5 or more corrected memory errors (CE) on one slot-label token in one device-local day");
+    const io = card({
+      card_id: "card.disk", severity_rule: "IO_ERROR_AT_LEAST_THRESHOLD_IN_1H", labels: ["THRESHOLD_CHANGED"],
+      evidence: [{ label: "Threshold: io.error lines in one device-local hour that raise the card", value: "threshold 2" }],
+    });
+    expect(severityRuleLine(io)).toBe("Severity rule: 2 or more disk I/O errors inside one device-local hour");
+    expect(severityRuleLine(card({ card_id: "card.disk", severity_rule: "IO_ERROR_AT_LEAST_3_IN_1H" }))).toBe("Severity rule: 3 or more disk I/O errors inside one device-local hour");
+    // an answer without the threshold line still reads, and never invents a number
+    expect(severityRuleLine(card({ severity_rule: "CE_AT_LEAST_THRESHOLD_ON_ONE_SLOT_IN_24H", labels: ["THRESHOLD_CHANGED"] }))).toContain("the operator-set number or more of corrected memory errors");
+  });
+
+  it("shows the threshold line and the THRESHOLD_CHANGED label only when the answer carries them", () => {
+    const changed = card({ labels: ["PROVISIONAL_CAP", "THRESHOLD_CHANGED"], evidence: [{ label: "Threshold: io.error lines in one device-local hour that raise the card", value: "threshold 2" }] });
+    expect(isThresholdChanged(changed)).toBe(true);
+    expect(isCapped(changed)).toBe(true);
+    expect(THRESHOLD_CHANGED_WORD).toContain("operator threshold");
+    expect(thresholdLine(changed)).toBe("io.error lines in one device-local hour that raise the card: threshold 2");
+    expect(isThresholdChanged(card())).toBe(false);
+    expect(thresholdLine(card())).toBeNull();
+    expect(thresholdLine(card({ state: "NOT_EVALUATED", severity: null }))).toBeNull();
   });
 });
