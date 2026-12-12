@@ -94,7 +94,7 @@ class PolicyInsightsScheduleStateSurfacesTest {
     private static String header(byte[] csv) { return new String(csv, StandardCharsets.UTF_8).split("\r\n")[0]; }
 
     @Test void theCsvHeaderCarriesTheTwoScheduleColumnsThenTheTwoObjectColumnsAndKeepsTheOldOnesInOrder() {
-        assertEquals("Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected,Seen in logs state,Seen in logs last day (UTC),Covered log days\r\n",
+        assertEquals("Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected,Seen in logs state,Seen in logs last day (UTC),Covered log days,Hits,Last hit,Install-on,Comment preview\r\n",
             PolicyQueryService.INSIGHTS_CSV_HEADER);
         assertEquals(PolicyQueryService.INSIGHTS_CSV_HEADER.strip(), header(query(30).insightsCsv(snapshot(), "", "", 90, false)));
     }
@@ -102,11 +102,11 @@ class PolicyInsightsScheduleStateSurfacesTest {
     @Test void anI9RowSaysTheStateAndTheEndInWordsAndEveryOtherRowLeavesBothCellsEmpty() {
         var rows = rows(query(30).insightsCsv(snapshot(), "", "", 90, false));
         int state = rows.get(0).indexOf("Schedule state"), end = rows.get(0).indexOf("Schedule end");
-        assertEquals(rows.get(0).size() - 7, state);
-        assertEquals(rows.get(0).size() - 6, end);
+        assertEquals(rows.get(0).size() - 11, state);
+        assertEquals(rows.get(0).size() - 10, end);
         int scope = rows.get(0).indexOf("Object scope"), collected = rows.get(0).indexOf("Evidence collected");
-        assertEquals(rows.get(0).size() - 5, scope);
-        assertEquals(rows.get(0).size() - 4, collected);
+        assertEquals(rows.get(0).size() - 9, scope);
+        assertEquals(rows.get(0).size() - 8, collected);
         Map<String, List<String>> byRule = new LinkedHashMap<>();
         int i9 = 0, other = 0;
         for (var row : rows.subList(1, rows.size())) {
@@ -182,21 +182,22 @@ class PolicyInsightsScheduleStateSurfacesTest {
         return ids.contains(entry.ruleId()) ? List.of(entry) : List.of();
     }
     private static List<String> ledgerColumns(List<String> header) {
-        return header.subList(header.size() - 3, header.size());
+        return header.subList(header.size() - 7, header.size() - 4);
     }
 
-    @Test void theThreeLedgerColumnsAreTheLastThreeAndNoEarlierColumnMoved() {
+    @Test void theThreeLedgerColumnsKeepTheirPlaceBeforeTheFourCounterFactColumnsAndNoEarlierColumnMoved() {
         var header = rows(query(30).insightsCsv(snapshot(), "", "", 90, false)).get(0);
         assertEquals(List.of("Seen in logs state", "Seen in logs last day (UTC)", "Covered log days"), ledgerColumns(header));
         assertEquals(List.of("Insight id", "Type", "Evidence grade", "Can be raised to", "Needs", "Scope", "Rule numbers", "Rule names", "Rule ids", "Rule roles", "Object ids",
-            "Caveats", "Evidence", "Schedule state", "Schedule end", "Object scope", "Evidence collected"), header.subList(0, header.size() - 3));
+            "Caveats", "Evidence", "Schedule state", "Schedule end", "Object scope", "Evidence collected"), header.subList(0, header.size() - 7));
+        assertEquals(List.of("Hits", "Last hit", "Install-on", "Comment preview"), header.subList(header.size() - 4, header.size()));
     }
 
     @Test void anI10RowWithASeenLedgerEntryGetsTheStateTheLastDayAndTheCoveredDaysAndEveryOtherRowLeavesThemEmpty() {
         var csv = query(30).insightsCsv(snapshot(), "", "", 90, false,
             ids -> answer(ids, entry("r-e", RouRuleLedgerView.State.SEEN, null, Instant.parse("2026-11-29T23:59:00Z"), 41)));
         var rows = rows(csv);
-        int state = rows.get(0).size() - 3, last = state + 1, covered = state + 2;
+        int state = rows.get(0).size() - 7, last = state + 1, covered = state + 2;
         int i10 = 0;
         for (var row : rows.subList(1, rows.size())) {
             assertEquals(rows.get(0).size(), row.size(), "every row has every column");
@@ -216,7 +217,7 @@ class PolicyInsightsScheduleStateSurfacesTest {
         var service = query(30);
         var notSeen = rows(service.insightsCsv(snapshot(), "", "", 90, false,
             ids -> answer(ids, entry("r-e", RouRuleLedgerView.State.NOT_SEEN_IN_COVERED_PERIOD, null, null, 55))));
-        int state = notSeen.get(0).size() - 3;
+        int state = notSeen.get(0).size() - 7;
         var notSeenRow = notSeen.stream().skip(1).filter(row -> "I10".equals(row.get(1)) && "r-e".equals(row.get(8))).findFirst().orElseThrow();
         assertEquals(List.of("NOT_SEEN_IN_COVERED_PERIOD", "", "55"), notSeenRow.subList(state, state + 3), "the state and the covered days, no invented day");
         var baseline = rows(service.insightsCsv(snapshot(), "", "", 90, false));
@@ -242,7 +243,7 @@ class PolicyInsightsScheduleStateSurfacesTest {
         var masked = rows(service.insightsCsv(snapshot(), "", "", 90, true, ledger));
         assertEquals(raw.size(), masked.size());
         assertEquals(raw.get(0), masked.get(0), "the masked file has no column the plain file lacks");
-        int state = raw.get(0).size() - 3;
+        int state = raw.get(0).size() - 7;
         for (int i = 1; i < raw.size(); i++) assertEquals(raw.get(i).subList(state, state + 3), masked.get(i).subList(state, state + 3), "row " + i);
         var i10 = masked.stream().skip(1).filter(row -> "I10".equals(row.get(1)) && "r-e".equals(row.get(8))).findFirst().orElseThrow();
         assertEquals(List.of("SEEN", "2026-11-29", "41"), i10.subList(state, state + 3));

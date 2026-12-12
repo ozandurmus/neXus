@@ -233,6 +233,9 @@ public final class PolicyPrivacy {
         if (key.equals("findingClass")) return PolicyHygiene.CLASSES.contains(text) ? text : "unknown";
         if (key.equals("severity")) return PolicyHygiene.SEVERITIES.contains(text) ? text : "LOW";
         if (key.equals("hitSource")) return Set.of("device", "mds").contains(text) ? text : "UNKNOWN";
+        // An install-on entry of an insight counter: a target or object entry is a map (masked above like the rule viewer's), the two closed words pass.
+        if (key.equals("installOn"))
+            return PolicyInsights.INSTALL_ON_UNKNOWN.equals(text) || PolicyInsights.INSTALL_ON_POLICY_TARGETS.equals(text) ? text : "UNKNOWN";
         if (key.equals("counterWindow")) return text.equals(PolicyHygiene.COUNTERS_AS_REPORTED) ? text : "Counter window unknown.";
         if (key.equals("narrowState")) return java.util.Arrays.stream(PolicyInsightsObservedNarrower.CellState.values()).anyMatch(w -> w.name().equals(text)) ? text : "UNKNOWN";
         if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || PolicyInsightsObservedNarrower.isWindowSentence(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
@@ -304,7 +307,7 @@ public final class PolicyPrivacy {
         if (Set.of("from", "to", "source-user", "category").contains(key) && text.equals("any")) return text;
         if (key.equals("changedBy") || key.equals("actorName")) return names.maskPolicyName("last-modifier", text);
         if (key.equals("policyName")) return names.maskPolicyName("policy", text);
-        if (key.equals("comment")) return "Withheld in AIView";
+        if (key.equals("comment") || key.equals("commentPreview")) return "Withheld in AIView";
         // S12 merge shape (PolicyMergeShape): closed words and rule numbers pass; the carried name, comment and description are operator text.
         if (Set.of("carriedName", "carriedComment", "carriedDescription").contains(key)) return "Withheld in AIView";
         if (key.equals("carriedNote")) return PolicyMergeShape.LIMIT_NOTE.equals(text) ? text : "UNKNOWN";

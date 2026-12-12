@@ -180,7 +180,7 @@ class PolicyInsightsQueryTest {
 
     @Test void csvHasAFixedHeaderAndOneRowPerListedInsightForEveryFilter() {
         var snapshot = csvSnapshot("RULE-ALPHA-02");
-        String header = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected,Seen in logs state,Seen in logs last day (UTC),Covered log days";
+        String header = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected,Seen in logs state,Seen in logs last day (UTC),Covered log days,Hits,Last hit,Install-on,Comment preview";
         var all = json(query.insights(snapshot, 0, "", "", 90).body());
         assertTrue(all.path("total").asInt() >= 3, "the fixture carries several insight types");
         var types = new TreeSet<String>(); var grades = new TreeSet<String>();
@@ -262,9 +262,12 @@ class PolicyInsightsQueryTest {
         var rows = lines(new String((byte[]) ok.getBody(), java.nio.charset.StandardCharsets.UTF_8));
         var i10 = rows.stream().filter(line -> line.contains("\"I10\"")).toList();
         assertEquals(1, i10.size());
-        assertTrue(i10.get(0).endsWith("\"SEEN\",\"2026-11-29\",\"40\""), "the three ledger cells close the I10 row: " + i10.get(0));
+        assertTrue(i10.get(0).endsWith("\"SEEN\",\"2026-11-29\",\"40\",\"\",\"\",\"\",\"\""), "the three ledger cells precede the four empty counter-fact cells of the I10 row: " + i10.get(0));
         verify(view).rulesForPolicy(eq("p1"), eq(List.of("r3")));
-        for (String line : rows) if (!line.contains("\"I10\"") && !line.startsWith("Insight id")) assertTrue(line.endsWith("\"\",\"\",\"\""), "empty ledger cells: " + line);
+        for (String line : rows) if (!line.contains("\"I10\"") && !line.startsWith("Insight id")) {
+            String[] cells = line.substring(1, line.length() - 1).split("\",\"", -1);
+            assertEquals(List.of("", "", ""), List.of(cells).subList(cells.length - 7, cells.length - 4), "empty ledger cells: " + line);
+        }
     }
     @Test void anUnsupportedPackageAnswersTheHeaderRowOnly() {
         for (String vendor : List.of("ASA", "FGT")) {

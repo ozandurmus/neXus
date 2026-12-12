@@ -67,6 +67,7 @@ import { SelectField } from "../../ui-kit/SelectField";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
+import { commentPreview, installOnNames, queueHitFacts } from "./policyInsightQueueColumns";
 import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
 
@@ -1638,6 +1639,36 @@ export function PolicyInsightsTab({
     </Box>;
   };
 
+  /** Hit count and last hit exactly as the manager reported them, with the source and collection time (design section 9 item 2). */
+  const renderHitCells = (insight: PolicyInsight): ReactNode => {
+    const f = queueHitFacts(insight.counter);
+    return <TableCell data-field="queueHits">
+      <Typography variant="body2" data-hits-returned={f.returned ? "yes" : "no"}>
+        {f.returned ? `Hits: ${f.hits} · Last hit: ${f.lastHit}` : f.hits}
+      </Typography>
+      <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{f.source} · collected {f.collected}</Typography>
+    </TableCell>;
+  };
+
+  const renderInstallOnCell = (insight: PolicyInsight): ReactNode => {
+    const names = installOnNames(insight.counter);
+    const capped = formatCappedItems(names, 3);
+    return <TableCell data-field="queueInstallOn">
+      <Typography variant="body2">{capped.shown.join(", ")}
+        {capped.moreLabel && <Box component="span" data-more-count sx={{ ml: 0.5, color: m3.onSurfaceVar }}>{capped.moreLabel}</Box>}
+      </Typography>
+    </TableCell>;
+  };
+
+  const renderCommentCell = (insight: PolicyInsight): ReactNode => {
+    const preview = commentPreview(insight.counter);
+    return <TableCell data-field="queueComment">
+      {preview.short === null
+        ? <Typography variant="body2" sx={{ color: m3.onSurfaceVar }} title="The rule carries no comment">—</Typography>
+        : <Typography variant="body2" title={preview.full ?? undefined}>{preview.short}</Typography>}
+    </TableCell>;
+  };
+
   const renderQueueRowCells = (insight: PolicyInsight, queue: ActionQueueSlug): ReactNode => {
     const c = insight.counter ?? {};
     switch (queue) {
@@ -1656,6 +1687,8 @@ export function PolicyInsightsTab({
               <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Includes Check Point 26 h timezone buffer</Typography>
             )}
           </TableCell>
+          {renderHitCells(insight)}
+          {renderInstallOnCell(insight)}
           <TableCell>
             {sk === "SCHEDULE_UNKNOWN"
               ? <StatusPill dense tone="unknown" word="Not evaluated" />
@@ -1675,6 +1708,7 @@ export function PolicyInsightsTab({
           <TableCell>
             <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{obs.actorName ? `${obs.actorName} · ${obs.attribution}` : obs.attribution}</Typography>
           </TableCell>
+          {renderCommentCell(insight)}
           {canPropose && <TableCell>{renderInlineControls(insight)}</TableCell>}
         </>;
       }
@@ -1756,6 +1790,8 @@ export function PolicyInsightsTab({
               </Typography>
             )}
           </TableCell>
+          {insight.insightType === "I6" ? renderHitCells(insight)
+            : <TableCell data-field="queueHits"><Typography variant="body2" sx={{ color: m3.onSurfaceVar }} title="Hit counters are read for the rule of a broad-rule finding only">—</Typography></TableCell>}
           <TableCell onClick={e => e.stopPropagation()}>
             <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
               <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} />
@@ -1808,11 +1844,11 @@ export function PolicyInsightsTab({
   const queueTableHeaders = (queue: ActionQueueSlug): string[] => {
     const base = (() => {
       switch (queue) {
-        case "expired": return ["Rule", "Layer / section", "Schedule & evidence", "Status"];
-        case "disabled": return ["Rule", "Layer / section", "Observed disabled since", "Last modifier"];
+        case "expired": return ["Rule", "Layer / section", "Schedule & evidence", "Hits & last hit, as the manager reports them", "Install-on", "Status"];
+        case "disabled": return ["Rule", "Layer / section", "Observed disabled since", "Last modifier", "Comment"];
         case "shadowed": return ["Rule", "Sub-kind", "Covering / overlapping", "Reorder status"];
         case "unused": return ["Rule", "Hits & last hit, as the manager reports them", "Source & collection time", ...(ledgerVendor ? ["Seen in logs (usage ledger)"] : []), "Grade & usage"];
-        case "broad": return ["Rule", "Breadth / member evidence", "Grade & usage"];
+        case "broad": return ["Rule", "Breadth / member evidence", "Hits & last hit, as the manager reports them", "Grade & usage"];
         case "reorder": return ["Candidate & target", "Proof / differing cell", "Effect"];
       }
     })();

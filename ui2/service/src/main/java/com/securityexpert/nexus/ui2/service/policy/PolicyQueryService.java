@@ -1789,7 +1789,7 @@ public final class PolicyQueryService {
     }
     /** Header of {@link #insightsCsv}: fixed order, one row per insight, the rule cells joined with "; " in the insight's own rule order. */
     static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence,Schedule state,Schedule end,Object scope,Evidence collected"
-        + ",Seen in logs state,Seen in logs last day (UTC),Covered log days\r\n";
+        + ",Seen in logs state,Seen in logs last day (UTC),Covered log days,Hits,Last hit,Install-on,Comment preview\r\n";
     /**
      * Policy Insights: the insight list of {@link #insights} as CSV (design section 8 item 2), every insight that matches the
      * filters in the list's order, unpaged. The columns are the closed-vocabulary and name fields the list already returns for
@@ -1802,7 +1802,11 @@ public final class PolicyQueryService {
      * An unsupported package answers the header row only, never invented rows. The last three columns, "Seen in logs state",
      * "Seen in logs last day (UTC)" and "Covered log days", carry the usage ledger's log evidence of an I10 row's rule (closed
      * state word, UTC day, covered-day count; {@link #insightsCsv(PolicySnapshot, String, String, int, boolean, java.util.function.Function)});
-     * this overload has no ledger, so they are empty.
+     * this overload has no ledger, so they are empty. The "Rule names" cell is the name part of the one rule label
+     * ({@link RuleLabel#text}: the name, else the rule's comment read from the snapshot by rule id); a masked caller's cell is the
+     * masked name only, the comment stays withheld. The last four columns carry the counter facts of the queue screens: "Hits"
+     * and "Last hit" (an I6 or I9 row, as the manager reported them; "no counter returned" when it sent none), "Install-on" (an
+     * I9 row: the target names, or the word UNKNOWN) and "Comment preview" (an I8 row); empty for every other type.
      */
     public byte[] insightsCsv(PolicySnapshot snapshot, String type, String grade, int days, boolean masked) {
         return insightsCsv(snapshot, type, grade, days, masked, null);
@@ -1832,6 +1836,8 @@ public final class PolicyQueryService {
                 Map<String, Object> wrapper = new LinkedHashMap<>(); wrapper.put("insights", rows);
                 safeRows = (List<?>) ((Map<?, ?>) PolicyPrivacy.mask(wrapper, "", names, ips)).get("insights");
             }
+            Map<String, String> comments = new HashMap<>();
+            if (!masked) for (Section section : snapshot.sections()) for (Rule rule : section.rules()) comments.putIfAbsent(rule.id(), rule.comment());
             for (Object item : safeRows) {
                 String ledgerId = position < ledgerIds.size() ? ledgerIds.get(position) : null;
                 position++;
@@ -1840,12 +1846,14 @@ public final class PolicyQueryService {
                 Map<?, ?> raise = row.get("raiseTo") instanceof Map<?, ?> m ? m : Map.of();
                 Map<?, ?> counter = row.get("counter") instanceof Map<?, ?> m ? m : Map.of();
                 var fields = Arrays.asList(row.get("insightId"), row.get("insightType"), row.get("evidenceGrade"), raise.get("evidenceGrade"), raise.get("insightNeeds"),
-                    row.get("insightScope"), joinField(rules, "number"), joinField(rules, "name"), joinField(rules, "ruleId"), joinField(rules, "insightRole"),
+                    row.get("insightScope"), joinField(rules, "number"), ruleNames(rules, comments), joinField(rules, "ruleId"), joinField(rules, "insightRole"),
                     joinList(row.get("objectIds")), caveatsCell(String.valueOf(row.get("insightType")), row.get("insightCaveats"), counter), joinList(row.get("evidence")),
                     PolicyInsights.scheduleStateWord(String.valueOf(row.get("insightType")), counter), PolicyInsights.scheduleEndWord(String.valueOf(row.get("insightType")), counter),
                     objectScopeWord(String.valueOf(row.get("insightType")), counter), evidenceCollectedWord(String.valueOf(row.get("insightType")), counter),
                     insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 0), insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 1),
-                    insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 2));
+                    insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 2),
+                    insightFactCell(String.valueOf(row.get("insightType")), counter, 0), insightFactCell(String.valueOf(row.get("insightType")), counter, 1),
+                    insightFactCell(String.valueOf(row.get("insightType")), counter, 2), insightFactCell(String.valueOf(row.get("insightType")), counter, 3));
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
         }
@@ -1883,6 +1891,39 @@ public final class PolicyQueryService {
                 || entry.reason() == RouRuleLedgerView.Reason.SNAPSHOT_UNREADABLE)) return "";
         String[] cells = PolicyRulesCsv.ledgerCells(entry);
         return cells[which == 0 ? 0 : which == 1 ? 1 : 5];
+    }
+    /** The word of an I6 or I9 "Hits" cell whose counter the manager did not return (a collection fact, never 0). */
+    static final String NO_COUNTER_RETURNED = "no counter returned";
+    /**
+     * The Rule names cell: per rule the name part of the one rule label ({@link RuleLabel#text}), the comment read by rule id from
+     * {@code comments} (empty for a masked caller, whose rows carry the masked name only), joined with "; " in the insight's rule order.
+     */
+    private static String ruleNames(List<?> rules, Map<String, String> comments) {
+        return rules.stream().map(r -> {
+            if (!(r instanceof Map<?, ?> row)) return "";
+            String name = row.get("name") == null ? null : String.valueOf(row.get("name"));
+            String comment = row.get("ruleId") instanceof String id ? comments.get(id) : null;
+            return RuleLabel.text(name, comment);
+        }).collect(java.util.stream.Collectors.joining("; "));
+    }
+    /**
+     * One of the four counter-fact cells of an insight row: 0 hits, 1 last hit (I6 and I9 rows), 2 install-on (I9), 3 comment preview
+     * (I8); empty for every other type. Hits are the manager's own number, "no counter returned" when it sent none.
+     */
+    private static String insightFactCell(String insightType, Map<?, ?> counter, int which) {
+        boolean hitRow = "I6".equals(insightType) || "I9".equals(insightType);
+        return switch (which) {
+            case 0 -> !hitRow ? "" : counter.get("hits") instanceof Number n ? String.valueOf(n.longValue()) : NO_COUNTER_RETURNED;
+            case 1 -> hitRow && counter.get("lastHit") instanceof String at ? at : "";
+            case 2 -> "I9".equals(insightType) ? installOnCell(counter.get("installOn")) : "";
+            default -> "I8".equals(insightType) && counter.get("commentPreview") instanceof String text ? text : "";
+        };
+    }
+    private static String installOnCell(Object installOn) {
+        if (!(installOn instanceof List<?> list) || list.isEmpty()) return PolicyInsights.INSTALL_ON_UNKNOWN;
+        return list.stream().map(e -> e instanceof Map<?, ?> m && m.get("name") != null ? String.valueOf(m.get("name"))
+                : e instanceof String word && !word.isBlank() ? word : PolicyInsights.INSTALL_ON_UNKNOWN)
+            .collect(java.util.stream.Collectors.joining("; "));
     }
     private static String joinField(List<?> maps, String key) {
         return maps.stream().map(m -> m instanceof Map<?, ?> row && row.get(key) != null ? String.valueOf(row.get(key)) : "").collect(java.util.stream.Collectors.joining("; "));
