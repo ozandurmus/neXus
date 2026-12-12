@@ -32,11 +32,13 @@ public interface ChangeFeedRepository {
     /**
      * One V163 evidence row. {@code changeTime} is the stored wall-clock text ({@code yyyy-MM-dd HH:mm:ss}) with
      * {@code timeBasis} saying whether it is the device clock or UTC; {@code adminRef} is an HMAC, {@code masked:<n>}
-     * or {@code UNKNOWN}, never a name.
+     * or {@code UNKNOWN}, never a name. {@code adminName} (V208, PO D2 2026-11-12) is the raw administrator name of a
+     * {@code PAN_CONFIG_LOG} configuration-change entry only; the read returns null for every other kind and for every
+     * entry that stored none, and a caller shows it only through the projection ({@code Projection.principal}).
      */
     record EvidenceRow(String evidenceId, String sourceId, String vendor, String evidenceKind, String containerRef, String jobId,
-            Instant observedAt, String entryRef, String changeTime, String timeBasis, String adminRef, String commandClass,
-            String resultClass, Integer addedCount, Integer modifiedCount, Integer deletedCount, boolean objectChangesTruncated) {
+            Instant observedAt, String entryRef, String changeTime, String timeBasis, String adminRef, String adminName,
+            String commandClass, String resultClass, Integer addedCount, Integer modifiedCount, Integer deletedCount, boolean objectChangesTruncated) {
     }
 
     /** A stored chunk with what the artefact store needs to read it; {@code recoveryVolumePath} may be null. */

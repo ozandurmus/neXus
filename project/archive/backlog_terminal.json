@@ -1089,6 +1089,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md",
       "note": ""
+    },
+    {
+      "id": "change_tracking__timeline_pan_admin_name",
+      "category": "policy",
+      "title": "Changes Timeline shows the Panorama config-log administrator name (aiview masked) where the evidence row stores it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_12_PAN_CHANGE_ACTOR_FROM_CONFIG_LOG.md",
+      "note": ""
     }
   ]
 }

@@ -69,7 +69,8 @@ public final class JooqChangeFeedRepository implements ChangeFeedRepository {
     public List<EvidenceRow> evidence(Instant from, Instant to, int limit) {
         return transactions.inTransaction(dsl -> dsl.fetch(
                 "select evidence_id, source_id, vendor, evidence_kind, container_ref, job_id, observed_at, entry_ref, "
-                        + "to_char(change_time, " + TIME + ") as change_time, time_basis, admin_ref, command_class, result_class, "
+                        + "to_char(change_time, " + TIME + ") as change_time, time_basis, admin_ref, "
+                        + "case when evidence_kind = 'PAN_CONFIG_LOG' then admin_name end as admin_name, command_class, result_class, "
                         + "added_count, modified_count, deleted_count, object_changes_truncated from policy_change_evidence "
                         + "where observed_at >= {0} and observed_at < {1} "
                         + "order by coalesce(change_time, observed_at at time zone 'UTC') desc, evidence_id limit {2}",
@@ -78,7 +79,7 @@ public final class JooqChangeFeedRepository implements ChangeFeedRepository {
                         r.get("vendor", String.class), r.get("evidence_kind", String.class), r.get("container_ref", String.class),
                         r.get("job_id", String.class), instant(r, "observed_at"), r.get("entry_ref", String.class),
                         r.get("change_time", String.class), r.get("time_basis", String.class), r.get("admin_ref", String.class),
-                        r.get("command_class", String.class), r.get("result_class", String.class),
+                        r.get("admin_name", String.class), r.get("command_class", String.class), r.get("result_class", String.class),
                         r.get("added_count", Integer.class), r.get("modified_count", Integer.class),
                         r.get("deleted_count", Integer.class), Boolean.TRUE.equals(r.get("object_changes_truncated", Boolean.class)))));
     }
