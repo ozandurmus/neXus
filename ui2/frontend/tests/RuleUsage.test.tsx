@@ -313,9 +313,10 @@ describe("Rule object usage: the one-rule result", () => {
   it("exports the object list from the aggregates alone, formula-safe, the wording on each not seen row", () => {
     const csv = ruleUsageCsv({ ...oneRule, rules: [{ ...oneRule.rules[0], objectUsage: [...usage, { ...usage[1], name: "=synthetic-formula" }] }] });
     const lines = csv.split("\r\n");
-    expect(lines[0]).toBe('"Rule number","Rule name","Period start","Period end","Dimension","Object","Object id","Parent id","Depth","State","Flows","First seen","Last seen","Reason","Note"');
+    expect(lines[0]).toBe('"Rule number","Rule name","Period start","Period end","Dimension","Object","Object id","Parent id","Depth","State","Flows","First seen","Last seen","Reason","Note",'
+      + '"Rows read","Flows attributed to this rule","Rows set aside for other rules","Set aside rows the lookup engine would give this rule","Unknown flows","Invalid rows","Snapshot collected","Logging coverage"');
     expect(lines).toHaveLength(9);
-    expect(lines[3]).toBe(`"12","RULE-ALPHA","2026-11-01T00:00:00Z","2026-11-08T00:00:00Z","source","HOST-BRAVO","o2","g1","1","NOT_SEEN","0","","","","${NOT_SEEN_WORDING}"`);
+    expect(lines[3]).toBe(`"12","RULE-ALPHA","2026-11-01T00:00:00Z","2026-11-08T00:00:00Z","source","HOST-BRAVO","o2","g1","1","NOT_SEEN","0","","","","${NOT_SEEN_WORDING}","1200","40","800","","50","10","UNKNOWN","UNKNOWN: the export does not say"`);
     expect(lines[4]).toContain('"UNKNOWN","","","","unresolved object",""');
     expect(csv).toContain("'=synthetic-formula");
     // nothing but the object list: no observed value of the sample leaves in this file

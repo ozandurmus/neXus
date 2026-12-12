@@ -12,7 +12,7 @@ import { downloadText } from "../../ui-kit/csv";
 import { csvText } from "./offlineCsv";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import { DimensionTree, NOT_SEEN_WORDING, NarrowingSuggestion, RULE_USAGE_DIMENSIONS, StateLegend, treeOrder } from "./RuleUsageResult";
-import { countText, counted, flowReasonWords, objectReasonWords, shareText } from "./ruleUsageWords";
+import { countText, counted, flowReasonWords, objectReasonLines, objectReasonsCellText, shareText } from "./ruleUsageWords";
 import { ruleLabel, ruleLabelText } from "./ruleLabel";
 
 /**
@@ -92,11 +92,16 @@ export function policyRuleRow(rule: OfflineRule): PolicyRuleRow {
   return { rule, cells, notSeen: counts.length ? counts.reduce((sum, n) => sum + n, 0) : null, hint: narrowingHint(cells) };
 }
 
-/** The rule table as CSV: one line per rule, with traffic first, from the stored aggregates only; an unknown count is an empty cell. */
+/**
+ * The rule table as CSV: one line per rule, with traffic first, from the stored aggregates only; an unknown count is an empty cell.
+ * "Unknown objects by reason" (all of the rule's unknown objects, ROU-4, the screen's own words) and "Snapshot collected"
+ * sit just before "Note", so every column that was there before keeps its index and a reader by header name is unaffected;
+ * only "Note" moves right by two.
+ */
 export function policyRulesCsv(result: OfflineAnalysisResult, policyName = ""): string {
   const head = ["Policy", "Period start", "Period end", "Rule number", "Rule name", "Section", "Action", "Traffic", "Flows", "First seen in logs", "Last seen in logs"];
   for (const d of RULE_USAGE_DIMENSIONS) head.push(`${d.label} used`, `${d.label} not seen`, `${d.label} unknown`, `${d.label} not auditable`);
-  head.push("Counts are lower bounds", "Rows attributed differently from the lookup engine", "Narrowing hint", "Note");
+  head.push("Counts are lower bounds", "Rows attributed differently from the lookup engine", "Narrowing hint", "Unknown objects by reason", "Snapshot collected", "Note");
   const rows: string[][] = [head];
   const cell = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? String(value) : "";
   for (const rule of result.rules ?? []) {
@@ -104,7 +109,8 @@ export function policyRulesCsv(result: OfflineAnalysisResult, policyName = ""): 
     const line = [policyName, result.periodStart || "UNKNOWN", result.periodEnd || "UNKNOWN", cell(rule.number), rule.name ?? "", rule.sectionName ?? "", rule.action ?? "",
       rule.flowCount > 0 ? "Traffic seen" : NO_TRAFFIC, cell(rule.flowCount), rule.firstTime ?? "", rule.lastTime ?? ""];
     for (const d of RULE_USAGE_DIMENSIONS) { const c = row.cells[d.id]; line.push(cell(c.used), cell(c.notSeen), cell(c.unknown), cell(c.notAuditable)); }
-    line.push(RULE_USAGE_DIMENSIONS.some((d) => row.cells[d.id].atLeast) ? "yes" : "", cell(rule.attributionChangedRows), row.hint, (row.notSeen ?? 0) > 0 ? NOT_SEEN_WORDING : "");
+    line.push(RULE_USAGE_DIMENSIONS.some((d) => row.cells[d.id].atLeast) ? "yes" : "", cell(rule.attributionChangedRows), row.hint,
+      objectReasonsCellText(objectReasonLines(rule.objectUnknownReasons)), result.collectedAt || "UNKNOWN", (row.notSeen ?? 0) > 0 ? NOT_SEEN_WORDING : "");
     rows.push(line);
   }
   return csvText(rows);
@@ -181,7 +187,7 @@ function RuleDetail({ row, result }: { readonly row: PolicyRuleRow; readonly res
   const usage = Array.isArray(rule.objectUsage) ? rule.objectUsage : null;
   const total = rule.objectStates ? rule.objectStates.used + rule.objectStates.notSeen + rule.objectStates.notAuditable + rule.objectStates.unknown : null;
   const ruleReasons = (rule.unknownStats ?? []).filter((s) => (s.count ?? 0) > 0);
-  const objectReasons = (rule.objectUnknownReasons ?? []).filter((s) => (s.count ?? 0) > 0);
+  const objectReasons = objectReasonLines(rule.objectUnknownReasons);
   const unseen = rule.unseenMembers ?? [];
   return <Box data-rule-detail={rule.ruleId}>
     <Typography data-fact="rule-header">Section {rule.sectionName || "UNKNOWN"} · Action {rule.action || "UNKNOWN"}</Typography>
@@ -200,7 +206,7 @@ function RuleDetail({ row, result }: { readonly row: PolicyRuleRow; readonly res
     <Typography variant="subtitle1" component="h3" sx={{ mt: 2 }}>Objects of the rule</Typography>
     {objectReasons.length > 0 && <Box data-fact="object-unknown-reasons" sx={{ mb: 1 }}>
       <Typography variant="subtitle2" component="h4">Objects of this rule that are unknown, by reason (all of them, not only the list below)</Typography>
-      {objectReasons.map((s) => <Typography key={s.objectReason} variant="body2" data-object-reason={s.objectReason}>{objectReasonWords(s.objectReason)} {counted(s.count, "object")}.</Typography>)}
+      {objectReasons.map((s) => <Typography key={s.reason} variant="body2" data-object-reason={s.reason}>{s.words} {counted(s.count, "object")}.</Typography>)}
     </Box>}
     <StateLegend />
     {usage ? <>
