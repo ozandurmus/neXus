@@ -434,16 +434,36 @@ public final class ScriptExecutionController {
         if (service.findById(id).isEmpty()) {
             return error(404, "SCRIPT_NOT_FOUND", "No script with id '" + id + "'");
         }
-        List<ScriptRunRecord> runs = service.listRuns(id, 100);
-        List<Map<String, Object>> items = new ArrayList<>(runs.size());
-        for (ScriptRunRecord r : runs) {
+        int limit = RUNS_DEFAULT_LIMIT;
+        String rawLimit = request.getParameter("limit");
+        if (rawLimit != null) {
+            if (!rawLimit.matches("[0-9]{1,4}")) {
+                return error(400, "INVALID_LIMIT", RUNS_LIMIT_REFUSAL);
+            }
+            limit = Integer.parseInt(rawLimit);
+            if (limit < 1 || limit > RUNS_MAX_LIMIT) {
+                return error(400, "INVALID_LIMIT", RUNS_LIMIT_REFUSAL);
+            }
+        }
+        // One row more than asked for says whether older runs exist; that extra row is never sent.
+        List<ScriptRunRecord> runs = service.listRuns(id, limit + 1);
+        boolean truncated = runs.size() > limit;
+        List<Map<String, Object>> items = new ArrayList<>(Math.min(runs.size(), limit));
+        for (ScriptRunRecord r : runs.subList(0, Math.min(runs.size(), limit))) {
             items.add(toRunMap(r, masked, false));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("script_id", id);
         out.put("runs", items);
+        out.put("limit", limit);
+        out.put("truncated", truncated);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(out);
     }
+
+    /** The run history's default cut; the largest accepted cut is one below the service's 500-row ceiling (one probe row). */
+    static final int RUNS_DEFAULT_LIMIT = 100;
+    static final int RUNS_MAX_LIMIT = 499;
+    static final String RUNS_LIMIT_REFUSAL = "limit must be a whole number from 1 to " + RUNS_MAX_LIMIT;
 
     @GetMapping("/api/v2/scripts/runs/{runId}")
     public ResponseEntity<Map<String, Object>> getRun(@PathVariable("runId") String runId, HttpServletRequest request) {

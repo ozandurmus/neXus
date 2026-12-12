@@ -1547,6 +1547,10 @@ export interface ScriptRunListResponse {
   readonly script_id: string;
   readonly runs: readonly ScriptRunSummary[];
   readonly masked: boolean;
+  /** The cut the server applied (1-499, default 100); null when the answer did not carry it. */
+  readonly limit: number | null;
+  /** True when the server holds older runs than the ones sent; absent or false means none were cut. */
+  readonly truncated: boolean;
 }
 
 export interface CreateScriptInput {
@@ -1642,15 +1646,23 @@ export function runScriptNow(scriptId: string): Promise<ScriptRunSummary> {
   return call(`/api/v2/scripts/${encodeURIComponent(scriptId)}/run`, "POST", {});
 }
 
-export async function listScriptRuns(scriptId: string): Promise<ScriptRunListResponse> {
-  const raw = await call<{ script_id?: string; runs?: readonly ScriptRunSummary[] }>(
-    `/api/v2/scripts/${encodeURIComponent(scriptId)}/runs`,
-    "GET",
-  );
+/** The largest run history cut the server accepts (`limit` 1-499). */
+export const SCRIPT_RUNS_MAX_LIMIT = 499;
+
+export async function listScriptRuns(scriptId: string, limit?: number): Promise<ScriptRunListResponse> {
+  const query = limit === undefined ? "" : `?limit=${encodeURIComponent(String(limit))}`;
+  const raw = await call<{
+    script_id?: string;
+    runs?: readonly ScriptRunSummary[];
+    limit?: number;
+    truncated?: boolean;
+  }>(`/api/v2/scripts/${encodeURIComponent(scriptId)}/runs${query}`, "GET");
   return {
     script_id: raw.script_id ?? scriptId,
     runs: raw.runs ?? [],
     masked: lastResponseMasked,
+    limit: typeof raw.limit === "number" ? raw.limit : null,
+    truncated: raw.truncated === true,
   };
 }
 

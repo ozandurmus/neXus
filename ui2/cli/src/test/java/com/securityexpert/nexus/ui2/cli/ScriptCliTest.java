@@ -142,6 +142,56 @@ class ScriptCliTest {
         }
     }
 
+    /** {@code script-runs <id> limit=N} sends {@code ?limit=N} and prints the answer as it comes (truncated included). */
+    @Test
+    void scriptRunsSendsTheLimitAndPrintsTheAnswerAsItComes(@TempDir Path home) throws Exception {
+        List<Seen> seen = new ArrayList<>();
+        String answer = "{\"script_id\":\"" + SCRIPT_ID + "\",\"runs\":[],\"limit\":5,\"truncated\":true}";
+        HttpServer server = serve(seen, 200, answer.getBytes(StandardCharsets.UTF_8));
+        PrintStream out = System.out;
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "c", "t"));
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+            System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+            int code = cli.run(new String[] {"script-runs", SCRIPT_ID, "limit=5"});
+            System.setOut(out);
+            assertEquals(0, code);
+            assertEquals(List.of("GET /api/v2/scripts/" + SCRIPT_ID + "/runs?limit=5"),
+                    seen.stream().map(s -> s.method() + " " + s.path()).toList());
+            assertTrue(stdout.toString(StandardCharsets.UTF_8).contains("\"truncated\":true"));
+
+            assertEquals(0, cli.run(new String[] {"script-runs", SCRIPT_ID, "limit=499"}));
+            assertEquals("/api/v2/scripts/" + SCRIPT_ID + "/runs?limit=499", seen.get(1).path());
+        } finally {
+            System.setOut(out);
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void scriptRunsRefusesABadLimitAsAUsageErrorWithoutSendingARequest(@TempDir Path home) throws Exception {
+        List<Seen> seen = new ArrayList<>();
+        HttpServer server = serve(seen, 200, "{}".getBytes(StandardCharsets.UTF_8));
+        PrintStream err = System.err;
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "c", "t"));
+            ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+            System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+            for (String bad : List.of("limit=0", "limit=500", "limit=abc", "limit=", "limit=-1", "5", "count=5")) {
+                assertEquals(2, cli.run(new String[] {"script-runs", SCRIPT_ID, bad}), bad);
+            }
+            assertEquals(2, cli.run(new String[] {"script-runs", SCRIPT_ID, "limit=5", "limit=6"}));
+            System.setErr(err);
+            assertTrue(seen.isEmpty());
+            assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("limit must be a whole number from 1 to 499"));
+        } finally {
+            System.setErr(err);
+            server.stop(0);
+        }
+    }
+
     /** An unknown extension (run.v2, v2.txt) is sent as it is with the operator's kind; the CLI checks no extension itself. */
     @Test
     void unknownExtensionIsSentWithTheExplicitKindAndTheServerAnswerIsPrintedWithoutIt(@TempDir Path home) throws Exception {

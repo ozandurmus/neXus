@@ -74,7 +74,7 @@ final class ScriptCli {
         System.out.println("  script-enable <scriptId>                       enable a script's schedule");
         System.out.println("  script-disable <scriptId>                      disable a script's schedule");
         System.out.println("  script-run <scriptId>                          trigger an immediate script_run job");
-        System.out.println("  script-runs <scriptId>                         list recent runs for a script");
+        System.out.println("  script-runs <scriptId> [limit=<1-499>]         list recent runs for a script (newest 100 by default; the answer says truncated: true when older runs exist)");
         System.out.println("  script-run-show <runId>                        show one script run (metadata, masked output tail, notification, output audit read count)");
         System.out.println("  script-output <runId>                          download audited captured output for a run");
         System.out.println("  script-settings                                show the Script Execution settings (output retention days, catch-up window, default timeout: value, shipped value, range)");
@@ -135,11 +135,13 @@ final class ScriptCli {
                 yield NexusSessionCli.print(cli.call("POST", BASE + "/" + opaque(args[1]) + "/run", "{}"));
             }
             case "script-runs" -> {
-                need(args, 2, "script-runs <scriptId>");
-                if (args.length > 2) {
-                    throw new IllegalArgumentException("usage: script-runs <scriptId>");
+                need(args, 2, RUNS_SYNTAX);
+                if (args.length > 3) {
+                    throw new IllegalArgumentException(RUNS_USAGE);
                 }
-                yield NexusSessionCli.print(cli.call("GET", BASE + "/" + opaque(args[1]) + "/runs", null));
+                String scriptId = opaque(args[1]);
+                String query = args.length == 3 ? "?limit=" + runsLimit(args[2]) : "";
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/" + scriptId + "/runs" + query, null));
             }
             case "script-run-show" -> {
                 need(args, 2, "script-run-show <runId>");
@@ -180,6 +182,26 @@ final class ScriptCli {
             }
             default -> -1;
         };
+    }
+
+    private static final String RUNS_SYNTAX = "script-runs <scriptId> [limit=<1-499>]";
+    private static final String RUNS_USAGE = "usage: " + RUNS_SYNTAX;
+
+    /** The number of {@code limit=N}; the range and the words are the server's (INVALID_LIMIT), so a bad value sends nothing. */
+    private static int runsLimit(String arg) {
+        String refusal = RUNS_USAGE + " (limit must be a whole number from 1 to 499)";
+        if (!arg.startsWith("limit=")) {
+            throw new IllegalArgumentException(refusal);
+        }
+        String value = arg.substring("limit=".length());
+        if (!value.matches("[0-9]{1,4}")) {
+            throw new IllegalArgumentException(refusal);
+        }
+        int limit = Integer.parseInt(value);
+        if (limit < 1 || limit > 499) {
+            throw new IllegalArgumentException(refusal);
+        }
+        return limit;
     }
 
     /** The three keys of {@code script-settings-set}, in the order the body is written. */
