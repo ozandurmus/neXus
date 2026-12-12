@@ -7,6 +7,7 @@ import { ScriptRunsSection } from "../src/product-modules/operations/ScriptRunsS
 import {
   NO_STORED_OUTPUT_SENTENCE,
   OUTPUT_CHECKSUM_LABEL,
+  scriptRunDeviceEgressWarning,
   scriptRunDownloadSizeNote,
   scriptRunStoredOutput,
   scriptRunTriggerLine,
@@ -114,6 +115,27 @@ describe("scriptRunTriggerLine", () => {
   });
 });
 
+describe("scriptRunDeviceEgressWarning", () => {
+  it("says nothing for an empty or an absent list, never that there was no direct path", () => {
+    expect(scriptRunDeviceEgressWarning({ egress_device_targets: [] })).toBeNull();
+    expect(scriptRunDeviceEgressWarning({})).toBeNull();
+    expect(scriptRunDeviceEgressWarning({ egress_device_targets: undefined })).toBeNull();
+  });
+
+  it("words one id with the script form's sentence and the product name", () => {
+    expect(scriptRunDeviceEgressWarning({ egress_device_targets: ["DEV-TANGO-04"] })).toEqual({
+      headline: "Enrolled device egress (1): direct path outside Overwatch command gates",
+      ids: ["DEV-TANGO-04"],
+    });
+  });
+
+  it("counts many ids and keeps their order", () => {
+    const warning = scriptRunDeviceEgressWarning({ egress_device_targets: ["DEV-TANGO-04", "DEV-JULIET-06"] });
+    expect(warning?.headline).toBe("Enrolled device egress (2): direct path outside Overwatch command gates");
+    expect(warning?.ids).toEqual(["DEV-TANGO-04", "DEV-JULIET-06"]);
+  });
+});
+
 describe("scriptRunStoredOutput", () => {
   it("reads size and checksum, and says plainly when either is not recorded", () => {
     expect(scriptRunStoredOutput(RUN, false)).toMatchObject({
@@ -194,5 +216,37 @@ describe("run detail integrity lines", () => {
     await openRunDetail({ ...RUN, trigger_kind: "SCHEDULED", scheduled_slot: SLOT }, true);
     expect(screen.getByTestId("script-run-trigger")).toHaveTextContent(`Scheduled, slot ${formatStamp(SLOT)}`);
     expect(screen.getByTestId("script-run-stored-output-checksum")).toHaveTextContent(SHA);
+  });
+});
+
+describe("run detail device egress warning", () => {
+  it("shows the direct-path warning and the opaque ids, with a count of 2 for two ids", async () => {
+    await openRunDetail({ ...RUN, egress: ["192.0.2.10:443"], egress_device_targets: ["DEV-TANGO-04"] });
+    const box = screen.getByTestId("script-run-device-egress");
+    expect(box).toHaveTextContent("Enrolled device egress (1): direct path outside Overwatch command gates");
+    expect(screen.getByTestId("script-run-device-egress-ids")).toHaveTextContent(/^DEV-TANGO-04$/);
+    // The Runs table row carries the small word too.
+    expect(screen.getByTestId("script-run-row-device-egress")).toHaveTextContent(/Device egress/);
+  });
+
+  it("counts two ids as 2", async () => {
+    await openRunDetail({ ...RUN, egress_device_targets: ["DEV-TANGO-04", "DEV-JULIET-06"] });
+    expect(screen.getByTestId("script-run-device-egress")).toHaveTextContent("Enrolled device egress (2)");
+    expect(screen.getByTestId("script-run-device-egress-ids")).toHaveTextContent("DEV-TANGO-04, DEV-JULIET-06");
+  });
+
+  it("prints nothing for an empty list", async () => {
+    await openRunDetail({ ...RUN, egress_device_targets: [] });
+    expect(screen.queryByTestId("script-run-device-egress")).toBeNull();
+    expect(screen.queryByTestId("script-run-row-device-egress")).toBeNull();
+    expect(screen.queryByText(/direct path/i)).toBeNull();
+  });
+
+  it("prints nothing when the field is absent (an old run record)", async () => {
+    const { egress_device_targets: _omitted, ...old } = RUN;
+    await openRunDetail(old as unknown as ScriptRunSummary);
+    expect(screen.queryByTestId("script-run-device-egress")).toBeNull();
+    expect(screen.queryByTestId("script-run-row-device-egress")).toBeNull();
+    expect(screen.queryByText(/direct path/i)).toBeNull();
   });
 });

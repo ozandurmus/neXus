@@ -1134,6 +1134,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__run_device_egress",
+      "category": "engineering",
+      "title": "Script run detail names the enrolled devices a run's declared egress reaches directly",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTION_NO_REFUSALS.md",
+      "note": ""
     }
   ]
 }

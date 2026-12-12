@@ -40,6 +40,7 @@ import { useOutputRetentionDays } from "./ScriptOutputRetentionControl";
 import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
 import {
   outputExpiredSentence,
+  scriptRunDeviceEgressWarning,
   scriptRunOutputExpired,
   scriptRunStoredOutput,
   scriptRunTriggerLine,
@@ -390,6 +391,7 @@ function JobScriptRunDetail({
   const isMasked = pageMasked || sessionMasked || (session === null && responsesAreMasked());
   const canReadOutput = canSessionReadScriptOutput(session, isMasked, detail);
   const storedOutput = scriptRunStoredOutput(detail, isMasked, retentionDays);
+  const deviceEgressWarning = scriptRunDeviceEgressWarning(detail);
 
   const handleDownload = async () => {
     if (!detail.has_output || downloadBusy) return;
@@ -454,6 +456,19 @@ function JobScriptRunDetail({
             {detail.credential_refs_used.length > 0 ? detail.credential_refs_used.join(", ") : "None"}
           </Typography>
         </Box>
+        {deviceEgressWarning === null ? null : (
+          <Box data-testid="job-script-device-egress">
+            <Typography component="span" variant="caption" sx={{ ...LABEL_UPPER, color: m3.warningInk, mr: 1 }}>
+              Device egress
+            </Typography>
+            <Typography component="span" variant="body2" sx={{ fontWeight: 600, color: m3.warningInk }}>
+              {deviceEgressWarning.headline}
+            </Typography>
+            <Typography component="div" variant="body2" sx={{ fontFamily: MONO }} data-testid="job-script-device-egress-ids">
+              {deviceEgressWarning.ids.join(", ")}
+            </Typography>
+          </Box>
+        )}
         <Box data-testid="job-script-stored-output">
           <Typography component="span" variant="caption" sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mr: 1 }}>
             Stored output

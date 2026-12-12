@@ -9,6 +9,7 @@
  */
 
 import type { ScriptRunSummary } from "../../auth/adminApi";
+import { PRODUCT_NAME } from "../../brand/product";
 import { formatBytes } from "../../ui-kit/bytes";
 import { actorLabel } from "../../ui-kit/presenters";
 import { formatStamp } from "../../ui-kit/time";
@@ -48,6 +49,29 @@ export function scriptRunTriggerLine(run: ScriptRunSummary, isMasked: boolean): 
   }
   if (run.trigger_kind === "MANUAL") return `Run now, requested by ${actorLabel(run.requested_by).label}`;
   return run.trigger_kind;
+}
+
+/** The warning a run carries when its declared egress reached an enrolled device's management address directly. */
+export interface ScriptRunDeviceEgressWarning {
+  /** Same wording as the script form's warning: "Enrolled device egress (N): direct path outside <product> command gates". */
+  readonly headline: string;
+  /** The opaque device identifiers the server recorded for the run. */
+  readonly ids: readonly string[];
+}
+
+/**
+ * The direct-path warning of a run, or null. An empty or absent `egress_device_targets` (an older run record) says nothing:
+ * absence is never worded as "no direct path". The run is never refused for it (PO 2026-11-18).
+ */
+export function scriptRunDeviceEgressWarning(
+  run: Partial<Pick<ScriptRunSummary, "egress_device_targets">>,
+): ScriptRunDeviceEgressWarning | null {
+  const ids = run.egress_device_targets ?? [];
+  if (ids.length === 0) return null;
+  return {
+    headline: `Enrolled device egress (${ids.length}): direct path outside ${PRODUCT_NAME} command gates`,
+    ids,
+  };
 }
 
 export type ScriptRunStoredOutput =

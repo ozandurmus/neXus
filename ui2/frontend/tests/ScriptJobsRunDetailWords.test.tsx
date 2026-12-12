@@ -363,3 +363,34 @@ describe("Script run history: the cut is said and can be widened", () => {
     expect(screen.queryByTestId("script-runs-truncated")).toBeNull();
   });
 });
+
+describe("Jobs screen script run detail: device egress warning", () => {
+  it("shows the direct-path warning and the opaque id", async () => {
+    await openJobsDetail(RUN, OPERATOR_SESSION);
+    const box = await screen.findByTestId("job-script-device-egress");
+    expect(box).toHaveTextContent("Enrolled device egress (1): direct path outside Overwatch command gates");
+    expect(screen.getByTestId("job-script-device-egress-ids")).toHaveTextContent(/^DEV-TANGO-04$/);
+  });
+
+  it("counts two ids as 2", async () => {
+    await openJobsDetail({ ...RUN, egress_device_targets: ["DEV-TANGO-04", "DEV-JULIET-06"] }, AIVIEW_SESSION, { masked: true });
+    expect(await screen.findByTestId("job-script-device-egress")).toHaveTextContent("Enrolled device egress (2)");
+    expect(screen.getByTestId("job-script-device-egress-ids")).toHaveTextContent("DEV-TANGO-04, DEV-JULIET-06");
+  });
+
+  it("prints nothing for an empty list", async () => {
+    await openJobsDetail({ ...RUN, egress_device_targets: [] }, OPERATOR_SESSION);
+    await screen.findByTestId("job-script-integrity");
+    expect(screen.queryByTestId("job-script-device-egress")).toBeNull();
+    expect(screen.queryByText(/direct path/i)).toBeNull();
+  });
+
+  it("prints nothing when the field is absent (an old run record)", async () => {
+    const { egress_device_targets: _omitted, ...old } = RUN;
+    await openJobsDetail(old as unknown as ScriptRunSummary, OPERATOR_SESSION);
+    await screen.findByTestId("job-script-integrity");
+    expect(screen.queryByTestId("job-script-device-egress")).toBeNull();
+    expect(screen.queryByText(/direct path/i)).toBeNull();
+  });
+});
+
