@@ -941,6 +941,22 @@ public class JooqCpFailoverRepository {
             + "on a.approval_id=r.approval_id where r.run_id={0} and a.revoked_at is null "
             + "and a.window_from <= now() and a.window_until > now()) as valid", runId).get("valid",Boolean.class)));
     }
+    /** Message prefix of a run whose approval window ended while its job waited for a worker: {@code WINDOW_EXPIRED_QUEUED:<minutes>}. */
+    public static final String WINDOW_EXPIRED_QUEUED = "WINDOW_EXPIRED_QUEUED";
+
+    /**
+     * The stop message of a run the window check refused before any contact: {@code WINDOW_EXPIRED_QUEUED:<whole minutes>}
+     * when its job waited at least one minute between its request and this check, else {@code WINDOW_EXPIRED}. Words for
+     * the screen only; the outcome stays {@code WINDOW_EXPIRED} and the refusal itself is {@link #windowValid}'s.
+     */
+    public String windowExpiredMessage(String jobId) {
+        Long minutes = boundary.inTransaction(dsl -> {
+            Record r = dsl.fetchOne("select floor(extract(epoch from clock_timestamp()-submitted_at)/60)::bigint as waited "
+                + "from jobs where job_id={0}", jobId);
+            return r == null ? null : r.get("waited", Long.class);
+        });
+        return minutes == null || minutes < 1 ? "WINDOW_EXPIRED" : WINDOW_EXPIRED_QUEUED + ":" + minutes;
+    }
     public Optional<Detail> detail(String id) {
         return boundary.inTransaction(dsl -> dsl.fetch("select * from failover_run where run_id={0}", id)
             .stream().findFirst().map(r -> new Detail(run(r), dsl.fetch(

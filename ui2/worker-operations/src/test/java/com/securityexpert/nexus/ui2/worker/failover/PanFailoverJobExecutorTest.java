@@ -31,6 +31,8 @@ class PanFailoverJobExecutorTest {
     private static final class Script {
         Runnable beforeSend=() -> {};
         boolean notSent;
+        /** The start window check refuses; the repository names the queue wait (null = not readable). */
+        boolean windowExpired; String expiredMessage; String stopMessage;
         String admission="ADMITTED", writeAdmission="ADMITTED", returnAdmission="ADMITTED";
         String failBeforeStep,failAfterStep,lostReplyStep,runtimeErrorStep;
         boolean notSentTransportFailure;
@@ -247,7 +249,8 @@ class PanFailoverJobExecutorTest {
         when(store.runByJob("job-1")).thenAnswer(inv -> Optional.of(new JooqCpFailoverRepository.Run(
             "run-1",CLUSTER,null,readiness?null:"approval-1","actor-1",Instant.now(),"job-1",
             state.get(),state.get(),outcome.get(),null,null,"palo_alto",readiness?"READINESS":"FAILOVER")));
-        when(store.windowValid("run-1")).thenReturn(true);
+        when(store.windowValid("run-1")).thenReturn(!script.windowExpired);
+        when(store.windowExpiredMessage("job-1")).thenReturn(script.expiredMessage);
         AtomicInteger admissions=new AtomicInteger();
         when(store.mutationAdmission(eq("run-1"),eq(CLUSTER),isNull(),eq("palo_alto"),
             eq(java.util.Set.of(A,B)),anyBoolean(),eq("job-1"),eq(1L))).thenAnswer(inv ->
@@ -255,7 +258,8 @@ class PanFailoverJobExecutorTest {
         doAnswer(inv -> {state.set(inv.getArgument(1)); outcome.set(inv.getArgument(3)); failedCheck.set(inv.getArgument(4)); return null;})
             .when(store).state(anyString(),anyString(),anyString(),nullable(String.class),nullable(String.class),nullable(String.class));
         when(store.workerState(anyString(),anyLong(),anyString(),anyString(),nullable(String.class),nullable(String.class),nullable(String.class)))
-            .thenAnswer(inv -> {if ("STOPPED".equals(state.get())) return false; state.set(inv.getArgument(2)); outcome.set(inv.getArgument(4)); failedCheck.set(inv.getArgument(5)); return true;});
+            .thenAnswer(inv -> {if ("STOPPED".equals(state.get())) return false; state.set(inv.getArgument(2)); outcome.set(inv.getArgument(4)); failedCheck.set(inv.getArgument(5));
+                script.stopMessage=inv.getArgument(6); return true;});
         when(store.prepareDispatch(anyString(),anyLong(),anyInt(),anyString(),anyString(),anyString())).thenAnswer(inv -> {
             if (state.get().equals(script.failBeforeStep)) throw new IllegalStateException("SYNTHETIC_DB_FAILURE");
             script.prepared++;
@@ -358,6 +362,17 @@ class PanFailoverJobExecutorTest {
         assertEquals("OPEN_INCIDENT",result.outcome());
         assertEquals(0,script.suspendCount); assertEquals(0,script.functionalCount);
         assertTrue(script.callCount>0);
+    }
+    /** Live 2026-12-12: a late start is still refused before any contact; the message names the queue wait. */
+    @Test void lateStartIsStillRefusedAndTheMessageNamesTheQueueWait() {
+        Script late=new Script(); late.windowExpired=true; late.expiredMessage="WINDOW_EXPIRED_QUEUED:4";
+        Result result=run(late);
+        assertEquals("STOPPED",result.state()); assertEquals("WINDOW_EXPIRED",result.outcome());
+        assertEquals("WINDOW_EXPIRED_QUEUED:4",late.stopMessage);
+        assertEquals(0,late.callCount); assertEquals(0,late.suspendCount); assertEquals(0,late.functionalCount);
+        Script unread=new Script(); unread.windowExpired=true;
+        assertEquals("WINDOW_EXPIRED",run(unread).outcome()); assertEquals("WINDOW_EXPIRED",unread.stopMessage);
+        assertEquals(0,unread.callCount);
     }
     @Test void expiryRevocationAndOwnershipBlockDownAndReturn() {
         for (String code:List.of("WINDOW_EXPIRED","APPROVAL_REVOKED","OWNERSHIP_LOST","OPEN_INCIDENT")) {

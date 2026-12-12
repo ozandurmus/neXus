@@ -166,12 +166,17 @@ class FgtFailoverExecutionJobExecutorTest {
     }
 
     private static Outcome run(Device device, GateRegistryPort gates, boolean mutation, boolean execution) {
+        return run(device, gates, mutation, execution, null);
+    }
+    /** {@code expiredMessage} non-null: the start window check refuses and the repository names the queue wait. */
+    private static Outcome run(Device device, GateRegistryPort gates, boolean mutation, boolean execution, String expiredMessage) {
         JooqCpFailoverRepository store = mock(JooqCpFailoverRepository.class);
         List<String> states = new ArrayList<>(), checks = new ArrayList<>(), derived = new ArrayList<>();
         String[] last = {null, null, null};
         when(store.runByJob("job-1")).thenReturn(Optional.of(new JooqCpFailoverRepository.Run("run-1", CLUSTER, null, "approval-1",
             "actor-1", Instant.EPOCH, "job-1", "PLANNED", "QUEUED", null, null, null, "fortinet", "FAILOVER")));
-        when(store.windowValid("run-1")).thenReturn(true);
+        when(store.windowValid("run-1")).thenReturn(expiredMessage == null);
+        when(store.windowExpiredMessage("job-1")).thenReturn(expiredMessage);
         when(store.mutationAdmission(eq("run-1"), eq(CLUSTER), isNull(), eq("fortinet"), eq(Set.of(DEVICE)), eq(false), eq("job-1"), eq(1L)))
             .thenReturn("ADMITTED");
         when(store.workerState(eq("run-1"), eq(1L), anyString(), anyString(), nullable(String.class), nullable(String.class), nullable(String.class)))
@@ -323,6 +328,19 @@ class FgtFailoverExecutionJobExecutorTest {
         assertEquals("SUCCEEDED", out.outcome());
         assertTrue(out.measurement().contains("\"lastUnsettled\":\"NONE\""), out.measurement());
         assertTrue(out.measurement().contains("\"unsettledPolls\":{\"UNREACHABLE\":1,\"ROLES_NOT_SWAPPED\":1}"), out.measurement());
+    }
+
+    /** Live 2026-12-12: a late start is still refused before any contact; the message names the queue wait. */
+    @Test void aLateStartIsStillRefusedBeforeContactAndTheMessageNamesTheQueueWait() {
+        Device device = new Device();
+        Outcome out = run(device, signedOff(), true, true, "WINDOW_EXPIRED_QUEUED:4");
+        assertEquals("STOPPED/STOPPED", out.last());
+        assertEquals("FAILED", out.outcome());
+        assertEquals("WINDOW_EXPIRED_QUEUED:4", out.message());
+        assertEquals(0, device.connects);
+        assertEquals(0, device.count(WRITE));
+        assertEquals(0, out.prepared());
+        assertTrue(out.checks().isEmpty());
     }
 
     @Test void overrideEnabledIsRefusedBeforeAnythingIsSent() {

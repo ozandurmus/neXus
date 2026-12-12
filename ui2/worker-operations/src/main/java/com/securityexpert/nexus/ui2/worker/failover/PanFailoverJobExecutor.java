@@ -53,8 +53,17 @@ public final class PanFailoverJobExecutor {
     private record Peer(String id,ApiTarget target,String key,String identity) {}
     private static final class Stop extends RuntimeException {
         final String code; final int check; final String status;
+        /** The run message when it says more than the code (a window refusal's queue wait); null = the code. */
+        String message;
         Stop(String code,int check) { this(code,check,"FAIL"); }
         Stop(String code,int check,String status) { super(code); this.code=code; this.check=check; this.status=status; }
+    }
+    /** The start window refusal: outcome WINDOW_EXPIRED, the message naming the queue wait when the job waited for a worker. */
+    private Stop windowExpired() {
+        Stop stop=new Stop("WINDOW_EXPIRED",0);
+        try { stop.message=store.windowExpiredMessage(jobId); }
+        catch (RuntimeException unread) { stop.message=null; }
+        return stop;
     }
     private final JooqCpFailoverRepository store;
     private final DeviceRepository devices;
@@ -135,7 +144,7 @@ public final class PanFailoverJobExecutor {
                 "system:pan-failover-worker","pan_failover_start")) return;
         try {
             if (!readiness && !mutationSwitch.enabled()) throw new Stop(FailoverMutationSwitch.DISABLED,0);
-            if (!readiness && !store.windowValid(runId)) throw new Stop("WINDOW_EXPIRED",0);
+            if (!readiness && !store.windowValid(runId)) throw windowExpired();
             List<DeviceSummaryRecord> members=devices.findMembersByClusterRef(run.get().clusterRef());
             if (members.size()!=2 || members.get(0).deviceId().equals(members.get(1).deviceId())
                     || members.stream().anyMatch(m -> !"palo_alto".equals(m.vendorHint())))
@@ -187,7 +196,7 @@ public final class PanFailoverJobExecutor {
         } catch (JooqCpFailoverRepository.NotSent notSent) {
             stop("MUTATION_DISABLED_BEFORE_SEND",0);
         } catch (Stop stopped) {
-            if (readiness) finishReadiness(stopped.code,stopped.check,stopped.check==0?"UNKNOWN":stopped.status); else stop(stopped.code,stopped.check);
+            if (readiness) finishReadiness(stopped.code,stopped.check,stopped.check==0?"UNKNOWN":stopped.status); else stop(stopped.code,stopped.check,stopped.message);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             if (readiness) finishReadiness("INTERRUPTED",0,"UNKNOWN"); else stop("INTERRUPTED",0);
@@ -208,8 +217,9 @@ public final class PanFailoverJobExecutor {
         else if (!store.workerState(runId,epoch,state,step,outcome,check,message))
             throw new Stop("DISPATCH_OWNER_LOST",0);
     }
-    private void stop(String code,int check) {
-        store.workerState(runId,epoch,"STOPPED","STOPPED",code,check==0?null:String.valueOf(check),code);
+    private void stop(String code,int check) { stop(code,check,null); }
+    private void stop(String code,int check,String message) {
+        store.workerState(runId,epoch,"STOPPED","STOPPED",code,check==0?null:String.valueOf(check),message==null?code:message);
     }
     private void confirmDispatch() {
         if (dispatch==null || !store.confirmDispatch(dispatch)) throw new Stop("OUTCOME_UNCERTAIN",0);

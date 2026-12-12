@@ -112,6 +112,14 @@ it.each([
   expect(line).toHaveTextContent(`· ${code}`);
 });
 
+it("a run whose window ended while its job waited for a worker says so in words, not a bare code", () => {
+  render(<FailoverRunView unit={unit} run={run({ outcome: "WINDOW_EXPIRED", message: "WINDOW_EXPIRED_QUEUED:4" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Stopped before anything was sent");
+  const line = screen.getByText(/^Reason:/);
+  expect(line).toHaveTextContent("Did not start: waited 4 min for a worker behind routine collections; nothing was changed on the device.");
+  expect(screen.getByText("Nothing was sent to a device.")).toBeInTheDocument();
+});
+
 it("an unknown stop code is shown as sent, once", () => {
   render(<FailoverRunView unit={unit} run={run({ mutationPossible: true, message: "SOME_FUTURE_CODE" })} />);
   expect(screen.getByText(/^Reason:/).textContent).toBe("Reason: SOME_FUTURE_CODE");

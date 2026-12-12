@@ -13,6 +13,12 @@ package com.securityexpert.nexus.ui2.jobs.lease;
  * {@code com.securityexpert.nexus.ui2.persistence.jobrecords.JooqJobLeaseDao}
  * issues exactly this text and no alternate claim path exists anywhere in
  * that class (contract §8 test 1, AC-3).
+ *
+ * <p>Failover execution jobs ({@link #FAILOVER_EXECUTION_JOB_TYPES}, a resume job included: it carries its run's job
+ * type) are claimed ahead of every other queued job, and one of the ten global slots is kept for them: any other job
+ * is claimed only while fewer than nine are active. A collection wave therefore never keeps a failover job queued
+ * past its start window (live 2026-12-12). Ordering and capacity only: the job's window, its run's approval window
+ * (checked again by the executor before contact), the per-device exclusion and the module owner fence are unchanged.
  */
 public final class ClaimStatementText {
 
@@ -72,7 +78,8 @@ public final class ClaimStatementText {
                         AND (active.lease_expires_at IS NULL OR active.lease_expires_at >= now())
                   ))
                   AND ((SELECT count(*) FROM jobs WHERE state IN ('CLAIMED', 'EXECUTING'))
-                    + (SELECT count(*) FROM runtime_task_lease WHERE task_key='fleet.failover.execution' AND owner_role='service')) < 10
+                    + (SELECT count(*) FROM runtime_task_lease WHERE task_key='fleet.failover.execution' AND owner_role='service'))
+                    < CASE WHEN capability_id <> ALL(ARRAY['cp_cluster_failover', 'pan_cluster_failover', 'fgt_cluster_failover']) THEN 9 ELSE 10 END
                   AND EXISTS (SELECT 1 FROM owner_control m JOIN owner_control r ON r.module=m.effective_owner
                     WHERE m.module=ui2_job_module(jobs.capability_id)
                       AND m.effective_owner=split_part({0}, '-', 1)
@@ -83,6 +90,7 @@ public final class ClaimStatementText {
                         WHERE state IN ('CLAIMED', 'EXECUTING')
                           AND capability_id = ANY(ARRAY['cp_inventory_collect', 'pan_inventory_collect'])) < 10)
                 ORDER BY CASE
+                    WHEN capability_id = ANY(ARRAY['cp_cluster_failover', 'pan_cluster_failover', 'fgt_cluster_failover']) THEN -1
                     WHEN capability_id = 'diagnostic_read' THEN 0
                     WHEN capability_id = ANY(ARRAY['cp_inventory_collect', 'pan_inventory_collect']) THEN 1
                     WHEN capability_id = ANY(ARRAY['cp_configuration_collect', 'pan_configuration_collect']) THEN 2
@@ -94,6 +102,10 @@ public final class ClaimStatementText {
             )
             RETURNING job_id, lease_epoch
             """;
+
+    /** The failover execution job types the statement sorts first and keeps a slot for (same list as its text). */
+    public static final java.util.List<String> FAILOVER_EXECUTION_JOB_TYPES =
+            java.util.List.of("cp_cluster_failover", "pan_cluster_failover", "fgt_cluster_failover");
 
     private ClaimStatementText() {
     }
