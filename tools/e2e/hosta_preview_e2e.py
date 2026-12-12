@@ -322,6 +322,8 @@ def masked_error(stderr):
                "timeout timed out deadline exceeded connection refused unable validate validation "
                "failed failure no found exists apply manifest masked detail violates check constraint "
                "relation column null not-null row contains new failing duplicate key syntax permission denied".split())
+    psql_error = bool(re.search(r'^ERROR:', text, re.M))
+
     def token(match):
         value = match.group()
         if re.fullmatch(r'SCHEMAIDENTIFIER\d+', value):
@@ -331,6 +333,10 @@ def masked_error(stderr):
         fields = {"spec", "metadata", "status", "selector", "matchLabels", "template", "labels", "name",
                   "namespace", "containers", "ports", "env", "value", "image", "volumeMounts", "volumes",
                   "resources", "limits", "requests", "replicas", "strategy", "type", "clusterIP", "port", "targetPort"}
+        if psql_error and re.fullmatch(r'[a-z]+(?:_[a-z]+)+', value):
+            # A RAISE EXCEPTION token from a repository trigger/function (lower snake_case words only, no
+            # digits, so no generated id, hash or numeric value can pass) keeps psql ERROR lines readable.
+            return value
         if value.lower() in safe or (value.startswith(("spec.", "metadata.", "status."))
                                      and all(part in fields for part in value.split("."))):
             return value
@@ -1542,8 +1548,18 @@ DO $$ BEGIN
    fallback_enabled=(module NOT IN ('packet_analysis','script_runner')),
    generation=generation+1,owner_instance=NULL,owner_heartbeat_at=NULL,
    drain_requested=FALSE,drain_generation=drain_generation+1,drain_ack_at=NULL,drain_ack_generation=NULL;
+  -- A copied production QUARANTINED lease/admission (a failover that ended OUTCOME_UNKNOWN) makes the
+  -- V131 AFTER DELETE audit triggers raise quarantine_release_audit_context_missing, because they accept
+  -- only the production release actors. Setting such an actor here would forge a production release
+  -- reason, so the two triggers are disabled around these two DELETEs only. ALTER TABLE ... DISABLE
+  -- TRIGGER needs table ownership (the migrate role has it) rather than superuser, is transactional (a
+  -- failure rolls the triggers back to enabled) and is re-enabled before COMMIT. Preview copy only.
+  ALTER TABLE endpoint_admission DISABLE TRIGGER endpoint_quarantine_release_audit;
+  ALTER TABLE runtime_task_lease DISABLE TRIGGER task_quarantine_release_audit;
   DELETE FROM endpoint_admission;
   DELETE FROM runtime_task_lease;
+  ALTER TABLE endpoint_admission ENABLE TRIGGER endpoint_quarantine_release_audit;
+  ALTER TABLE runtime_task_lease ENABLE TRIGGER task_quarantine_release_audit;
   UPDATE jobs SET state='OUTCOME_UNKNOWN',outcome='OUTCOME_UNKNOWN' WHERE state IN ('CLAIMED','EXECUTING');
  END IF;
 END $$;
