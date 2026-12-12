@@ -398,13 +398,58 @@ describe("the readiness switch line of a Cisco ASA or FortiGate pair without rea
   });
 });
 
-it("evaluates a FortiGate pair as readiness only, with the primary's roles", () => {
-  const fgt = { ...summary("CLS-DELTA-04", "READY"), vendor: "fortinet", readinessAvailable: true,
+it("evaluates a FortiGate pair whose switch is off as 'Execution switched off', with the primary's roles", () => {
+  const fgt = { ...summary("CLS-DELTA-04", "READY"), vendor: "fortinet", readinessAvailable: true, executionOffered: false,
     readiness: { status: "READY" as const, observedAt: at, failedCheck: "", checks: [check(1, "Cluster state", "CLS-DELTA-04-m1", "PASS", "Primary", true, { role: "PRIMARY" })] as never } };
   setup({ clusters: [...clusters.slice(0, 3), cluster("CLS-DELTA-04", "fortinet")], rows: { ...rows, "CLS-DELTA-04": [fgt] } });
   fireEvent.click(segment("Readiness only", 1));
-  expect(within(row("CLS-DELTA-04")).getByText("Readiness only")).toBeInTheDocument();
+  expect(within(row("CLS-DELTA-04")).getByText("Execution switched off")).toBeInTheDocument();
+  expect(within(row("CLS-DELTA-04")).queryByText("Readiness only")).toBeNull();
   expect(within(row("CLS-DELTA-04")).queryByRole("button", { name: /Fail over/ })).toBeNull();
+});
+
+// PO priority 5 (FortiGate contract section 2): a switched-off or unreadable switch is worded as such, never as a fixed fact of the product.
+const fgtRow = (executionOffered?: boolean) => ({ ...summary("CLS-DELTA-04", "READY"), vendor: "fortinet", readinessAvailable: true,
+  ...(executionOffered === true ? {} : { failoverRefusal: "FAILOVER_VENDOR_NOT_AVAILABLE" }), ...(executionOffered === undefined ? {} : { executionOffered }) }) as CpFailoverSummary;
+const fgtSetup = (executionOffered?: boolean, extra: Record<string, unknown> = {}) => {
+  const view = setup({ clusters: [...clusters.slice(0, 3), cluster("CLS-DELTA-04", "fortinet")], rows: { ...rows, "CLS-DELTA-04": [fgtRow(executionOffered)] }, ...extra });
+  return { ...view, fgt: () => row("CLS-DELTA-04") };
+};
+it("a FortiGate row whose switch is off says 'Execution switched off' with the switch sentence and no 'does not execute failover'", () => {
+  const { fgt, onOpen } = fgtSetup(false);
+  fireEvent.click(segment("Readiness only", 1));
+  const marker = fgt().querySelector("[data-failover-execution-disabled]") as HTMLElement;
+  expect(marker).toHaveTextContent("Execution switched off");
+  expect(marker.getAttribute("title")).toContain("FortiGate failover execution is switched off; a security_admin turns it on with a reason.");
+  expect(marker.getAttribute("title")).toContain("Open the unit to change the switch.");
+  expect(marker.getAttribute("title")).not.toContain("does not execute failover");
+  expect(marker.querySelector("svg")).not.toBeNull();
+  expect(within(fgt()).queryByRole("button", { name: /Fail over/ })).toBeNull();
+  fireEvent.click(fgt());
+  expect(onOpen).toHaveBeenCalledWith("CLS-DELTA-04", "CLS-DELTA-04");
+});
+it("a FortiGate row whose switch answer is missing says 'Execution state unknown', never 'off', and offers no button", () => {
+  const { fgt } = fgtSetup(undefined);
+  fireEvent.click(segment("Readiness only", 1));
+  const marker = fgt().querySelector("[data-failover-execution-disabled]") as HTMLElement;
+  expect(marker).toHaveTextContent("Execution state unknown");
+  expect(within(fgt()).queryByText("Execution switched off")).toBeNull();
+  expect(marker.getAttribute("title")).toContain("The execution switch could not be read, so failover is not offered.");
+  expect(marker.getAttribute("title")).not.toContain("does not execute failover");
+  expect(within(fgt()).queryByRole("button", { name: /Fail over/ })).toBeNull();
+});
+it("a FortiGate row whose server offers execution is unchanged: the Fail over button, no execution caption", () => {
+  const { fgt } = fgtSetup(true);
+  expect(within(fgt()).getByRole("button", { name: /Fail over/ })).toBeInTheDocument();
+  expect(fgt().querySelector("[data-failover-execution-disabled]")).toBeNull();
+});
+it("a Cisco ASA row keeps 'Readiness only' and its sentence; the segment note names both vendors' cases", () => {
+  const asa = { ...summary("CLS-DELTA-04", "READY"), vendor: "cisco_asa", readinessAvailable: true };
+  setup({ rows: { ...rows, "CLS-DELTA-04": [asa] } });
+  fireEvent.click(segment("Readiness only", 1));
+  const marker = row("CLS-DELTA-04").querySelector("[data-failover-execution-disabled]") as HTMLElement;
+  expect(marker).toHaveTextContent("Readiness only");
+  expect(marker.getAttribute("title")).toContain("does not execute failover for Cisco ASA. The checks describe the pair's state; fail over on the device.");
 });
 
 it("shows roles from the readiness read when it names every member, else the inventory roles, one member per line without wrapping mid-name (M4)", () => {
@@ -448,13 +493,13 @@ const pairSetup = (vendor: string, haRow: CpFailoverSummary) => {
 };
 const verdict = (r: HTMLElement) => r.querySelector("[data-ha-pair]") as HTMLElement;
 
-it.each(["cisco_asa", "fortinet"])("an evaluated %s pair row shows the pair verdict chip beside the role words, with Readiness only kept", vendor => {
+it.each([["cisco_asa", "Readiness only"], ["fortinet", "Execution state unknown"]])("an evaluated %s pair row shows the pair verdict chip beside the role words, with '%s' kept", (vendor, word) => {
   const r = pairSetup(vendor, pairRow(vendor, pairView(vendor)));
   expect(verdict(r)).toHaveAttribute("data-ha-pair", vendor);
   expect(within(verdict(r)).getByText("Pair healthy")).toBeInTheDocument();
   // The table row names its members already; the compact verdict does not repeat them.
   expect(r.querySelector("[data-ha-member]")).toBeNull();
-  expect(within(r).getByText("Readiness only")).toBeInTheDocument();
+  expect(within(r).getByText(word)).toBeInTheDocument();
   expect(r.querySelector("[data-failover-execution-disabled]")).toHaveAttribute("title", expect.stringContaining("FAILOVER_VENDOR_NOT_AVAILABLE"));
   expect(within(r).queryByRole("button", { name: /Fail over/ })).toBeNull();
 });

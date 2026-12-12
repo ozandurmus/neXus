@@ -1053,6 +1053,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__fortigate_execution_off_state",
+      "category": "failover",
+      "title": "Failover screens: a FortiGate unit with the execution switch OFF or UNKNOWN is worded as such with the way to turn it on, never as 'does not execute failover'",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
+      "note": ""
     }
   ]
 }

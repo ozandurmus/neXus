@@ -47,7 +47,10 @@ function ageHours(at: string | null | undefined, now: Date): string {
 function failoverOffer(row: CpFailoverSummary | undefined, vendor: string | undefined, state: RowState, words: ReadinessCsvWords): string {
   if (state === "UNSUPPORTED" || row?.readinessAvailable === false) return "Not offered";
   if (!row) return "UNKNOWN";
-  if (words.executionDisabled(vendor, row.executionOffered)) return vendor === "fortinet" && typeof row.executionOffered !== "boolean" ? "UNKNOWN" : "Readiness only";
+  if (words.executionDisabled(vendor, row.executionOffered)) {
+    if (vendor !== "fortinet") return "Readiness only";
+    return typeof row.executionOffered === "boolean" ? "Execution switched off" : "UNKNOWN";
+  }
   if (typeof row.executionOffered !== "boolean") return "UNKNOWN";
   return row.executionOffered && state === "CAN_FAIL_OVER" && !row.masked ? "Offered" : "Not offered";
 }

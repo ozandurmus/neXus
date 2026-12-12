@@ -4,7 +4,7 @@
  * start, approve or run anything (the server's `canStart`, `canApprove`, `refusalReason` ... are rendered as sent).
  */
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck, ReadinessMember } from "../../../auth/adminApi";
-import { jobOutcomeWord, readinessReasonLabel, statusWord } from "../../../ui-kit/presenters";
+import { failoverRefusalLabel, jobOutcomeWord, readinessReasonLabel, statusWord } from "../../../ui-kit/presenters";
 import { formatStamp, relativeAge } from "../../../ui-kit/time";
 import { configSyncSettlingText, panConfigSyncPhase } from "../PanConfigSyncAction";
 import { SECONDARY_NOT_ACTIVE, TRAFFIC_ARP_CHECK, checkRows, isActiveRole, isStandbyRole, observedRoles, primaryReportsPeer,
@@ -33,6 +33,26 @@ export function failoverVendorLabel(vendor?: string): string {
  */
 export function failoverExecutionDisabled(vendor?: string, executionOffered?: boolean): boolean {
   return vendor === "cisco_asa" || (vendor === "fortinet" && executionOffered !== true);
+}
+
+/** The word for a unit whose failover is not offered here: Cisco ASA never executes; a FortiGate is switched off or its switch is unknown. */
+export type ExecutionWord = "Readiness only" | "Execution switched off" | "Execution state unknown";
+export const FGT_EXECUTION_UNKNOWN_SENTENCE = "The execution switch could not be read, so failover is not offered.";
+/**
+ * `null` when the unit executes. A FortiGate answers with its switch (`executionOffered`): false is "Execution switched off", a
+ * non-boolean answer is "Execution state unknown" (never "off", never offered); every other vendor that is not offered keeps
+ * "Readiness only".
+ */
+export function failoverExecutionWord(vendor?: string, executionOffered?: boolean): ExecutionWord | null {
+  if (!failoverExecutionDisabled(vendor, executionOffered)) return null;
+  if (vendor !== "fortinet") return "Readiness only";
+  return typeof executionOffered === "boolean" ? "Execution switched off" : "Execution state unknown";
+}
+/** The sentence behind `failoverExecutionWord` for a FortiGate (the presenter words for off); null for any other vendor. */
+export function fgtExecutionSentence(vendor?: string, executionOffered?: boolean): string | null {
+  if (vendor !== "fortinet" || executionOffered === true) return null;
+  return typeof executionOffered === "boolean" ? failoverRefusalLabel("FGT_FAILOVER_EXECUTION_OFF") ?? "FortiGate failover execution is switched off."
+    : FGT_EXECUTION_UNKNOWN_SENTENCE;
 }
 
 const isNested = (row?: { unitId: string; clusterId: string }) => Boolean(row && row.unitId !== row.clusterId);

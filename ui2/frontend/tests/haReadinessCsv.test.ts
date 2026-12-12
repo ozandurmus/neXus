@@ -78,14 +78,14 @@ describe("buildReadinessCsv", () => {
     expect(body[0][READINESS_CSV_HEADINGS.indexOf("Failover from this screen")]).toBe("UNKNOWN");
   });
 
-  it("an ASA pair and a FortiGate pair are Readiness only; a FortiGate whose offer is unknown is UNKNOWN; none is Offered", () => {
+  it("an ASA pair is Readiness only; a FortiGate whose switch is off is Execution switched off; one whose offer is unknown is UNKNOWN; none is Offered", () => {
     const asa = summary("CLS-ECHO-05", "READY", { vendor: "cisco_asa", readinessAvailable: true });
     const fgt = summary("CLS-FGT-02", "READY", { vendor: "fortinet", readinessAvailable: true, executionOffered: false });
     const fgtUnknown = summary("CLS-FGT-03", "READY", { vendor: "fortinet", readinessAvailable: true });
     const { col } = build([cluster("CLS-ECHO-05", "cisco_asa"), cluster("CLS-FGT-02", "fortinet"), cluster("CLS-FGT-03", "fortinet")],
       { "CLS-ECHO-05": [asa], "CLS-FGT-02": [fgt], "CLS-FGT-03": [fgtUnknown] });
     expect(col("Vendor")).toEqual(["Cisco ASA", "FortiGate", "FortiGate"]);
-    expect(col("Failover from this screen")).toEqual(["Readiness only", "Readiness only", "UNKNOWN"]);
+    expect(col("Failover from this screen")).toEqual(["Readiness only", "Execution switched off", "UNKNOWN"]);
   });
 
   it("a FortiGate whose execution the server offers is Offered; the same unit masked is not", () => {
