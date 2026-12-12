@@ -41,6 +41,8 @@ import {
 import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel";
 import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
+import { useRuleLedger } from "./useRuleLedger";
+import { NOT_SEEN_SENTENCE, ruleLedgerWords, type LedgerTone } from "./ruleLedgerWords";
 import {
   ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DEFAULT_UNUSED_DAYS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
   OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
@@ -254,6 +256,11 @@ interface EditingDraftState {
   readonly changeTicketRef: string;
   readonly summaryNote: string;
 }
+
+/** The colour of a ledger line: log evidence is never green; a warning only for a coverage word that cannot be judged. */
+const unusedLedgerColor = (tone: LedgerTone) => tone === "seen" ? m3.onSurface : tone === "warn" ? m3.warningInk : m3.neutralInk;
+/** Shown while the ledger answer for the visible Unused page is on its way. */
+const READING_LOG_EVIDENCE = "Reading log evidence…";
 
 export function PolicyInsightsTab({
   policy,
@@ -1371,6 +1378,14 @@ export function PolicyInsightsTab({
     () => matchingQueueInsights.slice(queuePage * effectivePageSize, (queuePage + 1) * effectivePageSize),
     [matchingQueueInsights, queuePage, effectivePageSize],
   );
+  // The usage ledger is read for the rules of the visible Unused page only; every other queue passes no ids and makes no call.
+  const unusedLedgerRuleIds = useMemo(() => {
+    if (activeQueueSlug !== "unused") return [];
+    const ids = new Set<string>();
+    for (const row of pagedQueueRows) { const ref = primaryRuleRef(row); if (ref) ids.add(ref.ruleId); }
+    return [...ids];
+  }, [activeQueueSlug, pagedQueueRows]);
+  const unusedLedger = useRuleLedger(unusedLedgerRuleIds.length > 0 ? policy : undefined, unusedLedgerRuleIds);
 
   const basketSummary = useMemo(() => summarizeBasket(basket), [basket]);
   const basketReplaceNotices = useMemo(() => basket.filter(b => b.replaceNotice).map(b => b.replaceNotice!), [basket]);
@@ -1632,7 +1647,7 @@ export function PolicyInsightsTab({
         const collected = typeof c.hitsCollectedAt === "string" && c.hitsCollectedAt ? formatStamp(c.hitsCollectedAt) : "collection time not recorded";
         const sourceWord = c.hitSource === "mds" ? "Management server counter" : c.hitSource === "device" ? "Firewall counters, summed over the targets" : "Source not recorded";
         const sub = primaryRuleRef(insight);
-        const coveredDays = typeof c.coveredDays === "number" ? `${formatCount(c.coveredDays)} log d` : null;
+        const ledgerWords = sub ? ruleLedgerWords(unusedLedger, sub.ruleId) : null;
         return <>
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>
@@ -1645,10 +1660,16 @@ export function PolicyInsightsTab({
           <TableCell onClick={e => e.stopPropagation()}>
             <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
               <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} />
-              {coveredDays && <Typography variant="caption">{coveredDays}</Typography>}
               {sub && <Box component="a" href={`?screen=rule_usage&policy_id=${encodeURIComponent(policy)}&rule=${encodeURIComponent(sub.ruleId)}`}
                 sx={{ fontSize: 12, color: m3.primary }}>Rule usage</Box>}
             </Stack>
+            {ledgerWords && <Box data-unused-ledger={ledgerWords.kind} title={ledgerWords.detail} sx={{ mt: 0.5, minWidth: 0 }}>
+              <Typography variant="caption" display="block" data-field="unusedLedgerHead"
+                sx={{ fontWeight: ledgerWords.kind === "LOADING" || ledgerWords.tone === "seen" ? 400 : 600, color: ledgerWords.kind === "LOADING" ? m3.onSurfaceVar : unusedLedgerColor(ledgerWords.tone) }}>
+                {ledgerWords.kind === "LOADING" ? READING_LOG_EVIDENCE : ledgerWords.kind === "NOT_SEEN_IN_COVERED_PERIOD" ? NOT_SEEN_SENTENCE : ledgerWords.head}
+              </Typography>
+              {!!ledgerWords.sub && <Typography variant="caption" display="block" data-field="unusedLedgerSub" sx={{ color: m3.onSurfaceVar }}>{ledgerWords.sub}</Typography>}
+            </Box>}
           </TableCell>
           {canPropose && <TableCell>{renderInlineControls(insight)}</TableCell>}
         </>;

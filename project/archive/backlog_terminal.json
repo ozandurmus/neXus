@@ -882,6 +882,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__unused_queue_log_coverage",
+      "category": "policy",
+      "title": "Policy Insights Unused queue rows show the rule's covered log days from the usage ledger (Part R 2.2 row 4)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md",
+      "note": ""
     }
   ]
 }
