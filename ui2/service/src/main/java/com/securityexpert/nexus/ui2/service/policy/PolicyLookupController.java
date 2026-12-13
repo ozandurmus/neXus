@@ -57,7 +57,7 @@ public final class PolicyLookupController {
             if (snapshot.isEmpty()) return error(HttpStatus.NOT_FOUND);
             boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
             // Schedules are judged on the unmasked joined objects (only the decision to skip uses them); the result carries rule rows only.
-            result = PolicyLookup.evaluate(masked ? searchable(snapshot.get()) : snapshot.get(), query, 250000, Instant.now(), policies.scheduleObjects(snapshot.get()));
+            result = PolicyLookup.evaluate(masked ? searchable(snapshot.get()) : snapshot.get(), query, 250000, Instant.now(), policies.scheduleObjects(snapshot.get()), policies.horizon());
         } finally { permit.close(); }
         try {
             // Append-only authorization audit includes the completed read's masked context; database supplies time.

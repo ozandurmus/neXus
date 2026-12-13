@@ -161,6 +161,22 @@ class PathPolicyBinderTest {
     }
 
     @Test
+    void thePreparedViewJudgesWithTheStoredExpiringHorizonAndIsRebuiltWhenTheSettingChanges() {
+        var cp = PathGoldenAccess.cpChain("dev-t04");
+        var catalog = new InMemoryPathPolicyCatalog().add(cp);
+        var binder = new PathPolicyBinder(catalog);
+        var t04 = node(TopologyInput.VENDOR_CHECK_POINT, "physical", "dev-t04");
+        var byDefault = (HopPolicySource.Bound) binder.forQuery(NOW).policyFor(t04);
+        assertEquals(java.time.Duration.ofDays(14), byDefault.prepared().expirySkip().horizon());
+        catalog.expiringHorizon = java.time.Duration.ofDays(30);
+        var wide = (HopPolicySource.Bound) binder.forQuery(NOW).policyFor(t04);
+        assertEquals(java.time.Duration.ofDays(30), wide.prepared().expirySkip().horizon());
+        assertFalse(byDefault.prepared() == wide.prepared(), "a view prepared with the old horizon is not answered for the new setting");
+        var again = (HopPolicySource.Bound) binder.forQuery(NOW).policyFor(t04);
+        assertSame(wide.prepared(), again.prepared(), "an unchanged setting keeps the reuse");
+    }
+
+    @Test
     void aViewPreparedAtALaterInstantIsNeverReusedForAnEarlierQuery() {
         var cp = PathGoldenAccess.cpChain("dev-t04");
         var binder = new PathPolicyBinder(new InMemoryPathPolicyCatalog().add(cp));

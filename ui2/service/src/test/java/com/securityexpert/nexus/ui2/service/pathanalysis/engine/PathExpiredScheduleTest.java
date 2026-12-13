@@ -59,9 +59,12 @@ class PathExpiredScheduleTest {
         return new PolicySnapshot(snapshot.metadata(), snapshot.sections(), objects, snapshot.failures());
     }
 
-    static PathResult run(PolicySnapshot snapshot) {
+    static PathResult run(PolicySnapshot snapshot) { return run(snapshot, com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON); }
+
+    /** As {@link #run(PolicySnapshot)} with the stored expiring horizon the hop's policy view is prepared with. */
+    static PathResult run(PolicySnapshot snapshot, java.time.Duration horizon) {
         var prepared = HopPolicyEvaluator.prepare(snapshot, cpDevice("dev-t04"), HopPolicyEvaluator.Binding.NONE,
-                HopPolicyEvaluator.DEFAULT_WORK, AS_OF, null);
+                HopPolicyEvaluator.DEFAULT_WORK, AS_OF, null, horizon);
         var policies = new Policies().put("dev-t04", new HopPolicySource.Bound(prepared, Optional.of(Instant.parse("2026-12-01T05:00:00Z")), false));
         return PathEngine.analyze(graph("chain.json"), policies, PathQuery.of("198.51.100.20", "203.0.113.10", "tcp", 443), COMPUTED_AT);
     }

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -11,14 +12,20 @@ import java.util.Objects;
  */
 public final class ExpirySkip {
     /** No rule is left out for its schedule: every enabled rule is evaluated, as it was before expiry skipping existed. */
-    public static final ExpirySkip NONE = new ExpirySkip(null);
+    public static final ExpirySkip NONE = new ExpirySkip(null, com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON);
 
     private final Instant asOf;
+    private final Duration horizon;
 
-    private ExpirySkip(Instant asOf) { this.asOf = asOf; }
+    private ExpirySkip(Instant asOf, Duration horizon) { this.asOf = asOf; this.horizon = horizon; }
 
-    /** Leave out a rule whose schedules are all proven expired at {@code asOf} (the request's time). */
-    public static ExpirySkip at(Instant asOf) { return new ExpirySkip(Objects.requireNonNull(asOf, "asOf")); }
+    /** Leave out a rule whose schedules are all proven expired at {@code asOf} (the request's time); "expiring" uses the default horizon. */
+    public static ExpirySkip at(Instant asOf) { return at(asOf, com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON); }
+
+    /** As {@link #at(Instant)} with the request's expiring horizon (the stored setting, read once per request): the rows then judge "expiring" with it and state it. */
+    public static ExpirySkip at(Instant asOf, Duration horizon) {
+        return new ExpirySkip(Objects.requireNonNull(asOf, "asOf"), Objects.requireNonNull(horizon, "horizon"));
+    }
 
     /** True when rules are left out for an expired schedule. */
     public boolean active() { return asOf != null; }
@@ -29,7 +36,10 @@ public final class ExpirySkip {
         return asOf;
     }
 
-    @Override public boolean equals(Object other) { return other instanceof ExpirySkip s && Objects.equals(asOf, s.asOf); }
-    @Override public int hashCode() { return Objects.hashCode(asOf); }
-    @Override public String toString() { return asOf == null ? "ExpirySkip.NONE" : "ExpirySkip.at(" + asOf + ")"; }
+    /** How far ahead a schedule end counts as "expiring" in the rows of this evaluation; the default 14 days unless the caller passed one. */
+    public Duration horizon() { return horizon; }
+
+    @Override public boolean equals(Object other) { return other instanceof ExpirySkip s && Objects.equals(asOf, s.asOf) && horizon.equals(s.horizon); }
+    @Override public int hashCode() { return Objects.hash(asOf, horizon); }
+    @Override public String toString() { return asOf == null ? "ExpirySkip.NONE" : "ExpirySkip.at(" + asOf + ", " + horizon + ")"; }
 }

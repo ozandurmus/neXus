@@ -37,7 +37,8 @@ import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator;
  * {@code UNKNOWN (STALE_OR_OUT_OF_SYNC_POLICY)} and the last-known evaluation is context only.</p>
  *
  * <p>Prepared per-device rule views are kept in a small bounded cache keyed by policy, device, context, serial and
- * binding rows, valid only while the policy parse cache hands out the same snapshot instance.</p>
+ * binding rows, valid only while the policy parse cache hands out the same snapshot instance and the stored expiring
+ * horizon is the one the view was prepared with (a changed setting is never answered from a view that judged with the old one).</p>
  */
 public final class PathPolicyBinder {
 
@@ -53,7 +54,8 @@ public final class PathPolicyBinder {
             HopPolicyEvaluator.Binding binding) {
     }
 
-    private record PreparedEntry(WeakReference<PolicySnapshot> snapshot, HopPolicyEvaluator.Prepared prepared, Instant asOf) {
+    private record PreparedEntry(WeakReference<PolicySnapshot> snapshot, HopPolicyEvaluator.Prepared prepared, Instant asOf,
+            Duration horizon) {
     }
 
     private final Map<PreparedKey, PreparedEntry> prepared = new LinkedHashMap<>(16, 0.75f, true);
@@ -65,6 +67,8 @@ public final class PathPolicyBinder {
     /** A source for one query at {@code now}: the catalog is read at most once, each unit is bound once by the engine. */
     public HopPolicySource forQuery(Instant now) {
         Objects.requireNonNull(now, "now");
+        // The stored expiring horizon, read once per query (the setting is a convenience: an unreadable value is the 14-day default).
+        final Duration horizon = catalog.expiringHorizon();
         return new HopPolicySource() {
             private List<PolicySnapshot.Metadata> metadata;
 
@@ -73,7 +77,7 @@ public final class PathPolicyBinder {
                 if (metadata == null) {
                     metadata = List.copyOf(catalog.catalog());
                 }
-                return bind(node, metadata, now);
+                return bind(node, metadata, now, horizon);
             }
         };
     }
@@ -92,7 +96,7 @@ public final class PathPolicyBinder {
         return TopologyInput.VENDOR_PALO_ALTO.equals(vendor) ? Optional.of(topologyContext) : Optional.empty();
     }
 
-    private HopPolicySource.HopPolicy bind(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata, Instant now) {
+    private HopPolicySource.HopPolicy bind(TopologyGraph.Node node, List<PolicySnapshot.Metadata> metadata, Instant now, Duration horizon) {
         if (node.kind() == TopologyGraph.NodeKind.CLOUD || node.activeMemberDeviceId().isEmpty()) {
             return new HopPolicySource.Unbound(PathReasons.POLICY_BINDING_UNPROVEN);
         }
@@ -137,7 +141,7 @@ public final class PathPolicyBinder {
                 .anyMatch(t -> t.deviceId().equals(deviceId) && t.context().equals(context.get())
                         && "OUT_OF_SYNC".equals(t.syncStatus()));
         boolean stale = outOfSync || collectedAt.isEmpty() || collectedAt.get().plus(MAX_POLICY_AGE).isBefore(now);
-        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now), collectedAt, stale);
+        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now, horizon), collectedAt, stale);
     }
 
     private static boolean targets(PolicySnapshot.Metadata m, String deviceId, String context) {
@@ -156,20 +160,20 @@ public final class PathPolicyBinder {
     }
 
     private HopPolicyEvaluator.Prepared prepare(String policyId, PolicySnapshot snapshot, HopPolicyEvaluator.Device device,
-            HopPolicyEvaluator.Binding binding, Instant now) {
+            HopPolicyEvaluator.Binding binding, Instant now, Duration horizon) {
         var key = new PreparedKey(policyId, device.deviceId(), device.context(), device.panSerial(), binding);
         synchronized (prepared) {
             PreparedEntry entry = prepared.get(key);
-            if (entry != null && entry.snapshot().get() == snapshot && !now.isBefore(entry.asOf()) && !entry.asOf().plus(PREPARED_REUSE).isBefore(now)) {
+            if (entry != null && entry.snapshot().get() == snapshot && entry.horizon().equals(horizon) && !now.isBefore(entry.asOf()) && !entry.asOf().plus(PREPARED_REUSE).isBefore(now)) {
                 return entry.prepared();
             }
         }
         // Prepared outside the lock: a large policy must not hold every other query.
         // Schedules are judged at the query's instant (the Policy lookup's rule: a rule is left out only when proven expired).
         HopPolicyEvaluator.Prepared made = HopPolicyEvaluator.prepare(snapshot, device, binding, HopPolicyEvaluator.DEFAULT_WORK, now,
-                catalog.scheduleObjects(snapshot));
+                catalog.scheduleObjects(snapshot), horizon);
         synchronized (prepared) {
-            prepared.put(key, new PreparedEntry(new WeakReference<>(snapshot), made, now));
+            prepared.put(key, new PreparedEntry(new WeakReference<>(snapshot), made, now, horizon));
             while (prepared.size() > PREPARED_KEPT) {
                 prepared.remove(prepared.keySet().iterator().next());
             }

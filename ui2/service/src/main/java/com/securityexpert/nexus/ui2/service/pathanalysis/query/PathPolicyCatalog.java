@@ -32,6 +32,11 @@ public interface PathPolicyCatalog {
         return null;
     }
 
+    /** How far ahead a schedule end counts as "expiring" for one query (the stored setting); the default 14 days when a catalog does not know it. */
+    default java.time.Duration expiringHorizon() {
+        return com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON;
+    }
+
     /** The recorded serial of an enrolled Palo Alto firewall, only when it is unique both ways; empty = UNKNOWN. */
     Optional<String> panSerial(String deviceId);
 }

@@ -111,6 +111,8 @@ public final class PolicyQueryService {
         } catch (RuntimeException unreadable) { /* the default below */ }
         return PolicySchedule.DEFAULT_EXPIRING_HORIZON;
     }
+    /** {@link #horizon()} for another package (path analysis): the stored expiring horizon, 14 days when unreadable; never fails. */
+    public java.time.Duration expiringHorizon() { return horizon(); }
     /** The horizon in whole days, as the fleet summary fingerprints it. */
     int expiringHorizonDays() { return (int) horizon().toDays(); }
     /**

@@ -120,6 +120,11 @@ public final class PolicyLookup {
     public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects) {
         return evaluate(snapshot, query, workLimit, ExpirySkip.at(asOf), scheduleObjects);
     }
+    /** As above with the request's expiring horizon (the stored setting): the rows judge "expiring" with it and the answer states it. */
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects,
+            java.time.Duration horizon) {
+        return evaluate(snapshot, query, workLimit, ExpirySkip.at(asOf, horizon), scheduleObjects);
+    }
     public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
         return prepare(snapshot, workLimit, skip, scheduleObjects).evaluate(query);
     }
@@ -161,6 +166,7 @@ public final class PolicyLookup {
         // Filled only once the snapshot is complete and evaluation runs, so a partial list is never shown as the total.
         if (skip.active()) {
             result.put("schedulesAsOf", skip.asOf().toString());
+            result.put("expiringHorizonDays", skip.horizon().toDays());
             result.put("skippedExpiredRules", List.of());
             result.put("skippedExpiredTotal", 0);
         }
@@ -192,7 +198,7 @@ public final class PolicyLookup {
             if ((long) sources.size() * destinations.size() > 128) throw new Unknown("analysis budget");
             List<Map<String, Object>> parts = new ArrayList<>(); List<Decision> decisions = new ArrayList<>();
             // The time state of every rule row is read at the same instant that decided the skip (schedulesAsOf), never from a second clock.
-            var times = skip.active() ? new RuleTimes(snapshot, scheduleObjects, skip.asOf()) : null;
+            var times = skip.active() ? new RuleTimes(snapshot, scheduleObjects, skip.asOf(), skip.horizon()) : null;
             for (Range s : sources) for (Range d : destinations) {
                 Decision decision = decide(snapshot, evaluation, query, s, d, budget);
                 if (times != null) decision = times.stamp(decision);
@@ -750,9 +756,9 @@ public final class PolicyLookup {
         private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
         private final Map<String, Rule> rules = new HashMap<>();
         private final Map<String, Map<String, Object>> fields = new HashMap<>();
-        private final Map<String, PolicyObject> objects; private final Instant asOf; private final String vendor;
-        RuleTimes(PolicySnapshot snapshot, Map<String, PolicyObject> objects, Instant asOf) {
-            this.objects = objects == null ? snapshot.objects() : objects; this.asOf = asOf; this.vendor = snapshot.metadata().vendor();
+        private final Map<String, PolicyObject> objects; private final Instant asOf; private final java.time.Duration horizon; private final String vendor;
+        RuleTimes(PolicySnapshot snapshot, Map<String, PolicyObject> objects, Instant asOf, java.time.Duration horizon) {
+            this.objects = objects == null ? snapshot.objects() : objects; this.asOf = asOf; this.horizon = horizon; this.vendor = snapshot.metadata().vendor();
             for (Section section : snapshot.sections()) for (Rule rule : section.rules()) rules.putIfAbsent(rule.id(), rule);
         }
         Decision stamp(Decision decision) {
@@ -770,14 +776,14 @@ public final class PolicyLookup {
         private Map<String, Object> row(Map<String, Object> row) {
             if (row == null || !(row.get("ruleId") instanceof String id) || !rules.containsKey(id)) return row;
             var time = fields.computeIfAbsent(id, key -> {
-                var t = PolicyRuleMetrics.time(rules.get(key), objects, asOf, vendor);
+                var t = PolicyRuleMetrics.time(rules.get(key), objects, asOf, vendor, horizon);
                 if (t.status().equals("always")) return Map.of();
                 var out = new LinkedHashMap<String, Object>();
                 out.put("timeStatus", t.status()); out.put("expiring", t.expiring());
                 if (t.status().equals("unknown") && t.zoneUnknown()) out.put("timeStatusReason", PolicyQueryService.TIME_STATUS_REASON_ZONE);
                 out.put("schedules", t.schedules().stream().map(schedule -> (Object) JSON.convertValue(schedule, Map.class)).toList());
                 // One judgement per alternative at the lookup's one instant (the list's own projection): the line says "recurring" from the server's flag, never from a client reading.
-                out.put("scheduleStates", t.schedules().stream().map(schedule -> (Object) PolicyScheduleState.of(schedule, asOf)).toList());
+                out.put("scheduleStates", t.schedules().stream().map(schedule -> (Object) PolicyScheduleState.of(schedule, asOf, horizon)).toList());
                 return out;
             });
             if (time.isEmpty()) return row;

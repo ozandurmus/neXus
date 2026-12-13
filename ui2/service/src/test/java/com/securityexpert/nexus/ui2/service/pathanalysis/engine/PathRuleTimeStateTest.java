@@ -107,6 +107,27 @@ class PathRuleTimeStateTest {
     }
 
     @Test
+    void theHopJudgesExpiringWithTheStoredHorizonAndStatesIt() {
+        var snapshot = withFirstRuleTimed(allDayEndingInDays(20));
+        // Horizon 30: a rule ending in 20 days is expiring and the hop says which horizon it used.
+        var wide = PathExpiredScheduleTest.hopMap(PathResultView.body(PathExpiredScheduleTest.run(snapshot, java.time.Duration.ofDays(30)), true));
+        assertEquals(true, couldMatchR0(wide).get("expiring"));
+        assertEquals(30, wide.get("rule_time_expiring_horizon_days"));
+        // Horizon 3 and the default 14: the same rule is not expiring, and the stated horizon follows.
+        var narrow = PathExpiredScheduleTest.hopMap(PathResultView.body(PathExpiredScheduleTest.run(snapshot, java.time.Duration.ofDays(3)), true));
+        assertEquals(false, couldMatchR0(narrow).get("expiring"));
+        assertEquals(3, narrow.get("rule_time_expiring_horizon_days"));
+        var plain = PathExpiredScheduleTest.hopMap(PathResultView.body(PathExpiredScheduleTest.run(snapshot), true));
+        assertEquals(false, couldMatchR0(plain).get("expiring"));
+        assertEquals(14, plain.get("rule_time_expiring_horizon_days"));
+        // A rule ending in 5 days is expiring at the default and not at 3 days.
+        var five = withFirstRuleTimed(allDayEndingInDays(5));
+        assertEquals(true, couldMatchR0(PathExpiredScheduleTest.hopMap(PathResultView.body(PathExpiredScheduleTest.run(five), true))).get("expiring"));
+        assertEquals(false, couldMatchR0(PathExpiredScheduleTest.hopMap(PathResultView.body(
+            PathExpiredScheduleTest.run(five, java.time.Duration.ofDays(3)), true))).get("expiring"));
+    }
+
+    @Test
     void aCouldMatchRuleWithAnUnknownZoneScheduleCarriesTheClosedZoneReason() {
         var hop = PathExpiredScheduleTest.hopMap(PathResultView.body(
                 PathExpiredScheduleTest.run(withFirstRuleTimed(unknownZoneWindowAroundNoon())), true));
