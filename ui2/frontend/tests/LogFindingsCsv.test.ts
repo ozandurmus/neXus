@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { LogFinding, LogFindingsAnswer, LogRareAnswer, LogRareTemplate } from "../src/auth/adminApi";
+import type { LogFinding, LogFindingsAnswer, LogRareAnswer, LogRareTemplate, LogScenarioCard } from "../src/auth/adminApi";
 import type { LogFleetFinding, LogFleetFindingsAnswer } from "../src/auth/logFleetFindingsApi";
 import {
   deviceExportTitle, deviceFindingsCsv, deviceFindingsFileName, exportTitle, fleetFindingsCsv, fleetFindingsFileName, rareEventsCsv, rareEventsFileName,
@@ -181,8 +181,14 @@ describe("deviceFindingsCsv", () => {
     expect(rows).toHaveLength(2);
     expect(Object.keys(rows[0])).toEqual([
       "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "findings_left_out", "view",
+      "cards_complete",
       "finding_id", "severity", "severity_rule", "review_state", "kind", "marker", "window_start", "window_end", "time_basis", "lines",
       "baseline_days", "provenance",
+      "layer", "rule_id", "rule_version", "score_s", "score_r", "score_c", "score", "template_id", "template_text", "layer_b_kinds", "z",
+      "baseline_median", "baseline_mad", "prevalence", "device_first_seen", "fleet_first_seen", "peak_bucket_lines", "history_days",
+      "presence_days", "prevalence_devices", "cohort_devices", "chronic", "fleet_background", "labels", "coverage_state", "evidence_state",
+      "masking_rule_set_version", "marker_list_version", "config_version", "catalog_version", "normaliser_version", "first_raised_at",
+      "review_at", "acknowledged_by", "acknowledged_at", "suppression_id", "suppression_expires_at", "updated_at", "card_id", "card_name",
     ]);
     expect(rows[0]).toMatchObject({ state: "OK", window_days: "30", window_time_basis: "DEVICE_LOCAL", time_basis: "DEVICE_LOCAL", severity_filter: "any", review_state_filter: "any", newest_finding_update: "2026-11-25T01:00:00Z", rows_shown: "2", list_capped: "no", findings_left_out: "0", view: "masked" });
     expect(rows[1]).toMatchObject({ finding_id: "b".repeat(32), severity: "CRITICAL", review_state: "ACKNOWLEDGED", marker: "hw.edac.ce", lines: "45", baseline_days: "0", provenance: "PROVISIONAL" });
@@ -201,6 +207,95 @@ describe("deviceFindingsCsv", () => {
     expect(left({ truncated: false, overflow_total: 0 })).toMatchObject({ list_capped: "no", findings_left_out: "0" });
     expect(left({ truncated: true, overflow_total: null })).toMatchObject({ list_capped: "yes", findings_left_out: "UNKNOWN" });
     expect(left({ truncated: true })).toMatchObject({ findings_left_out: "UNKNOWN" });
+  });
+
+  describe("the finding record of design section 7.2", () => {
+    const LB = { template_id: T1, template_text: "update service <*> failed", kinds: ["FLEET_RARE", "RATE_SPIKE"], z: -3.5, baseline_median: 4, baseline_mad: 1.5, device_first_seen: "2026-11-20", fleet_first_seen: "2026-10-01", prevalence: "2/20" };
+    const card = (over: Partial<LogScenarioCard>): LogScenarioCard => ({
+      card_id: "card.memory.dimm", name: "Memory DIMM errors", device_id: "FW-TANGO-04", window_day: "2026-11-24", state: "RAISED", severity: "ATTENTION",
+      severity_rule: "WEIGHT_AT_LEAST_0_5", provenance: "PROVISIONAL", labels: [], evidence: [], action_text: null, finding_ids: [], review_state: "OPEN", reason: null, ...over,
+    });
+    const one = (f: LogFinding, over: Partial<LogFindingsAnswer> = {}) => asObjects(deviceFindingsCsv(answer([f], over), { masked: true }))[0];
+    const LAYER_B_COLUMNS = ["template_id", "template_text", "layer_b_kinds", "z", "baseline_median", "baseline_mad", "prevalence", "device_first_seen", "fleet_first_seen"];
+
+    it("writes the layer, rule, score S R C, counts, labels, coverage, evidence state and the four versions; a layer A finding has n/a for layer B", () => {
+      const row = one(dev({
+        rule_version: "2", score: { s: 0.8, r: 0.5, c: null, score: 41.5, note: "" }, labels: ["CHRONIC", "EXPECTED_WINDOW"], chronic: true, evidence_state: "AVAILABLE",
+        counts: { lines: 45, peak_bucket_lines: 10, history_days: 21, baseline_days: 14, presence_days: 3, cohort_devices: 57, prevalence_devices: 4, counts: "" },
+        versions: { masking_rule_set: "mask-1", marker_list: "markers-2", config: "cfg-3", catalog: "cat-4", normaliser: "norm-5" },
+        first_raised_at: "2026-11-24T05:00:00Z", review_at: "2026-12-01T00:00:00Z",
+      }));
+      expect(row).toMatchObject({
+        layer: "A", rule_id: "layer-a-severity", rule_version: "2", score_s: "0.8", score_r: "0.5", score_c: "UNKNOWN", score: "41.5", labels: "CHRONIC; EXPECTED_WINDOW",
+        peak_bucket_lines: "10", history_days: "21", presence_days: "3", prevalence_devices: "4", cohort_devices: "57", chronic: "yes", fleet_background: "no",
+        coverage_state: "EVALUATED", evidence_state: "AVAILABLE", masking_rule_set_version: "mask-1", marker_list_version: "markers-2", config_version: "cfg-3",
+        catalog_version: "cat-4", normaliser_version: "norm-5", first_raised_at: "2026-11-24T05:00:00Z", review_at: "2026-12-01T00:00:00Z", updated_at: "2026-11-24T05:00:00Z",
+      });
+      for (const c of LAYER_B_COLUMNS) expect(row[c], c).toBe("n/a");
+    });
+
+    it("writes the layer B template and statistics, and UNKNOWN for a value a layer B finding lacks", () => {
+      const row = one(dev({ layer: "B", kind: "TEMPLATE", layer_b: LB }));
+      expect(row).toMatchObject({ layer: "B", template_id: T1, template_text: "update service <*> failed", layer_b_kinds: "FLEET_RARE; RATE_SPIKE", z: "-3.5", baseline_median: "4", baseline_mad: "1.5", prevalence: "2/20", device_first_seen: "2026-11-20", fleet_first_seen: "2026-10-01" });
+      const noZ = one(dev({ layer: "B", layer_b: { ...LB, z: null, fleet_first_seen: null } }));
+      expect(noZ).toMatchObject({ z: "UNKNOWN", fleet_first_seen: "UNKNOWN", baseline_mad: "1.5" });
+      const noObject = one(dev({ layer: "B", layer_b: null }));
+      for (const c of LAYER_B_COLUMNS) expect(noObject[c], c).toBe("UNKNOWN");
+    });
+
+    it("says who acknowledged a finding and when; UNKNOWN when the answer carries no acknowledgement; n/a for any other state", () => {
+      const acked = one(dev({ review_state: "ACKNOWLEDGED", acknowledgement: { at: "2026-11-25T08:00:00Z", by: "user-token-7", note: "n" } }));
+      expect(acked).toMatchObject({ acknowledged_by: "user-token-7", acknowledged_at: "2026-11-25T08:00:00Z", suppression_id: "n/a", suppression_expires_at: "n/a" });
+      expect(one(dev({ review_state: "ACKNOWLEDGED" }))).toMatchObject({ acknowledged_by: "UNKNOWN", acknowledged_at: "UNKNOWN" });
+      expect(one(dev({ review_state: "ACKNOWLEDGED", acknowledgement: { at: null, by: null, note: null } }))).toMatchObject({ acknowledged_by: "UNKNOWN", acknowledged_at: "UNKNOWN" });
+      expect(one(dev({ review_state: "OPEN" }))).toMatchObject({ acknowledged_by: "n/a", acknowledged_at: "n/a" });
+    });
+
+    it("names the suppression that holds a SUPPRESSED finding and its expiry; UNKNOWN without one; n/a otherwise", () => {
+      const sup = one(dev({ review_state: "SUPPRESSED", suppression: { suppression_id: "sup-9", reason: "r", expires_at: "2026-12-31T00:00:00Z", acknowledged: false } }));
+      expect(sup).toMatchObject({ suppression_id: "sup-9", suppression_expires_at: "2026-12-31T00:00:00Z", acknowledged_by: "n/a", acknowledged_at: "n/a" });
+      expect(one(dev({ review_state: "SUPPRESSED" }))).toMatchObject({ suppression_id: "UNKNOWN", suppression_expires_at: "UNKNOWN" });
+      expect(one(dev({ review_state: "CLOSED" }))).toMatchObject({ suppression_id: "n/a", suppression_expires_at: "n/a" });
+    });
+
+    it("lists a finding under every RAISED card that used it: one, two, none, and UNKNOWN when the cards are absent or incomplete", () => {
+      const id = "a".repeat(32);
+      const disk = card({ card_id: "card.disk", name: "Disk errors", finding_ids: [id, "c".repeat(32)] });
+      const dimm = card({ finding_ids: [id] });
+      const notEvaluated = card({ card_id: "card.other", name: "Other", state: "NOT_EVALUATED", finding_ids: [id] });
+      expect(one(dev(), { cards: [dimm], cards_complete: true })).toMatchObject({ card_id: "card.memory.dimm", card_name: "Memory DIMM errors", cards_complete: "yes" });
+      expect(one(dev(), { cards: [dimm, disk, notEvaluated], cards_complete: true })).toMatchObject({ card_id: "card.memory.dimm; card.disk", card_name: "Memory DIMM errors; Disk errors" });
+      expect(one(dev(), { cards: [card({ finding_ids: ["d".repeat(32)] })], cards_complete: true })).toMatchObject({ card_id: "none", card_name: "none" });
+      expect(one(dev(), { cards: [], cards_complete: true })).toMatchObject({ card_id: "none", card_name: "none" });
+      expect(one(dev())).toMatchObject({ card_id: "UNKNOWN", card_name: "UNKNOWN", cards_complete: "UNKNOWN" });
+      expect(one(dev(), { cards: [card({ finding_ids: ["d".repeat(32)] })], cards_complete: false })).toMatchObject({ card_id: "UNKNOWN", card_name: "UNKNOWN", cards_complete: "no" });
+      expect(one(dev(), { cards: [dimm], cards_complete: false })).toMatchObject({ card_id: "card.memory.dimm", cards_complete: "no" });
+    });
+
+    it("gives every row the same number of cells as the header", () => {
+      const rows = parse(deviceFindingsCsv(answer([
+        dev(), dev({ finding_id: "b".repeat(32), layer: "B", layer_b: LB, labels: [] }), dev({ finding_id: "c".repeat(32), layer: "B", layer_b: null, review_state: "ACKNOWLEDGED" }),
+        dev({ finding_id: "d".repeat(32), review_state: "SUPPRESSED" }),
+      ], { cards: [card({ finding_ids: ["a".repeat(32)] })], cards_complete: true }), { masked: false }));
+      expect(rows).toHaveLength(5);
+      for (const r of rows) expect(r).toHaveLength(rows[0].length);
+      expect(rows[0]).toHaveLength(11 + 12 + 40);
+    });
+
+    it("leaves out the notes, reason text, incident group, evidence pointers and device id", () => {
+      const NOTE = ["ack", "note", "zq1"].join("-");
+      const REASON = ["suppression", "reason", "zq2"].join("-");
+      const GROUP = ["incident", "group", "zq3"].join("-");
+      const CHUNK = ["chunk", "zq4"].join("-");
+      const DEVICE = ["dev", "ref", "zq5"].join("-");
+      const csv = deviceFindingsCsv(answer([
+        dev({ device_id: DEVICE, incident_group: GROUP, evidence_pointers: [{ chunk_id: CHUNK, offset: 123456, length: 77 }], review_state: "ACKNOWLEDGED", acknowledgement: { at: "2026-11-25T08:00:00Z", by: "user-token-7", note: NOTE } }),
+        dev({ finding_id: "b".repeat(32), device_id: DEVICE, incident_group: GROUP, evidence_pointers: [{ chunk_id: CHUNK, offset: 123456, length: 77 }], review_state: "SUPPRESSED", suppression: { suppression_id: "sup-9", reason: REASON, expires_at: "2026-12-31T00:00:00Z", acknowledged: true } }),
+      ], { device_id: DEVICE, cards: [card({ device_id: DEVICE, finding_ids: ["a".repeat(32)], reason: REASON })], cards_complete: true }), { masked: false });
+      for (const left of [NOTE, REASON, GROUP, CHUNK, DEVICE, "123456"]) expect(csv).not.toContain(left);
+      expect(csv).toContain("user-token-7");
+      expect(csv).toContain("sup-9");
+    });
   });
 
   it("is only the header for no findings, and the file name carries the export day and no device", () => {

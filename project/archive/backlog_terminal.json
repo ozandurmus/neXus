@@ -432,6 +432,15 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md A1 sections 7, 8",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__findings_csv_record",
+      "category": "engineering",
+      "title": "Device Log findings CSV carries the finding record of design 7.2 (layer, rule version, score S/R/C, baseline, labels, coverage state, versions, acknowledgement, suppression, card)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.2 (finding record)",
+      "note": ""
     }
   ]
 }

@@ -1013,7 +1013,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     const lines = String(text).trim().split("\r\n");
     expect(lines.length).toBe(3);
     expect(lines[0]).toContain("finding_id,severity,severity_rule,review_state,kind,marker,window_start,window_end,time_basis,lines,baseline_days,provenance");
-    expect(lines[1]).toContain("OK,30,any,any,DEVICE_LOCAL,2026-11-11T08:00:00Z,2,no,0,unmasked");
+    expect(lines[1]).toContain("OK,30,any,any,DEVICE_LOCAL,2026-11-11T08:00:00Z,2,no,0,unmasked,UNKNOWN");
     expect(lines[2]).toContain(`${"e".repeat(32)},UNKNOWN,ANY_UE,ACKNOWLEDGED,MARKER,UNKNOWN,`);
     expect(String(text)).not.toContain(DEVICE);
   });
