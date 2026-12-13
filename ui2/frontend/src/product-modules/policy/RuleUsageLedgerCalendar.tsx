@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { Alert, Box, MenuItem, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, MenuItem, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { getRuleUsageLedgerCalendar, type RuleUsageLedgerCalendar as Calendar, type RuleUsageLedgerCalendarDay, type RuleUsageLedgerGatewayWord } from "../../auth/adminApi";
+import { downloadText, toCsv } from "../../ui-kit/csv";
 import { plural } from "../../ui-kit/plural";
 import { m3 } from "../../theme/m3Theme";
 import { policyFailureText } from "./PolicyRuleViewer";
+import { ruleUsageLedgerCalendarCsv, ruleUsageLedgerCalendarFileName } from "./ruleUsageLedgerCalendarCsv";
 
 export const CALENDAR_DAY_CHOICES = [35, 60, 90] as const;
 /** Gateways drawn in the grid; the rest is "+N more gateways". */
@@ -21,7 +23,7 @@ const WORD_STYLE: Readonly<Record<RuleUsageLedgerGatewayWord, { background: stri
   NO_UPLOAD: { background: "transparent", color: m3.onSurfaceVar, border: `1px dotted ${m3.outlineVar}` },
 };
 
-const percent = (ratio: number) => `${(ratio * 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} %`;
+export const percent = (ratio: number) => `${(ratio * 100).toLocaleString("en-US", { maximumFractionDigits: 2 })} %`;
 /** The ratio line under a day header: the two counts and their quotient, or why there is none. */
 export function ratioLine(day: RuleUsageLedgerCalendarDay): string {
   if (day.dayState === "NO_UPLOAD") return "no upload";
@@ -45,6 +47,12 @@ export function RuleUsageLedgerCalendar({ policy }: { policy: string }) {
     return () => { active = false; };
   }, [policy, days]);
   if (!policy) return null;
+  // The instant is taken once, at the click; the builder and the file name never read the clock. The file is made from the answer on screen.
+  const onExport = () => {
+    if (!data) return;
+    const exportedAt = new Date();
+    downloadText(ruleUsageLedgerCalendarFileName(policy, exportedAt), toCsv(ruleUsageLedgerCalendarCsv(data, { policyId: policy, exportedAt })));
+  };
 
   const shown = data ? data.gateways.slice(0, CALENDAR_MAX_GATEWAYS) : [];
   const more = data ? data.moreGateways + Math.max(0, data.gateways.length - CALENDAR_MAX_GATEWAYS) : 0;
@@ -57,6 +65,9 @@ export function RuleUsageLedgerCalendar({ policy }: { policy: string }) {
     {failure && <Alert severity="error" sx={{ mt: 1 }}>{failure}</Alert>}
     {!data && !failure && <Typography role="status" sx={{ mt: 1 }}>Reading the gateway calendar…</Typography>}
     {data && data.daysHeld === 0 && <Typography sx={{ mt: 1 }} data-calendar-empty>No day is held for this policy yet.</Typography>}
+    {data && data.daysHeld > 0 && <Box sx={{ mt: 1 }}>
+      <Button size="small" variant="outlined" onClick={onExport} aria-label="Export the gateway day calendar as CSV" data-calendar-export>Export CSV</Button>
+    </Box>}
     {data && data.daysHeld > 0 && data.gateways.length === 0 && <Typography sx={{ mt: 1 }} data-calendar-no-gateways>This policy has no enrolled gateway, so no day can cover one.</Typography>}
     {data && data.daysHeld > 0 && shown.length > 0 && <>
       <Typography sx={{ mt: 1 }} data-calendar-held>{plural(data.daysHeld, "day")} held within the last {data.daysRequested} days · {plural(data.gatewayCount, "enrolled gateway")}</Typography>

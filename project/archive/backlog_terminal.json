@@ -333,6 +333,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 Template catalog (admin)",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_calendar_csv",
+      "category": "engineering",
+      "title": "Rule usage ledger: the gateway day calendar is exported as a CSV of gateway, day and closed coverage word",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 13",
+      "note": ""
     }
   ]
 }

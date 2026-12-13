@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CALENDAR_MAX_GATEWAYS, RuleUsageLedgerCalendar, ratioLine } from "../src/product-modules/policy/RuleUsageLedgerCalendar";
+import { downloadText } from "../src/ui-kit/csv";
 import { getRuleUsageLedgerCalendar, type RuleUsageLedgerCalendar as Calendar, type RuleUsageLedgerCalendarDay } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({
@@ -18,8 +19,10 @@ const calendar = (over: Partial<Calendar> = {}): Calendar => ({ daysRequested: 3
   gateways: [{ deviceId: "device-1", name: "FW-TANGO-04" }, { deviceId: "device-2", name: "FW-TANGO-05" }],
   ledgerDays: [noUpload(0), day(1), day(2, { rows: 0, unattributableRows: 0, unattributableRatio: null, dayQuality: "NOT_MEASURED" })], degradedAboveRatio: null, timezone: "UTC", ...over });
 
+vi.mock("../src/ui-kit/csv", async importOriginal => ({ ...(await importOriginal<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
+
 beforeEach(() => { vi.mocked(getRuleUsageLedgerCalendar).mockResolvedValue(calendar()); });
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("Gateway day calendar", () => {
   it("draws one cell per gateway and day, each a closed word as text, and UNKNOWN apart from COVERED and NO_UPLOAD", async () => {
@@ -120,5 +123,58 @@ describe("Gateway day calendar", () => {
 
   it("states the ratio line of a day as counts and a share", () => {
     expect(ratioLine(day(1, { rows: 1, unattributableRows: 1, unattributableRatio: 1 }))).toBe("1 of 1 row unattributable · 100 %");
+  });
+
+  describe("Export CSV", () => {
+    const EXPORT = { name: "Export the gateway day calendar as CSV" };
+    it("is absent while loading, on error and with no day held, and present when a day is held", async () => {
+      vi.mocked(getRuleUsageLedgerCalendar).mockReturnValue(new Promise(() => {}));
+      const loading = render(<RuleUsageLedgerCalendar policy="p1" />);
+      expect(screen.queryByRole("button", EXPORT)).toBeNull();
+      loading.unmount();
+      vi.mocked(getRuleUsageLedgerCalendar).mockRejectedValue(new Error("boom"));
+      const failed = render(<RuleUsageLedgerCalendar policy="p1" />);
+      await screen.findByRole("alert");
+      expect(screen.queryByRole("button", EXPORT)).toBeNull();
+      failed.unmount();
+      vi.mocked(getRuleUsageLedgerCalendar).mockResolvedValue(calendar({ daysHeld: 0, ledgerDays: [noUpload(0), noUpload(1)] }));
+      const empty = render(<RuleUsageLedgerCalendar policy="p1" />);
+      await screen.findByText("No day is held for this policy yet.");
+      expect(screen.queryByRole("button", EXPORT)).toBeNull();
+      empty.unmount();
+      vi.mocked(getRuleUsageLedgerCalendar).mockResolvedValue(calendar());
+      render(<RuleUsageLedgerCalendar policy="p1" />);
+      expect(await screen.findByRole("button", EXPORT)).toHaveTextContent("Export CSV");
+      expect(downloadText).not.toHaveBeenCalled();
+    });
+
+    it("hands downloadText the file name of the click instant and the rows of the answer on screen, without reading again", async () => {
+      render(<RuleUsageLedgerCalendar policy="p1" />);
+      const button = await screen.findByRole("button", EXPORT);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-13T23:30:00Z"));
+      fireEvent.click(button);
+      expect(downloadText).toHaveBeenCalledTimes(1);
+      const [fileName, body] = vi.mocked(downloadText).mock.calls[0] as [string, string];
+      expect(fileName).toBe("rule-usage-calendar-p1-2026-12-13.csv");
+      const lines = body.split("\r\n").filter(Boolean);
+      expect(lines[0]).toBe("Policy id,Gateway,Ledger day,Coverage word,Coverage meaning,Day state,Day open,Day sealed,Uploads,Rows read,Unattributable rows,Unattributable share,Day quality,Ledger time zone");
+      expect(lines).toContain(`p1,FW-TANGO-05,${addDays(1)},UNKNOWN,Unknown,UPLOADED,no,no,1,200,5,2.5 %,MEASURED,UTC`);
+      expect(body).toContain("no limit is set for the unattributable share, so no day is marked DEGRADED");
+      expect(getRuleUsageLedgerCalendar).toHaveBeenCalledTimes(1);
+    });
+
+    it("lists every gateway the server sent while the grid still draws 50 and +N more", async () => {
+      const gateways = Array.from({ length: 53 }, (_, i) => ({ deviceId: `device-${String(i).padStart(3, "0")}`, name: `FW-${String(i).padStart(3, "0")}` }));
+      vi.mocked(getRuleUsageLedgerCalendar).mockResolvedValue(calendar({ gateways, gatewayCount: 55, moreGateways: 2, ledgerDays: [day(1, { gatewayWords: gateways.map(() => "COVERED" as const) })] }));
+      render(<RuleUsageLedgerCalendar policy="p1" />);
+      const region = await screen.findByRole("region", { name: "Gateway day calendar" });
+      fireEvent.click(await screen.findByRole("button", EXPORT));
+      expect(region.querySelectorAll("[data-calendar-gateway]").length).toBe(CALENDAR_MAX_GATEWAYS);
+      expect(region.querySelector("[data-calendar-more]")?.textContent).toBe("+5 more gateways not shown.");
+      const body = vi.mocked(downloadText).mock.calls[0][1] as string;
+      for (const gateway of gateways) expect(body).toContain(`p1,${gateway.name},${addDays(1)},COVERED`);
+      expect(body).toContain("2 more enrolled gateways are not in this answer");
+    });
   });
 });

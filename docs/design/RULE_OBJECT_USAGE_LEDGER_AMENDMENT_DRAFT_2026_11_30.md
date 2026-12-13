@@ -413,6 +413,16 @@ the contract wording: "Not seen in the covered period. This is not proof that th
   are withheld**; aiview cannot upload, supersede or delete. Allowlist in `PolicyPrivacy`, tested.
 - Render harness, fixtures in `tests/fixtures/uitest/` and the privacy gate apply to the UI step.
 
+**Amendment 2026-12-13 (calendar export).** The day calendar under the Daily uploads panel has an `Export CSV` button. The file is
+long format, one row per ledger day and gateway (days newest first, gateways in the server's order), with the gateway, the day, the
+closed coverage word (`COVERED`, `UNKNOWN`, `NO_UPLOAD`; a word the screen does not know is written `UNKNOWN`) and its meaning, the
+day state, open and sealed, the upload and row counts, the unattributable rows and their share (empty when no row was read, never
+0), the day quality and the ledger time zone. It lists every gateway the server sent, not only the 50 the grid draws; a day with no
+gateway keeps one row with its day facts; `NOTE` rows say what the answer lacks (more enrolled gateways not in the answer, no day held,
+no enrolled gateway, no limit set for the unattributable share). The file is made from the calendar answer on screen only (counts,
+dates and closed words; ROU-L1), never from a raw row, header, mapping or file content, and the file name carries the policy id and
+the UTC day of the export. The CLI verb `rule-usage-ledger-calendar <policyId> [days]` gives the same facts as JSON; no verb is added.
+
 ## 14. Acceptance criteria (proposal)
 
 - `ROU-L1` No ledger table holds a raw row, header, mapping or file content; CHECK constraints and a test prove it.
