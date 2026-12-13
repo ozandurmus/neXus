@@ -1,4 +1,4 @@
-import type { LogFindingsAnswer, LogRareAnswer } from "../auth/adminApi";
+import type { LogFinding, LogFindingsAnswer, LogRareAnswer } from "../auth/adminApi";
 import type { LogFleetFindingsAnswer } from "../auth/logFleetFindingsApi";
 import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
 import { toCsv } from "../ui-kit/csv";
@@ -99,32 +99,116 @@ export interface DeviceFindingsCsvContext extends LogFindingsCsvContext {
 
 const DEVICE_ENVELOPE_HEADER = [
   "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "findings_left_out", "view",
+  "cards_complete",
 ] as const;
 
 const DEVICE_HEADER = [
   "finding_id", "severity", "severity_rule", "review_state", "kind", "marker", "window_start", "window_end", "time_basis", "lines",
   "baseline_days", "provenance",
+  // The rest of the finding record of design section 7.2.
+  "layer", "rule_id", "rule_version", "score_s", "score_r", "score_c", "score", "template_id", "template_text", "layer_b_kinds", "z",
+  "baseline_median", "baseline_mad", "prevalence", "device_first_seen", "fleet_first_seen", "peak_bucket_lines", "history_days",
+  "presence_days", "prevalence_devices", "cohort_devices", "chronic", "fleet_background", "labels", "coverage_state", "evidence_state",
+  "masking_rule_set_version", "marker_list_version", "config_version", "catalog_version", "normaliser_version", "first_raised_at",
+  "review_at", "acknowledged_by", "acknowledged_at", "suppression_id", "suppression_expires_at", "updated_at", "card_id", "card_name",
 ] as const;
+
+/** The three words that are not a value: `n/a` (the field does not apply to this finding), `none` (proven absent), `UNKNOWN` (the answer does not carry it). */
+export const NOT_APPLICABLE_CELL = "n/a";
+export const NONE_CELL = "none";
+
+type DeviceFindingsCsvAnswer = Pick<LogFindingsAnswer, "days" | "truncated" | "time_basis" | "findings">
+  & Partial<Pick<LogFindingsAnswer, "overflow_total" | "cards" | "cards_complete">>;
+
+const yesNo = (v: boolean | undefined): string => (v === undefined ? UNKNOWN_CELL : v ? "yes" : "no");
+
+/** A count the answer carries; a missing number is `UNKNOWN`, never 0. */
+function num(v: number | null | undefined): Cell {
+  return typeof v === "number" && Number.isFinite(v) ? v : UNKNOWN_CELL;
+}
+
+/** A list joined with "; "; absent is `UNKNOWN`, an empty list the answer carries is `none`. */
+function joined(list: readonly string[] | null | undefined): Cell {
+  if (!Array.isArray(list)) return UNKNOWN_CELL;
+  return list.length === 0 ? NONE_CELL : list.join("; ");
+}
+
+/** Layer B columns of one finding: `n/a` for a finding of another layer, `UNKNOWN` for a layer B finding that lacks the value. */
+function layerBCells(f: LogFinding): Cell[] {
+  if (f.layer !== "B") return Array.from({ length: 7 }, () => NOT_APPLICABLE_CELL);
+  const b = f.layer_b;
+  if (!b) return Array.from({ length: 7 }, () => UNKNOWN_CELL);
+  return [
+    known(b.template_id), known(b.template_text), Array.isArray(b.kinds) && b.kinds.length > 0 ? b.kinds.join("; ") : UNKNOWN_CELL, num(b.z),
+    num(b.baseline_median), num(b.baseline_mad), known(b.prevalence),
+  ];
+}
+
+/** `device_first_seen` and `fleet_first_seen` are layer B facts too. */
+function layerBFirstSeen(f: LogFinding): Cell[] {
+  if (f.layer !== "B") return [NOT_APPLICABLE_CELL, NOT_APPLICABLE_CELL];
+  return [known(f.layer_b?.device_first_seen), known(f.layer_b?.fleet_first_seen)];
+}
+
+/** Who acknowledged the finding and when: only for ACKNOWLEDGED; the note is free text and stays on the screen. */
+function acknowledgementCells(f: LogFinding): Cell[] {
+  if (f.review_state !== "ACKNOWLEDGED") return [NOT_APPLICABLE_CELL, NOT_APPLICABLE_CELL];
+  return [known(f.acknowledgement?.by), known(f.acknowledgement?.at)];
+}
+
+/** The suppression that holds the finding: only for SUPPRESSED; the reason is free text and stays on the screen. */
+function suppressionCells(f: LogFinding): Cell[] {
+  if (f.review_state !== "SUPPRESSED") return [NOT_APPLICABLE_CELL, NOT_APPLICABLE_CELL];
+  return [known(f.suppression?.suppression_id), known(f.suppression?.expires_at)];
+}
+
+/**
+ * The RAISED scenario cards that list the finding (id and name, each joined with "; "). A finding no card used is `none` only when the
+ * answer carries its cards completely; otherwise a card may be missing and the cell is `UNKNOWN` (a missing card is never a proven absence).
+ */
+function cardCells(f: LogFinding, a: DeviceFindingsCsvAnswer): Cell[] {
+  const mine = (a.cards ?? []).filter((c) => c.state === "RAISED" && Array.isArray(c.finding_ids) && c.finding_ids.includes(f.finding_id));
+  if (mine.length > 0) return [mine.map((c) => c.card_id).join("; "), mine.map((c) => known(c.name)).join("; ")];
+  const proven = Array.isArray(a.cards) && a.cards_complete !== false;
+  return proven ? [NONE_CELL, NONE_CELL] : [UNKNOWN_CELL, UNKNOWN_CELL];
+}
 
 /**
  * One device's Log findings list as CSV: one header row, one data row per finding, exactly as the server sent it (severity,
- * rule and review state are never recomputed; a missing value is `UNKNOWN`). The envelope repeats the state (a readable answer is
- * `OK`), the window in days, the narrowing, the evidence age (the newest `updated_at` among the rows) and whether the server capped
- * the list and how many findings it left out (`findings_left_out`; `UNKNOWN` when it could not count them). No device name or id is in the file: a masked session exports what the server sent.
+ * rule and review state are never recomputed). A row carries the finding record of design section 7.2: layer, rule and version, the
+ * score with S, R and C, the layer B template and statistics, the counts, labels, coverage and evidence state, the four versions,
+ * who acknowledged it or which suppression holds it, and the scenario cards that list it. `UNKNOWN` is a value the answer does not
+ * carry, `n/a` a field that does not apply to this finding (layer B of a layer A finding, acknowledgement of an unacknowledged one),
+ * `none` a proven absence (a finding no card used, in an answer whose cards are complete). Free text and locators (acknowledgement
+ * note, suppression reason, incident group, evidence pointers) and the device id stay on the screen. The envelope repeats the state
+ * (a readable answer is `OK`), the window in days, the narrowing, the evidence age (the newest `updated_at` among the rows),
+ * whether the server capped the list and how many findings it left out (`findings_left_out`; `UNKNOWN` when it could not count
+ * them) and whether the cards are complete. No device name or id is in the file: a masked session exports what the server sent.
  */
-export function deviceFindingsCsv(answer: Pick<LogFindingsAnswer, "days" | "truncated" | "time_basis" | "findings"> & Partial<Pick<LogFindingsAnswer, "overflow_total">>, ctx: DeviceFindingsCsvContext): string {
+export function deviceFindingsCsv(answer: DeviceFindingsCsvAnswer, ctx: DeviceFindingsCsvContext): string {
   const newest = answer.findings.reduce<string | null>((a, f) => (f.updated_at && (a === null || f.updated_at > a) ? f.updated_at : a), null);
   const env: Cell[] = [
     "OK", known(answer.days), ctx.severity || "any", ctx.reviewState || "any", known(answer.time_basis), known(newest), answer.findings.length,
-    answer.truncated ? "yes" : "no", leftOut(answer), ctx.masked ? "masked" : "unmasked",
+    answer.truncated ? "yes" : "no", leftOut(answer), ctx.masked ? "masked" : "unmasked", yesNo(answer.cards_complete),
   ];
   return toCsv([
     [...DEVICE_ENVELOPE_HEADER, ...DEVICE_HEADER],
-    ...answer.findings.map((f) => [
-      ...env, f.finding_id, known(f.severity), known(f.severity_rule), known(f.review_state), known(f.kind), known(f.marker_id),
-      known(f.window_start), known(f.window_end), known(f.time_basis), known(f.counts?.lines), known(f.counts?.baseline_days),
-      known(f.provenance),
-    ]),
+    ...answer.findings.map((f) => {
+      const [bId, bText, bKinds, bZ, bMedian, bMad, bPrevalence] = layerBCells(f);
+      const [deviceFirst, fleetFirst] = layerBFirstSeen(f);
+      return [
+        ...env, f.finding_id, known(f.severity), known(f.severity_rule), known(f.review_state), known(f.kind), known(f.marker_id),
+        known(f.window_start), known(f.window_end), known(f.time_basis), known(f.counts?.lines), known(f.counts?.baseline_days),
+        known(f.provenance),
+        known(f.layer), known(f.rule_id), known(f.rule_version), num(f.score?.s), num(f.score?.r), num(f.score?.c), num(f.score?.score),
+        bId, bText, bKinds, bZ, bMedian, bMad, bPrevalence, deviceFirst, fleetFirst,
+        num(f.counts?.peak_bucket_lines), num(f.counts?.history_days), num(f.counts?.presence_days), num(f.counts?.prevalence_devices),
+        num(f.counts?.cohort_devices), yesNo(f.chronic), yesNo(f.fleet_background), joined(f.labels), known(f.coverage_state),
+        known(f.evidence_state), known(f.versions?.masking_rule_set), known(f.versions?.marker_list), known(f.versions?.config),
+        known(f.versions?.catalog), known(f.versions?.normaliser), known(f.first_raised_at), known(f.review_at),
+        ...acknowledgementCells(f), ...suppressionCells(f), known(f.updated_at), ...cardCells(f, answer),
+      ];
+    }),
   ]);
 }
 

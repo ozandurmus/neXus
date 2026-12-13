@@ -655,6 +655,16 @@ bound-reached meaning, the answer says "UNKNOWN: the count of the findings left 
 count is UNKNOWN, and the list itself is still answered. The scenario cards still read the stored rows of the device-day
 as before (their own `cards_complete` flag), and the CLI `log-findings` prints the answer unchanged.
 
+**Amendment 2026-12-13 (finding record export).** The CSV of the device Log findings list now carries the finding record of this
+section from the answer on screen: layer, rule id and version, the score with S, R and C, the layer B template, kinds and
+statistics, the counts, labels, coverage and evidence state, the four versions of section 6.3, who acknowledged the finding and
+when or which suppression holds it and its expiry, and the RAISED scenario cards that list it (`card_id`, `card_name`; the envelope
+adds `cards_complete`). It deliberately leaves out the acknowledgement note, the suppression reason text, the incident group id,
+the evidence pointers and the device id: free text and locators stay on the screen. `UNKNOWN` (the answer does not carry the
+value, or its cards are absent or incomplete), `n/a` (the field does not apply: layer B of a layer A finding, an acknowledgement
+of an unacknowledged finding) and `none` (a proven absence: a finding no card used in an answer whose cards are complete, or an
+empty label list) mean three different things.
+
 ### 7.3 Acknowledgement and suppression
 
 - **Acknowledge** (`operation_admin`, `security_admin`): one finding, with a note. It clears the chip. The finding is
