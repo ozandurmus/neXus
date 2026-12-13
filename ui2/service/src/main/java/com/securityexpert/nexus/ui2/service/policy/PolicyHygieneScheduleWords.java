@@ -31,20 +31,33 @@ final class PolicyHygieneScheduleWords {
             : text + " (time zone unknown, ended only once " + PolicySchedule.UNKNOWN_TIMEZONE_EXPIRY_MARGIN.toHours() + " h have passed)";
     }
 
-    /** The state of one schedule at the instant it was evaluated at. A missing state is UNKNOWN, never a guessed word. */
+    static final String RECURRING_SUFFIX = " · recurring";
+    static final String RECURRING_UPCOMING_WORD = "Not active now (outside its window)";
+
+    /**
+     * The state of one schedule at the instant it was evaluated at. A missing state is UNKNOWN, never a guessed word. A readable
+     * recurring schedule ({@code recurring == true}) carries the suffix " · recurring" and an upcoming one reads "Not active now
+     * (outside its window)"; a one-time, unreadable or absent {@code recurring} adds nothing.
+     */
     static String stateWord(Map<String, Object> state) {
         if (state == null) return PolicyInsights.SCHEDULE_UNKNOWN_WORD;
         Object status = state.get("status");
-        if ("expired".equals(status)) return PolicyInsights.SCHEDULE_ENDED_WORD;
         if ("unknown".equals(status))
             return PolicyScheduleState.ZONE_UNKNOWN.equals(state.get("statusBasis")) ? "UNKNOWN: time zone not stored" : PolicyInsights.SCHEDULE_UNKNOWN_WORD;
+        boolean recurring = Boolean.TRUE.equals(state.get("recurring"));
+        String word = baseWord(state, status, recurring);
+        return recurring && !PolicyInsights.SCHEDULE_UNKNOWN_WORD.equals(word) && !"Always".equals(word) ? word + RECURRING_SUFFIX : word;
+    }
+
+    private static String baseWord(Map<String, Object> state, Object status, boolean recurring) {
+        if ("expired".equals(status)) return PolicyInsights.SCHEDULE_ENDED_WORD;
         if (Boolean.TRUE.equals(state.get("expiring"))) {
             Object days = state.get("expiringHorizonDays");
             return days instanceof Number n && n.longValue() >= 1 && n.longValue() <= 90
                 ? PolicyInsights.SCHEDULE_EXPIRING_WORD + " within " + n.longValue() + (n.longValue() == 1 ? " day" : " days") : PolicyInsights.SCHEDULE_EXPIRING_WORD;
         }
         if ("active".equals(status)) return "Active";
-        if ("upcoming".equals(status)) return "Not yet active";
+        if ("upcoming".equals(status)) return recurring ? RECURRING_UPCOMING_WORD : "Not yet active";
         if ("always".equals(status)) return "Always";
         return PolicyInsights.SCHEDULE_UNKNOWN_WORD;
     }

@@ -202,7 +202,7 @@ class PolicyHygieneScheduleStateTest {
     @Test void csvUnknownZoneAfterTheMargin() { assertEquals(List.of("30 Nov 2026" + MARGIN, "Ended"), scheduleCells("3", false)); }
     @Test void csvUnknownZoneInsideTheMarginIsUnknownNeverEnded() { assertEquals(List.of("1 Dec 2026" + MARGIN, PolicyInsights.SCHEDULE_UNKNOWN_WORD), scheduleCells("4", false)); }
     @Test void csvActiveSchedule() { assertEquals(List.of("11 Mar 2027", "Active"), scheduleCells("5", false)); }
-    @Test void csvRecurringScheduleHasNoEnd() { assertEquals(List.of(PolicyHygieneScheduleWords.NO_END, "Active"), scheduleCells("6", false)); }
+    @Test void csvRecurringScheduleHasNoEnd() { assertEquals(List.of(PolicyHygieneScheduleWords.NO_END, "Active · recurring"), scheduleCells("6", false)); }
     @Test void csvRuleWithoutScheduleHasEmptyCells() { assertEquals(List.of("", ""), scheduleCells("7", false)); }
     @Test void csvTwoSchedulesAreJoined() { assertEquals(List.of("29 Nov 2026; 4 Dec 2026", "Ended; Expiring within 14 days"), scheduleCells("8", false)); }
     @Test void csvOldTimeColumnsKeepTheirPlaceAndValue() {
@@ -252,5 +252,48 @@ class PolicyHygieneScheduleStateTest {
         assertEquals("Expiring within 14 days", csv.get("4").get(12));
         assertEquals("UNKNOWN: time zone not stored", csv.get("8").get(12));
         assertTrue(csv.get("8").get(11).endsWith(MARGIN));
+    }
+
+    private static final PolicySchedule.Window OUTSIDE_NOW = new PolicySchedule.Window(List.of(), List.of(), "01:00", "02:00");   // NOW is 12:00 UTC
+    private static final PolicySchedule RECURRING_OUTSIDE = new PolicySchedule("recurring", null, null, List.of(OUTSIDE_NOW), "UTC", true);
+    private static final PolicySchedule.Window ALL_DAY = new PolicySchedule.Window(List.of(), List.of(), "00:00", "23:59");
+    private static PolicySchedule recurringUntil(Duration fromNow) { return new PolicySchedule("recurring", null, local(fromNow), List.of(ALL_DAY), "UTC", true); }
+    private static PolicySchedule oneTimeFrom(Duration start, Duration end) { return new PolicySchedule("one-time", local(start), local(end), List.of(), "UTC", true); }
+    private static String word(PolicySchedule schedule) { return PolicyHygieneScheduleWords.stateWord(PolicyScheduleState.of(schedule, NOW)); }
+
+    @Test void aRecurringActiveScheduleReadsActiveRecurring() { assertEquals("Active · recurring", word(RECURRING)); }
+    @Test void aRecurringScheduleOutsideItsWindowIsNotActiveNowNeverNotYetActive() {
+        assertEquals("Not active now (outside its window) · recurring", word(RECURRING_OUTSIDE));
+    }
+    @Test void aOneTimeUpcomingScheduleStillReadsNotYetActiveAndOneTimeActiveHasNoSuffix() {
+        assertEquals("Not yet active", word(oneTimeFrom(Duration.ofDays(1), Duration.ofDays(100))));
+        assertEquals("Active", word(until(Duration.ofDays(100))));
+    }
+    @Test void aRecurringEndedScheduleReadsEndedRecurring() { assertEquals("Ended · recurring", word(recurringUntil(Duration.ofDays(-2)))); }
+    @Test void aRecurringExpiringScheduleKeepsItsHorizonWordAndGetsTheSuffix() {
+        assertEquals("Expiring within 14 days · recurring", word(recurringUntil(Duration.ofDays(3))));
+    }
+    @Test void anUnreadableOrAbsentRecurringFactChangesNothing() {
+        assertEquals(PolicyInsights.SCHEDULE_UNKNOWN_WORD, word(PolicySchedule.unknown()));
+        Map<String, Object> state = new LinkedHashMap<>(PolicyScheduleState.of(RECURRING_OUTSIDE, NOW));
+        state.put("recurring", null);
+        assertEquals("Not yet active", PolicyHygieneScheduleWords.stateWord(state));
+        state.remove("recurring");
+        assertEquals("Not yet active", PolicyHygieneScheduleWords.stateWord(state));
+        state.put("status", "active");
+        assertEquals("Active", PolicyHygieneScheduleWords.stateWord(state));
+        state.put("recurring", Boolean.FALSE);
+        assertEquals("Active", PolicyHygieneScheduleWords.stateWord(state));
+    }
+    @Test void theZoneUnknownWordIsUnchangedForARecurringSchedule() {
+        var nozone = new PolicySchedule("recurring", null, null, List.of(OUTSIDE_NOW), "UTC", false);
+        var state = PolicyScheduleState.of(nozone, NOW);
+        assertEquals(PolicyScheduleState.ZONE_UNKNOWN, state.get("statusBasis"));
+        assertEquals("UNKNOWN: time zone not stored", PolicyHygieneScheduleWords.stateWord(state));
+    }
+    @Test void twoAlternativesRecurringAndOneTimeAreJoinedInScheduleOrder() {
+        var states = List.of(PolicyScheduleState.of(RECURRING_OUTSIDE, NOW), PolicyScheduleState.of(oneTimeFrom(Duration.ofDays(1), Duration.ofDays(100)), NOW));
+        assertEquals("Not active now (outside its window) · recurring; Not yet active", PolicyHygieneScheduleWords.stateCell(states));
+        assertEquals("Not yet active; Not active now (outside its window) · recurring", PolicyHygieneScheduleWords.stateCell(List.of(states.get(1), states.get(0))));
     }
 }
