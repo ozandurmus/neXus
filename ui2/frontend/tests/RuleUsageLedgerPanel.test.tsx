@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REMOVED_RULES_EMPTY, REMOVED_RULES_UNREADABLE, removedRuleSeen } from "../src/product-modules/policy/ruleUsageLedgerWords";
 import type { RuleUsageLedgerRemovedRule } from "../src/modules/policy/api";
 import { RuleUsageLedgerPanel } from "../src/product-modules/policy/RuleUsageLedgerPanel";
+import { downloadText } from "../src/ui-kit/csv";
 import { elapsedWords, ledgerLimitSentence, ledgerLimitsCaption, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/product-modules/policy/ruleUsageLedgerWords";
 import { confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerReadiness, type RuleUsageLedgerReadinessKnown, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
 
@@ -11,6 +12,8 @@ vi.mock("../src/auth/adminApi", async (original) => ({
   ...(await original<typeof import("../src/auth/adminApi")>()),
   getRuleUsageLedger: vi.fn(), getRuleUsageLedgerReadiness: vi.fn(), uploadRuleUsageLedgerDay: vi.fn(), listRuleUsageLedgerAliases: vi.fn(), confirmRuleUsageLedgerAlias: vi.fn(), removeRuleUsageLedgerAlias: vi.fn(), deleteRuleUsageLedgerUpload: vi.fn(),
 }));
+
+vi.mock("../src/ui-kit/csv", async importOriginal => ({ ...(await importOriginal<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 
 /** The "Daily uploads" panel of the rule object usage screen (ledger amendment step L5). Synthetic values only. */
 const day = (d: string, over: Record<string, unknown> = {}) => ({ day: d, status: "LIVE" as const, uploads: 1, rows: 120, attributedRows: 100, unattributableRows: 5,
@@ -527,5 +530,78 @@ describe("Removed rules card", () => {
     render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
     expect(await screen.findByText(/2 days held for this policy/)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Removed rules" })).toBeNull();
+  });
+
+  describe("CSV export", () => {
+    const EXPORT = { name: "Export the removed rules as CSV" };
+
+    it("offers the button only when a removed rule is listed", async () => {
+      withRemoved({ rules: [removedRule()], notShown: 0, removalRetentionDays: 400 });
+      const region = await card();
+      expect(within(region).getByRole("button", EXPORT)).toBeTruthy();
+      expect(downloadText).not.toHaveBeenCalled();
+    });
+
+    it("offers no file for an empty list or an unreadable read", async () => {
+      withRemoved({ rules: [], notShown: 0, removalRetentionDays: 400 });
+      const { unmount } = render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+      await screen.findByRole("region", { name: "Removed rules" });
+      expect(screen.queryByRole("button", EXPORT)).toBeNull();
+      unmount();
+      withRemoved({ unreadable: true });
+      render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+      await screen.findByRole("region", { name: "Removed rules" });
+      expect(screen.queryByRole("button", EXPORT)).toBeNull();
+      expect(downloadText).not.toHaveBeenCalled();
+    });
+
+    it("hands downloadText the policy id and the pinned UTC day in the file name, the list of the answer on screen, an unknown word and a +N more note", async () => {
+      const unknown = removedRule({ label: "3 · RULE-SYNTH-UNKNOWN", lastSeenInLogs: null, daysSeen: null, flowCount: null, coveredDays: null, keptUntil: null });
+      withRemoved({ rules: [removedRule(), unknown], notShown: 5, removalRetentionDays: 400 });
+      const region = await card();
+      fireEvent.click(within(region).getByRole("button", EXPORT));
+      expect(downloadText).toHaveBeenCalledTimes(1);
+      const [fileName, body] = vi.mocked(downloadText).mock.calls[0] as [string, string];
+      expect(fileName).toBe("rule-usage-removed-rules-p1-2026-12-12.csv");
+      const lines = body.split("\r\n").filter(Boolean);
+      expect(lines[0]).toBe("Policy id,Rule,Removed from the policy,Last day seen in the logs,Days seen in the logs,Flows counted,History in the ledger");
+      expect(lines[1]).toBe("p1,7 · RULE-SYNTH-OLD,2026-11-20,Last seen in logs 2026-11-10,12 days,\"120,000\",History kept until 2027-12-25");
+      expect(lines[2]).toBe("p1,3 · RULE-SYNTH-UNKNOWN,2026-11-20,Last seen in logs: UNKNOWN,UNKNOWN,UNKNOWN,History kept until UNKNOWN");
+      expect(lines[3]).toBe('p1,NOTE,"5 more removed rules, removed earlier than the rules in this answer",,,,');
+    });
+  });
+});
+
+describe("Held days CSV export", () => {
+  const EXPORT = { name: "Export the held days as CSV" };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("offers the button only when a day is listed, and no file before a click", async () => {
+    const { unmount } = render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect(await screen.findByRole("button", EXPORT)).toBeTruthy();
+    expect(downloadText).not.toHaveBeenCalled();
+    unmount();
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ days: [], daysHeld: 0 }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect(await screen.findByText(/No day is held for this policy yet/)).toBeTruthy();
+    expect(screen.queryByRole("button", EXPORT)).toBeNull();
+  });
+
+  it("hands downloadText the policy id and the UTC day of the click in the file name, and the held days of the answer on screen", async () => {
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ moreDays: 3, daysHeld: 5 }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const button = await screen.findByRole("button", EXPORT);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-13T23:30:00Z"));
+    fireEvent.click(button);
+    expect(downloadText).toHaveBeenCalledTimes(1);
+    const [fileName, body] = vi.mocked(downloadText).mock.calls[0] as [string, string];
+    expect(fileName).toBe("rule-usage-days-p1-2026-12-13.csv");
+    const lines = body.split("\r\n").filter(Boolean);
+    expect(lines[0]).toBe('Policy id,Day,State of the day,Uploads of the day,Rows read,Rows attributed to a rule,Rows with no usable rule identity,Rows whose rule is not in this policy,Gateways covered,"Rows not used, by reason",Rule coverage');
+    expect(lines[1]).toBe("p1,2026-11-20,Correctable,1,120,100,5,7,2,8 rows naming a gateway value with no confirmed alias,UNKNOWN");
+    expect(lines[2]).toBe("p1,2026-11-19,Sealed (no longer correctable),1,120,100,5,7,2,none,UNKNOWN");
+    expect(lines[3]).toBe('p1,NOTE,"3 more days are held, older than the days in this answer",,,,,,,,');
+    expect(getRuleUsageLedger).toHaveBeenCalledTimes(1);
   });
 });

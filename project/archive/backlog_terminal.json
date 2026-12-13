@@ -441,6 +441,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.2 (finding record)",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_uploads_removed_csv",
+      "category": "policy",
+      "title": "Rule usage ledger: the held days table and the removed rules list export as CSV",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 7.4 and 13 (calendar export amendment 2026-12-13 as the pattern)",
+      "note": ""
     }
   ]
 }
