@@ -8,3 +8,8 @@ schedule is UNKNOWN (Check Point with no time reference, an unreadable schedule,
 FortiGate schedule not collected) never matches a clause or its negation. Query fields and the help text only; no migration, gate row
 or device command. Automated validation only, no real-environment claim. ASA and FortiGate rules read UNKNOWN until their schedule
 mappers are on main; the filter then works for them without a change.
+
+2026-12-13: `recurring=true|false` now answers from the schedules' kind, not from the evaluated status, through the same recurrence
+judgement as the Objects list (`PolicyScheduleState.recurring`): a readable recurring schedule on a device whose time zone is not stored
+is YES. UNKNOWN stays for an unreadable or contradictory schedule, an unresolved time object, and a time restriction that was not
+collected (Check Point with no time reference). `schedule`, `expired`, `expiring` and `time` are unchanged.

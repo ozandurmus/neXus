@@ -56,7 +56,7 @@ final class PolicyScheduleState {
      * is inside the 26 h margin, does not make the schedule unreadable: it is judged as if the zone were stored, so the answer
      * never depends on a zone the device did not give.
      */
-    private static Boolean recurring(PolicySchedule s, Instant now) {
+    static Boolean recurring(PolicySchedule s, Instant now) {
         boolean recurring = "recurring".equals(s.kind());
         if (!recurring && !"one-time".equals(s.kind())) return null;
         // A nominal UTC reading: the question is only whether the schedule itself reads, never which zone it is in.

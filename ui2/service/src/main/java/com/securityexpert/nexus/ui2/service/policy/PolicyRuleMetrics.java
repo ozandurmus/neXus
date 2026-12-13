@@ -10,7 +10,9 @@ final class PolicyRuleMetrics {
      * {@code zoneUnknown}: the status is "unknown" only because a schedule's device time zone is not stored (at least one schedule
      * is {@link PolicySchedule#zoneOnlyUnknown}, every other one reads and every object resolved). It is a reason, not a verdict.
      */
-    record Time(String status, List<PolicySchedule> schedules, boolean expiring, boolean zoneUnknown) {}
+    record Time(String status, List<PolicySchedule> schedules, boolean expiring, boolean zoneUnknown, boolean complete) {
+        Time(String status, List<PolicySchedule> schedules, boolean expiring, boolean zoneUnknown) { this(status, schedules, expiring, zoneUnknown, true); }
+    }
     static Time time(Rule rule, Map<String, PolicyObject> objects, Instant now) { return time(rule, objects, now, ""); }
     static Time time(Rule rule, Map<String, PolicyObject> objects, Instant now, String vendor) {
         return time(rule, objects, now, vendor, new int[]{2048});
@@ -27,7 +29,7 @@ final class PolicyRuleMetrics {
         refs.addAll(rule.extras().getOrDefault("schedule", List.of()));
         // A0-FG-5: a FortiGate policy whose schedule was not collected has no default schedule; it is never read as "always".
         boolean scheduleMissing = rule.extras().getOrDefault("fgt-missing-default", List.of()).contains("schedule");
-        if (refs.isEmpty()) return new Time((vendor.equals("CP") || rule.extras().containsKey("time-uncollected") || scheduleMissing) ? "unknown" : "always", List.of(), false, false);
+        if (refs.isEmpty()) return new Time((vendor.equals("CP") || rule.extras().containsKey("time-uncollected") || scheduleMissing) ? "unknown" : "always", List.of(), false, false, !(vendor.equals("CP") || rule.extras().containsKey("time-uncollected") || scheduleMissing));
         List<PolicySchedule> schedules = new ArrayList<>();
         boolean known = true, any = false;
         for (String id : refs) {
@@ -46,7 +48,7 @@ final class PolicyRuleMetrics {
         // The time zone alone explains an "unknown" when no schedule is unreadable for another reason (those keep the incomplete-evidence reading).
         boolean zoneUnknown = status.equals("unknown") && known && schedules.stream().anyMatch(s -> s.zoneOnlyUnknown(now))
                 && schedules.stream().allMatch(s -> !s.status(now).equals("unknown") || s.zoneOnlyUnknown(now));
-        return new Time(status, schedules, expiring, zoneUnknown);
+        return new Time(status, schedules, expiring, zoneUnknown, known);
     }
     /**
      * The instant a rule's time restriction finally closes: the latest stored end among its schedule alternatives (the rule is

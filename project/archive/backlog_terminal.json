@@ -270,6 +270,15 @@
       "priority": "P1",
       "target": "docs/design/CHANGES_ACTOR_AND_DIFF_UX_CARBON_2026_12_02.md",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__rule_query_recurring_kind",
+      "category": "policy",
+      "title": "Rules query: the recurring filter answers from the schedule kind, also with an unknown device time zone",
+      "status": "done",
+      "priority": "P1",
+      "target": "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyScheduleState.java",
+      "note": ""
     }
   ]
 }
