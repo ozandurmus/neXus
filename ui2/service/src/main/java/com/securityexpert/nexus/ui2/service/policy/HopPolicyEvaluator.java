@@ -177,11 +177,15 @@ public final class HopPolicyEvaluator {
     /**
      * The rules the access evaluation left out because every schedule they use is proven expired (PO decision 2026-12-01
      * 08:25, item 8): at most {@link #EXPIRED_LISTED} rows (rule id, number, name), the full {@code total}, and the instant
-     * the schedules were judged at ({@code asOf}, ISO instant). A skipped rule never decides a verdict by itself.
+     * the schedules were judged at ({@code asOf}, ISO instant) with the stated expiring horizon in whole days. A skipped rule never decides a verdict by itself.
      */
-    public record ExpiredSkip(String asOf, int total, List<Map<String, Object>> rules) {
+    public record ExpiredSkip(String asOf, int total, List<Map<String, Object>> rules, Integer expiringHorizonDays) {
         public ExpiredSkip {
             rules = List.copyOf(rules);
+        }
+        /** Without a stated horizon (null: the lookup body carried none). */
+        public ExpiredSkip(String asOf, int total, List<Map<String, Object>> rules) {
+            this(asOf, total, rules, null);
         }
     }
     public static final int EXPIRED_LISTED = PolicyLookup.EXPIRED_LISTED;
@@ -211,6 +215,12 @@ public final class HopPolicyEvaluator {
             Map<String, PolicyObject> scheduleObjects) {
         Objects.requireNonNull(asOf, "asOf");
         return prepare(snapshot, device, binding, workLimit, ExpirySkip.at(asOf), scheduleObjects);
+    }
+    /** As above with the request's expiring horizon (the stored setting) carried by the rows' schedule judgements. */
+    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, Instant asOf,
+            Map<String, PolicyObject> scheduleObjects, java.time.Duration horizon) {
+        Objects.requireNonNull(asOf, "asOf");
+        return prepare(snapshot, device, binding, workLimit, ExpirySkip.at(asOf, horizon), scheduleObjects);
     }
     /** As above with the skip mode named: {@link ExpirySkip#NONE} evaluates every enabled rule (no hidden clock). */
     public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry,
@@ -433,7 +443,8 @@ public final class HopPolicyEvaluator {
     private static ExpiredSkip expiredSkip(Map<String, Object> body) {
         if (!(body.get("schedulesAsOf") instanceof String asOf) || !(body.get("skippedExpiredTotal") instanceof Integer total)) return null;
         var rows = body.get("skippedExpiredRules") instanceof List<?> list ? (List<Map<String, Object>>) list : List.<Map<String, Object>>of();
-        return new ExpiredSkip(asOf, total, rows);
+        Integer horizonDays = body.get("expiringHorizonDays") instanceof Number n ? n.intValue() : null;
+        return new ExpiredSkip(asOf, total, rows, horizonDays);
     }
 
     private static String reason(String detail) {

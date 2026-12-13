@@ -388,3 +388,13 @@ configured local zone (SV-ASA-13, SV-FG-15).
 | U-12 | FortiOS 7.4: are the predefined `always` / `none` printed by `show`, and can they be edited? | M-9; Q3, Q4 |
 | U-13 | Both: is a policy whose schedule is inactive skipped so the next rule is evaluated? | not used here; lookup / path analysis stay UNKNOWN |
 | U-14 | Cisco ASA `time-range` command-reference entry (C-TR): name rules and usage guidelines, not readable through the fetch tool | the freeze reviewer reads it in a browser and either confirms or adds rows |
+
+## Amendment 2026-12-13 (lookup horizon)
+
+The Policy lookup and the Path analysis hops (which reuse the lookup) judge "expiring" with the stored expiring horizon
+(Administration > Policy schedules, `policy-schedule-settings-set expiring_horizon_days=N`; 1 to 90 days, default 14), the
+same value the rules list, the rules query, hygiene and Where-used use, read once per request; an unreadable setting is the
+14-day default and never fails a read. The lookup answer states it as `expiringHorizonDays` (top level, next to
+`schedulesAsOf`, and on each rule's `scheduleStates` entry); a Path analysis hop states it as `rule_time_expiring_horizon_days`.
+The expired and unknown judgements do not depend on the horizon. Offline log analysis and cutover assessment evaluate historical
+traffic without an instant and carry no horizon. Status line unchanged.

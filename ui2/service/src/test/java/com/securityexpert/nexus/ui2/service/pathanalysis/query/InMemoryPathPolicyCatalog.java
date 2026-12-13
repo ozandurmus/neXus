@@ -17,6 +17,8 @@ public final class InMemoryPathPolicyCatalog implements PathPolicyCatalog {
     public final Map<String, List<PolicyCollectionRepository.TargetBinding>> bindings = new HashMap<>();
     public final Map<String, String> serials = new HashMap<>();
     public final List<String> reads = new ArrayList<>();
+    /** The stored expiring horizon this catalog reports (the 14-day default until a test sets one); reading it is not counted in {@link #reads}. */
+    public java.time.Duration expiringHorizon = com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON;
 
     public InMemoryPathPolicyCatalog add(PolicySnapshot snapshot) {
         snapshots.put(snapshot.metadata().id(), snapshot);
@@ -39,6 +41,11 @@ public final class InMemoryPathPolicyCatalog implements PathPolicyCatalog {
     public List<PolicyCollectionRepository.TargetBinding> bindings(String policyId) {
         reads.add("bindings:" + policyId);
         return bindings.getOrDefault(policyId, List.of());
+    }
+
+    @Override
+    public java.time.Duration expiringHorizon() {
+        return expiringHorizon;
     }
 
     @Override

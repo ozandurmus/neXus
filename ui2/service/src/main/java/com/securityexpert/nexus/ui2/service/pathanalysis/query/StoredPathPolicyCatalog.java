@@ -50,6 +50,11 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     }
 
     @Override
+    public java.time.Duration expiringHorizon() {
+        return policies.expiringHorizon();
+    }
+
+    @Override
     public Optional<String> panSerial(String deviceId) {
         return firewalls.serialOfDevice(deviceId);
     }

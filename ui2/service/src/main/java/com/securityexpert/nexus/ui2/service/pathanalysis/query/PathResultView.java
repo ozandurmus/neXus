@@ -170,6 +170,8 @@ public final class PathResultView {
         m.put("skipped_expired_as_of", h.skippedExpired().map(k -> k.asOf()).orElse(null));
         // The instant the rules' time state was judged at: the one the access evaluation took (null when it ran without one).
         m.put("rule_time_as_of", h.skippedExpired().map(k -> k.asOf()).orElse(null));
+        // The expiring horizon (whole days, the stored setting) the rules' "expiring" flag was judged with.
+        m.put("rule_time_expiring_horizon_days", h.skippedExpired().map(k -> k.expiringHorizonDays()).orElse(null));
         m.put("policy_stale", h.policyStale());
         m.put("policy_collected_at", h.policyCollectedAt().map(Object::toString).orElse(null));
         m.put("own_verdict", h.ownVerdict());

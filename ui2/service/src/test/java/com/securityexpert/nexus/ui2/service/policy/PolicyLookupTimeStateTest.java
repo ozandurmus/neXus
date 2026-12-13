@@ -152,6 +152,63 @@ class PolicyLookupTimeStateTest {
         var out = new ObjectMapper().valueToTree(PolicyPrivacy.mask(planted, "", names, ips));
         assertEquals("unknown", out.path("timeStatus").asText()); assertEquals("UNKNOWN", out.path("timeStatusReason").asText());
     }
+    private static Map<String, Object> runWithHorizon(PolicySnapshot snapshot, int horizonDays) {
+        return PolicyLookup.evaluate(snapshot, QUERY, 250000, AS_OF, null, java.time.Duration.ofDays(horizonDays)).body();
+    }
+    private static Map<?, ?> firstState(Map<?, ?> row) { return (Map<?, ?>) ((List<?>) row.get("scheduleStates")).get(0); }
+
+    @Test void aWiderStoredHorizonMakesARuleEndingInTwentyDaysExpiringAndTheAnswerStatesIt() {
+        for (var snapshot : List.of(cp(time("t1", endsInDays(20, true)), "t1"), pan(time("t1", endsInDays(20, true)), "t1"))) {
+            var body = runWithHorizon(snapshot, 30);
+            var row = undecidable(body);
+            assertEquals(true, row.get("expiring"));
+            assertEquals(30L, firstState(row).get("expiringHorizonDays"));
+            assertEquals(true, firstState(row).get("expiring"));
+            assertEquals(20L, firstState(row).get("daysLeft"));
+            assertEquals(30L, body.get("expiringHorizonDays"));
+            // The default stays 14: the same rule is not expiring when no horizon is passed.
+            var plain = run(snapshot);
+            assertEquals(false, undecidable(plain).get("expiring"));
+            assertEquals(14L, firstState(undecidable(plain)).get("expiringHorizonDays"));
+            assertEquals(14L, plain.get("expiringHorizonDays"));
+        }
+    }
+    @Test void aNarrowerStoredHorizonMakesARuleEndingInFiveDaysNotExpiring() {
+        for (var snapshot : List.of(cp(time("t1", endsInDays(5, true)), "t1"), pan(time("t1", endsInDays(5, true)), "t1"))) {
+            assertEquals(true, undecidable(run(snapshot)).get("expiring"), "inside the default 14 days");
+            var body = runWithHorizon(snapshot, 3);
+            var row = undecidable(body);
+            assertEquals("active", row.get("timeStatus")); assertEquals(false, row.get("expiring"));
+            assertEquals(false, firstState(row).get("expiring")); assertNull(firstState(row).get("daysLeft"));
+            assertEquals(3L, firstState(row).get("expiringHorizonDays"));
+            assertEquals(3L, body.get("expiringHorizonDays"));
+        }
+    }
+    @Test void anExpiredRuleAndAnUnknownScheduleDoNotChangeWithTheHorizon() {
+        var expired = cp(time("t1", endsInDays(-2, true)), "t1");
+        for (int days : new int[] {3, 14, 30}) {
+            var body = runWithHorizon(expired, days);
+            assertEquals(1, body.get("skippedExpiredTotal"));
+            assertEquals("ALLOWED", body.get("verdict"));
+            assertEquals((long) days, body.get("expiringHorizonDays"));
+        }
+        for (int days : new int[] {3, 90}) {
+            var row = undecidable(runWithHorizon(cp(time("t1", PolicySchedule.unknown()), "t1"), days));
+            assertEquals("unknown", row.get("timeStatus")); assertEquals(false, row.get("expiring"));
+            var zoneUnknown = undecidable(runWithHorizon(cp(time("t1", endedHoursBefore(20)), "t1"), days));
+            assertEquals("unknown", zoneUnknown.get("timeStatus")); assertEquals(false, zoneUnknown.get("expiring"));
+        }
+    }
+    @Test void aLookupWithoutAnInstantStatesNoHorizon() {
+        var body = PolicyLookup.evaluate(cp(time("t1", endsInDays(20, true)), "t1"), QUERY, 250000, ExpirySkip.NONE).body();
+        assertFalse(body.containsKey("expiringHorizonDays"));
+    }
+    @Test void theExpirySkipCarriesTheHorizonAndDefaultsToFourteenDays() {
+        assertEquals(java.time.Duration.ofDays(14), ExpirySkip.at(AS_OF).horizon());
+        assertEquals(java.time.Duration.ofDays(14), ExpirySkip.NONE.horizon());
+        assertEquals(java.time.Duration.ofDays(30), ExpirySkip.at(AS_OF, java.time.Duration.ofDays(30)).horizon());
+        assertNotEquals(ExpirySkip.at(AS_OF), ExpirySkip.at(AS_OF, java.time.Duration.ofDays(30)));
+    }
     @Test void anAsaTimeRangeRuleStaysUnknownAndOnlyGainsTheStateOnItsRow() {
         var asa = AsaPolicyEvaluationTest.asa("""
                 access-list ACL-OUT extended deny tcp any host 198.51.100.21 eq 443 time-range TR-OFFICE

@@ -50,6 +50,13 @@ class PolicyLookupControllerTest {
         doThrow(new IllegalStateException()).when(audit).insert(anyString(), anyString(), anyString(), any(), any(), any(), any(), any());
         assertEquals(503, controller.lookup("p1", input, request("actor-c")).getStatusCode().value());
     }
+    @Test void theStoredExpiringHorizonReachesTheLookupAnswer() {
+        snapshot();
+        when(policies.horizon()).thenReturn(java.time.Duration.ofDays(30));
+        assertEquals(30L, ((PolicyResponse) controller.lookup("p1", input, request("actor-a")).getBody()).body().get("expiringHorizonDays"));
+        when(policies.horizon()).thenReturn(java.time.Duration.ofDays(3));
+        assertEquals(3L, ((PolicyResponse) controller.lookup("p1", input, request("actor-a")).getBody()).body().get("expiringHorizonDays"));
+    }
     @Test void aiviewMatchesDisplayedAddressesAndZonesWithoutChangingScopeIdentity() {
         var any = new Cell(List.of("any"), false);
         var rule = new Rule("r1", "synthetic-rule", 1, "RULE-SYNTHETIC", true, new Cell(List.of("host"), false), any, any, any,

@@ -351,6 +351,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.2",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_settings__lookup_horizon",
+      "category": "engineering",
+      "title": "Rule lookup and path analysis judge 'expiring' with the stored expiring horizon and say which horizon they used",
+      "status": "done",
+      "priority": "P1",
+      "target": "V360 policy_schedule_settings header; docs/design/NEXUS_CLI.md policy-schedule-settings rows; PO 2026-12-02 configurable not constant",
+      "note": ""
     }
   ]
 }
