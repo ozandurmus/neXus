@@ -17,6 +17,7 @@ import { StatePanel } from "../../ui-kit/States";
 import { downloadText } from "../../ui-kit/csv";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../../theme/m3Theme";
+import { ROLE_COLORS } from "../../theme/tokens";
 import { LogFindingAcknowledgeDialog } from "./LogFindingAcknowledgeDialog";
 import { LogFindingCards } from "../../shared-domain/LogFindingCards";
 import { deviceExportTitle, deviceFindingsCsv, deviceFindingsFileName } from "../../shared-domain/logFindingsCsv";
@@ -27,8 +28,8 @@ import { LogDeviceTemplates } from "./LogDeviceTemplates";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
-  logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine,
+  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds,
+  logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstIncidentSeverity,
 } from "./logFindingsModel";
 import { cardsOf } from "../../shared-domain/logFindingCardsModel";
 import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
@@ -353,9 +354,19 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
               {`Every finding in the last ${list.days} days is suppressed (${listSplit.suppressed.length}); none is counted in the chip. ${coverageLine(c.summary)}.`}
             </Typography>
           )}
-          {listShown.map((finding) => (
-            <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={refreshAll} clusterMember={clusterMember} mayWrite={mayWrite} />
-          ))}
+          {groupByIncident(listShown).map((members) => {
+            const cards = members.map((finding) => (
+              <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={refreshAll} clusterMember={clusterMember} mayWrite={mayWrite} />
+            ));
+            if (members.length < 2) return cards;
+            return (
+              <Stack key={`incident-${members[0].finding_id}`} spacing={1} data-testid="log-incident-group" data-count={members.length}
+                sx={{ borderLeft: `3px solid ${ROLE_COLORS[severityTone(worstIncidentSeverity(members))].border}`, pl: 1.25 }}>
+                <Typography data-testid="log-incident-header" component="h4" sx={{ fontSize: 13.5, fontWeight: 650 }}>{incidentHeader(members)}</Typography>
+                {cards}
+              </Stack>
+            );
+          })}
           {list.truncated && !selected && <Typography variant="caption">list truncated: narrow with the selection above or the CLI (log-findings)</Typography>}
           {list.truncated && selected && (
             <Typography variant="caption" data-testid="log-findings-list-truncated">

@@ -402,6 +402,68 @@ export function splitSuppressed(findings: readonly LogFinding[]): { readonly ope
   };
 }
 
+/**
+ * The shown findings as ordered incident groups (design 3.4 rule 2, section 9). Findings are grouped by the exact `incident_group`
+ * string the server sent; a finding with an empty or missing group (an older server) is its own group of one and is never put
+ * under "". Two different group ids are never merged. A group sits where its first member sits in the incoming list, and its
+ * members keep their incoming order.
+ */
+export function groupByIncident(findings: readonly LogFinding[]): readonly (readonly LogFinding[])[] {
+  const groups: LogFinding[][] = [];
+  const byId = new Map<string, LogFinding[]>();
+  for (const f of findings) {
+    const id = typeof f.incident_group === "string" ? f.incident_group : "";
+    if (id === "") {
+      groups.push([f]);
+      continue;
+    }
+    const existing = byId.get(id);
+    if (existing) {
+      existing.push(f);
+    } else {
+      const created = [f];
+      byId.set(id, created);
+      groups.push(created);
+    }
+  }
+  return groups;
+}
+
+/** Worst first: CRITICAL, ATTENTION, then a word the panel does not know (UNKNOWN is never hidden behind INFO), then INFO. */
+const INCIDENT_SEVERITY_RANK: Readonly<Record<string, number>> = { CRITICAL: 3, ATTENTION: 2, INFO: 0 };
+const incidentRank = (severity: string) => INCIDENT_SEVERITY_RANK[severity] ?? 1;
+
+/** The worst severity word among the members (an empty list reads UNKNOWN). */
+export function worstIncidentSeverity(members: readonly LogFinding[]): LogFindingSeverity {
+  let worst: LogFindingSeverity | null = null;
+  for (const f of members) {
+    if (worst === null || incidentRank(f.severity) > incidentRank(worst)) worst = f.severity;
+  }
+  return worst ?? "UNKNOWN";
+}
+
+/** "2026-11-24 00:30" from a device-local stamp without a zone; null when it is not that shape. */
+const deviceLocalMinute = (t: string | null | undefined): string | null => {
+  const m = typeof t === "string" ? /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(t) : null;
+  return m ? `${m[1]} ${m[2]}` : null;
+};
+
+/**
+ * The header of a group of two or more findings that are shown now: "Incident: 2 findings, 2026-11-24 00:30 to 2026-11-24 04:54
+ * (device-local), worst severity ATTENTION". N counts the findings in the list as shown, not the incident as stored; the group id
+ * is never printed. When any member's window start or end is not a device-local stamp the window reads UNKNOWN instead of being guessed.
+ */
+export function incidentHeader(members: readonly LogFinding[]): string {
+  const starts = members.map((f) => deviceLocalMinute(f.window_start));
+  const ends = members.map((f) => deviceLocalMinute(f.window_end));
+  // One unreadable bound makes "earliest" and "latest" a guess: the whole window then reads UNKNOWN.
+  const readable = !starts.includes(null) && !ends.includes(null);
+  const window = readable
+    ? `${(starts as string[]).sort()[0]} to ${(ends as string[]).sort().reverse()[0]} (device-local)`
+    : "window UNKNOWN";
+  return `Incident: ${members.length} findings, ${window}, worst severity ${worstIncidentSeverity(members)}`;
+}
+
 /** Says what the number counts: findings in the window that an active suppression holds. */
 export function suppressedCountLine(n: number, days: number): string {
   return `${n} suppressed finding${n === 1 ? "" : "s"} in the last ${days} days: still created and counted by the engine, but not in the chip or the open counts`;

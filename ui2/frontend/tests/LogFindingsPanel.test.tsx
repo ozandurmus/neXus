@@ -957,3 +957,72 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     expect(screen.queryByTestId("log-findings-list-export")).toBeNull();
   });
 });
+
+describe("Log findings list: one incident under one header (design 3.4 rule 2, section 9)", () => {
+  const GROUP = "grp-zq7-incident";
+  const inc = (c: string, over: Partial<LogFinding> = {}) => finding({ finding_id: c.repeat(32), incident_group: GROUP, ...over });
+  const attention = () => inc("a", { window_start: "2026-11-24T00:30:00", window_end: "2026-11-24T04:54:00" });
+  const critical = () => inc("b", { marker_id: "hw.mce", key_token: "", severity: "CRITICAL", severity_rule: "ANY_UE", window_start: "2026-11-24T02:10:00", window_end: "2026-11-24T06:20:00" });
+  const order = () => Array.from(document.querySelectorAll("[data-finding]")).map((e) => e.getAttribute("data-finding"));
+
+  it("shows two findings of one group under one header with the earliest start, the latest end and the worse severity; the id is never shown", async () => {
+    stub(findings([attention(), critical()]), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    const headers = screen.getAllByTestId("log-incident-header");
+    expect(headers).toHaveLength(1);
+    expect(headers[0].textContent).toBe("Incident: 2 findings, 2026-11-24 00:30 to 2026-11-24 06:20 (device-local), worst severity CRITICAL");
+    const group = screen.getByTestId("log-incident-group");
+    expect(group.querySelectorAll("[data-finding]")).toHaveLength(2);
+    expect(document.body.innerHTML).not.toContain(GROUP);
+    expect(document.body.textContent).not.toMatch(/whole incident/);
+  });
+
+  it("renders a lone finding exactly as before, with no header, and keeps a different group separate", async () => {
+    stub(findings([attention(), finding({ finding_id: "c".repeat(32), incident_group: "grp-other" })]), coverage(4, 4));
+    view();
+    await screen.findAllByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.queryByTestId("log-incident-header")).toBeNull();
+    expect(screen.queryByTestId("log-incident-group")).toBeNull();
+    expect(order()).toHaveLength(2);
+  });
+
+  it("never groups findings with an empty or missing group id (an older server)", async () => {
+    const { incident_group: omitted, ...rest } = { ...attention(), finding_id: "d".repeat(32) };
+    void omitted;
+    const missing = rest as unknown as LogFinding;
+    stub(findings([{ ...attention(), incident_group: "" }, { ...critical(), incident_group: "" }, missing]), coverage(4, 4));
+    view();
+    await screen.findAllByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.queryByTestId("log-incident-header")).toBeNull();
+    expect(order()).toHaveLength(3);
+  });
+
+  it("counts only the findings shown: a member hidden by the suppressed toggle leaves a single card without a header, and showing it brings the header back", async () => {
+    stub(findings([attention(), { ...critical(), review_state: "SUPPRESSED" }]), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.queryByTestId("log-incident-header")).toBeNull();
+    expect(order()).toEqual(["a".repeat(32)]);
+    fireEvent.click(screen.getByRole("button", { name: "Show suppressed" }));
+    expect((await screen.findByTestId("log-incident-header")).textContent).toContain("Incident: 2 findings");
+    fireEvent.click(screen.getByRole("button", { name: "Hide suppressed" }));
+    await waitFor(() => expect(screen.queryByTestId("log-incident-header")).toBeNull());
+  });
+
+  it("keeps the CSV rows and their order as the list came, although the cards of one group sit together", async () => {
+    const lone = finding({ finding_id: "c".repeat(32), incident_group: "grp-other", marker_id: "kern.oops", key_token: "" });
+    stub(findings([attention(), lone, critical()]), coverage(4, 4));
+    view();
+    await screen.findByTestId("log-incident-header");
+    expect(order()).toEqual(["a".repeat(32), "b".repeat(32), "c".repeat(32)]);
+    fireEvent.click(screen.getByTestId("log-findings-list-export"));
+    const text = String(vi.mocked(downloadText).mock.calls[0][1]);
+    const at = (c: string) => text.indexOf(c.repeat(32));
+    expect(at("a")).toBeGreaterThan(-1);
+    expect(at("a")).toBeLessThan(at("c"));
+    expect(at("c")).toBeLessThan(at("b"));
+    expect(text.trim().split("\r\n")).toHaveLength(4);
+    expect(text).not.toContain(GROUP);
+  });
+});

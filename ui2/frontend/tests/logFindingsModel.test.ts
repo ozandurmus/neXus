@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipCaption, chipCoverageText, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
+  chipCaption, chipCoverageText, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
@@ -469,5 +469,43 @@ describe("Devices log filter", () => {
     expect(logCsvCells({ device_id: "x", vendor_hint: "palo_alto" }, new Map())).toEqual(["UNKNOWN", "", "UNKNOWN", "UNKNOWN", "UNKNOWN", ""]);
     expect(logCsvCells({ device_id: "u" }, new Map([["u", unknown]]))[2]).toBe("UNKNOWN");
     expect(LOG_CSV_HEADERS).toHaveLength(6);
+  });
+});
+
+describe("incident groups (design 3.4 rule 2, section 9)", () => {
+  const ids = (groups: readonly (readonly LogFinding[])[]) => groups.map((g) => g.map((x) => x.finding_id));
+  const at = (c: string, over: Partial<LogFinding> = {}) => finding({ finding_id: c.repeat(32), ...over });
+
+  it("groups by the stored group id: a group sits at its first member and members keep their order", () => {
+    const list = [at("a", { incident_group: "g1" }), at("b", { incident_group: "g2" }), at("c", { incident_group: "g1" }), at("d", { incident_group: "g1" })];
+    expect(ids(groupByIncident(list))).toEqual([["a", "c", "d"].map((c) => c.repeat(32)), ["b".repeat(32)]]);
+  });
+
+  it("never merges two different ids, even when they look alike", () => {
+    const groups = groupByIncident([at("a", { incident_group: "0123456789abcdef" }), at("b", { incident_group: "0123456789ABCDEF" }), at("c", { incident_group: "0123456789abcdef " })]);
+    expect(groups.map((g) => g.length)).toEqual([1, 1, 1]);
+  });
+
+  it("makes a finding with an empty or missing id its own group, and never groups under the empty string", () => {
+    const missing = at("c");
+    delete (missing as { incident_group?: string }).incident_group;
+    const groups = groupByIncident([at("a", { incident_group: "" }), at("b", { incident_group: "" }), missing, at("d", { incident_group: "" })]);
+    expect(groups.map((g) => g.length)).toEqual([1, 1, 1, 1]);
+    expect(groupByIncident([])).toEqual([]);
+  });
+
+  it("words the header with the count shown, the earliest start, the latest end and the worst severity, never the id", () => {
+    const early = at("a", { incident_group: "g-secret", severity: "ATTENTION", window_start: "2026-11-24T00:30:00", window_end: "2026-11-24T04:54:00" });
+    const late = at("b", { incident_group: "g-secret", severity: "CRITICAL", window_start: "2026-11-24T02:10:00", window_end: "2026-11-24T06:20:00" });
+    const text = incidentHeader([late, early]);
+    expect(text).toBe("Incident: 2 findings, 2026-11-24 00:30 to 2026-11-24 06:20 (device-local), worst severity CRITICAL");
+    expect(text).not.toContain("g-secret");
+  });
+
+  it("reads the worst severity with UNKNOWN above INFO, and a window it cannot read as UNKNOWN", () => {
+    expect(worstIncidentSeverity([at("a", { severity: "INFO" }), at("b", { severity: "UNKNOWN" })])).toBe("UNKNOWN");
+    expect(worstIncidentSeverity([at("a", { severity: "UNKNOWN" }), at("b", { severity: "ATTENTION" })])).toBe("ATTENTION");
+    expect(worstIncidentSeverity([])).toBe("UNKNOWN");
+    expect(incidentHeader([at("a", { window_start: "" }), at("b", { window_end: "x" })])).toContain("window UNKNOWN");
   });
 });
