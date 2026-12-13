@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { listPolicies, type PolicyMetadata, type PolicyTarget } from "../../auth/adminApi";
+import { listPolicies, listPolicySources, type PolicyMetadata, type PolicyTarget } from "../../auth/adminApi";
 import { PRODUCT_NAME } from "../../brand/product";
 import { M3Tabs } from "../../ui-kit/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
@@ -11,6 +11,7 @@ import { ChangeFeedPanel } from "./ChangeFeedPanel";
 import { PolicyChangesTab } from "./PolicyChangesTab";
 import { PolicyInstallMonitoringPanel } from "./PolicyInstallMonitoringPanel";
 import { policyFailureText } from "./PolicyRuleViewer";
+import { sourceOutcomesOf, UNREAD_SOURCE_OUTCOMES, type SourceOutcomes } from "./policyCollectionOutcome";
 
 /**
  * Changes and install (module structure step 8b; UI review 2026-11-05, C3; Fable on section 2.2): "what changed, and what is
@@ -53,12 +54,15 @@ export function ChangesScreen() {
 
 /** The stored rule history needs the policy catalog and the gateways, which the Policy screen used to pass down. */
 function PolicyRevisions({ policyId }: { policyId: string }) {
-  const [catalog, setCatalog] = useState<{ policies: PolicyMetadata[]; devices: PolicyTarget[] } | null>(null);
+  const [catalog, setCatalog] = useState<{ policies: PolicyMetadata[]; devices: PolicyTarget[]; outcomes: SourceOutcomes } | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
   useEffect(() => {
     let active = true;
-    listPolicies()
-      .then((result) => { if (active) setCatalog({ policies: result.policies ?? [], devices: result.devices ?? [] }); })
+    // One extra read: how the newest collection of each source ended. A failed or malformed read is not an answer: every outcome stays UNKNOWN.
+    const outcomes = listPolicySources()
+      .then((result) => Array.isArray(result?.sources) ? sourceOutcomesOf(result.sources) : UNREAD_SOURCE_OUTCOMES, () => UNREAD_SOURCE_OUTCOMES);
+    Promise.all([listPolicies(), outcomes])
+      .then(([result, sourceOutcomes]) => { if (active) setCatalog({ policies: result.policies ?? [], devices: result.devices ?? [], outcomes: sourceOutcomes }); })
       .catch((error) => { if (active) setFailure(error); });
     return () => { active = false; };
   }, []);
@@ -69,7 +73,7 @@ function PolicyRevisions({ policyId }: { policyId: string }) {
   }
   if (!catalog) return <StatePanel variant="empty" title="Reading the stored policies…" announce="status" />;
   return (
-    <PolicyChangesTab policyId={policyId} policies={catalog.policies} devices={catalog.devices}
+    <PolicyChangesTab policyId={policyId} policies={catalog.policies} devices={catalog.devices} sourceOutcomes={catalog.outcomes}
       openRule={(policy, rule) => navigateTo(`?screen=policy&policy_id=${encodeURIComponent(policy)}&rule=${encodeURIComponent(rule)}`)} />
   );
 }

@@ -261,6 +261,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 3.4 rule 2 and section 9",
       "note": ""
+    },
+    {
+      "id": "change_tracking__changes_tab_last_collection_outcome",
+      "category": "policy",
+      "title": "Policy rule revisions: Collections in scope names the last collection outcome (completed, partial, failed) of each policy's source",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/CHANGES_ACTOR_AND_DIFF_UX_CARBON_2026_12_02.md",
+      "note": ""
     }
   ]
 }
