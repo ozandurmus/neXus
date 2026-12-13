@@ -26,6 +26,9 @@ export const RUN_STEPS = ["Pre-checks", "Switch", "Roles confirmed", "Post-check
 export const FGT_RUN_STEPS = ["Pre-checks", "Fail over", "Confirm new roles", "Post-checks"] as const;
 const FGT_ACTIVE_SENTENCE = ["Failing over - running the pre-checks", "Failing over - sending the switch to the primary",
   "Failing over - waiting for the former secondary to become primary", "Failing over - checking the cluster after the switch"];
+/** Amendment A1 sections 7 and 8: a finished FortiGate run has no return step; failing back is a new failover. Words only, no device number. */
+const FGT_FAILBACK_NOTE = "The former primary stays secondary and nothing moves back by itself. Failing back is a new failover on the new primary, "
+  + "through a new request and approval. It becomes possible once the new secondary's HA uptime is above the margin (300 s by default).";
 /** A FortiGate two-member pair (Amendment A1): the confirmation needs both members' own words. */
 const FGT_PAIR_CONFIRMING = "Failing over - waiting for the former secondary to answer as primary on its own address and the former primary to agree";
 /**
@@ -142,6 +145,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
     {done && <Box data-run-outcome="verified" sx={{ p: 1.5, borderRadius: 1.5, bgcolor: m3.successContainer, color: m3.onSuccessContainer }}>
       <Typography sx={{ fontWeight: 600 }}>Failover verified{rolesText ? ` · roles now ${rolesText}` : ""}</Typography>
       <Typography variant="body2" data-run-sessions>{passedRequired} of {required.length} required checks passed · {sessionsLine ?? "session continuity not evaluated"}</Typography>
+      {fortigate && unit.masked !== true && <Typography variant="body2" data-testid="fgt-failback-note">{FGT_FAILBACK_NOTE}</Typography>}
     </Box>}
     {!done && <Typography variant="body2" data-run-sessions sx={{ color: m3.onSurfaceVar }}>{sessionsLine ?? "Session continuity: not evaluated"}</Typography>}
     {stopped && <Stack spacing={0.5} data-run-stopped>

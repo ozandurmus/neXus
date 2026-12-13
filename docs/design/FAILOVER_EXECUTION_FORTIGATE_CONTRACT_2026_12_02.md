@@ -295,6 +295,13 @@ No new device command, no schema change, no new unit-reference scheme. Decision 
   primary only, both members confirm, and failing back is a new failover the other way.
 - The member columns of a pair never read "as the primary reports"; the confirming step says it waits for the former
   secondary to answer as primary on its own address and the former primary to agree. Masked (aiview) names only.
+- Amendment 2026-12-13 (screens): the readiness card of a two-member FortiGate unit reads "FortiGate · FGCP active-passive
+  (each member read on its own address)"; the one-member unit keeps "(as the primary reports)". A finished (DONE) FortiGate
+  run, not masked, adds one sentence under "Failover verified": the former primary stays secondary, nothing moves back by
+  itself, and failing back is a new failover on the new primary through a new request and approval, possible once the new
+  secondary's HA uptime is above the margin (300 s by default, a device setting). Words only; no number is read from the
+  device. The readiness check words (checks 5, 8, 11 and the Check Point check 13 wording) are produced under a guarded
+  path and are not changed here. Status line unchanged (FROZEN).
 
 ### A1 §10 — UNKNOWNs
 
