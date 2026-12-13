@@ -425,6 +425,14 @@ no enrolled gateway, no limit set for the unattributable share). The file is mad
 dates and closed words; ROU-L1), never from a raw row, header, mapping or file content, and the file name carries the policy id and
 the UTC day of the export. The CLI verb `rule-usage-ledger-calendar <policyId> [days]` gives the same facts as JSON; no verb is added.
 
+**Amendment 2026-12-13 (ledger exports).** The "Days held by the ledger" table and the "Removed rules" list of the Daily uploads panel each
+have an `Export CSV` button. The days file holds one row per held day in the order of the answer (the day, its state, the upload and row
+counts, the rows not used by reason and the stored rule coverage word), the removed-rules file one row per removed rule (the rule, the day it
+was removed, the last day seen in the logs, the days seen, the flows counted and the day its history is kept until; a value the ledger does not
+hold stays `UNKNOWN`, never 0), and `NOTE` rows say what the answer lacks (more days held, more removed rules, no day held); no removed-rules
+file is offered for an unreadable read or an empty list. Both files are made from the answer on screen only (counts, dates and closed words;
+ROU-L1), never from a raw row, header, mapping, file name or file content, and each file name carries the policy id and the UTC day of the export.
+
 ## 14. Acceptance criteria (proposal)
 
 - `ROU-L1` No ledger table holds a raw row, header, mapping or file content; CHECK constraints and a test prove it.

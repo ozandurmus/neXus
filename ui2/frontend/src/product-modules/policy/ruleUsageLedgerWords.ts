@@ -72,6 +72,8 @@ export const LEDGER_ROW_REASONS: Readonly<Record<string, string>> = {
   ROW_INVALID: "rows that could not be read",
 };
 export const ledgerRowReason = (word: string) => LEDGER_ROW_REASONS[word] ?? word;
+/** The reasons rows were not used, as the Daily uploads screen says them ("8 rows naming ..."); empty when none. */
+export const ledgerReasons = (counts: Record<string, number>) => Object.entries(counts ?? {}).filter(([, n]) => n > 0).map(([word, n]) => `${n} ${ledgerRowReason(word)}`);
 
 /** The columns of the day upload: the first four are the mapping the one-off upload already understands. */
 export const LEDGER_FIELDS = ["rule", "device", "time", "lastTime", "source", "destination", "port", "protocol", "count"] as const;

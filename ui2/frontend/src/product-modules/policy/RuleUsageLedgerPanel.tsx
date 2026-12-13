@@ -5,11 +5,12 @@ import {
   confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, removeRuleUsageLedgerAlias, uploadRuleUsageLedgerDay,
   type PolicyTarget, type RuleUsageLedgerAlias, type RuleUsageLedgerReadiness, type RuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary, type RuleUsageLedgerUpload,
 } from "../../auth/adminApi";
+import { downloadText, toCsv } from "../../ui-kit/csv";
 import { plural } from "../../ui-kit/plural";
 import { m3 } from "../../theme/m3Theme";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, gzipPreviewText, isCsvName, isGzipName, parsePreview } from "./offlineCsv";
 import {
-  LEDGER_DELETE_WORDS, LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, READINESS_COVERED_DAY_NOTE, READINESS_UNKNOWN_WORDS, SUPERSEDE_NOTE, elapsedWords, ledgerLimitSentence, ledgerLimitsCaption, ledgerMappingValid, ledgerOutcomeSentence, ledgerRowReason, previewGateways,
+  LEDGER_DELETE_WORDS, LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, READINESS_COVERED_DAY_NOTE, READINESS_UNKNOWN_WORDS, SUPERSEDE_NOTE, elapsedWords, ledgerLimitSentence, ledgerLimitsCaption, ledgerMappingValid, ledgerOutcomeSentence, ledgerReasons, previewGateways,
   readinessHeadline, readinessWhyNot, sharedGatewayNotes, suggestLedgerMapping, type LedgerField, type LedgerQueueState,
 } from "./ruleUsageLedgerWords";
 import { policyFailureText } from "./PolicyRuleViewer";
@@ -18,9 +19,10 @@ import { RuleUsageLedgerEvidenceControl } from "./RuleUsageLedgerEvidenceControl
 import { RuleUsageLedgerRetentionControl } from "./RuleUsageLedgerRetentionControl";
 import { RuleUsageLedgerValueSets } from "./RuleUsageLedgerValueSets";
 import { RuleUsageLedgerRemovedRules } from "./RuleUsageLedgerRemovedRules";
+import { ruleUsageLedgerDaysCsv, ruleUsageLedgerDaysFileName } from "./ruleUsageLedgerDaysCsv";
 
 type Mapping = Partial<Record<LedgerField, string>>;
-const reasons = (counts: Record<string, number>) => Object.entries(counts).filter(([, n]) => n > 0).map(([word, n]) => `${n} ${ledgerRowReason(word)}`);
+const reasons = ledgerReasons;
 /** The most files one selection takes: a policy enrols at most 200 gateways, and a day is split by gateway. */
 const MAX_QUEUE = 200;
 /** One file of the queue. `headers` and `rows` are the preview only (null when the browser could not preview the file); nothing of the file is kept after the upload. */
@@ -228,6 +230,12 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
       }
     } finally { inFlight.current = false; if (mounted.current) { setBusy(false); setConfirming(null); setRefresh(r => r + 1); } }
   };
+  /** The held days as CSV, made from the summary on screen only; the instant is taken once per click and shared by the file name and the body. */
+  const exportDays = () => {
+    if (!summary) return;
+    const exportedAt = new Date();
+    downloadText(ruleUsageLedgerDaysFileName(policy, exportedAt), toCsv(ruleUsageLedgerDaysCsv(summary, { policyId: policy, exportedAt })));
+  };
   const targetName = (id: string) => targets.find(t => t.deviceId === id)?.name || id;
 
   if (!policy) return null;
@@ -243,6 +251,9 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
     {summary && <>
       <Typography sx={{ mt: 1 }} data-ledger-days-held>{summary.daysHeld === 0 ? "No day is held for this policy yet." : `${plural(summary.daysHeld, "day", "days")} held for this policy`} · rule coverage of the held days: <strong data-ledger-coverage>{summary.coverage}</strong></Typography>
       <RuleUsageLedgerValueSets policy={policy} held={summary.valueSetsHeld} canManage={summary.canManage} onChanged={reread} />
+      {summary.days.length > 0 && <Box sx={{ mt: 1 }}>
+        <Button size="small" variant="outlined" onClick={exportDays} aria-label="Export the held days as CSV" data-ledger-days-export>Export CSV</Button>
+      </Box>}
       {summary.days.length > 0 && <Box sx={{ overflow: "auto" }}>
         <Table size="small" aria-label="Days held by the ledger">
           <TableHead><TableRow>
@@ -269,7 +280,7 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
         </Table>
       </Box>}
       {summary.moreDays > 0 && <Typography variant="body2" data-ledger-more>+{summary.moreDays} more {summary.moreDays === 1 ? "day" : "days"} held, older than the days listed.</Typography>}
-      {summary.removedRules && <RuleUsageLedgerRemovedRules removed={summary.removedRules} />}
+      {summary.removedRules && <RuleUsageLedgerRemovedRules policy={policy} removed={summary.removedRules} />}
       {summary.canConfirmAliases && <Box role="group" aria-label="Gateway aliases" sx={{ mt: 2 }}>
         <Typography variant="subtitle1">Gateway aliases · {plural(summary.aliasCount, "alias", "aliases")} confirmed</Typography>
         <Typography variant="caption" display="block">The log names a gateway by a value of its own. Confirm once which enrolled gateway of this policy that exact value is; rows naming a value with no confirmed alias are counted and never attributed, and cover no gateway.</Typography>
