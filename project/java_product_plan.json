@@ -214,6 +214,7 @@
     "log_detection_tuning__card_thresholds_setting": "java_feature",
     "log_detection_p1_shadow_validation__incident_gap_setting": "java_feature",
     "log_detection_p1_shadow_validation__card_suppression": "java_feature",
+    "log_detection_p1_shadow_validation__timeline_window_clock": "java_feature",
     "log_detection_p1_shadow_validation__expected_window_setting": "java_feature",
     "log_detection_p2__ha_role_history_source": "java_feature",
     "system_log_device_health__thresholds_setting": "java_feature",

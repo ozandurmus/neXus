@@ -22,6 +22,12 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     final List<EventRow> events = new ArrayList<>();
     final Map<String, IndexState> states = new LinkedHashMap<>();
     final Map<String, CoverageRow> coverage = new LinkedHashMap<>();
+    /** The stored chunks' line times (device-local, either may be null); {@link #windowSpans} groups them like the SQL. */
+    final List<ChunkLineTimes> chunkLineTimes = new ArrayList<>();
+    int windowSpanReads;
+
+    record ChunkLineTimes(String deviceId, String sourceKey, String jobId, LocalDateTime first, LocalDateTime last) {
+    }
     final Map<String, FindingRow> findings = new LinkedHashMap<>();
     final Map<String, RunFacts> runs = new HashMap<>();
     /** Configurable device history for chronic tests: key {@code source|marker}. */
@@ -282,6 +288,24 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
                     && e.bucketStart().toLocalDate().equals(day)).map(EventRow::deviceId).distinct().count();
         }
         return prevalence;
+    }
+
+    @Override
+    public List<WindowSpan> windowSpans(String deviceId, LocalDate sinceDay) {
+        windowSpanReads++;
+        Map<String, List<ChunkLineTimes>> groups = new TreeMap<>();
+        for (ChunkLineTimes c : chunkLineTimes) {
+            boolean windowRecorded = coverage.values().stream().anyMatch(v -> v.deviceId().equals(c.deviceId())
+                    && v.sourceKey().equals(c.sourceKey()) && v.jobId().equals(c.jobId()) && !v.windowDay().isBefore(sinceDay));
+            if (c.deviceId().equals(deviceId) && windowRecorded) groups.computeIfAbsent(c.sourceKey() + "|" + c.jobId(), k -> new ArrayList<>()).add(c);
+        }
+        List<WindowSpan> out = new ArrayList<>();
+        for (List<ChunkLineTimes> g : groups.values()) {
+            LocalDateTime first = g.stream().map(ChunkLineTimes::first).filter(java.util.Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
+            LocalDateTime last = g.stream().map(ChunkLineTimes::last).filter(java.util.Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
+            if (first != null && last != null && !last.isBefore(first)) out.add(new WindowSpan(g.get(0).sourceKey(), g.get(0).jobId(), first, last));
+        }
+        return out;
     }
 
     @Override

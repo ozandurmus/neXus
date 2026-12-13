@@ -8,13 +8,14 @@ import { TONE_COLORS } from "../../ui-kit/tone";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { sourceLabel } from "./DeviceLogsPanel";
 import { findingTitle } from "./logFindingsModel";
-import { TIMELINE_DAYS, buildTimeline, serverToday, type TimelineCell, type TimelineLane, type TimelineSource } from "./logFindingsTimelineModel";
+import { TIMELINE_DAYS, buildTimeline, serverToday, type TimelineCell, type TimelineLane, type TimelineSource, type TimelineStretch } from "./logFindingsTimelineModel";
 
 /**
  * Device > Logs > Findings > timeline (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 "Device detail", 7.4, 3.4 rule 1).
  * One lane per device-local day of the last seven, newest first: a 24-hour axis with the findings as bars and the stored
- * kern.boot anchors as markers, and under it the day's coverage windows as cells. A window with no clock position in the
- * answer is a cell of its day, never a stretch of the axis. A day without a coverage row is UNKNOWN. UNKNOWN is a hatch
+ * kern.boot anchors as markers, and under it the day's coverage windows, one sub-row per source: a window with a stored
+ * line-time span is a stretch of the same axis (clipped to the day, drawn on both days across midnight); a window without
+ * one is a cell labelled "clock position UNKNOWN", never placed on the axis. A day without a coverage row is UNKNOWN. UNKNOWN is a hatch
  * and a word, never only a colour; nothing here says a device is healthy. The two answers are the ones the panel already
  * holds: nothing is fetched here. Only a finding bar is clickable: it scrolls to the finding's card.
  */
@@ -51,12 +52,54 @@ function WindowCell({ cell }: { readonly cell: TimelineCell }) {
   );
 }
 
+function WindowStretch({ stretch }: { readonly stretch: TimelineStretch }) {
+  return (
+    <Box
+      data-testid="timeline-window-stretch"
+      data-state={stretch.state}
+      data-evaluated={stretch.evaluated ? "true" : "false"}
+      data-hatched={stretch.evaluated ? "false" : "true"}
+      aria-label={stretch.title}
+      title={stretch.title}
+      style={{
+        left: `${stretch.startPct}%`, width: `${stretch.widthPct}%`, top: 2 + stretch.row * ROW_PX,
+        ...(stretch.evaluated ? {} : { backgroundImage: HATCH }),
+        borderTopLeftRadius: stretch.continuesBefore ? 0 : undefined, borderBottomLeftRadius: stretch.continuesBefore ? 0 : undefined,
+        borderTopRightRadius: stretch.continuesAfter ? 0 : undefined, borderBottomRightRadius: stretch.continuesAfter ? 0 : undefined,
+      }}
+      sx={{
+        position: "absolute", height: ROW_PX - 3, px: 0.5, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis",
+        fontFamily: MONO, fontSize: 11, lineHeight: `${ROW_PX - 5}px`, borderRadius: 0.75, color: m3.onSurface,
+        bgcolor: stretch.evaluated ? m3.scHigh : m3.scLow, border: `1px ${stretch.evaluated ? "solid" : "dashed"} ${m3.outline}`,
+        fontWeight: stretch.evaluated ? 400 : 650,
+      }}
+    >
+      {stretch.text}
+    </Box>
+  );
+}
+
 function SourceRow({ source }: { readonly source: TimelineSource }) {
   return (
-    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }} data-testid="timeline-source-row">
-      <Typography variant="caption" sx={{ color: m3.onSurfaceVar, minWidth: 96 }}>{sourceLabel(source.sourceKey)}</Typography>
-      {source.cells.map((cell) => <WindowCell key={cell.key} cell={cell} />)}
-    </Stack>
+    <Box sx={{ mt: 0.5 }} data-testid="timeline-source-row">
+      <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Typography variant="caption" sx={{ color: m3.onSurfaceVar, minWidth: 96 }}>{sourceLabel(source.sourceKey)}</Typography>
+        {source.cells.length > 0 && (
+          <Typography data-testid="timeline-clock-unknown" variant="caption" sx={{ color: m3.onSurfaceVar, fontWeight: 600 }}>
+            clock position UNKNOWN:
+          </Typography>
+        )}
+        {source.cells.map((cell) => <WindowCell key={cell.key} cell={cell} />)}
+      </Stack>
+      {source.stretches.length > 0 && (
+        <Box
+          data-testid="timeline-source-track"
+          sx={{ position: "relative", mt: 0.25, height: source.stretchRows * ROW_PX + 4, border: `1px solid ${m3.outlineVar}`, borderRadius: 1, bgcolor: m3.scLow }}
+        >
+          {source.stretches.map((stretch) => <WindowStretch key={stretch.key} stretch={stretch} />)}
+        </Box>
+      )}
+    </Box>
   );
 }
 
@@ -165,7 +208,7 @@ function Lane({ lane }: { readonly lane: TimelineLane }) {
         </Box>
         {lane.sources.length > 0 && (
           <Typography data-testid="timeline-coverage-divider" variant="caption" sx={{ display: "block", mt: 0.75, pt: 0.5, borderTop: `1px dashed ${m3.outline}`, color: m3.onSurfaceVar, fontWeight: 600 }}>
-            Coverage windows (no clock position)
+            Coverage windows (a stretch is the span of the window's stored lines; a cell has no clock position)
           </Typography>
         )}
         {lane.analysedSources.map((s) => <SourceRow key={s.sourceKey} source={s} />)}
@@ -190,7 +233,7 @@ export function LogFindingsTimeline({ findings, coverage, today }: LogFindingsTi
     <Box data-testid="log-findings-timeline">
       <Typography component="h4" sx={{ fontSize: 14, fontWeight: 650 }}>{`Timeline: last ${TIMELINE_DAYS} days`}</Typography>
       <Typography data-testid="timeline-caption" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
-        {`Day lanes, newest first; ${basis}. Bars are findings, vertical markers are boots, cells are the day's coverage windows (they carry no clock position); hatched cells and lanes are UNKNOWN.`}
+        {`Day lanes, newest first; ${basis}. Bars are findings, vertical markers are boots, stretches under a lane are coverage windows at the time span of their stored lines (first to last); cells labelled clock position UNKNOWN are windows without one; hatched cells, stretches and lanes are UNKNOWN.`}
       </Typography>
       {timeline.someUnknown && (
         <Typography data-testid="timeline-unknown-note" variant="caption" sx={{ display: "block", fontWeight: 600 }}>

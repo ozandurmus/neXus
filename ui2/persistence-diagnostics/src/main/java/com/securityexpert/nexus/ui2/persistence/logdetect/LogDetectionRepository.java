@@ -516,6 +516,21 @@ public interface LogDetectionRepository {
 
     List<CoverageRow> coverage(String deviceId, LocalDate sinceDay);
 
+    /**
+     * The time span of the evidence of each collection window of {@code deviceId} whose coverage row is on or after
+     * {@code sinceDay}: per (source, job), the earliest {@code first_line_time} and the latest {@code last_line_time} of the
+     * stored chunks of that device, source and job (device-local, {@code line_time_basis = DEVICE_LOCAL}). One grouped read
+     * for the whole answer. Pruned chunks are included on purpose: pruning removes the stored bytes, the row stays as the
+     * ledger with its line times, and the span says where the window's evidence lay, not whether the bytes are still held.
+     * A window with no chunk, or no chunk with a line time, is absent from the answer (its span is UNKNOWN). The processing
+     * times ({@code collected_at}, {@code evaluated_at}) are never a span.
+     */
+    List<WindowSpan> windowSpans(String deviceId, LocalDate sinceDay);
+
+    /** One window's span: both times are non-null, the first never after the last. */
+    record WindowSpan(String sourceKey, String jobId, LocalDateTime firstLineTime, LocalDateTime lastLineTime) {
+    }
+
     /** The most boot anchors one read returns; the newest are kept when a device has more. */
     int BOOT_ANCHOR_LIMIT = 200;
 

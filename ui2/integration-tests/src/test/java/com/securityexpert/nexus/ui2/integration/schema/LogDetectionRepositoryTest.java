@@ -1039,6 +1039,54 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void windowSpansGroupTheChunkLineTimesPerSourceAndJobAndNeverUseTheCollectionTime() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_window_spans")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            for (String[] w : new String[][] {{"cp_messages", "job-1"}, {"cp_fwd_elg", "job-1"}, {"cp_messages", "job-2"}, {"cp_messages", "job-3"}}) {
+                repository.upsertCoverage(new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CoverageRow(
+                        DEV, w[0], w[1], DAY, "EVALUATED", "LAYER_A_ONLY", 20));
+            }
+            try (var db = fixture.migrateConnection()) {
+                // job-1 of cp_messages: two chunks, one of them pruned (its line times still count: the row stays as the ledger).
+                insertSpanChunk(db, "s-1", "cp_messages", "job-1", 0, "2026-11-24 03:15:00", "2026-11-24 05:00:07", false);
+                insertSpanChunk(db, "s-2", "cp_messages", "job-1", 100, "2026-11-24 01:30:30", "2026-11-24 04:00:00", true);
+                // the same job id on another source does not mix; a collected_at far from the line times proves it is not used.
+                insertSpanChunk(db, "s-3", "cp_fwd_elg", "job-1", 0, "2026-11-24 10:00:00", "2026-11-24 11:00:00", false);
+                // job-2: a chunk without any line time has no span; job-3 has no chunk at all.
+                insertSpanChunk(db, "s-4", "cp_messages", "job-2", 200, null, null, false);
+                // a chunk of another device with the same source and job.
+                audited(db, "insert into system_log_chunk(chunk_id, device_id, source_key, job_id, collected_at, log_day, "
+                        + "file_name_hmac, inode, start_offset, end_offset, bytes, lines, first_line_time, last_line_time, artefact_ref, "
+                        + "wrapped_data_key, plaintext_hmac, ciphertext_bytes) values ('s-5', 'dev-two', 'cp_messages', 'job-1', "
+                        + "timestamptz '2026-11-24 12:00:00+00', date '2026-11-24', '" + HEX + "', '12345', 0, 80, 80, 1, "
+                        + "timestamp '2026-11-24 20:00:00', timestamp '2026-11-24 21:00:00', 'art-s-5', '\\x0102'::bytea, '" + HEX + "', 80)");
+            }
+            var spans = repository.windowSpans(DEV, DAY);
+            assertEquals(2, spans.size(), "job-2 has no line time and job-3 no chunk: neither has a span");
+            var first = spans.stream().filter(sp -> sp.sourceKey().equals("cp_messages") && sp.jobId().equals("job-1")).findFirst().orElseThrow();
+            assertEquals(LocalDateTime.of(2026, 11, 24, 1, 30, 30), first.firstLineTime());
+            assertEquals(LocalDateTime.of(2026, 11, 24, 5, 0, 7), first.lastLineTime());
+            var other = spans.stream().filter(sp -> sp.sourceKey().equals("cp_fwd_elg")).findFirst().orElseThrow();
+            assertEquals(LocalDateTime.of(2026, 11, 24, 10, 0, 0), other.firstLineTime());
+            assertEquals(LocalDateTime.of(2026, 11, 24, 11, 0, 0), other.lastLineTime());
+            assertTrue(repository.windowSpans(DEV, DAY.plusDays(1)).isEmpty(), "a window before sinceDay is not read");
+        }
+    }
+
+    private static void insertSpanChunk(Connection db, String chunkId, String source, String jobId, long startOffset,
+            String firstLine, String lastLine, boolean pruned) throws SQLException {
+        String pruneCols = pruned ? ", now(), 'RETENTION'" : ", null, null";
+        String times = firstLine == null ? "null, null" : "timestamp '" + firstLine + "', timestamp '" + lastLine + "'";
+        audited(db, "insert into system_log_chunk(chunk_id, device_id, source_key, job_id, collected_at, log_day, "
+                + "file_name_hmac, inode, start_offset, end_offset, bytes, lines, first_line_time, last_line_time, artefact_ref, "
+                + "wrapped_data_key, plaintext_hmac, ciphertext_bytes, pruned_at, prune_reason) values ('" + chunkId + "', '" + DEV
+                + "', '" + source + "', '" + jobId + "', timestamptz '2026-11-30 23:00:00+00', date '" + DAY + "', '" + HEX
+                + "', '12345', " + startOffset + ", " + (startOffset + 80) + ", 80, 1, " + times + ", 'art-" + chunkId
+                + "', '\\x0102'::bytea, '" + HEX + "', 80" + pruneCols + ")");
+    }
+
+    @Test
     void pendingChunksOrdersNewestLogDayFirstThenCollectedAtAndChunkIdAndKeepsEveryFilter() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_pending_order")) {
             fixture.runFlyway();

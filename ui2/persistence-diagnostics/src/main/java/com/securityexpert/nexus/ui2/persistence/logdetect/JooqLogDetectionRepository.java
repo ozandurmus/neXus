@@ -649,6 +649,25 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     }
 
     @Override
+    public List<WindowSpan> windowSpans(String deviceId, LocalDate sinceDay) {
+        // One grouped read. Pruned chunks are kept (their row and line times stay as the ledger). Only the chunk line times
+        // are read, never collected_at; a group whose times are not both present, or run backwards, is not a span.
+        return transactions.inTransaction(dsl -> dsl.fetch(
+                "select c.source_key, c.job_id, min(c.first_line_time) as first_time, max(c.last_line_time) as last_time "
+                        + "from system_log_chunk c where c.device_id = {0} and exists (select 1 from log_coverage v "
+                        + "where v.device_id = c.device_id and v.source_key = c.source_key and v.job_id = c.job_id "
+                        + "and v.window_day >= cast({1} as date)) "
+                        + "group by c.source_key, c.job_id order by c.source_key, c.job_id limit 5000",
+                deviceId, sinceDay.toString())
+                .map(r -> new Object[] {r.get("source_key", String.class), r.get("job_id", String.class),
+                        r.get("first_time", LocalDateTime.class), r.get("last_time", LocalDateTime.class)})
+                .stream()
+                .filter(o -> o[2] != null && o[3] != null && !((LocalDateTime) o[3]).isBefore((LocalDateTime) o[2]))
+                .map(o -> new WindowSpan((String) o[0], (String) o[1], (LocalDateTime) o[2], (LocalDateTime) o[3]))
+                .toList());
+    }
+
+    @Override
     public List<LocalDateTime> bootAnchors(String deviceId, LocalDate sinceDay) {
         // The newest BOOT_ANCHOR_LIMIT distinct times, returned oldest first.
         List<LocalDateTime> newestFirst = transactions.inTransaction(dsl -> dsl.fetch(

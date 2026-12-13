@@ -464,11 +464,18 @@ public final class LogFindingReadService {
         List<Map<String, Object>> windows = new ArrayList<>();
         int unparsedShareBp = tuning.current().tuning().unparsedShareBp();
         body.put("unparsed_share_limit_bp", unparsedShareBp);
+        Map<String, LogDetectionRepository.WindowSpan> spans = new java.util.HashMap<>();
+        for (LogDetectionRepository.WindowSpan sp : repository.windowSpans(deviceId, since)) spans.put(sp.sourceKey() + "|" + sp.jobId(), sp);
         for (CoverageRow c : rows) {
             Map<String, Object> w = new LinkedHashMap<>();
             w.put("source_key", c.sourceKey());
             w.put("job_id", c.jobId());
             w.put("window_day", c.windowDay().toString());
+            // The span of the window's evidence (design section 9): null when no chunk of this source and job has a line time.
+            // Never the time the job ran or was analysed.
+            LogDetectionRepository.WindowSpan span = spans.get(c.sourceKey() + "|" + c.jobId());
+            w.put("window_start", span == null ? null : localTime(span.firstLineTime()));
+            w.put("window_end", span == null ? null : localTime(span.lastLineTime()));
             w.put("state", c.state());
             w.put("reason", c.reason());
             w.put("history_days", c.historyDays());
@@ -477,8 +484,15 @@ public final class LogFindingReadService {
             windows.add(w);
         }
         body.put("windows", windows);
+        body.put("windows_counts", "window_start and window_end are the first and last stored line time of the window's chunks "
+                + "(device-local); not the time of collection. A window with no stored line time has no clock position (null).");
         putBootAnchors(body, deviceId, since);
         return Answer.ok(body);
+    }
+
+    /** A device-local time as ISO local date-time to the second, the form {@code boot_anchors} uses. */
+    private static String localTime(java.time.LocalDateTime t) {
+        return t.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME);
     }
 
     /** "More than 5 % of the window's lines could not be read", the percentage being the live operator setting. */

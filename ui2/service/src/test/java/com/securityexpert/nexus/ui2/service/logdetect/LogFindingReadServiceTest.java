@@ -395,6 +395,77 @@ class LogFindingReadServiceTest {
         assertEquals(1, ((List<?>) body.get("windows")).size(), "the existing keys are unchanged");
     }
 
+    private void chunk(String device, String source, String job, LocalDateTime first, LocalDateTime last) {
+        repo.chunkLineTimes.add(new InMemoryLogDetectionRepository.ChunkLineTimes(device, source, job, first, last));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> window(Map<String, Object> body, String source, String job) {
+        for (Object o : (List<?>) body.get("windows")) {
+            Map<String, Object> w = (Map<String, Object>) o;
+            if (w.get("source_key").equals(source) && w.get("job_id").equals(job)) return w;
+        }
+        throw new AssertionError("no window " + source + "/" + job);
+    }
+
+    @Test
+    void aWindowCarriesTheFirstAndLastStoredLineTimeOfItsChunksAndAWindowWithoutChunksCarriesNullKeys() {
+        repo.coverage.put("a", new CoverageRow("FW-TANGO-04", "cp_messages", "job-a", DAY, "EVALUATED", "R", 30));
+        repo.coverage.put("b", new CoverageRow("FW-TANGO-04", "cp_messages", "job-b", DAY, "GAP", "GAP_ROTATED_AWAY", 30));
+        chunk("FW-TANGO-04", "cp_messages", "job-a", LocalDateTime.of(2026, 11, 24, 3, 15, 0), LocalDateTime.of(2026, 11, 24, 5, 0, 7));
+        chunk("FW-TANGO-04", "cp_messages", "job-a", LocalDateTime.of(2026, 11, 24, 1, 30, 30), LocalDateTime.of(2026, 11, 24, 4, 0, 0));
+        var body = service.coverage("FW-TANGO-04").body();
+        var a = window(body, "cp_messages", "job-a");
+        assertEquals("2026-11-24T01:30:30", a.get("window_start"), "the earliest first line time");
+        assertEquals("2026-11-24T05:00:07", a.get("window_end"), "the latest last line time");
+        var b = window(body, "cp_messages", "job-b");
+        assertTrue(b.containsKey("window_start") && b.containsKey("window_end"), "the keys are always present");
+        assertNull(b.get("window_start"));
+        assertNull(b.get("window_end"));
+        assertEquals(1, repo.windowSpanReads, "one grouped read for the whole answer");
+        assertTrue(String.valueOf(body.get("windows_counts")).contains("first and last stored line time of the window's chunks"));
+        assertTrue(String.valueOf(body.get("windows_counts")).contains("not the time of collection"));
+    }
+
+    @Test
+    void windowsOfTwoSourcesOfOneJobAndTwoJobsOfOneSourceDoNotMixTheirSpans() {
+        LocalDateTime d = LocalDateTime.of(2026, 11, 24, 0, 0, 0);
+        repo.coverage.put("1", new CoverageRow("FW-TANGO-04", "cp_messages", "job-1", DAY, "EVALUATED", "R", 30));
+        repo.coverage.put("2", new CoverageRow("FW-TANGO-04", "cp_fwd_elg", "job-1", DAY, "EVALUATED", "R", 30));
+        repo.coverage.put("3", new CoverageRow("FW-TANGO-04", "cp_messages", "job-2", DAY, "EVALUATED", "R", 30));
+        chunk("FW-TANGO-04", "cp_messages", "job-1", d.plusHours(1), d.plusHours(2));
+        chunk("FW-TANGO-04", "cp_fwd_elg", "job-1", d.plusHours(10), d.plusHours(11));
+        chunk("FW-TANGO-04", "cp_messages", "job-2", d.plusHours(20), d.plusHours(21));
+        chunk("FW-BRAVO-02", "cp_messages", "job-1", d.plusHours(5), d.plusHours(6)); // another device with the same job id
+        var body = service.coverage("FW-TANGO-04").body();
+        assertEquals("2026-11-24T01:00:00", window(body, "cp_messages", "job-1").get("window_start"));
+        assertEquals("2026-11-24T02:00:00", window(body, "cp_messages", "job-1").get("window_end"));
+        assertEquals("2026-11-24T10:00:00", window(body, "cp_fwd_elg", "job-1").get("window_start"));
+        assertEquals("2026-11-24T11:00:00", window(body, "cp_fwd_elg", "job-1").get("window_end"));
+        assertEquals("2026-11-24T20:00:00", window(body, "cp_messages", "job-2").get("window_start"));
+        assertEquals("2026-11-24T21:00:00", window(body, "cp_messages", "job-2").get("window_end"));
+    }
+
+    @Test
+    void aWindowWhoseChunksHaveNoLineTimeOrAHalfPairHasNoSpanAndNeverFallsBackToAProcessingTime() {
+        repo.coverage.put("1", new CoverageRow("FW-TANGO-04", "cp_messages", "job-1", DAY, "EVALUATED", "R", 30));
+        repo.coverage.put("2", new CoverageRow("FW-TANGO-04", "cp_messages", "job-2", DAY, "EVALUATED", "R", 30));
+        chunk("FW-TANGO-04", "cp_messages", "job-1", null, null);
+        chunk("FW-TANGO-04", "cp_messages", "job-2", LocalDateTime.of(2026, 11, 24, 3, 0, 0), null);
+        var body = service.coverage("FW-TANGO-04").body();
+        assertNull(window(body, "cp_messages", "job-1").get("window_start"));
+        assertNull(window(body, "cp_messages", "job-1").get("window_end"));
+        assertNull(window(body, "cp_messages", "job-2").get("window_start"), "a span needs both ends");
+        assertNull(window(body, "cp_messages", "job-2").get("window_end"));
+    }
+
+    @Test
+    void aSpanThatRunsBackwardsIsNotASpan() {
+        repo.coverage.put("1", new CoverageRow("FW-TANGO-04", "cp_messages", "job-1", DAY, "EVALUATED", "R", 30));
+        chunk("FW-TANGO-04", "cp_messages", "job-1", LocalDateTime.of(2026, 11, 24, 9, 0, 0), LocalDateTime.of(2026, 11, 24, 8, 0, 0));
+        assertNull(window(service.coverage("FW-TANGO-04").body(), "cp_messages", "job-1").get("window_start"));
+    }
+
     @Test
     void aDeviceWithoutCoverageRowsKeepsTodaysShapePlusEmptyAnchors() {
         var body = service.coverage("FW-TANGO-04").body();
@@ -467,6 +538,7 @@ class LogFindingReadServiceTest {
     @SuppressWarnings("unchecked")
     void theAiviewProjectionPassesTheAnchorsAsWrittenAndTheyCarryOnlyTwoTimestampStrings() {
         windows("FW-TANGO-04", "EVALUATED");
+        chunk("FW-TANGO-04", "cp_messages", "job-FW-TANGO-040", LocalDateTime.of(2026, 11, 23, 1, 0, 0), LocalDateTime.of(2026, 11, 23, 2, 0, 0));
         boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 23, 8, 5, 9));
         var raw = service.coverage("FW-TANGO-04").body();
         byte[] key = new byte[32];
@@ -478,6 +550,12 @@ class LogFindingReadServiceTest {
         Map<String, Object> masked = (Map<String, Object>) advice.maskObject(raw, null);
         assertEquals(raw.keySet(), masked.keySet(), "aiview gets the same closed keys");
         assertEquals(anchors(raw), anchors(masked), "the anchors pass as written");
+        var rawWindow = ((List<Map<String, Object>>) raw.get("windows")).get(0);
+        var maskedWindow = ((List<Map<String, Object>>) masked.get("windows")).get(0);
+        assertEquals("2026-11-23T01:00:00", rawWindow.get("window_start"));
+        assertEquals(rawWindow.get("window_start"), maskedWindow.get("window_start"), "the window times pass as written");
+        assertEquals(rawWindow.get("window_end"), maskedWindow.get("window_end"));
+        assertEquals(raw.get("windows_counts"), masked.get("windows_counts"));
         assertEquals(raw.get("boot_anchors_counts"), masked.get("boot_anchors_counts"));
         assertEquals(raw.get("boot_anchors_truncated"), masked.get("boot_anchors_truncated"));
         for (Map<String, Object> a : anchors(masked)) {
