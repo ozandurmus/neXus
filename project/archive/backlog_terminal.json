@@ -495,6 +495,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 7.4 and 9; DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md outcomes",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s3_report_default",
+      "category": "policy",
+      "title": "Policy Insights S3: POL-01 without unused_days uses the installation unused-days setting and prints it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md section 4 step S3 and section 6 D3",
+      "note": ""
     }
   ]
 }

@@ -60,6 +60,8 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     /** When set, the I10 finding (r-2) carries this stored counter (a non-I9 row must print no schedule end). */
     Map<String, Object> secondCounter;
     int proposalReads;
+    /** The unused days of the latest facts query, to prove which number a report asked the source for (-1: none yet). */
+    int lastFactsDays = -1;
     /** When set, a fifth item (a merge) carries this mergeShape and a target rule. */
     Map<String, Object> mergeShape;
     boolean mergeItem;
@@ -82,6 +84,7 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
 
     @Override
     public Optional<Map<String, Object>> facts(String policyId, int days, Set<String> types, int cap) {
+        lastFactsDays = days;
         if (!POLICY_ID.equals(policyId) || !policyStored) return Optional.empty();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("vendor", "CP");

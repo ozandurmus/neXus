@@ -83,9 +83,9 @@ class ReportMaskingBytesTest {
         ReportFixtures.Data data = new ReportFixtures.Data();
         ReportParameters parameters = "proposal".equals(target)
                 ? ReportParameters.parse(ReportTemplate.POL_01, null, null, null, null, null, null, null, null,
-                        PolicyProposalReportFixture.PROPOSAL_ID, null, null, ReportFixtures.NOW)
+                        PolicyProposalReportFixture.PROPOSAL_ID, null, null, ReportParameters.DEFAULT_UNUSED_DAYS, ReportFixtures.NOW)
                 : ReportParameters.parse(ReportTemplate.POL_01, null, null, null, PolicyProposalReportFixture.POLICY_ID, null,
-                        null, null, null, null, target, null, ReportFixtures.NOW);
+                        null, null, null, null, target, null, ReportParameters.DEFAULT_UNUSED_DAYS, ReportFixtures.NOW);
         ReportDocument masked = ReportFixtures.masker().project(build(parameters, data, false), ProjectionMode.MASKED);
         ReportDocument raw = ReportFixtures.masker().project(build(parameters, data, true), ProjectionMode.RAW);
         for (ReportRenderer renderer : RENDERERS) {

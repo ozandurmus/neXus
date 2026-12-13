@@ -45,6 +45,8 @@ import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 class PolicyProposalReportTest {
 
     private static final Instant NOW = Instant.parse("2026-11-29T12:00:00Z");
+    /** A synthetic installation Unused setting, deliberately not the last-resort default of 180. */
+    private static final int INSTALLATION_DAYS = 120;
     private static final String SECADMIN = "synthetic-secadmin";
     private static final String AIVIEW = "synthetic-aiview";
     private static final String OPERATOR = "synthetic-operator";
@@ -86,12 +88,12 @@ class PolicyProposalReportTest {
 
     private static ReportParameters proposal() {
         return ReportParameters.parse(ReportTemplate.POL_01, null, null, null, null, null, null, null, null,
-                PolicyProposalReportFixture.PROPOSAL_ID, null, null, NOW);
+                PolicyProposalReportFixture.PROPOSAL_ID, null, null, INSTALLATION_DAYS, NOW);
     }
 
     private static ReportParameters queue(String queue, Integer days) {
         return ReportParameters.parse(ReportTemplate.POL_01, null, null, null, PolicyProposalReportFixture.POLICY_ID, null, null,
-                null, null, null, queue, days, NOW);
+                null, null, null, queue, days, INSTALLATION_DAYS, NOW);
     }
 
     private ReportDocument build(ReportParameters p, ReportBuilder.Caller caller) {
@@ -131,17 +133,25 @@ class PolicyProposalReportTest {
     }
 
     @Test
-    void aProposalRunIsOneUuidAndAQueueRunIsAPolicyQueueAndUnusedDaysWithTheDefaultOf180() {
+    void aProposalRunIsOneUuidAndAQueueRunIsAPolicyQueueAndUnusedDaysWithTheInstallationSettingAsDefault() {
         ReportParameters byProposal = proposal();
         assertTrue(byProposal.proposalMode());
         assertEquals(Map.of("proposal_id", PolicyProposalReportFixture.PROPOSAL_ID), byProposal.asMap());
         ReportParameters byQueue = queue("unused", null);
         assertFalse(byQueue.proposalMode());
-        assertEquals(180, byQueue.unusedDays());
-        assertEquals(Map.of("policy_id", PolicyProposalReportFixture.POLICY_ID, "finding_queue", "unused", "unused_days", "180"),
+        assertEquals(INSTALLATION_DAYS, byQueue.unusedDays());
+        assertTrue(byQueue.unusedDaysFromSetting());
+        assertEquals(Map.of("policy_id", PolicyProposalReportFixture.POLICY_ID, "finding_queue", "unused", "unused_days", "120"),
                 byQueue.asMap());
         assertEquals(1, queue("all", 1).unusedDays());
         assertEquals(36500, queue("all", 36500).unusedDays());
+        ReportParameters explicit = queue("unused", 90);
+        assertEquals(90, explicit.unusedDays());
+        assertFalse(explicit.unusedDaysFromSetting());
+        assertEquals("90", explicit.asMap().get("unused_days"));
+        // The installation number is only a default: an unusable one falls back to the last-resort constant, never refuses.
+        assertEquals(ReportParameters.DEFAULT_UNUSED_DAYS, ReportParameters.parse(ReportTemplate.POL_01, null, null, null,
+                PolicyProposalReportFixture.POLICY_ID, null, null, null, null, null, "unused", null, 0, NOW).unusedDays());
         for (String q : ReportParameters.FINDING_QUEUES) assertEquals(q, queue(q, null).findingQueue());
     }
 
@@ -164,22 +174,22 @@ class PolicyProposalReportTest {
         assertCode("INVALID_POLICY_ID", null, "bad\u0007id", "unused", null);
         // No date range, framework, zone matrix or assessment parameter.
         assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
-                ReportTemplate.POL_01, "2026-11-01", null, null, null, null, null, null, null, id, null, null, NOW)).code());
+                ReportTemplate.POL_01, "2026-11-01", null, null, null, null, null, null, null, id, null, null, INSTALLATION_DAYS, NOW)).code());
         assertEquals("INVALID_FRAMEWORK", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
-                ReportTemplate.POL_01, null, null, "CIS", null, null, null, null, null, id, null, null, NOW)).code());
+                ReportTemplate.POL_01, null, null, "CIS", null, null, null, null, null, id, null, null, INSTALLATION_DAYS, NOW)).code());
         assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
-                ReportTemplate.POL_01, null, null, null, null, "GAP", null, null, null, id, null, null, NOW)).code());
+                ReportTemplate.POL_01, null, null, null, null, "GAP", null, null, null, id, null, null, INSTALLATION_DAYS, NOW)).code());
         assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
-                ReportTemplate.POL_01, null, null, null, null, null, true, null, null, id, null, null, NOW)).code());
+                ReportTemplate.POL_01, null, null, null, null, null, true, null, null, id, null, null, INSTALLATION_DAYS, NOW)).code());
         assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
-                ReportTemplate.POL_01, null, null, null, null, null, null, id, null, id, null, null, NOW)).code());
+                ReportTemplate.POL_01, null, null, null, null, null, null, id, null, id, null, null, INSTALLATION_DAYS, NOW)).code());
         assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
-                ReportTemplate.POL_01, null, null, null, null, null, null, null, "ALL", id, null, null, NOW)).code());
+                ReportTemplate.POL_01, null, null, null, null, null, null, null, "ALL", id, null, null, INSTALLATION_DAYS, NOW)).code());
     }
 
     private static void assertCode(String code, String proposalId, String policyId, String queue, Integer days) {
         var e = assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(ReportTemplate.POL_01, null, null, null,
-                policyId, null, null, null, null, proposalId, queue, days, NOW));
+                policyId, null, null, null, null, proposalId, queue, days, INSTALLATION_DAYS, NOW));
         assertEquals(code, e.code(), String.valueOf(proposalId) + "/" + policyId + "/" + queue + "/" + days);
     }
 
@@ -191,7 +201,7 @@ class PolicyProposalReportTest {
                     new Object[] {null, "unused", null}, new Object[] {null, null, 90})) {
                 var e = assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(template, null, null, null, null,
                         null, null, template == ReportTemplate.ACI_01 ? PolicyProposalReportFixture.PROPOSAL_ID : null, null,
-                        (String) extra[0], (String) extra[1], (Integer) extra[2], NOW), template.id());
+                        (String) extra[0], (String) extra[1], (Integer) extra[2], INSTALLATION_DAYS, NOW), template.id());
                 assertEquals("INVALID_PARAMETER", e.code(), template.id());
             }
             if (template == ReportTemplate.ACI_01) continue; // ACI-01 needs its own assessment id (CutoverImpactReportTest)
@@ -199,6 +209,43 @@ class PolicyProposalReportTest {
             assertNull(ReportParameters.parse(template, null, null, null, NOW).findingQueue());
             assertNull(ReportParameters.parse(template, null, null, null, NOW).unusedDays());
         }
+    }
+
+    @Test
+    void theUnusedSentenceNamesTheNumberAndItsOriginInTwoClosedPhrases() {
+        assertEquals("Unused for 120 days (installation setting)", PolicyProposalReportBuilder.unusedSentence(120, true));
+        assertEquals("Unused for 90 days (set for this report)", PolicyProposalReportBuilder.unusedSentence(90, false));
+        // The masked projection carries the same fixed sentence.
+        ReportDocument masked = project(build(queue("unused", null), RAW), ProjectionMode.MASKED);
+        assertEquals("Unused for 120 days (installation setting)", fields(masked, "header").get("Unused threshold"));
+        assertTrue(csv(build(queue("unused", 60), RAW), ProjectionMode.MASKED).contains("Unused for 60 days (set for this report)"));
+    }
+
+    @Test
+    void theRouteResolvesAMissingUnusedDaysToTheInstallationSettingAndAFailedSettingsReadToTheDefault() throws Exception {
+        String body = "{\"template_id\":\"POL-01\",\"projection\":\"RAW\",\"policy_id\":\""
+                + PolicyProposalReportFixture.POLICY_ID + "\",\"finding_queue\":\"unused\"%s}";
+        assertTrue(preview(new ReportsController(service, () -> 45), String.format(body, "")).contains("Unused for 45 days (installation setting)"));
+        assertEquals(45, fx.lastFactsDays);
+        assertTrue(preview(new ReportsController(service, () -> 45), String.format(body, ",\"unused_days\":30"))
+                .contains("Unused for 30 days (set for this report)"));
+        assertEquals(30, fx.lastFactsDays);
+        ReportsController unreadable = new ReportsController(service, () -> {
+            throw new IllegalStateException("settings store unreachable");
+        });
+        assertTrue(preview(unreadable, String.format(body, "")).contains("Unused for 180 days (installation setting)"));
+        assertEquals(180, fx.lastFactsDays);
+        assertTrue(preview(new ReportsController(service), String.format(body, "")).contains("Unused for 180 days (installation setting)"));
+    }
+
+    private String preview(ReportsController controller, String json) throws Exception {
+        var res = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v2/reports/preview")
+                        .requestAttr(com.securityexpert.nexus.ui2.service.security.GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, SECADMIN)
+                        .contentType("application/json").content(json))
+                .andReturn().getResponse();
+        assertEquals(200, res.getStatus(), res.getContentAsString());
+        return res.getContentAsString();
     }
 
     // ------------------------------------------------------------------ the document
@@ -294,11 +341,13 @@ class PolicyProposalReportTest {
         assertEquals("NOT_EVALUABLE", board.get(1).get(6));
         assertEquals("1", fields(doc, "coverage").get("Listed findings graded NOT_EVALUABLE"));
         assertEquals("expired", fields(doc, "header").get("Finding queue"));
-        assertEquals("180", fields(doc, "header").get("Unused window (days)"));
+        assertEquals("Unused for 120 days (installation setting)", fields(doc, "header").get("Unused threshold"));
+        assertEquals(120, fx.lastFactsDays, "the facts query receives the installation number");
         assertTrue(doc.notices().contains(PolicyProposalReportBuilder.HONESTY_RECORDS));
         ReportDocument unused = build(queue("unused", 365), RAW);
         assertEquals(1, ReportFixtures.rows(unused, "change_board").size());
-        assertEquals("365", fields(unused, "header").get("Unused window (days)"));
+        assertEquals("Unused for 365 days (set for this report)", fields(unused, "header").get("Unused threshold"));
+        assertEquals(365, fx.lastFactsDays, "the facts query receives the explicit number");
         assertTrue(ReportFixtures.rows(unused, "change_board").get(0).get(7).contains("hits 0"));
         ReportDocument all = build(queue("all", null), RAW);
         assertEquals(3, ReportFixtures.rows(all, "change_board").size());
@@ -574,7 +623,7 @@ class PolicyProposalReportTest {
     @Test
     void anUnknownProposalOrPolicyIsRefusedByNameBeforeAnyRunExists() {
         ReportParameters unknownProposal = ReportParameters.parse(ReportTemplate.POL_01, null, null, null, null, null, null, null,
-                null, PolicyProposalReportFixture.UNKNOWN_ID, null, null, NOW);
+                null, PolicyProposalReportFixture.UNKNOWN_ID, null, null, INSTALLATION_DAYS, NOW);
         var proposal = assertThrows(ReportService.Refusal.class,
                 () -> submit(SECADMIN, false, unknownProposal, ProjectionMode.MASKED, ReportFormat.CSV));
         assertEquals(404, proposal.status());

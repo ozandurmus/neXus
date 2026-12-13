@@ -6,9 +6,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.IntSupplier;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +25,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.report.ReportRunStore.RunRow;
+import com.securityexpert.nexus.ui2.service.policy.PolicyScheduleSettingsService;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.report.ProjectionMode;
 import com.securityexpert.nexus.ui2.service.report.ReportExecutor;
@@ -49,8 +52,8 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * refuses it on every other template and an unknown id is refused with 404 {@code ASSESSMENT_NOT_FOUND}.</p>
  *
  * <p>POL-01 (Policy Insights cleanup and change proposal; PDF, CSV, XLSX) takes either one {@code proposal_id} or
- * {@code policy_id} with a {@code finding_queue} and an optional {@code unused_days}; {@link ReportParameters} refuses
- * them on every other template and an unknown proposal or policy is refused with 404 {@code PROPOSAL_NOT_FOUND} or
+ * {@code policy_id} with a {@code finding_queue} and an optional {@code unused_days} (omitted: the installation Unused setting, which the report prints with its origin);
+ * {@link ReportParameters} refuses them on every other template and an unknown proposal or policy is refused with 404 {@code PROPOSAL_NOT_FOUND} or
  * {@code POLICY_NOT_FOUND}.</p>
  */
 @RestController
@@ -67,8 +70,22 @@ public final class ReportsController {
 
     private final ReportService service;
 
+    /** The installation Unused threshold a POL-01 request without {@code unused_days} resolves to (PO D3, 2026-12-09). */
+    private final IntSupplier installationUnusedDays;
+
+    @Autowired
+    public ReportsController(ReportService service, PolicyScheduleSettingsService settings) {
+        this(service, settings::unusedDays);
+    }
+
+    /** Without a settings service the last-resort default applies; for wiring that reads no stored setting. */
     public ReportsController(ReportService service) {
+        this(service, () -> ReportParameters.DEFAULT_UNUSED_DAYS);
+    }
+
+    ReportsController(ReportService service, IntSupplier installationUnusedDays) {
         this.service = service;
+        this.installationUnusedDays = installationUnusedDays;
     }
 
     @GetMapping(BASE + "/catalogue")
@@ -265,7 +282,16 @@ public final class ReportsController {
     private ReportParameters parameters(ReportTemplate template, ReportRequest body) {
         return ReportParameters.parse(template, body.from(), body.to(), body.framework(), body.policy_id(), body.outcome(),
                 body.include_blocks_appendix(), body.assessment_id(), body.license_scope(), body.proposal_id(),
-                body.finding_queue(), body.unused_days(), service.now());
+                body.finding_queue(), body.unused_days(), installationUnusedDays(), service.now());
+    }
+
+    /** The cached installation setting; a failed read falls back to the last-resort default, the report still builds. */
+    private int installationUnusedDays() {
+        try {
+            return installationUnusedDays.getAsInt();
+        } catch (RuntimeException unreadable) {
+            return ReportParameters.DEFAULT_UNUSED_DAYS;
+        }
     }
 
     private static ProjectionMode projection(ReportRequest body) {

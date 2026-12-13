@@ -151,6 +151,14 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         }
     }
 
+    /**
+     * The one fixed sentence that states the Unused threshold of a queue run and where the number came from (PO D3,
+     * 2026-12-09): the installation setting when the request named none, otherwise the number set for this report.
+     */
+    public static String unusedSentence(int days, boolean fromSetting) {
+        return "Unused for " + days + " days (" + (fromSetting ? "installation setting" : "set for this report") + ")";
+    }
+
     @Override
     public ReportTemplate template() {
         return ReportTemplate.POL_01;
@@ -172,7 +180,9 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         Map<String, Object> proposal = null;
         String policyId;
         String queue = null;
-        int days = ReportParameters.DEFAULT_UNUSED_DAYS;
+        // A proposal run lists no queue finding, so no unused threshold applies to it; a queue run always carries its
+        // resolved number (request or installation setting, ReportParameters.parse).
+        int days = p.unusedDays() == null ? ReportParameters.DEFAULT_UNUSED_DAYS : p.unusedDays();
         Set<String> types = Set.of();
         int cap = 0;
         if (p.proposalMode()) {
@@ -182,7 +192,6 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         } else {
             policyId = p.policyId();
             queue = p.findingQueue();
-            days = p.unusedDays() == null ? days : p.unusedDays();
             types = QUEUE_TYPES.get(queue);
             cap = MAX_ROWS;
         }
@@ -215,7 +224,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 collected != null && Freshness.stale(collected, now) ? 1 : 0, "policy snapshots");
 
         List<Section> sections = new ArrayList<>();
-        sections.add(headerSection(ctx, proposal, queue, days, f, collected, now));
+        sections.add(headerSection(ctx, proposal, queue, days, p.unusedDaysFromSetting(), f, collected, now));
         sections.add(coverageSection(f, rows, proposal != null, collected, proposal));
         sections.add(summarySection(rows, proposal != null, proposal));
         sections.add(changeBoardSection(rows, total, proposal != null));
@@ -230,8 +239,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
 
     // ---- sections -------------------------------------------------------------------------------------------
 
-    private static Section headerSection(Context ctx, Map<String, Object> proposal, String queue, int days, Facts f,
-            Instant collected, Instant now) {
+    private static Section headerSection(Context ctx, Map<String, Object> proposal, String queue, int days,
+            boolean daysFromSetting, Facts f, Instant collected, Instant now) {
         List<List<Cell>> rows = new ArrayList<>();
         rows.add(kv("Report", Cell.text(proposal != null ? "Stored proposal" : "Queue snapshot: " + QUEUE_LABEL.get(queue))));
         rows.add(kv("Generated at (UTC)", Cell.time(now)));
@@ -265,7 +274,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             rows.add(kv("Change ticket reference", Cell.text(presence(str(proposal, "changeTicketRef")))));
         } else {
             rows.add(kv("Finding queue", Cell.text(queue)));
-            rows.add(kv("Unused window (days)", Cell.text(Integer.toString(days))));
+            rows.add(kv("Unused threshold", Cell.text(unusedSentence(days, daysFromSetting))));
         }
         Table table = new Table("header", "Header and freshness", ReportBuilder.columns("field", "Field", "value", "Value"),
                 rows, "No header.");
