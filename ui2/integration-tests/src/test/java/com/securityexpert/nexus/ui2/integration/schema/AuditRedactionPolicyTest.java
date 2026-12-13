@@ -427,6 +427,8 @@ class AuditRedactionPolicyTest {
             "log_detection_settings.card_ce_threshold", "log_detection_settings.card_io_error_threshold",
             // log_detection_settings (V387): the incident grouping gap, one whole number of minutes, 1 to 240
             "log_detection_settings.incident_gap_minutes",
+            // log_detection_settings (V390): the expected window after a software upgrade or policy install, one whole number of minutes, 1 to 240
+            "log_detection_settings.expected_window_minutes",
             // rou_ledger_settings (V342): the one settings row; two limits (counts), a timestamp and the opaque actor
             // fingerprint of the writer (same classification as log_detection_settings)
             "rou_ledger_settings.settings_id", "rou_ledger_settings.max_rows", "rou_ledger_settings.max_bytes",

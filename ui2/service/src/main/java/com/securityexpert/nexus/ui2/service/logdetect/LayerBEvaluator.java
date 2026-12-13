@@ -41,7 +41,7 @@ import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
  * <p><b>Expected windows</b> (design 4.6, the failover run ledger only): a finding whose whole observed span lies inside a
  * failover run Overwatch ran on this device (a member of the run, by device id) is labelled {@code EXPECTED_WINDOW} and
  * capped at INFO with the rule {@value #EXPECTED_WINDOW_RULE}. The same holds for a finding whose whole span lies within
- * {@link #EXPECTED_WINDOW_AFTER_EVENT} (30 minutes, PO 2026-11-30) after a software version change
+ * {@code expected_window_minutes} (default 30 minutes, PO 2026-11-30; an operator setting) after a software version change
  * ({@value #EXPECTED_WINDOW_UPGRADE_RULE}) or a policy install ({@value #EXPECTED_WINDOW_POLICY_INSTALL_RULE}) on this
  * device; when two kinds cover one finding the failover window wins, then the upgrade, then the policy install. Anything
  * else, and a marker template of S at least 0.8 (a DIMM does not fail because of a failover), is left as it is. The
@@ -85,10 +85,12 @@ public final class LayerBEvaluator {
     /** The design names no margin around a window: none, in one place, so a later decision changes one line. */
     static final Duration EXPECTED_WINDOW_MARGIN = Duration.ZERO;
     /**
-     * How long after a software version change or a policy install a finding is expected (PO 2026-11-30: 30 minutes, one
-     * duration for both events, tunable later here and nowhere else). The window is {@code [event, event + this]}.
+     * The contract default of how long after a software version change or a policy install a finding is expected (PO 2026-11-30:
+     * 30 minutes, one duration for both events). The live value is the operator setting {@code expected_window_minutes}; the
+     * window is {@code [event, event + the setting]}.
      */
-    public static final Duration EXPECTED_WINDOW_AFTER_EVENT = Duration.ofMinutes(30);
+    public static final Duration DEFAULT_EXPECTED_WINDOW_AFTER_EVENT = Duration.ofMinutes(
+            com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning.DEFAULT_EXPECTED_WINDOW_MINUTES);
     /** A marker template of at least this S is never capped by a window (design 4.6). */
     static final double EXPECTED_WINDOW_UNCAPPED_WEIGHT = 0.8;
 
@@ -112,7 +114,7 @@ public final class LayerBEvaluator {
     /**
      * One expected window of a device, in the device-local wall-clock basis of the findings, joined by device id, never by
      * name: a failover run Overwatch ran on a member device ({@code end} is the run's end, or the evaluation time while the
-     * run has no end), or {@link LayerBEvaluator#EXPECTED_WINDOW_AFTER_EVENT} after a software version change or a policy
+     * run has no end), or the {@code expected_window_minutes} setting after a software version change or a policy
      * install ({@code ref} is then an opaque row id of the event, never a file name or a version text).
      */
     public record ExpectedWindow(String deviceId, String runId, LocalDateTime start, LocalDateTime end, Kind kind) {
@@ -145,10 +147,19 @@ public final class LayerBEvaluator {
             this(deviceId, runId, start, end, Kind.FAILOVER_RUN);
         }
 
-        /** The window of {@link LayerBEvaluator#EXPECTED_WINDOW_AFTER_EVENT} after an event; no event time gives no window (null). */
+        /** The window of the contract default (30 minutes) after an event; no event time gives no window (null). */
         public static ExpectedWindow afterEvent(String deviceId, String eventRef, LocalDateTime event, Kind kind) {
-            if (event == null || deviceId == null || kind == null || kind == Kind.FAILOVER_RUN) return null;
-            return new ExpectedWindow(deviceId, eventRef, event, event.plus(EXPECTED_WINDOW_AFTER_EVENT), kind);
+            return afterEvent(deviceId, eventRef, event, kind, DEFAULT_EXPECTED_WINDOW_AFTER_EVENT);
+        }
+
+        /**
+         * The window of {@code after} (the live {@code expected_window_minutes} setting) after an event; no event time, no
+         * length or a length that is not positive gives no window (null). The window is {@code [event, event + after]}, both ends inclusive.
+         */
+        public static ExpectedWindow afterEvent(String deviceId, String eventRef, LocalDateTime event, Kind kind, Duration after) {
+            if (event == null || deviceId == null || kind == null || kind == Kind.FAILOVER_RUN || after == null || after.isNegative()
+                    || after.isZero()) return null;
+            return new ExpectedWindow(deviceId, eventRef, event, event.plus(after), kind);
         }
     }
 

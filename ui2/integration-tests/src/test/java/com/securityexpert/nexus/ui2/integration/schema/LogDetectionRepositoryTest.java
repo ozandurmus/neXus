@@ -407,6 +407,57 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void theExpectedWindowDefaultsToThirtyIsBoundedAuditedByNameAndItsMigrationRunsTwice() throws Exception {
+        Path migration;
+        try (Stream<Path> files = Files.list(Path.of("..", "service", "src", "main", "resources", "db", "migration"))) {
+            migration = files.filter(p -> p.getFileName().toString().endsWith("__log_expected_window_setting.sql"))
+                    .findFirst().orElseThrow();
+        }
+        String sql = Files.readString(migration);
+        try (var fixture = Ui2PostgresFixture.create("log_expected_window")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(30, repository.settings().tuning().expectedWindowMinutes(), "the shipped 30 minutes is the default");
+            assertEquals(java.time.Duration.ofMinutes(30), repository.settings().tuning().expectedWindow());
+            assertFalse(repository.settings().tuning().expectedWindowIsOperatorSet());
+            var written = repository.writeTuning("actor-window", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, 10, 60));
+            assertEquals(60, written.tuning().expectedWindowMinutes());
+            assertEquals(10, written.tuning().incidentGapMinutes(), "the incident gap is a separate column");
+            assertTrue(written.tuning().expectedWindowIsOperatorSet());
+            for (int bad : new int[] {0, 241, -1}) {
+                assertThrows(RuntimeException.class,
+                        () -> repository.writeTuning("actor-window", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, 10, bad)),
+                        "window " + bad);
+            }
+            for (int edge : new int[] {1, 240}) {
+                assertEquals(edge, repository.writeTuning("actor-window",
+                        new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, 10, edge)).tuning().expectedWindowMinutes());
+            }
+            repository.writeTuning("actor-window", new LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 10, 3, 10, 60));
+            assertEquals(60, repository.settings().tuning().expectedWindowMinutes(), "a refused write changes nothing");
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'log_detection_settings' "
+                            + "and actor_fingerprint = 'actor-window' and action_id = 'log_detection_settings_write' "
+                            + "and (after_state->>'expected_window_minutes') = '60'")) {
+                rs.next();
+                assertTrue(rs.getInt(1) >= 1, "the audit row names the new column with the stored number");
+            }
+            try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute(sql);
+                st.execute(sql);
+                try (ResultSet rs = st.executeQuery("select count(*) from information_schema.columns where table_name = 'log_detection_settings' "
+                        + "and column_name = 'expected_window_minutes'")) {
+                    rs.next();
+                    assertEquals(1, rs.getInt(1), "the column is not duplicated by a second run");
+                }
+                db.rollback();
+            }
+            assertEquals(60, repository.settings().tuning().expectedWindowMinutes(), "the rolled-back dry run left the stored number");
+        }
+    }
+
+    @Test
     void theTuningColumnsRefuseValuesOutsideTheirRangeAndAMedianAboveTheP95() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_tuning_checks")) {
             fixture.runFlyway();

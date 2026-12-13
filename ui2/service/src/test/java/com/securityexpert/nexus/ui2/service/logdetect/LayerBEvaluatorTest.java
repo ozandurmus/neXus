@@ -242,8 +242,12 @@ class LayerBEvaluatorTest {
     }
 
     @Test
-    void theWindowAfterAnEventLastsThirtyMinutesFromTheEventInOneConstant() {
-        assertEquals(Duration.ofMinutes(30), LayerBEvaluator.EXPECTED_WINDOW_AFTER_EVENT);
+    void theWindowAfterAnEventLastsTheSettingFromTheEventAndThirtyMinutesByDefault() {
+        assertEquals(Duration.ofMinutes(30), LayerBEvaluator.DEFAULT_EXPECTED_WINDOW_AFTER_EVENT);
+        assertEquals(30, com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning.DEFAULT_EXPECTED_WINDOW_MINUTES);
+        ExpectedWindow sixty = ExpectedWindow.afterEvent("dev-tango", "ref-1", DAY.atTime(2, 0), ExpectedWindow.Kind.UPGRADE,
+                Duration.ofMinutes(60));
+        assertEquals(DAY.atTime(3, 0), sixty.end(), "the live setting is the length");
         ExpectedWindow w = after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0));
         assertEquals(DAY.atTime(2, 0), w.start());
         assertEquals(DAY.atTime(2, 30), w.end());
@@ -286,6 +290,76 @@ class LayerBEvaluatorTest {
         FindingRow edge = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 10), DAY.atTime(2, 30)),
                 List.of(after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0)))), RARE);
         assertEquals("INFO", edge.severity());
+    }
+
+    private static ExpectedWindow after(String device, ExpectedWindow.Kind kind, LocalDateTime event, int minutes) {
+        return ExpectedWindow.afterEvent(device, "ref-1", event, kind, Duration.ofMinutes(minutes));
+    }
+
+    @Test
+    void theExpectedWindowSettingDecidesWhichFindingsAreCappedForAPolicyInstallAndAnUpgrade() {
+        for (var kind : List.of(ExpectedWindow.Kind.POLICY_INSTALL, ExpectedWindow.Kind.UPGRADE)) {
+            LocalDateTime event = DAY.atTime(2, 0);
+            TemplateDay at25 = spanDay(RARE, 0.8, null, DAY.atTime(2, 25), DAY.atTime(2, 28));
+            TemplateDay at40 = spanDay(RARE, 0.8, null, DAY.atTime(2, 40), DAY.atTime(2, 45));
+            // the default of 30: 25 minutes after is capped INFO with the window label, 40 minutes after is a full finding
+            FindingRow inside = only(runShort(at25, List.of(after("dev-tango", kind, event, 30))), RARE);
+            assertEquals("INFO", inside.severity(), kind.name());
+            assertEquals(kind.severityRule(), inside.severityRule());
+            assertTrue(inside.labels().contains("EXPECTED_WINDOW"));
+            FindingRow outside = only(runShort(at40, List.of(after("dev-tango", kind, event, 30))), RARE);
+            assertEquals("ATTENTION", outside.severity(), kind.name());
+            assertFalse(outside.labels().contains("EXPECTED_WINDOW"));
+            // widened to 60 the later one is capped as well; narrowed to 20 the earlier one is not
+            FindingRow widened = only(runShort(at40, List.of(after("dev-tango", kind, event, 60))), RARE);
+            assertEquals("INFO", widened.severity(), kind.name());
+            assertEquals(kind.severityRule(), widened.severityRule());
+            assertTrue(widened.labels().contains("EXPECTED_WINDOW"));
+            FindingRow narrowed = only(runShort(at25, List.of(after("dev-tango", kind, event, 20))), RARE);
+            assertEquals("ATTENTION", narrowed.severity(), kind.name());
+            assertFalse(narrowed.labels().contains("EXPECTED_WINDOW"));
+        }
+    }
+
+    @Test
+    void theEndOfTheWindowIsInclusiveAtEveryLengthOfTheSetting() {
+        for (int minutes : new int[] {1, 30, 240}) {
+            LocalDateTime event = DAY.atTime(2, 0);
+            LocalDateTime end = event.plusMinutes(minutes);
+            FindingRow atEnd = only(runShort(spanDay(RARE, 0.8, null, end.minusMinutes(1), end),
+                    List.of(after("dev-tango", ExpectedWindow.Kind.UPGRADE, event, minutes))), RARE);
+            assertEquals("INFO", atEnd.severity(), "a span ending exactly at the end is inside, setting " + minutes);
+            FindingRow pastEnd = only(runShort(spanDay(RARE, 0.8, null, end.minusMinutes(1), end.plusSeconds(1)),
+                    List.of(after("dev-tango", ExpectedWindow.Kind.UPGRADE, event, minutes))), RARE);
+            assertEquals("ATTENTION", pastEnd.severity(), "a span one second past the end sticks out, setting " + minutes);
+        }
+    }
+
+    @Test
+    void aMarkerOfSAtLeast0Point8IsNeverCappedAtAnyLengthOfTheSettingAndAFailoverWindowIgnoresIt() {
+        for (int minutes : new int[] {1, 30, 240}) {
+            for (var kind : List.of(ExpectedWindow.Kind.UPGRADE, ExpectedWindow.Kind.POLICY_INSTALL)) {
+                FindingRow f = only(runShort(spanDay(RARE, 0.8, "hw.edac.ce", DAY.atTime(2, 0), DAY.atTime(2, 1)),
+                        List.of(after("dev-tango", kind, DAY.atTime(2, 0), minutes))), RARE);
+                assertEquals("ATTENTION", f.severity(), kind + " " + minutes);
+                assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+            }
+        }
+        // the failover-run window is the run's own start and end: the setting never lengthens or shortens it
+        ExpectedWindow run = new ExpectedWindow("dev-tango", "run", DAY.atTime(2, 0), DAY.atTime(2, 10));
+        assertEquals(DAY.atTime(2, 10), run.end());
+        FindingRow later = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 20), DAY.atTime(2, 25)), List.of(run)), RARE);
+        assertEquals("ATTENTION", later.severity(), "a finding after the run's end is not expected, whatever the setting");
+        FindingRow during = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 2), DAY.atTime(2, 9)), List.of(run)), RARE);
+        assertEquals("B_EXPECTED_WINDOW_FAILOVER_RUN", during.severityRule());
+    }
+
+    @Test
+    void anEventWindowOfNoLengthIsNoWindow() {
+        assertEquals(null, ExpectedWindow.afterEvent("dev-tango", "ref", DAY.atTime(2, 0), ExpectedWindow.Kind.UPGRADE, Duration.ZERO));
+        assertEquals(null, ExpectedWindow.afterEvent("dev-tango", "ref", DAY.atTime(2, 0), ExpectedWindow.Kind.UPGRADE,
+                Duration.ofMinutes(-5)));
+        assertEquals(null, ExpectedWindow.afterEvent("dev-tango", "ref", DAY.atTime(2, 0), ExpectedWindow.Kind.UPGRADE, null));
     }
 
     @Test
