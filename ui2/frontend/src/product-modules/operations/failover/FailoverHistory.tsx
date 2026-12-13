@@ -6,6 +6,7 @@ import { getCpFailoverRun, type CpFailoverRun, type CpFailoverRunDetail, type Cp
 import { jobOutcomeWord, requestFailure, runStopLabel, statusWord } from "../../../ui-kit/presenters";
 import { m3 } from "../../../theme/m3Theme";
 import { formatStamp } from "../../../ui-kit/time";
+import { runTimesCompact } from "./runTimes";
 import { UNLISTED_STOP_PREFIX } from "../../../ui-kit/failoverStopWords";
 import { FailoverRunView } from "./FailoverRunView";
 import { failoverOutcomeCodeWord } from "./failoverRowModel";
@@ -105,6 +106,7 @@ export function FailoverHistory({ runs, unit }: { runs: readonly CpFailoverRun[]
         <Typography variant="body2" component="time">{run.scheduledFor ? formatStamp(run.scheduledFor) : "Time not recorded"}</Typography>
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{run.kind === "READINESS" ? "Pre-check run" : "Failover"}</Typography>
         <Typography variant="body2" sx={{ fontWeight: 600 }}>{runOutcomeWord(run)}</Typography>
+        <Typography variant="body2" data-history-run-times sx={{ color: m3.onSurfaceVar }}>{runTimesCompact(run)}</Typography>
         {(severity => severity && <Typography variant="body2" data-run-stop-severity={severity.actionNeeded ? "action-needed" : "nothing-sent"}
           sx={{ fontWeight: severity.actionNeeded ? 600 : undefined, color: severity.actionNeeded ? m3.onWarningContainer : m3.onSurfaceVar }}>{severity.text}</Typography>)(runStopSeverity(run))}
         {(text => text && <Typography variant="body2" data-run-resume-short sx={{ color: m3.onSurfaceVar }}>{text}</Typography>)(resumeHistoryShort(run))}

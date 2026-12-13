@@ -135,6 +135,12 @@ export interface CpFailoverRun {
   outcome: string | null; failedCheck: string | null; message: string | null; steps: string[]; kind?: "FAILOVER" | "READINESS";
   mutationPossible?: boolean | null; incidentRef?: string | null; lastConfirmedRoles?: Record<string, string>;
   /**
+   * The server's stored times: startedAt = when the run was released to its job (not when a device command was sent),
+   * finishedAt = when it became DONE or STOPPED, durationSeconds = whole seconds from release to end (null unless both exist
+   * and the end is not before the release). Null or absent = not recorded.
+   */
+  startedAt?: string | null; finishedAt?: string | null; durationSeconds?: number | null;
+  /**
    * Check Point FAILOVER runs: the stored facts of the run's resume, once one exists (the list carries these only; the detail
    * carries the whole block, see {@link CpFailoverRunDetail}).
    */

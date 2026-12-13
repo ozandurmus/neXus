@@ -98,3 +98,26 @@ it.each(["ADMISSION_UNAVAILABLE", "PRECHECK_UNAVAILABLE", "PRE_CONTACT_RECORD_FA
     // The unknown device outcome stays UNKNOWN beside the words: the words never turn it into a pass.
     expect(rows[1][col("May have changed the device")]).toBe("UNKNOWN");
   });
+
+it("appends released_at, finished_at and duration_seconds last, empty when not recorded", () => {
+  expect(FAILOVER_HISTORY_CSV_HEADINGS.slice(-3)).toEqual(["released_at", "finished_at", "duration_seconds"]);
+  expect(FAILOVER_HISTORY_CSV_HEADINGS.slice(0, 4)).toEqual(["Unit", "Vendor", "Run id", "Scheduled for"]);
+  expect(FAILOVER_HISTORY_CSV_HEADINGS.indexOf("Exported at")).toBe(FAILOVER_HISTORY_CSV_HEADINGS.length - 4);
+  const { rows } = build([run(1, { startedAt: "2026-12-01T10:00:00Z", finishedAt: "2026-12-01T10:01:35Z", durationSeconds: 95 }), run(2), run(3, { state: "STOPPED", startedAt: "2026-12-01T10:00:00Z", finishedAt: null, durationSeconds: null })]);
+  expect(rows[1].slice(-3)).toEqual(["2026-12-01T10:00:00Z", "2026-12-01T10:01:35Z", "95"]);
+  expect(rows[2].slice(-3)).toEqual(["", "", ""]);
+  expect(rows[3].slice(-3)).toEqual(["2026-12-01T10:00:00Z", "", ""]);
+  for (const r of rows) expect(r).toHaveLength(FAILOVER_HISTORY_CSV_HEADINGS.length);
+});
+
+it("guards a leading formula character in the new cells and writes the same shape for every vendor", () => {
+  const { rows } = build([run(1, { startedAt: "=1+1", finishedAt: "@x" })]);
+  const text = toCsv(rows);
+  expect(text).toContain("'=1+1");
+  expect(text).toContain("'@x");
+  expect(text).not.toMatch(/(^|,)"?=1\+1/m);
+  for (const vendor of ["fortinet", "palo_alto"] as const) {
+    const out = build([run(2, { startedAt: "2026-12-01T10:00:00Z", finishedAt: "2026-12-01T10:00:07Z", durationSeconds: 7 })], unit({ vendor }));
+    expect(out.rows[1].slice(-3)).toEqual(["2026-12-01T10:00:00Z", "2026-12-01T10:00:07Z", "7"]);
+  }
+});

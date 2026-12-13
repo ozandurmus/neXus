@@ -115,8 +115,16 @@ public final class CpFailoverController {
         m.put("state",r.state()); m.put("step",r.step()); m.put("outcome",r.outcome());
         m.put("failedCheck",r.failedCheck()); m.put("message",r.message());
         m.put("kind",r.kind());
+        // started_at = released to the run's job (not the device command); finished_at = DONE/STOPPED; null = not recorded.
+        m.put("startedAt",r.startedAt()); m.put("finishedAt",r.finishedAt());
+        m.put("durationSeconds",durationSeconds(r.startedAt(),r.finishedAt()));
         m.put("steps","fortinet".equals(r.vendor()) ? FGT_STEPS : List.of("PRECHECK","FAILING_OVER","SWITCHED","POSTCHECK","RETURNING","DONE"));
         return m;
+    }
+    /** Whole seconds from release to end, from the two stored stamps only; null unless both exist and the end is not before the start. */
+    static Long durationSeconds(java.time.Instant startedAt, java.time.Instant finishedAt) {
+        if (startedAt==null || finishedAt==null || finishedAt.isBefore(startedAt)) return null;
+        return java.time.Duration.between(startedAt,finishedAt).getSeconds();
     }
     /** A run of the list: the run view plus {@code mutationPossible} (null = not known); the incident stays in the detail. */
     private static Map<String,Object> listedRun(JooqCpFailoverRepository.Run r) {

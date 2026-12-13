@@ -384,6 +384,23 @@ class FailoverCliParityTest {
     }
 
     @Test
+    @DisplayName("failover-run and failover-runs print the run times of the run view: startedAt, finishedAt, durationSeconds (passed through)")
+    void runShowCarriesTheRunTimes(@TempDir Path home) throws Exception {
+        String run = "{\"runId\":\"" + RUN + "\",\"state\":\"DONE\",\"startedAt\":\"2026-12-01T10:00:00Z\","
+                + "\"finishedAt\":\"2026-12-01T10:01:35Z\",\"durationSeconds\":95}";
+        withServer(home, request -> new Reply(200, request.route().equals("/runs") ? "[" + run + "]" : run), (cli, seen) -> {
+            for (String[] args : List.of(new String[] {"failover-run", RUN}, new String[] {"failover-runs", CLUSTER, UNIT})) {
+                Result result = run(cli, args);
+                assertEquals(0, result.code(), result.err());
+                for (String field : List.of("\"startedAt\":\"2026-12-01T10:00:00Z\"", "\"finishedAt\":\"2026-12-01T10:01:35Z\"",
+                        "\"durationSeconds\":95")) {
+                    assertTrue(result.out().contains(field), field + " missing from: " + result.out());
+                }
+            }
+        });
+    }
+
+    @Test
     @DisplayName("failover-run prints the resume block the run view shows: state, step, outcome, who asked, who approved, when it finished")
     void runShowCarriesTheResumeHistoryFields(@TempDir Path home) throws Exception {
         String block = "{\"runId\":\"" + RUN + "\",\"state\":\"STOPPED\",\"resume\":{\"state\":\"DONE\",\"step\":\"DONE\","

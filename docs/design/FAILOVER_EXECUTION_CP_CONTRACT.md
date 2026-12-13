@@ -204,3 +204,25 @@ ayrı edilebilecek birbiriyle bağımlı asla değiller"). It outranks §10 and 
   names its operation (`FAILOVER` = VS0 run, `FAILOVER_ALL_VIRTUAL_SYSTEMS` = the sequence).
 - Steps of one cluster still never overlap (the step fence); the fleet one-mutation fence is unchanged.
 
+
+## 19. Amendment 2026-12-13 (run times on screen)
+
+Status of this document stays FROZEN. §5 already stores `failover_run.started_at` and `failover_run.finished_at`; no screen
+showed them. This amendment adds no column, no migration, no device command and changes nothing a run does.
+
+- **Fields.** The run view, the run list rows (History) and the failover-run CLI answer `startedAt`, `finishedAt` (UTC
+  instants, or null) and `durationSeconds` (whole seconds, or null). The History CSV appends `released_at`, `finished_at`
+  and `duration_seconds` after its existing columns (empty = not recorded; the formula guard applies to each cell).
+- **What `startedAt` means (proven in `JooqCpFailoverRepository.admit`).** It is written once, when the run is released to
+  its job: the job row is inserted and the step becomes `QUEUED`. It is **not** the moment a device command was sent; a run
+  that waits for the worker has already "started". The screen says "Released", never "Started".
+- **What `finishedAt` means.** It is written when the state becomes `DONE` or `STOPPED` (worker end, refusal, expired window,
+  unknown outcome, stop of a planned run). A run stopped while still `PLANNED` (window expired, authority refused, stopped by
+  the scheduler) was never released: it has `finishedAt` and no `startedAt`.
+- **Duration.** "From release to end; it includes the wait in the queue." `durationSeconds` is the difference of the two
+  stored stamps; it is null unless both exist and the end is not before the release. It is never negative and never computed
+  from a clock (not the server's, not the browser's).
+- **Not recorded.** A stamp that is absent reads "not recorded" for a run that is `DONE` or `STOPPED`; while the run is open
+  an absent end reads "not ended yet" and an absent release reads "not released yet". Absent is never zero and never "now".
+- **Vendors.** Palo Alto and FortiGate runs use this same `failover_run` record (their contracts reuse this skeleton), so
+  their run view, History and CSV carry the same three fields with the same wording. Pre-check (READINESS) runs carry them too.
