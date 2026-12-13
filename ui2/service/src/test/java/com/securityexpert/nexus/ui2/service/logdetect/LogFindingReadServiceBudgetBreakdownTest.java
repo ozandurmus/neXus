@@ -173,8 +173,11 @@ class LogFindingReadServiceBudgetBreakdownTest {
         assertEquals(List.of("A", "B", "C"), layers.stream().map(l -> l.get("layer")).toList());
         assertEquals(10, layers.get(0).get("findings"));
         assertEquals(1, layers.get(1).get("findings"), "one layer B finding, once, although it carries two kinds");
-        assertEquals("NOT_BUILT", layers.get(2).get("state"), "layer C is not built: not 0");
-        assertNull(layers.get(2).get("findings"));
+        // the pool's CE rows (45 lines on an unlabelled slot, device-local days) raise one DIMM card per device-day: five of them
+        assertEquals("COUNTED", layers.get(2).get("state"));
+        assertEquals(5, layers.get(2).get("findings"), "layer C counts derived cards, not findings");
+        assertEquals(List.of(Map.of("card_id", "card.memory.dimm", "name", "DIMM memory errors", "severity", "ATTENTION", "cards", 5)),
+                list(body.get("by_card")));
 
         var severity = list(body.get("by_severity"));
         assertEquals(1, severity.get(0).get("findings"));
@@ -321,5 +324,133 @@ class LogFindingReadServiceBudgetBreakdownTest {
         for (String key : List.of("by_vendor_counts", "by_layer_counts", "by_severity_counts", "by_kind_counts", "fleet_per_day_counts")) {
             assertTrue(body.get(key).toString().contains("findings of ATTENTION or higher (not suppressed)"), key);
         }
+    }
+
+    // ------------------------------------------------------------------ layer C: the derived scenario cards
+
+    private FindingRow cardInput(String device, String marker, String token, long lines, int peak, LocalDate day) {
+        String id = String.format("%032x", ++seq);
+        return new FindingRow(id, device, "cp_messages", "layer-a-severity", "p1-1", "MARKER", marker, token, day, day.atTime(1, 0),
+                day.atTime(3, 0), "ATTENTION", "WEIGHT_AT_LEAST_0_5", 0.8, "PROVISIONAL", lines, peak, 30, 0, 0, 0, 0, false, false,
+                List.of(), "0123456789abcdef", "EVALUATED", List.of(new Pointer("c1", 1, 2)), "logmask-v8", "markers-p1-1", "p1-config-1",
+                "OPEN", null, null, NOW, NOW, null);
+    }
+
+    /** Two DIMM device-days and one disk device-day when {@code lines} is 12; 9 CE lines raise no card, and neither does 2 peak. */
+    private void seedCardInputs(InMemoryLogDetectionRepository r, long lines, int peak) {
+        for (String d : List.of(TANGO, JULIET)) {
+            r.coverage.put(d, new CoverageRow(d, "cp_messages", "job-" + d, DAY, "EVALUATED", "R", 30));
+            r.vendors.put(d, "check_point");
+        }
+        for (FindingRow f : List.of(
+                cardInput(TANGO, "hw.edac.ce", "DIMM_A1", lines, 2, DAY),
+                cardInput(JULIET, "hw.edac.ce", "DIMM_B2", lines, 2, DAY.minusDays(1)),
+                cardInput(TANGO, "io.error", "sda", 4, peak, DAY.minusDays(2)),
+                // outside the 7-day window, inside 14
+                cardInput(JULIET, "hw.edac.ce", "DIMM_B2", lines, 2, DAY.minusDays(10)))) {
+            r.findings.put(f.findingId(), f);
+        }
+    }
+
+    @Test
+    void layerCCountsTheDerivedCardsPerCardIdAndSeverityOverTheWindow() {
+        seedCardInputs(repo, 12, 3);
+        var w7 = service.budget("7").body();
+        var c = list(w7.get("by_layer")).get(2);
+        assertEquals("C", c.get("layer"));
+        assertEquals("COUNTED", c.get("state"));
+        assertEquals(3, c.get("findings"), "two DIMM device-days and one disk device-day in the last 7 days");
+        assertEquals(List.of(
+                Map.of("card_id", "card.disk", "name", "Disk I/O errors or read-only filesystem", "severity", "ATTENTION", "cards", 1),
+                Map.of("card_id", "card.memory.dimm", "name", "DIMM memory errors", "severity", "ATTENTION", "cards", 2)),
+                list(w7.get("by_card")), "sorted by card id then severity");
+        assertEquals(4, list(service.budget("14").body().get("by_layer")).get(2).get("findings"), "the DIMM card ten days ago is inside 14 days");
+        var sentence = w7.get("by_layer_counts").toString();
+        assertTrue(sentence.contains("layer C counts derived scenario cards"));
+        assertTrue(sentence.contains("without a reboot or peer lookup"));
+    }
+
+    @Test
+    void aSuppressedCardIsNotCounted() {
+        seedCardInputs(repo, 12, 3);
+        InMemoryLogSuppressionRepository store = new InMemoryLogSuppressionRepository();
+        store.now = () -> NOW;
+        store.vendors.putAll(repo.vendors);
+        store.create("actor", new SuppressionRow("00000000-0000-0000-0000-0000000000c1", "MARKER", "card.memory.dimm", List.of(TANGO), "known slot",
+                "actor", NOW.minus(Duration.ofDays(1)), NOW.plus(Duration.ofDays(5)), null, null, null));
+        repo.suppressions = store;
+        var withStore = new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC), store).budget("7").body();
+        assertEquals(2, list(withStore.get("by_layer")).get(2).get("findings"), "the TANGO DIMM card is held; JULIET's DIMM card and the disk card stay");
+        assertEquals(List.of("card.disk", "card.memory.dimm"), list(withStore.get("by_card")).stream().map(e -> e.get("card_id")).toList());
+        assertEquals(1, list(withStore.get("by_card")).get(1).get("cards"));
+    }
+
+    @Test
+    void aWindowWithNoCardIsCountedAsZeroWithAnEmptyList() {
+        repo.vendors.put(TANGO, "check_point");
+        covered(TANGO);
+        put(cardInput(TANGO, "hw.edac.ce", "DIMM_A1", 9, 1, DAY)); // 9 CE lines: below the threshold of 10
+        var body = service.budget("28").body();
+        var c = list(body.get("by_layer")).get(2);
+        assertEquals("COUNTED", c.get("state"), "the read succeeded: 0 is a real count here");
+        assertEquals(0, c.get("findings"));
+        assertEquals(List.of(), body.get("by_card"));
+    }
+
+    @Test
+    void aFailedReadIsUnknownWithNoNumberAndNoCardList() {
+        InMemoryLogDetectionRepository failing = new InMemoryLogDetectionRepository() {
+            @Override
+            public List<FindingRow> findingsOfMarkers(java.util.Collection<String> markerIds, LocalDate sinceDay, int limit, int offset) {
+                throw new IllegalStateException("synthetic read failure");
+            }
+        };
+        failing.vendors.put(TANGO, "check_point");
+        failing.coverage.put(TANGO, new CoverageRow(TANGO, "cp_messages", "job-" + TANGO, DAY, "EVALUATED", "R", 30));
+        var body = new LogFindingReadService(failing, Clock.fixed(NOW, ZoneOffset.UTC)).budget("28").body();
+        var c = list(body.get("by_layer")).get(2);
+        assertEquals("UNKNOWN", c.get("state"));
+        assertNull(c.get("findings"), "UNKNOWN is never 0");
+        assertFalse(body.containsKey("by_card"));
+        assertEquals(true, body.get("evaluable"), "the three counters do not depend on the card read");
+        assertEquals("COUNTED", list(body.get("by_layer")).get(0).get("state"));
+    }
+
+    @Test
+    void reachingThePageBoundIsPartialAndSaysAtLeast() {
+        InMemoryLogDetectionRepository full = new InMemoryLogDetectionRepository() {
+            @Override
+            public List<FindingRow> findingsOfMarkers(java.util.Collection<String> markerIds, LocalDate sinceDay, int limit, int offset) {
+                FindingRow one = cardInput(TANGO, "io.error", "sda", 4, 3, DAY);
+                return java.util.Collections.nCopies(limit, one);
+            }
+        };
+        full.vendors.put(TANGO, "check_point");
+        full.coverage.put(TANGO, new CoverageRow(TANGO, "cp_messages", "job-" + TANGO, DAY, "EVALUATED", "R", 30));
+        var body = new LogFindingReadService(full, Clock.fixed(NOW, ZoneOffset.UTC)).budget("28").body();
+        var c = list(body.get("by_layer")).get(2);
+        assertEquals("PARTIAL", c.get("state"));
+        assertEquals(1, c.get("findings"), "the cards counted so far: at least 1");
+        assertEquals(1, list(body.get("by_card")).size());
+        assertTrue(body.get("by_layer_counts").toString().contains("at least"));
+    }
+
+    @Test
+    void theCardCountsChangeNoFindingTotalNoBudgetCounterAndNotWithinBudget() {
+        InMemoryLogDetectionRepository withCards = new InMemoryLogDetectionRepository();
+        InMemoryLogDetectionRepository noCards = new InMemoryLogDetectionRepository();
+        seedCardInputs(withCards, 12, 3);
+        seedCardInputs(noCards, 9, 2);
+        var a = new LogFindingReadService(withCards, Clock.fixed(NOW, ZoneOffset.UTC)).budget("28").body();
+        var b = new LogFindingReadService(noCards, Clock.fixed(NOW, ZoneOffset.UTC)).budget("28").body();
+        assertEquals(0, list(b.get("by_layer")).get(2).get("findings"));
+        assertEquals(4, list(a.get("by_layer")).get(2).get("findings"));
+        for (String key : List.of("median_device_week", "p95_device_week", "max_fleet_day", "critical_total", "devices_with_coverage",
+                "within_budget", "evaluable", "breakdown_findings", "by_vendor", "by_severity", "by_kind", "fleet_per_day", "days_over_budget",
+                "budget")) {
+            assertEquals(b.get(key), a.get(key), key);
+        }
+        assertEquals(list(b.get("by_layer")).subList(0, 2), list(a.get("by_layer")).subList(0, 2), "layers A and B read as before");
+        assertEquals(4, a.get("breakdown_findings"), "the four stored findings, not the cards");
     }
 }

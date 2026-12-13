@@ -8,7 +8,7 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
 import { StatusChip } from "../../../ui-kit/M3Widgets";
-import type { LogAlertBudgetAnswer, LogBudgetSpread, LogBudgetVendor } from "./logBudgetApi";
+import type { LogAlertBudgetAnswer, LogBudgetCardCount, LogBudgetLayer, LogBudgetSpread, LogBudgetVendor } from "./logBudgetApi";
 
 /** Words for the states the server may answer; a vendor or layer that cannot be counted is never shown as 0. */
 const NOT_EVALUABLE = "NOT_EVALUABLE";
@@ -20,6 +20,30 @@ function sentence(text: string): string {
 
 function num(value: number | null | undefined): string {
   return value === null || value === undefined ? NOT_EVALUABLE : String(value);
+}
+
+/** Most card ids listed under the layer line; the rest print as "+N more". */
+const CARD_LINES_CAP = 10;
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** A layer's count: layer C counts cards (never 0 when it could not be read); layers A and B count findings. */
+function layerText(l: LogBudgetLayer): string {
+  if (l.layer === "C" && typeof l.findings === "number") {
+    if (l.state === "COUNTED") return plural(l.findings, "card");
+    if (l.state === "PARTIAL") return `at least ${plural(l.findings, "card")} (read limit reached)`;
+  }
+  return l.findings === null || l.findings === undefined ? l.state : String(l.findings);
+}
+
+/** One line per card id, its severities in the order the server sent them: "card.memory.dimm: 3 ATTENTION, 1 CRITICAL". */
+function cardLines(byCard: readonly LogBudgetCardCount[], partial: boolean): { readonly lines: string[]; readonly more: number } {
+  const grouped = new Map<string, string[]>();
+  for (const c of byCard) grouped.set(c.card_id, [...(grouped.get(c.card_id) ?? []), `${partial ? "at least " : ""}${c.cards} ${c.severity}`]);
+  const all = Array.from(grouped, ([id, parts]) => `${id}: ${parts.join(", ")}`);
+  return { lines: all.slice(0, CARD_LINES_CAP), more: Math.max(0, all.length - CARD_LINES_CAP) };
 }
 
 function spreadCells(spread: LogBudgetSpread | undefined) {
@@ -105,6 +129,10 @@ export function LogAlertBudgetBreakdown({ answer }: { readonly answer: LogAlertB
   const limit = answer.budget.fleet_day;
   const other = answer.other_kinds ?? null;
   const kinds = answer.by_kind ?? [];
+  const layerC = (answer.by_layer ?? []).find((l) => l.layer === "C");
+  const cards = layerC && (layerC.state === "COUNTED" || layerC.state === "PARTIAL")
+    ? cardLines(answer.by_card ?? [], layerC.state === "PARTIAL")
+    : { lines: [], more: 0 };
   return (
     <Stack spacing={1.5} data-testid="log-alert-budget-breakdown">
       <Typography variant="subtitle2" component="h4">
@@ -135,11 +163,24 @@ export function LogAlertBudgetBreakdown({ answer }: { readonly answer: LogAlertB
       </Box>
 
       <Typography variant="body2" data-testid="log-alert-budget-layers">
-        {(answer.by_layer ?? []).map((l) => `Layer ${l.layer}: ${l.findings === null || l.findings === undefined ? l.state : l.findings}`).join(" · ")}
+        {(answer.by_layer ?? []).map((l) => `Layer ${l.layer}: ${layerText(l)}`).join(" · ")}
         {answer.by_severity && answer.by_severity.length > 0
           ? ` · ${answer.by_severity.map((s) => `${s.severity}: ${s.findings}`).join(" · ")}`
           : ""}
       </Typography>
+      {(cards.lines.length > 0 || cards.more > 0) && (
+        <Stack component="ul" spacing={0.25} sx={{ listStyle: "none", m: 0, p: 0 }} data-testid="log-alert-budget-cards">
+          {cards.lines.map((line) => (
+            <Typography key={line} component="li" variant="body2" data-testid="log-alert-budget-card-line">{line}</Typography>
+          ))}
+          {cards.more > 0 && (
+            <Typography component="li" variant="body2" color="text.secondary" data-testid="log-alert-budget-cards-more">{`+${cards.more} more`}</Typography>
+          )}
+        </Stack>
+      )}
+      {answer.by_layer_counts && (
+        <Typography variant="caption" color="text.secondary" data-testid="log-alert-budget-layer-counts">{sentence(answer.by_layer_counts)}</Typography>
+      )}
 
       <Stack spacing={0.5}>
         <Typography variant="body2" sx={{ fontWeight: 600 }}>Top finding kinds</Typography>
