@@ -38,6 +38,5 @@ mkdir -p "$W/etc/ssh-host-keys"; cp -a /etc/ssh/ssh_host_* "$W/etc/ssh-host-keys
 cp -a "$K3S/manifests" "$W/k3s/manifests"
 tar -C "$W" -czf - . | age -R /etc/nexus/backup/age-recipient.txt > "$OUT/nexus-platform-$TS.tar.gz.age.part"
 mv "$OUT/nexus-platform-$TS.tar.gz.age.part" "$OUT/nexus-platform-$TS.tar.gz.age"
-# Keep the newest 5 nightly backups (PO 2026-12-14: five days; seven filled the HOST-A root disk).
-ls -1t "$OUT"/nexus-platform-*.tar.gz.age | tail -n +6 | xargs -r rm -f
+ls -1t "$OUT"/nexus-platform-*.tar.gz.age | tail -n +8 | xargs -r rm -f
 echo "backup $OUT/nexus-platform-$TS.tar.gz.age $(du -h "$OUT/nexus-platform-$TS.tar.gz.age" | cut -f1)"
