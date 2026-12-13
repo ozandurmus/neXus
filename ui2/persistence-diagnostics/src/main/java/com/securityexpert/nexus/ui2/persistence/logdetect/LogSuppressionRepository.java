@@ -84,6 +84,13 @@ public interface LogSuppressionRepository {
      */
     int cohortDevices(String vendor, String sourceKey);
 
+    /**
+     * The distinct stored vendor words ({@code devices.vendor_hint}, non-blank) of the devices that have a coverage row of
+     * {@code sourceKey}, each with its count of distinct devices; ordered by vendor word. Devices with no stored vendor are not
+     * counted. Empty when no device with a stored vendor has coverage of the source.
+     */
+    Map<String, Integer> cohortVendors(String sourceKey);
+
     /** For each of the findings that an active suppression holds now: the suppression's reference. Findings not held are absent. */
     Map<String, Reference> referencesFor(Collection<String> findingIds);
 }

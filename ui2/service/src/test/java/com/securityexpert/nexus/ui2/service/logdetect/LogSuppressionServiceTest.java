@@ -311,6 +311,59 @@ class LogSuppressionServiceTest {
         assertEquals("SUPPRESSION_COHORT_INVALID", code(service.list(false, "FW-TANGO-04", "Bad Source")));
     }
 
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> sourcePreview(String sourceKey) {
+        return (Map<String, Object>) service.list(false, null, sourceKey).body().get("cohort_preview");
+    }
+
+    @Test
+    void theSourceOnlyPreviewReadsTheOneStoredVendorOfTheSource() {
+        store.sourceVendors.put("cp_messages", Map.of("check_point", 4));
+        var preview = sourcePreview("cp_messages");
+        assertEquals(true, preview.get("available"));
+        assertEquals("check_point", preview.get("vendor"));
+        assertEquals("Check Point", preview.get("vendor_words"));
+        assertEquals("cp_messages", preview.get("source_key"));
+        assertEquals("cp messages", preview.get("source_words"));
+        assertEquals(4, preview.get("devices"));
+        assertTrue(preview.containsKey("counts"));
+    }
+
+    @Test
+    void theSourceOnlyPreviewIsUnavailableWhenNoVendorIsStored() {
+        var preview = sourcePreview("cp_messages");
+        assertEquals(false, preview.get("available"));
+        assertFalse(preview.containsKey("vendor"), "no vendor is guessed");
+        assertTrue(String.valueOf(preview.get("note")).contains("No vendor is stored"));
+    }
+
+    @Test
+    void theSourceOnlyPreviewIsUnavailableWhenSeveralVendorsAreStoredAndNamesNoFirstFoundVendor() {
+        var vendors = new LinkedHashMap<String, Integer>();
+        vendors.put("check_point", 3);
+        vendors.put("palo_alto", 1);
+        store.sourceVendors.put("cp_messages", vendors);
+        var preview = sourcePreview("cp_messages");
+        assertEquals(false, preview.get("available"));
+        assertFalse(preview.containsKey("vendor"), "never the first-found vendor");
+        assertTrue(String.valueOf(preview.get("note")).contains("more than one vendor"));
+    }
+
+    @Test
+    void theSourceOnlyPreviewRefusesAnInvalidSourceKeyAndTheDeviceFormIsUnchanged() {
+        assertEquals("SUPPRESSION_COHORT_INVALID", code(service.list(false, null, "Bad Source")));
+        assertEquals("SUPPRESSION_COHORT_INVALID", code(service.list(false, "FW-TANGO-04", null)), "a device without a source key stays refused");
+        assertEquals("SUPPRESSION_DEVICES_INVALID", code(service.list(false, "bad id!", "cp_messages")));
+        assertFalse(service.list(false, null, null).body().containsKey("cohort_preview"), "no cohort words, no preview");
+        store.vendors.put("FW-TANGO-04", "check_point");
+        store.cohortSizes.put("check_point|cp_messages", 2);
+        store.sourceVendors.put("cp_messages", Map.of("palo_alto", 9));
+        @SuppressWarnings("unchecked")
+        var device = (Map<String, Object>) service.list(false, "FW-TANGO-04", "cp_messages").body().get("cohort_preview");
+        assertEquals("check_point", device.get("vendor"), "the device variant still reads the device's own vendor");
+        assertEquals(2, device.get("devices"));
+    }
+
     @Test
     void aMalformedRuleKeyOrNoSessionIsRefusedWithoutEchoingTheInput() {
         var a = service.create("a", body("Not A Key; drop table", List.of("FW-TANGO-04"), 5, "r"));

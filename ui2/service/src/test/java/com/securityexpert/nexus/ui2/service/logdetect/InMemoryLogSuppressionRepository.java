@@ -75,6 +75,14 @@ class InMemoryLogSuppressionRepository implements LogSuppressionRepository {
         return cohortSizes.getOrDefault(vendor + "|" + sourceKey, 0);
     }
 
+    /** The devices with coverage of a source per stored vendor: {@code source -> vendor -> devices}. */
+    final Map<String, Map<String, Integer>> sourceVendors = new LinkedHashMap<>();
+
+    @Override
+    public Map<String, Integer> cohortVendors(String sourceKey) {
+        return new LinkedHashMap<>(sourceVendors.getOrDefault(sourceKey, Map.of()));
+    }
+
     @Override
     public Map<String, Reference> referencesFor(Collection<String> findingIds) {
         Map<String, Reference> out = new LinkedHashMap<>();

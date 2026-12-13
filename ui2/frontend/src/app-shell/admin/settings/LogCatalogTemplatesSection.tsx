@@ -8,16 +8,23 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import {
+  createLogSuppression,
+  getLogSourceCohortPreview,
   listLogCatalogTemplates,
   reclassifyLogTemplate,
   type ApiError,
   type LogCatalogTemplate,
+  type LogCohortPreview,
   type LogCatalogTemplatesAnswer,
   type LogTemplateClass,
   type LogTemplateReclassifyRequest,
 } from "../../../auth/adminApi";
 import { systemLogSourceLabel as sourceLabel } from "../../../ui-kit/presenters";
 import { LogCatalogTemplateExample } from "../../../shared-domain/LogTemplateExamples";
+import {
+  SUPPRESSION_MAX_DAYS, SUPPRESSION_MAX_REASON, sourceCohortOffered, suppressionInputError, templateCohortConfirmText,
+  templateCohortSuppressionRequest,
+} from "../../../shared-domain/logSuppressionModel";
 import { M3Button, StatusChip } from "../../../ui-kit/M3Widgets";
 import { StatePanel } from "../../../ui-kit/States";
 import { MONO, m3 } from "../../../theme/m3Theme";
@@ -36,6 +43,15 @@ const CODE_HINTS: Readonly<Record<string, string>> = {
   REASON_INVALID: `The reason is ${REASON_MIN} to ${REASON_MAX} characters.`,
   NO_CHANGE: "The template already has this class and S weight.",
   LOG_DETECTION_SETTINGS_NOT_PERMITTED: "Reclassifying a template needs the Security Admin role.",
+  SUPPRESSION_NOT_PERMITTED: "Suppressing a template needs the Security Admin role; the aiview persona never suppresses.",
+  SUPPRESSION_COHORT_EMPTY: "No stored device of this vendor has coverage of this log source, so the cohort names no device.",
+  SUPPRESSION_COHORT_INVALID: "A cohort is one vendor word and one log source key; this template's source or vendor is not a valid word.",
+  MARKER_NOT_SUPPRESSIBLE: "A marker with severity weight 1.0 can be acknowledged but never suppressed by rule.",
+  SUPPRESSION_DAYS_INVALID: `The expiry is a whole number of days from 1 to ${SUPPRESSION_MAX_DAYS}.`,
+  SUPPRESSION_REASON_INVALID: `A reason of 1 to ${SUPPRESSION_MAX_REASON} characters is required.`,
+  SUPPRESSION_RULE_KEY_INVALID: "The rule is a marker id, a template id or a scenario card id.",
+  SUPPRESSION_INVALID: "The suppression request is not valid for the cohort scope.",
+  SCOPE_NOT_SUPPORTED: "The scope is DEVICES or COHORT.",
 };
 
 function problemsOf(err: unknown): { readonly message: string; readonly code: string | null } {
@@ -188,6 +204,128 @@ function ReclassifyForm({
 }
 
 /**
+ * Suppress one template for the cohort of its log source (design section 9 "Template catalog (admin)", sections 6.4 and 7.3). A
+ * catalog template carries a source key and no vendor: the vendor is read from the stored coverage of that source
+ * (`GET /api/v2/log-suppressions?cohort_source_key=`) and is never guessed from the spelling of the key. When none or several are
+ * stored the control says so and offers no way to confirm. Two steps like the device finding card: the fields, then a confirmation.
+ */
+function CohortSuppressForm({
+  template,
+  onDone,
+  onCancel,
+}: {
+  readonly template: LogCatalogTemplate;
+  readonly onDone: (notice: string) => void;
+  readonly onCancel: () => void;
+}) {
+  const [preview, setPreview] = useState<LogCohortPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [step, setStep] = useState<"form" | "confirm">("form");
+  const [days, setDays] = useState("14");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; code: string | null } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setPreview(null);
+    setPreviewError(null);
+    getLogSourceCohortPreview(template.source_key).then(
+      (a) => {
+        if (!live) return;
+        if (a.cohort_preview) setPreview(a.cohort_preview);
+        else setPreviewError("The cohort of this log source was not reported.");
+      },
+      (err) => { if (live) setPreviewError(problemsOf(err).message); },
+    );
+    return () => { live = false; };
+  }, [template.source_key]);
+
+  const offered = sourceCohortOffered(preview);
+  const inputError = suppressionInputError(days, reason);
+
+  const confirm = async () => {
+    if (!offered || inputError !== null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await createLogSuppression(templateCohortSuppressionRequest(template.template_id, preview, Number(days), reason.trim()));
+      onDone(`${template.template_id}: suppressed for the cohort ${preview.vendor_words ?? preview.vendor}, source ${preview.source_words ?? preview.source_key}, for ${Number(days)} day${Number(days) === 1 ? "" : "s"}.`);
+    } catch (err) {
+      setError(problemsOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Stack spacing={1} sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: "divider" }} data-testid={`cohort-suppress-form-${template.template_id}`}>
+      {!preview && !previewError && <Typography variant="body2" color="text.secondary" role="status">Reading the cohort of this log source…</Typography>}
+      {previewError && (
+        <Typography variant="body2" role="alert" data-testid={`cohort-suppress-note-${template.template_id}`}>
+          {`The cohort of this log source could not be read: ${previewError} A cohort suppression is not offered.`}
+        </Typography>
+      )}
+      {preview && !offered && (
+        <Typography variant="body2" data-testid={`cohort-suppress-note-${template.template_id}`}>
+          {preview.note ?? "The cohort of this log source is unknown, so a suppression for the cohort is not offered."}
+        </Typography>
+      )}
+      {offered && step === "form" && (
+        <>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {`Suppress ${template.template_id} for the cohort ${preview.vendor_words ?? preview.vendor}, source ${preview.source_words ?? preview.source_key} (${preview.devices ?? 0} stored devices today)`}
+          </Typography>
+          <TextField
+            label={`Days (1 to ${SUPPRESSION_MAX_DAYS})`}
+            size="small"
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+            sx={{ maxWidth: 200 }}
+            inputProps={{ inputMode: "numeric", "aria-label": "Suppression days" }}
+          />
+          <TextField
+            label="Reason"
+            size="small"
+            required
+            multiline
+            minRows={2}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            helperText={`${reason.trim().length}/${SUPPRESSION_MAX_REASON}. Operator free text: keep device names and secrets out of it.`}
+            inputProps={{ "aria-label": "Suppression reason" }}
+          />
+          {inputError && reason.length + days.length > 0 && (
+            <Typography variant="caption" color="text.secondary" data-testid={`cohort-suppress-input-error-${template.template_id}`}>{inputError}</Typography>
+          )}
+        </>
+      )}
+      {offered && step === "confirm" && (
+        <>
+          <Typography variant="body2" data-testid={`cohort-suppress-confirm-text-${template.template_id}`}>
+            {templateCohortConfirmText(template, preview, Number(days), Date.now())}
+          </Typography>
+          <Typography variant="caption" color="text.secondary">{`Reason: ${reason.trim()}`}</Typography>
+        </>
+      )}
+      {error && <StatePanel variant="error" announce="status" title="Suppression refused" body={error.message} code={error.code} />}
+      <Stack direction="row" spacing={1.5}>
+        {offered && step === "form" && (
+          <M3Button emphasis="tonal" disabled={inputError !== null} onClick={() => setStep("confirm")}>Review</M3Button>
+        )}
+        {offered && step === "confirm" && (
+          <>
+            <M3Button emphasis="filled" disabled={busy} onClick={() => void confirm()}>{busy ? "Recording…" : "Confirm suppression"}</M3Button>
+            <M3Button emphasis="text" disabled={busy} onClick={() => setStep("form")}>Back</M3Button>
+          </>
+        )}
+        <M3Button emphasis="outlined" disabled={busy} onClick={onCancel}>Cancel</M3Button>
+      </Stack>
+    </Stack>
+  );
+}
+
+/**
  * The templates of one catalog version (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.3 "Reclassify"; `GET
  * /api/v2/config/log-detection/catalogs/{version}/templates`, `POST .../catalogs/{version}/reclassify` with the template id in the body; CLI `log-templates-draft`,
  * `log-template-reclassify`). A DRAFT version lets a Security Admin change one template's S weight or class with a reason; a FROZEN
@@ -202,6 +340,7 @@ export function LogCatalogTemplatesSection({
 }: {
   readonly version: string;
   readonly state: string;
+  /** A Security Admin session (never the aiview persona): offers Reclassify (DRAFT only) and Suppress for the cohort (every version). */
   readonly canReclassify: boolean;
   readonly onReclassified?: () => void;
 }) {
@@ -212,6 +351,8 @@ export function LogCatalogTemplatesSection({
   const [error, setError] = useState<{ message: string; code: string | null } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [suppressing, setSuppressing] = useState<string | null>(null);
+  const [suppressNotice, setSuppressNotice] = useState<string | null>(null);
   const seqRef = useRef(0);
 
   const load = useCallback((filterText: string) => {
@@ -229,6 +370,8 @@ export function LogCatalogTemplatesSection({
     setApplied("");
     setEditing(null);
     setNotice(null);
+    setSuppressing(null);
+    setSuppressNotice(null);
     load("");
     return () => { seqRef.current += 1; };
   }, [version, load]);
@@ -243,6 +386,7 @@ export function LogCatalogTemplatesSection({
           {draft && canReclassify
             ? "Vocabulary form only. Reclassify lowers or raises one template's S weight or class in this DRAFT; the change is recorded with your reason and takes effect when the version is frozen."
             : "Vocabulary form only. A frozen version is read-only; the reason of the last reclassification is shown on the template."}
+          {canReclassify ? " Suppress for the cohort holds the template's findings for every device of one vendor and log source; it does not edit the catalog." : ""}
         </Typography>
         <Typography variant="caption" color="text.secondary" data-testid="templates-figures-note">
           Lines / day = lines divided by usable days, both summed over the devices that have the template (device-days of the
@@ -267,6 +411,7 @@ export function LogCatalogTemplatesSection({
           <M3Button emphasis="outlined" onClick={() => { setApplied(text); load(text); }}>Search</M3Button>
         </Stack>
         {notice && <Typography role="status" variant="body2" data-testid="reclassify-notice">{notice}</Typography>}
+        {suppressNotice && <Typography role="status" variant="body2" data-testid="suppress-notice">{suppressNotice}</Typography>}
         {busy && <Typography variant="body2" color="text.secondary" role="status">Reading templates…</Typography>}
         {error && <StatePanel variant="error" announce="status" title="Templates could not be read" body={error.message} code={error.code} />}
         {!busy && !error && view && (
@@ -296,6 +441,11 @@ export function LogCatalogTemplatesSection({
                   {draft && canReclassify && (
                     <M3Button emphasis="outlined" onClick={() => { setNotice(null); setEditing(editing === t.template_id ? null : t.template_id); }}>
                       {editing === t.template_id ? "Close" : "Reclassify"}
+                    </M3Button>
+                  )}
+                  {canReclassify && (
+                    <M3Button emphasis="outlined" onClick={() => { setSuppressNotice(null); setSuppressing(suppressing === t.template_id ? null : t.template_id); }}>
+                      {suppressing === t.template_id ? "Close suppression" : "Suppress for the cohort"}
                     </M3Button>
                   )}
                 </Stack>
@@ -333,6 +483,17 @@ export function LogCatalogTemplatesSection({
                   <Typography variant="caption" sx={{ display: "block", mt: 0.25 }} data-testid={`template-reason-${t.template_id}`}>
                     {`Last reclassification: ${t.reclassified_reason}`}
                   </Typography>
+                )}
+                {canReclassify && suppressing === t.template_id && (
+                  <CohortSuppressForm
+                    template={t}
+                    onCancel={() => setSuppressing(null)}
+                    onDone={(done) => {
+                      setSuppressing(null);
+                      setSuppressNotice(done);
+                      load(applied);
+                    }}
+                  />
                 )}
                 {draft && canReclassify && editing === t.template_id && (
                   <ReclassifyForm

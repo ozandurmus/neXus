@@ -136,6 +136,19 @@ public final class JooqLogSuppressionRepository implements LogSuppressionReposit
                 vendor, sourceKey).get("n", Integer.class));
     }
 
+    @Override
+    public Map<String, Integer> cohortVendors(String sourceKey) {
+        return transactions.inTransaction(dsl -> {
+            Map<String, Integer> out = new LinkedHashMap<>();
+            for (Record r : dsl.fetch("select dv.vendor_hint as vendor, count(distinct c.device_id) as n from log_coverage c "
+                    + "join devices dv on dv.device_id = c.device_id where c.source_key = {0} and dv.vendor_hint is not null "
+                    + "and dv.vendor_hint <> '' group by dv.vendor_hint order by dv.vendor_hint", sourceKey)) {
+                out.put(r.get("vendor", String.class), r.get("n", Integer.class));
+            }
+            return out;
+        });
+    }
+
     private static Optional<SuppressionRow> select(DSLContext dsl, String id) {
         return dsl.fetchOptional("select " + COLUMNS + " from log_finding_suppression where suppression_id = {0}", id)
                 .map(JooqLogSuppressionRepository::row);
