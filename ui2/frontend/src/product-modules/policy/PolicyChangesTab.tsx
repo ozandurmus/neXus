@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Chip, FormControlLabel, ToggleButton, ToggleButtonGroup, MenuItem, Skeleton, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import { downloadPolicyChanges, getPolicyActorCandidates, getPolicyChanges, type PolicyChangeFilters, type PolicyChangeRow, type PolicyChangesPage, type PolicyMetadata, type PolicyTarget } from "../../auth/adminApi";
 import { m3 } from "../../theme/m3Theme";
 import { withFirewallNames } from "./policyFirewalls";
-import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
+import { freshnessColor, isPolicyBusy, POLICY_BUSY_MESSAGE, snapshotFreshness, type FreshnessState, type SnapshotFreshness } from "./PolicyRuleViewer";
+import { useFreshnessThresholds, type FreshnessThresholds } from "./snapshotFreshnessSetting";
 import { KpiCard } from "../../ui-kit/KpiCard";
 import { StatePanel } from "../../ui-kit/States";
 import { Stamp } from "../../ui-kit/PresentedText";
@@ -71,6 +72,51 @@ export function diffLinesOf(row: PolicyChangeRow): { op: "-" | "+"; text: string
 }
 const renumberedOnly = (row: PolicyChangeRow) => row.changeType === "modified" && row.changedFields.length === 1 && row.changedFields[0] === "number";
 
+/** At most this many policies are listed in the "Collections in scope" block; the rest is counted ("+N more"). */
+export const SCOPE_LIST_CAP = 8;
+export interface PolicyScope { policies: PolicyMetadata[]; /** True when a device filter is set but no policy in the catalog carries that device, so the list is not narrowed by it. */ deviceNotApplied: boolean }
+/**
+ * The policies the applied filters cover: the selected policy, or all of them when none is selected, narrowed by the device filter
+ * where a policy's targets carry that device. When no policy carries the device the list stays whole and says so; nothing is guessed.
+ */
+export function policiesInScope(policies: readonly PolicyMetadata[], filters: Pick<PolicyChangeFilters, "policy" | "device">): PolicyScope {
+  const byPolicy = filters.policy ? policies.filter(policy => policy.id === filters.policy) : [...policies];
+  if (!filters.device) return { policies: byPolicy, deviceNotApplied: false };
+  const byDevice = byPolicy.filter(policy => (policy.targets ?? []).some(target => target.deviceId === filters.device));
+  return byDevice.length > 0 ? { policies: byDevice, deviceNotApplied: false } : { policies: byPolicy, deviceNotApplied: byPolicy.length > 0 };
+}
+interface JudgedPolicy { policy: PolicyMetadata; fresh: SnapshotFreshness }
+/** Each policy's age judgement, the evidence-poorest first (unknown time, then oldest), so a cap never hides the worst ones. */
+function judgeScope(scope: PolicyScope, now: Date, thresholds: FreshnessThresholds): JudgedPolicy[] {
+  const rank = (state: FreshnessState, age: number | null) => state === "unknown" ? Number.POSITIVE_INFINITY : age ?? 0;
+  return scope.policies.map(policy => ({ policy, fresh: snapshotFreshness(policy.collectedAt, now, thresholds) }))
+    .sort((a, b) => rank(b.fresh.state, b.fresh.ageHours) - rank(a.fresh.state, a.fresh.ageHours));
+}
+const countOf = (judged: JudgedPolicy[], ...states: FreshnessState[]) => judged.filter(item => states.includes(item.fresh.state)).length;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** An empty result says which policies were read and how old each one's last collection is: no change in a stale or unread policy is not "nothing changed". */
+function CollectionsInScope({ judged, deviceNotApplied, thresholds }: { judged: JudgedPolicy[]; deviceNotApplied: boolean; thresholds: FreshnessThresholds }) {
+  const late = countOf(judged, "stale", "old"), unknown = countOf(judged, "unknown");
+  return <Box component="section" aria-label="Collections in scope" sx={{ mt: 1 }}>
+    <Typography variant="subtitle2" component="h3">Collections in scope</Typography>
+    {judged.length === 0
+      ? <Typography variant="body2">No stored policy is in scope, so no collection age can be given; an empty result here is not evidence that nothing changed.</Typography>
+      : (late > 0 || unknown > 0) && <Typography variant="body2" role="status" sx={{ color: freshnessColor("stale"), fontWeight: 500 }}>
+        {late} of {judged.length} {judged.length === 1 ? "policy" : "policies"} in scope {late === 1 ? "was" : "were"} last collected more than {thresholds.staleHours} h ago
+        {unknown > 0 && ` · ${unknown} with no collection time (not evaluable)`}. Changes after a policy's last collection are not listed.</Typography>}
+    {deviceNotApplied && <Typography variant="caption" display="block">The device filter was not applied to this list: no stored policy names that device among its targets.</Typography>}
+    <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+      {judged.slice(0, SCOPE_LIST_CAP).map(({ policy, fresh }) => <li key={policy.id} data-freshness={fresh.state}>
+        <Typography variant="body2" component="span">{policy.name} · </Typography>
+        <Typography variant="body2" component="span" sx={{ color: freshnessColor(fresh.state), fontWeight: fresh.state === "fresh" ? undefined : 500 }}>{fresh.label}</Typography>
+        {fresh.state !== "fresh" && <Typography variant="caption" display="block" sx={{ color: freshnessColor(fresh.state) }}>{fresh.reason}</Typography>}
+      </li>)}
+    </Box>
+    {judged.length > SCOPE_LIST_CAP && <Typography variant="caption" display="block">+{judged.length - SCOPE_LIST_CAP} more</Typography>}
+  </Box>;
+}
+
 export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }: { policies: PolicyMetadata[]; devices: PolicyTarget[]; openRule: (policy: string, rule: string) => void; policyId?: string }) {
   // With a policy open the tab starts on that policy; "All policies" is the explicit estate-wide choice.
   const scoped = policyId ? { ...initialFilters, policy: policyId } : initialFilters;
@@ -130,6 +176,12 @@ export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }:
     finally { setExporting(false); }
   };
   const hidden = data?.summary.initialCaptures;
+  // One clock reading per loaded page (not per keystroke): every age on this screen is judged against it.
+  const thresholds = useFreshnessThresholds();
+  const now = useMemo(() => new Date(), [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scopeNow = useMemo(() => policiesInScope(policies, filters), [policies, filters]);
+  const judged = useMemo(() => judgeScope(scopeNow, now, thresholds), [scopeNow, now, thresholds]);
+  const laterNotListed = data && data.rows.length > 0 ? countOf(judged, "old") : 0, unreadAge = data && data.rows.length > 0 ? countOf(judged, "unknown") : 0;
   const groups = data ? groupByCollection(data.rows) : [];
   const open = (group: ChangeGroup) => toggled.get(group.key) ?? !group.initialCapture;
   return <Box role="tabpanel" aria-label="Changes">
@@ -181,7 +233,14 @@ export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }:
     {data && <Typography variant="caption">
       <Tooltip title={`${data.rangeStart} — ${data.rangeEnd} (UTC reference)`}><span>{formatStamp(data.rangeStart)} — {formatStamp(data.rangeEnd)}</span></Tooltip>
       {" "}· {data.summary.total} matching changes{!filters.includeInitial && !!hidden && ` · ${hidden} initial-capture rows not shown`}</Typography>}
-    {data && data.rows.length === 0 && <Typography role="status">No rule changes match these filters.</Typography>}
+    {data && data.rows.length > 0 && (laterNotListed > 0 || unreadAge > 0) && <Typography variant="caption" display="block" role="note" sx={{ color: freshnessColor("old") }}>
+      {laterNotListed > 0 && `${plural(laterNotListed, "policy", "policies")} in scope ${laterNotListed === 1 ? "was" : "were"} last collected long ago; later changes are not listed. Long ago means more than ${thresholds.oldDays} days.`}
+      {laterNotListed > 0 && unreadAge > 0 && " "}
+      {unreadAge > 0 && `${plural(unreadAge, "policy", "policies")} in scope ${unreadAge === 1 ? "has" : "have"} no collection time, so later changes cannot be ruled out.`}</Typography>}
+    {data && data.rows.length === 0 && <>
+      <Typography role="status">No rule changes match these filters.</Typography>
+      <CollectionsInScope judged={judged} deviceNotApplied={scopeNow.deviceNotApplied} thresholds={thresholds} />
+    </>}
     {!!data?.rows.length && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy changes">
       <TableHead><TableRow>{columns.map(label => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
       <TableBody>{groups.map(group => <Fragment key={group.key}>
