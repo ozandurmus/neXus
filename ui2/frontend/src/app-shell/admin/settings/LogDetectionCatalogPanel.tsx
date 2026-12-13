@@ -57,6 +57,72 @@ function formatShare(share: number): string {
   return `${(share * 100).toFixed(2)}%`;
 }
 
+const DIFF_ROWS_SHOWN = 10;
+
+/**
+ * One diff list: a heading, what the count counts, the first ten rows, then "+N more" with a button that shows every row
+ * (and back). A list is never cut silently (design section 6.5: the screen before a freeze shows what the diff holds).
+ */
+function DiffRows({ heading, noun, testId, rows }: {
+  readonly heading: string;
+  readonly noun: readonly [string, string];
+  readonly testId: string;
+  readonly rows: readonly string[];
+}) {
+  const [all, setAll] = useState(false);
+  if (rows.length === 0) return null;
+  const hidden = Math.max(0, rows.length - DIFF_ROWS_SHOWN);
+  const shown = all ? rows : rows.slice(0, DIFF_ROWS_SHOWN);
+  return (
+    <Box data-testid={testId}>
+      <Typography variant="caption" sx={{ fontWeight: 600 }}>{heading}</Typography>
+      <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>{`${rows.length} ${rows.length === 1 ? noun[0] : noun[1]}`}</Typography>
+      {shown.map((row, i) => (
+        <Typography key={`${i}:${row}`} variant="caption" sx={{ display: "block", fontFamily: MONO }}>
+          {row}
+        </Typography>
+      ))}
+      {hidden > 0 && (
+        <Stack direction="row" spacing={1} alignItems="center">
+          {!all && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{`+${hidden} more`}</Typography>}
+          <M3Button emphasis="text" onClick={() => setAll((v) => !v)}>
+            {all ? `Show first ${DIFF_ROWS_SHOWN}` : `Show all ${rows.length}`}
+          </M3Button>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+function shareRow(e: { readonly template_id: string; readonly source_key: string; readonly line_share: number }): string {
+  return `${e.template_id} (${sourceLabel(e.source_key)}, ${formatShare(e.line_share)})`;
+}
+
+function markerChange(from: string | null | undefined, to: string | null | undefined): string {
+  return from || to ? ` · marker ${from || "none"} → ${to || "none"}` : "";
+}
+
+function DiffMapping({ mapping }: { readonly mapping: Readonly<Record<string, readonly string[]>> | undefined }) {
+  const [open, setOpen] = useState(false);
+  const entries = mapping ? Object.entries(mapping) : [];
+  if (entries.length === 0) return null;
+  return (
+    <Box data-testid="catalog-diff-mapping">
+      <M3Button emphasis="text" onClick={() => setOpen((v) => !v)}>
+        {`Id mapping (${entries.length} ${entries.length === 1 ? "entry" : "entries"})`}
+      </M3Button>
+      {open && (
+        <DiffRows
+          heading="Old id → new id(s)"
+          noun={["mapping entry", "mapping entries"]}
+          testId="catalog-diff-mapping-rows"
+          rows={entries.map(([oldId, newIds]) => `${oldId} → ${Array.isArray(newIds) ? newIds.join(", ") : String(newIds)}`)}
+        />
+      )}
+    </Box>
+  );
+}
+
 function DiffSection({ diff }: { readonly diff: LogCatalogDiffPayload | null }) {
   if (!diff || !diff.counts) {
     return (
@@ -87,36 +153,38 @@ function DiffSection({ diff }: { readonly diff: LogCatalogDiffPayload | null }) 
           ].filter(Boolean).join(" · ")}
         </Typography>
       )}
-      {diff.split && diff.split.length > 0 && (
-        <Box>
-          <Typography variant="caption" sx={{ fontWeight: 600 }}>Splits (earlier counts marked UNKNOWN_BEFORE):</Typography>
-          {diff.split.slice(0, 10).map((s) => (
-            <Typography key={s.template_id} variant="caption" sx={{ display: "block", fontFamily: MONO }}>
-              {`${s.template_id} (${sourceLabel(s.source_key)}, ${formatShare(s.line_share)}) → ${s.into.join(", ")} [${s.history}]`}
-            </Typography>
-          ))}
-        </Box>
-      )}
-      {diff.merged && diff.merged.length > 0 && (
-        <Box>
-          <Typography variant="caption" sx={{ fontWeight: 600 }}>Merges:</Typography>
-          {diff.merged.slice(0, 10).map((m) => (
-            <Typography key={m.template_id} variant="caption" sx={{ display: "block", fontFamily: MONO }}>
-              {`${m.from.join(", ")} → ${m.template_id} (${sourceLabel(m.source_key)}, ${formatShare(m.line_share)})`}
-            </Typography>
-          ))}
-        </Box>
-      )}
-      {diff.class_changes && diff.class_changes.length > 0 && (
-        <Box>
-          <Typography variant="caption" sx={{ fontWeight: 600 }}>Class and severity weight changes:</Typography>
-          {diff.class_changes.slice(0, 10).map((ch) => (
-            <Typography key={ch.template_id} variant="caption" sx={{ display: "block", fontFamily: MONO }}>
-              {`${ch.template_id}: ${ch.class_from} (S ${ch.s_from}) → ${ch.class_to} (S ${ch.s_to})${ch.reclassified ? " · reclassified by a Security Admin" : ""}`}
-            </Typography>
-          ))}
-        </Box>
-      )}
+      <DiffRows
+        heading="Added templates"
+        noun={["added template", "added templates"]}
+        testId="catalog-diff-added"
+        rows={(diff.added ?? []).map(shareRow)}
+      />
+      <DiffRows
+        heading="Removed templates"
+        noun={["removed template", "removed templates"]}
+        testId="catalog-diff-removed"
+        rows={(diff.removed ?? []).map(shareRow)}
+      />
+      <DiffRows
+        heading="Splits (earlier counts marked UNKNOWN_BEFORE):"
+        noun={["split template", "split templates"]}
+        testId="catalog-diff-splits"
+        rows={(diff.split ?? []).map((s) => `${shareRow(s)} → ${s.into.join(", ")} [${s.history}]`)}
+      />
+      <DiffRows
+        heading="Merges:"
+        noun={["merged template", "merged templates"]}
+        testId="catalog-diff-merges"
+        rows={(diff.merged ?? []).map((m) => `${m.from.join(", ")} → ${shareRow(m)}`)}
+      />
+      <DiffRows
+        heading="Class and severity weight changes:"
+        noun={["class change", "class changes"]}
+        testId="catalog-diff-class-changes"
+        rows={(diff.class_changes ?? []).map((ch) =>
+          `${ch.template_id}: ${ch.class_from} (S ${ch.s_from}) → ${ch.class_to} (S ${ch.s_to})${markerChange(ch.marker_from, ch.marker_to)}${ch.reclassified ? " · reclassified by a Security Admin" : ""}`)}
+      />
+      <DiffMapping mapping={diff.mapping} />
     </Stack>
   );
 }
@@ -634,6 +702,11 @@ export function LogDetectionCatalogPanel() {
                             detail.manifest.marker_list_version && `markers ${detail.manifest.marker_list_version}`,
                           ].filter(Boolean).join(" · ")}
                         </Typography>
+                        {detail.manifest.sources && detail.manifest.sources.length > 0 && (
+                          <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.25 }} data-testid="catalog-manifest-sources">
+                            {`Sources: ${detail.manifest.sources.map(sourceLabel).join(", ")}`}
+                          </Typography>
+                        )}
                         {detail.manifest.truncated && (
                           <Typography variant="caption" sx={{ display: "block", color: m3.error }}>
                             {`Build reached bound (${detail.manifest.truncated_reason ?? "TRUNCATED"}).`}

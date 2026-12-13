@@ -838,4 +838,106 @@ describe("LogDetectionCatalogPanel", () => {
     await openTemplates("cat-2");
     expect(await screen.findByTestId("catalog-diff-view")).toHaveTextContent("UNCLASSED (S 0.3) → VENDOR_SEVERITY (S 0.8) · reclassified by a Security Admin");
   });
+
+  describe("version diff lists", () => {
+    const hexId = (n: number) => `${n.toString(16).padStart(8, "0")}${"ab".repeat(12)}`;
+    const shareEntry = (n: number, source = "cp_messages") => ({ template_id: hexId(n), source_key: source, line_share: 0.0125 });
+
+    async function inspectWithDiff(diff: Record<string, unknown>) {
+      api.getDetail.mockReset().mockResolvedValue({ ...detailAnswer, diff: { ...detailAnswer.diff, ...diff } });
+      mountPanel();
+      await screen.findByText("Active catalog cat-1");
+      fireEvent.click(within(screen.getByTestId("catalog-row-cat-2")).getByRole("button", { name: "Inspect" }));
+      return screen.findByTestId("catalog-diff-view");
+    }
+
+    it("caps 12 added templates at 10 rows, then shows all and returns to 10", async () => {
+      const view = await inspectWithDiff({ added: Array.from({ length: 12 }, (_, i) => shareEntry(i + 1)) });
+      const list = within(view).getByTestId("catalog-diff-added");
+      expect(list).toHaveTextContent("12 added templates");
+      expect(list).toHaveTextContent("+2 more");
+      expect(list).toHaveTextContent(hexId(10));
+      expect(list).not.toHaveTextContent(hexId(11));
+      expect(list).toHaveTextContent("1.25%");
+      fireEvent.click(within(list).getByRole("button", { name: "Show all 12" }));
+      expect(list).toHaveTextContent(hexId(12));
+      expect(list).not.toHaveTextContent("+2 more");
+      fireEvent.click(within(list).getByRole("button", { name: "Show first 10" }));
+      expect(list).not.toHaveTextContent(hexId(11));
+      expect(list).toHaveTextContent("+2 more");
+    });
+
+    it("lists removed templates with their source and line share", async () => {
+      const view = await inspectWithDiff({ removed: [shareEntry(7, "pan_system"), shareEntry(8)] });
+      const list = within(view).getByTestId("catalog-diff-removed");
+      expect(list).toHaveTextContent("2 removed templates");
+      expect(list).toHaveTextContent(hexId(7));
+      expect(list).toHaveTextContent(hexId(8));
+      expect(list).toHaveTextContent("1.25%");
+      expect(list).not.toHaveTextContent("more");
+    });
+
+    it("caps 25 class changes at 10 and says how many are hidden", async () => {
+      const changes = Array.from({ length: 25 }, (_, i) => ({
+        template_id: hexId(i + 1), class_from: "UNCLASSED", class_to: "VENDOR_SEVERITY", s_from: 0.3, s_to: 0.8, marker_from: null, marker_to: null,
+      }));
+      const view = await inspectWithDiff({ class_changes: changes });
+      const list = within(view).getByTestId("catalog-diff-class-changes");
+      expect(list).toHaveTextContent("25 class changes");
+      expect(list).toHaveTextContent("+15 more");
+      expect(list).not.toHaveTextContent(hexId(11));
+      fireEvent.click(within(list).getByRole("button", { name: "Show all 25" }));
+      expect(list).toHaveTextContent(hexId(25));
+    });
+
+    it("prints the marker change of a class change and nothing when both markers are null", async () => {
+      const view = await inspectWithDiff({
+        class_changes: [
+          { template_id: hexId(1), class_from: "UNCLASSED", class_to: "MARKER", s_from: 0.3, s_to: 0.8, marker_from: null, marker_to: "hw.edac.ce" },
+          { template_id: hexId(2), class_from: "MARKER", class_to: "UNCLASSED", s_from: 0.8, s_to: 0.3, marker_from: "hw.edac.ce", marker_to: null },
+          { template_id: hexId(3), class_from: "UNCLASSED", class_to: "VENDOR_SEVERITY", s_from: 0.3, s_to: 0.8, marker_from: null, marker_to: null },
+        ],
+      });
+      const rows = within(view).getByTestId("catalog-diff-class-changes");
+      expect(rows).toHaveTextContent("marker none → hw.edac.ce");
+      expect(rows).toHaveTextContent("marker hw.edac.ce → none");
+      expect(rows.textContent?.match(/marker /g)).toHaveLength(2);
+    });
+
+    it("renders the id mapping in a collapsed section that expands on request", async () => {
+      const view = await inspectWithDiff({ mapping: { [hexId(1)]: [hexId(2), hexId(3)], [hexId(4)]: [hexId(5)] } });
+      const section = within(view).getByTestId("catalog-diff-mapping");
+      expect(section).toHaveTextContent("Id mapping (2 entries)");
+      expect(section).not.toHaveTextContent(hexId(1));
+      fireEvent.click(within(section).getByRole("button", { name: /Id mapping/ }));
+      expect(section).toHaveTextContent(`${hexId(1)} → ${hexId(2)}, ${hexId(3)}`);
+      expect(section).toHaveTextContent(`${hexId(4)} → ${hexId(5)}`);
+    });
+
+    it("renders a payload without added, removed or mapping as before and keeps the split history word", async () => {
+      const view = await inspectWithDiff({});
+      expect(within(view).queryByTestId("catalog-diff-added")).toBeNull();
+      expect(within(view).queryByTestId("catalog-diff-removed")).toBeNull();
+      expect(within(view).queryByTestId("catalog-diff-mapping")).toBeNull();
+      expect(view).toHaveTextContent("added 10");
+      expect(view).toHaveTextContent("removed 2");
+      expect(within(view).getByTestId("catalog-diff-splits")).toHaveTextContent("[UNKNOWN_BEFORE]");
+      expect(within(view).getByTestId("catalog-diff-splits")).toHaveTextContent("1 split template");
+    });
+
+    it("prints nothing for empty added, removed and mapping lists", async () => {
+      const view = await inspectWithDiff({ added: [], removed: [], mapping: {} });
+      expect(within(view).queryByTestId("catalog-diff-added")).toBeNull();
+      expect(within(view).queryByTestId("catalog-diff-removed")).toBeNull();
+      expect(within(view).queryByTestId("catalog-diff-mapping")).toBeNull();
+    });
+
+    it("shows the manifest source list when the answer carries one", async () => {
+      api.getDetail.mockReset().mockResolvedValue({ ...detailAnswer, manifest: { ...detailAnswer.manifest, sources: ["cp_messages", "pan_system"] } });
+      mountPanel();
+      await screen.findByText("Active catalog cat-1");
+      fireEvent.click(within(screen.getByTestId("catalog-row-cat-2")).getByRole("button", { name: "Inspect" }));
+      expect(await screen.findByTestId("catalog-manifest-sources")).toHaveTextContent(/^Sources: .+, .+$/);
+    });
+  });
 });
