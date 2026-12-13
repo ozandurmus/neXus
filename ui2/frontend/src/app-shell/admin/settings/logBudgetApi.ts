@@ -36,9 +36,22 @@ export interface LogBudgetVendor {
 
 export interface LogBudgetLayer {
   readonly layer: string;
-  /** `COUNTED`, or `NOT_BUILT` for layer C (never shown as 0). */
-  readonly state: string;
+  /**
+   * Layers A and B: `COUNTED`. Layer C counts derived scenario cards, not findings: `COUNTED` (all stored findings read),
+   * `PARTIAL` (the read limit was reached: at least that many) or `UNKNOWN` (the cards could not be counted: findings null,
+   * never 0); an older server answers `NOT_BUILT`.
+   */
+  readonly state: "COUNTED" | "PARTIAL" | "UNKNOWN" | "NOT_BUILT" | string;
+  /** For layer C the number of cards; null when it is UNKNOWN or NOT_BUILT. */
   readonly findings: number | null;
+}
+
+/** The derived scenario cards of one card id and severity (layer C); present on a newer server unless layer C is UNKNOWN. */
+export interface LogBudgetCardCount {
+  readonly card_id: string;
+  readonly name: string | null;
+  readonly severity: string;
+  readonly cards: number;
 }
 
 export interface LogBudgetSeverity {
@@ -98,6 +111,7 @@ export interface LogAlertBudgetAnswer {
   readonly by_vendor_counts?: string;
   readonly by_layer?: readonly LogBudgetLayer[];
   readonly by_layer_counts?: string;
+  readonly by_card?: readonly LogBudgetCardCount[];
   readonly by_severity?: readonly LogBudgetSeverity[];
   readonly by_severity_counts?: string;
   readonly by_kind?: readonly LogBudgetKind[];

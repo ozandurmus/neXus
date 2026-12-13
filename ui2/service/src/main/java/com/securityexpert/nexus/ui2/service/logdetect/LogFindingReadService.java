@@ -736,7 +736,8 @@ public final class LogFindingReadService {
     /**
      * The "where do the findings come from" part of the budget (design 6.2 item 2): per vendor, layer, kind and severity and per
      * day, over the last {@code days} days ending {@code today} (passed in: no clock is read here). Only stored findings are
-     * counted, as they were raised. Nothing here changes the three counters or {@code within_budget}.
+     * counted, as they were raised; layer C is the count of derived cards ({@link LogCardVolume}), kept apart from every finding
+     * count. Nothing here changes the three counters or {@code within_budget}.
      */
     private void putBreakdown(Map<String, Object> body, LocalDate today, int days, List<CoverageRow> coverage) {
         LocalDate since = today.minusDays(days - 1L);
@@ -793,13 +794,23 @@ public final class LogFindingReadService {
             m.put("findings", layerFindings.getOrDefault(layer, 0));
             byLayer.add(m);
         }
+        LogCardVolume.Result cardVolume = cardVolume(since, today);
         Map<String, Object> layerC = new LinkedHashMap<>();
         layerC.put("layer", "C");
-        layerC.put("state", "NOT_BUILT");
-        layerC.put("findings", null);
+        layerC.put("state", cardVolume.state());
+        layerC.put("findings", cardVolume.cards());
         byLayer.add(layerC);
         body.put("by_layer", byLayer);
-        body.put("by_layer_counts", "findings of ATTENTION or higher (not suppressed) per layer; layer C is not built yet and is not counted as 0");
+        if (!LogCardVolume.UNKNOWN.equals(cardVolume.state())) {
+            List<Map<String, Object>> byCard = new ArrayList<>();
+            for (LogCardVolume.Entry e : cardVolume.byCard()) byCard.add(e.toMap());
+            body.put("by_card", byCard);
+        }
+        body.put("by_layer_counts", "layers A and B count findings of ATTENTION or higher (not suppressed); layer C counts derived scenario cards "
+                + "(RAISED, ATTENTION or higher, not suppressed), derived from the stored layer A findings of the same device-day without a "
+                + "reboot or peer lookup (the lookup the critical-finding notice uses), and is not a count of findings; layer C is not added to "
+                + "the findings total, the vendor or severity counts, the per-day counts or the three budget counters; UNKNOWN means the cards "
+                + "could not be counted, and PARTIAL means the read limit was reached so the count is at least that many");
 
         List<Map<String, Object>> bySeverity = new ArrayList<>();
         for (String severity : List.of("CRITICAL", "ATTENTION")) {
@@ -830,6 +841,16 @@ public final class LogFindingReadService {
         body.put("days_over_budget", overBudget);
         body.put("fleet_per_day_counts", "findings of ATTENTION or higher (not suppressed) per device-local day over the whole fleet, oldest "
                 + "day first; over budget means more than the PROVISIONAL fleet-day budget of " + budgetFleetDay);
+    }
+
+    /** The layer C card count for {@code since..today}; a failed tuning read is UNKNOWN too, never 0. */
+    private LogCardVolume.Result cardVolume(LocalDate since, LocalDate today) {
+        try {
+            LogScenarioCards.Thresholds thresholds = LogScenarioCards.Thresholds.of(tuning.current().tuning());
+            return LogCardVolume.read(repository, since, today, thresholds, this::withCardSuppressions);
+        } catch (RuntimeException e) {
+            return LogCardVolume.Result.unknown();
+        }
     }
 
     private static Map<String, Object> vendorEntry(String vendor, List<String> devices, Map<String, Map<LocalDate, Integer>> deviceDay,

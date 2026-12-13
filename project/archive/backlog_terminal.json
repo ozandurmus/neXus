@@ -405,6 +405,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.4",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__layer_c_card_volume",
+      "category": "engineering",
+      "title": "Log alert budget counts the derived scenario cards (layer C) per card id and severity instead of NOT_BUILT",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 item 2 and 10 (P3 exit: card volume within budget)",
+      "note": ""
     }
   ]
 }

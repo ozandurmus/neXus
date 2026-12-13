@@ -58,7 +58,12 @@ function withBreakdown(windowDays: number, over: Partial<LogAlertBudgetAnswer> =
     by_layer: [
       { layer: "A", state: "COUNTED", findings: 25 },
       { layer: "B", state: "COUNTED", findings: 5 },
-      { layer: "C", state: "NOT_BUILT", findings: null },
+      { layer: "C", state: "COUNTED", findings: 4 },
+    ],
+    by_card: [
+      { card_id: "card.disk", name: "Disk I/O errors or read-only filesystem", severity: "ATTENTION", cards: 1 },
+      { card_id: "card.memory.dimm", name: "DIMM memory errors", severity: "ATTENTION", cards: 3 },
+      { card_id: "card.memory.dimm", name: "DIMM memory errors", severity: "CRITICAL", cards: 1 },
     ],
     by_severity: [{ severity: "CRITICAL", findings: 2 }, { severity: "ATTENTION", findings: 28 }],
     by_kind: [
@@ -243,11 +248,75 @@ describe("LogAlertBudgetCard", () => {
       expect(within(unknown).getAllByRole("cell")[0]?.textContent).toBe("UNKNOWN");
     });
 
-    it("shows the layer line with layer C as NOT_BUILT and the severity split", async () => {
+    it("shows the layer line with layer C as a count of cards and the severity split", async () => {
       api.read.mockResolvedValue(withBreakdown(28));
       renderCard();
       const line = await screen.findByTestId("log-alert-budget-layers");
-      expect(line.textContent).toBe("Layer A: 25 · Layer B: 5 · Layer C: NOT_BUILT · CRITICAL: 2 · ATTENTION: 28");
+      expect(line.textContent).toBe("Layer A: 25 · Layer B: 5 · Layer C: 4 cards · CRITICAL: 2 · ATTENTION: 28");
+      const lines = screen.getAllByTestId("log-alert-budget-card-line").map((l) => l.textContent);
+      expect(lines).toEqual(["card.disk: 1 ATTENTION", "card.memory.dimm: 3 ATTENTION, 1 CRITICAL"]);
+      expect(screen.queryByTestId("log-alert-budget-cards-more")).toBeNull();
+    });
+
+    it("says one card in the singular", async () => {
+      api.read.mockResolvedValue(withBreakdown(28, {
+        by_layer: [{ layer: "A", state: "COUNTED", findings: 25 }, { layer: "C", state: "COUNTED", findings: 1 }],
+        by_card: [{ card_id: "card.disk", name: null, severity: "ATTENTION", cards: 1 }],
+      }));
+      renderCard();
+      expect((await screen.findByTestId("log-alert-budget-layers")).textContent).toContain("Layer C: 1 card ·");
+    });
+
+    it("words a PARTIAL layer C as at least, with the read limit, and never as a plain count", async () => {
+      api.read.mockResolvedValue(withBreakdown(28, {
+        by_layer: [{ layer: "A", state: "COUNTED", findings: 25 }, { layer: "C", state: "PARTIAL", findings: 4 }],
+        by_card: [{ card_id: "card.memory.dimm", name: "DIMM memory errors", severity: "ATTENTION", cards: 4 }],
+      }));
+      renderCard();
+      const line = await screen.findByTestId("log-alert-budget-layers");
+      expect(line.textContent).toContain("Layer C: at least 4 cards (read limit reached)");
+      expect(screen.getByTestId("log-alert-budget-card-line").textContent).toBe("card.memory.dimm: at least 4 ATTENTION");
+    });
+
+    it("says UNKNOWN for a layer C that could not be counted, never 0, and lists no card", async () => {
+      api.read.mockResolvedValue(withBreakdown(28, {
+        by_layer: [{ layer: "A", state: "COUNTED", findings: 25 }, { layer: "C", state: "UNKNOWN", findings: null }],
+        by_card: undefined,
+      }));
+      renderCard();
+      const line = await screen.findByTestId("log-alert-budget-layers");
+      expect(line.textContent).toContain("Layer C: UNKNOWN");
+      expect(line.textContent).not.toContain("Layer C: 0");
+      expect(screen.queryByTestId("log-alert-budget-cards")).toBeNull();
+    });
+
+    it("keeps NOT_BUILT for an older server and prints a COUNTED zero as 0 cards with no card line", async () => {
+      api.read.mockResolvedValue(withBreakdown(28, {
+        by_layer: [{ layer: "A", state: "COUNTED", findings: 25 }, { layer: "C", state: "NOT_BUILT", findings: null }],
+        by_card: undefined,
+      }));
+      const older = renderCard();
+      expect((await screen.findByTestId("log-alert-budget-layers")).textContent).toContain("Layer C: NOT_BUILT");
+      older.unmount();
+      api.read.mockResolvedValue(withBreakdown(28, {
+        by_layer: [{ layer: "A", state: "COUNTED", findings: 25 }, { layer: "C", state: "COUNTED", findings: 0 }],
+        by_card: [],
+      }));
+      renderCard();
+      await waitFor(() => expect(screen.getByTestId("log-alert-budget-layers").textContent).toContain("Layer C: 0 cards"));
+      expect(screen.queryByTestId("log-alert-budget-cards")).toBeNull();
+    });
+
+    it("caps the card lines at 10 card ids and prints +N more", async () => {
+      const ids = Array.from({ length: 13 }, (_, i) => `card.synthetic.${String(i).padStart(2, "0")}`);
+      api.read.mockResolvedValue(withBreakdown(28, {
+        by_layer: [{ layer: "A", state: "COUNTED", findings: 25 }, { layer: "C", state: "COUNTED", findings: 13 }],
+        by_card: ids.map((card_id) => ({ card_id, name: null, severity: "ATTENTION", cards: 1 })),
+      }));
+      renderCard();
+      await screen.findByTestId("log-alert-budget-cards");
+      expect(screen.getAllByTestId("log-alert-budget-card-line")).toHaveLength(10);
+      expect(screen.getByTestId("log-alert-budget-cards-more").textContent).toBe("+3 more");
     });
 
     it("lists the top kinds with +N more and the sentence that a multi-kind finding counts once per kind", async () => {
