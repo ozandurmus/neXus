@@ -27,6 +27,7 @@ import { actionWord } from "./PolicyRuleViewer";
 import { horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
 import { asOfWord, dateWord } from "./scheduleStateWords";
 import { ruleLabel, ruleLabelParts } from "./ruleLabel";
+import { i13WindowLines } from "./policyInsightWindow";
 
 /** The finding sentence of a schedule that ends within the expiring horizon names the days it used ("... within 30 days."); "30 days" or null. */
 const EXPIRING_EVIDENCE = /^Stored schedule expires within ([0-9]{1,3}) days?\.$/;
@@ -281,7 +282,8 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
     case "I13": {
       const seen = insight.counter?.notSeenCoveredDays, covered = insight.counter?.coveredDays;
       const counted = typeof seen === "number" && typeof covered === "number" ? ` for ${seen} of ${covered} covered days of the rule` : "";
-      return `${names.length === 1 ? `Member ${names[0]}` : "This member"} was not seen${counted}. Not seen in the covered period. This is not proof that the object is unused.`;
+      const window = i13WindowLines(insight.counter).map(line => (/[.!?]$/.test(line) ? line : `${line}.`)).join(" ");
+      return `${names.length === 1 ? `Member ${names[0]}` : "This member"} was not seen${counted}. Not seen in the covered period. This is not proof that the object is unused.${window ? ` ${window}` : ""}`;
     }
     case "I14": return `${observedNarrowerSummary(insight)}. Not seen in the covered period. This is not proof that the object is unused.`;
     default: return "UNKNOWN insight type.";

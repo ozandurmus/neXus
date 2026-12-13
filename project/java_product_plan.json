@@ -792,6 +792,7 @@
     "policy_insights_p3__s6_package_trend": "java_feature",
     "policy_change_event_trigger__changes_badge": "java_feature",
     "rule_recertification_campaigns__rou_ledger_calendar_facts": "java_feature",
+    "rule_recertification_campaigns__rou_i13_window_facts": "java_feature",
     "failover_controlled_execution__failure_notice_unit_and_step": "java_feature",
     "failover_controlled_execution__fortigate_execution_off_state": "java_feature",
     "policy_schedule_objects__zm_cp_ended_schedule": "java_feature",

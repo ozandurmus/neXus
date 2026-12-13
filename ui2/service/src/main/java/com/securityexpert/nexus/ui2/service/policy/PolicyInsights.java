@@ -899,6 +899,8 @@ public final class PolicyInsights {
             counter.put("coveredDays", f.coveredDays()); counter.put("notSeenCoveredDays", f.notSeenCoveredDays());
             if (f.windowFrom() != null) counter.put("rangeStart", f.windowFrom().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toString());
             if (f.windowTo() != null) counter.put("rangeEnd", f.windowTo().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toString());
+            // The calendar facts of the counted window (6.8, 12; design 3.3): left out, never "no month end", where the window is unknown.
+            RouCalendarFacts.of(f.windowFrom(), f.windowTo()).ifPresent(facts -> counter.put("calendarFacts", facts.toMap()));
             counter.put("coverageGaps", f.coverageGaps());
             out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I13", rule.id(), item.dimension().name(), f.objectId()), "I13", SUPPORTED, "package",
                 List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(f.objectId()), SUPPORTED, NONE, List.of(),
