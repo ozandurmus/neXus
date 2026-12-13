@@ -77,7 +77,7 @@ class PolicyRulesCsvTest {
         var rows = lines(csv);
         assertEquals(FILE_HEADER, rows.get(0));
         assertEquals(5, rows.size());
-        assertEquals(26, FILE_HEADER.split(",").length);
+        assertEquals(27, FILE_HEADER.split(",").length);
         assertEquals(22, PolicyRulesCsv.HEADER.split(",").length, "the counter columns did not move");
         var one = cells(rows.get(1));
         assertEquals("POLICY-PLANT-ALPHA", one.get(0));
@@ -222,7 +222,7 @@ class PolicyRulesCsvTest {
         assertEquals(rules + 1, rows.size());
         for (String row : rows.subList(1, rows.size())) {
             var cells = cells(row);
-            assertEquals(26, cells.size(), row);
+            assertEquals(27, cells.size(), row);
             assertEquals("UNKNOWN", cells.get(18), "ASA hit counters are not collected: UNKNOWN, never 0");
             assertEquals("UNKNOWN", cells.get(19));
             assertFalse(cells.get(5).isEmpty());
@@ -281,7 +281,7 @@ class PolicyRulesCsvTest {
 
     // ---------------------------------------------------------------------------------------------------------------- seen in logs (usage ledger)
 
-    static final int LEDGER_FIRST = 22, LEDGER_COLUMNS = 12, RULEBASE_COLUMN = 1, SCHEDULE_COLUMNS = 3;
+    static final int LEDGER_FIRST = 22, LEDGER_COLUMNS = 12, RULEBASE_COLUMN = 1, SCHEDULE_COLUMNS = 4;
     static final String LEDGER_HEADER_TEXT = "Seen in logs state,Seen in logs last day (UTC),Seen in logs first day (UTC),Log days with traffic,"
         + "Log flows counted,Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only,Never in an upload";
 
@@ -519,7 +519,7 @@ class PolicyRulesCsvTest {
 
     // ---- the schedule judgement columns (PO 2026-12-01 decision 8, "print 'as of'") ----
     static final Instant FIXED = Instant.parse(NOW);
-    static final List<String> SCHEDULE_NAMES = List.of("Schedule days left", "Schedule time zone known", "Schedule evaluated at");
+    static final List<String> SCHEDULE_NAMES = List.of("Schedule days left", "Schedule time zone known", "Schedule evaluated at", "Schedule recurring");
     final PolicyQueryService fixedQuery = new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips, java.time.Clock.fixed(FIXED, java.time.ZoneOffset.UTC));
 
     static String endsIn(int days) { return FIXED.plus(days, java.time.temporal.ChronoUnit.DAYS).toString(); }
@@ -541,18 +541,21 @@ class PolicyRulesCsvTest {
         var metadata = new Metadata("p1", "s1", "MGR-PLANT-01", "CP", "c1", "DOM-PLANT-01", "POLICY-PLANT-ALPHA", NOW, "a1", List.of());
         return new PolicySnapshot(metadata, List.of(new Section("sec1", "SECTION-PLANT-ONE", "CP access layer", null, List.of(five, recurring, two, mixed, none, nozone))), objects);
     }
-    static List<String> scheduleTail(String line) { var cells = parse(line); return cells.subList(cells.size() - 3, cells.size()); }
+    /** The first three schedule cells (days left, time zone known, evaluated at); the recurring cell is the last column of the line, see {@link #recurringCell}. */
+    static List<String> scheduleTail(String line) { var cells = parse(line); return cells.subList(cells.size() - 4, cells.size() - 1); }
+    static String recurringCell(String line) { var cells = parse(line); return cells.get(cells.size() - 1); }
 
     @Test void theFileEndsWithTheThreeScheduleColumnsWithAndWithoutTheLedger() {
         var without = parse(lines(text(fixedQuery.rulesCsv(scheduled(), "", false, "", 90, "", ""))).get(0));
-        assertEquals(SCHEDULE_NAMES, without.subList(without.size() - 3, without.size()));
+        assertEquals(SCHEDULE_NAMES, without.subList(without.size() - 4, without.size()));
         assertEquals("Evidence collected at", without.get(21), "no existing column moved");
         var with = parse(lines(ledgerFile(fixedQuery, scheduled(), false, ids -> List.of())).get(0));
-        assertEquals(SCHEDULE_NAMES, with.subList(with.size() - 3, with.size()));
-        assertEquals("Rule identified by name only", with.get(with.size() - 6), "the ledger block ends with the never-in-an-upload column, right before the rulebase column and the schedule columns");
-        assertEquals("Never in an upload", with.get(with.size() - 5), "the new column is the last ledger column; the counter and the other ledger columns did not move");
-        assertEquals("Rulebase", with.get(with.size() - 4));
-        assertEquals(22 + LEDGER_COLUMNS + 1 + 3, with.size());
+        assertEquals(SCHEDULE_NAMES, with.subList(with.size() - 4, with.size()));
+        assertEquals("Rule identified by name only", with.get(with.size() - 7), "the ledger block ends with the never-in-an-upload column, right before the rulebase column and the schedule columns");
+        assertEquals("Never in an upload", with.get(with.size() - 6), "the new column is the last ledger column; the counter and the other ledger columns did not move");
+        assertEquals("Rulebase", with.get(with.size() - 5));
+        assertEquals("Schedule recurring", with.get(with.size() - 1), "the recurring column is the last column of the file");
+        assertEquals(22 + LEDGER_COLUMNS + 1 + 4, with.size());
     }
 
     @Test void daysLeftComeFromTheJudgementPerAlternativeAndTheInstantIsTheRequestsOne() {
@@ -564,6 +567,12 @@ class PolicyRulesCsvTest {
         assertEquals(List.of("5 | ", "YES | YES", NOW), scheduleTail(rows.get(4)), "an alternative that is not expiring has an empty place");
         assertEquals(List.of("", "", ""), scheduleTail(rows.get(5)), "no schedule, nothing to judge: empty, not UNKNOWN");
         assertEquals(List.of("2", "NO", NOW), scheduleTail(rows.get(6)), "an unknown device time zone is said");
+        assertEquals("NO", recurringCell(rows.get(1)), "a one-time schedule is NO");
+        assertEquals("YES", recurringCell(rows.get(2)), "a recurring schedule is YES");
+        assertEquals("NO | NO", recurringCell(rows.get(3)), "one place per alternative");
+        assertEquals("NO | YES", recurringCell(rows.get(4)), "mixed alternatives keep their own words, in the order of the Schedule cell");
+        assertEquals("", recurringCell(rows.get(5)), "no schedule: empty, never NO");
+        assertEquals("NO", recurringCell(rows.get(6)), "a one-time schedule with an unknown zone is still readable as one-time");
         assertEquals(cells(rows.get(1)).get(14).split(" \\| ").length, 1);
         assertEquals(2, cells(rows.get(3)).get(14).split(" \\| ").length, "the Schedule cell has the same alternatives as the new cells");
         for (String row : rows.subList(1, 5)) assertEquals(NOW, scheduleTail(row).get(2), "one instant on every row");
@@ -593,7 +602,34 @@ class PolicyRulesCsvTest {
         assertEquals(List.of("", "", ""), scheduleTail(rows.get(2)));
         assertEquals(List.of("5", "YES", NOW), scheduleTail(rows.get(3)));
         assertEquals(List.of("UNKNOWN", "YES", NOW), scheduleTail(rows.get(4)), "expiring with no number is UNKNOWN, never 0");
-        assertEquals(List.of("", "", ""), List.of(PolicyRulesCsv.scheduleCells(Map.of())));
+        assertEquals(List.of("", "", "", ""), List.of(PolicyRulesCsv.scheduleCells(Map.of())));
+        assertEquals("UNKNOWN", recurringCell(rows.get(1)), "no judgement: the recurring cell is UNKNOWN too");
+        assertEquals("", recurringCell(rows.get(2)), "no schedule: empty, never NO");
+        assertEquals("UNKNOWN", recurringCell(rows.get(3)), "a judgement without the recurring key is UNKNOWN, never NO");
+    }
+
+    @Test void theRecurringCellSaysYesNoAndUnknownPerAlternativeAndIsTheLastColumn() {
+        Map<String, Object> judged = new LinkedHashMap<>();
+        judged.put("metadata", Map.of("name", "POLICY-PLANT-ALPHA", "collectedAt", NOW));
+        var schedule = Map.of("kind", "one-time", "end", endsIn(5), "timezoneKnown", true, "timezone", "UTC");
+        Map<String, Object> yes = new LinkedHashMap<>(Map.of("id", "y1", "number", 1, "timeStatus", "active", "schedules", List.of(schedule, schedule)));
+        Map<String, Object> stateYes = new LinkedHashMap<>(Map.of("status", "active", "expiring", false, "timezoneKnown", true, "asOf", NOW));
+        stateYes.put("recurring", true);
+        Map<String, Object> stateNo = new LinkedHashMap<>(stateYes); stateNo.put("recurring", false);
+        Map<String, Object> stateNull = new LinkedHashMap<>(stateYes); stateNull.put("recurring", null);
+        Map<String, Object> stateAbsent = new LinkedHashMap<>(stateYes); stateAbsent.remove("recurring");
+        yes.put("scheduleStates", List.of(stateYes, stateNo));
+        Map<String, Object> unknown = new LinkedHashMap<>(yes); unknown.put("id", "y2"); unknown.put("scheduleStates", List.of(stateNull, stateAbsent));
+        Map<String, Object> none = new LinkedHashMap<>(Map.of("id", "y3", "number", 3, "timeStatus", "always"));
+        judged.put("sections", List.of(Map.of("name", "S", "rules", List.of(yes, unknown, none))));
+        var rows = lines(new String(PolicyRulesCsv.render(judged, 3, 100).body(), StandardCharsets.UTF_8));
+        var header = parse(rows.get(0));
+        assertEquals("Schedule recurring", header.get(header.size() - 1), "the new header is the last column");
+        assertEquals("Schedule evaluated at", header.get(header.size() - 2), "the three existing schedule columns did not move");
+        assertEquals("YES | NO", recurringCell(rows.get(1)));
+        assertEquals("UNKNOWN | UNKNOWN", recurringCell(rows.get(2)), "null and an absent key are UNKNOWN, never NO");
+        assertEquals("", recurringCell(rows.get(3)), "a rule with no schedule leaves the cell empty, never NO");
+        for (String row : rows) assertEquals(header.size(), parse(row).size(), "every row has the same number of columns");
     }
 
     @Test void aMaskedFileCarriesTheSameScheduleCells() {

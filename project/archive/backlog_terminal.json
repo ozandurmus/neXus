@@ -297,6 +297,15 @@
       "priority": "P1",
       "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md sections 3.4 and 3.6",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__rule_recurring_fact",
+      "category": "policy",
+      "title": "Rules table, lookup line and rules CSV say when a rule's schedule is recurring",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3 of 2026-11-30 23:25",
+      "note": ""
     }
   ]
 }

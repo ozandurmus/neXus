@@ -2,13 +2,15 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PolicyLookupTab } from "../src/product-modules/policy/PolicyLookupTab";
 import { lookupRuleTimeLine } from "../src/product-modules/policy/policyRuleTime";
-import type { PolicyLookupResult, PolicyLookupRule, PolicyMetadata, PolicySchedule } from "../src/auth/adminApi";
+import type { PolicyLookupResult, PolicyLookupRule, PolicyMetadata, PolicySchedule, PolicyScheduleState } from "../src/auth/adminApi";
 
 const AS_OF = "2026-12-01T12:00:00Z";
 const AS_OF_TEXT = "2026-12-01 15:00 GMT+3 (UTC 2026-12-01 12:00)";
 const policy: PolicyMetadata = { id: "p1", sourceId: "s1", sourceName: "MGR-ALPHA", vendor: "PAN", containerId: "c1", containerName: "DOM-ALPHA", name: "POL-ALPHA", collectedAt: "2026-11-30T12:00:00Z", artefactRef: "a1", targets: [] };
 const base: PolicyLookupRule = { ruleId: "r2", number: 2, name: "RULE-BRAVO", sectionId: "s2", sectionName: "SECTION-BRAVO", action: "allow" };
 const schedule = (over: Partial<PolicySchedule>): PolicySchedule => ({ kind: "one-time", start: null, end: null, windows: [], timezone: "UTC", timezoneKnown: true, ...over });
+const recurringState = (recurring: boolean | null | undefined, status: PolicyScheduleState["status"] = "active"): PolicyScheduleState =>
+  ({ status, expiring: false, timezoneKnown: true, asOf: AS_OF, ...(recurring === undefined ? {} : { recurring }) });
 const result = (decidingRule: PolicyLookupRule | null, undecidableRules: PolicyLookupRule[] = []): PolicyLookupResult => ({
   policyId: "p1", collectedAt: policy.collectedAt, verdict: decidingRule && undecidableRules.length === 0 ? "ALLOWED" : "UNKNOWN", lookupReason: "first matching rule",
   decidingRule, undecidableRules, schedulesAsOf: AS_OF, skippedExpiredRules: [], skippedExpiredTotal: 0,
@@ -71,4 +73,22 @@ it("gives each part of a partial answer its own rule line with the result's as-o
   ] };
   const card = await lookup(answer);
   expect(timeLines(card)[0].textContent).toBe(`Not yet active · ends 1 Feb 2027 08:00 · UTC · as of ${AS_OF_TEXT}`);
+});
+it("words a recurring rule as recurring on the lookup line, inside and outside its window, and still ends with the as-of instant", async () => {
+  const recurring = schedule({ kind: "recurring", windows: [{ days: [2], monthDays: [], start: "08:00", end: "18:00" }] });
+  const inside = await lookup(result(null, [{ ...base, ruleId: "r1", number: 1, lookupReason: "time or content constraint", timeStatus: "active", expiring: false, schedules: [recurring], scheduleStates: [recurringState(true)] }]));
+  expect(timeLines(inside)[0].textContent).toBe(`Active now · recurring · as of ${AS_OF_TEXT}`);
+});
+it("prints 'Not active now (outside its window) · recurring' for a recurring rule outside its window and keeps Not yet active for a one-time one", () => {
+  const recurring = schedule({ kind: "recurring", windows: [{ days: [2], monthDays: [], start: "08:00", end: "18:00" }] });
+  const outside = lookupRuleTimeLine({ timeStatus: "upcoming", expiring: false, schedules: [recurring], scheduleStates: [recurringState(true, "upcoming")] }, AS_OF_TEXT)!;
+  expect(outside).toBe(`Not active now (outside its window) · recurring · as of ${AS_OF_TEXT}`);
+  expect(outside).not.toContain("Not yet active");
+  expect(outside.endsWith(`as of ${AS_OF_TEXT}`)).toBe(true);
+  const oneTime = lookupRuleTimeLine({ timeStatus: "upcoming", expiring: false, schedules: [schedule({ start: "2027-01-10T08:00", end: "2027-02-01T08:00" })], scheduleStates: [recurringState(false, "upcoming")] }, AS_OF_TEXT);
+  expect(oneTime).toBe(`Not yet active · ends 1 Feb 2027 08:00 · UTC · as of ${AS_OF_TEXT}`);
+  // A mix, a null flag or a server that sent no states keeps the old words.
+  for (const scheduleStates of [[recurringState(true, "upcoming"), recurringState(false, "upcoming")], [recurringState(null, "upcoming")], undefined]) {
+    expect(lookupRuleTimeLine({ timeStatus: "upcoming", expiring: false, schedules: [recurring, recurring], scheduleStates }, null)).toBe("Not yet active");
+  }
 });

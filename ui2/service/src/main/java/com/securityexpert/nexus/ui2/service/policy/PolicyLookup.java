@@ -742,7 +742,7 @@ public final class PolicyLookup {
     /**
      * The time state of the rules a result names, judged at the one instant of the lookup ({@code asOf}, the instant behind
      * {@code schedulesAsOf}). A rule row with a time restriction gains {@code timeStatus}, {@code expiring}, {@code timeStatusReason}
-     * (only the closed zone word) and {@code schedules}, the same projection the rules list sends; a rule with no time limit
+     * (only the closed zone word), {@code schedules} and {@code scheduleStates}, the same projection the rules list sends; a rule with no time limit
      * ("always") gains nothing. An unreadable state is "unknown", never "always" ({@link PolicyRuleMetrics#time}). The state never
      * changes which rule decides, and a verdict is never turned into a definite one by it.
      */
@@ -776,6 +776,8 @@ public final class PolicyLookup {
                 out.put("timeStatus", t.status()); out.put("expiring", t.expiring());
                 if (t.status().equals("unknown") && t.zoneUnknown()) out.put("timeStatusReason", PolicyQueryService.TIME_STATUS_REASON_ZONE);
                 out.put("schedules", t.schedules().stream().map(schedule -> (Object) JSON.convertValue(schedule, Map.class)).toList());
+                // One judgement per alternative at the lookup's one instant (the list's own projection): the line says "recurring" from the server's flag, never from a client reading.
+                out.put("scheduleStates", t.schedules().stream().map(schedule -> (Object) PolicyScheduleState.of(schedule, asOf)).toList());
                 return out;
             });
             if (time.isEmpty()) return row;
