@@ -144,6 +144,15 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__chip_coverage_caption",
+      "category": "logging",
+      "title": "Devices list: the log chip prints its coverage sentence on the row (windows evaluated of recorded, UNKNOWN windows, learning)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

@@ -456,6 +456,32 @@ describe("LogFindingChip and chipFromAnswers", () => {
     expect(screen.getByText("UNKNOWN")).toBeTruthy();
   });
 
+  it("prints the coverage sentence on the row, not only in the tooltip", () => {
+    const title = () => screen.getByTestId("log-finding-chip").querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
+    const { rerender } = render(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "NO_FINDINGS", severity: null, count: 0, text: "No findings; 4 of 4 windows evaluated", coverage: summary(4, 4, { EVALUATED: 4 }) })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip-caption").textContent).toBe("4 of 4 windows evaluated");
+    expect(screen.getByTestId("log-finding-chip").querySelector("[data-pill]")?.getAttribute("data-pill")).toBe("ok");
+    expect(title()).toBe("No findings; 4 of 4 windows evaluated. 4 of 4 recorded windows evaluated.");
+    rerender(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "NO_FINDINGS", severity: null, count: 0, text: "No findings in 3 of 4 windows", coverage: summary(4, 3, { EVALUATED: 3, GAP: 1 }) })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip-caption").textContent).toBe("3 of 4 windows evaluated, 1 UNKNOWN (gap)");
+    expect(title()).toContain("3 of 4 recorded windows evaluated; 1 UNKNOWN");
+    rerender(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "UNKNOWN", severity: null, count: 0, text: "UNKNOWN", coverage: summary(0, 0, {}) })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip-caption").textContent).toBe("UNKNOWN: no window recorded");
+  });
+
+  it("keeps the findings chip bare while coverage is complete and adds the caption when it is not", () => {
+    const { rerender } = render(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ coverage: summary(4, 4, { EVALUATED: 4 }) })} /></ThemeProvider>);
+    expect(screen.queryByTestId("log-finding-chip-caption")).toBeNull();
+    rerender(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ coverage: summary(4, 3, { EVALUATED: 3, NOT_COLLECTED: 1 }) })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip-caption").textContent).toBe("3 of 4 windows evaluated, 1 UNKNOWN (not collected)");
+  });
+
+  it("prints 'coverage UNKNOWN', never green and never an empty caption, when the payload has no coverage", () => {
+    render(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "UNKNOWN", severity: null, count: 0, text: "no open finding", coverage: undefined as never })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip-caption").textContent).toBe("coverage UNKNOWN");
+    expect(screen.getByTestId("log-finding-chip").querySelector("[data-pill]")?.getAttribute("data-pill")).toBe("unknown");
+  });
+
   it("says in the tooltip which non-evaluated windows come from sources not analysed, and keeps the unknown tone", () => {
     const tip = () => screen.getByTestId("log-finding-chip").querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
     const { rerender } = render(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "UNKNOWN", severity: null, count: 0, text: "no open finding", coverage: summary(5, 2, { EVALUATED: 2, UNSUPPORTED: 3 }) })} /></ThemeProvider>);

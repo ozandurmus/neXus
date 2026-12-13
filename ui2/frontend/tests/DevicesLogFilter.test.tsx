@@ -79,6 +79,31 @@ async function exportedCsv(): Promise<string> {
   });
 }
 
+describe("Devices list: the log chip prints its coverage on the row", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("shows the coverage caption inside the device row, not only in the tooltip", async () => {
+    stub(ok(answer({
+      chips: [
+        chip("d-none", { state: "NO_FINDINGS", severity: null, count: 0, text: "No findings; 3 of 4 windows evaluated", coverage: { ...cov(3, 4), by_state: { EVALUATED: 3, GAP: 1 } } }),
+        chip("d-unk", { state: "UNKNOWN", severity: null, count: 0, text: "UNKNOWN: window not collected", coverage: { ...cov(0, 4), by_state: { NOT_COLLECTED: 4 } } }),
+      ],
+    })));
+    mount();
+    await ready();
+    await waitFor(() => expect(screen.getAllByTestId("log-finding-chip-caption").length).toBe(2));
+    const captions = screen.getAllByTestId("log-finding-chip-caption").map((el) => el.textContent);
+    expect(captions).toContain("3 of 4 windows evaluated, 1 UNKNOWN (gap)");
+    expect(captions).toContain("0 of 4 windows evaluated, 4 UNKNOWN (not collected)");
+    for (const el of screen.getAllByTestId("log-finding-chip")) {
+      expect(within(el).getByTestId("log-finding-chip-caption")).toBeInTheDocument();
+    }
+  });
+});
+
 describe("Devices list: Log detection filter", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

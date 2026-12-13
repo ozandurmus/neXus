@@ -757,6 +757,8 @@ there is nothing to show. The rows below are illustrative, not measured; only th
  FW-SIERRA-06  CP      [-]              no findings, 4 of 4 windows evaluated
 ```
 
+**Amendment 2026-12-13 (chip coverage caption).** The coverage sentence is printed on the row under the chip, not only in the hover title: "N of M windows evaluated" for no findings, with ", K UNKNOWN (gap / not collected / ...)" and ", K learning" when coverage is incomplete or still forming, the reason word for an UNKNOWN device, "coverage UNKNOWN" when the payload carries none, and for a finding chip only when the coverage is incomplete; the title keeps the full sentence.
+
 **Device detail — log findings timeline.** Day lanes with the four collection windows, boot anchors as markers, and
 gaps and UNKNOWN windows shaded. The mock below uses the trigger case; the score uses the §4.5 assumption, and the
 cluster pseudonym is illustrative. Each incident card shows:

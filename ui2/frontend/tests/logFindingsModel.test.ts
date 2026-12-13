@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipCoverageText, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
+  chipCaption, chipCoverageText, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
@@ -30,6 +30,69 @@ describe("log findings model", () => {
     expect(severityTone("ATTENTION")).toBe("warn");
     expect(severityTone("INFO")).toBe("neutral");
     expect(severityTone("UNKNOWN")).toBe("unknown");
+  });
+
+  describe("chipCaption (the coverage sentence printed on the row)", () => {
+    const withCov = (by_state: Record<string, number>, evaluated: number, total: number) => ({ windows_total: total, windows_evaluated: evaluated, by_state, counts: "recorded windows" });
+    const none = (coverage: LogFindingChipData["coverage"]) => chip({ state: "NO_FINDINGS", severity: null, count: 0, coverage });
+    const unk = (coverage: LogFindingChipData["coverage"]) => chip({ state: "UNKNOWN", severity: null, count: 0, coverage });
+
+    it("says 4 of 4 windows evaluated for a complete NO_FINDINGS device", () => {
+      expect(chipCaption(none(withCov({ EVALUATED: 4 }, 4, 4)))).toBe("4 of 4 windows evaluated");
+    });
+
+    it("counts the UNKNOWN windows and names the closed reason word", () => {
+      expect(chipCaption(none(withCov({ EVALUATED: 3, GAP: 1 }, 3, 4)))).toBe("3 of 4 windows evaluated, 1 UNKNOWN (gap)");
+      expect(chipCaption(none(withCov({ EVALUATED: 2, NOT_COLLECTED: 2 }, 2, 4)))).toBe("2 of 4 windows evaluated, 2 UNKNOWN (not collected)");
+    });
+
+    it("adds the learning count for windows evaluated by a still-forming baseline", () => {
+      expect(chipCaption(none(withCov({ EVALUATED: 2, BASELINE_LEARNING: 2 }, 4, 4)))).toBe("4 of 4 windows evaluated, 2 learning");
+      expect(chipCaption(none(withCov({ EVALUATED: 1, NOT_EVALUABLE: 1, GAP: 1 }, 2, 3)))).toBe("2 of 3 windows evaluated, 1 UNKNOWN (gap), 1 learning");
+    });
+
+    it("has a reader word for every UNKNOWN reason the model knows", () => {
+      const words: Record<string, string> = {
+        GAP: "gap", NOT_COLLECTED: "not collected", MASKING_UNAVAILABLE: "masking unavailable", UNPARSED_HIGH: "unparsed lines",
+        EVALUATION_FAILED: "evaluation failed", UNSUPPORTED: "not analysed",
+      };
+      for (const [state, word] of Object.entries(words)) {
+        expect(chipCaption(unk(withCov({ [state]: 4 }, 0, 4)))).toBe(`0 of 4 windows evaluated, 4 UNKNOWN (${word})`);
+      }
+    });
+
+    it("lists the most frequent reasons first, two words at most, then +N", () => {
+      const c = withCov({ EVALUATED: 1, GAP: 3, NOT_COLLECTED: 2, UNSUPPORTED: 1, EVALUATION_FAILED: 1 }, 1, 8);
+      expect(chipCaption(unk(c))).toBe("1 of 8 windows evaluated, 7 UNKNOWN (gap, not collected, +2)");
+    });
+
+    it("prints a reason placeholder when the state counts do not name the non-evaluated windows", () => {
+      expect(chipCaption(unk(withCov({}, 0, 4)))).toBe("0 of 4 windows evaluated, 4 UNKNOWN (reason not recorded)");
+    });
+
+    it("says UNKNOWN with a word when nothing was recorded, and 'coverage UNKNOWN' when the payload has no coverage", () => {
+      expect(chipCaption(unk(withCov({}, 0, 0)))).toBe("UNKNOWN: no window recorded");
+      expect(chipCaption(chip({ state: "NO_FINDINGS", severity: null, count: 0, coverage: undefined as unknown as LogFindingChipData["coverage"] }))).toBe("coverage UNKNOWN");
+      expect(chipCaption(chip({ state: "FINDINGS", coverage: null as unknown as LogFindingChipData["coverage"] }))).toBe("coverage UNKNOWN");
+      expect(chipCaption(chip({ state: "UNKNOWN", severity: null, count: 0, coverage: { windows_total: Number.NaN } as unknown as LogFindingChipData["coverage"] }))).toBe("coverage UNKNOWN");
+    });
+
+    it("adds coverage to a FINDINGS chip only when it is incomplete", () => {
+      expect(chipCaption(chip({ coverage: withCov({ EVALUATED: 4 }, 4, 4) }))).toBe("");
+      expect(chipCaption(chip({ coverage: withCov({ EVALUATED: 3, GAP: 1 }, 3, 4) }))).toBe("3 of 4 windows evaluated, 1 UNKNOWN (gap)");
+    });
+
+    it("never words any coverage as OK or healthy", () => {
+      const states = ["EVALUATED", "BASELINE_LEARNING", "NOT_EVALUABLE", "GAP", "NOT_COLLECTED", "MASKING_UNAVAILABLE", "UNPARSED_HIGH", "EVALUATION_FAILED", "UNSUPPORTED", "SOMETHING_NEW"];
+      for (const state of states) {
+        for (const st of ["FINDINGS", "NO_FINDINGS", "UNKNOWN"] as const) {
+          const caption = chipCaption(chip({ state: st, coverage: withCov({ [state]: 2 }, coverageEvaluated(state) ? 2 : 0, 2) }));
+          expect(caption).not.toMatch(/\bOK\b/i);
+          expect(caption.toLowerCase()).not.toContain("healthy");
+        }
+      }
+      expect(chipCaption(unk(withCov({ SOMETHING_NEW: 2 }, 0, 2)))).toBe("0 of 2 windows evaluated, 2 UNKNOWN (something new)");
+    });
   });
 
   it("words the chip from the worst open finding, else from the coverage", () => {

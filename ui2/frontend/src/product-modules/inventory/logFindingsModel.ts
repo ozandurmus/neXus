@@ -122,6 +122,52 @@ export function chipLabel(chip: LogFindingChipData): string {
   return chip.state === "NO_FINDINGS" ? "NO FINDINGS" : "UNKNOWN";
 }
 
+const CAPTION_REASON_WORDS: Record<string, string> = {
+  GAP: "gap",
+  NOT_COLLECTED: "not collected",
+  MASKING_UNAVAILABLE: "masking unavailable",
+  UNPARSED_HIGH: "unparsed lines",
+  EVALUATION_FAILED: "evaluation failed",
+  UNSUPPORTED: "not analysed",
+};
+
+/** The windows of a recorded state set that are evaluated by a still-forming baseline (BASELINE_LEARNING, NOT_EVALUABLE). */
+function learningWindows(c: LogCoverageSummary): number {
+  return Math.max(0, c.by_state?.BASELINE_LEARNING ?? 0) + Math.max(0, c.by_state?.NOT_EVALUABLE ?? 0);
+}
+
+/** The closed reader words of the non-evaluated states, the most frequent first; at most two, then "+N". */
+function unknownReasonWords(c: LogCoverageSummary): string {
+  const states = Object.entries(c.by_state ?? {})
+    .filter(([state, n]) => n > 0 && !coverageEvaluated(state))
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (states.length === 0) return "reason not recorded";
+  const words = states.map(([state]) => CAPTION_REASON_WORDS[state] ?? state.toLowerCase().replace(/_/g, " "));
+  return words.length <= 2 ? words.join(", ") : `${words.slice(0, 2).join(", ")}, +${words.length - 2}`;
+}
+
+/**
+ * The short coverage caption printed on the row beside the log chip (design section 7.4 and 9: "no findings" travels with its
+ * coverage, incomplete coverage is never shown as healthy). Counts and closed words only, about 40 characters; the full sentence
+ * stays in the chip title. NO_FINDINGS and UNKNOWN always carry it; FINDINGS carry it only when the coverage is incomplete
+ * (the severity chip already says the device is not clear). A payload without coverage prints "coverage UNKNOWN", never nothing.
+ * Returns "" only for a FINDINGS chip whose recorded windows were all evaluated.
+ */
+export function chipCaption(chip: LogFindingChipData): string {
+  const c = chip.coverage as LogCoverageSummary | null | undefined;
+  if (!c || !Number.isFinite(c.windows_total) || !Number.isFinite(c.windows_evaluated)) return "coverage UNKNOWN";
+  if (c.windows_total <= 0) return "UNKNOWN: no window recorded";
+  const unknown = Math.max(0, c.windows_total - c.windows_evaluated);
+  const learning = learningWindows(c);
+  const evaluated = `${c.windows_evaluated} of ${c.windows_total} windows evaluated`;
+  if (unknown === 0) {
+    if (chip.state === "FINDINGS") return "";
+    return learning > 0 ? `${evaluated}, ${learning} learning` : evaluated;
+  }
+  const incomplete = `${evaluated}, ${unknown} UNKNOWN (${unknownReasonWords(c)})`;
+  return learning > 0 ? `${incomplete}, ${learning} learning` : incomplete;
+}
+
 export function chipTone(chip: LogFindingChipData): Tone {
   if (chip.state === "FINDINGS" && chip.severity) return severityTone(chip.severity);
   // A device without findings is green only when every recorded window was evaluated (the server decided that).
