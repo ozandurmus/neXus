@@ -802,6 +802,8 @@ export interface PolicyLookupRule {
    * rules list. Absent for a rule with no time limit (and from an older server); an unreadable state is sent as "unknown".
    */
   timeStatus?: string; expiring?: boolean; timeStatusReason?: "TIMEZONE_UNKNOWN"; schedules?: PolicySchedule[];
+  /** One evaluated state per entry of `schedules`, judged at the lookup's instant; absent from an older server. */
+  scheduleStates?: PolicyScheduleState[];
 }
 
 export interface PolicyLookupDecision {

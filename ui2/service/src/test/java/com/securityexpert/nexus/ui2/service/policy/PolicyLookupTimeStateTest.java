@@ -19,7 +19,7 @@ import java.util.*;
 class PolicyLookupTimeStateTest {
     private static final Instant AS_OF = Instant.parse("2026-12-01T12:00:00Z");
     private static final PolicyLookup.Query QUERY = new PolicyLookup.Query("192.0.2.8", "198.51.100.8", "tcp/443", null, null, null, null);
-    private static final Set<String> TIME_FIELDS = Set.of("timeStatus", "expiring", "timeStatusReason", "schedules");
+    private static final Set<String> TIME_FIELDS = Set.of("timeStatus", "expiring", "timeStatusReason", "schedules", "scheduleStates");
 
     private static PolicySchedule recurringAllDay() {
         return new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "00:00", "23:59")), "Europe/Istanbul", true);
@@ -69,6 +69,11 @@ class PolicyLookupTimeStateTest {
             assertEquals(1, schedules.size());
             assertEquals("recurring", ((Map<?, ?>) schedules.get(0)).get("kind"));
             assertEquals(AS_OF.toString(), body.get("schedulesAsOf"));
+            // The server's own recurring flag rides on the row, one state per alternative, judged at the lookup's instant.
+            var states = (List<?>) row.get("scheduleStates");
+            assertEquals(1, states.size());
+            assertEquals(true, ((Map<?, ?>) states.get(0)).get("recurring"));
+            assertEquals(AS_OF.toString(), ((Map<?, ?>) states.get(0)).get("asOf"));
             // The rule with no time limit decides: it carries none of the time fields.
             assertEquals("r2", deciding(body).get("ruleId"));
             assertTrue(Collections.disjoint(deciding(body).keySet(), TIME_FIELDS));
@@ -81,6 +86,7 @@ class PolicyLookupTimeStateTest {
             var schedule = (Map<?, ?>) ((List<?>) row.get("schedules")).get(0);
             assertEquals("one-time", schedule.get("kind")); assertEquals("2026-12-04T12:00", schedule.get("end"));
             assertEquals(true, schedule.get("timezoneKnown"));
+            assertEquals(false, ((Map<?, ?>) ((List<?>) row.get("scheduleStates")).get(0)).get("recurring"), "a readable one-time schedule is false, not null");
         }
     }
     @Test void aRuleFarFromItsEndIsNotExpiring() {
@@ -114,6 +120,7 @@ class PolicyLookupTimeStateTest {
     @Test void anUnreadableScheduleIsUnknownNotAlways() {
         var row = undecidable(run(cp(time("t1", PolicySchedule.unknown()), "t1")));
         assertEquals("unknown", row.get("timeStatus"));
+        assertNull(((Map<?, ?>) ((List<?>) row.get("scheduleStates")).get(0)).get("recurring"), "an unreadable schedule is null, never false");
     }
     @Test void anEvaluationWithoutAnInstantCarriesNoTimeFields() {
         var body = PolicyLookup.evaluate(cp(time("t1", recurringAllDay()), "t1"), QUERY, 250000, ExpirySkip.NONE).body();

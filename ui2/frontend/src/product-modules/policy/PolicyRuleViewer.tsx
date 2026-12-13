@@ -666,8 +666,10 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
       const words = ruleTimeWords(rule, now);
       const color = words.tone === "bad" ? m3.error : words.tone === "warn" ? m3.warningInk : words.state === "unknown" ? m3.neutralInk : undefined;
       return <Box title={words.endLine && words.state !== "always" ? `${words.endLine}. ${words.title}` : words.title} data-time-state={words.state} sx={{ minWidth: 0 }}>
-        <Box component="span" data-field="timeState" sx={{ display: "block", fontSize: 12.5, fontWeight: words.tone === "neutral" && words.state !== "unknown" ? 500 : 600, color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{words.label}</Box>
-        {!!words.endLine && <Box component="span" data-field="timeEnd" sx={line2Wrap}>{words.endLine}</Box>}
+        <Box component="span" data-field="timeState" sx={{ display: "block", fontSize: 12.5, fontWeight: words.tone === "neutral" && words.state !== "unknown" ? 500 : 600, color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          // A recurring label is long ("Not active now (outside its window) · recurring"): wrap it to two lines inside the row, never widen the column; the end line then keeps one line (its full text is in the title).
+          ...(words.recurring ? { whiteSpace: "normal", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.2 } : {}) }}>{words.label}</Box>
+        {!!words.endLine && <Box component="span" data-field="timeEnd" sx={words.recurring ? line2 : line2Wrap}>{words.endLine}</Box>}
       </Box>;
     } },
   ] as Column[];
