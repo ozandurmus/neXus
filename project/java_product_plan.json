@@ -650,6 +650,7 @@
     "policy_change_event_trigger__collector_bounds": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l0_po": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l1_l3_measure": "java_feature",
+    "rule_recertification_campaigns__rou_member_since": "java_feature",
     "rule_recertification_campaigns__rou_upload_limits_setting": "java_feature",
     "rule_recertification_campaigns__rou_upload_limits_in_force": "java_feature",
     "rule_recertification_campaigns__rou_ledger_retention_settings": "java_feature",

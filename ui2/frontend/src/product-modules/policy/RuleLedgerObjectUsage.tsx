@@ -6,7 +6,7 @@ import { RuleCoverageDays } from "./RuleCoverageDays";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { m3 } from "../../theme/m3Theme";
 import { downloadText, toCsv } from "../../ui-kit/csv";
-import { calendarFactsLine, countLabel, dayText, dimensionLabel, earlierRemovedSameNameLine, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "./ledgerObjectWords";
+import { calendarFactsLine, countLabel, dayText, dimensionLabel, earlierRemovedSameNameLine, ledgerReasonWords, ledgerStateWords, memberSinceDay, memberSinceLine, noYearEndSentence, notSeenWindowLine, observationLine } from "./ledgerObjectWords";
 import { ledgerObjectUsageCsv, ledgerObjectUsageFileName } from "./ledgerObjectUsageCsv";
 
 /**
@@ -16,6 +16,17 @@ import { ledgerObjectUsageCsv, ledgerObjectUsageFileName } from "./ledgerObjectU
  * here; every word, day and count is the server's answer, UNKNOWN is never drawn like "not used", and every age is the age of
  * the evidence (the last covered day), never "now".
  */
+
+/** The heading hint of the "In the rule since" column: the ledger knows ingested days only (amendment 7.3). */
+const MEMBER_SINCE_TITLE = "The first uploaded day on which the object was in the rule; it restarts when the object is removed and added again.";
+
+/** One cell: the stored day, or "not recorded" (never a date) when the server sent none. */
+function MemberSinceCell({ member }: { readonly member: RuleLedgerMember }) {
+  const since = memberSinceDay(member);
+  return <TableCell data-cell="member-since" title={memberSinceLine(member)} sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+    {since ?? <Box component="span" sx={{ color: m3.onSurfaceVar }}>not recorded</Box>}
+  </TableCell>;
+}
 
 /** Rows drawn before "+N more"; the server caps its own list and says how many it did not list. */
 export const LEDGER_ROW_STEP = 100;
@@ -99,7 +110,7 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
     {detail.members.length > 0 && <Box sx={{ overflowX: "auto" }}>
       <Table size="small" aria-label="Objects of the rule as the uploaded logs show them">
         <TableHead><TableRow>
-          <TableCell>Object</TableCell><TableCell>State</TableCell><TableCell>Last seen (day)</TableCell>
+          <TableCell>Object</TableCell><TableCell>State</TableCell><TableCell title={MEMBER_SINCE_TITLE}>In the rule since (first uploaded day)</TableCell><TableCell>Last seen (day)</TableCell>
           <TableCell align="right">Days seen</TableCell><TableCell align="right">Flows</TableCell><TableCell>Covered days</TableCell>
         </TableRow></TableHead>
         <TableBody>{shown.map((member, index) => <MemberRow key={`${member.dimension}:${member.objectId}:${index}`} member={member} />)}</TableBody>
@@ -112,12 +123,13 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
     {history.length > 0 && <Box data-ledger-removed>
       <Typography variant="body2" sx={{ fontWeight: 600 }}>Removed from the rule · history kept</Typography>
       <Table size="small" aria-label="Objects removed from the rule">
-        <TableHead><TableRow><TableCell>Object</TableCell><TableCell>State</TableCell><TableCell>Removed on</TableCell><TableCell>Last seen (day)</TableCell><TableCell align="right">Days seen</TableCell><TableCell align="right">Flows</TableCell></TableRow></TableHead>
+        <TableHead><TableRow><TableCell>Object</TableCell><TableCell>State</TableCell><TableCell title={MEMBER_SINCE_TITLE}>In the rule since (first uploaded day)</TableCell><TableCell>Removed on</TableCell><TableCell>Last seen (day)</TableCell><TableCell align="right">Days seen</TableCell><TableCell align="right">Flows</TableCell></TableRow></TableHead>
         <TableBody>{history.map((member, index) => {
           const words = ledgerStateWords(member.ledgerState);
           return <TableRow key={`${member.dimension}:${member.objectId}:${index}`} data-state={member.ledgerState}>
             <TableCell>{label(member.dimension)}: {member.name || member.objectId}</TableCell>
             <TableCell><StatusPill dense tone={words.tone} word={words.word} title={words.explain} /></TableCell>
+            <MemberSinceCell member={member} />
             <TableCell>{dayText(member.ledgerRemovedOn)}</TableCell><TableCell>{dayText(member.ledgerLastSeen)}</TableCell>
             <TableCell align="right">{countLabel(member.daysSeen)}</TableCell><TableCell align="right">{countLabel(member.flowCount)}</TableCell>
           </TableRow>;
@@ -139,6 +151,7 @@ function MemberRow({ member }: { readonly member: RuleLedgerMember }) {
       <Box component="span" sx={{ color: m3.onSurfaceVar, fontSize: "0.75rem", mr: 0.75 }}>{label(member.dimension)}</Box>{member.name || member.objectId}
     </TableCell>
     <TableCell><StatusPill dense tone={words.tone} word={words.word} title={words.explain} /></TableCell>
+    <MemberSinceCell member={member} />
     <TableCell data-cell="last-seen" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{dayText(member.ledgerLastSeen)}</TableCell>
     <TableCell align="right" data-cell="days-seen" sx={{ fontVariantNumeric: "tabular-nums" }} title="Days on which the logs showed traffic for this object">{member.ledgerFirstSeen || member.daysSeen ? countLabel(member.daysSeen) : "—"}</TableCell>
     <TableCell align="right" data-cell="flows" sx={{ fontVariantNumeric: "tabular-nums" }} title="Flows counted in the uploaded logs">{member.ledgerFirstSeen || member.flowCount ? countLabel(member.flowCount) : "—"}</TableCell>

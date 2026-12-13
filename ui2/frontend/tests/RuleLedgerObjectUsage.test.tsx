@@ -5,7 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { LEDGER_ROW_STEP, RuleLedgerObjectUsage } from "../src/product-modules/policy/RuleLedgerObjectUsage";
 import { RuleDetailPanel } from "../src/product-modules/policy/PolicyRuleViewer";
-import { calendarFactsLine, dayText, earlierRemovedSameNameLine, ledgerReasonWords, ledgerStateWords, noYearEndSentence, notSeenWindowLine, observationLine } from "../src/product-modules/policy/ledgerObjectWords";
+import { calendarFactsLine, dayText, earlierRemovedSameNameLine, ledgerReasonWords, ledgerStateWords, memberSinceLine, noYearEndSentence, notSeenWindowLine, observationLine } from "../src/product-modules/policy/ledgerObjectWords";
 import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySection, RuleLedgerDetail, RuleLedgerMember } from "../src/auth/adminApi";
 
 const member = (over: Partial<RuleLedgerMember>): RuleLedgerMember => ({
@@ -118,6 +118,27 @@ it("lists a removed member apart with its history", async () => {
   const row = removed.parentElement!.querySelector("tbody tr")!;
   expect(row).toHaveTextContent("OBJ-ADDRESS-09"); expect(row).toHaveTextContent("Removed from rule");
   expect(row).toHaveTextContent("2026-11-10"); expect(row).toHaveTextContent("2026-10-30"); expect(row).toHaveTextContent("77");
+});
+
+it("shows the first uploaded day each object was in the rule, and says not recorded where the server sent none", async () => {
+  answer(detail({
+    members: [member({ ledgerMemberSince: "2026-10-01" }), member({ objectId: "o-2", name: "OBJ-ADDRESS-02", ledgerMemberSince: null })],
+    removedMembers: [member({ objectId: "gone", name: "OBJ-ADDRESS-09", ledgerState: "REMOVED_FROM_RULE", ledgerRemovedOn: "2026-11-10", ledgerMemberSince: "2026-09-20" }),
+      member({ objectId: "gone-2", name: "OBJ-ADDRESS-10", ledgerState: "REMOVED_FROM_RULE", ledgerRemovedOn: "2026-11-11", ledgerMemberSince: null })],
+  }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  const cell = (id: string) => document.querySelector(`[data-object="${id}"] [data-cell="member-since"]`) as HTMLElement;
+  expect(cell("o-1")).toHaveTextContent("2026-10-01");
+  expect(cell("o-2")).toHaveTextContent("not recorded");
+  expect(cell("o-2").textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  expect(screen.getAllByTitle(/first uploaded day on which the object was in the rule; it restarts/).length).toBeGreaterThanOrEqual(2);
+  const rows = document.querySelectorAll("[data-ledger-removed] tbody tr");
+  expect(rows[0]).toHaveTextContent("2026-09-20"); expect(rows[0]).toHaveTextContent("2026-11-10");
+  expect(rows[1]).toHaveTextContent("not recorded"); expect(rows[1].textContent).not.toContain("2026-09");
+  expect(memberSinceLine({ ledgerMemberSince: "2026-10-01" })).toBe("In the rule since 2026-10-01");
+  expect(memberSinceLine({ ledgerMemberSince: null })).toBe("Since: not recorded");
+  expect(memberSinceLine({ ledgerMemberSince: "garbage" })).toBe("Since: not recorded");
 });
 
 it("words the states and reasons from the closed sets and leaves an unlisted phrase as received", () => {

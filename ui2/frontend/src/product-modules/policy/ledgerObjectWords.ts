@@ -101,6 +101,15 @@ export function earlierRemovedSameNameLine(hint: { readonly removedOn?: string |
 export const dayText = (day: string | null | undefined) => day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : "—";
 export const countLabel = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "UNKNOWN";
 
+/** The first uploaded day an object was in the rule (amendment 7.3), or null when the server sent none or not a day: an absent value is never a guessed day. */
+export const memberSinceDay = (member: Pick<RuleLedgerMember, "ledgerMemberSince">): string | null => isDay(member.ledgerMemberSince) ? member.ledgerMemberSince : null;
+
+/** "In the rule since <day>" for a member with a recorded day; "Since: not recorded" otherwise (never a dash that reads like zero, never today). */
+export const memberSinceLine = (member: Pick<RuleLedgerMember, "ledgerMemberSince">): string => {
+  const since = memberSinceDay(member);
+  return since ? `In the rule since ${dayText(since)}` : "Since: not recorded";
+};
+
 /** The kind of an object as the rule detail words it; a dimension this table does not know is shown as received. */
 export const dimensionLabel = (dimension: string) => dimension === "source" ? "Source" : dimension === "destination" ? "Destination" : dimension === "service" ? "Service" : dimension;
 
