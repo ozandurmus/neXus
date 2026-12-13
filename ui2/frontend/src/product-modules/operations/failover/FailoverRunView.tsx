@@ -18,6 +18,7 @@ import { useFallbackIncidents } from "./useFallbackIncidents";
 import type { SharedIncidents } from "../FailoverIncidentsPanel";
 import { resumeHistoryLine } from "./resumeHistoryLine";
 import { sessionsCarriedLine } from "./sessionsCarriedLine";
+import { runTimesLine } from "./runTimes";
 
 /** The six steps of a failover run, in plain words (the worker's last two steps are one for the reader: the final checks). */
 export const RUN_STEPS = ["Pre-checks", "Switch", "Roles confirmed", "Post-checks", "Return", "Final checks"] as const;
@@ -136,6 +137,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
       {NOT_STARTED.includes(run.state) ? "Scheduled for" : "Started"} {formatStamp(run.scheduledFor)}
       {roles.length > 0 && ` · roles last confirmed: ${rolesText}`}
     </Typography>
+    <Typography variant="body2" data-testid="run-times">{runTimesLine(run)}</Typography>
     {(line => line && <Typography variant="body2" data-resume-history-line>{line}</Typography>)(resumeHistoryLine(run, RUN_STEPS))}
     {done && <Box data-run-outcome="verified" sx={{ p: 1.5, borderRadius: 1.5, bgcolor: m3.successContainer, color: m3.onSuccessContainer }}>
       <Typography sx={{ fontWeight: 600 }}>Failover verified{rolesText ? ` · roles now ${rolesText}` : ""}</Typography>

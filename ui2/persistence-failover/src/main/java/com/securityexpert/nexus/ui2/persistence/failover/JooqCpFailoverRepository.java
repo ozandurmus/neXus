@@ -65,10 +65,21 @@ public class JooqCpFailoverRepository {
     /**
      * {@code mutationPossible} is the run's {@code mutation_possible} column as recorded: {@code true} = a device write
      * may have happened, {@code false} = nothing was sent, {@code null} = not known (absent from the record).
+     * {@code startedAt} is {@code failover_run.started_at}: written once, when the run is released to its job and the
+     * step becomes QUEUED ({@code admit}); it is not the moment a device command was sent. {@code finishedAt} is
+     * {@code failover_run.finished_at}: written when the state becomes DONE or STOPPED. Either is null = not recorded
+     * (a run not yet released has no start; a run stopped while still PLANNED never had one).
      */
     public record Run(String id, String clusterRef, String vsId, String approvalId, String requestedBy,
             Instant scheduledFor, String jobId, String state, String step, String outcome,
-            String failedCheck, String message, String vendor, String kind, Boolean mutationPossible) {
+            String failedCheck, String message, String vendor, String kind, Boolean mutationPossible,
+            Instant startedAt, Instant finishedAt) {
+        public Run(String id, String clusterRef, String vsId, String approvalId, String requestedBy,
+                Instant scheduledFor, String jobId, String state, String step, String outcome,
+                String failedCheck, String message, String vendor, String kind, Boolean mutationPossible) {
+            this(id, clusterRef, vsId, approvalId, requestedBy, scheduledFor, jobId, state, step,
+                outcome, failedCheck, message, vendor, kind, mutationPossible, null, null);
+        }
         public Run(String id, String clusterRef, String vsId, String approvalId, String requestedBy,
                 Instant scheduledFor, String jobId, String state, String step, String outcome,
                 String failedCheck, String message) {
@@ -139,7 +150,12 @@ public class JooqCpFailoverRepository {
             r.get("scheduled_for", java.time.OffsetDateTime.class).toInstant(), r.get("job_id", String.class),
             r.get("state", String.class), r.get("step", String.class), r.get("outcome", String.class),
             r.get("failed_check", String.class), r.get("message", String.class), r.get("vendor", String.class),
-            r.get("run_kind", String.class), r.get("mutation_possible", Boolean.class));
+            r.get("run_kind", String.class), r.get("mutation_possible", Boolean.class),
+            instant(r, "started_at"), instant(r, "finished_at"));
+    }
+    private static Instant instant(Record r, String column) {
+        return Optional.ofNullable(r.get(column, java.time.OffsetDateTime.class))
+            .map(java.time.OffsetDateTime::toInstant).orElse(null);
     }
 
     /** Bulk eligibility facts; no device addresses or raw observations leave this projection. */

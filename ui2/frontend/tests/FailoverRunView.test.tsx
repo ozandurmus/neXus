@@ -400,3 +400,39 @@ it("Check Point and FortiGate keep their exact session-continuity words", () => 
     unmount();
   }
 });
+
+// Run times (FAILOVER_EXECUTION_CP_CONTRACT.md, amendment 2026-12-13): the server's stored stamps; the view never reads the clock for a stored run.
+const { formatStamp } = await import("../src/ui-kit/time");
+const RELEASED = "2026-12-01T10:00:00Z", ENDED = "2026-12-01T10:01:35Z";
+const timesLine = () => screen.getByTestId("run-times").textContent;
+
+it("a finished run says when it was released, when it ended and how long it took", () => {
+  render(<FailoverRunView unit={unit} run={run({ state: "DONE", step: "DONE", outcome: "SUCCESS", message: null, startedAt: RELEASED, finishedAt: ENDED, durationSeconds: 95 })} />);
+  expect(timesLine()).toBe(`Released ${formatStamp(RELEASED)} · ended ${formatStamp(ENDED)} · took 1 min 35 s`);
+});
+
+it("a running run says it has not ended yet, with no duration", () => {
+  render(<FailoverRunView unit={unit} run={run({ state: "FAILING_OVER", step: "FAILING_OVER", message: null, startedAt: RELEASED, finishedAt: null, durationSeconds: null })} />);
+  expect(timesLine()).toBe(`Released ${formatStamp(RELEASED)} · ended not ended yet · took not ended yet`);
+});
+
+it("a terminal run without the stamps says not recorded, never zero or now", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
+  render(<FailoverRunView unit={unit} run={run({ state: "STOPPED", startedAt: RELEASED, finishedAt: null, durationSeconds: null })} />);
+  expect(timesLine()).toBe(`Released ${formatStamp(RELEASED)} · ended not recorded · took not recorded`);
+  expect(timesLine()).not.toContain("2030");
+});
+
+it("a run not yet released says so; a run answered by an older server (no time fields) is not recorded", () => {
+  const { unmount } = render(<FailoverRunView unit={unit} run={run({ state: "PLANNED", step: "PLANNED", message: null, startedAt: null })} />);
+  expect(timesLine()).toBe("Released not released yet · ended not ended yet · took not ended yet");
+  unmount();
+  render(<FailoverRunView unit={unit} run={run({ state: "DONE", step: "DONE", outcome: "SUCCESS", message: null })} />);
+  expect(timesLine()).toBe("Released not recorded · ended not recorded · took not recorded");
+});
+
+it.each(["fortinet", "palo_alto"] as const)("a %s run shows the same line", vendor => {
+  render(<FailoverRunView unit={{ ...unit, vendor } as CpFailoverUnit} run={run({ state: "DONE", step: "DONE", outcome: "SUCCESS", message: null, startedAt: RELEASED, finishedAt: ENDED, durationSeconds: 95 })} />);
+  expect(timesLine()).toBe(`Released ${formatStamp(RELEASED)} · ended ${formatStamp(ENDED)} · took 1 min 35 s`);
+});

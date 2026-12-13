@@ -242,3 +242,18 @@ it("the History CSV row of a worded stop carries the words in the Outcome and St
   expect(text).toContain("outcome is not resolved");
   expect(text).not.toContain("UNRECOGNISED");
 });
+
+it("each row says when the run ended and how long it took, or why not", () => {
+  render(<FailoverHistory runs={[run(1, { startedAt: "2026-12-01T10:00:00Z", finishedAt: "2026-12-01T10:01:35Z", durationSeconds: 95 }),
+    run(2, { state: "FAILING_OVER", step: "FAILING_OVER", startedAt: "2026-12-01T10:00:00Z", finishedAt: null, durationSeconds: null }),
+    run(3, { state: "STOPPED", startedAt: null, finishedAt: null })]} unit={unit} />);
+  const text = (id: string) => (document.querySelector(`[data-history-run='${id}'] [data-history-run-times]`) as HTMLElement).textContent;
+  expect(text("run-1")).toMatch(/^ended .* · took 1 min 35 s$/);
+  expect(text("run-2")).toBe("ended not ended yet · took not ended yet");
+  expect(text("run-3")).toBe("ended not recorded · took not recorded");
+});
+
+it.each(["fortinet", "palo_alto"] as const)("a %s run row carries the same times", vendor => {
+  render(<FailoverHistory runs={[run(1, { startedAt: "2026-12-01T10:00:00Z", finishedAt: "2026-12-01T10:00:07Z", durationSeconds: 7 })]} unit={{ ...unit, vendor } as CpFailoverUnit} />);
+  expect((document.querySelector("[data-history-run-times]") as HTMLElement).textContent).toMatch(/· took 7 s$/);
+});
