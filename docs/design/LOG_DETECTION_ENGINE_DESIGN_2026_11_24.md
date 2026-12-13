@@ -441,6 +441,19 @@ never display names.
 
 Duration: 30 minutes after the event (PO 2026-11-30); the HA role change window is not built until a role-history source exists.
 
+**Amendment 2026-12-12 (expected window setting).** The 30 minutes after a software upgrade or a policy install are the default
+of an operator setting, not a constant (PO rule 2026-12-02 01:00 "configurable, not constant"). It is an audited `security_admin`
+setting, `log_detection_settings.expected_window_minutes` (migration V390, whole minutes, 1 to 240, default 30), written through
+the existing log detection settings write (action `log_detection_settings_write`), on Administration > Log detection and through
+`log-detection-set expected_window_minutes=N`. The layer B pass reads it once per device-day compute and builds each event window
+as `[event, event + setting]`, both ends inclusive, exactly as before; a settings row that cannot be read falls back to the default
+with a log line, never failing the evaluation. One length serves both events (upgrade and policy install). The failover-run window
+is not changed: it is the run's own start and end, not a duration after an event. Layer A markers with S ≥ 0.8 and layer C cards
+stay uncapped at any value, and the layer B constants (z-score, rare share, learning days) are not part of this setting. A change
+applies only to evaluations made after it: findings already stored are not rewritten, and the settings screen says so. The
+reason sentence of a capped finding no longer prints a fixed number of minutes; it points at the setting. At the default nothing
+changes. The HA role change window stays unbuilt (draft amendment above). This document's status line stays FROZEN.
+
 Amendment draft: [LOG_DETECTION_HA_ROLE_AMENDMENT_DRAFT_2026_12_10.md](LOG_DETECTION_HA_ROLE_AMENDMENT_DRAFT_2026_12_10.md); not authority until FROZEN.
 
 ## 5. Layer C — scenario cards

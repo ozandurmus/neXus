@@ -82,7 +82,7 @@ const storedSettings: LogDetectionSettings = {
   fleet_finding_min_devices: 3,
   budget_median_device_week: 1,
   budget_p95_device_week: 5,
-  budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500, card_ce_threshold: 10, card_io_error_threshold: 3, incident_gap_minutes: 10,
+  budget_fleet_day: 20, fleet_finding_spread_days: 1, unparsed_share_bp: 500, card_ce_threshold: 10, card_io_error_threshold: 3, incident_gap_minutes: 10, expected_window_minutes: 30,
   tuning_limits: {
     fleet_finding_min_devices: { default: 3, min: 2, max: 50 },
     budget_median_device_week: { default: 1, min: 1, max: 20 },
@@ -93,6 +93,7 @@ const storedSettings: LogDetectionSettings = {
     card_ce_threshold: { default: 10, min: 2, max: 1000 },
     card_io_error_threshold: { default: 3, min: 1, max: 100 },
     incident_gap_minutes: { default: 10, min: 1, max: 240 },
+    expected_window_minutes: { default: 30, min: 1, max: 240 },
   },
   retention_event_count_days: 30,
   retention_keep_days: 180,
@@ -470,6 +471,34 @@ describe("LogDetectionCatalogPanel", () => {
     expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
     expect(screen.getByTestId("log-tuning-incident_gap_minutes")).toHaveTextContent("Now 15; default 10; range 1 to 240");
     expect(screen.queryByTestId("log-tuning-incident-gap-warning")).not.toBeInTheDocument();
+  });
+
+  it("shows the expected window with default, range and the one-sentence note, warns on a change and sends the right key", async () => {
+    api.saveSettings.mockResolvedValue({ ...storedSettings, expected_window_minutes: 60 });
+    mountPanel();
+    const win = await screen.findByLabelText("Expected window: minutes after a software upgrade or policy install in which a layer B finding is capped at INFO");
+    expect(win).toHaveValue("30");
+    const row = screen.getByTestId("log-tuning-expected_window_minutes");
+    expect(row).toHaveTextContent("Now 30; default 30; range 1 to 240");
+    expect(row).toHaveTextContent("EXPECTED_WINDOW");
+    expect(row).toHaveTextContent("A change applies only to evaluations made after it; findings already stored are not rewritten.");
+    expect(screen.queryByTestId("log-tuning-expected-window-warning")).not.toBeInTheDocument();
+    for (const bad of ["0", "241", "abc", "5.5", ""]) {
+      fireEvent.change(win, { target: { value: bad } });
+      expect(row).toHaveTextContent("Whole number from 1 to 240");
+      expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    }
+    fireEvent.change(win, { target: { value: "60" } });
+    expect(screen.getByTestId("log-tuning-expected-window-warning")).toHaveTextContent("A longer window caps more findings at INFO");
+    fireEvent.change(win, { target: { value: "10" } });
+    expect(screen.getByTestId("log-tuning-expected-window-warning")).toHaveTextContent("A shorter window caps fewer findings");
+    fireEvent.change(win, { target: { value: "60" } });
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ expected_window_minutes: 60 }));
+    expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
+    expect(screen.getByTestId("log-tuning-expected_window_minutes")).toHaveTextContent("Now 60; default 30; range 1 to 240");
+    expect(screen.queryByTestId("log-tuning-expected-window-warning")).not.toBeInTheDocument();
   });
 
   it("accepts a percentage with decimals and sends it as basis points, and shows a stored 4.5 % as such", async () => {

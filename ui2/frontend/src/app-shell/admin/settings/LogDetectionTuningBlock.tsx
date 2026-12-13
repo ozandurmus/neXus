@@ -29,6 +29,7 @@ const UNPARSED_NOTE = "PROVISIONAL until the shadow review. A window with more u
 const CE_NOTE = "PROVISIONAL until the shadow review. Corrected memory error lines (hw.edac.ce) on one slot-label token in one device-local day. Any uncorrected memory error (UE) raises the card at any value. Default 10";
 const IO_NOTE = "PROVISIONAL until the shadow review. Disk I/O error lines (io.error) in one device-local hour. A read-only filesystem raises the card at any value. Default 3";
 const GAP_NOTE = "PROVISIONAL until the shadow review. Findings of one device and one template whose windows are at most this many minutes apart form one incident (exactly the gap still joins). A change regroups only evaluations made after it; findings already stored are not rewritten. Default 10";
+const WINDOW_NOTE = "A layer B finding whose whole span lies this many minutes after a software upgrade or a policy install on the device is labelled EXPECTED_WINDOW and capped at INFO; a hardware marker of weight 0.8 or more and the scenario cards stay uncapped, and a failover run keeps its own start and end. A change applies only to evaluations made after it; findings already stored are not rewritten. Default 30";
 const BUDGET_NOTE = "target, not a filter: findings above the budget stay listed";
 
 const FIELDS: readonly Field[] = [
@@ -38,6 +39,7 @@ const FIELDS: readonly Field[] = [
   { key: "card_ce_threshold", label: "Corrected memory errors on one slot that raise the memory card (per day)", note: CE_NOTE },
   { key: "card_io_error_threshold", label: "Disk I/O errors in one hour that raise the disk card", note: IO_NOTE },
   { key: "incident_gap_minutes", label: "Incident gap: findings of one device and template within (minutes) form one incident", note: GAP_NOTE },
+  { key: "expected_window_minutes", label: "Expected window: minutes after a software upgrade or policy install in which a layer B finding is capped at INFO", note: WINDOW_NOTE },
   { key: "budget_median_device_week", label: "Budget: median per device-week", note: BUDGET_NOTE },
   { key: P95_FIELD, label: "Budget: 95th percentile per device-week", note: BUDGET_NOTE },
   { key: "budget_fleet_day", label: "Budget: busiest fleet day", note: BUDGET_NOTE },
@@ -68,7 +70,7 @@ function percentOfBp(bp: number): string {
 
 /**
  * The tuning numbers of the log detection engine (V340): the fleet finding device threshold and first-seen spread in days and the three alert budget
- * targets of design section 7.2, the unparsed share (V383), the two scenario card thresholds (V384) and the incident gap in minutes (V387). A security_admin edits them here, the same keys the CLI `log-detection-set` writes
+ * targets of design section 7.2, the unparsed share (V383), the two scenario card thresholds (V384) the incident gap in minutes (V387) and the expected window after an upgrade or policy install in minutes (V390). A security_admin edits them here, the same keys the CLI `log-detection-set` writes
  * through `PUT /api/v2/config/log-detection`; hidden for a role that cannot write. Operator input is warned about, never refused on policy grounds (PO 2026-11-18):
  * only the technical range is checked, by the client as a hint and by the server as the rule. Only changed keys are sent.
  */
@@ -122,6 +124,13 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
       ? "A narrower gap splits a burst into more incidents. Findings already stored keep their incident until their device-day is evaluated again."
       : "A wider gap joins findings that are further apart into one incident, so a chatty template shows as fewer incidents. Findings already stored keep their incident until their device-day is evaluated again.";
 
+  // A longer or a shorter expected window is a warning, never a refusal on policy grounds (PO 2026-11-18).
+  const windowDraft = draftValue(fieldOf("expected_window_minutes"), draftOf("expected_window_minutes"));
+  const windowWarning = windowDraft === null || windowDraft === stored("expected_window_minutes") ? null
+    : windowDraft < stored("expected_window_minutes")
+      ? "A shorter window caps fewer findings: those later after the upgrade or policy install show as full findings. Findings already stored keep their severity until their device-day is evaluated again."
+      : "A longer window caps more findings at INFO, so a real fault that starts soon after an upgrade or policy install can show only as INFO. Findings already stored keep their severity until their device-day is evaluated again.";
+
   const patch: Record<string, number> = {};
   for (const f of FIELDS) {
     const n = draftValue(f, draftOf(f.key));
@@ -159,7 +168,7 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
     <Stack spacing={1} sx={{ pt: 1.5, borderTop: 1, borderColor: "divider" }} data-testid="log-detection-tuning-row">
       <Typography variant="subtitle2">Tuning</Typography>
       <Typography variant="body2" color="text.secondary">
-        {"The numbers the fleet view and the alert budget compare with, the unparsed lines share that makes a window UNPARSED_HIGH the two line counts that raise the memory and disk scenario cards and the incident gap. Layer A and layer B thresholds belong to the catalog version and are not set here."}
+        {"The numbers the fleet view and the alert budget compare with, the unparsed lines share that makes a window UNPARSED_HIGH the two line counts that raise the memory and disk scenario cards, the incident gap and the expected window after an upgrade or policy install. Layer A and layer B thresholds belong to the catalog version and are not set here."}
       </Typography>
       {FIELDS.map((f) => {
         const limit = settings.tuning_limits[f.key];
@@ -184,6 +193,7 @@ export function LogDetectionTuningBlock({ settings, canWrite, onSaved }: {
       {ceWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-card-ce-warning">{ceWarning}</Typography>}
       {ioWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-card-io-warning">{ioWarning}</Typography>}
       {gapWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-incident-gap-warning">{gapWarning}</Typography>}
+      {windowWarning && <Typography role="status" variant="body2" color="warning.main" data-testid="log-tuning-expected-window-warning">{windowWarning}</Typography>}
       {pairWarning && <Typography role="alert" variant="body2" color="warning.main">{pairWarning}</Typography>}
       {notice && <Typography role="status" variant="body2">{notice}</Typography>}
       {error && <StatePanel variant="error" announce="status" title="Tuning numbers not saved" body={error.message} code={error.code} />}

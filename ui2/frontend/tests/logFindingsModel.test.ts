@@ -265,8 +265,8 @@ describe("log findings model", () => {
     const upgrade = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_UPGRADE", labels: ["EXPECTED_WINDOW"] });
     const policy = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_POLICY_INSTALL", labels: ["EXPECTED_WINDOW"] });
     const unknown = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_SOMETHING_NEW", labels: ["EXPECTED_WINDOW"] });
-    expect(expectedWindowReason(upgrade)).toBe("expected: a software install was recorded on this device shortly before (within 30 minutes after)");
-    expect(expectedWindowReason(policy)).toBe("expected: a policy was installed on this device shortly before (within 30 minutes after)");
+    expect(expectedWindowReason(upgrade)).toBe("expected: a software install was recorded on this device shortly before (inside the expected window after it, set in the log detection settings)");
+    expect(expectedWindowReason(policy)).toBe("expected: a policy was installed on this device shortly before (inside the expected window after it, set in the log detection settings)");
     expect(severityRuleWord("B_EXPECTED_WINDOW_UPGRADE")).toBe(expectedWindowReason(upgrade));
     expect(expectedWindowReason(unknown)).toBe("expected window");
     expect(countedFindings([upgrade, policy, unknown])).toEqual([]);

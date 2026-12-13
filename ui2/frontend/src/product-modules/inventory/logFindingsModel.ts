@@ -277,8 +277,8 @@ export function labelWord(label: string): string {
 /** Words of the severity rules whose reason the reader must see (design 4.6, 7.1); any other rule keeps the plain wording. */
 const SEVERITY_RULE_WORDS: Record<string, string> = {
   B_EXPECTED_WINDOW_FAILOVER_RUN: "expected: Overwatch ran a failover on this device in this window",
-  B_EXPECTED_WINDOW_UPGRADE: "expected: a software install was recorded on this device shortly before (within 30 minutes after)",
-  B_EXPECTED_WINDOW_POLICY_INSTALL: "expected: a policy was installed on this device shortly before (within 30 minutes after)",
+  B_EXPECTED_WINDOW_UPGRADE: "expected: a software install was recorded on this device shortly before (inside the expected window after it, set in the log detection settings)",
+  B_EXPECTED_WINDOW_POLICY_INSTALL: "expected: a policy was installed on this device shortly before (inside the expected window after it, set in the log detection settings)",
   B_UPGRADE_NOVELTY: "expected: new on this device since its software version changed, and common on other devices already on that version",
 };
 

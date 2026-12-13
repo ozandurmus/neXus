@@ -430,6 +430,11 @@ class NexusSessionCliTest {
             assertEquals("{\"incident_gap_minutes\":15}", bodies.get(bodies.size() - 1));
             assertEquals(0, cli.run(new String[] {"log-detection-set", "incident_gap_minutes=240", "card_io_threshold=2"}));
             assertEquals("{\"incident_gap_minutes\":240,\"card_io_error_threshold\":2}", bodies.get(bodies.size() - 1));
+            // V390: the expected window keeps its own name on the wire; the range is the server's rule
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "expected_window_minutes=60"}));
+            assertEquals("{\"expected_window_minutes\":60}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "expected_window_minutes=240", "incident_gap_minutes=15"}));
+            assertEquals("{\"expected_window_minutes\":240,\"incident_gap_minutes\":15}", bodies.get(bodies.size() - 1));
             calls.subList(callsBefore, calls.size()).clear();
             // V356: the retention ages travel under their own key names through the same body path
             assertEquals(0, cli.run(new String[] {"log-detection-set", "retention_event_count_days=45", "retention_keep_days=365"}));

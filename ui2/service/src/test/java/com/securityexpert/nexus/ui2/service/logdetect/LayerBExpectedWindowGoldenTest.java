@@ -208,6 +208,32 @@ class LayerBExpectedWindowGoldenTest {
     }
 
     @Test
+    void theExpectedWindowSettingOfTheSettingsRowIsTheLengthOfEveryEventWindowOfThePass(@TempDir Path dir) throws Exception {
+        List<Burst> bursts = List.of(burst(2, 5, ALPHA), burst(14, 0, DELTA));
+        // 31 minutes before the burst of 14:00 (an upgrade at 13:29): outside the default 30, inside 60; the burst of 02:05 to 02:21 follows an upgrade at 02:00
+        Rig widened = frozenRig(dir.resolve("widened"));
+        seedEvents(widened);
+        widened.p1.writeTuning("actor-1", new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(
+                3, 1, 5, 20, 1, 500, 10, 3, 10, 60));
+        widened.storeDay("day-tango", LayerBTestPool.TANGO, dayText(LayerBTestPool.TANGO, bursts), DAY);
+        pass(widened);
+        FindingRow late = byStart(findings(widened, LayerBTestPool.TANGO), 14, 0).orElseThrow();
+        assertEquals("INFO", late.severity(), "at 60 minutes the burst 31 minutes after the upgrade is inside");
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", late.severityRule());
+        assertTrue(late.labels().contains("EXPECTED_WINDOW"));
+        // narrowed to 10 minutes the burst of 02:05 to 02:21 sticks out of 02:00 to 02:10
+        Rig narrowed = frozenRig(dir.resolve("narrowed"));
+        seedEvents(narrowed);
+        narrowed.p1.writeTuning("actor-1", new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(
+                3, 1, 5, 20, 1, 500, 10, 3, 10, 10));
+        narrowed.storeDay("day-tango", LayerBTestPool.TANGO, dayText(LayerBTestPool.TANGO, bursts), DAY);
+        pass(narrowed);
+        FindingRow early = byStart(findings(narrowed, LayerBTestPool.TANGO), 2, 5).orElseThrow();
+        assertEquals("ATTENTION", early.severity(), "at 10 minutes the burst that runs to 02:21 sticks out");
+        assertFalse(early.labels().contains("EXPECTED_WINDOW"));
+    }
+
+    @Test
     void anEventWindowThatStartsTheEveningBeforeStillCountsAndAFailingEventReadLabelsNothing(@TempDir Path dir) throws Exception {
         Rig rig = frozenRig(dir);
         // an upgrade at 23:50 of the previous day: its window runs to 00:20 of the day; the burst lies 00:05 to 00:21 (sticks out)

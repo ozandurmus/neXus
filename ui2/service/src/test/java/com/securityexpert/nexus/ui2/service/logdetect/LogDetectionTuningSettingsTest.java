@@ -114,6 +114,10 @@ class LogDetectionTuningSettingsTest {
         assertEquals(Map.of("default", 10, "min", 1, "max", 240), limits.get("incident_gap_minutes"));
         assertEquals(java.time.Duration.ofMinutes(10), repo.settings.tuning().incidentGap());
         assertFalse(repo.settings.tuning().incidentGapIsOperatorSet());
+        assertEquals(30, s.get("expected_window_minutes"), "the shipped 30 minutes is the default");
+        assertEquals(Map.of("default", 30, "min", 1, "max", 240), limits.get("expected_window_minutes"));
+        assertEquals(java.time.Duration.ofMinutes(30), repo.settings.tuning().expectedWindow());
+        assertFalse(repo.settings.tuning().expectedWindowIsOperatorSet());
     }
 
     @Test
@@ -176,7 +180,7 @@ class LogDetectionTuningSettingsTest {
                 {"fleet_finding_min_devices", 2, 50}, {"budget_median_device_week", 1, 20},
                 {"budget_p95_device_week", 1, 50}, {"budget_fleet_day", 1, 500}, {"fleet_finding_spread_days", 1, 7},
                 {"unparsed_share_bp", 100, 5000}, {"card_ce_threshold", 2, 1000}, {"card_io_error_threshold", 1, 100},
-                {"incident_gap_minutes", 1, 240}};
+                {"incident_gap_minutes", 1, 240}, {"expected_window_minutes", 1, 240}};
         for (Object[] e : edges) {
             String key = (String) e[0];
             int min = (Integer) e[1];
@@ -399,6 +403,58 @@ class LogDetectionTuningSettingsTest {
     void theIncidentGapWriteNeedsASessionAndItsActionStaysSecurityAdminOnly() {
         for (String actor : new String[] {null, "", "  "}) {
             var refused = service.updateSettings(actor, body("incident_gap_minutes", 30)).refusal();
+            assertNotNull(refused, "actor [" + actor + "]");
+            assertEquals(403, refused.status());
+        }
+        assertEquals(0, repo.tuningWrites);
+        assertEquals(java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN),
+                new com.securityexpert.nexus.ui2.service.security.ActionRegistry()
+                        .find(com.securityexpert.nexus.ui2.service.security.ActionRegistry.LOG_DETECTION_SETTINGS_WRITE)
+                        .orElseThrow().requiredRoleTokens(),
+                "the setting is written through the one security_admin action, so aiview and the operator roles cannot write it");
+    }
+
+    @Test
+    void theExpectedWindowIsWrittenAuditedOnceALongerOrShorterValueIsNeverRefusedAndAnUnchangedValueWritesNothing() {
+        var ok = service.updateSettings("actor-1", body("expected_window_minutes", 60));
+        assertTrue(ok.isOk());
+        assertEquals(60, ok.body().get("expected_window_minutes"));
+        assertEquals(new Tuning(3, 1, 5, 20, 1, 500, 10, 3, 10, 60), repo.settings.tuning(), "only the expected window moved");
+        assertTrue(repo.settings.tuning().expectedWindowIsOperatorSet());
+        assertEquals(java.time.Duration.ofMinutes(60), repo.settings.tuning().expectedWindow());
+        assertEquals("actor-1", repo.settings.updatedBy());
+        assertEquals(1, repo.tuningWrites, "one audited write for one change");
+        var before = repo.settings;
+        assertTrue(service.updateSettings("actor-2", body("expected_window_minutes", 60)).isOk());
+        assertEquals(before, repo.settings, "the same value is a no-op: no write, no audit row, no new updated_by");
+        assertEquals(1, repo.tuningWrites, "an unchanged value writes nothing");
+        assertTrue(service.updateSettings("actor-3", body("expected_window_minutes", 240)).isOk());
+        assertTrue(service.updateSettings("actor-4", body("expected_window_minutes", 1)).isOk());
+        assertEquals(3, repo.tuningWrites);
+        assertTrue(service.updateSettings("actor-5", body("expected_window_minutes", 30)).isOk());
+        assertFalse(repo.settings.tuning().expectedWindowIsOperatorSet());
+        assertEquals(10, repo.settings.tuning().incidentGapMinutes(), "the incident gap is a separate setting");
+    }
+
+    @Test
+    void theExpectedWindowRefusesNonIntegersAndAnythingOutsideItsRangeWithTheClosedWordWithoutEchoingTheInputAndStoresNothing() {
+        for (Object bad : new Object[] {2.5, "30", true, List.of(30), Map.of("a", 30), 0, 241, -1}) {
+            var refused = service.updateSettings("actor", body("expected_window_minutes", bad)).refusal();
+            assertNotNull(refused, String.valueOf(bad));
+            assertEquals(400, refused.status());
+            assertEquals("LOG_DETECTION_SETTINGS_INVALID", refused.code());
+            assertEquals("expected_window_minutes: must be a whole number from 1 to 240", refused.message());
+        }
+        assertNotNull(service.updateSettings("actor", body("expected_window_minutes", 45, "budget_fleet_day", 0)).refusal());
+        assertEquals(30, service.settings().get("expected_window_minutes"));
+        assertEquals(0, repo.tuningWrites, "no audited write happened");
+        assertEquals(null, repo.settings.updatedBy());
+    }
+
+    @Test
+    void theExpectedWindowWriteNeedsASessionAndItsActionStaysSecurityAdminOnly() {
+        for (String actor : new String[] {null, "", "  "}) {
+            var refused = service.updateSettings(actor, body("expected_window_minutes", 45)).refusal();
             assertNotNull(refused, "actor [" + actor + "]");
             assertEquals(403, refused.status());
         }

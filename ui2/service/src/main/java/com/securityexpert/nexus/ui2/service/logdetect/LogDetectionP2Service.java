@@ -337,6 +337,20 @@ public final class LogDetectionP2Service {
     }
 
     /**
+     * The live expected window after a software upgrade or policy install ({@code expected_window_minutes}). A settings row that
+     * cannot be read falls back to the default, with a log line: an evaluation never fails because of it.
+     */
+    private Duration expectedWindowAfterEvent() {
+        try {
+            return findings.settings().tuning().expectedWindow();
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection P2: expected window could not be read cause={0}; the default applies",
+                    e.getClass().getSimpleName());
+            return LayerBEvaluator.DEFAULT_EXPECTED_WINDOW_AFTER_EVENT;
+        }
+    }
+
+    /**
      * The live incident gap ({@code incident_gap_minutes}). A settings row that cannot be read falls back to the default, with a
      * log line: grouping never fails an evaluation.
      */
@@ -600,7 +614,7 @@ public final class LogDetectionP2Service {
 
     /**
      * The expected windows of {@code deviceId} that touch the device-local {@code day} (design 4.6): the failover runs
-     * Overwatch ran on it (a run still without an end ends now), and {@link LayerBEvaluator#EXPECTED_WINDOW_AFTER_EVENT} after
+     * Overwatch ran on it (a run still without an end ends now), and the live {@code expected_window_minutes} after
      * a software version change, a Check Point software install or a policy install, all read by device id, in the device
      * wall-clock basis of the findings. An event whose time is missing gives no window. The policy install is the latest one
      * Overwatch holds for the device; an install the table no longer holds is not guessed, and no HA role change window is
@@ -624,7 +638,7 @@ public final class LogDetectionP2Service {
             out.add(new LayerBEvaluator.ExpectedWindow(w.deviceId(), w.runId(), LocalDateTime.ofInstant(w.start(), DEVICE_ZONE),
                     LocalDateTime.ofInstant(end, DEVICE_ZONE)));
         }
-        Duration after = LayerBEvaluator.EXPECTED_WINDOW_AFTER_EVENT;
+        Duration after = expectedWindowAfterEvent();
         try { // an event up to one window length before the day still covers its start
             List<LogDetectionRepository.EventWindow> events = findings.eventWindows(List.of(deviceId),
                     day.atStartOfDay(DEVICE_ZONE).toInstant().minus(after), day.plusDays(1).atStartOfDay(DEVICE_ZONE).toInstant());
@@ -635,7 +649,7 @@ public final class LogDetectionP2Service {
                                 ? LayerBEvaluator.ExpectedWindow.Kind.POLICY_INSTALL : null;
                 LayerBEvaluator.ExpectedWindow w = e.event() == null ? null : LayerBEvaluator.ExpectedWindow.afterEvent(
                         e.deviceId() == null || !e.deviceId().equals(deviceId) ? null : e.deviceId(), e.eventRef(),
-                        LocalDateTime.ofInstant(e.event(), DEVICE_ZONE), kind);
+                        LocalDateTime.ofInstant(e.event(), DEVICE_ZONE), kind, after);
                 if (w != null) out.add(w);
             }
         } catch (RuntimeException e) {
@@ -647,7 +661,7 @@ public final class LogDetectionP2Service {
                     day.atStartOfDay().minus(after), day.plusDays(1).atStartOfDay())) {
                 LayerBEvaluator.ExpectedWindow w = LayerBEvaluator.ExpectedWindow.afterEvent(
                         e.deviceId() == null || !e.deviceId().equals(deviceId) ? null : e.deviceId(), e.eventRef(), e.eventLocal(),
-                        LayerBEvaluator.ExpectedWindow.Kind.UPGRADE);
+                        LayerBEvaluator.ExpectedWindow.Kind.UPGRADE, after);
                 if (w != null) out.add(w);
             }
         } catch (RuntimeException e) {

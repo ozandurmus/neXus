@@ -180,6 +180,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_23_PAN_IDLE_SESSION_SYNC.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__expected_window_setting",
+      "category": "policy",
+      "title": "Log detection: the expected window after an upgrade or policy install is an audited operator setting",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

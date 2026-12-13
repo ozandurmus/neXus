@@ -1281,6 +1281,8 @@ export interface LogDetectionSettings {
   readonly card_io_error_threshold: number;
   /** Findings of one device and one template at most this many minutes apart form one incident; applies to evaluations made after a change. PROVISIONAL (V387). */
   readonly incident_gap_minutes: number;
+  /** Minutes after a software upgrade or policy install in which a layer B finding is EXPECTED_WINDOW, capped INFO; applies to evaluations made after a change (V390). */
+  readonly expected_window_minutes: number;
   /** The default and the technical range of each tuning number. */
   readonly tuning_limits: LogDetectionTuningLimits;
   /** Retention (design section 8.5, V356): event counts older than this many days are rolled up to days. */
@@ -1303,7 +1305,8 @@ export type LogDetectionTuningKey =
   | "unparsed_share_bp"
   | "card_ce_threshold"
   | "card_io_error_threshold"
-  | "incident_gap_minutes";
+  | "incident_gap_minutes"
+  | "expected_window_minutes";
 
 export type LogDetectionRetentionKey = "retention_event_count_days" | "retention_keep_days";
 
@@ -1331,6 +1334,7 @@ export interface LogDetectionSettingsPatch {
   readonly card_ce_threshold?: number;
   readonly card_io_error_threshold?: number;
   readonly incident_gap_minutes?: number;
+  readonly expected_window_minutes?: number;
   readonly retention_event_count_days?: number;
   readonly retention_keep_days?: number;
 }
