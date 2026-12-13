@@ -425,6 +425,12 @@ no enrolled gateway, no limit set for the unattributable share). The file is mad
 dates and closed words; ROU-L1), never from a raw row, header, mapping or file content, and the file name carries the policy id and
 the UTC day of the export. The CLI verb `rule-usage-ledger-calendar <policyId> [days]` gives the same facts as JSON; no verb is added.
 
+**Amendment 2026-12-13 (rule detail export).** The CSV of "Seen in logs, per object" now lists the rule's coverage days (oldest
+first, one row per day with its stored word, whether it counted, the gateways missing and the snapshot basis), one row per coverage
+word with its day count, and the same-name removed-rule hint as a `NOTE`, with `NOTE` rows for older days the server did not list
+and for an answer without coverage days. It is made from the rule detail answer on screen only (ROU-L1), carries no object name
+beyond the member rows and no gateway alias, and a day with an unknown word is written as sent and is never counted.
+
 ## 14. Acceptance criteria (proposal)
 
 - `ROU-L1` No ledger table holds a raw row, header, mapping or file content; CHECK constraints and a test prove it.
