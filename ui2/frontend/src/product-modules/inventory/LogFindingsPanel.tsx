@@ -28,7 +28,7 @@ import { LogDeviceTemplates } from "./LogDeviceTemplates";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds,
+  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount,
   logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstIncidentSeverity,
 } from "./logFindingsModel";
 import { cardsOf } from "../../shared-domain/logFindingCardsModel";
@@ -53,7 +53,9 @@ export function chipFromAnswers(deviceId: string, findings: LogFindingsAnswer, c
   const better = (a: LogFinding, f: LogFinding) =>
     rank(f.severity) > rank(a.severity) || (rank(f.severity) === rank(a.severity) && (f.score.score ?? -1) > (a.score.score ?? -1));
   const worst = open.reduce<LogFinding | null>((a, f) => (a === null || better(a, f) ? f : a), null);
-  const allEvaluated = coverage.summary.windows_total > 0 && coverage.summary.windows_evaluated === coverage.summary.windows_total;
+  // Never green with a silent day: a day with no coverage row of any source is an UNKNOWN window (design 7.4, amendment 2026-12-13).
+  const allEvaluated = coverage.summary.windows_total > 0 && coverage.summary.windows_evaluated === coverage.summary.windows_total
+    && silentDayCount(coverage.summary) === 0;
   if (worst) {
     return { device_id: deviceId, state: "FINDINGS", severity: worst.severity, count: open.length, text: findingTitle(worst), coverage: coverage.summary };
   }
@@ -290,6 +292,11 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
         {analysedCoverageLine(c) && (
           <Typography data-testid="log-findings-analysed-coverage" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
             {analysedCoverageLine(c)}
+          </Typography>
+        )}
+        {silentDayCount(c.summary) > 0 && (
+          <Typography data-testid="log-findings-silent-days" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
+            {`${silentDayCount(c.summary)} day(s) with no collection record, each counted as an UNKNOWN window${c.summary.silent_day_list && c.summary.silent_day_list.length > 0 ? `: ${c.summary.silent_day_list.join(", ")}` : ""}`}
           </Typography>
         )}
         {layerBStatusLine(f.p2_status ?? c.p2_status) && (
