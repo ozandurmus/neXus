@@ -166,8 +166,21 @@ export interface CpFailoverResume extends CpFailoverResumeFacts {
 /** Workers write "post_return" for the checks after the return step; "final" is the older name, still accepted. */
 export interface CpFailoverCheck extends ReadinessCheck { phase: "pre" | "post" | "post_return" | "final"; device_id: string; hostname: string | null; cluster_member_ref: string; checkNo: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16; status: CpFailoverCheckStatus; derived: string; observedAt: string }
 
+/**
+ * Palo Alto runs: the run's own "Sessions carried" check (check 6), as stored. It compares two active-session counts (the new
+ * active's at least 80 % of the pre-check active's); it is not proof that sessions survived. NOT_RUN: no comparison was made.
+ * Counts are null unless both could be read back from the evidence; `reason` is a closed word and only set for UNKNOWN.
+ */
+export interface PanSessionsCarried {
+  status: "PASS" | "FAIL" | "WARN" | "UNKNOWN" | "NOT_RUN"; preCount: number | null; postCount: number | null;
+  source: "session meter" | "session info" | null; reason: string | null;
+}
+
 export interface CpFailoverRunDetail extends CpFailoverRun {
   checks: CpFailoverCheck[];
+  /** Check Point, FortiGate and Cisco ASA runs: continuity is not measured. Palo Alto runs carry {@link PanSessionsCarried} instead. */
+  sessionContinuity?: "NOT_EVALUATED";
+  sessionsCarried?: PanSessionsCarried;
   /** Check Point FAILOVER runs only: "Resume return step" (CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §6). */
   resume?: CpFailoverResume;
 }

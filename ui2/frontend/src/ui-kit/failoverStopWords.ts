@@ -78,3 +78,19 @@ export const UNLISTED_STOP_PREFIX = "Stopped with an unlisted code (";
 export function isClosedStopCode(value: string): boolean {
   return value !== "UNKNOWN" && CLOSED_CODE.test(value);
 }
+
+/**
+ * The words of an incident's stored `reason` (failover incident card): the two values the server writes today. A run-stop
+ * incident carries MUTATION_STOPPED, an estate-wide unresolved send carries UNRESOLVED_DISPATCH. Both name what the operator
+ * does: verify the roles on the device, then a security_admin releases the incident (PO decision 2026-10-20 section 1).
+ */
+export const FAILOVER_INCIDENT_REASON_WORDS: Readonly<Record<string, string>> = {
+  MUTATION_STOPPED: "A run stopped after a device write may have been sent and was not confirmed. Verify the roles on the device, then release the incident.",
+  UNRESOLVED_DISPATCH: "A device write was dispatched and its outcome was never observed. Verify the roles on the device, then release the incident.",
+};
+
+/** The words for an incident reason; a code with no words is printed as it came, marked as unlisted (never hidden, never guessed). */
+export function incidentReasonWords(code: string): string {
+  return Object.prototype.hasOwnProperty.call(FAILOVER_INCIDENT_REASON_WORDS, code)
+    ? FAILOVER_INCIDENT_REASON_WORDS[code] : `${code} (unlisted code)`;
+}

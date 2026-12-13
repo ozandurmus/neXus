@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
@@ -91,7 +91,7 @@ it("a code-less refusal shows the server's error and the HTTP status", async () 
 it("words the opening time in display time and labels the reference as the incident, not a run", async () => {
   api.incidents.mockResolvedValue({ canRelease: false, roleNote: NOTE, incidents: [incident] });
   view();
-  const line = await screen.findByText(/Reason: MUTATION_STOPPED/);
+  const line = await screen.findByText(/^Reason:/, { selector: "[data-incident-reason-line]" });
   expect(line).toHaveTextContent("Opened: 2026-10-20 13:00 GMT+3 · Incident: run-opaque");
   expect(line.textContent).not.toMatch(/2026-10-20T10:00:00Z|Run:/);
 });
@@ -125,4 +125,22 @@ it("an incident without a vendor names none, and never claims Check Point", asyn
   api.incidents.mockResolvedValue({ canRelease: false, roleNote: null, incidents: [{ ...incident, vendor: null }] });
   view();
   expect(await screen.findByText("Failover incident · CLS-ROMEO-01")).toBeInTheDocument();
+});
+it("words both known incident reasons and keeps the raw code as the hover title and after a middle dot", async () => {
+  api.incidents.mockResolvedValue({ canRelease: false, roleNote: NOTE, incidents: [incident,
+    { ...incident, incidentRef: "run-two", reason: "UNRESOLVED_DISPATCH", incidentActive: false }] });
+  view();
+  const [stopped, unresolved] = await screen.findAllByText(/^Reason:/, { selector: "[data-incident-reason-line]" });
+  expect(stopped).toHaveTextContent("Reason: A run stopped after a device write may have been sent and was not confirmed. Verify the roles on the device, then release the incident. · MUTATION_STOPPED · Opened:");
+  expect(within(stopped).getByTitle("MUTATION_STOPPED")).toHaveTextContent(/^A run stopped after a device write/);
+  expect(unresolved).toHaveTextContent("Reason: A device write was dispatched and its outcome was never observed. Verify the roles on the device, then release the incident. · UNRESOLVED_DISPATCH · Opened:");
+  expect(within(unresolved).getByTitle("UNRESOLVED_DISPATCH")).toBeInTheDocument();
+});
+it("prints a reason code with no words as it came, marked as unlisted", async () => {
+  api.incidents.mockResolvedValue({ canRelease: false, roleNote: NOTE, incidents: [{ ...incident, reason: "SOMETHING_NEW" }] });
+  view();
+  const line = await screen.findByText(/^Reason:/, { selector: "[data-incident-reason-line]" });
+  expect(line).toHaveTextContent("Reason: SOMETHING_NEW (unlisted code) · Opened:");
+  expect(line.textContent?.match(/SOMETHING_NEW/g)).toHaveLength(1);
+  expect(within(line).getByTitle("SOMETHING_NEW")).toBeInTheDocument();
 });
