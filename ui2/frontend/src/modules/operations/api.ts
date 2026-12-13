@@ -890,6 +890,48 @@ export interface LogPipelineSource {
   readonly sentence: string;
 }
 
+/** One run outcome of the collection section: runs and distinct devices of the last `window_days` days, with the contract's own sentence. */
+export interface LogPipelineCollectionOutcome {
+  readonly outcome: string;
+  readonly runs: number;
+  readonly devices: number;
+  /** Runs of this outcome whose reason is the closed word ARTEFACT_VOLUME_LOW_SPACE; no other reason is surfaced. */
+  readonly low_space_runs: number;
+  readonly meaning: string;
+}
+
+export interface LogPipelineCollectionSource {
+  readonly source_key: string;
+  readonly runs: number;
+  /** Runs per outcome (every closed outcome is present; 0 is a real 0). */
+  readonly outcomes: Readonly<Record<string, number>>;
+  readonly low_space_runs: number;
+  readonly newest_run_at: string | null;
+  readonly newest_run_age_minutes: number | null;
+}
+
+/** How the collection runs of the last days ended (read from the stored run records; independent of the detection switch). */
+export interface LogPipelineCollectionKnown {
+  readonly state?: undefined;
+  readonly window_days: number;
+  readonly runs: number;
+  readonly devices: number;
+  readonly not_collected_runs: number;
+  readonly not_collected_devices: number;
+  readonly by_outcome: readonly LogPipelineCollectionOutcome[];
+  readonly sources: readonly LogPipelineCollectionSource[];
+  readonly sentence: string;
+  readonly counts: string;
+}
+
+/** The run records could not be read: no number, only the sentence. */
+export interface LogPipelineCollectionUnknown {
+  readonly state: "UNKNOWN";
+  readonly sentence: string;
+}
+
+export type LogPipelineCollection = LogPipelineCollectionKnown | LogPipelineCollectionUnknown;
+
 export interface LogPipelineStatus {
   readonly marker_list_version: string;
   readonly masking_rule_set: string;
@@ -920,6 +962,8 @@ export interface LogPipelineStatus {
     readonly by_severity: Readonly<Record<string, number>>;
   } | null;
   readonly findings_sentence: string | null;
+  /** Absent from an older server: the panel then prints nothing about collection (never "all collected"). */
+  readonly collection?: LogPipelineCollection | null;
 }
 
 export const getLogPipelineStatus = () =>

@@ -1275,6 +1275,49 @@ class LogDetectionRepositoryTest {
         }
     }
 
+    @Test
+    void collectionRunsCountsRunsAndDistinctDevicesPerSourceOutcomeAndTheOneClosedReasonSinceTheInstant() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_collection_runs")) {
+            fixture.runFlyway();
+            var repo = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            Instant since = Instant.parse("2026-12-06T09:00:00Z");
+            var none = repo.collectionRuns(since);
+            assertEquals(0, none.runs(), "a readable store with no run: zero runs, not an error");
+            assertEquals(0, none.devices());
+            assertTrue(none.rows().isEmpty() && none.outcomeDevices().isEmpty());
+
+            String other = "dev-other";
+            try (var db = fixture.migrateConnection()) {
+                runRow(db, "job-1", DEV, "cp_messages", "COLLECTED", "{}", "2026-12-10 08:00:00+00");
+                runRow(db, "job-2", other, "cp_messages", "STORAGE_REFUSED", "{\"reason\":\"ARTEFACT_VOLUME_LOW_SPACE\"}", "2026-12-12 12:00:00+00");
+                runRow(db, "job-3", DEV, "pan_system", "STORAGE_REFUSED", "{\"reason\":\"ARTEFACT_VOLUME_LOW_SPACE\"}", "2026-12-12 12:05:00+00");
+                runRow(db, "job-4", other, "pan_system", "UNKNOWN", "{\"reason\":\"SOME_OTHER_WORD\"}", "2026-12-11 10:00:00+00");
+                // Exactly at the instant: in. One second before: out.
+                runRow(db, "job-5", DEV, "cp_messages", "COLLECTED", "{}", "2026-12-06 09:00:00+00");
+                runRow(db, "job-6", DEV, "cp_messages", "ABSENT", "{}", "2026-12-06 08:59:59+00");
+            }
+            var runs = repo.collectionRuns(since);
+            assertEquals(5, runs.runs());
+            assertEquals(2, runs.devices());
+            assertEquals(List.of("cp_messages/COLLECTED/null/2/1", "cp_messages/STORAGE_REFUSED/ARTEFACT_VOLUME_LOW_SPACE/1/1",
+                    "pan_system/STORAGE_REFUSED/ARTEFACT_VOLUME_LOW_SPACE/1/1", "pan_system/UNKNOWN/null/1/1"),
+                    runs.rows().stream().map(r -> r.sourceKey() + "/" + r.outcome() + "/" + r.reason() + "/" + r.runs() + "/" + r.devices())
+                            .toList(), "any reason value other than the one closed word reads as no reason");
+            assertEquals(Instant.parse("2026-12-10T08:00:00Z"), runs.rows().get(0).newestAt());
+            assertEquals(Instant.parse("2026-12-12T12:05:00Z"), runs.rows().get(2).newestAt());
+            assertEquals(Map.of("COLLECTED", 1L, "STORAGE_REFUSED", 2L, "UNKNOWN", 1L), runs.outcomeDevices());
+            assertEquals(2, runs.notCollectedDevices());
+            assertEquals(6, repo.collectionRuns(since.minusSeconds(1)).runs(), "one second earlier takes the older run in");
+        }
+    }
+
+    private static void runRow(Connection db, String job, String device, String source, String outcome, String detail,
+            String createdAt) throws SQLException {
+        audited(db, "insert into system_log_run(run_id, device_id, job_id, source_key, outcome, detail, created_at) values ('run-"
+                + job + "', '" + device + "', '" + job + "', '" + source + "', '" + outcome + "', '" + detail + "'::jsonb, timestamptz '"
+                + createdAt + "')");
+    }
+
     private static void insertChunk(Connection db, String chunkId, String jobId, LocalDate logDay, String collectedAt,
             long startOffset, boolean pruned) throws SQLException {
         String pruneCols = pruned ? ", now(), 'RETENTION'" : ", null, null";

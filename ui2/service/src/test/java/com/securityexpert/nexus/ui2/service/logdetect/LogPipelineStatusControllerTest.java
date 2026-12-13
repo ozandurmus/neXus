@@ -31,7 +31,7 @@ class LogPipelineStatusControllerTest {
 
     private static final Set<String> TOP = Set.of("marker_list_version", "masking_rule_set", "pass_chunks", "pass_minutes", "unparsed_share_limit_bp", "enabled",
             "shadow", "shadow_until", "switch_sentence", "state", "headline", "chunks", "estimate", "sources", "newest_indexed_at",
-            "newest_indexed_age_minutes", "findings", "findings_sentence");
+            "newest_indexed_age_minutes", "findings", "findings_sentence", "collection");
 
     private static LogPipelineStatusController controller(LogDetectionRepository repo) {
         return new LogPipelineStatusController(new LogPipelineStatusService(repo, Clock.fixed(NOW, ZoneOffset.UTC)));
@@ -43,6 +43,8 @@ class LogPipelineStatusControllerTest {
         org.mockito.Mockito.when(repo.indexProgress(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(new IndexProgress(10, 3, Map.of("INDEXED", 7L), List.of(new SourceLines("cp_messages", 100, 10, 2)),
                         NOW.minusSeconds(300), Map.of("ATTENTION", 2L), 1));
+        org.mockito.Mockito.when(repo.collectionRuns(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new LogDetectionRepository.CollectionRuns(List.of(), 0, 0, Map.of(), 0));
         return repo;
     }
 

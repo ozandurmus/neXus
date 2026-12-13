@@ -17,12 +17,17 @@ import { useFetchOnMount } from "../../../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { LogBacktestCard } from "./LogBacktestCard";
 import {
+  LOW_SPACE_WORDS,
   STATE_WORDS,
   UNKNOWN_WORD,
+  collectionKnown,
   countOf,
   findingsMeaning,
   newestChunkWord,
+  newestRunWord,
+  outcomeTone,
   severityLine,
+  sourceOutcomes,
   stateTone,
   statusRowTone,
   unparsedCell,
@@ -103,6 +108,92 @@ function Sources({ status }: { readonly status: LogPipelineStatus }) {
 }
 
 /**
+ * "Collection, last 7 days": how the collection runs ended, per source, from the stored run records (design 7.4 and 9). It is
+ * independent of the detection switch. A non-OK outcome is in the warning tone and never green; the UNKNOWN object prints its
+ * sentence and no number; a body without the key (an older server) prints nothing, never "all collected".
+ */
+function Collection({ status }: { readonly status: LogPipelineStatus }) {
+  const c = status.collection;
+  if (!c) return null;
+  const known = collectionKnown(c);
+  if (!known) {
+    return (
+      <Stack spacing={0.5} data-testid="pipeline-collection" data-collection-state="UNKNOWN">
+        <Typography variant="subtitle2">Collection, last 7 days</Typography>
+        <Typography variant="body2" data-testid="pipeline-collection-sentence" sx={{ color: m3.onSurfaceVar }}>{c.sentence}</Typography>
+      </Stack>
+    );
+  }
+  return (
+    <Stack spacing={1} data-testid="pipeline-collection" data-collection-state="KNOWN">
+      <Typography variant="subtitle2">{`Collection, last ${known.window_days} days`}</Typography>
+      <Typography variant="body2" data-testid="pipeline-collection-sentence">{known.sentence}</Typography>
+      {known.sources.length > 0 && (
+        <Table size="small" aria-label="Collection runs per source" data-testid="pipeline-collection-sources">
+          <TableHead>
+            <TableRow>
+              <TableCell>Source</TableCell>
+              <TableCell align="right">Runs</TableCell>
+              <TableCell>How the runs ended</TableCell>
+              <TableCell>Newest run</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {known.sources.map((s) => (
+              <TableRow key={s.source_key} data-testid={`pipeline-collection-source-${s.source_key}`}>
+                <TableCell>{sourceLabel(s.source_key)}</TableCell>
+                <TableCell align="right" sx={{ fontFamily: MONO }}>{s.runs.toLocaleString("en-US")}</TableCell>
+                <TableCell>
+                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                    {sourceOutcomes(s).map(([outcome, runs]) => (
+                      <StatusChip key={outcome} tone={outcomeTone(outcome, runs)} dense label={`${outcome} ${runs.toLocaleString("en-US")}`}
+                        title={known.by_outcome.find((o) => o.outcome === outcome)?.meaning} />
+                    ))}
+                  </Stack>
+                  {s.low_space_runs > 0 && (
+                    <Typography variant="caption" component="div" sx={{ color: m3.onSurfaceVar }} data-testid={`pipeline-collection-lowspace-${s.source_key}`}>
+                      {`${countOf(s.low_space_runs, "run")} with the reason ${LOW_SPACE_WORDS}`}
+                    </Typography>
+                  )}
+                </TableCell>
+                <TableCell data-testid={`pipeline-collection-newest-${s.source_key}`}>
+                  {s.newest_run_at ? <Timestamp at={s.newest_run_at} age={false} /> : null}
+                  {s.newest_run_at ? " — " : ""}{newestRunWord(s.newest_run_age_minutes)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <Table size="small" aria-label="Collection runs by outcome" data-testid="pipeline-collection-outcomes">
+        <TableHead>
+          <TableRow>
+            <TableCell>Outcome</TableCell>
+            <TableCell align="right">Runs</TableCell>
+            <TableCell align="right">Devices</TableCell>
+            <TableCell>What it means</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {known.by_outcome.map((o) => (
+            <TableRow key={o.outcome} data-testid={`pipeline-collection-outcome-${o.outcome}`}>
+              <TableCell><StatusChip tone={outcomeTone(o.outcome, o.runs)} dense label={o.outcome} /></TableCell>
+              <TableCell align="right" sx={{ fontFamily: MONO }}>{o.runs.toLocaleString("en-US")}</TableCell>
+              <TableCell align="right" sx={{ fontFamily: MONO }}>{o.devices.toLocaleString("en-US")}</TableCell>
+              <TableCell>
+                {o.meaning}
+                {o.low_space_runs > 0 ? ` ${countOf(o.low_space_runs, "run")}: ${LOW_SPACE_WORDS}.` : ""}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }} data-testid="pipeline-collection-counts">{known.counts}</Typography>
+    </Stack>
+  );
+}
+
+/**
  * Administration > Notifications and logging > Log detection pipeline (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.3,
  * 7.4 and 10; `GET /api/v2/log-findings/pipeline`). Answers from counts only: is the engine switched on and is it still in its
  * shadow period, how far the indexer is under the current marker list version, what it could not read, and what it has produced.
@@ -159,6 +250,7 @@ export function LogDetectionPipelinePanel() {
           </Typography>
         )}
       </Stack>
+      <Collection status={data} />
       <LogBacktestCard />
     </Stack>
   );

@@ -68,6 +68,40 @@ const unknown: LogPipelineStatus = {
   chunks: null, estimate: null, sources: null, newest_indexed_at: null, newest_indexed_age_minutes: null, findings: null, findings_sentence: null,
 };
 
+const OUTCOME_MEANINGS: Record<string, string> = {
+  COLLECTED: "New bytes were stored.",
+  NO_NEW_DATA: "There was nothing new.",
+  BACKLOG: "Stored up to the budget; the exact pending bytes remain on the device.",
+  GAP: "A gap was recorded, and whatever remained was collected.",
+  ABSENT: "The source is not present on this device (missing file or directory).",
+  UNSUPPORTED: "The platform is not covered (Gaia Embedded, management server while disabled).",
+  TOO_LARGE: "A whole-file fetch was over its bound.",
+  STORAGE_REFUSED: "The free-space guard refused the write: no chunk is written when the artefact volume has less than 15 % free space.",
+  UNKNOWN: "Transport failure, timeout, unreadable output, stat parse failure, SFTP unavailable, or anchor region not received.",
+};
+
+const outcomeRows = (runs: Record<string, number>, devices: Record<string, number>, lowSpace: Record<string, number> = {}) =>
+  Object.keys(OUTCOME_MEANINGS).map((outcome) => ({
+    outcome, runs: runs[outcome] ?? 0, devices: devices[outcome] ?? 0, low_space_runs: lowSpace[outcome] ?? 0, meaning: OUTCOME_MEANINGS[outcome],
+  }));
+
+const zeroOutcomes = (some: Record<string, number>): Record<string, number> =>
+  Object.fromEntries(Object.keys(OUTCOME_MEANINGS).map((o) => [o, some[o] ?? 0]));
+
+const withCollection: LogPipelineStatus = {
+  ...base,
+  collection: {
+    window_days: 7, runs: 412, devices: 52, not_collected_runs: 180, not_collected_devices: 40,
+    by_outcome: outcomeRows({ COLLECTED: 200, NO_NEW_DATA: 32, STORAGE_REFUSED: 140, UNKNOWN: 40 }, { COLLECTED: 50, NO_NEW_DATA: 20, STORAGE_REFUSED: 38, UNKNOWN: 10 }, { STORAGE_REFUSED: 140 }),
+    sources: [
+      { source_key: "cp_messages", runs: 300, outcomes: zeroOutcomes({ COLLECTED: 200, STORAGE_REFUSED: 100 }), low_space_runs: 100, newest_run_at: "2026-12-02T06:00:00Z", newest_run_age_minutes: 180 },
+      { source_key: "pan_system", runs: 112, outcomes: zeroOutcomes({ NO_NEW_DATA: 32, STORAGE_REFUSED: 40, UNKNOWN: 40 }), low_space_runs: 40, newest_run_at: null, newest_run_age_minutes: null },
+    ],
+    sentence: "Last 7 days: 412 collection runs on 52 devices; 180 runs on 40 devices did not end COLLECTED or NO_NEW_DATA, 140 of them STORAGE_REFUSED (artefact volume low on space).",
+    counts: "These numbers count collection runs and the distinct devices of the stored run records of the last 7 days, not windows or device-days.",
+  },
+};
+
 function renderPanel() {
   return render(<ThemeProvider theme={m3Theme}><LogDetectionPipelinePanel /></ThemeProvider>);
 }
@@ -153,5 +187,79 @@ describe("LogDetectionPipelinePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByTestId("log-pipeline-panel")).toBeInTheDocument());
     expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("collection: the sentence, a table per source and every outcome with its meaning; a non-OK outcome is in the warning tone", async () => {
+    api.get.mockResolvedValue(withCollection);
+    renderPanel();
+    await screen.findByTestId("pipeline-collection");
+    expect(screen.getByTestId("pipeline-collection")).toHaveTextContent("Collection, last 7 days");
+    expect(screen.getByTestId("pipeline-collection-sentence")).toHaveTextContent(
+      "Last 7 days: 412 collection runs on 52 devices; 180 runs on 40 devices did not end COLLECTED or NO_NEW_DATA, 140 of them STORAGE_REFUSED (artefact volume low on space).");
+    const cp = screen.getByTestId("pipeline-collection-source-cp_messages");
+    expect(cp).toHaveTextContent("300");
+    expect(cp).toHaveTextContent("COLLECTED 200");
+    expect(cp).toHaveTextContent("STORAGE_REFUSED 100");
+    expect(cp).not.toHaveTextContent("BACKLOG");
+    expect(cp.querySelector('[data-pill="warn"]')).toHaveTextContent("STORAGE_REFUSED 100");
+    expect(cp.querySelector('[data-pill="ok"]')).toBeNull();
+    expect(within(cp).getByText("COLLECTED 200").closest("[data-pill]")).toHaveAttribute("data-pill", "neutral");
+    expect(screen.getByTestId("pipeline-collection-lowspace-cp_messages")).toHaveTextContent("100 runs with the reason artefact volume low on space");
+    expect(screen.getByTestId("pipeline-collection-newest-cp_messages")).toHaveTextContent("newest run 3 h ago");
+    expect(screen.getByTestId("pipeline-collection-newest-pan_system")).toHaveTextContent("newest run UNKNOWN");
+    for (const outcome of Object.keys(OUTCOME_MEANINGS)) {
+      expect(screen.getByTestId(`pipeline-collection-outcome-${outcome}`)).toHaveTextContent(OUTCOME_MEANINGS[outcome]);
+    }
+    const refused = screen.getByTestId("pipeline-collection-outcome-STORAGE_REFUSED");
+    expect(refused).toHaveTextContent("140");
+    expect(refused.querySelector("[data-pill]")).toHaveAttribute("data-pill", "warn");
+    expect(screen.getByTestId("pipeline-collection-outcome-BACKLOG").querySelector("[data-pill]")).toHaveAttribute("data-pill", "neutral");
+    expect(screen.getByTestId("pipeline-collection-outcome-BACKLOG")).toHaveTextContent("0");
+    expect(screen.getByTestId("pipeline-collection-counts")).toHaveTextContent("count collection runs and the distinct devices");
+  });
+
+  it("collection: shown while the detection switch is off (collection is independent of it)", async () => {
+    api.get.mockResolvedValue({ ...off, collection: withCollection.collection });
+    renderPanel();
+    expect(await screen.findByTestId("pipeline-collection-sentence")).toHaveTextContent("412 collection runs on 52 devices");
+    expect(screen.queryByTestId("pipeline-chunks")).toBeNull();
+  });
+
+  it("collection: no run in the window says none was recorded and shows no source table", async () => {
+    api.get.mockResolvedValue({
+      ...base,
+      collection: {
+        window_days: 7, runs: 0, devices: 0, not_collected_runs: 0, not_collected_devices: 0, by_outcome: outcomeRows({}, {}), sources: [],
+        sentence: "No collection run was recorded in the last 7 days: why is UNKNOWN, so nothing can be said about whether the collection works.",
+        counts: "These numbers count collection runs.",
+      },
+    });
+    renderPanel();
+    expect(await screen.findByTestId("pipeline-collection-sentence")).toHaveTextContent("No collection run was recorded in the last 7 days");
+    expect(screen.queryByTestId("pipeline-collection-sources")).toBeNull();
+    expect(document.body.textContent?.toLowerCase()).not.toContain("all collected");
+  });
+
+  it("collection: a body without the key (an older server) prints nothing extra and never 'all collected'", async () => {
+    api.get.mockResolvedValue(base);
+    renderPanel();
+    await screen.findByTestId("pipeline-chunks");
+    expect(screen.queryByTestId("pipeline-collection")).toBeNull();
+    expect(document.body.textContent).not.toContain("Collection, last");
+    expect(document.body.textContent?.toLowerCase()).not.toContain("all collected");
+  });
+
+  it("collection: the UNKNOWN object prints its sentence and no number or table", async () => {
+    api.get.mockResolvedValue({
+      ...base,
+      collection: { state: "UNKNOWN", sentence: "The collection run records could not be read: how the collection runs of the last 7 days ended is UNKNOWN." },
+    });
+    renderPanel();
+    const section = await screen.findByTestId("pipeline-collection");
+    expect(section).toHaveAttribute("data-collection-state", "UNKNOWN");
+    expect(screen.getByTestId("pipeline-collection-sentence")).toHaveTextContent("The collection run records could not be read");
+    expect(screen.queryByTestId("pipeline-collection-sources")).toBeNull();
+    expect(screen.queryByTestId("pipeline-collection-outcomes")).toBeNull();
+    expect(section.textContent).not.toMatch(/\b0\b/);
   });
 });

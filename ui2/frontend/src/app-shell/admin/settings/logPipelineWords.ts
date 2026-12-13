@@ -1,4 +1,11 @@
-import type { LogPipelineSource, LogPipelineState, LogPipelineStatus } from "../../../auth/adminApi";
+import type {
+  LogPipelineCollection,
+  LogPipelineCollectionKnown,
+  LogPipelineCollectionSource,
+  LogPipelineSource,
+  LogPipelineState,
+  LogPipelineStatus,
+} from "../../../auth/adminApi";
 import type { Tone } from "../../../ui-kit/tone";
 
 /**
@@ -81,4 +88,35 @@ export function severityLine(by: Readonly<Record<string, number>> | undefined): 
 /** A chunk status row is a problem when it holds chunks: its device-days are not evaluated. */
 export function statusRowTone(chunks: number): Tone {
   return chunks > 0 ? "warn" : "neutral";
+}
+
+/** The run outcomes that are not a failure to collect; every other outcome is shown in the warning tone, never green. */
+export const COLLECTION_OK_OUTCOMES: readonly string[] = ["COLLECTED", "NO_NEW_DATA"];
+
+/** The reason word of the one surfaced run reason, in plain form. */
+export const LOW_SPACE_WORDS = "artefact volume low on space";
+
+/** A non-OK outcome that holds runs is a warning; an outcome with no run, or an OK outcome, is neutral (there is no green here). */
+export function outcomeTone(outcome: string, runs: number): Tone {
+  return runs > 0 && !COLLECTION_OK_OUTCOMES.includes(outcome) ? "warn" : "neutral";
+}
+
+/** The collection object when it is a readable answer with numbers; null for a missing key or the UNKNOWN object. */
+export function collectionKnown(c: LogPipelineCollection | null | undefined): LogPipelineCollectionKnown | null {
+  if (!c || c.state === "UNKNOWN") return null;
+  return c;
+}
+
+/** The age of the newest run record, which is the age of the evidence. No run: UNKNOWN, never "0 minutes ago". */
+export function newestRunWord(ageMinutes: number | null | undefined): string {
+  if (ageMinutes === null || ageMinutes === undefined || ageMinutes < 0) return `newest run ${UNKNOWN_WORD}`;
+  if (ageMinutes < 1) return "newest run less than a minute ago";
+  if (ageMinutes < 90) return `newest run ${ageMinutes} min ago`;
+  if (ageMinutes < 48 * 60) return `newest run ${Math.round(ageMinutes / 60)} h ago`;
+  return `newest run ${Math.round(ageMinutes / 1440)} days ago`;
+}
+
+/** The outcomes of one source that hold runs, in the order the server sent them: [outcome, runs]. */
+export function sourceOutcomes(source: Pick<LogPipelineCollectionSource, "outcomes">): readonly (readonly [string, number])[] {
+  return Object.entries(source.outcomes).filter(([, runs]) => runs > 0);
 }
