@@ -21,6 +21,8 @@ export interface LogFindingsAttention {
   readonly attentionDeviceIds: readonly string[];
   /** Devices whose chip says UNKNOWN (coverage not proven); never counted as findings, never as clean. */
   readonly unknownDevices: number;
+  /** The distinct devices behind `unknownDevices` (same length), in the order the answer lists them; empty unless `gate` is `live`. */
+  readonly unknownDeviceIds: readonly string[];
   /** The look-back the answer says its findings cover; null when it does not say (the text then names no window). */
   readonly windowDays: number | null;
   /** The answer hit its read bound: per-device counts are partial, so the row says "at least". */
@@ -31,7 +33,7 @@ const CHIP_STATES: readonly string[] = ["FINDINGS", "NO_FINDINGS", "UNKNOWN"];
 /** The vocabulary of `LogFindingSeverity`; a FINDINGS chip with any other word is unreadable, not "not critical". */
 const SEVERITIES: readonly LogFindingSeverity[] = ["CRITICAL", "ATTENTION", "INFO", "UNKNOWN"];
 
-const NONE = { criticalDeviceIds: [], attentionDeviceIds: [], unknownDevices: 0 } as const;
+const NONE = { criticalDeviceIds: [], attentionDeviceIds: [], unknownDevices: 0, unknownDeviceIds: [] } as const;
 
 /**
  * The open CRITICAL / ATTENTION devices of a chips answer, or null when the body is not a readable chips answer (the source then
@@ -58,7 +60,7 @@ export function parseLogFindingsAttention(body: unknown): LogFindingsAttention |
     }
   }
   // A device the answer lists twice is counted once, under the worse severity.
-  return { gate: "live", criticalDeviceIds: [...critical], attentionDeviceIds: [...attention].filter((id) => !critical.has(id)), unknownDevices: unknown.size, windowDays, truncated: b.truncated };
+  return { gate: "live", criticalDeviceIds: [...critical], attentionDeviceIds: [...attention].filter((id) => !critical.has(id)), unknownDevices: unknown.size, unknownDeviceIds: [...unknown], windowDays, truncated: b.truncated };
 }
 
 /** The read, as the Home screen issues it (only for a session entitled to the owning modules). */

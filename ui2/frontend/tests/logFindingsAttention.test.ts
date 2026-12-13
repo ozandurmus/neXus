@@ -14,7 +14,15 @@ describe("parseLogFindingsAttention", () => {
       chip("d1", "FINDINGS", "CRITICAL"), chip("d2", "FINDINGS", "ATTENTION"), chip("d3", "FINDINGS", "ATTENTION"),
       chip("d4", "FINDINGS", "INFO"), chip("d5", "NO_FINDINGS", null, 0), chip("d6", "UNKNOWN", null, 0), chip("d1", "FINDINGS", "ATTENTION"),
     ], { window_days: 14 }));
-    expect(p).toEqual({ gate: "live", criticalDeviceIds: ["d1"], attentionDeviceIds: ["d2", "d3"], unknownDevices: 1, windowDays: 14, truncated: false });
+    expect(p).toEqual({ gate: "live", criticalDeviceIds: ["d1"], attentionDeviceIds: ["d2", "d3"], unknownDevices: 1, unknownDeviceIds: ["d6"], windowDays: 14, truncated: false });
+  });
+
+  it("lists the UNKNOWN devices once each, as many ids as `unknownDevices` says", () => {
+    const p = parseLogFindingsAttention(answer([chip("d1", "UNKNOWN", null, 0), chip("d2", "NO_FINDINGS", null, 0), chip("d3", "UNKNOWN", null, 0), chip("d1", "UNKNOWN", null, 0)]));
+    expect(p?.unknownDeviceIds).toEqual(["d1", "d3"]);
+    expect(p?.unknownDevices).toBe(p?.unknownDeviceIds.length);
+    expect(parseLogFindingsAttention(answer([chip("d1", "UNKNOWN", null, 0)], { shadow: true }))).toMatchObject({ unknownDevices: 0, unknownDeviceIds: [] });
+    expect(parseLogFindingsAttention(answer([chip("d1", "UNKNOWN", null, 0), { device_id: "d2" }]))).toBeNull();
   });
 
   it("carries truncated", () => {
