@@ -5,12 +5,16 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyRuleTable } from "../src/product-modules/policy/PolicyRuleViewer";
 import { ruleTimeWords } from "../src/product-modules/policy/policyRuleTime";
 import { useServerTableSort } from "../src/ui-kit/tableSort";
-import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySchedule, PolicySection } from "../src/auth/adminApi";
+import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySchedule, PolicyScheduleState, PolicySection } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", name: "OBJ-POLICY-01", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "domain-1", containerName: "DOM-TANGO-01", collectedAt: "2026-12-01T00:00:00Z", artefactRef: "artifact-1", targets: [] };
 const objects = new Map<string, PolicyObject>();
 const empty = { refs: [], negated: false };
 const schedule = (over: Partial<PolicySchedule>): PolicySchedule => ({ kind: "one-time", start: null, end: null, windows: [], timezone: "UTC", timezoneKnown: true, ...over });
+/** One server-evaluated state; only the recurring flag matters to the words. */
+const state = (recurring: boolean | null | undefined, over: Partial<PolicyScheduleState> = {}): PolicyScheduleState =>
+  ({ status: "active", expiring: false, timezoneKnown: true, asOf: "2026-12-05T10:00:00Z", ...(recurring === undefined ? {} : { recurring }), ...over });
+const windows = [{ days: [1], monthDays: [], start: "08:00", end: "18:00" }];
 const rule = (number: number, over: Partial<PolicyRule>): PolicyRule => ({ id: `rule-${number}`, uuid: `uuid-${number}`, name: `OBJ-RULE-${number}`, number, enabled: true, source: empty, destination: empty, service: empty,
   application: empty, action: "Accept", comment: "", log: "Log", extras: {}, ...over } as PolicyRule);
 const rules: PolicyRule[] = [
@@ -22,6 +26,9 @@ const rules: PolicyRule[] = [
   rule(6, { timeStatus: "expired", expiring: false, schedules: [schedule({ end: "2026-11-29T12:00", timezoneKnown: false })] }),
   rule(7, { timeStatus: "active", expiring: true, schedules: [schedule({ end: "2026-12-08T09:00" }), schedule({ end: "2026-12-12T17:45" })] }),
   rule(8, { timeStatus: "active", expiring: false, schedules: [schedule({ kind: "recurring", windows: [{ days: [1], monthDays: [], start: "08:00", end: "18:00" }] })] }),
+  rule(9, { timeStatus: "active", expiring: false, schedules: [schedule({ kind: "recurring", windows })], scheduleStates: [state(true)] }),
+  rule(10, { timeStatus: "upcoming", expiring: false, schedules: [schedule({ kind: "recurring", windows })], scheduleStates: [state(true, { status: "upcoming" })] }),
+  rule(11, { timeStatus: "upcoming", expiring: false, schedules: [schedule({ start: "2027-01-10T08:00", end: "2027-02-01T08:00" })], scheduleStates: [state(false, { status: "upcoming" })] }),
 ];
 const section: PolicySection = { id: "section-1", name: "OBJ-SECTION-01", source: "PAN pre rules", parentRuleId: null, rules, total: rules.length };
 
@@ -71,6 +78,54 @@ it("says No time limit only for always, never for UNKNOWN, and prints no end for
   expect(cell(5).textContent).toBe("UNKNOWN");
   expect(cell(5).textContent).not.toContain("No time limit");
   expect(cell(8).textContent).toBe("Active now");
+});
+
+it("words a recurring schedule as recurring in the table: inside its window, outside it, and a one-time upcoming rule keeps Not yet active", () => {
+  mount();
+  expect(cell(9).textContent).toBe("Active now · recurring");
+  expect(cell(9).firstElementChild!.getAttribute("data-time-state")).toBe("active");
+  expect(cell(10).textContent).toBe("Not active now (outside its window) · recurring");
+  expect(cell(10).textContent).not.toContain("Not yet active");
+  expect(cell(10).firstElementChild!.getAttribute("data-time-state")).toBe("upcoming");
+  expect(cell(11).textContent).toBe("Not yet activeends 1 Feb 2027 08:00 · UTC");
+  // The long label wraps to two lines inside the row instead of widening the column; its full text is in the title.
+  const label = cell(10).querySelector<HTMLElement>('[data-field="timeState"]')!;
+  expect(label).toHaveStyle({ whiteSpace: "normal" });
+  expect(cell(1).querySelector<HTMLElement>('[data-field="timeState"]')).toHaveStyle({ whiteSpace: "nowrap" });
+});
+
+it("adds ' · recurring' only when every alternative is recurring: a mix, false, null or a missing flag keep the old words", () => {
+  const upcoming = (states: PolicyScheduleState[] | undefined, status = "upcoming", expiring = false) =>
+    ruleTimeWords({ timeStatus: status, expiring, schedules: [schedule({ kind: "recurring", windows })], scheduleStates: states });
+  expect(upcoming([state(true), state(true)]).label).toBe("Not active now (outside its window) · recurring");
+  const mixed = upcoming([state(true), state(false)]);
+  expect(mixed.label).toBe("Not yet active");
+  expect(mixed.title).toContain("Some of this rule's schedule alternatives repeat and others do not.");
+  expect(upcoming([state(true), state(null)]).label).toBe("Not yet active");
+  expect(upcoming([state(true), state(undefined)]).title).toContain("Some of this rule's schedule alternatives repeat and others do not.");
+  for (const states of [[state(false)], [state(null)], [state(undefined)], [], undefined]) {
+    const words = upcoming(states);
+    expect(words.label).toBe("Not yet active");
+    expect(words.title).not.toContain("Some of this rule's schedule alternatives");
+    expect(words.recurring).toBe(false);
+  }
+  const active = (states: PolicyScheduleState[]) => ruleTimeWords({ timeStatus: "active", expiring: false, schedules: [schedule({ kind: "recurring", windows })], scheduleStates: states });
+  expect(active([state(true), state(false)]).label).toBe("Active now");
+  expect(active([state(true), state(false)]).title).toContain("Some of this rule's schedule alternatives repeat and others do not.");
+  expect(active([state(false), state(false)]).title).not.toContain("Some of this rule's");
+  expect(ruleTimeWords({ timeStatus: "expired", expiring: false, schedules: [schedule({ end: "2026-11-30T12:00" })], scheduleStates: [state(true, { status: "expired" })] }).label).toBe("Ended · recurring");
+});
+
+it("keeps Ends soon for an expiring recurring rule, never says 'not yet' for it, and leaves always and unknown unchanged", () => {
+  const soon = ruleTimeWords({ timeStatus: "upcoming", expiring: true, schedules: [schedule({ kind: "recurring", windows, end: "2026-12-10T00:00" })], scheduleStates: [state(true, { status: "upcoming", expiring: true })] });
+  expect(soon).toMatchObject({ state: "upcoming", label: "Ends soon · recurring", tone: "warn" });
+  expect(soon.label).not.toMatch(/yet/);
+  expect(soon.title).toContain("has not started, or the evaluation time is outside its recurring window");
+  expect(soon.endLine).toBe("ends 10 Dec 2026 00:00 · UTC");
+  const always = ruleTimeWords({ timeStatus: "always", schedules: [], scheduleStates: [state(true)] });
+  expect(always).toMatchObject({ label: "Always", recurring: false });
+  const unknown = ruleTimeWords({ timeStatus: "unknown", schedules: [], scheduleStates: [state(true)] });
+  expect(unknown).toMatchObject({ label: "UNKNOWN", recurring: false });
 });
 
 it("reads from the stored schedule as of this page load, with the page's own clock", () => {

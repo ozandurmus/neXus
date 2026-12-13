@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
  * object names, a missing hit count is UNKNOWN (never 0), a masked caller gets pseudonyms. Cells are written by
  * {@link PolicyQueryService#csvCell} (the hygiene and insight exports' writer, with the formula guard); there is no second escaper.
  *
- * <p>The file ends with three schedule columns ({@link #SCHEDULE_HEADER}: days left, time zone known, evaluated at), 25 columns
+ * <p>The file ends with four schedule columns ({@link #SCHEDULE_HEADER}: days left, time zone known, evaluated at, recurring), 27 columns
  * without a ledger. They are read from the rule's {@code scheduleStates} (one judgement per schedule alternative at the request's
  * one instant), so a saved file says when "active" or "expired" was true.</p>
  *
@@ -37,18 +37,19 @@ final class PolicyRulesCsv {
     static final String LEDGER_HEADER = ",Seen in logs state,Seen in logs last day (UTC),Seen in logs first day (UTC),Log days with traffic,Log flows counted,"
         + "Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only,Never in an upload";
     /**
-     * The schedule judgement's own columns (PO 2026-12-01 decision 8, "print 'as of'"), the last three of every file, after the
+     * The schedule judgement's own columns (PO 2026-12-01 decision 8, "print 'as of'"), the last four of every file, after the
      * ledger columns when there are any, so no existing column moves: the days left per schedule alternative, whether the device
-     * time zone was known, and the one instant the statuses were judged at.
+     * time zone was known, the one instant the statuses were judged at and, last (PO priority 3, "expired, active, recurring"),
+     * whether each alternative repeats (YES / NO / UNKNOWN, as the server judged it; empty for a rule with no schedule).
      */
-    static final String SCHEDULE_HEADER = ",Schedule days left,Schedule time zone known,Schedule evaluated at";
+    static final String SCHEDULE_HEADER = ",Schedule days left,Schedule time zone known,Schedule evaluated at,Schedule recurring";
     /**
-     * One column of every file, right before the three schedule columns (PO 2026-12-09, section 9 item 4): the rulebase the rule is in, ACCESS (access and security
+     * One column of every file, right before the four schedule columns (PO 2026-12-09, section 9 item 4): the rulebase the rule is in, ACCESS (access and security
      * rules, inline layers included), NAT or OTHER (default, implicit and not-evaluated rules), so a count taken from the file never
      * adds NAT rules to access rules. A section the file cannot classify says UNKNOWN.
      */
     static final String RULEBASE_HEADER = ",Rulebase";
-    /** The 22 counter columns and the three schedule columns, for the overload that carries no ledger. */
+    /** The 22 counter columns, the rulebase column and the four schedule columns, for the overload that carries no ledger. */
     static final String COUNTER_HEADER = HEADER + RULEBASE_HEADER + SCHEDULE_HEADER + "\r\n";
     private static final String SEP = " | ";
     private static final String UNRESOLVED = "Unresolved object";
@@ -135,24 +136,26 @@ final class PolicyRulesCsv {
             state == RouRuleLedgerView.State.UNKNOWN ? "" : (entry.neverInExport() ? "yes" : "no")};
     }
     /**
-     * Days left, time zone known and evaluated at, read from the rule's {@code scheduleStates} (one entry per schedule alternative,
+     * Days left, time zone known, evaluated at and recurring, read from the rule's {@code scheduleStates} (one entry per schedule alternative,
      * judged by {@link PolicyScheduleState} at the request's one instant; nothing is recomputed and no clock is read here). Days
      * left and time zone known are joined in the order of the Schedule cell; days left is empty for an alternative that is not
-     * expiring and UNKNOWN when it is expiring with no number. A rule with no schedule has nothing to judge (three empty cells);
-     * a rule with schedules and no judgement says UNKNOWN, never a guess.
+     * expiring and UNKNOWN when it is expiring with no number. A rule with no schedule has nothing to judge (four empty cells);
+     * a rule with schedules and no judgement says UNKNOWN, never a guess. Recurring is YES for {@code recurring == true}, NO for
+     * {@code false} and UNKNOWN for null or an absent key (an unreadable schedule or an older judgement), one place per alternative.
      */
     static String[] scheduleCells(Map<?, ?> rule) {
         int alternatives = rule.get("schedules") instanceof List<?> list ? (int) list.stream().filter(s -> s instanceof Map<?, ?>).count() : 0;
-        if (alternatives == 0) return new String[] {"", "", ""};
+        if (alternatives == 0) return new String[] {"", "", "", ""};
         List<Map<?, ?>> states = rule.get("scheduleStates") instanceof List<?> list
             ? list.stream().filter(s -> s instanceof Map<?, ?>).<Map<?, ?>>map(s -> (Map<?, ?>) s).toList() : List.of();
-        if (states.size() != alternatives) return new String[] {"UNKNOWN", "UNKNOWN", "UNKNOWN"};
+        if (states.size() != alternatives) return new String[] {"UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"};
         String asOf = states.stream().map(s -> text(s.get("asOf"))).filter(t -> !t.isEmpty()).findFirst().orElse("UNKNOWN");
         return new String[] {
             states.stream().map(s -> Boolean.TRUE.equals(s.get("expiring")) ? (s.get("daysLeft") instanceof Number n ? String.valueOf(n.longValue()) : "UNKNOWN") : "")
                 .collect(Collectors.joining(SEP)),
             states.stream().map(s -> s.get("timezoneKnown") instanceof Boolean b ? (b ? "YES" : "NO") : "UNKNOWN").collect(Collectors.joining(SEP)),
-            asOf};
+            asOf,
+            states.stream().map(s -> s.get("recurring") instanceof Boolean b ? (b ? "YES" : "NO") : "UNKNOWN").collect(Collectors.joining(SEP))};
     }
     private static String day(java.time.Instant instant) {
         return instant == null ? "" : instant.atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString();
