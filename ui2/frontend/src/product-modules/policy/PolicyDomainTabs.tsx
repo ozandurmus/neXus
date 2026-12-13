@@ -196,6 +196,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
         <Button onClick={() => setUid("")}>Close</Button>
         {usageError ? <Typography role="alert">{usageError}</Typography> : !usage ? <Typography role="status">Loading usage…</Typography> : <>
           <Typography variant="h6">{usage.object.name}</Typography>
+          <ScheduleStateLine object={usage.object} />
           <Typography variant="caption">Includes rule references through groups. Group references are direct memberships.</Typography>
           <Typography role="status" sx={{ mt: 1 }}>Where used: {whereUsedLabel(usage)}</Typography>
           {usage.usageComplete !== true && <Box aria-label="Usage evidence gaps">

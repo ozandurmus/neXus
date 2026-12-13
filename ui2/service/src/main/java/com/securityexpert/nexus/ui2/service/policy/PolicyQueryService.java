@@ -627,7 +627,9 @@ public final class PolicyQueryService {
             };
             rules = rules.stream().sorted(cmp).toList();
         }
-        return Optional.of(new PolicyResponse(Map.of("object", object.get(), "rules", rules.stream().skip((long) page * 200).limit(200).toList(),
+        // The object's own schedule state, evaluated as the Objects list does (one truncated clock reading, the same horizon); the cached index object is copied, never changed.
+        var scheduleState = PolicyScheduleState.of(object.get().get("schedule"), PolicyScheduleState.truncate(scheduleClock.instant()), horizon());
+        return Optional.of(new PolicyResponse(Map.of("object", withScheduleState(object.get(), scheduleState), "rules", rules.stream().skip((long) page * 200).limit(200).toList(),
             "groups", groups.stream().skip((long) page * 200).limit(200).toList(), "ruleCount", rules.size(), "groupCount", groups.size(), "page", page, "pageSize", 200,
             "usageComplete", object.get().get("usageComplete"), "managementInUse", object.get().get("managementInUse"),
             "usageReasons", object.get().get("usageReasons"))));
