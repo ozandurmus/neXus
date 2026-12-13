@@ -160,12 +160,13 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
         const now = new Date();
         const row = summaryRows.find(r => r.unitId === vs.unitId);
         const status = row?.readiness?.status ?? "UNKNOWN";
+        const vsWarnings = status === "READY" ? readinessWarningChecks(row?.readiness?.checks).length : 0;
         const reason = reasonLine(row, vs.members ?? []);
         return <Box key={vs.unitId} data-vs-row={vs.unitId} sx={{ display: "grid", gridTemplateColumns: "100px 1fr 110px", gap: 1.5, py: 0.75, borderTop: `1px solid ${m3.outlineVar}`, alignItems: "center" }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{unitLabel(vs)}</Typography>
-          <Typography variant="body2"><Chip size="small" label={status === "READY" ? "Ready" : status === "NOT_READY" ? "Not ready" : statusWord("UNKNOWN")}
-            sx={{ mr: 1, bgcolor: status === "READY" ? m3.successContainer : status === "NOT_READY" ? m3.errorContainer : m3.scHigh,
-              color: status === "READY" ? m3.onSuccessContainer : status === "NOT_READY" ? m3.onErrorContainer : m3.onSurfaceVar }} />
+          <Typography variant="body2"><Chip size="small" label={status === "READY" ? readyWord(vsWarnings) : status === "NOT_READY" ? "Not ready" : statusWord("UNKNOWN")}
+            sx={{ mr: 1, bgcolor: status === "READY" ? vsWarnings > 0 ? m3.warningContainer : m3.successContainer : status === "NOT_READY" ? m3.errorContainer : m3.scHigh,
+              color: status === "READY" ? vsWarnings > 0 ? m3.onWarningContainer : m3.onSuccessContainer : status === "NOT_READY" ? m3.onErrorContainer : m3.onSurfaceVar }} />
             {row ? <>{reason.title ? `${reason.title} – ` : ""}{reason.headline}{reason.where ? ` – ${reason.where.text}` : ""}</> : "Readiness not read"}
             <Typography component="span" variant="caption" data-vs-window-run sx={{ display: "block", color: m3.onSurfaceVar }}>
               {row ? `${vsWindowWord(row)} · ${vsLastRunWord(row, now)}` : "Window not read; last run not read"}</Typography></Typography>

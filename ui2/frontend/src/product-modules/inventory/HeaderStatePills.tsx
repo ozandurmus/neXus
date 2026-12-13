@@ -8,6 +8,7 @@ import { formatStamp, relativeAge } from "../../ui-kit/time";
 import { readinessReasonLabel } from "../../ui-kit/presenters";
 import { backupDisplayWord } from "../../shared-domain/backupWords";
 import { FRESHNESS_ROLE, freshnessOf } from "../../ui-kit/freshness";
+import { readinessWarningChecks, readyWord } from "../../shared-domain/readinessWarnings";
 import {
   getDeviceCompliance,
   getDeviceConfiguration,
@@ -266,18 +267,24 @@ export function readinessFact(rows: readonly CpFailoverSummary[] | null | undefi
   const noObservations = row.readiness.status === "READY" && Array.isArray(row.readiness.checks) && row.readiness.checks.length === 0
     && Array.isArray(row.members) && row.members.length === 0;
   const status = noObservations ? "UNKNOWN" : row.readiness.status;
-  const { word, tone } = READINESS_WORDS[status] ?? { word: status, tone: "neutral" as Tone };
-  // A Ready word takes the age's colour from the one freshness scale (B1): amber 24-72 h, red over 72 h.
+  const base = READINESS_WORDS[status] ?? { word: status, tone: "neutral" as Tone };
+  // A blocking check that warned keeps the unit Ready but never lets the badge say a bare "Ready" (PO 2026-11-23): the same words as the HA list and the Failover tab.
+  const warned = status === "READY" ? readinessWarningChecks(row.readiness.checks) : [];
+  const word = warned.length > 0 ? readyWord(warned.length) : base.word;
+  const tone = warned.length > 0 ? "warn" : base.tone;
+  // A Ready word takes the age's colour from the one freshness scale (B1): amber from 24 h (stale is amber, never red, 2026-12-07).
   const level = freshnessOf(row.readiness.observedAt, now);
   const stale = level === "ageing" || level === "stale";
-  const effectiveTone: Tone = tone === "ok" && stale ? FRESHNESS_ROLE[level] : tone;
+  // Never green with a warning behind it; the age colour wins when it is worse than the warning's amber.
+  const effectiveTone: Tone = base.tone === "ok" && stale ? FRESHNESS_ROLE[level] : tone;
   const reason = noObservations ? "No observations yet" : row.readiness.status === "NOT_READY" ? readinessReasonLabel(row.readiness.stopCode ?? row.readiness.failedCheck) : null;
+  const warningLines = warned.slice(0, 3).map((n) => `Warning: check ${n}`).concat(warned.length > 3 ? [`+${warned.length - 3} more`] : []);
   return {
     key: "readiness",
     label: `Readiness ${word} · ${relativeAge(row.readiness.observedAt, now)}`,
     tone: effectiveTone,
     href,
-    title: `${formatStamp(row.readiness.observedAt)}${stale && tone === "ok" ? ` · Stale (${level === "stale" ? "over 72 h" : "over 24 h"})` : ""}${reason ? ` · ${reason}` : ""}`,
+    title: `${formatStamp(row.readiness.observedAt)}${stale && base.tone === "ok" ? ` · Stale (${level === "stale" ? "over 72 h" : "over 24 h"})` : ""}${reason ? ` · ${reason}` : ""}${warningLines.map((l) => `\n${l}`).join("")}`,
   };
 }
 

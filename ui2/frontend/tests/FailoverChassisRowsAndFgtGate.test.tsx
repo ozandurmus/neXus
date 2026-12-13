@@ -73,6 +73,17 @@ it.each([[false, "unmasked"], [true, "aiview masked"]])("each Virtual System row
   // The Open link stays the only way to the VS's own button; the chassis rows carry no failover button of their own.
   expect(within(none).getAllByRole("button")).toHaveLength(1);
 });
+it("a READY Virtual System row with a warned blocking check reads Ready · 1 warning, never a bare Ready", async () => {
+  const ready = (checks: unknown[]) => ({ status: "READY", observedAt: "2026-12-09T09:00:00Z", failedCheck: "", checks });
+  chassisScreen(false, [
+    summaryOf("12", { readiness: ready([{ checkNo: 5, title: "t", member: "m", result: "WARN", summary: "s", blocking: true }]) }),
+    summaryOf("13", { readiness: ready([{ checkNo: 5, title: "t", member: "m", result: "PASS", summary: "s", blocking: true }]) }),
+  ]);
+  await screen.findByRole("region", { name: "Virtual systems" });
+  const chip = (label: string) => (within(screen.getByRole("region", { name: "Virtual systems" })).getByText(label).closest("[data-vs-row]") as HTMLElement);
+  expect(chip("VS-TANGO-12")).toHaveTextContent("Ready · 1 warning");
+  expect(within(chip("VS-TANGO-13")).getByText("Ready")).toBeInTheDocument();
+});
 it("the age on a row is the age of the run's own time: the same row reads older when the clock moves on", async () => {
   chassisScreen(false, vsSummaries());
   await screen.findByRole("region", { name: "Virtual systems" });

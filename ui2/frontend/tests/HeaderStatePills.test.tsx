@@ -38,6 +38,11 @@ const summaryRow = (status: "READY" | "NOT_READY" | "UNKNOWN" | null, observedAt
   unitId: "u-1", clusterId: "u-1", cluster_member_ref: "CLS-ROMEO-01", vendor: "check_point", activeWindow: false, lastRunState: null, lastRunOutcome: null, lastRunAt: null, canRunReadiness: false,
   readiness: status ? { status, observedAt, failedCheck: status === "NOT_READY" ? "Check 3" : "", stopCode: status === "NOT_READY" ? "CLUSTER_STATE_NOT_READY" : undefined, checks: [] } : null,
 });
+const chk = (checkNo: number, result: string, blocking = true) => ({ checkNo, title: "t", member: "m", result, summary: "s", blocking }) as never;
+const readyWith = (checks: unknown[], observedAt = ago(4 * H)): CpFailoverSummary => {
+  const row = summaryRow("READY", observedAt);
+  return { ...row, readiness: { ...row.readiness!, checks: checks as never } };
+};
 const configuration = (over: Partial<DeviceConfiguration> = {}): DeviceConfiguration => ({ device_id: "dev-1", collected_at: ago(10 * H), vendor: "check_point", read_kind: "cp_show_configuration", canonical_hash: "h",
   change_state: "changed", change_deviation_summary: { status: "CHANGED", entries: [{ context: "physical", section: "interfaces", kind: "modified", old_count: 1, new_count: 2 }, { context: "physical", section: "routes", kind: "added", old_count: 0, new_count: 1 }, { context: "physical", section: "interfaces", kind: "removed", old_count: 1, new_count: 0 }] },
   withheld_line_count: 0, sanitized_text_available: false, text_readable: false, index: [], overrides: [], supplementary_runs: [], ...over });
@@ -110,6 +115,34 @@ describe("the fact words", () => {
     const veryStale = readinessFact([summaryRow("READY", ago(80 * H))], "CLS-ROMEO-01")!;
     expect(veryStale).toMatchObject({ tone: "warn" });
     expect(veryStale.title).toContain("Stale (over 72 h)");
+  });
+
+  it("never says a bare Ready when a blocking check warned: Ready · N warning(s) in the warning tone, the check numbers on hover", () => {
+    const one = readinessFact([readyWith([chk(1, "PASS"), chk(5, "WARN")])], "CLS-ROMEO-01")!;
+    expect(one).toMatchObject({ label: "Readiness Ready · 1 warning · 4 h ago", tone: "warn", href: "/m/operations/ha?cluster_ref=CLS-ROMEO-01" });
+    expect(one.title).toContain("\nWarning: check 5");
+    const two = readinessFact([readyWith([chk(7, "WARN"), chk(2, "WARN"), chk(3, "PASS")])], "CLS-ROMEO-01")!;
+    expect(two).toMatchObject({ label: "Readiness Ready · 2 warnings · 4 h ago", tone: "warn" });
+    expect(two.title).toContain("Warning: check 2\nWarning: check 7");
+    const five = readinessFact([readyWith([chk(1, "WARN"), chk(2, "WARN"), chk(3, "WARN"), chk(4, "WARN"), chk(5, "WARN")])], "CLS-ROMEO-01")!;
+    expect(five.label).toBe("Readiness Ready · 5 warnings · 4 h ago");
+    expect(five.title).toContain("Warning: check 3\n+2 more");
+    expect(five.title).not.toContain("check 4");
+    // a blocking check with both a WARN and a FAIL result is not a warning (readinessWarningChecks); non-blocking WARN stays a plain Ready
+    expect(readinessFact([readyWith([chk(5, "WARN"), chk(5, "FAIL")])], "CLS-ROMEO-01")).toMatchObject({ label: "Readiness Ready · 4 h ago", tone: "ok" });
+    const plain = readinessFact([readyWith([chk(5, "WARN", false), chk(1, "PASS")])], "CLS-ROMEO-01")!;
+    expect(plain).toMatchObject({ label: "Readiness Ready · 4 h ago", tone: "ok" });
+    expect(plain.title).not.toContain("Warning");
+    // an old reading keeps the freshness scale's colour (amber from 24 h; never green with a warning behind it)
+    const old = readinessFact([readyWith([chk(5, "WARN")], ago(80 * H))], "CLS-ROMEO-01")!;
+    expect(old).toMatchObject({ label: "Readiness Ready · 1 warning · 3 d ago", tone: "warn" });
+    expect(old.title).toContain("Stale (over 72 h)");
+    expect(old.title).toContain("Warning: check 5");
+    // NOT_READY and Not read yet are unchanged; a READY with no observations is still Unknown
+    const notReady = summaryRow("NOT_READY");
+    expect(readinessFact([{ ...notReady, readiness: { ...notReady.readiness!, checks: [chk(5, "WARN")] as never } }], "CLS-ROMEO-01")).toMatchObject({ label: "Readiness Not ready · 4 h ago", tone: "bad" });
+    expect(readinessFact([summaryRow(null)], "CLS-ROMEO-01")).toMatchObject({ label: "Readiness · Not read yet" });
+    expect(readinessFact([{ ...summaryRow("READY"), members: [] }], "CLS-ROMEO-01")).toMatchObject({ label: "Readiness Unknown · 4 h ago", tone: "neutral" });
   });
 
   it("renders the pills in the order given, as links, and leaves absent facts out", () => {
