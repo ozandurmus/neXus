@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.securityexpert.nexus.ui2.platform.ScriptExecutionJob;
+
 /**
  * CLI parity for Operations › Script Execution ({@code SCRIPT_EXECUTION_CONTRACT.md} sections 3.5, 3.6, 3.7
  * and Amendment 2026-11-18 in {@code PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTION_NO_REFUSALS.md}):
@@ -48,6 +50,9 @@ final class ScriptCli {
             "script-settings",
             "script-settings-set");
 
+    /** The closed list of {@code --run-as} values, the server's own allowlist (a role token, never a user name). */
+    static final String RUN_AS_ROLES = String.join("|", ScriptExecutionJob.RUN_AS_ALLOWLIST);
+
     private final NexusSessionCli cli;
 
     ScriptCli(NexusSessionCli cli) {
@@ -64,13 +69,15 @@ final class ScriptCli {
         System.out.println("  script-add <file> [--name <name>] [--kind <kind>] [--schedule <cron>] [--enabled <true|false|on|off>]");
         System.out.println("             [--timeout <seconds>] [--egress <host:port,...|none>] [--notify <syslog|smtp|both|none>]");
         System.out.println("             [--mail-on-failure-only <true|false|on|off>] [--credential-refs <ref1,ref2,...|none>]");
-        System.out.println("             [--run-as <actor>] [--script-id <id>]");
+        System.out.println("             [--run-as <" + RUN_AS_ROLES + ">] [--script-id <id>]");
+        System.out.println("             --script-id adds a version to an existing script and takes only --kind and --credential-refs;");
+        System.out.println("             set the other fields with script-set <scriptId> ...");
         System.out.println("  script-version-add <scriptId> <file> [--kind <kind>] [--credential-refs <ref1,ref2,...|none>]");
         System.out.println("             a file with an unknown extension (run.v2, backup.txt) needs --kind on script-add");
         System.out.println("  script-set <scriptId> [--schedule <cron|clear>] [--enabled <true|false|on|off>] [--timeout <seconds>]");
         System.out.println("             [--egress <host:port,...|none>] [--notify <syslog|smtp|both|none>]");
         System.out.println("             [--mail-on-failure-only <true|false|on|off>] [--credential-refs <ref1,ref2,...|none>]");
-        System.out.println("             [--run-as <actor>]");
+        System.out.println("             [--run-as <" + RUN_AS_ROLES + ">]");
         System.out.println("  script-enable <scriptId>                       enable a script's schedule");
         System.out.println("  script-disable <scriptId>                      disable a script's schedule");
         System.out.println("  script-run <scriptId>                          trigger an immediate script_run job");
@@ -108,7 +115,7 @@ final class ScriptCli {
                 if (args.length > 2) {
                     throw new IllegalArgumentException("usage: script-get <scriptId>");
                 }
-                yield NexusSessionCli.print(cli.call("GET", BASE + "/" + opaque(args[1]), null));
+                yield printScript(cli.call("GET", BASE + "/" + opaque(args[1]), null));
             }
             case "script-add" -> add(args);
             case "script-version-add" -> addVersion(args);
@@ -118,14 +125,14 @@ final class ScriptCli {
                 if (args.length > 2) {
                     throw new IllegalArgumentException("usage: script-enable <scriptId>");
                 }
-                yield NexusSessionCli.print(cli.call("POST", BASE + "/" + opaque(args[1]) + "/enable", "{}"));
+                yield printScript(cli.call("POST", BASE + "/" + opaque(args[1]) + "/enable", "{}"));
             }
             case "script-disable" -> {
                 need(args, 2, "script-disable <scriptId>");
                 if (args.length > 2) {
                     throw new IllegalArgumentException("usage: script-disable <scriptId>");
                 }
-                yield NexusSessionCli.print(cli.call("POST", BASE + "/" + opaque(args[1]) + "/disable", "{}"));
+                yield printScript(cli.call("POST", BASE + "/" + opaque(args[1]) + "/disable", "{}"));
             }
             case "script-run" -> {
                 need(args, 2, "script-run <scriptId>");
@@ -247,6 +254,9 @@ final class ScriptCli {
 
     private static final Pattern DISABLED_SCRIPT = Pattern.compile("(?<!\\\\)\"enabled\"\\s*:\\s*false");
 
+    private static final String DISABLED_ONE =
+            "disabled: 1 script has its schedule off (next_five_fires preview does not fire)";
+
     /**
      * The extra line of {@code script-list}: labels disabled scripts explicitly so their {@code next_five_fires}
      * preview is not read as scheduled fires (contract 3.4 / 3.6). {@code null} when none are disabled.
@@ -261,8 +271,66 @@ final class ScriptCli {
             return null;
         }
         return count == 1
-                ? "disabled: 1 script has its schedule off (next_five_fires preview does not fire)"
+                ? DISABLED_ONE
                 : "disabled: " + count + " scripts have their schedule off (next_five_fires preview does not fire)";
+    }
+
+    /**
+     * The extra line of every command whose answer is one script ({@code script-get}, {@code script-add},
+     * {@code script-version-add}, {@code script-set}, {@code script-enable}, {@code script-disable}): the same label
+     * as {@link #disabledScriptsLine}, but only when the answer's own top-level {@code "enabled"} is {@code false}.
+     * A {@code "enabled":false} nested in a list, an object or a string of the answer is not that script's flag, so
+     * a one-script answer never says "2 scripts". {@code null} for an enabled script and for an answer with no
+     * top-level {@code enabled} key.
+     */
+    static String disabledScriptLine(String body) {
+        int depth = 0;
+        int i = 0;
+        int n = body.length();
+        while (i < n) {
+            char c = body.charAt(i);
+            if (c == '"') {
+                int start = ++i;
+                while (i < n && body.charAt(i) != '"') {
+                    i += body.charAt(i) == '\\' ? 2 : 1;
+                }
+                String text = body.substring(start, Math.min(i, n));
+                i++;
+                if (depth == 1 && "enabled".equals(text)) {
+                    int j = i;
+                    while (j < n && Character.isWhitespace(body.charAt(j))) {
+                        j++;
+                    }
+                    if (j < n && body.charAt(j) == ':') {
+                        j++;
+                        while (j < n && Character.isWhitespace(body.charAt(j))) {
+                            j++;
+                        }
+                        return body.startsWith("false", j) ? DISABLED_ONE : null;
+                    }
+                }
+                continue;
+            }
+            if (c == '{' || c == '[') {
+                depth++;
+            } else if (c == '}' || c == ']') {
+                depth--;
+            }
+            i++;
+        }
+        return null;
+    }
+
+    /** Prints a one-script answer, then the disabled label when that script's schedule is off. */
+    private static int printScript(HttpResponse<byte[]> response) {
+        int code = NexusSessionCli.print(response);
+        if (code == 0) {
+            String note = disabledScriptLine(new String(response.body(), StandardCharsets.UTF_8));
+            if (note != null) {
+                System.out.println(note);
+            }
+        }
+        return code;
     }
 
     private static final Pattern OUTPUT_AUDIT_READS = Pattern.compile(
@@ -289,11 +357,15 @@ final class ScriptCli {
         return prefix + count.group(1) + " (last " + (last.find() ? last.group(1) : "none") + ")";
     }
 
+    /** The flags of {@code script-add} that belong to a new script, not to a new version of an existing one. */
+    private static final List<String> NEW_SCRIPT_ONLY_FLAGS = List.of("--name", "--schedule", "--enabled", "--timeout",
+            "--egress", "--notify", "--mail-on-failure-only", "--run-as");
+
     private int add(String[] args) throws IOException, InterruptedException {
         String usage = "script-add <file> [--name <name>] [--kind <kind>] [--schedule <cron>] "
                 + "[--enabled <true|false|on|off>] [--timeout <seconds>] [--egress <host:port,...|none>] "
                 + "[--notify <syslog|smtp|both|none>] [--mail-on-failure-only <true|false|on|off>] "
-                + "[--credential-refs <ref1,ref2,...|none>] [--run-as <actor>] [--script-id <id>]";
+                + "[--credential-refs <ref1,ref2,...|none>] [--run-as <" + RUN_AS_ROLES + ">] [--script-id <id>]";
         need(args, 2, usage);
         Path file = Path.of(args[1]);
         if (!Files.isRegularFile(file)) {
@@ -310,8 +382,13 @@ final class ScriptCli {
         Boolean mailOnFailureOnly = null;
         String runAs = null;
         String scriptId = null;
+        // The flags given that a new version cannot carry (--script-id uploads a version: file, kind, credential refs).
+        List<String> notAppliedWithScriptId = new ArrayList<>();
 
         for (int i = 2; i < args.length; i++) {
+            if (NEW_SCRIPT_ONLY_FLAGS.contains(args[i]) && !notAppliedWithScriptId.contains(args[i])) {
+                notAppliedWithScriptId.add(args[i]);
+            }
             switch (args[i]) {
                 case "--name" -> name = value(args, ++i, usage);
                 case "--kind" -> kind = value(args, ++i, usage);
@@ -327,8 +404,12 @@ final class ScriptCli {
                 default -> throw new IllegalArgumentException("usage: " + usage);
             }
         }
-        if (scriptId != null && mailOnFailureOnly != null) {
-            throw new IllegalArgumentException("usage: " + usage);
+        if (scriptId != null && !notAppliedWithScriptId.isEmpty()) {
+            throw new IllegalArgumentException("usage: script-add --script-id " + scriptId
+                    + " adds a new version of an existing script, and a new version carries only the file, --kind and"
+                    + " --credential-refs; " + String.join(" ", notAppliedWithScriptId) + " would not be applied."
+                    + " Nothing was sent. Set them with: script-set " + scriptId + " "
+                    + String.join(" ", notAppliedWithScriptId) + " ...");
         }
 
         byte[] bytes = Files.readAllBytes(file);
@@ -341,7 +422,7 @@ final class ScriptCli {
             if (kind != null) body.append(",\"kind\":").append(quote(kind));
             if (credentialRefs != null) body.append(",\"credential_refs\":").append(jsonArray(credentialRefs));
             body.append('}');
-            return NexusSessionCli.print(cli.call("POST", BASE + "/" + scriptId + "/versions", body.toString()));
+            return printScript(cli.call("POST", BASE + "/" + scriptId + "/versions", body.toString()));
         }
 
         StringBuilder body = new StringBuilder("{\"file_name\":").append(quote(fileName))
@@ -357,7 +438,7 @@ final class ScriptCli {
         if (mailOnFailureOnly != null) body.append(",\"notify_mail_on_failure_only\":").append(mailOnFailureOnly);
         if (runAs != null) body.append(",\"run_as\":").append(quote(runAs));
         body.append('}');
-        return NexusSessionCli.print(cli.call("POST", BASE, body.toString()));
+        return printScript(cli.call("POST", BASE, body.toString()));
     }
 
     private int addVersion(String[] args) throws IOException, InterruptedException {
@@ -383,14 +464,14 @@ final class ScriptCli {
         if (kind != null) body.append(",\"kind\":").append(quote(kind));
         if (credentialRefs != null) body.append(",\"credential_refs\":").append(jsonArray(credentialRefs));
         body.append('}');
-        return NexusSessionCli.print(cli.call("POST", BASE + "/" + scriptId + "/versions", body.toString()));
+        return printScript(cli.call("POST", BASE + "/" + scriptId + "/versions", body.toString()));
     }
 
     private int set(String[] args) throws IOException, InterruptedException {
         String usage = "script-set <scriptId> [--schedule <cron|clear>] [--enabled <true|false|on|off>] "
                 + "[--timeout <seconds>] [--egress <host:port,...|none>] [--notify <syslog|smtp|both|none>] "
                 + "[--mail-on-failure-only <true|false|on|off>] [--credential-refs <ref1,ref2,...|none>] "
-                + "[--run-as <actor>]";
+                + "[--run-as <" + RUN_AS_ROLES + ">]";
         need(args, 3, usage);
         String scriptId = opaque(args[1]);
         String schedule = null;
@@ -479,7 +560,7 @@ final class ScriptCli {
         }
 
         String body = "{" + String.join(",", entries) + "}";
-        return NexusSessionCli.print(cli.call("PATCH", BASE + "/" + scriptId, body));
+        return printScript(cli.call("PATCH", BASE + "/" + scriptId, body));
     }
 
     private static void need(String[] args, int count, String usage) {

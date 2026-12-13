@@ -522,6 +522,7 @@
     "policy_change_event_trigger": "java_feature",
     "script_execution_module__s35c_wording": "java_feature",
     "script_execution_module__run_now_disabled_refusal": "java_feature",
+    "script_execution_module__cli_truthful_answers": "java_feature",
     "script_execution_module__retention_serve_and_alert": "java_feature",
     "script_execution_module__smtp_relay_credential": "java_feature",
     "script_execution_module__real_env_run": "java_feature",
