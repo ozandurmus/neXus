@@ -518,6 +518,14 @@ the same numbers (the cells hold numbers and words, never names). No migration, 
 Automated validation only (`ZoneMatrixEvidenceReportInputsTest`, `ZoneMatrixEvidenceReportTest`,
 `ZoneMatrixEvidenceReportOracleTest`).
 
+**Amendment 2026-12-13 (coverage run counts).** The Coverage tab prints, under each of a policy's two run lines (latest run,
+latest complete run), one neutral line "Rules in this run: N violation, N allowed by the matrix, N not evaluable, N outcome
+unknown, N not applicable (counted, not findings)", read from the counts the summary answer already stores with the run. A
+figure the run does not carry prints `UNKNOWN`, never 0; a run that is not COMPLETE (RUNNING, FAILED) prints the whole line
+as `UNKNOWN` with its state word. The line carries no ok or warning tone (ZM-26, ZM-35). When the two runs are the same run
+id the line is printed once, under the complete run. The ended-schedule note of the Evaluate tab no longer says "one-time"
+(Note 2026-12-12: ended whatever the schedule kind). Frontend only; no migration, device command or gate row.
+
 ## 8. Storage, privacy, retention
 
 ### 8.1 Storage (one migration, dry-run in BEGIN/ROLLBACK on the live database before rollout)

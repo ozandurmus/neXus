@@ -360,6 +360,15 @@
       "priority": "P1",
       "target": "V360 policy_schedule_settings header; docs/design/NEXUS_CLI.md policy-schedule-settings rows; PO 2026-12-02 configurable not constant",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__coverage_run_counts",
+      "category": "engineering",
+      "title": "Zone matrix Coverage tab shows the rule counts of each policy's latest and latest complete run; ended-schedule note is kind-independent",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md sections 5.4, 7.1, ZM-6, ZM-26, ZM-35 and the 2026-12-12 note",
+      "note": ""
     }
   ]
 }
