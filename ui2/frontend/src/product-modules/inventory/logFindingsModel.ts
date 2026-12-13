@@ -1,3 +1,4 @@
+import type { LogFindingsAnswer } from "../../auth/adminApi";
 import type { LogCoverageAnswer, LogCoverageSummary, LogFinding, LogFindingChipData, LogFindingChipsAnswer, LogFindingSeverity, LogP2Status } from "../../auth/adminApi";
 import type { LogCohortPreview, LogSuppressionRequest } from "../../auth/adminApi";
 import { actorLabel } from "../../ui-kit/presenters";
@@ -14,6 +15,36 @@ import type { Tone } from "../../ui-kit/tone";
 /** The state colour of a finding severity; INFO is quiet, UNKNOWN is the neutral unknown tone. */
 export function severityTone(severity: LogFindingSeverity): Tone {
   return sharedSeverityTone(severity);
+}
+
+/** What a capped findings list left out, worded for the list's caption. */
+export interface FindingsOverflow {
+  /** "+12 more ATTENTION, +2 more CRITICAL" (the server's order and words), or the sentence for a total or an unreadable count. */
+  readonly text: string;
+  /** True when a CRITICAL finding is among those not listed. */
+  readonly critical: boolean;
+  /** True when the count of the left-out findings could not be read. */
+  readonly unknown: boolean;
+}
+
+/**
+ * The overflow of a findings list (design 7.2: overflow stays listed and is counted). Null when nothing was left out. A list the
+ * server marks truncated without readable counts says the left-out count is UNKNOWN, never a number; only a total says
+ * "+N more findings (UNKNOWN by severity)".
+ */
+export function findingsOverflow(a: Pick<LogFindingsAnswer, "truncated" | "overflow_total" | "overflow_by_severity">): FindingsOverflow | null {
+  if (!a.truncated) return null;
+  const by = a.overflow_by_severity;
+  const parts = by && typeof by === "object"
+    ? Object.entries(by).filter(([, n]) => typeof n === "number" && n > 0).map(([sev, n]) => ({ sev, n }))
+    : [];
+  if (parts.length > 0) {
+    return { text: parts.map((p) => `+${p.n} more ${p.sev}`).join(", "), critical: parts.some((p) => p.sev === "CRITICAL"), unknown: false };
+  }
+  if (typeof a.overflow_total === "number" && a.overflow_total > 0) {
+    return { text: `+${a.overflow_total} more findings (UNKNOWN by severity)`, critical: false, unknown: false };
+  }
+  return { text: "the count of the findings left out is UNKNOWN", critical: false, unknown: true };
 }
 
 const COVERAGE_WORDS: Record<string, string> = {

@@ -928,6 +928,52 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     expect(screen.getByTestId("log-findings-list-export").getAttribute("title")).toContain("first 2 findings of the selection, not all of them");
   });
 
+  it("counts what the read limit left out by severity: '+12 more ATTENTION', nothing when the list is complete", async () => {
+    stubLists(findings([finding()]), findings([older(), older({ finding_id: "e".repeat(32) })], {
+      days: 180, truncated: true, total_matching: 14, overflow_total: 12, overflow_by_severity: { ATTENTION: 12 },
+    }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "180");
+    const overflow = await screen.findByTestId("log-findings-overflow");
+    expect(overflow.textContent).toBe("+12 more ATTENTION");
+    expect(overflow.getAttribute("data-critical")).toBe("false");
+    expect(screen.getByTestId("log-findings-list-truncated").textContent).toContain("first 2 of the selection");
+  });
+
+  it("words a CRITICAL among the left-out findings, in the server's order", async () => {
+    stubLists(findings([finding()]), findings([older(), older({ finding_id: "e".repeat(32) })], {
+      days: 180, truncated: true, total_matching: 17, overflow_total: 15, overflow_by_severity: { CRITICAL: 3, ATTENTION: 12 },
+    }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "180");
+    const overflow = await screen.findByTestId("log-findings-overflow");
+    expect(overflow.textContent).toBe("+3 more CRITICAL, +12 more ATTENTION: CRITICAL findings are among the ones not listed");
+    expect(overflow.getAttribute("data-critical")).toBe("true");
+  });
+
+  it("says the left-out count is UNKNOWN when the server could not read it", async () => {
+    stubLists(findings([finding()]), findings([older()], { days: 180, truncated: true, overflow_total: null, overflow_by_severity: null }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "180");
+    const unknown = await screen.findByTestId("log-findings-overflow");
+    expect(unknown.textContent).toBe("the count of the findings left out is UNKNOWN");
+    expect(unknown.getAttribute("data-unknown")).toBe("true");
+    expect(unknown.textContent).not.toMatch(/\+\d|\b0\b/);
+  });
+
+  it("prints no overflow line for a complete list", async () => {
+    stubLists(findings([finding()]), findings([older()], { days: 180, truncated: false, total_matching: 1, overflow_total: 0, overflow_by_severity: {} }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    pick("log-list-days", "180");
+    await screen.findByTestId("log-findings-list-counts");
+    expect(screen.queryByTestId("log-findings-overflow")).toBeNull();
+    expect(screen.queryByTestId("log-findings-list-truncated")).toBeNull();
+  });
+
   it("downloads exactly the list on screen as CSV, named by the export day only (no device in the file name)", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-12T10:00:00Z"));
@@ -945,7 +991,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     const lines = String(text).trim().split("\r\n");
     expect(lines.length).toBe(3);
     expect(lines[0]).toContain("finding_id,severity,severity_rule,review_state,kind,marker,window_start,window_end,time_basis,lines,baseline_days,provenance");
-    expect(lines[1]).toContain("OK,30,any,any,DEVICE_LOCAL,2026-11-11T08:00:00Z,2,no,unmasked");
+    expect(lines[1]).toContain("OK,30,any,any,DEVICE_LOCAL,2026-11-11T08:00:00Z,2,no,0,unmasked");
     expect(lines[2]).toContain(`${"e".repeat(32)},UNKNOWN,ANY_UE,ACKNOWLEDGED,MARKER,UNKNOWN,`);
     expect(String(text)).not.toContain(DEVICE);
   });

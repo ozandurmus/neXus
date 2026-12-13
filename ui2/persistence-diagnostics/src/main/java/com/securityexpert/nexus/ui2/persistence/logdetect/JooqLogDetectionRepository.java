@@ -637,6 +637,20 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     }
 
     @Override
+    public Map<String, Integer> findingSeverityCounts(FindingQuery q) {
+        return transactions.inTransaction(dsl -> {
+            Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+            dsl.fetch("select severity, count(*) as n from log_finding f "
+                    + "where (cast({0} as text) is null or device_id = {0}) and (cast({1} as text) is null or severity = {1}) "
+                    + "and (cast({2} as text) is null or " + JooqLogSuppressionRepository.EFFECTIVE_STATE + " = {2}) "
+                    + "and (cast({3} as text) is null or window_day >= cast({3} as date)) group by severity",
+                    q.deviceId(), q.severity(), q.reviewState(), q.sinceDay() == null ? null : q.sinceDay().toString())
+                    .forEach(r -> counts.put(r.get("severity", String.class), r.get("n", Number.class).intValue()));
+            return counts;
+        });
+    }
+
+    @Override
     public List<CoverageRow> coverage(String deviceId, LocalDate sinceDay) {
         return transactions.inTransaction(dsl -> dsl.fetch(
                 "select device_id, source_key, job_id, cast(window_day as text) as window_day, state, reason, history_days "

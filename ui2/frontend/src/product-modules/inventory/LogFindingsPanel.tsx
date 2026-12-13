@@ -28,7 +28,7 @@ import { LogDeviceTemplates } from "./LogDeviceTemplates";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds,
+  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds,
   logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstIncidentSeverity,
 } from "./logFindingsModel";
 import { cardsOf } from "../../shared-domain/logFindingCardsModel";
@@ -263,6 +263,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   const listSplit = list ? splitSuppressed(list.findings) : { open: [], suppressed: [] };
   // A review-state selection shows exactly that state; only "any" hides the suppressed rows behind the toggle.
   const splitList = !selected || selection.state === "";
+  const overflow = list ? findingsOverflow(list) : null;
   const listShown = !list ? [] : splitList && !showSuppressed ? listSplit.open : list.findings;
   const exportRows = () => {
     if (list && listShown.length > 0) {
@@ -371,6 +372,12 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           {list.truncated && selected && (
             <Typography variant="caption" data-testid="log-findings-list-truncated">
               {`${list.truncated_note?.trim() ? `${list.truncated_note.trim()} ` : ""}List truncated: first ${list.findings.length} of the selection; narrow the window, severity or review state.`}
+            </Typography>
+          )}
+          {overflow && (
+            <Typography variant="caption" data-testid="log-findings-overflow" data-critical={overflow.critical ? "true" : "false"} data-unknown={overflow.unknown ? "true" : "false"}
+              sx={{ display: "block", fontWeight: overflow.critical ? 650 : undefined, color: overflow.critical ? ROLE_COLORS.bad.fg : m3.onSurfaceVar }}>
+              {overflow.critical ? `${overflow.text}: CRITICAL findings are among the ones not listed` : overflow.text}
             </Typography>
           )}
         </Stack>

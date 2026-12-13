@@ -410,6 +410,23 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
                 .skip(q.offset()).limit(Math.min(q.limit(), 1000)).toList();
     }
 
+    /** Test hook: when set, the grouped severity count throws; {@code findingCountCalls} counts the reads. */
+    RuntimeException findingCountFailure;
+    int findingCountCalls;
+
+    @Override
+    public Map<String, Integer> findingSeverityCounts(FindingQuery q) {
+        findingCountCalls++;
+        if (findingCountFailure != null) throw findingCountFailure;
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        findings.values().stream().map(this::view).filter(f -> q.deviceId() == null || f.deviceId().equals(q.deviceId()))
+                .filter(f -> q.severity() == null || f.severity().equals(q.severity()))
+                .filter(f -> q.reviewState() == null || f.reviewState().equals(q.reviewState()))
+                .filter(f -> q.sinceDay() == null || !f.windowDay().isBefore(q.sinceDay()))
+                .forEach(f -> counts.merge(f.severity(), 1, Integer::sum));
+        return counts;
+    }
+
     @Override
     public List<CoverageRow> coverage(String deviceId, LocalDate sinceDay) {
         return coverage.values().stream().filter(c -> deviceId == null || c.deviceId().equals(deviceId))

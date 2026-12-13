@@ -669,6 +669,14 @@ export interface LogFindingsAnswer extends LogFindingEnvelope {
   readonly truncated: boolean;
   /** The server's sentence for a capped list; absent when it sends none. */
   readonly truncated_note?: string;
+  /** The findings of the selection in all (rows returned plus rows left out); absent from a server that predates the overflow counts. */
+  readonly total_matching?: number;
+  /** How many findings the read limit left out; 0 when nothing was; null when the count could not be read (UNKNOWN, never 0). */
+  readonly overflow_total?: number | null;
+  /** The left-out findings per severity (server order, only severities above 0); null when the count could not be read. */
+  readonly overflow_by_severity?: Readonly<Record<string, number>> | null;
+  /** The server's sentence for the overflow counts (or why they are UNKNOWN). */
+  readonly overflow_counts?: string;
   readonly findings: readonly LogFinding[];
   /** Absent from a server that predates the cards. */
   readonly cards?: readonly LogScenarioCard[];

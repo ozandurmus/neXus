@@ -751,6 +751,18 @@ class LogDetectionRepositoryTest {
             }
             assertEquals(6, all.size());
             assertEquals(6, new java.util.HashSet<>(all).size(), "pages do not overlap or skip");
+
+            // The grouped severity count follows the same filters as the list and ignores limit and offset.
+            for (FindingQuery q : List.of(new FindingQuery(null, null, null, null, 2, 4), new FindingQuery(DEV, null, null, DAY.minusDays(1), 1),
+                    new FindingQuery(DEV, "ATTENTION", null, null, 1), new FindingQuery(null, null, "OPEN", null, 1),
+                    new FindingQuery(null, "CRITICAL", null, null, 1))) {
+                var all6 = repository.findings(new FindingQuery(q.deviceId(), q.severity(), q.reviewState(), q.sinceDay(), 1000));
+                var expected = new java.util.TreeMap<String, Integer>();
+                for (var f : all6) expected.merge(f.severity(), 1, Integer::sum);
+                assertEquals(expected, new java.util.TreeMap<>(repository.findingSeverityCounts(q)), "the count equals the list the same filters select, whatever the limit");
+            }
+            assertEquals(6, repository.findingSeverityCounts(new FindingQuery(null, null, null, null, 1)).values().stream().mapToInt(Integer::intValue).sum());
+            assertTrue(repository.findingSeverityCounts(new FindingQuery(null, "CRITICAL", null, null, 1)).isEmpty(), "a severity without findings is not a key");
         }
     }
 

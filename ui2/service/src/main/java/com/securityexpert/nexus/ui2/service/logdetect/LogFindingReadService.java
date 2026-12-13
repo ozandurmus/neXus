@@ -176,7 +176,7 @@ public final class LogFindingReadService {
         body.put("p2_status", p2Status());
         body.put("device_id", deviceId);
         body.put("days", boundedDays);
-        body.put("truncated", rows.size() >= bounded);
+        putOverflow(body, rows, bounded, new FindingQuery(deviceId, severity, state, today().minusDays(boundedDays), bounded));
         List<Map<String, Object>> list = new ArrayList<>();
         for (FindingRow r : rows) list.add(finding(r));
         attachEvidenceStates(rows, list);
@@ -193,6 +193,57 @@ public final class LogFindingReadService {
                 LogScenarioCards.Thresholds.of(tuning.current().tuning()));
         return Answer.ok(body);
     }
+
+    private static final List<String> SEVERITY_ORDER = List.of("CRITICAL", "ATTENTION", "UNKNOWN", "INFO");
+
+    /**
+     * What a findings list left out (design 7.2, "Alert budget": overflow stays listed and is counted). A read that did not reach
+     * its bound left nothing out and runs no count. A read that reached it asks for one grouped count of the same filters:
+     * {@code total_matching}, {@code overflow_total} and {@code overflow_by_severity} (the rows NOT returned, per severity, in the
+     * list order, only severities above 0); {@code truncated} is then exact. A count that cannot be read is UNKNOWN (null
+     * counts and a note), never 0, and {@code truncated} keeps its bound-reached meaning.
+     */
+    private void putOverflow(Map<String, Object> body, List<FindingRow> rows, int bounded, FindingQuery query) {
+        boolean reachedBound = rows.size() >= bounded;
+        if (!reachedBound) {
+            body.put("truncated", false);
+            body.put("total_matching", rows.size());
+            body.put("overflow_total", 0);
+            body.put("overflow_by_severity", new LinkedHashMap<String, Integer>());
+            body.put("overflow_counts", OVERFLOW_COUNTS_NOTE);
+            return;
+        }
+        Map<String, Integer> totals;
+        try {
+            totals = repository.findingSeverityCounts(query);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log finding overflow count failed cause={0}", e.getClass().getSimpleName());
+            body.put("truncated", true);
+            body.put("overflow_total", null);
+            body.put("overflow_by_severity", null);
+            body.put("overflow_counts", "UNKNOWN: the count of the findings left out could not be read");
+            return;
+        }
+        Map<String, Integer> returned = new LinkedHashMap<>();
+        for (FindingRow r : rows) returned.merge(r.severity(), 1, Integer::sum);
+        List<String> order = new ArrayList<>(SEVERITY_ORDER);
+        totals.keySet().stream().filter(k -> !order.contains(k)).sorted().forEach(order::add);
+        int total = 0;
+        Map<String, Integer> bySeverity = new LinkedHashMap<>();
+        for (String sev : order) {
+            int all = totals.getOrDefault(sev, 0);
+            total += all;
+            int left = Math.max(0, all - returned.getOrDefault(sev, 0));
+            if (left > 0) bySeverity.put(sev, left);
+        }
+        body.put("truncated", total > rows.size());
+        body.put("total_matching", total);
+        body.put("overflow_total", Math.max(0, total - rows.size()));
+        body.put("overflow_by_severity", bySeverity);
+        body.put("overflow_counts", OVERFLOW_COUNTS_NOTE);
+    }
+
+    private static final String OVERFLOW_COUNTS_NOTE = "findings of the selection beyond the read limit, per severity (not the rows returned)";
 
     /** {@code cards}: additive; {@code cards_complete} is false when the read of the rows reached its bound. */
     private void putCards(Map<String, Object> body, List<FindingRow> rows, boolean complete, LogScenarioCards.RebootLookup boots,

@@ -180,11 +180,11 @@ describe("deviceFindingsCsv", () => {
     const rows = asObjects(deviceFindingsCsv(answer([dev(), dev({ finding_id: "b".repeat(32), severity: "CRITICAL", review_state: "ACKNOWLEDGED", updated_at: "2026-11-25T01:00:00Z" })]), { masked: true, severity: "", reviewState: "" }));
     expect(rows).toHaveLength(2);
     expect(Object.keys(rows[0])).toEqual([
-      "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "view",
+      "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "findings_left_out", "view",
       "finding_id", "severity", "severity_rule", "review_state", "kind", "marker", "window_start", "window_end", "time_basis", "lines",
       "baseline_days", "provenance",
     ]);
-    expect(rows[0]).toMatchObject({ state: "OK", window_days: "30", window_time_basis: "DEVICE_LOCAL", time_basis: "DEVICE_LOCAL", severity_filter: "any", review_state_filter: "any", newest_finding_update: "2026-11-25T01:00:00Z", rows_shown: "2", list_capped: "no", view: "masked" });
+    expect(rows[0]).toMatchObject({ state: "OK", window_days: "30", window_time_basis: "DEVICE_LOCAL", time_basis: "DEVICE_LOCAL", severity_filter: "any", review_state_filter: "any", newest_finding_update: "2026-11-25T01:00:00Z", rows_shown: "2", list_capped: "no", findings_left_out: "0", view: "masked" });
     expect(rows[1]).toMatchObject({ finding_id: "b".repeat(32), severity: "CRITICAL", review_state: "ACKNOWLEDGED", marker: "hw.edac.ce", lines: "45", baseline_days: "0", provenance: "PROVISIONAL" });
   });
 
@@ -193,6 +193,14 @@ describe("deviceFindingsCsv", () => {
     const [row] = asObjects(csv);
     expect(row).toMatchObject({ severity: "UNKNOWN", severity_rule: "UNKNOWN", marker: 'a,"b"', newest_finding_update: "UNKNOWN", list_capped: "yes", severity_filter: "UNKNOWN", review_state_filter: "SUPPRESSED", view: "unmasked" });
     expect(csv).toContain('"a,""b"""');
+  });
+
+  it("records the findings the read limit left out next to the capped fact: the server's number, 0 when complete, UNKNOWN when it could not count", () => {
+    const left = (over: Partial<LogFindingsAnswer>) => asObjects(deviceFindingsCsv(answer([dev()], over), { masked: true }))[0];
+    expect(left({ truncated: true, overflow_total: 12 })).toMatchObject({ list_capped: "yes", findings_left_out: "12" });
+    expect(left({ truncated: false, overflow_total: 0 })).toMatchObject({ list_capped: "no", findings_left_out: "0" });
+    expect(left({ truncated: true, overflow_total: null })).toMatchObject({ list_capped: "yes", findings_left_out: "UNKNOWN" });
+    expect(left({ truncated: true })).toMatchObject({ findings_left_out: "UNKNOWN" });
   });
 
   it("is only the header for no findings, and the file name carries the export day and no device", () => {

@@ -98,7 +98,7 @@ export interface DeviceFindingsCsvContext extends LogFindingsCsvContext {
 }
 
 const DEVICE_ENVELOPE_HEADER = [
-  "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "view",
+  "state", "window_days", "severity_filter", "review_state_filter", "window_time_basis", "newest_finding_update", "rows_shown", "list_capped", "findings_left_out", "view",
 ] as const;
 
 const DEVICE_HEADER = [
@@ -110,13 +110,13 @@ const DEVICE_HEADER = [
  * One device's Log findings list as CSV: one header row, one data row per finding, exactly as the server sent it (severity,
  * rule and review state are never recomputed; a missing value is `UNKNOWN`). The envelope repeats the state (a readable answer is
  * `OK`), the window in days, the narrowing, the evidence age (the newest `updated_at` among the rows) and whether the server capped
- * the list. No device name or id is in the file: a masked session exports what the server sent.
+ * the list and how many findings it left out (`findings_left_out`; `UNKNOWN` when it could not count them). No device name or id is in the file: a masked session exports what the server sent.
  */
-export function deviceFindingsCsv(answer: Pick<LogFindingsAnswer, "days" | "truncated" | "time_basis" | "findings">, ctx: DeviceFindingsCsvContext): string {
+export function deviceFindingsCsv(answer: Pick<LogFindingsAnswer, "days" | "truncated" | "time_basis" | "findings"> & Partial<Pick<LogFindingsAnswer, "overflow_total">>, ctx: DeviceFindingsCsvContext): string {
   const newest = answer.findings.reduce<string | null>((a, f) => (f.updated_at && (a === null || f.updated_at > a) ? f.updated_at : a), null);
   const env: Cell[] = [
     "OK", known(answer.days), ctx.severity || "any", ctx.reviewState || "any", known(answer.time_basis), known(newest), answer.findings.length,
-    answer.truncated ? "yes" : "no", ctx.masked ? "masked" : "unmasked",
+    answer.truncated ? "yes" : "no", leftOut(answer), ctx.masked ? "masked" : "unmasked",
   ];
   return toCsv([
     [...DEVICE_ENVELOPE_HEADER, ...DEVICE_HEADER],
@@ -126,6 +126,12 @@ export function deviceFindingsCsv(answer: Pick<LogFindingsAnswer, "days" | "trun
       known(f.provenance),
     ]),
   ]);
+}
+
+/** The findings the read limit left out: the server's number, `0` for a list that is complete, `UNKNOWN` for a capped list whose count was not read. */
+function leftOut(a: Pick<LogFindingsAnswer, "truncated"> & Partial<Pick<LogFindingsAnswer, "overflow_total">>): Cell {
+  if (typeof a.overflow_total === "number") return a.overflow_total;
+  return a.truncated ? "UNKNOWN" : 0;
 }
 
 /** `log-findings-<yyyy-mm-dd of the export, UTC>.csv`; no device name or id is in the name (a masked view uses pseudonyms). */
