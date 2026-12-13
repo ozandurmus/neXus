@@ -23,7 +23,7 @@ import { useSession } from "../../auth/SessionContext";
 import { planeGranted } from "../actionAccess";
 import { EXEC } from "./EstateMap";
 import { AttentionList } from "./AttentionList";
-import { buildAttention, DEFAULT_ATTENTION_THRESHOLDS, sourceWanted, thresholdsOf, type AttentionThresholds, type SourceRead } from "./attentionRules";
+import { buildAttention, DEFAULT_ATTENTION_THRESHOLDS, HOME_CHANGE_FEED_LIMIT, sourceWanted, thresholdsOf, type AttentionThresholds, type SourceRead } from "./attentionRules";
 import { getOverviewAttentionSettings } from "../../auth/overviewAttentionSettingsApi";
 import { getZoneMatrixSummaryForOverview } from "./zoneMatrixAttention";
 import { readFailoverIncidentsForOverview, readHygieneSummaryForOverview } from "./incidentScheduleAttention";
@@ -424,7 +424,7 @@ export function OverviewScreen() {
       setThresholds({ value: inForce, fromSettings: stored !== null });
       // The change feed is asked for the look-back window in force.
       if (sourceWanted("changes", grants, entitled)) {
-        settle(getChangeFeed({ from: new Date(Date.now() - inForce.changeWindowDays * 86_400_000).toISOString(), kinds: ["USER"], limit: 200 })).then((r) => {
+        settle(getChangeFeed({ from: new Date(Date.now() - inForce.changeWindowDays * 86_400_000).toISOString(), kinds: ["USER"], actor: "unknown", limit: HOME_CHANGE_FEED_LIMIT })).then((r) => {
           if (active) setChanges(r.state === "ok" && !Array.isArray(r.value?.events) ? { state: "failed" } : r);
         });
       } else setChanges({ state: "skipped" });

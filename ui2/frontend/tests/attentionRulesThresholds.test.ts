@@ -49,7 +49,7 @@ function inputs(devices: EstateDevice[], life_: LifecycleDevice[], changes: Retu
   return {
     now: NOW, overview: overview(devices), thresholds,
     failover: { state: "ok", value: { devices: [] as DeviceSummary[], rows: [] as CpFailoverSummary[] } },
-    lifecycle: lifecycle(life_), changes: { state: "ok", value: { events: changes } as unknown as ChangeFeedPage }, controls: [],
+    lifecycle: lifecycle(life_), changes: { state: "ok", value: { events: changes, actor: "unknown", next_cursor: "", coverage: [] } as unknown as ChangeFeedPage }, controls: [],
   };
 }
 const find = (rows: readonly AttentionRow[], key: string) => rows.find((r) => r.key === key);

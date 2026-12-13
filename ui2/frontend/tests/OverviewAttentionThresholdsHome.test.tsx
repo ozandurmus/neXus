@@ -44,7 +44,7 @@ const SETTINGS = (backup: number, license: number, changes: number) => ({
 });
 
 const LIFECYCLE = { as_of: iso, summary: {}, devices: [{ device_id: "d1", hostname: "FW-TANGO-01", cluster_member_ref: null, vendor: "check_point", licenses: [{ label: "Threat Prevention", status: "DATED", days_remaining: 40, expiry: ago(-40) }] }] };
-const CHANGES = { events: [{ key: "c1", kind: "USER", actor: null, device_name: "FW-TANGO-01", device_id: "d1", time: ago(2) }] };
+const CHANGES = { actor: "unknown", next_cursor: "", coverage: [{ source: "policy_rule_history", kind: "USER", state: "OK", note: "", events: 1 }], events: [{ key: "c1", kind: "USER", actor: null, device_name: "FW-TANGO-01", device_id: "d1", time: ago(2) }] };
 
 let feedUrls: string[] = [];
 function stub(settings: (() => Response) | null) {
@@ -84,6 +84,10 @@ describe("Home attention list with the stored thresholds", () => {
     expect(screen.queryByTestId("attention-default-thresholds")).toBeNull();
     const from = new URL(feedUrls[0], "http://localhost").searchParams.get("from");
     expect(from).toBe(new Date(NOW.getTime() - 3 * 86_400_000).toISOString());
+    // the server is asked for exactly the unknown-actor changes the Timeline link lists
+    const query = new URL(feedUrls[0], "http://localhost").searchParams;
+    expect(query.get("actor")).toBe("unknown");
+    expect(query.get("kinds")).toBe("USER");
   });
 
   it("with the default numbers both devices are old and the license is in the watch band, as before", async () => {
