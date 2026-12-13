@@ -48,7 +48,7 @@ import {
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
   deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
-  allInsightsTotal, expiringChipLabel, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, insightGradeColor, insightParties, insightSuggestion,
+  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
@@ -1674,18 +1674,16 @@ export function PolicyInsightsTab({
     switch (queue) {
       case "expired": {
         const sk = i9SubKind(insight);
-        const schedName = typeof c.scheduleName === "string" ? c.scheduleName : null;
-        const schedEnd = typeof c.scheduleEnd === "string" ? formatStamp(c.scheduleEnd) : null;
+        const sched = expiredQueueScheduleText(insight, data?.schedulesAsOf ?? baseData?.schedulesAsOf);
         return <>
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>{renderSectionCell(insight)}</TableCell>
-          <TableCell>
-            <Typography variant="body2">
-              {schedName ? `${schedName} · ` : ""}{schedEnd ? `Ended ${schedEnd} · ` : ""}{insight.evidence.join(" ") || "Schedule finding"}
-            </Typography>
-            {data?.vendor === "CP" && sk !== "SCHEDULE_UNKNOWN" && (
-              <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Includes Check Point 26 h timezone buffer</Typography>
+          <TableCell data-field="queueScheduleState">
+            <Typography variant="body2">{sched?.text ?? (insight.evidence.join(" ") || "Schedule finding")}</Typography>
+            {sched?.zone && (
+              <Typography variant="caption" display="block" data-field="queueScheduleZone" sx={{ color: m3.onSurfaceVar }}>{sched.zone}</Typography>
             )}
+            {sched && <Typography variant="caption" display="block" data-field="queueScheduleEvaluated" sx={{ color: m3.onSurfaceVar }}>{sched.evaluated}</Typography>}
           </TableCell>
           {renderHitCells(insight)}
           {renderInstallOnCell(insight)}

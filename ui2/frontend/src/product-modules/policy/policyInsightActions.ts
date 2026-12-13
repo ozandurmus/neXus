@@ -710,6 +710,21 @@ export function i9ScheduleStateWords(insight: PolicyInsight, evaluatedAt: string
   const evaluated = evaluatedAt && !Number.isNaN(Date.parse(evaluatedAt)) ? `Schedules evaluated ${asOfWord(evaluatedAt)}` : `Schedules: ${I9_NOT_RECORDED_WORD}`;
   return { state, end, zone, evaluated };
 }
+export interface ExpiredQueueScheduleText { text: string; zone: string | null; evaluated: string }
+/**
+ * What an Expired-queue row says about its schedule, built on `i9ScheduleStateWords`: `<schedule name> · <state word>[ · ends <date>] · <finding>`.
+ * An ended schedule reads "Ended <date>", an expiring one "Expiring within N days · ends <date>" (never "Ended"), an unknown one the UNKNOWN word
+ * without an end date. `zone` is the caveat line (only when the stored fact says the device zone is unknown, any vendor); `evaluated` is
+ * the "Schedules evaluated <as of>" sentence from the answer's own evaluation time, never the browser clock. Null for any non-I9 insight.
+ */
+export function expiredQueueScheduleText(insight: PolicyInsight, evaluatedAt: string | null | undefined): ExpiredQueueScheduleText | null {
+  const words = i9ScheduleStateWords(insight, evaluatedAt);
+  if (!words) return null;
+  const name = typeof insight.counter?.scheduleName === "string" && insight.counter.scheduleName ? insight.counter.scheduleName : null;
+  const state = words.end && i9SubKind(insight) === "EXPIRED" ? `${words.state} ${words.end}` : words.state;
+  const parts = [name, state, words.end && i9SubKind(insight) === "EXPIRING_14D" ? `ends ${words.end}` : null, insight.evidence.join(" ") || "Schedule finding"];
+  return { text: parts.filter((p): p is string => p !== null).join(" · "), zone: words.zone, evaluated: words.evaluated };
+}
 /** The words after "within" for a horizon that may be unknown. */
 export const horizonWordsOrNeutral = (days: number | null): string => days === null ? "the expiring horizon" : horizonDaysWords(days);
 /** The short sub-filter and chip form, "≤ 30 d" (the file's existing style), or neutral words when the horizon is unknown. */
@@ -1414,7 +1429,9 @@ export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, 
         addWarn("EXPIRED_SCHEDULE_RENEWAL_CHECK");
         plan = `${verb} ${ruleLabel}: stored schedule has ended.`;
       }
-      if (opts.vendor === "CP") caveat = "Check Point schedule expiry includes a 26 h timezone buffer.";
+      // The 26 h margin follows the stored time-zone fact, never the vendor (PO 2026-12-01): no fact, no note.
+      const zoneWords = i9ScheduleStateWords(insight, null)?.zone;
+      if (zoneWords) caveat = `Schedule expiry: ${zoneWords}.`;
     } else if (insight.insightType === "I10") {
       effect = "Behaviour may change";
       plan = optionKind === "DISABLE_RULE"

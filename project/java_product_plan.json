@@ -787,7 +787,8 @@
     "policy_insights_p2__disabled_queue_wire_keys": "java_feature",
     "policy_change_event_trigger__degraded_lookback_setting": "java_feature",
     "policy_collection_gaps__object_exports_recurring": "java_feature",
-    "change_tracking__changes_tab_collection_freshness": "java_feature"
+    "change_tracking__changes_tab_collection_freshness": "java_feature",
+    "policy_collection_gaps__insights_expired_queue_row_words": "java_feature"
   },
   "converted_lessons": [
     {
