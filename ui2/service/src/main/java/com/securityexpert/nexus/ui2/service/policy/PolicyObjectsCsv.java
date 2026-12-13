@@ -9,7 +9,9 @@ import java.util.stream.Collectors;
  * list matches, in the list's order, unpaged, up to {@link #MAX_ROWS}. It carries only closed or opaque cells (no member list,
  * no value, no address) and adds no semantics: every cell says what the list row says. A usage that is not known stays UNKNOWN
  * (never NO), a usage count that is not proven complete is printed as a lower bound ({@code 3+}), and an object without a
- * schedule leaves the schedule-state cells empty (never "expired", never "unknown"). Cells are written by
+ * schedule leaves the schedule-state cells empty (never "expired", never "unknown"). The last two columns say whether the schedule
+ * repeats (YES / NO, UNKNOWN when it is unreadable, empty without a schedule) and, only for a state that is UNKNOWN because the
+ * device time zone is not stored, the closed word ZONE_UNKNOWN. Cells are written by
  * {@link PolicyQueryService#csvCell} (the formula guard); there is no second escaper. The body is already masked for a masked caller.
  */
 final class PolicyObjectsCsv {
@@ -17,7 +19,8 @@ final class PolicyObjectsCsv {
     /** A technical bound on the file, not a policy refusal: above it the file ends with {@link #cappedLine} and the response says so. */
     static final int MAX_ROWS = 20_000;
     static final String HEADER = "Container,Object name,Type,Resolution status,Unused,Used by rules,Used by groups,Usage count is,Empty group,"
-        + "Single member,Duplicate set,Members,Schedule,Schedule state,Expiring,Days left,Time zone known,Schedule evaluated at\r\n";
+        + "Single member,Duplicate set,Members,Schedule,Schedule state,Expiring,Days left,Time zone known,Schedule evaluated at,"
+        + "Schedule recurring,Schedule status basis\r\n";
 
     /** The file and whether more objects matched than it holds. */
     record Result(byte[] body, boolean capped) {}
@@ -48,10 +51,13 @@ final class PolicyObjectsCsv {
             tri(row.get("emptyGroup")), tri(row.get("singleMember")), text(row.get("duplicateId")), members(row),
             state == null ? "none" : "defined", state == null ? "" : text(state.get("status")),
             state == null ? "" : tri(state.get("expiring")), expiring ? (state.get("daysLeft") instanceof Number n ? String.valueOf(n.longValue()) : "UNKNOWN") : "",
-            state == null ? "" : tri(state.get("timezoneKnown")), state == null ? "" : text(state.get("asOf")));
+            state == null ? "" : tri(state.get("timezoneKnown")), state == null ? "" : text(state.get("asOf")),
+            state == null ? "" : tri(state.get("recurring")), state == null ? "" : statusBasis(state.get("statusBasis")));
         return fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","));
     }
 
+    /** The one closed reason word of a state that is UNKNOWN only because the device time zone is not stored; any other value prints nothing. */
+    private static String statusBasis(Object value) { return PolicyScheduleState.ZONE_UNKNOWN.equals(value) ? PolicyScheduleState.ZONE_UNKNOWN : ""; }
     /** YES / NO for a boolean; a value that is not a boolean (the list's null) is UNKNOWN, never NO. */
     private static String tri(Object value) { return value instanceof Boolean b ? (b ? "YES" : "NO") : "UNKNOWN"; }
     /** The count as the list shows it; not proven complete, it is a lower bound and says so with a trailing plus. */

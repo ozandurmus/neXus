@@ -783,7 +783,8 @@
     "policy_schedule_objects__zm_cp_ended_schedule": "java_feature",
     "policy_change_event_trigger__liveness_window_settings": "java_feature",
     "policy_insights_p2__disabled_queue_wire_keys": "java_feature",
-    "policy_change_event_trigger__degraded_lookback_setting": "java_feature"
+    "policy_change_event_trigger__degraded_lookback_setting": "java_feature",
+    "policy_collection_gaps__object_exports_recurring": "java_feature"
   },
   "converted_lessons": [
     {

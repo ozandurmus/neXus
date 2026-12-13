@@ -487,12 +487,13 @@ class PolicyDomainQueryTest {
         assertFalse(csv.capped());
         var rows = csvRows(csvText(csv));
         assertEquals(PolicyObjectsCsv.HEADER.trim(), String.join(",", rows.get(0)));
-        assertEquals(18, rows.get(0).size());
-        for (var row : rows) assertEquals(18, row.size());
+        assertEquals(20, rows.get(0).size());
+        for (var row : rows) assertEquals(20, row.size());
+        assertEquals(List.of("Schedule recurring", "Schedule status basis"), rows.get(0).subList(18, 20), "the two recurring cells are the last columns");
         var by = byName(rows);
         assertEquals(9, by.size());
-        // Container, name, type, status, unused, rules, groups, usage is, empty, single, duplicate, members, schedule, state, expiring, days, tz known, as of
-        assertEquals(List.of("Synthetic domain", "HOST-SYNTH-UNUSED", "host", "RESOLVED", "YES", "0", "0", "COMPLETE", "NO", "NO", "", "", "none", "", "", "", "", ""),
+        // Container, name, type, status, unused, rules, groups, usage is, empty, single, duplicate, members, schedule, state, expiring, days, tz known, as of, recurring, basis
+        assertEquals(List.of("Synthetic domain", "HOST-SYNTH-UNUSED", "host", "RESOLVED", "YES", "0", "0", "COMPLETE", "NO", "NO", "", "", "none", "", "", "", "", "", "", ""),
             by.get("HOST-SYNTH-UNUSED"), "unused by the management's report and no stored reference: the zero is complete");
         var used = by.get("HOST-SYNTH-USED");
         assertEquals("NO", used.get(4)); assertEquals("1+", used.get(5)); assertEquals("1+", used.get(6)); assertEquals("LOWER BOUND", used.get(7));
@@ -503,15 +504,15 @@ class PolicyDomainQueryTest {
         assertFalse(by.get("HOST-SYNTH-DUP-A").get(10).isEmpty(), "the duplicate set id as given");
         assertEquals("", used.get(10));
         var ended = by.get("TIME-SYNTH-t-ended");
-        assertEquals(List.of("defined", "expired", "NO", "", "YES", "2026-12-01T12:00:00Z"), ended.subList(12, 18));
+        assertEquals(List.of("defined", "expired", "NO", "", "YES", "2026-12-01T12:00:00Z", "NO", ""), ended.subList(12, 20));
         var soon = by.get("TIME-SYNTH-t-soon");
-        assertEquals(List.of("defined", "active", "YES", "3", "YES", "2026-12-01T12:00:00Z"), soon.subList(12, 18));
-        assertEquals(List.of("defined", "upcoming", "NO", "", "YES", "2026-12-01T12:00:00Z"), by.get("TIME-SYNTH-t-far").subList(12, 18));
+        assertEquals(List.of("defined", "active", "YES", "3", "YES", "2026-12-01T12:00:00Z", "NO", ""), soon.subList(12, 20));
+        assertEquals(List.of("defined", "upcoming", "NO", "", "YES", "2026-12-01T12:00:00Z", "NO", ""), by.get("TIME-SYNTH-t-far").subList(12, 20));
         var bad = by.get("TIME-SYNTH-t-bad");
-        assertEquals("unknown", bad.get(13)); assertEquals("NO", bad.get(14)); assertEquals("", bad.get(15)); assertEquals("NO", bad.get(16));
+        assertEquals("unknown", bad.get(13)); assertEquals("NO", bad.get(14)); assertEquals("", bad.get(15)); assertEquals("NO", bad.get(16)); assertEquals("UNKNOWN", bad.get(18)); assertEquals("", bad.get(19));
         for (var row : List.of(used, group)) {
             assertEquals("none", row.get(12));
-            assertEquals(List.of("", "", "", "", ""), row.subList(13, 18), "no schedule: no schedule-state cells, never expired or unknown");
+            assertEquals(List.of("", "", "", "", "", "", ""), row.subList(13, 20), "no schedule: no schedule-state cells, never expired or unknown, never recurring NO");
         }
     }
     @Test void objectsCsvRecurringFilterListsTheRecurringTimeObjectsAtTheInjectedClock() {
@@ -524,6 +525,27 @@ class PolicyDomainQueryTest {
             assertEquals("2026-12-01T12:00:00Z", row.get(17), "every schedule is evaluated at the one injected instant");
         }
         assertEquals(RECURRING.stream().map(uid -> "TIME-SYNTH-" + uid).collect(java.util.stream.Collectors.toCollection(TreeSet::new)), names);
+    }
+    @Test void objectsCsvPrintsTheRecurringFactAndTheZoneBasisOfEveryTimeObject() {
+        recurringFixtures();
+        var header = csvRows(csvText(csvOf("", "time", "", false, "", "", ""))).get(0);
+        var by = byName(csvRows(csvText(csvOf("", "time", "", false, "", "", ""))));
+        int recurring = header.indexOf("Schedule recurring"), basis = header.indexOf("Schedule status basis"), state = header.indexOf("Schedule state");
+        assertEquals(header.size() - 2, recurring); assertEquals(header.size() - 1, basis);
+        for (var uid : RECURRING) assertEquals("YES", by.get("TIME-SYNTH-" + uid).get(recurring), uid);
+        assertEquals("NO", by.get("TIME-SYNTH-one-time-asa").get(recurring));
+        assertEquals("NO", by.get("TIME-SYNTH-known-expired").get(recurring));
+        assertEquals("UNKNOWN", by.get("TIME-SYNTH-bad-kind").get(recurring), "an unreadable schedule is UNKNOWN, never NO");
+        assertEquals("", by.get("TIME-SYNTH-bad-kind").get(basis));
+        // Unknown only because the zone is not stored: the closed basis word, recurring or one-time.
+        assertEquals("unknown", by.get("TIME-SYNTH-recurring-weekly-nozone").get(state));
+        assertEquals("ZONE_UNKNOWN", by.get("TIME-SYNTH-recurring-weekly-nozone").get(basis));
+        // Inside the 26 h expiry margin the server carries no basis word (the zone is not the only reason): the cell stays empty.
+        assertEquals("unknown", by.get("TIME-SYNTH-unknown-zone-25h").get(state));
+        assertEquals("", by.get("TIME-SYNTH-unknown-zone-25h").get(basis));
+        assertEquals("", by.get("TIME-SYNTH-known-expired").get(basis));
+        var masked = byName(csvRows(csvText(csvOf("", "time", "", true, "", "", ""))));
+        assertEquals(by.size(), masked.size());
     }
     @Test void objectsCsvTimeObjectFilterGivesOnlyTheExpiredRowAndMatchesThePagedList() {
         objectsCsvFixtures();

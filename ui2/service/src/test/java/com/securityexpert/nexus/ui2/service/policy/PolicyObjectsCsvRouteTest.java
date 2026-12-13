@@ -8,6 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -73,5 +77,68 @@ class PolicyObjectsCsvRouteTest {
         verify(service, never()).domainObjects(any(), eq("objects.csv"), anyInt(), any(), any(), any(), anyBoolean());
         mvc.perform(get("/api/v2/policy/domains/dom-1/objects").param("source", "src-1")).andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("\"total\"")));
         mvc.perform(get("/api/v2/policy/domains/dom-1/objects.csv").param("source", "src-1").param("type", "bogus")).andExpect(status().isBadRequest());
+    }
+
+    private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
+    private static String local(Duration fromNow) { return NOW.plus(fromNow).toString().replace("Z", "").substring(0, 16); }
+    private static final com.securityexpert.nexus.ui2.policy.PolicySchedule.Window ALL_DAY = new com.securityexpert.nexus.ui2.policy.PolicySchedule.Window(List.of(), List.of(), "00:00", "23:59");
+    private static final com.securityexpert.nexus.ui2.policy.PolicySchedule.Window OUTSIDE = new com.securityexpert.nexus.ui2.policy.PolicySchedule.Window(List.of(), List.of(), "01:00", "02:00");
+
+    private static Map<String, Object> object(String name, Object schedule) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("name", name); row.put("type", "time"); row.put("status", "RESOLVED"); row.put("usageComplete", true);
+        row.put("scheduleState", schedule == null ? null : PolicyScheduleState.of(schedule, NOW));
+        return row;
+    }
+    private static List<List<String>> rows(List<Map<String, Object>> objects) {
+        var file = PolicyObjectsCsv.render(Map.of("containerName", "Synthetic domain", "objects", objects), objects.size(), PolicyObjectsCsv.MAX_ROWS);
+        return com.securityexpert.nexus.ui2.service.export.CsvGuardCases.readRecords(new String(file.body(), StandardCharsets.UTF_8));
+    }
+    private static String cell(List<List<String>> rows, String name, String header) {
+        int column = rows.get(0).indexOf(header);
+        assertTrue(column >= 0, header);
+        return rows.stream().skip(1).filter(r -> r.get(1).equals(name)).findFirst().orElseThrow().get(column);
+    }
+
+    @Test void theRecurringAndBasisColumnsAreTheLastTwoAndNoOldColumnMoved() {
+        var header = rows(List.of()).get(0);
+        assertEquals(20, header.size());
+        assertEquals(List.of("Schedule recurring", "Schedule status basis"), header.subList(18, 20));
+        assertEquals(List.of("Schedule", "Schedule state", "Expiring", "Days left", "Time zone known", "Schedule evaluated at"), header.subList(12, 18));
+    }
+    @Test void aRecurringObjectPrintsYesAndAOneTimeObjectPrintsNo() {
+        var rows = rows(List.of(object("TIME-SYNTH-rec", new com.securityexpert.nexus.ui2.policy.PolicySchedule("recurring", null, null, List.of(ALL_DAY), "UTC", true)),
+            object("TIME-SYNTH-out", new com.securityexpert.nexus.ui2.policy.PolicySchedule("recurring", null, null, List.of(OUTSIDE), "UTC", true)),
+            object("TIME-SYNTH-once", new com.securityexpert.nexus.ui2.policy.PolicySchedule("one-time", "2026-01-01T00:00", local(Duration.ofDays(100)), List.of(), "UTC", true))));
+        assertEquals("YES", cell(rows, "TIME-SYNTH-rec", "Schedule recurring"));
+        assertEquals("active", cell(rows, "TIME-SYNTH-rec", "Schedule state"));
+        assertEquals("YES", cell(rows, "TIME-SYNTH-out", "Schedule recurring"));
+        assertEquals("upcoming", cell(rows, "TIME-SYNTH-out", "Schedule state"));
+        assertEquals("NO", cell(rows, "TIME-SYNTH-once", "Schedule recurring"));
+        assertEquals("", cell(rows, "TIME-SYNTH-once", "Schedule status basis"));
+    }
+    @Test void anUnreadableScheduleIsUnknownAndAnObjectWithoutAScheduleLeavesBothCellsEmpty() {
+        var rows = rows(List.of(object("TIME-SYNTH-bad", com.securityexpert.nexus.ui2.policy.PolicySchedule.unknown()), object("HOST-SYNTH-1", null)));
+        assertEquals("UNKNOWN", cell(rows, "TIME-SYNTH-bad", "Schedule recurring"));
+        assertEquals("unknown", cell(rows, "TIME-SYNTH-bad", "Schedule state"));
+        assertEquals("", cell(rows, "TIME-SYNTH-bad", "Schedule status basis"));
+        assertEquals("", cell(rows, "HOST-SYNTH-1", "Schedule recurring"));
+        assertEquals("", cell(rows, "HOST-SYNTH-1", "Schedule status basis"));
+        assertEquals("none", cell(rows, "HOST-SYNTH-1", "Schedule"));
+    }
+    @Test void aStateUnknownOnlyBecauseTheZoneIsMissingPrintsTheClosedBasisWord() {
+        var rows = rows(List.of(object("TIME-SYNTH-nozone", new com.securityexpert.nexus.ui2.policy.PolicySchedule("recurring", null, null, List.of(OUTSIDE), "UTC", false))));
+        assertEquals("unknown", cell(rows, "TIME-SYNTH-nozone", "Schedule state"));
+        assertEquals("ZONE_UNKNOWN", cell(rows, "TIME-SYNTH-nozone", "Schedule status basis"));
+        assertEquals("YES", cell(rows, "TIME-SYNTH-nozone", "Schedule recurring"));
+    }
+    @Test void aMissingRecurringKeyInAStoredStateIsUnknownNeverNo() {
+        var row = object("TIME-SYNTH-old", new com.securityexpert.nexus.ui2.policy.PolicySchedule("recurring", null, null, List.of(ALL_DAY), "UTC", true));
+        @SuppressWarnings("unchecked") var state = new LinkedHashMap<>((Map<String, Object>) row.get("scheduleState"));
+        state.remove("recurring"); state.put("statusBasis", "SOMETHING_ELSE");
+        row.put("scheduleState", state);
+        var rows = rows(List.of(row));
+        assertEquals("UNKNOWN", cell(rows, "TIME-SYNTH-old", "Schedule recurring"));
+        assertEquals("", cell(rows, "TIME-SYNTH-old", "Schedule status basis"), "only the closed word prints");
     }
 }
