@@ -128,6 +128,37 @@ describe("Changes and install (C3, module step 8b): one entry for the timeline, 
     await waitFor(() => expect(calls.some(c => c.includes("/api/v2/policy/changes?") && c.includes("policy=p1"))).toBe(true));
   });
 
+  it("reads the sources once and names the last collection outcome of each policy's source when it did not complete", async () => {
+    window.history.replaceState(null, "", "/?screen=changes&view=policy");
+    const fresh = { ...policy, collectedAt: new Date(Date.now() - 3_600_000).toISOString() };
+    const calls = stub({ "/api/v2/policy/devices": { policies: [fresh], devices: [] },
+      "/api/v2/policy/sources": { sources: [{ sourceId: "s1", sourceName: "MGR-ALPHA-01", vendor: "PAN", collection: { jobId: "j1", state: "FAILED", reason: "TIMEOUT", step: 1, total: 2 } }], canCollect: false } });
+    render(themed(<ChangesScreen />));
+    const block = await screen.findByRole("region", { name: "Collections in scope" });
+    expect(within(block).getByText(/last collection FAILED — the time limit was reached/)).toBeInTheDocument();
+    expect(within(block).getByText(/1 of 1 policy in scope has a last collection that is not known to have completed/)).toBeInTheDocument();
+    expect(calls.filter(c => c.includes("/api/v2/policy/sources"))).toHaveLength(1);
+    // The source name is never printed by this view.
+    expect(block.textContent).not.toContain("MGR-ALPHA-01");
+  });
+
+  it("a failed sources read leaves every outcome UNKNOWN and says it could not be read; it is never shown as completed", async () => {
+    window.history.replaceState(null, "", "/?screen=changes&view=policy");
+    const fresh = { ...policy, collectedAt: new Date(Date.now() - 3_600_000).toISOString() };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v2/policy/sources")) return new Response(JSON.stringify({ error: "BOOM" }), { status: 500 });
+      const body = url.endsWith("/api/v2/policy/devices") ? { policies: [fresh], devices: [] }
+        : url.includes("/api/v2/policy/changes") ? { rows: [], summary: { total: 0, actors: 0, rules: 0, counts: {} }, nextCursor: "", rangeStart: "", rangeEnd: "" }
+        : url.includes("/api/v2/changes/feed") ? { events: [], coverage: [], page: 1, page_size: 50, total: 0 } : {};
+      return new Response(JSON.stringify(body), { status: 200 });
+    }));
+    render(themed(<ChangesScreen />));
+    const block = await screen.findByRole("region", { name: "Collections in scope" });
+    expect(within(block).getByText("The last collection outcome could not be read, so it is UNKNOWN for every policy here.")).toBeInTheDocument();
+    expect(within(block).getByText(/last collection outcome UNKNOWN/)).toBeInTheDocument();
+  });
+
   it("opens the policy view from ?view=policy and hands a device filter to the timeline", () => {
     expect(changesViewFromUrl("policy")).toBe("policy");
     expect(changesViewFromUrl("install")).toBe("install");

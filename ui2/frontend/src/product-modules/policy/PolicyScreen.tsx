@@ -57,15 +57,15 @@ import { DEFAULT_THRESHOLD_NOTE, UnusedDaysContext, unusedDaysShort } from "./un
 import { usePolicyScheduleRead } from "./policyScheduleSettingsRead";
 import { DEFAULT_FRESHNESS_NOTE, DEFAULT_FRESHNESS_THRESHOLDS, SnapshotFreshnessContext, useFreshnessThresholds, type FreshnessThresholds } from "./snapshotFreshnessSetting";
 import { plural } from "../../ui-kit/plural";
+import { collectionOutcome, isRunning } from "./policyCollectionOutcome";
 import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailure } from "./policyCollectionFailureWords";
 
+export { collectionOutcome };
 // The policy page API returns a fixed 200 rules per page (PolicyQueryService.page); the client does not choose it.
 const RULE_PAGE_SIZE = 200;
 // The content pane's padding; the sticky rule toolbar extends over it so scrolled rows never show above the toolbar.
 const PANE_PADDING = 16;
 const QUERY_HELP = "Fields: source.ip, destination.ip, service, application, action, name, comment, user, zone.from, zone.to, enabled, expired, time. Schedule filters: schedule='active' (always, active, upcoming, expired), expiring=true, recurring=true. Hit filters: lasthit.days>90, hits=0. AND / OR / NOT, parentheses; plain text searches names and comments.";
-const runningStates = ["REQUESTED", "CLAIMED", "EXECUTING", "RECONCILING", "RUNNING"];
-const isRunning = (job: PolicyCollectionStatus) => runningStates.includes(job.state);
 // Labels are presentation only; identifiers remain unchanged as request keys.
 const displayName = (name: string | undefined, fallback: string) =>
   !name || /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(name) ? fallback : name;
@@ -73,14 +73,6 @@ export const bounded = (step: number, total: number) => Math.min(Math.max(0, Num
 export function progress(step: number, total: number, sentence = true) {
   const count = bounded(step, total);
   return total > 0 && Number.isFinite(total) ? sentence ? `step ${count} of ${total}` : `${count}/${total}` : `${count} steps`;
-}
-export function collectionOutcome(job: PolicyCollectionStatus) {
-  if (isRunning(job)) return "RUNNING";
-  if (job.state === "CANCELLED") return "CANCELLED";
-  if (["FAILED", "REJECTED", "OUTCOME_UNKNOWN"].includes(job.state)) return "FAILED";
-  if ((job.gapUnits ?? 0) > 0 || job.outcome === "PARTIAL" || job.reason?.startsWith("PARTIAL_SNAPSHOT")) return "PARTIAL";
-  if (job.state === "COMPLETED") return "COMPLETED";
-  return "UNKNOWN";
 }
 export function sourceStatusLabel(job: PolicyCollectionStatus, now: Date) {
   const age = relativeAge(job.collectedAt, now);

@@ -12,6 +12,7 @@ import { RuleDiff } from "../../ui-kit/RuleDiff";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } from "../../ui-kit/time";
 import { ruleLabel, ruleLabelParts } from "./ruleLabel";
+import { isCompleted, outcomeOf, outcomeRank, outcomeWords, type SourceOutcome, type SourceOutcomes } from "./policyCollectionOutcome";
 
 const fields = ["name", "number", "enabled", "source", "destination", "service", "application", "action", "log", "comment", "extras", "container", "section", "parentRuleId"];
 const initialFilters: PolicyChangeFilters = { from: "", to: "", policy: "", device: "", actor: "", changeType: "", field: "", q: "", includeInitial: false };
@@ -85,39 +86,65 @@ export function policiesInScope(policies: readonly PolicyMetadata[], filters: Pi
   const byDevice = byPolicy.filter(policy => (policy.targets ?? []).some(target => target.deviceId === filters.device));
   return byDevice.length > 0 ? { policies: byDevice, deviceNotApplied: false } : { policies: byPolicy, deviceNotApplied: byPolicy.length > 0 };
 }
-interface JudgedPolicy { policy: PolicyMetadata; fresh: SnapshotFreshness }
-/** Each policy's age judgement, the evidence-poorest first (unknown time, then oldest), so a cap never hides the worst ones. */
-function judgeScope(scope: PolicyScope, now: Date, thresholds: FreshnessThresholds): JudgedPolicy[] {
+interface JudgedPolicy { policy: PolicyMetadata; fresh: SnapshotFreshness; /** How the newest collection of the policy's source ended; absent when no outcomes were given to the tab. */ outcome?: SourceOutcome }
+/**
+ * Each policy's judgement, the evidence-poorest first (a newest collection that failed, ended partial or is unknown, then the
+ * unknown time, then the oldest), so a cap never hides the worst ones.
+ */
+function judgeScope(scope: PolicyScope, now: Date, thresholds: FreshnessThresholds, outcomes?: SourceOutcomes): JudgedPolicy[] {
   const rank = (state: FreshnessState, age: number | null) => state === "unknown" ? Number.POSITIVE_INFINITY : age ?? 0;
-  return scope.policies.map(policy => ({ policy, fresh: snapshotFreshness(policy.collectedAt, now, thresholds) }))
-    .sort((a, b) => rank(b.fresh.state, b.fresh.ageHours) - rank(a.fresh.state, a.fresh.ageHours));
+  return scope.policies.map(policy => ({ policy, fresh: snapshotFreshness(policy.collectedAt, now, thresholds), outcome: outcomeOf(policy.sourceId, outcomes) }))
+    .sort((a, b) => outcomeRank(a.outcome) - outcomeRank(b.outcome) || rank(b.fresh.state, b.fresh.ageHours) - rank(a.fresh.state, a.fresh.ageHours));
 }
 const countOf = (judged: JudgedPolicy[], ...states: FreshnessState[]) => judged.filter(item => states.includes(item.fresh.state)).length;
+/** Policies whose newest collection is not known to have completed (failed, partial, cancelled, running or unknown); 0 when no outcomes were given. */
+const unfinishedOf = (judged: JudgedPolicy[]) => judged.filter(item => !isCompleted(item.outcome)).length;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const outcomeColor = (outcome: SourceOutcome | undefined) => outcome?.outcome === "UNKNOWN" || outcome?.outcome === "RUNNING" ? m3.neutralInk : m3.warningInk;
 
-/** An empty result says which policies were read and how old each one's last collection is: no change in a stale or unread policy is not "nothing changed". */
-function CollectionsInScope({ judged, deviceNotApplied, thresholds }: { judged: JudgedPolicy[]; deviceNotApplied: boolean; thresholds: FreshnessThresholds }) {
-  const late = countOf(judged, "stale", "old"), unknown = countOf(judged, "unknown");
+/** The one summary sentence above the list; without an unfinished collection it is the age-only sentence unchanged. */
+function scopeSummary(total: number, late: number, unknown: number, unfinished: number, staleHours: number): string {
+  const ageClause = `${late} of ${total} ${total === 1 ? "policy" : "policies"} in scope ${late === 1 ? "was" : "were"} last collected more than ${staleHours} h ago${unknown > 0 ? ` · ${unknown} with no collection time (not evaluable)` : ""}`;
+  const unfinishedClause = `${unfinished} with a last collection that is not known to have completed`;
+  if (unfinished === 0) return `${ageClause}. Changes after a policy's last collection are not listed.`;
+  const lead = late > 0 || unknown > 0 ? `${ageClause} · ${unfinishedClause}. Changes after a policy's last collection are not listed.`
+    : `${unfinished} of ${total} ${total === 1 ? "policy" : "policies"} in scope ${unfinished === 1 ? "has" : "have"} a last collection that is not known to have completed.`;
+  return `${lead} Changes after a policy's last successful collection are not listed for ${unfinished === 1 ? "that policy" : "those policies"}.`;
+}
+
+/** An empty result says which policies were read, how old each one's last collection is and how the newest collection of its source ended: no change in a stale, unfinished or unread policy is not "nothing changed". */
+function CollectionsInScope({ judged, deviceNotApplied, thresholds, outcomesRead }: { judged: JudgedPolicy[]; deviceNotApplied: boolean; thresholds: FreshnessThresholds; outcomesRead?: boolean }) {
+  const late = countOf(judged, "stale", "old"), unknown = countOf(judged, "unknown"), unfinished = unfinishedOf(judged);
+  const hiddenUnfinished = unfinishedOf(judged.slice(SCOPE_LIST_CAP));
   return <Box component="section" aria-label="Collections in scope" sx={{ mt: 1 }}>
     <Typography variant="subtitle2" component="h3">Collections in scope</Typography>
     {judged.length === 0
       ? <Typography variant="body2">No stored policy is in scope, so no collection age can be given; an empty result here is not evidence that nothing changed.</Typography>
-      : (late > 0 || unknown > 0) && <Typography variant="body2" role="status" sx={{ color: freshnessColor("stale"), fontWeight: 500 }}>
-        {late} of {judged.length} {judged.length === 1 ? "policy" : "policies"} in scope {late === 1 ? "was" : "were"} last collected more than {thresholds.staleHours} h ago
-        {unknown > 0 && ` · ${unknown} with no collection time (not evaluable)`}. Changes after a policy's last collection are not listed.</Typography>}
+      : (late > 0 || unknown > 0 || unfinished > 0) && <Typography variant="body2" role="status" sx={{ color: freshnessColor("stale"), fontWeight: 500 }}>
+        {scopeSummary(judged.length, late, unknown, unfinished, thresholds.staleHours)}</Typography>}
+    {outcomesRead === false && <Typography variant="caption" display="block">The last collection outcome could not be read, so it is UNKNOWN for every policy here.</Typography>}
     {deviceNotApplied && <Typography variant="caption" display="block">The device filter was not applied to this list: no stored policy names that device among its targets.</Typography>}
     <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-      {judged.slice(0, SCOPE_LIST_CAP).map(({ policy, fresh }) => <li key={policy.id} data-freshness={fresh.state}>
-        <Typography variant="body2" component="span">{policy.name} · </Typography>
-        <Typography variant="body2" component="span" sx={{ color: freshnessColor(fresh.state), fontWeight: fresh.state === "fresh" ? undefined : 500 }}>{fresh.label}</Typography>
-        {fresh.state !== "fresh" && <Typography variant="caption" display="block" sx={{ color: freshnessColor(fresh.state) }}>{fresh.reason}</Typography>}
-      </li>)}
+      {judged.slice(0, SCOPE_LIST_CAP).map(({ policy, fresh, outcome }) => {
+        const words = outcomeWords(outcome, outcomesRead === false);
+        return <li key={policy.id} data-freshness={fresh.state} data-collection-outcome={outcome?.outcome}>
+          <Typography variant="body2" component="span">{policy.name} · </Typography>
+          <Typography variant="body2" component="span" sx={{ color: freshnessColor(fresh.state) ?? (words ? outcomeColor(outcome) : undefined), fontWeight: fresh.state === "fresh" && !words ? undefined : 500 }}>{fresh.label}</Typography>
+          {words && <Typography variant="body2" component="span" sx={{ color: outcomeColor(outcome), fontWeight: 500 }}> · {words.headline}{outcome?.collectedAt ? ` (${formatStamp(outcome.collectedAt)})` : ""}</Typography>}
+          {fresh.state !== "fresh" && <Typography variant="caption" display="block" sx={{ color: freshnessColor(fresh.state) }}>{fresh.reason}</Typography>}
+          {words?.details.map(detail => <Typography key={detail} variant="caption" display="block" sx={{ color: outcomeColor(outcome) }}>{detail}</Typography>)}
+        </li>;
+      })}
     </Box>
-    {judged.length > SCOPE_LIST_CAP && <Typography variant="caption" display="block">+{judged.length - SCOPE_LIST_CAP} more</Typography>}
+    {judged.length > SCOPE_LIST_CAP && <Typography variant="caption" display="block">+{judged.length - SCOPE_LIST_CAP} more{hiddenUnfinished > 0 && ` (${hiddenUnfinished} of them with a last collection not known to have completed)`}</Typography>}
   </Box>;
 }
 
-export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }: { policies: PolicyMetadata[]; devices: PolicyTarget[]; openRule: (policy: string, rule: string) => void; policyId?: string }) {
+/**
+ * `sourceOutcomes` says how the newest collection of each policy's source ended (the Changes screen reads it from the sources
+ * list). Absent, the tab judges the age of the stored snapshots only.
+ */
+export function PolicyChangesTab({ policies, devices, openRule, policyId = "", sourceOutcomes }: { policies: PolicyMetadata[]; devices: PolicyTarget[]; openRule: (policy: string, rule: string) => void; policyId?: string; sourceOutcomes?: SourceOutcomes }) {
   // With a policy open the tab starts on that policy; "All policies" is the explicit estate-wide choice.
   const scoped = policyId ? { ...initialFilters, policy: policyId } : initialFilters;
   const [filters, setFilters] = useState(scoped), [draft, setDraft] = useState(scoped);
@@ -180,8 +207,9 @@ export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }:
   const thresholds = useFreshnessThresholds();
   const now = useMemo(() => new Date(), [data]); // eslint-disable-line react-hooks/exhaustive-deps
   const scopeNow = useMemo(() => policiesInScope(policies, filters), [policies, filters]);
-  const judged = useMemo(() => judgeScope(scopeNow, now, thresholds), [scopeNow, now, thresholds]);
+  const judged = useMemo(() => judgeScope(scopeNow, now, thresholds, sourceOutcomes), [scopeNow, now, thresholds, sourceOutcomes]);
   const laterNotListed = data && data.rows.length > 0 ? countOf(judged, "old") : 0, unreadAge = data && data.rows.length > 0 ? countOf(judged, "unknown") : 0;
+  const unfinished = data && data.rows.length > 0 ? unfinishedOf(judged) : 0;
   const groups = data ? groupByCollection(data.rows) : [];
   const open = (group: ChangeGroup) => toggled.get(group.key) ?? !group.initialCapture;
   return <Box role="tabpanel" aria-label="Changes">
@@ -233,13 +261,15 @@ export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }:
     {data && <Typography variant="caption">
       <Tooltip title={`${data.rangeStart} — ${data.rangeEnd} (UTC reference)`}><span>{formatStamp(data.rangeStart)} — {formatStamp(data.rangeEnd)}</span></Tooltip>
       {" "}· {data.summary.total} matching changes{!filters.includeInitial && !!hidden && ` · ${hidden} initial-capture rows not shown`}</Typography>}
-    {data && data.rows.length > 0 && (laterNotListed > 0 || unreadAge > 0) && <Typography variant="caption" display="block" role="note" sx={{ color: freshnessColor("old") }}>
+    {data && data.rows.length > 0 && (laterNotListed > 0 || unreadAge > 0 || unfinished > 0) && <Typography variant="caption" display="block" role="note" sx={{ color: freshnessColor("old") }}>
       {laterNotListed > 0 && `${plural(laterNotListed, "policy", "policies")} in scope ${laterNotListed === 1 ? "was" : "were"} last collected long ago; later changes are not listed. Long ago means more than ${thresholds.oldDays} days.`}
       {laterNotListed > 0 && unreadAge > 0 && " "}
-      {unreadAge > 0 && `${plural(unreadAge, "policy", "policies")} in scope ${unreadAge === 1 ? "has" : "have"} no collection time, so later changes cannot be ruled out.`}</Typography>}
+      {unreadAge > 0 && `${plural(unreadAge, "policy", "policies")} in scope ${unreadAge === 1 ? "has" : "have"} no collection time, so later changes cannot be ruled out.`}
+      {unfinished > 0 && (laterNotListed > 0 || unreadAge > 0) && " "}
+      {unfinished > 0 && `${plural(unfinished, "policy", "policies")} in scope ${unfinished === 1 ? "has" : "have"} a last collection that is not known to have completed (failed, partial, cancelled, running or unknown); changes after the last successful collection are not listed.`}</Typography>}
     {data && data.rows.length === 0 && <>
       <Typography role="status">No rule changes match these filters.</Typography>
-      <CollectionsInScope judged={judged} deviceNotApplied={scopeNow.deviceNotApplied} thresholds={thresholds} />
+      <CollectionsInScope judged={judged} deviceNotApplied={scopeNow.deviceNotApplied} thresholds={thresholds} outcomesRead={sourceOutcomes ? !sourceOutcomes.readFailed : undefined} />
     </>}
     {!!data?.rows.length && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy changes">
       <TableHead><TableRow>{columns.map(label => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>

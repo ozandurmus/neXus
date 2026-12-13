@@ -4,6 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyChangesTab, SLOW_AFTER_MS } from "../src/product-modules/policy/PolicyChangesTab";
 import type { PolicyChangesPage, PolicyMetadata } from "../src/auth/adminApi";
+import { sourceOutcomesOf, UNREAD_SOURCE_OUTCOMES, type SourceOutcomes } from "../src/product-modules/policy/policyCollectionOutcome";
 const page: PolicyChangesPage = {
   rows: [{ revision: "2", policyId: "p1", policyName: "POL-ALPHA-01", targets: [{ deviceId: "d1", name: "FW-TANGO-04", context: "", syncStatus: "UNKNOWN" }],
     ruleId: "r1", number: 7, name: "RULE-BRAVO-02", changedOn: "2026-10-09T12:00:00Z", observedAtCollection: true,
@@ -198,9 +199,9 @@ function policy(id: string, name: string, collectedAt: string, deviceIds: string
   return { id, sourceId: "s1", sourceName: "MGMT-ALPHA-01", vendor: "CHECKPOINT", containerId: "c1", containerName: "CONT-ALPHA-01", name, collectedAt, artefactRef: "ref",
     targets: deviceIds.map(deviceId => ({ deviceId, name: `FW-${deviceId}`, context: "", syncStatus: "UNKNOWN" })) };
 }
-function mountWith(policies: PolicyMetadata[], body: PolicyChangesPage, props: { policyId?: string; devices?: { deviceId: string; name: string; context: string; syncStatus: string }[] } = {}) {
+function mountWith(policies: PolicyMetadata[], body: PolicyChangesPage, props: { policyId?: string; devices?: { deviceId: string; name: string; context: string; syncStatus: string }[]; sourceOutcomes?: SourceOutcomes } = {}) {
   vi.stubGlobal("fetch", vi.fn(async () => response(body)));
-  render(<ThemeProvider theme={m3Theme}><PolicyChangesTab policies={policies} devices={props.devices ?? []} openRule={vi.fn()} policyId={props.policyId} /></ThemeProvider>);
+  render(<ThemeProvider theme={m3Theme}><PolicyChangesTab policies={policies} devices={props.devices ?? []} openRule={vi.fn()} policyId={props.policyId} sourceOutcomes={props.sourceOutcomes} /></ThemeProvider>);
 }
 const pin = () => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(PINNED)); };
 afterEach(() => { vi.useRealTimers(); });
@@ -271,4 +272,95 @@ it("non-empty rows: one caption line when a policy in scope is old, nothing when
   mountWith([policy("p1", "POL-ALPHA-01", hoursAgo(2)), policy("p2", "POL-BRAVO-02", hoursAgo(3))], page);
   await screen.findByText("Observed at collection");
   expect(screen.queryByText(/last collected long ago/)).toBeNull();
+});
+
+/* Last collection outcome (PO priority 4): a policy whose newest collection failed or ended partial never reads as fresh. */
+const onSource = (sourceId: string, p: PolicyMetadata): PolicyMetadata => ({ ...p, sourceId });
+const job = (state: string, extra: Record<string, unknown> = {}) => ({ jobId: "j1", state, reason: "", step: 1, total: 1, ...extra });
+const sourceRow = (sourceId: string, collection?: ReturnType<typeof job>) => ({ sourceId, sourceName: `MGMT-${sourceId}`, vendor: "CHECKPOINT", collection });
+const outcomesOf = (...rows: ReturnType<typeof sourceRow>[]) => sourceOutcomesOf(rows as never);
+
+it("fresh by age but the newest collection FAILED: the line says so, is not styled fresh, the summary counts it and the empty result is not reassurance", async () => {
+  pin();
+  mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(2))), onSource("sB", policy("p2", "POL-BRAVO-02", hoursAgo(3)))], emptyPage,
+    { sourceOutcomes: outcomesOf(sourceRow("sA", job("FAILED", { reason: "TIMEOUT", collectedAt: hoursAgo(1) })), sourceRow("sB", job("COMPLETED"))) });
+  const block = await screen.findByRole("region", { name: "Collections in scope" });
+  expect(screen.getByText("No rule changes match these filters.")).toBeInTheDocument();
+  const [failed, completed] = Array.from(block.querySelectorAll("li"));
+  expect(failed.textContent).toContain("POL-ALPHA-01");
+  expect(failed.textContent).toContain("last collection FAILED — the time limit was reached");
+  expect(failed).toHaveAttribute("data-freshness", "fresh");
+  expect(failed).toHaveAttribute("data-collection-outcome", "FAILED");
+  expect(completed.textContent).not.toMatch(/last collection/);
+  expect(within(block).getByText(/1 of 2 policies in scope has a last collection that is not known to have completed\. Changes after a policy's last successful collection are not listed for that policy\./)).toBeInTheDocument();
+  expect(within(block).queryByText(/last collected more than/)).toBeNull();
+});
+it("PARTIAL gives the unit failure words; a COMPLETED source adds no text and no summary", async () => {
+  pin();
+  mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(2)))], emptyPage,
+    { sourceOutcomes: outcomesOf(sourceRow("sA", job("COMPLETED", { outcome: "PARTIAL", gapUnits: 2, unitFailureCodes: ["TIMEOUT", "TIMEOUT"] }))) });
+  const block = await screen.findByRole("region", { name: "Collections in scope" });
+  expect(within(block).getByText(/last collection PARTIAL/)).toBeInTheDocument();
+  expect(within(block).getByText(/A read reached its time limit\./)).toBeInTheDocument();
+  cleanup(); vi.unstubAllGlobals(); pin();
+  mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(2)))], emptyPage, { sourceOutcomes: outcomesOf(sourceRow("sA", job("COMPLETED"))) });
+  const clean = await screen.findByRole("region", { name: "Collections in scope" });
+  expect(clean.textContent).not.toMatch(/last collection|not known to have completed/);
+  expect(clean.querySelector("[role=status]")).toBeNull();
+});
+it("a source missing from the sources answer is UNKNOWN; an unreadable sources answer says it could not be read and never reads completed", async () => {
+  pin();
+  mountWith([onSource("sZ", policy("p1", "POL-ALPHA-01", hoursAgo(2)))], emptyPage, { sourceOutcomes: outcomesOf(sourceRow("sA", job("COMPLETED"))) });
+  const block = await screen.findByRole("region", { name: "Collections in scope" });
+  expect(within(block).getByText(/last collection outcome UNKNOWN/)).toBeInTheDocument();
+  expect(within(block).getByText(/no collection for this policy's source/)).toBeInTheDocument();
+  expect(within(block).getByText(/1 of 1 policy in scope has a last collection that is not known to have completed/)).toBeInTheDocument();
+  cleanup(); vi.unstubAllGlobals(); pin();
+  mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(2)))], emptyPage, { sourceOutcomes: UNREAD_SOURCE_OUTCOMES });
+  const unread = await screen.findByRole("region", { name: "Collections in scope" });
+  expect(within(unread).getByText("The last collection outcome could not be read, so it is UNKNOWN for every policy here.")).toBeInTheDocument();
+  expect(within(unread).getByText(/last collection outcome UNKNOWN/)).toBeInTheDocument();
+  expect(unread.textContent).not.toMatch(/COMPLETED/);
+});
+it("an old policy with a failed newest collection keeps both clauses in the one summary", async () => {
+  pin();
+  mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(40 * 24)))], emptyPage, { sourceOutcomes: outcomesOf(sourceRow("sA", job("FAILED", { reason: "HTTP_403" }))) });
+  const block = await screen.findByRole("region", { name: "Collections in scope" });
+  expect(within(block).getByText(/1 of 1 policy in scope was last collected more than 24 h ago · 1 with a last collection that is not known to have completed/)).toBeInTheDocument();
+  expect(within(block).getByText(/access was refused/)).toBeInTheDocument();
+});
+it("the cap lists unfinished policies first and +N more counts the hidden unfinished ones", async () => {
+  pin();
+  const many = Array.from({ length: 12 }, (_, i) => onSource(`s${i}`, policy(`p${i}`, `POL-ALPHA-${String(i).padStart(2, "0")}`, hoursAgo(i + 1))));
+  // Ten sources failed, the two others completed: eight failed are listed; two failed and the two completed are hidden.
+  const outcomes = outcomesOf(...many.map((p, i) => sourceRow(p.sourceId, job(i >= 10 ? "COMPLETED" : "FAILED", { reason: "TIMEOUT" }))));
+  mountWith(many, emptyPage, { sourceOutcomes: outcomes });
+  const block = await screen.findByRole("region", { name: "Collections in scope" });
+  const lines = Array.from(block.querySelectorAll("li"));
+  expect(lines).toHaveLength(8);
+  expect(lines.every(li => li.getAttribute("data-collection-outcome") === "FAILED")).toBe(true);
+  // Evidence-poorest first within the failed ones: the oldest failed policy leads.
+  expect(lines[0].textContent).toContain("POL-ALPHA-09");
+  expect(within(block).getByText("+4 more (2 of them with a last collection not known to have completed)")).toBeInTheDocument();
+});
+it("non-empty rows: the one caption names policies whose last collection did not complete; completed adds nothing", async () => {
+  pin();
+  mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(2))), onSource("sB", policy("p2", "POL-BRAVO-02", hoursAgo(40 * 24)))], page,
+    { sourceOutcomes: outcomesOf(sourceRow("sA", job("FAILED")), sourceRow("sB", job("COMPLETED"))) });
+  await screen.findByText("Observed at collection");
+  const note = screen.getByRole("note");
+  expect(note.textContent).toContain("1 policy in scope was last collected long ago; later changes are not listed.");
+  expect(note.textContent).toContain("1 policy in scope has a last collection that is not known to have completed (failed, partial, cancelled, running or unknown); changes after the last successful collection are not listed.");
+  expect(screen.getAllByRole("note")).toHaveLength(1);
+  cleanup(); vi.unstubAllGlobals(); pin();
+  mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(2)))], page, { sourceOutcomes: outcomesOf(sourceRow("sA", job("COMPLETED"))) });
+  await screen.findByText("Observed at collection");
+  expect(screen.queryByRole("note")).toBeNull();
+});
+it("without sourceOutcomes the age-only output is unchanged: no outcome text, no caption", async () => {
+  pin(); mountWith([onSource("sA", policy("p1", "POL-ALPHA-01", hoursAgo(2)))], emptyPage);
+  const block = await screen.findByRole("region", { name: "Collections in scope" });
+  expect(block.textContent).not.toMatch(/last collection|not known to have completed|could not be read/);
+  expect(block.querySelector("li")).not.toHaveAttribute("data-collection-outcome");
+  expect(block.querySelector("[role=status]")).toBeNull();
 });
