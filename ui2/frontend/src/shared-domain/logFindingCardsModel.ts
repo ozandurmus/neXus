@@ -102,9 +102,34 @@ export function cardCountsLine(card: LogScenarioCard): string {
   return `${card.window_day} (device-local day) · reads ${n} stored finding${n === 1 ? "" : "s"} of that device-day`;
 }
 
-/** The review state of the worst underlying finding stays visible; a suppressed finding never hides its card. */
+/** The plain sentence for a card that a suppression names but a marker with severity weight 1.0 raised (design section 7.3). */
+export const SUPPRESSION_NOT_APPLIED_WORD =
+  "A suppression exists for this card, but a marker with severity weight 1.0 raised it; it can be acknowledged, not suppressed.";
+
+/**
+ * Whether a suppression of the card id holds this card: the server reads it SUPPRESSED and names the suppression. A card that is
+ * SUPPRESSED with no suppression object has suppressed underlying findings instead (see {@link reviewLine}).
+ */
+export function isCardSuppressed(card: LogScenarioCard): boolean {
+  return card.review_state === "SUPPRESSED" && card.suppression != null;
+}
+
+/** "Suppressed until 2026-12-13: known noise (also acknowledged)"; null for a card no suppression of its id holds. */
+export function cardSuppressionLine(card: LogScenarioCard): string | null {
+  const s = card.suppression;
+  if (!isCardSuppressed(card) || !s) return null;
+  return `Suppressed until ${s.expires_at.slice(0, 10)}: ${s.reason}${s.acknowledged ? " (also acknowledged)" : ""}; the card is still derived and counted`;
+}
+
+/** The not-applied sentence, or null: a card with no suppression flag says nothing. The server's own sentence wins when it sends one. */
+export function suppressionNotAppliedLine(card: LogScenarioCard): string | null {
+  return card.suppression_not_applied === true ? (card.suppression_note || SUPPRESSION_NOT_APPLIED_WORD) : null;
+}
+
+/** The review state of the worst underlying finding stays visible; a suppressed finding never hides its card. A card held by its own suppression says so in its suppression line instead. */
 export function reviewLine(card: LogScenarioCard): string | null {
-  return card.review_state === "OPEN" ? null : `Worst underlying finding is ${card.review_state}; the card stays listed`;
+  if (card.review_state === "OPEN" || isCardSuppressed(card)) return null;
+  return `Worst underlying finding is ${card.review_state}; the card stays listed`;
 }
 
 /** Says when the server's findings read reached its bound, so a card may be missing. */

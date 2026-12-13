@@ -156,4 +156,64 @@ class LogSuppressionRulesTest {
         assertFalse(LogSuppressionRules.validVendor("Check Point"));
         assertFalse(LogSuppressionRules.validSourceKey("cp messages"));
     }
+
+    // ------------------------------------------------------------ a scenario card as the rule (design 7.3, 2026-12-13)
+
+    @Test
+    void theSuppressibleCardsAreTheDerivedOnesOnly() {
+        assertEquals("MARKER", LogSuppressionRules.ruleKind("card.memory.dimm"), "stored as a marker-kind rule");
+        assertTrue(LogSuppressionRules.suppressible("card.memory.dimm"));
+        assertTrue(LogSuppressionRules.suppressible("card.disk"));
+        assertFalse(LogSuppressionRules.suppressible("card.reboot.unexpected"), "not derived yet");
+        assertFalse(LogSuppressionRules.suppressible("card.unknown"));
+        assertTrue(LogSuppressionRules.isCardKey("card.unknown"));
+        assertFalse(LogSuppressionRules.isCardKey("hw.edac.ce"));
+        assertFalse(LogSuppressionRules.isCardKey(null));
+        assertEquals(List.of("card.memory.dimm", "card.disk"), LogScenarioCards.derivedCardIds());
+    }
+
+    @Test
+    void aCardKeyNamesNoFindingByMarkerOrTemplate() {
+        SuppressionRow s = suppression("MARKER", "card.memory.dimm", List.of("FW-TANGO-04"), NOW.plusSeconds(1000), null);
+        assertFalse(LogSuppressionRules.matches(s, layerA("FW-TANGO-04", "hw.edac.ce", 0.8)));
+        assertFalse(LogSuppressionRules.holds(s, layerA("FW-TANGO-04", "hw.edac.ce", 0.8), NOW));
+    }
+
+    @Test
+    void aCardSuppressionNamesTheCardOfAListedDeviceWhileActive() {
+        FindingRow f = layerA("FW-TANGO-04", "hw.edac.ce", 0.8);
+        SuppressionRow s = suppression("MARKER", "card.memory.dimm", List.of("FW-TANGO-04", "FW-JULIET-06"), NOW.plusSeconds(1000), null);
+        assertTrue(LogSuppressionRules.holdsCard(s, "card.memory.dimm", "FW-TANGO-04", List.of(f), null, NOW));
+        assertFalse(LogSuppressionRules.holdsCard(s, "card.memory.dimm", "FW-BRAVO-02", List.of(f), null, NOW), "another device");
+        assertFalse(LogSuppressionRules.holdsCard(s, "card.disk", "FW-TANGO-04", List.of(f), null, NOW), "another card");
+        assertFalse(LogSuppressionRules.holdsCard(s, "card.memory.dimm", "FW-TANGO-04", List.of(f), null, NOW.plusSeconds(1000)), "expired at its instant");
+        SuppressionRow revoked = suppression("MARKER", "card.memory.dimm", List.of("FW-TANGO-04"), NOW.plusSeconds(1000), NOW);
+        assertTrue(LogSuppressionRules.namesCard(revoked, "card.memory.dimm", "FW-TANGO-04", List.of(f), null), "names it whatever the dates");
+        assertFalse(LogSuppressionRules.holdsCard(revoked, "card.memory.dimm", "FW-TANGO-04", List.of(f), null, NOW));
+        SuppressionRow template = suppression("TEMPLATE", TEMPLATE, List.of("FW-TANGO-04"), NOW.plusSeconds(1000), null);
+        assertFalse(LogSuppressionRules.namesCard(template, "card.memory.dimm", "FW-TANGO-04", List.of(f), null));
+    }
+
+    @Test
+    void aCohortSuppressionNamesACardOnlyWhenTheVendorIsStoredAndEveryRaisingFindingIsOfTheCohortSource() {
+        FindingRow f = layerA("FW-TANGO-04", "hw.edac.ce", 0.8); // source cp_messages
+        SuppressionRow s = SuppressionRow.cohort("00000000-0000-0000-0000-000000000002", "MARKER", "card.disk", "check_point", "cp_messages",
+                "known noise", "actor-synthetic", NOW.minusSeconds(60), NOW.plusSeconds(1000), null, null, null);
+        assertTrue(LogSuppressionRules.holdsCard(s, "card.disk", "FW-TANGO-04", List.of(f), "check_point", NOW));
+        assertFalse(LogSuppressionRules.holdsCard(s, "card.disk", "FW-TANGO-04", List.of(f), "palo_alto", NOW), "another vendor");
+        assertFalse(LogSuppressionRules.holdsCard(s, "card.disk", "FW-TANGO-04", List.of(f), null, NOW), "no stored vendor: fail closed");
+        assertFalse(LogSuppressionRules.holdsCard(s, "card.disk", "FW-TANGO-04", List.of(), "check_point", NOW), "no raising finding to read a source from");
+        FindingRow other = new FindingRow("c".repeat(32), "FW-TANGO-04", "gaia_audit", f.ruleId(), f.ruleVersion(), f.kind(), f.markerId(), "", DAY,
+                f.windowStart(), f.windowEnd(), f.severity(), f.severityRule(), 0.8, f.provenance(), 5, 2, 1, 0, 0, 0, 0, false, false, List.of(),
+                f.incidentGroup(), "EVALUATED", List.of(), f.maskingRuleSet(), f.markerListVersion(), f.configVersion(), "OPEN", null, null, NOW, NOW);
+        assertFalse(LogSuppressionRules.holdsCard(s, "card.disk", "FW-TANGO-04", List.of(f, other), "check_point", NOW), "one raising finding is of another source");
+    }
+
+    @Test
+    void aCardRestsOnWeightOneWhenAnyRaisingFindingIsALayerAMarkerOfWeightOne() {
+        assertTrue(LogSuppressionRules.restsOnWeightOne(List.of(layerA("FW-TANGO-04", "hw.edac.ue", 1.0))));
+        assertTrue(LogSuppressionRules.restsOnWeightOne(List.of(layerA("FW-TANGO-04", "hw.edac.ce", 0.8), layerA("FW-TANGO-04", "fs.readonly", 1.0))));
+        assertFalse(LogSuppressionRules.restsOnWeightOne(List.of(layerA("FW-TANGO-04", "hw.edac.ce", 0.8))));
+        assertFalse(LogSuppressionRules.restsOnWeightOne(List.of()));
+    }
 }

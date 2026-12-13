@@ -30,10 +30,16 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
  * {@code NOT_EVALUATED} entry that says why; it is never read as "no problem". A SUPPRESSED or ACKNOWLEDGED underlying
  * finding keeps its review state on the card ({@code review_state} of the worst underlying finding): a card is never
  * hidden because a finding is suppressed.</p>
+ *
+ * <p><b>Card suppression (design 7.3, 2026-12-13 note).</b> A suppression whose rule key is a card id ({@link #derivedCardIds})
+ * is applied by {@link LogCardSuppressions} after derivation: the card is still derived and counted, reads {@code SUPPRESSED}
+ * and carries the suppression; a card raised by a severity-weight-1.0 finding never reads {@code SUPPRESSED} by it.</p>
  */
 public final class LogScenarioCards {
     public static final String CARD_DIMM = "card.memory.dimm";
     public static final String CARD_DISK = "card.disk";
+    /** The ids of the cards {@link #derive} produces today, in card order: the closed list a card suppression may name. */
+    private static final List<String> DERIVED_CARD_IDS = List.of(CARD_DIMM, CARD_DISK);
     /** The reboot card is not derived yet (its corroboration line says so); its id is part of the closed notification list. */
     public static final String CARD_REBOOT_UNEXPECTED_ID = "card.reboot.unexpected";
     static final String DIMM_NAME = "DIMM memory errors";
@@ -123,14 +129,47 @@ public final class LogScenarioCards {
     public record Line(String label, String value) {
     }
 
-    /** One card of one device-day. {@code severity} and {@code severityRule} are null for a NOT_EVALUATED card. */
+    /**
+     * One card of one device-day. {@code severity} and {@code severityRule} are null for a NOT_EVALUATED card.
+     * {@code triggerIds} are the stored findings the raise rests on (a subset of {@code findingIds}; empty for a card built
+     * without them, which a reader then treats as all of {@code findingIds}). {@code suppression} names the card suppression
+     * that holds the card (null: none); {@code suppressionNotApplied} is true when a suppression names the card but a
+     * severity-weight-1.0 finding raised it, so the card keeps the review state of its findings.
+     */
     public record Card(String cardId, String name, String deviceId, LocalDate windowDay, String severity, String severityRule,
             String provenance, List<String> labels, List<Line> evidence, String actionText, List<String> findingIds, String state,
-            String reason, String reviewState) {
+            String reason, String reviewState, List<String> triggerIds, Map<String, Object> suppression, boolean suppressionNotApplied) {
         public Card {
             labels = List.copyOf(labels);
             evidence = List.copyOf(evidence);
             findingIds = List.copyOf(findingIds);
+            triggerIds = List.copyOf(triggerIds);
+            suppression = suppression == null ? null : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(suppression));
+        }
+
+        /** A card with no suppression reading. */
+        public Card(String cardId, String name, String deviceId, LocalDate windowDay, String severity, String severityRule,
+                String provenance, List<String> labels, List<Line> evidence, String actionText, List<String> findingIds, String state,
+                String reason, String reviewState) {
+            this(cardId, name, deviceId, windowDay, severity, severityRule, provenance, labels, evidence, actionText, findingIds,
+                    state, reason, reviewState, List.of(), null, false);
+        }
+
+        /** The findings the raise rests on; all the findings read when the card was built without trigger ids. */
+        public List<String> raisedBy() {
+            return triggerIds.isEmpty() ? findingIds : triggerIds;
+        }
+
+        /** The same card read as held by {@code held}: {@code review_state} SUPPRESSED, the suppression named. */
+        public Card suppressedBy(Map<String, Object> held) {
+            return new Card(cardId, name, deviceId, windowDay, severity, severityRule, provenance, labels, evidence, actionText,
+                    findingIds, state, reason, "SUPPRESSED", triggerIds, held, false);
+        }
+
+        /** The same card with the flag that a suppression names it but a weight-1.0 finding raised it; the review state is unchanged. */
+        public Card withSuppressionNotApplied() {
+            return new Card(cardId, name, deviceId, windowDay, severity, severityRule, provenance, labels, evidence, actionText,
+                    findingIds, state, reason, reviewState, triggerIds, null, true);
         }
 
         public Map<String, Object> toMap() {
@@ -156,6 +195,9 @@ public final class LogScenarioCards {
             m.put("finding_ids", findingIds);
             m.put("review_state", reviewState);
             m.put("reason", reason);
+            m.put("suppression", suppression);
+            m.put("suppression_not_applied", suppressionNotApplied);
+            m.put("suppression_note", suppressionNotApplied ? LogCardSuppressions.NOT_APPLIED_NOTE : null);
             return m;
         }
     }
@@ -174,6 +216,11 @@ public final class LogScenarioCards {
         if (DIMM_MARKERS.contains(markerId)) out.add(CARD_DIMM);
         if (DISK_MARKERS.contains(markerId)) out.add(CARD_DISK);
         return List.copyOf(out);
+    }
+
+    /** The ids of the derived cards (the closed list of {@code card.} ids a suppression may name). */
+    public static List<String> derivedCardIds() {
+        return DERIVED_CARD_IDS;
     }
 
     /** The display name of a derived card id, or null when the id is not a derived card. */
@@ -328,7 +375,7 @@ public final class LogScenarioCards {
     private static Card raised(String id, String name, String device, LocalDate day, Capped capped, LogProvenance provenance,
             List<Line> evidence, String action, List<FindingRow> read, List<FindingRow> triggers) {
         return new Card(id, name, device, day, capped.severity(), capped.rule(), provenance.name(), capped.labels(), evidence, action,
-                ids(read), RAISED, null, worstReviewState(triggers));
+                ids(read), RAISED, null, worstReviewState(triggers), ids(triggers), null, false);
     }
 
     private static Card notEvaluated(String id, String name, String device, LocalDate day, LogProvenance provenance,

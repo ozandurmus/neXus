@@ -320,6 +320,52 @@ class LogSuppressionServiceTest {
         assertEquals("SUPPRESSION_INVALID", code(service.create("a", null)));
     }
 
+    // ------------------------------------------------------------ a scenario card as the rule (design 7.3, 2026-12-13)
+
+    @Test
+    void aDerivedCardIdIsAcceptedAsAMarkerKindRuleOnDevicesAndOnTheCohort() {
+        store.cohortSizes.put("check_point|cp_messages", 3);
+        for (String card : List.of("card.memory.dimm", "card.disk")) {
+            var a = service.create("actor-synthetic", body(card, List.of("FW-TANGO-04"), 30, "known noise"));
+            assertTrue(a.isOk(), card + " " + code(a));
+            @SuppressWarnings("unchecked")
+            var s = (Map<String, Object>) a.body().get("suppression");
+            assertEquals("MARKER", s.get("rule_kind"), "stored as a marker-kind rule: no migration");
+            assertEquals(card, s.get("rule_key"));
+            assertEquals("DEVICES", s.get("scope"));
+            assertEquals(T0.plus(Duration.ofDays(30)).toString(), s.get("expires_at"));
+            assertEquals("OK", code(service.create("actor-synthetic", cohortBody(card, "check_point", "cp_messages", 30))), card + " cohort");
+        }
+        assertEquals(4, store.rows.size());
+        assertEquals(4, store.audit.size(), "each create is audited once");
+    }
+
+    @Test
+    void aCardIdThatIsNotDerivedIsRefusedWithAClosedCodeAndWords() {
+        store.cohortSizes.put("check_point|cp_messages", 3);
+        for (String key : List.of("card.reboot.unexpected", "card.unknown", "card.", "card.memory.dimm2")) {
+            var a = service.create("a", body(key, List.of("FW-TANGO-04"), 5, "r"));
+            assertEquals("CARD_NOT_DERIVED", code(a), key);
+            assertEquals(400, a.refusal().status());
+            assertEquals("This scenario card is not derived yet, so there is nothing to suppress.", a.refusal().message());
+            assertFalse(a.refusal().message().contains(key), "no echo of the input");
+            assertEquals("CARD_NOT_DERIVED", code(service.create("a", cohortBody(key, "check_point", "cp_messages", 5))), key + " cohort");
+        }
+        assertTrue(store.rows.isEmpty());
+        assertTrue(store.audit.isEmpty());
+    }
+
+    @Test
+    void aCardSuppressionKeepsTheExpiryReasonAndDeviceRules() {
+        assertEquals("OK", code(service.create("a", body("card.memory.dimm", List.of("FW-TANGO-04"), 90, "r"))));
+        assertEquals("SUPPRESSION_DAYS_INVALID", code(service.create("a", body("card.memory.dimm", List.of("FW-TANGO-04"), 91, "r"))));
+        assertEquals("SUPPRESSION_DAYS_INVALID", code(service.create("a", body("card.disk", List.of("FW-TANGO-04"), 0, "r"))));
+        assertEquals("SUPPRESSION_REASON_INVALID", code(service.create("a", body("card.disk", List.of("FW-TANGO-04"), 5, "  "))));
+        assertEquals("SUPPRESSION_DEVICES_INVALID", code(service.create("a", body("card.disk", List.of(), 5, "r"))));
+        assertEquals("SUPPRESSION_NOT_PERMITTED", code(service.create(null, body("card.disk", List.of("FW-TANGO-04"), 5, "r"))));
+        assertEquals(1, store.rows.size());
+    }
+
     // ------------------------------------------------------------ the reading
 
     @Test

@@ -153,6 +153,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__card_suppression",
+      "category": "logging",
+      "title": "Log detection: a suppression on a scenario card (card.memory.dimm, card.disk) takes effect on the card",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

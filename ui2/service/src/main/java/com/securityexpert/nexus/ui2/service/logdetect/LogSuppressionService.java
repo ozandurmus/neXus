@@ -29,6 +29,10 @@ import com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService.Answ
  * {@code vendor} and {@code source_key} and no device ids; it is refused as {@code SUPPRESSION_COHORT_INVALID} when a word is
  * not a closed word and as {@code SUPPRESSION_COHORT_EMPTY} when no stored device of that vendor has coverage of that source.
  * A cohort also covers devices that join it later.</p>
+ *
+ * <p>Rule key: a marker id, a template id or the id of a scenario card that is derived today ({@code card.memory.dimm},
+ * {@code card.disk}; stored as rule kind {@code MARKER}). A {@code card.} id that is not derived is refused as
+ * {@code CARD_NOT_DERIVED}. A card raised by a severity-weight-1.0 marker is never held (see {@link LogCardSuppressions}).</p>
  */
 public final class LogSuppressionService {
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
@@ -55,7 +59,10 @@ public final class LogSuppressionService {
             if (!CREATE_KEYS.contains(key)) return refused(400, "SUPPRESSION_INVALID", "The body holds a field that is not part of a suppression.");
         }
         if (!(body.get("rule_key") instanceof String ruleKey) || LogSuppressionRules.ruleKind(ruleKey) == null) {
-            return refused(400, "SUPPRESSION_RULE_KEY_INVALID", "The rule is a marker id or a template id.");
+            return refused(400, "SUPPRESSION_RULE_KEY_INVALID", "The rule is a marker id, a template id or a scenario card id.");
+        }
+        if (LogSuppressionRules.isCardKey(ruleKey) && !LogSuppressionRules.derivedCard(ruleKey)) {
+            return refused(400, "CARD_NOT_DERIVED", "This scenario card is not derived yet, so there is nothing to suppress.");
         }
         if (!LogSuppressionRules.suppressible(ruleKey)) {
             return refused(409, "MARKER_NOT_SUPPRESSIBLE",

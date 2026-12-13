@@ -35,12 +35,26 @@ public final class LogSuppressionRules {
         return null;
     }
 
+    /** The prefix of a scenario card id (design section 5): a rule key that starts with it names a card, never a marker. */
+    public static final String CARD_PREFIX = "card.";
+
+    /** Whether the rule key has the form of a scenario card id (it may still name a card that is not derived). */
+    public static boolean isCardKey(String ruleKey) {
+        return ruleKey != null && ruleKey.startsWith(CARD_PREFIX);
+    }
+
+    /** Whether the rule key is the id of a card {@link LogScenarioCards#derive} produces today (the closed list of suppressible cards). */
+    public static boolean derivedCard(String ruleKey) {
+        return ruleKey != null && LogScenarioCards.derivedCardIds().contains(ruleKey);
+    }
+
     /**
      * Whether the rule key can be suppressed. A marker of the closed hardware list with S = 1.0 cannot (design section 7.3);
      * every other well-formed marker id (vendor severity markers, markers added by a later list) and every template id can.
      */
     public static boolean suppressible(String ruleKey) {
         if (ruleKind(ruleKey) == null) return false;
+        if (isCardKey(ruleKey)) return derivedCard(ruleKey);
         return HardwareMarkers.byId(ruleKey).map(HardwareMarkers.Marker::suppressible).orElse(true);
     }
 
@@ -108,5 +122,40 @@ public final class LogSuppressionRules {
     /** As {@link #holds(SuppressionRow, FindingRow, Instant)} with the stored vendor word of the finding's device (null: none stored). */
     public static boolean holds(SuppressionRow s, FindingRow f, String deviceVendor, Instant now) {
         return "ACTIVE".equals(s.state(now)) && matches(s, f, deviceVendor);
+    }
+
+    /**
+     * Whether the rule and scope of {@code s} name the scenario card {@code cardId} of {@code deviceId}, whatever the dates and
+     * whatever raised the card. {@code raisedBy} are the stored findings the card rests on. Scope {@code DEVICES} names the card
+     * of a listed device; scope {@code COHORT} names it when the device has the stored vendor of the cohort and every finding
+     * the card rests on has the cohort's source key (a card raised from another source too is not named: fail closed, design
+     * 6.4). A device with no stored vendor ({@code deviceVendor} null) is never named by a cohort.
+     */
+    public static boolean namesCard(SuppressionRow s, String cardId, String deviceId, java.util.Collection<FindingRow> raisedBy,
+            String deviceVendor) {
+        if (cardId == null || !derivedCard(cardId) || !LogSuppressionRepository.RULE_KIND_MARKER.equals(s.ruleKind())
+                || !cardId.equals(s.ruleKey())) {
+            return false;
+        }
+        if (s.isCohort()) {
+            if (deviceVendor == null || s.cohortVendor() == null || s.cohortSourceKey() == null) return false;
+            if (!deviceVendor.equals(s.cohortVendor()) || raisedBy.isEmpty()) return false;
+            return raisedBy.stream().allMatch(f -> s.cohortSourceKey().equals(f.sourceKey()));
+        }
+        return LogSuppressionRepository.SCOPE_DEVICES.equals(s.scope()) && s.deviceIds().contains(deviceId);
+    }
+
+    /** Active and naming the card: see {@link #namesCard}. The severity-weight-1.0 rule is {@link #restsOnWeightOne}. */
+    public static boolean holdsCard(SuppressionRow s, String cardId, String deviceId, java.util.Collection<FindingRow> raisedBy,
+            String deviceVendor, Instant now) {
+        return "ACTIVE".equals(s.state(now)) && namesCard(s, cardId, deviceId, raisedBy, deviceVendor);
+    }
+
+    /**
+     * Whether a layer-A finding of severity weight 1.0 (an S = 1.0 marker) is among the findings a card rests on: such a card
+     * can be acknowledged but never suppressed by rule (design section 7.3), the same weight test as {@link #matches}.
+     */
+    public static boolean restsOnWeightOne(java.util.Collection<FindingRow> raisedBy) {
+        return raisedBy.stream().anyMatch(f -> f.layerB() == null && f.severityWeight() >= 1.0);
     }
 }

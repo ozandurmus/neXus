@@ -641,6 +641,23 @@ and is counted ("+12 more ATTENTION").
 - **Reclassify** (`security_admin`): a template's S or class in the catalog. This takes effect only through a new
   catalog version (§6.5).
 
+> **Note (2026-12-13, card suppression).** The rule of a suppression may be a scenario card id, and the card then
+> takes the suppression. The closed list of suppressible cards is the cards the engine derives today
+> (`card.memory.dimm`, `card.disk`); any other `card.` id is refused `CARD_NOT_DERIVED` ("This scenario card is not
+> derived yet, so there is nothing to suppress"). A card suppression is stored as a `MARKER`-kind rule (the V282
+> constraint already accepts it; no migration) and keeps the scopes (devices or cohort), the 90-day cap, the reason, the
+> audit and the `security_admin` gate of §7.3. The card is derived at read time as before, still derived and still
+> counted; while an active suppression names its device (or, for a cohort, its device's stored vendor and the log
+> source of every finding the card rests on) it reads `review_state = SUPPRESSED` and carries `suppression` (id,
+> reason, expiry), the same object a suppressed finding carries; an expired or revoked suppression stops holding it at
+> the next read. A card whose raise rests on a finding of severity weight 1.0 (`hw.edac.ue` for the memory card,
+> `fs.readonly` for the disk card) is never suppressed by a card suppression: it keeps the review state of its
+> findings and carries `suppression_not_applied: true` with the sentence "A suppression exists for this card, but a
+> marker with severity weight 1.0 raised it; it can be acknowledged, not suppressed."; a card raised only by `hw.edac.ce`
+> or `io.error` findings is suppressed normally. A suppression of `hw.edac.ce` alone still leaves the card with the
+> state of its worst underlying finding, with no `suppression` object. A suppressed card is not announced by the
+> CRITICAL notification pass. The CLI takes a card id wherever it takes a marker id (`log-suppress`).
+
 ### 7.4 Coverage is shown, never hidden
 
 Each (device, source, window) carries one coverage state:

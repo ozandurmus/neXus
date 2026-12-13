@@ -7,8 +7,8 @@ import type { LogScenarioCard } from "../auth/adminApi";
 import { StatusChip } from "../ui-kit/M3Widgets";
 import { MONO, m3 } from "../theme/m3Theme";
 import {
-  PROVISIONAL_CAP_WORD, THRESHOLD_CHANGED_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, incompleteNote, isCapped, isThresholdChanged, notEvaluatedLine, provenanceLine, reviewLine,
-  severityRuleLine, shortId, thresholdLine,
+  PROVISIONAL_CAP_WORD, THRESHOLD_CHANGED_WORD, cardCountsLine, cardKey, cardStateWord, cardSuppressionLine, cardTone, incompleteNote, isCapped, isCardSuppressed, isThresholdChanged,
+  notEvaluatedLine, provenanceLine, reviewLine, severityRuleLine, shortId, suppressionNotAppliedLine, thresholdLine,
 } from "./logFindingCardsModel";
 
 /**
@@ -25,10 +25,13 @@ function Card({ card }: { readonly card: LogScenarioCard }) {
   const rule = severityRuleLine(card);
   const threshold = thresholdLine(card);
   const review = reviewLine(card);
+  const suppressed = cardSuppressionLine(card);
+  const notApplied = suppressionNotAppliedLine(card);
   return (
-    <Box data-testid="log-finding-card" data-card={card.card_id} data-state={card.state} data-severity={card.severity ?? ""} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
+    <Box data-testid="log-finding-card" data-card={card.card_id} data-state={card.state} data-severity={card.severity ?? ""} data-review-state={card.review_state} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         {card.state === "RAISED" ? <SeverityPill severity={card.severity} label={cardStateWord(card)} dense /> : <StatusChip tone={cardTone(card)} label={cardStateWord(card)} dense />}
+        {isCardSuppressed(card) && <StatusChip tone="neutral" label="SUPPRESSED" dense />}
         <Typography sx={{ fontWeight: 650, fontSize: 14 }}>{card.name}</Typography>
         <Typography variant="caption" sx={{ fontFamily: MONO, color: m3.onSurfaceVar }}>{card.card_id}</Typography>
       </Stack>
@@ -39,6 +42,8 @@ function Card({ card }: { readonly card: LogScenarioCard }) {
       {threshold && <Typography data-testid="card-threshold" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{threshold}</Typography>}
       {rule && <Typography data-testid="card-rule" variant="body2" sx={{ mt: 0.5 }}>{rule}</Typography>}
       <Typography data-testid="card-provenance" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{provenanceLine(card)}</Typography>
+      {suppressed && <Typography data-testid="card-suppression" variant="body2" sx={{ mt: 0.5, fontWeight: 600 }}>{suppressed}</Typography>}
+      {notApplied && <Typography data-testid="card-suppression-not-applied" variant="body2" sx={{ mt: 0.5, fontWeight: 600 }}>{notApplied}</Typography>}
       {review && <Typography data-testid="card-review" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{review}</Typography>}
       {card.state === "RAISED" && card.evidence.length > 0 && (
         <Box component="dl" data-testid="card-evidence" sx={{ m: 0, mt: 0.75, display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(0, 3fr)", columnGap: 1.5, rowGap: 0.25 }}>

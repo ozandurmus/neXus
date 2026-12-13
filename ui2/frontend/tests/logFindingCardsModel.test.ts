@@ -4,6 +4,7 @@ import type { LogScenarioCard } from "../src/auth/adminApi";
 import {
   PROVISIONAL_CAP_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, cardsOf, incompleteNote, isCapped, notEvaluatedLine, provenanceLine,
   reviewLine, severityRuleLine, shortId, THRESHOLD_CHANGED_WORD, isThresholdChanged, thresholdLine,
+  SUPPRESSION_NOT_APPLIED_WORD, cardSuppressionLine, isCardSuppressed, suppressionNotAppliedLine,
 } from "../src/shared-domain/logFindingCardsModel";
 
 const card = (over: Partial<LogScenarioCard> = {}): LogScenarioCard => ({
@@ -98,5 +99,36 @@ describe("logFindingCardsModel", () => {
     expect(isThresholdChanged(card())).toBe(false);
     expect(thresholdLine(card())).toBeNull();
     expect(thresholdLine(card({ state: "NOT_EVALUATED", severity: null }))).toBeNull();
+  });
+
+  it("reads a card held by a suppression of its card id: the reason, the expiry, and no worst-finding line", () => {
+    const held = card({
+      review_state: "SUPPRESSED",
+      suppression: { suppression_id: "11111111-1111-4111-8111-111111111111", reason: "known noisy slot", expires_at: "2027-01-12T09:30:00Z", acknowledged: false },
+    });
+    expect(isCardSuppressed(held)).toBe(true);
+    expect(cardSuppressionLine(held)).toBe("Suppressed until 2027-01-12: known noisy slot; the card is still derived and counted");
+    expect(reviewLine(held)).toBeNull();
+    expect(cardTone(held)).toBe("warn"); // still raised, still counted: the severity colour stays
+    expect(cardSuppressionLine({ ...held, suppression: { ...held.suppression!, acknowledged: true } })).toContain("(also acknowledged)");
+  });
+
+  it("keeps a card whose underlying findings are suppressed on the old line, with no card suppression", () => {
+    const viaFindings = card({ review_state: "SUPPRESSED", suppression: null });
+    expect(isCardSuppressed(viaFindings)).toBe(false);
+    expect(cardSuppressionLine(viaFindings)).toBeNull();
+    expect(reviewLine(viaFindings)).toBe("Worst underlying finding is SUPPRESSED; the card stays listed");
+    expect(isCardSuppressed(card({ suppression: undefined }))).toBe(false);
+  });
+
+  it("says plainly that a suppression exists but a weight 1.0 marker raised the card", () => {
+    expect(SUPPRESSION_NOT_APPLIED_WORD).toBe(
+      "A suppression exists for this card, but a marker with severity weight 1.0 raised it; it can be acknowledged, not suppressed.");
+    const notApplied = card({ suppression_not_applied: true, suppression_note: null });
+    expect(suppressionNotAppliedLine(notApplied)).toBe(SUPPRESSION_NOT_APPLIED_WORD);
+    expect(isCardSuppressed(notApplied)).toBe(false);
+    expect(suppressionNotAppliedLine(card({ suppression_not_applied: true, suppression_note: "server sentence" }))).toBe("server sentence");
+    expect(suppressionNotAppliedLine(card({ suppression_not_applied: false }))).toBeNull();
+    expect(suppressionNotAppliedLine(card())).toBeNull();
   });
 });

@@ -256,7 +256,8 @@ class LogScenarioCardsTest {
     void theCardMapUsesTheNeighbourFieldNamesAndCarriesNoRawText() {
         Map<String, Object> m = cards(List.of(row("hw.edac.ce", "DIMM_A1", 12))).get(0).toMap();
         assertEquals(List.of("card_id", "name", "device_id", "window_day", "state", "severity", "severity_rule", "provenance", "labels",
-                "evidence", "action_text", "finding_ids", "review_state", "reason"), List.copyOf(m.keySet()));
+                "evidence", "action_text", "finding_ids", "review_state", "reason", "suppression", "suppression_not_applied", "suppression_note"),
+                List.copyOf(m.keySet()));
         assertFalse(m.toString().contains("raw"));
         assertEquals("2026-11-24", m.get("window_day"));
     }
@@ -350,5 +351,45 @@ class LogScenarioCardsTest {
         assertEquals(new LogScenarioCards.Thresholds(10, 3), LogScenarioCards.Thresholds.of(null));
         assertEquals(new LogScenarioCards.Thresholds(5, 2), LogScenarioCards.Thresholds.of(
                 new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning(3, 1, 5, 20, 1, 500, 5, 2)));
+    }
+
+    // ------------------------------------------------------------ the card as a suppression sees it (design 7.3, 2026-12-13)
+
+    @Test
+    void aRaisedCardNamesTheFindingsItsRaiseRestsOnAndNotTheContextRows() {
+        FindingRow ce = row("hw.edac.ce", "DIMM_A1", 12);
+        FindingRow low = row("hw.edac.ce", "DIMM_B2", 3);
+        FindingRow mce = row("hw.mce", "", 4);
+        Card c = cards(List.of(ce, low, mce)).get(0);
+        assertEquals(List.of(ce.findingId()), c.triggerIds(), "only the CE row at or above the threshold raised the card");
+        assertTrue(c.findingIds().containsAll(List.of(ce.findingId(), low.findingId(), mce.findingId())));
+        assertEquals(c.triggerIds(), c.raisedBy());
+        assertNull(c.suppression());
+        assertFalse(c.suppressionNotApplied());
+        assertEquals(List.of("card.memory.dimm", "card.disk"), LogScenarioCards.derivedCardIds());
+    }
+
+    @Test
+    void aCardBuiltWithoutTriggerIdsReadsAllItsFindingsAsTheRaise() {
+        Card c = new Card("card.disk", "Disk", DEVICE, DAY, "ATTENTION", "IO_ERROR_AT_LEAST_3_IN_1H", "PROVISIONAL", List.of(), List.of(), null,
+                List.of("f-1", "f-2"), "RAISED", null, "OPEN");
+        assertEquals(List.of("f-1", "f-2"), c.raisedBy());
+    }
+
+    @Test
+    void theCardMapAlwaysCarriesTheSuppressionFieldsAndTheNotAppliedSentenceOnlyWhenItApplies() {
+        Card plain = cards(List.of(row("hw.edac.ce", "DIMM_A1", 12))).get(0);
+        Map<String, Object> m = plain.toMap();
+        assertTrue(m.containsKey("suppression") && m.get("suppression") == null);
+        assertEquals(false, m.get("suppression_not_applied"));
+        assertNull(m.get("suppression_note"));
+        Map<String, Object> notApplied = plain.withSuppressionNotApplied().toMap();
+        assertEquals(true, notApplied.get("suppression_not_applied"));
+        assertEquals(LogCardSuppressions.NOT_APPLIED_NOTE, notApplied.get("suppression_note"));
+        assertEquals("OPEN", notApplied.get("review_state"), "the review state of the findings is kept");
+        Card held = plain.suppressedBy(Map.of("suppression_id", "s-1", "reason", "r", "expires_at", "2026-12-01T00:00:00Z", "acknowledged", false));
+        assertEquals("SUPPRESSED", held.toMap().get("review_state"));
+        assertEquals("RAISED", held.state(), "the card is still derived");
+        assertEquals(plain.findingIds(), held.findingIds());
     }
 }
