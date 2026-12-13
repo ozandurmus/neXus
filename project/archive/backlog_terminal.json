@@ -378,6 +378,15 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md section 5 (failover_run started_at, finished_at); PAN and FortiGate contracts reuse the skeleton",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_member_since",
+      "category": "policy",
+      "title": "Rule object table and its CSV show the day each object entered the rule (memberSince)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 3, 7.3, 7.4 (ROU-L7)",
+      "note": ""
     }
   ]
 }

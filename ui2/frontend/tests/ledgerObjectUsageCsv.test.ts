@@ -30,7 +30,7 @@ it("writes the header, then one row per member in the panel's order", () => {
   const rows = ledgerObjectUsageCsv(detail(), options);
   expect(rows[0]).toEqual(["Row type", "Policy id", "Rule id", "Rule name", "Object kind", "Object", "Nesting depth", "State", "State explanation", "Observation",
     "Last seen day (UTC)", "First seen day (UTC)", "Days seen", "Flows", "Removed on", "Rule covered days", "Rule calendar span days", "Rule last covered day", "Rule log coverage word",
-    "Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end"]);
+    "Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end", "In the rule since (first uploaded day)"]);
   expect(rows.slice(1).map(r => r[col("Object")])).toEqual(["OBJ-ADDRESS-01", "OBJ-ADDRESS-02", "OBJ-ADDRESS-03", "ANY", "OBJ-SERVICE-01"]);
   expect(rows.slice(1).map(r => r[col("Row type")])).toEqual(["OBJECT", "OBJECT", "OBJECT", "OBJECT", "OBJECT"]);
   expect(rows.slice(1).map(r => r[col("Object kind")])).toEqual(["Source", "Source", "Source", "Destination", "Service"]);
@@ -135,7 +135,7 @@ it("names the file by the rule id or the rule name and the UTC day, with no obje
 });
 
 it("appends the not-seen window and its calendar facts after the earlier columns, empty where there is no window", () => {
-  expect(LEDGER_OBJECT_USAGE_CSV_HEADER.slice(-5)).toEqual(["Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end"]);
+  expect(LEDGER_OBJECT_USAGE_CSV_HEADER.slice(-6, -1)).toEqual(["Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end"]);
   expect(col("Not seen from")).toBe(col("Rule log coverage word") + 1);
   const rows = ledgerObjectUsageCsv(detail({
     members: [
@@ -160,4 +160,22 @@ it("leaves the five new columns empty on a note row", () => {
   const note = rows.find(r => r[col("Row type")] === "NOTE")!;
   expect(note.slice(-5)).toEqual(["", "", "", "", ""]);
   expect(note.length).toBe(LEDGER_OBJECT_USAGE_CSV_HEADER.length);
+});
+
+it("ends every member row with the first uploaded day the object was in the rule, empty when the server sent none, and keeps one width for OBJECT, REMOVED and NOTE rows", () => {
+  const since = "In the rule since (first uploaded day)";
+  expect(LEDGER_OBJECT_USAGE_CSV_HEADER[LEDGER_OBJECT_USAGE_CSV_HEADER.length - 1]).toBe(since);
+  const rows = ledgerObjectUsageCsv(detail({
+    members: [member({ ledgerMemberSince: "2026-10-01" }), member({ objectId: "o-2", name: "OBJ-ADDRESS-02", ledgerMemberSince: null })],
+    removedMembers: [member({ objectId: "o-6", name: "OBJ-ADDRESS-06", ledgerState: "REMOVED_FROM_RULE", ledgerRemovedOn: "2026-11-20", ledgerMemberSince: "2026-09-15" })],
+    membersNotShown: 3,
+  }), options);
+  const last = (row: readonly unknown[]) => row[row.length - 1];
+  const byType = (type: string) => rows.filter(r => r[col("Row type")] === type);
+  expect(byType("OBJECT").map(last)).toEqual(["2026-10-01", ""]);
+  expect(byType("REMOVED").map(last)).toEqual(["2026-09-15"]);
+  expect(byType("NOTE")).toHaveLength(1);
+  expect(last(byType("NOTE")[0])).toBe("");
+  expect(rows.every(r => r.length === LEDGER_OBJECT_USAGE_CSV_HEADER.length)).toBe(true);
+  expect(col(since)).toBe(LEDGER_OBJECT_USAGE_CSV_HEADER.length - 1);
 });
