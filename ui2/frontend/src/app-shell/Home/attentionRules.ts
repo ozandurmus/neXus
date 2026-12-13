@@ -96,7 +96,7 @@ export type RuleKey =
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
   | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind"
-  | "script-runs-runner" | "script-runs" | "automatic-reads-off" | "event-feed-dead";
+  | "script-runs-runner" | "script-runs" | "automatic-reads-off" | "event-feed-dead" | "log-coverage-unknown";
 
 export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns" | "eventfeed";
 
@@ -153,6 +153,9 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // Scheduled configuration / discovery (policy) reads switched off or locked (rule 24): Review, an engineering default awaiting the
   // Product Owner. Read from the change feed's `automatic_reads` block (the `changes` source, no new request); one row, never split.
   "automatic-reads-off": { rank: 24, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes" },
+  // Devices whose log coverage is UNKNOWN (rule 25; design 7.4 "a device with incomplete coverage is never shown green"): Review, an
+  // engineering default awaiting the Product Owner. Read from the chips answer rule 20 reads (no new request); one row, never split.
+  "log-coverage-unknown": { rank: 25, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory", log: "unknown" }), linkLabel: "Open Devices" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -300,6 +303,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "script-runs-runner": "enabled scheduled scripts while the script runner is not available",
   "script-runs": "enabled scripts whose latest finished run failed or timed out",
   "automatic-reads-off": "scheduled configuration and policy reads that are switched off or locked",
+  "log-coverage-unknown": "devices whose log coverage is UNKNOWN",
   "event-feed-dead": "an event feed receiver that is not listening, and enrolled event sources that are not delivering",
 };
 
@@ -741,12 +745,38 @@ function logFindingsRows(s: LogFindingsAttention, estate: readonly EstateDevice[
   const what = `${s.truncated ? subject.charAt(0).toUpperCase() + subject.slice(1) : subject}${c > 0 && a > 0 ? `, ${n(a)} an open ATTENTION finding` : ""}${window}`;
   const detail = ["Counts devices, not findings or clusters; a device is counted once, under the severity its chip in the Devices list shows",
     ...(s.truncated ? ["the findings read reached its limit, so per-device counts are partial and more devices may have open findings"] : []),
-    ...(s.unknownDevices > 0 ? [`${plural(s.unknownDevices, "device has", "devices have")} an UNKNOWN log state (not counted above)`] : []),
+    ...(s.unknownDevices > 0 ? [`${plural(s.unknownDevices, "device has", "devices have")} an UNKNOWN log state (not counted above)${logCoverageRows(s, estate).length > 0 ? " (see the log coverage row)" : ""}`] : []),
     ...(unnamed > 0 ? [`${plural(unnamed, "device is", "devices are")} not in the overview's device list, so ${unnamed === 1 ? "it has" : "they have"} no name here`] : []),
   ].join("; ");
   const r = row("log-findings-open", [], what, null, "—",
     { count: c + a, names: named.slice(0, MAX_NAMES), more: Math.max(0, named.length - MAX_NAMES), detail });
   return [{ ...r, severity: c > 0 ? "critical" : "serious", href: q({ screen: "inventory", log: c > 0 ? "critical" : "attention" }) }];
+}
+
+/**
+ * The log coverage row (design note rule 25; design 7.4: a device with incomplete coverage is never shown green): one Review row
+ * counting the devices whose Devices-list chip is UNKNOWN, so a fleet whose log collections fail does not read as a quiet fleet.
+ * Same gate and read as rule 20 (live only; shadow and off give no row), no threshold: one device is enough. Counts devices, not
+ * windows. Names are the hostnames the server sent in the overview's device list (a device the list lacks is counted, not named,
+ * never shown by id); "at least N" when the chips answer was truncated. No "since": the answer carries no evidence time.
+ */
+function logCoverageRows(s: LogFindingsAttention, estate: readonly EstateDevice[] | null): AttentionRow[] {
+  const ids = s.unknownDeviceIds;
+  if (s.gate !== "live" || ids.length === 0) return [];
+  const hostnameOf = new Map<string, string>();
+  for (const d of estate ?? []) if (d && typeof d.device_id === "string" && d.hostname?.trim()) hostnameOf.set(d.device_id, d.hostname.trim());
+  const named = [...new Set(ids.flatMap((id) => (hostnameOf.has(id) ? [hostnameOf.get(id)!] : [])))];
+  const unnamed = ids.length - ids.filter((id) => hostnameOf.has(id)).length;
+  const count = ids.length;
+  const subject = `${s.truncated ? "At least " : ""}${count} ${count === 1 ? "device has" : "devices have"} UNKNOWN log coverage`;
+  const what = `${subject}: their log windows were not collected, have a gap or could not be read, so no finding there is not proof of a quiet device`;
+  const detail = ["Counts devices, not windows; a device is counted once",
+    "UNKNOWN means the device's log coverage is not proven (a window was not collected, has a gap or could not be read), never 'no findings'",
+    "the cause is on the device's Log findings panel and, for an administrator, under Administration > Log detection pipeline",
+    ...(s.truncated ? ["the findings read reached its limit, so more devices may have UNKNOWN coverage"] : []),
+    ...(unnamed > 0 ? [`${plural(unnamed, "device is", "devices are")} not in the overview's device list, so ${unnamed === 1 ? "it has" : "they have"} no name here`] : []),
+  ].join("; ");
+  return [row("log-coverage-unknown", [], what, null, "—", { count, names: named.slice(0, MAX_NAMES), more: Math.max(0, named.length - MAX_NAMES), detail })];
 }
 
 /** The indexer is "stuck" when chunks wait and nothing was indexed for this many of the server's own pass lengths (engineering default; the minutes come from the answer, none are fixed here). */
@@ -1019,6 +1049,7 @@ export function buildAttention(
       else if (logs.gate === "shadow") note = "log findings are in shadow, so open log findings are not counted";
       else {
         rows.push(...guarded(["log-findings-open"], () => logFindingsRows(logs, estate)));
+        rows.push(...guarded(["log-coverage-unknown"], () => logCoverageRows(logs, estate)));
         if (logs.truncated) note = "the open log findings read reached its limit, so devices with open findings may be missing";
       }
     } else if (read.state === "failed") rows.push(unknownRow("logfindings"));

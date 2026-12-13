@@ -100,7 +100,7 @@ describe("open log findings row (rule 20)", () => {
   it("mentions UNKNOWN chips in the detail without counting them as findings", () => {
     const [r] = logRows(ok(chips([chip("d1", "FINDINGS", "ATTENTION"), chip("d2", "UNKNOWN", null, 0)])));
     expect(r.count).toBe(1);
-    expect(r.detail).toContain("1 device has an UNKNOWN log state (not counted above)");
+    expect(r.detail).toContain("1 device has an UNKNOWN log state (not counted above) (see the log coverage row)");
   });
 
   it("gives no row for INFO-only, no-findings or UNKNOWN-only answers, and none for an empty list", () => {
