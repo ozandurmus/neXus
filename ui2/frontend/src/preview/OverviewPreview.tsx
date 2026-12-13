@@ -51,7 +51,7 @@ export function OverviewPreview() {
       life(6, { licenses: [{ label: "Threat Prevention", status: "DATED", days_remaining: 9, expiry: ago(-24 * 9) }] }),
       life(2, { live_patch: { package_take: null, jumbo: null, read_outcome: "OK", observed_at: ago(6), armed: 0, ready: 0, jumbofix: 0, other: 0, items: [], missing: true } }),
     ] } },
-    changes: { state: "ok", value: { events: [{ key: "c1", kind: "USER", actor: null, device_name: fw(11), device_id: "p11", time: ago(14) }] } as unknown as ChangeFeedPage },
+    changes: { state: "ok", value: { actor: "unknown", coverage: [], next_cursor: "", events: [{ key: "c1", kind: "USER", actor: null, device_name: fw(11), device_id: "p11", time: ago(14) }] } as unknown as ChangeFeedPage },
     // Rule 20: two devices with an open ATTENTION log finding (the chips answer the Devices list reads), outside the shadow period.
     logFindings: { state: "ok", value: { enabled: true, shadow: false, shadow_until: null, phase: "LIVE", window_days: 7, truncated: false, counts: "2 devices with open findings",
       chips: ["p2", "p6"].map((id) => ({ device_id: id, state: "FINDINGS", severity: "ATTENTION", count: 2, text: "ATTENTION 2", coverage: {} })) } },

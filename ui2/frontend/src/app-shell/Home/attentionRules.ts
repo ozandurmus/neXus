@@ -583,14 +583,46 @@ function automaticReadsRows(page: ChangeFeedPage): AttentionRow | null {
   return { ...row("automatic-reads-off", [], `Scheduled reads are switched off: ${named}${tail}`, null, "—", { count: off.length, detail }), href: spec.href };
 }
 
+/** How many changes the Home read asks the feed for; the "first N" in the cut-off reason is this number. */
+export const HOME_CHANGE_FEED_LIMIT = 200;
+
+/** A coverage state that proves the source was read in full; every other word (PARTIAL, UNAVAILABLE, OFF, EMPTY, NOT_PERMITTED, unknown words) is not proof. */
+const COVERAGE_READ_IN_FULL: ReadonlySet<string> = new Set(["OK", "COMPLETE"]);
+
+/**
+ * Why the list of user changes may be shorter than the Timeline's, in words; empty when the answer is the whole filtered list. A non-empty
+ * `next_cursor` means the feed was cut at its limit; a USER-kind coverage entry that is not read in full means a source was only partly
+ * read.
+ */
+function changeCutReasons(page: ChangeFeedPage): string[] {
+  const reasons: string[] = [];
+  if (typeof page.next_cursor === "string" && page.next_cursor.trim() !== "") reasons.push(`the feed returned its first ${HOME_CHANGE_FEED_LIMIT} changes and more exist`);
+  const coverage = Array.isArray(page.coverage) ? page.coverage : [];
+  const partial = coverage.filter((c) => c && c.kind === "USER" && !COVERAGE_READ_IN_FULL.has(String(c.state))).length;
+  if (partial > 0) reasons.push(`${plural(partial, "source of user changes was", "sources of user changes were")} only partly read or not read`);
+  return reasons;
+}
+
 function changeActorRows(page: ChangeFeedPage, t: AttentionThresholds): AttentionRow[] {
   return guarded(["change-unknown-actor"], () => {
-    const events = page.events.filter((e) => e.kind === "USER" && actorUnknown(e.actor));
-    if (events.length === 0) return null;
+    // The feed was asked for `actor=unknown` and echoes the filter it applied; without the echo (an older service) the filter is applied here.
+    const withEcho = page.actor === "unknown";
+    const events = page.events.filter((e) => e.kind === "USER" && (withEcho || actorUnknown(e.actor)));
+    const reasons = changeCutReasons(page);
+    if (events.length === 0) {
+      if (reasons.length === 0) return null;
+      // No change was seen, but the answer is not whole: never the silence of "nothing found".
+      return { ...row("change-unknown-actor", [], "No change without a known actor was found in the part of the feed that could be read", null, "—",
+        { count: 0, detail: `${reasons.join("; ")}; the Changes timeline may list some` }), severity: "unknown" };
+    }
     const sorted = [...events].sort((a, b) => (time(b.time) ?? 0) - (time(a.time) ?? 0));
     const named = sorted.map((e) => ({ name: e.device_name?.trim() || (e.device_id ? e.device_id.slice(0, 8) : "unknown device") }));
-    return row("change-unknown-actor", named, `${plural(events.length, "change", "changes")} in the last ${plural(t.changeWindowDays, "day", "days")} without a known actor`,
-      sorted[0].time, "newest", { count: events.length });
+    const counted = `${plural(events.length, "change", "changes")} in the last ${plural(t.changeWindowDays, "day", "days")} without a known actor`;
+    // An older service does not filter by actor: only the newest changes were checked here, so the count is a lower bound as well.
+    if (!withEcho) reasons.push(`this service did not confirm the actor filter, so only the newest ${HOME_CHANGE_FEED_LIMIT} user changes were checked here`);
+    // A lower bound is never printed as an exact number.
+    return row("change-unknown-actor", named, reasons.length > 0 ? `at least ${counted}` : counted, sorted[0].time, "newest",
+      { count: events.length, detail: reasons.length > 0 ? `${reasons.join("; ")}; the Changes timeline lists the rest` : null });
   }, t);
 }
 
