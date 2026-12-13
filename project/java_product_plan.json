@@ -806,7 +806,8 @@
     "change_tracking__changes_tab_last_collection_outcome": "java_feature",
     "policy_schedule_settings__lookup_horizon": "java_feature",
     "failover_controlled_execution__run_times": "java_feature",
-    "log_detection_engine_design_open_questions__silent_day_coverage": "java_feature"
+    "log_detection_engine_design_open_questions__silent_day_coverage": "java_feature",
+    "log_detection_engine_design_open_questions__timeline_card_names": "java_feature"
   },
   "converted_lessons": [
     {
