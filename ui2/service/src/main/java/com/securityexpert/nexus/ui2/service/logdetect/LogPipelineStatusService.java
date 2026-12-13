@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CollectionOutcomeRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CollectionRuns;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.IndexProgress;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.SourceLines;
@@ -52,6 +54,31 @@ public final class LogPipelineStatusService {
         return java.util.Collections.unmodifiableMap(m);
     }
 
+    /** The days of collection runs the {@code collection} key covers; a run exactly this old is counted ({@code created_at >= since}). */
+    static final int COLLECTION_WINDOW_DAYS = 7;
+
+    /**
+     * The closed run outcomes ({@code system_log_run.outcome}, V160) with what each means, in the words of
+     * DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 9 (no meaning is added where the contract gives none).
+     */
+    static final Map<String, String> OUTCOME_MEANINGS = outcomeMeanings();
+
+    private static Map<String, String> outcomeMeanings() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("COLLECTED", "New bytes were stored.");
+        m.put("NO_NEW_DATA", "There was nothing new.");
+        m.put("BACKLOG", "Stored up to the budget; the exact pending bytes remain on the device.");
+        m.put("GAP", "A gap was recorded, and whatever remained was collected.");
+        m.put("ABSENT", "The source is not present on this device (missing file or directory).");
+        m.put("UNSUPPORTED", "The platform is not covered (Gaia Embedded, management server while disabled).");
+        m.put("TOO_LARGE", "A whole-file fetch was over its bound.");
+        m.put("STORAGE_REFUSED", "The free-space guard refused the write: no chunk is written when the artefact volume has less than 15 % free space.");
+        m.put("UNKNOWN", "Transport failure, timeout, unreadable output, stat parse failure, SFTP unavailable, or anchor region not received.");
+        return java.util.Collections.unmodifiableMap(m);
+    }
+
+    private static final String LOW_SPACE_WORDS = "artefact volume low on space";
+
     private static final List<String> SOURCES = List.of(LogEvidenceExtractor.SOURCE_MESSAGES, LogEvidenceExtractor.SOURCE_PAN_SYSTEM);
     private static final List<String> SEVERITIES = List.of(LogSeverity.FINDING_CRITICAL, LogSeverity.FINDING_ATTENTION,
             LogSeverity.FINDING_INFO, LogSeverity.FINDING_UNKNOWN);
@@ -76,7 +103,8 @@ public final class LogPipelineStatusService {
             settings = repository.settings();
         } catch (RuntimeException e) {
             m.put("unparsed_share_limit_bp", null);
-            return unknown(m, "The log detection switch could not be read, so nothing can be said about the pipeline.", null);
+            return unknown(m, "The log detection switch could not be read, so nothing can be said about the pipeline.", null,
+                    clock.instant());
         }
         m.put("unparsed_share_limit_bp", settings.tuning().unparsedShareBp());
         Instant now = clock.instant();
@@ -95,6 +123,7 @@ public final class LogPipelineStatusService {
             m.put("newest_indexed_age_minutes", null);
             m.put("findings", null);
             m.put("findings_sentence", null);
+            m.put("collection", collection(now));
             return m;
         }
         IndexProgress p;
@@ -102,7 +131,7 @@ public final class LogPipelineStatusService {
             p = repository.indexProgress(LogMasking.RULE_SET, HardwareMarkers.LIST_VERSION);
         } catch (RuntimeException e) {
             return unknown(m, "The index state could not be read: whether findings are missing because there is nothing or because "
-                    + "indexing is not finished is UNKNOWN.", settings);
+                    + "indexing is not finished is UNKNOWN.", settings, now);
         }
         long indexed = p.statusChunks().getOrDefault("INDEXED", 0L);
         long notIndexed = p.statusChunks().entrySet().stream().filter(e -> !"INDEXED".equals(e.getKey()))
@@ -139,10 +168,11 @@ public final class LogPipelineStatusService {
         findings.put("by_severity", bySeverity);
         m.put("findings", findings);
         m.put("findings_sentence", findingsSentence(total, p.findingDevices(), p.pendingChunks(), shadow));
+        m.put("collection", collection(now));
         return m;
     }
 
-    private Map<String, Object> unknown(Map<String, Object> m, String headline, Settings settings) {
+    private Map<String, Object> unknown(Map<String, Object> m, String headline, Settings settings, Instant now) {
         if (settings == null) {
             m.put("enabled", null);
             m.put("shadow", null);
@@ -158,7 +188,89 @@ public final class LogPipelineStatusService {
         m.put("newest_indexed_age_minutes", null);
         m.put("findings", null);
         m.put("findings_sentence", null);
+        m.put("collection", collection(now));
         return m;
+    }
+
+    /**
+     * How the collection runs of the last {@value #COLLECTION_WINDOW_DAYS} days ended (design 7.4 and 9; one read of
+     * {@code system_log_run}): runs and distinct devices, per outcome and per source, counts and closed words only. Collection is
+     * phase B and independent of the detection switch, so this is present in every state. A store that cannot be read is
+     * {@code UNKNOWN}, never zeros; a readable store with no run in the window says none was recorded, not that all is well.
+     */
+    private Map<String, Object> collection(Instant now) {
+        Map<String, Object> c = new LinkedHashMap<>();
+        CollectionRuns runs;
+        try {
+            runs = Objects.requireNonNull(repository.collectionRuns(now.minus(Duration.ofDays(COLLECTION_WINDOW_DAYS))), "runs");
+        } catch (RuntimeException e) {
+            c.put("state", STATE_UNKNOWN);
+            c.put("sentence", "The collection run records could not be read: how the collection runs of the last "
+                    + COLLECTION_WINDOW_DAYS + " days ended is UNKNOWN, which is not a statement that they ended well.");
+            return c;
+        }
+        c.put("window_days", COLLECTION_WINDOW_DAYS);
+        c.put("runs", runs.runs());
+        c.put("devices", runs.devices());
+        long notCollectedRuns = runs.rows().stream().filter(r -> !LogDetectionRepository.COLLECTION_OK_OUTCOMES.contains(r.outcome()))
+                .mapToLong(CollectionOutcomeRow::runs).sum();
+        c.put("not_collected_runs", notCollectedRuns);
+        c.put("not_collected_devices", runs.notCollectedDevices());
+        List<Map<String, Object>> byOutcome = new ArrayList<>();
+        OUTCOME_MEANINGS.forEach((outcome, meaning) -> {
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("outcome", outcome);
+            o.put("runs", runs.rows().stream().filter(r -> r.outcome().equals(outcome)).mapToLong(CollectionOutcomeRow::runs).sum());
+            o.put("devices", runs.outcomeDevices().getOrDefault(outcome, 0L));
+            o.put("low_space_runs", lowSpaceRuns(runs.rows().stream().filter(r -> r.outcome().equals(outcome)).toList()));
+            o.put("meaning", meaning);
+            byOutcome.add(o);
+        });
+        c.put("by_outcome", byOutcome);
+        List<String> sourceKeys = runs.rows().stream().map(CollectionOutcomeRow::sourceKey).distinct().sorted().toList();
+        List<Map<String, Object>> sources = new ArrayList<>();
+        for (String key : sourceKeys) {
+            List<CollectionOutcomeRow> rows = runs.rows().stream().filter(r -> r.sourceKey().equals(key)).toList();
+            Map<String, Object> s = new LinkedHashMap<>();
+            s.put("source_key", key);
+            s.put("runs", rows.stream().mapToLong(CollectionOutcomeRow::runs).sum());
+            Map<String, Long> outcomes = new LinkedHashMap<>();
+            OUTCOME_MEANINGS.keySet().forEach(o -> outcomes.put(o,
+                    rows.stream().filter(r -> r.outcome().equals(o)).mapToLong(CollectionOutcomeRow::runs).sum()));
+            s.put("outcomes", outcomes);
+            s.put("low_space_runs", lowSpaceRuns(rows));
+            Instant newest = rows.stream().map(CollectionOutcomeRow::newestAt).filter(Objects::nonNull).max(Instant::compareTo).orElse(null);
+            s.put("newest_run_at", newest == null ? null : newest.toString());
+            s.put("newest_run_age_minutes", newest == null ? null : Math.max(0, Duration.between(newest, now).toMinutes()));
+            sources.add(s);
+        }
+        c.put("sources", sources);
+        long lowSpace = lowSpaceRuns(runs.rows().stream().filter(r -> "STORAGE_REFUSED".equals(r.outcome())).toList());
+        c.put("sentence", collectionSentence(runs, notCollectedRuns, lowSpace));
+        c.put("counts", "These numbers count collection runs and the distinct devices of the stored run records of the last "
+                + COLLECTION_WINDOW_DAYS + " days (one run is one source on one device in one job), not windows or device-days: "
+                + "a day or a device with no run record is not counted here, and that is a gap, not a good result.");
+        return c;
+    }
+
+    private static long lowSpaceRuns(List<CollectionOutcomeRow> rows) {
+        return rows.stream().filter(r -> LogDetectionRepository.REASON_LOW_SPACE.equals(r.reason()))
+                .mapToLong(CollectionOutcomeRow::runs).sum();
+    }
+
+    private static String collectionSentence(CollectionRuns runs, long notCollectedRuns, long lowSpace) {
+        if (runs.runs() == 0) {
+            return "No collection run was recorded in the last " + COLLECTION_WINDOW_DAYS + " days: why is UNKNOWN, so nothing "
+                    + "can be said about whether the collection works.";
+        }
+        String head = "Last " + COLLECTION_WINDOW_DAYS + " days: " + count(runs.runs(), "collection run") + " on "
+                + count(runs.devices(), "device");
+        if (notCollectedRuns == 0) {
+            return head + "; no run ended in an outcome other than COLLECTED or NO_NEW_DATA.";
+        }
+        return head + "; " + count(notCollectedRuns, "run") + " on " + count(runs.notCollectedDevices(), "device")
+                + " did not end COLLECTED or NO_NEW_DATA"
+                + (lowSpace > 0 ? ", " + lowSpace + " of them STORAGE_REFUSED (" + LOW_SPACE_WORDS + ")" : "") + ".";
     }
 
     static String switchSentence(boolean enabled, boolean shadow, Instant shadowUntil) {

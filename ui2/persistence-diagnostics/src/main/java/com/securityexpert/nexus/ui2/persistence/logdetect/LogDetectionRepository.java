@@ -697,4 +697,35 @@ public interface LogDetectionRepository {
 
     /** The indexer's progress under these versions; one read, counts only. */
     IndexProgress indexProgress(String maskingRuleSet, String markerListVersion);
+
+    /** The one closed reason word of a run detail that is surfaced (the Check Point and Palo Alto executors write it as {@code detail.reason}). */
+    String REASON_LOW_SPACE = "ARTEFACT_VOLUME_LOW_SPACE";
+
+    /** The run outcomes that are not a failure to collect: every other outcome counts as "not collected". */
+    java.util.Set<String> COLLECTION_OK_OUTCOMES = java.util.Set.of("COLLECTED", "NO_NEW_DATA");
+
+    /**
+     * One group of stored collection runs: a source key, an outcome and the reason ({@link #REASON_LOW_SPACE} or null: any other
+     * detail value is not surfaced), with the run count, the distinct devices and the newest {@code created_at}. Counts and closed
+     * words only: no device id, no detail text.
+     */
+    record CollectionOutcomeRow(String sourceKey, String outcome, String reason, long runs, long devices, Instant newestAt) {
+    }
+
+    /**
+     * The collection runs recorded since an instant (design 7.4 and 9; DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 9):
+     * {@code rows} per (source, outcome, reason); {@code runs} and {@code devices} (distinct) over all of them;
+     * {@code outcomeDevices} the distinct devices per outcome across sources; {@code notCollectedDevices} the distinct devices
+     * with at least one run whose outcome is not in {@link #COLLECTION_OK_OUTCOMES}. A device in two sources is one device.
+     */
+    record CollectionRuns(List<CollectionOutcomeRow> rows, long runs, long devices, Map<String, Long> outcomeDevices,
+            long notCollectedDevices) {
+        public CollectionRuns {
+            rows = List.copyOf(rows);
+            outcomeDevices = Map.copyOf(outcomeDevices);
+        }
+    }
+
+    /** The stored collection runs with {@code created_at >= since} (the instant itself is in); one read, counts only. */
+    CollectionRuns collectionRuns(Instant since);
 }

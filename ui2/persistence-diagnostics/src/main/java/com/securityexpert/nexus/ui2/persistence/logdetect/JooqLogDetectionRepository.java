@@ -966,6 +966,32 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
         });
     }
 
+    @Override
+    public CollectionRuns collectionRuns(Instant since) {
+        OffsetDateTime from = OffsetDateTime.ofInstant(since, java.time.ZoneOffset.UTC);
+        return transactions.inTransaction(dsl -> {
+            List<CollectionOutcomeRow> rows = new ArrayList<>();
+            // The one closed reason word is a constant of this interface, inlined (not a bind) so that the select list and the
+            // group by are the same expression; any other detail value reads as a null reason.
+            String reasonCase = "case when detail->>'reason' = '" + REASON_LOW_SPACE + "' then '" + REASON_LOW_SPACE + "' end";
+            dsl.fetch("select source_key, outcome, " + reasonCase + " as reason, "
+                    + "count(*) as runs, count(distinct device_id) as devices, max(created_at) as newest "
+                    + "from system_log_run where created_at >= {0} group by 1, 2, 3 order by 1, 2, 3", from)
+                    .forEach(r -> rows.add(new CollectionOutcomeRow(r.get("source_key", String.class), r.get("outcome", String.class),
+                            r.get("reason", String.class), r.get("runs", Long.class), r.get("devices", Long.class),
+                            instant(r, "newest"))));
+            Record total = dsl.fetchOne("select count(*) as runs, count(distinct device_id) as devices "
+                    + "from system_log_run where created_at >= {0}", from);
+            Map<String, Long> byOutcome = new LinkedHashMap<>();
+            dsl.fetch("select outcome, count(distinct device_id) as devices from system_log_run where created_at >= {0} "
+                    + "group by outcome order by outcome", from)
+                    .forEach(r -> byOutcome.put(r.get("outcome", String.class), r.get("devices", Long.class)));
+            long notCollected = dsl.fetchOne("select count(distinct device_id) as devices from system_log_run "
+                    + "where created_at >= {0} and outcome not in ('COLLECTED', 'NO_NEW_DATA')", from).get("devices", Long.class);
+            return new CollectionRuns(rows, total.get("runs", Long.class), total.get("devices", Long.class), byOutcome, notCollected);
+        });
+    }
+
     static Instant instant(Record r, String field) {
         OffsetDateTime value = r.get(field, OffsetDateTime.class);
         return value == null ? null : value.toInstant();

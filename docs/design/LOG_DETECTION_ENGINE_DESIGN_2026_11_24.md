@@ -943,6 +943,25 @@ unchanged and are shown in words on the row. The row's "N active" already counts
 moves when the page's templates are re-read after the create. CLI parity: `log-suppress <ruleKey> cohort:<vendor>:<sourceKey>
 <days> <reason> --yes` already creates the same suppression; the CLI has no cohort preview verb, so none gains a source-only form.
 
+**Amendment 2026-12-13 (collection outcomes on the pipeline panel).** `GET /api/v2/log-findings/pipeline` gains one key,
+`collection`, and the Administration panel gains the section "Collection, last 7 days" under the indexer table. It answers why
+no chunks arrive, which the indexer counts alone cannot (§7.4 `NOT_COLLECTED`: the run outcome is not `COLLECTED`). The key is one
+read of `system_log_run` for the runs with `created_at >= now - 7 days` (a run exactly 7 days old is in; `now` is the injected
+clock) and counts collection runs (one source on one device in one job) and distinct devices, not windows or device-days. It
+carries `window_days`, `runs`, `devices`, `not_collected_runs` and `not_collected_devices` (outcome neither `COLLECTED` nor
+`NO_NEW_DATA`), `by_outcome` (every outcome of the closed `system_log_run.outcome` list, 0 shown as 0, with runs, distinct devices
+and a `meaning`), `sources` (per source key: runs, the outcome counts, `newest_run_at` and `newest_run_age_minutes`), a
+`sentence` and a `counts` sentence. Each `meaning` is the wording of DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md §9; the contract's
+free-space guard (§5.1) is the only sentence taken from outside the §9 table. Of the run `detail` only the one closed reason word
+`ARTEFACT_VOLUME_LOW_SPACE` (key `reason`, written by the Check Point and Palo Alto executors) is counted, as `low_space_runs`;
+any other value, any detail text and any device id are never in the answer. A run store that cannot be read gives
+`collection: {"state":"UNKNOWN","sentence":...}` and no number; a readable store with no run in the window gives `runs` 0 and a
+sentence that says none was recorded and why is UNKNOWN, never "healthy". The key is present in every state, including `OFF`
+(collection is phase B and independent of the detection switch), and in the unreadable-index state it is read on its own. A body
+without the key (an older server) prints nothing extra on the panel. The panel shows a non-`COLLECTED`/`NO_NEW_DATA` outcome in
+the warning tone and never green. No migration, no new route, no new setting and no device command; the CLI `log-pipeline`
+prints the body unchanged.
+
 **CLI parity** (phase B §14 rule):
 
 - `log-findings [--device <id>] [--severity <s>]`, `log-finding <id>`;

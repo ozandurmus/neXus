@@ -585,6 +585,37 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
         return new IndexProgress(pending.size(), pendingCount, statuses, sources, indexedAt.get(), bySeverity, devices);
     }
 
+    /** One stored collection run of the fake (the columns {@link #collectionRuns} reads). */
+    record CollectionRun(String deviceId, String sourceKey, String outcome, String reason, Instant createdAt) {
+    }
+
+    /** The collection runs the fake holds, and the failure the next reads throw with (a run store that cannot be read). */
+    final List<CollectionRun> collectionRuns = new ArrayList<>();
+    RuntimeException collectionReadFailure;
+
+    @Override
+    public CollectionRuns collectionRuns(Instant since) {
+        if (collectionReadFailure != null) throw collectionReadFailure;
+        List<CollectionRun> in = collectionRuns.stream().filter(r -> !r.createdAt().isBefore(since)).toList();
+        record Key(String source, String outcome, String reason) {
+        }
+        Map<Key, List<CollectionRun>> grouped = new TreeMap<>(java.util.Comparator.comparing(Key::source).thenComparing(Key::outcome)
+                .thenComparing(k -> k.reason() == null ? "" : k.reason()));
+        for (CollectionRun r : in) {
+            String reason = REASON_LOW_SPACE.equals(r.reason()) ? r.reason() : null;
+            grouped.computeIfAbsent(new Key(r.sourceKey(), r.outcome(), reason), k -> new ArrayList<>()).add(r);
+        }
+        List<CollectionOutcomeRow> rows = new ArrayList<>();
+        grouped.forEach((k, v) -> rows.add(new CollectionOutcomeRow(k.source(), k.outcome(), k.reason(), v.size(),
+                v.stream().map(CollectionRun::deviceId).distinct().count(),
+                v.stream().map(CollectionRun::createdAt).max(Instant::compareTo).orElse(null))));
+        Map<String, Long> byOutcome = new TreeMap<>();
+        in.stream().map(CollectionRun::outcome).distinct().forEach(o -> byOutcome.put(o,
+                in.stream().filter(r -> r.outcome().equals(o)).map(CollectionRun::deviceId).distinct().count()));
+        return new CollectionRuns(rows, in.size(), in.stream().map(CollectionRun::deviceId).distinct().count(), byOutcome,
+                in.stream().filter(r -> !COLLECTION_OK_OUTCOMES.contains(r.outcome())).map(CollectionRun::deviceId).distinct().count());
+    }
+
     /** The newest indexed time the fake reports (the in-memory states carry no clock); null for none. */
     final java.util.concurrent.atomic.AtomicReference<Instant> indexedAt = new java.util.concurrent.atomic.AtomicReference<>();
 }

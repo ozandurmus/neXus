@@ -2,13 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import type { LogPipelineStatus } from "../src/auth/adminApi";
 import {
+  COLLECTION_OK_OUTCOMES,
   STATE_WORDS,
   UNKNOWN_WORD,
+  collectionKnown,
   countOf,
   findingsMeaning,
   newestChunkWord,
+  newestRunWord,
+  outcomeTone,
   severityLine,
   shareWord,
+  sourceOutcomes,
   stateTone,
   statusRowTone,
   unparsedCell,
@@ -86,5 +91,41 @@ describe("logPipelineWords", () => {
   it("uses no word that claims health", () => {
     const all = [...Object.values(STATE_WORDS), UNKNOWN_WORD].join(" ").toLowerCase();
     for (const w of ["healthy", " ok", "safe"]) expect(all).not.toContain(w);
+  });
+});
+
+describe("collection words", () => {
+  it("a non-OK outcome with runs is a warning, never green; OK outcomes and empty outcomes are neutral", () => {
+    expect(COLLECTION_OK_OUTCOMES).toEqual(["COLLECTED", "NO_NEW_DATA"]);
+    expect(outcomeTone("STORAGE_REFUSED", 3)).toBe("warn");
+    expect(outcomeTone("UNKNOWN", 1)).toBe("warn");
+    expect(outcomeTone("ABSENT", 1)).toBe("warn");
+    expect(outcomeTone("STORAGE_REFUSED", 0)).toBe("neutral");
+    expect(outcomeTone("COLLECTED", 9)).toBe("neutral");
+    expect(outcomeTone("NO_NEW_DATA", 9)).toBe("neutral");
+    for (const o of ["COLLECTED", "NO_NEW_DATA", "BACKLOG", "STORAGE_REFUSED", "UNKNOWN"]) expect(outcomeTone(o, 5)).not.toBe("ok");
+  });
+
+  it("writes the newest run as the age of the evidence and no run as UNKNOWN, never 0", () => {
+    expect(newestRunWord(null)).toBe("newest run UNKNOWN");
+    expect(newestRunWord(undefined)).toBe("newest run UNKNOWN");
+    expect(newestRunWord(0)).toBe("newest run less than a minute ago");
+    expect(newestRunWord(45)).toBe("newest run 45 min ago");
+    expect(newestRunWord(180)).toBe("newest run 3 h ago");
+    expect(newestRunWord(3 * 1440)).toBe("newest run 3 days ago");
+  });
+
+  it("collectionKnown is null for a missing key and for the UNKNOWN object", () => {
+    expect(collectionKnown(undefined)).toBeNull();
+    expect(collectionKnown(null)).toBeNull();
+    expect(collectionKnown({ state: "UNKNOWN", sentence: "x" })).toBeNull();
+    const known = {
+      window_days: 7, runs: 0, devices: 0, not_collected_runs: 0, not_collected_devices: 0, by_outcome: [], sources: [], sentence: "s", counts: "c",
+    };
+    expect(collectionKnown(known)).toBe(known);
+  });
+
+  it("lists only the outcomes of a source that hold runs", () => {
+    expect(sourceOutcomes({ outcomes: { COLLECTED: 2, BACKLOG: 0, UNKNOWN: 1 } })).toEqual([["COLLECTED", 2], ["UNKNOWN", 1]]);
   });
 });

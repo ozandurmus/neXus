@@ -260,6 +260,116 @@ class LogPipelineStatusServiceTest {
         assertNull(s.get("chunks"));
     }
 
+    private void run(String device, String source, String outcome, String reason, Instant at) {
+        repo.collectionRuns.add(new InMemoryLogDetectionRepository.CollectionRun(device, source, outcome, reason, at));
+    }
+
+    @Test
+    void theCollectionKeyCountsRunsAndDistinctDevicesPerOutcomeAndSourceInTheLastSevenDays() {
+        Instant recent = NOW.minusSeconds(3 * 3600);
+        run("FW-TANGO-04", "cp_messages", "COLLECTED", null, recent);
+        run("FW-TANGO-04", "pan_system", "NO_NEW_DATA", null, NOW.minusSeconds(60));
+        run("FW-JULIET-06", "cp_messages", "STORAGE_REFUSED", "ARTEFACT_VOLUME_LOW_SPACE", recent);
+        run("FW-JULIET-06", "cp_fwk_elg", "STORAGE_REFUSED", "ARTEFACT_VOLUME_LOW_SPACE", recent.minusSeconds(60));
+        run("FW-BRAVO-02", "cp_messages", "STORAGE_REFUSED", "SOMETHING_ELSE", recent);
+        run("FW-BRAVO-02", "cp_messages", "UNKNOWN", null, NOW.minusSeconds(120));
+        // Boundary: a run exactly seven days old is counted; one a second older is not.
+        run("FW-ALPHA-01", "cp_messages", "ABSENT", null, NOW.minus(java.time.Duration.ofDays(7)));
+        run("FW-ALPHA-01", "cp_messages", "TOO_LARGE", null, NOW.minus(java.time.Duration.ofDays(7)).minusSeconds(1));
+        run("FW-ALPHA-01", "cp_messages", "GAP", null, NOW.minus(java.time.Duration.ofDays(8)));
+
+        Map<String, Object> c = map(service.status().get("collection"));
+        assertEquals(7, c.get("window_days"));
+        assertEquals(7L, c.get("runs"));
+        assertEquals(4L, c.get("devices"));
+        assertEquals(5L, c.get("not_collected_runs"));
+        assertEquals(3L, c.get("not_collected_devices"));
+        Map<String, Map<String, Object>> byOutcome = new java.util.LinkedHashMap<>();
+        list(c.get("by_outcome")).forEach(o -> byOutcome.put((String) o.get("outcome"), o));
+        assertEquals(List.of("COLLECTED", "NO_NEW_DATA", "BACKLOG", "GAP", "ABSENT", "UNSUPPORTED", "TOO_LARGE", "STORAGE_REFUSED",
+                "UNKNOWN"), List.copyOf(byOutcome.keySet()));
+        assertEquals(1L, byOutcome.get("COLLECTED").get("runs"));
+        assertEquals(1L, byOutcome.get("ABSENT").get("runs"), "exactly seven days old is in");
+        assertEquals(0L, byOutcome.get("TOO_LARGE").get("runs"), "a second older is out");
+        assertEquals(0L, byOutcome.get("GAP").get("runs"), "eight days old is out");
+        assertEquals(0L, byOutcome.get("BACKLOG").get("runs"), "0 is shown as 0");
+        assertEquals(0L, byOutcome.get("BACKLOG").get("devices"));
+        assertEquals(3L, byOutcome.get("STORAGE_REFUSED").get("runs"));
+        assertEquals(2L, byOutcome.get("STORAGE_REFUSED").get("devices"));
+        assertEquals(2L, byOutcome.get("STORAGE_REFUSED").get("low_space_runs"), "another reason value is not surfaced");
+        assertEquals("There was nothing new.", byOutcome.get("NO_NEW_DATA").get("meaning"));
+        assertEquals("Last 7 days: 7 collection runs on 4 devices; 5 runs on 3 devices did not end COLLECTED or NO_NEW_DATA, "
+                + "2 of them STORAGE_REFUSED (artefact volume low on space).", c.get("sentence"));
+        assertTrue(((String) c.get("counts")).contains("count collection runs and the distinct devices"), (String) c.get("counts"));
+
+        List<Map<String, Object>> sources = list(c.get("sources"));
+        assertEquals(List.of("cp_fwk_elg", "cp_messages", "pan_system"), sources.stream().map(x -> (String) x.get("source_key")).toList());
+        Map<String, Object> cp = sources.get(1);
+        assertEquals(5L, cp.get("runs"));
+        assertEquals(1L, map(cp.get("outcomes")).get("COLLECTED"));
+        assertEquals(2L, map(cp.get("outcomes")).get("STORAGE_REFUSED"));
+        assertEquals(0L, map(cp.get("outcomes")).get("BACKLOG"));
+        assertEquals(1L, cp.get("low_space_runs"));
+        assertEquals(NOW.minusSeconds(120).toString(), cp.get("newest_run_at"));
+        assertEquals(2L, cp.get("newest_run_age_minutes"));
+        assertEquals(1L, sources.get(2).get("newest_run_age_minutes"));
+        assertFalse(c.toString().contains("FW-"), "no device id in the answer");
+    }
+
+    @Test
+    void noRunInTheWindowIsNoneRecordedNotZeroProblems() {
+        run("FW-TANGO-04", "cp_messages", "COLLECTED", null, NOW.minus(java.time.Duration.ofDays(9)));
+        Map<String, Object> c = map(service.status().get("collection"));
+        assertEquals(0L, c.get("runs"));
+        assertEquals(0L, c.get("devices"));
+        assertEquals(List.of(), list(c.get("sources")));
+        assertTrue(((String) c.get("sentence")).startsWith("No collection run was recorded in the last 7 days"), (String) c.get("sentence"));
+        assertTrue(((String) c.get("sentence")).contains("UNKNOWN"));
+    }
+
+    @Test
+    void anUnreadableRunStoreIsTheUnknownObjectNotZeros() {
+        repo.collectionReadFailure = new IllegalStateException("store unavailable");
+        Map<String, Object> s = service.status();
+        Map<String, Object> c = map(s.get("collection"));
+        assertEquals("UNKNOWN", c.get("state"));
+        assertTrue(((String) c.get("sentence")).startsWith("The collection run records could not be read:"), (String) c.get("sentence"));
+        assertFalse(c.containsKey("runs"), "UNKNOWN is never a number");
+        assertEquals("NO_CHUNKS", s.get("state"), "the indexer keys are unchanged by an unreadable run store");
+    }
+
+    @Test
+    void theCollectionKeyIsPresentWhileTheSwitchIsOffAndWhenTheIndexCannotBeRead() {
+        run("FW-TANGO-04", "cp_messages", "COLLECTED", null, NOW.minusSeconds(60));
+        repo.settings = new Settings(false, null, null, null);
+        Map<String, Object> off = service.status();
+        assertEquals("OFF", off.get("state"));
+        assertEquals(1L, map(off.get("collection")).get("runs"), "collection is independent of the detection switch");
+        InMemoryLogDetectionRepository broken = new InMemoryLogDetectionRepository() {
+            @Override
+            public IndexProgress indexProgress(String rules, String markers) {
+                throw new IllegalStateException("store unavailable");
+            }
+        };
+        broken.collectionRuns.add(new InMemoryLogDetectionRepository.CollectionRun("FW-TANGO-04", "pan_system", "UNKNOWN", null,
+                NOW.minusSeconds(60)));
+        Map<String, Object> s = new LogPipelineStatusService(broken, Clock.fixed(NOW, ZoneOffset.UTC)).status();
+        assertEquals("UNKNOWN", s.get("state"));
+        assertEquals(1L, map(s.get("collection")).get("not_collected_runs"), "collection is tried on its own");
+    }
+
+    @Test
+    void theExistingKeysAreUnchangedByTheCollectionKey() {
+        chunks(10);
+        for (int i = 3; i < 10; i++) indexed("c" + i, "cp_messages", 100, 5, 1);
+        Map<String, Object> s = service.status();
+        assertEquals("INDEXING", s.get("state"));
+        assertEquals(7L, map(s.get("chunks")).get("indexed"));
+        assertEquals("Estimate: about 5 minutes for 3 waiting chunks at 40 chunks per 5-minute pass. It assumes every pass runs and "
+                + "does not count chunks that are collected meanwhile.", map(s.get("estimate")).get("sentence"));
+        assertTrue(s.containsKey("collection"));
+    }
+
     @Test
     void noSentenceClaimsHealthOrSafety() {
         chunks(3);
