@@ -16,7 +16,7 @@ final class LogSuppressionCli {
     private static final Pattern RULE_KEY = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Pattern UUID_FORM = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern COHORT = Pattern.compile("cohort:([a-z][a-z0-9_]{1,47}):([a-z][a-z0-9_]{1,39})");
-    private static final String SUPPRESS_USAGE = "log-suppress <ruleKey> <deviceId[,deviceId...]|cohort:<vendor>:<sourceKey>> <days> <reason> --yes";
+    private static final String SUPPRESS_USAGE = "log-suppress <ruleKey: marker id, template id or card id (card.memory.dimm, card.disk)> <deviceId[,deviceId...]|cohort:<vendor>:<sourceKey>> <days> <reason> --yes";
     private static final String UNSUPPRESS_USAGE = "log-unsuppress <id> <reason> --yes";
 
     private final NexusSessionCli cli;
@@ -26,8 +26,9 @@ final class LogSuppressionCli {
     }
 
     static void printUsage() {
-        System.out.println("  log-suppress <ruleKey> <deviceId[,deviceId...]> <days> <reason> --yes   security_admin: hold a rule (marker id or template id) on 1-20 devices for 1-90 days (audited;");
-        System.out.println("                                                 findings are still created and counted, listed under state=SUPPRESSED; a marker with severity weight 1.0 cannot be suppressed)");
+        System.out.println("  log-suppress <ruleKey> <deviceId[,deviceId...]> <days> <reason> --yes   security_admin: hold a rule (marker id, template id or card id: card.memory.dimm, card.disk) on 1-20 devices for 1-90 days (audited;");
+        System.out.println("                                                 findings are still created and counted, listed under state=SUPPRESSED; a marker with severity weight 1.0 cannot be suppressed;");
+        System.out.println("                                                 a suppressed card is still derived and counted and reads SUPPRESSED; a card raised by a weight 1.0 marker is never suppressed; another card.* id is refused)");
         System.out.println("  log-suppress <ruleKey> cohort:<vendor>:<sourceKey> <days> <reason> --yes   the same for the cohort: every device of one vendor word (e.g. check_point) and one log source key");
         System.out.println("                                                 (e.g. cp_messages), devices that join later included; refused when no stored device of that vendor has coverage of that source");
         System.out.println("  log-suppressions [--expired]                   active suppressions; with --expired also the expired and revoked ones");

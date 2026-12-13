@@ -195,14 +195,31 @@ public final class LogFindingReadService {
     }
 
     /** {@code cards}: additive; {@code cards_complete} is false when the read of the rows reached its bound. */
-    private static void putCards(Map<String, Object> body, List<FindingRow> rows, boolean complete, LogScenarioCards.RebootLookup boots,
+    private void putCards(Map<String, Object> body, List<FindingRow> rows, boolean complete, LogScenarioCards.RebootLookup boots,
             LogScenarioCards.PeerLookup peers, LogScenarioCards.Thresholds thresholds) {
         List<Map<String, Object>> cards = new ArrayList<>();
-        for (LogScenarioCards.Card c : LogScenarioCards.derive(rows, new LogScenarioCards.Lookups(boots, peers), thresholds)) cards.add(c.toMap());
+        for (LogScenarioCards.Card c : withCardSuppressions(
+                LogScenarioCards.derive(rows, new LogScenarioCards.Lookups(boots, peers), thresholds), rows)) cards.add(c.toMap());
         body.put("cards", cards);
         body.put("cards_complete", complete);
         body.put("cards_counts", "scenario cards derived from the stored layer A findings of the same device-day; a card names the findings it reads"
                 + (complete ? "" : "; the findings read reached its bound, so a card may be missing or its counts partial"));
+    }
+
+    /**
+     * The cards as the active suppressions of a card id hold them (design 7.3, {@link LogCardSuppressions}): the same date and
+     * scope rules as a finding suppression, one list read and at most one vendor read per device. A failed read leaves every card
+     * as derived: a card is never hidden by a suppression that could not be read.
+     */
+    private List<LogScenarioCards.Card> withCardSuppressions(List<LogScenarioCards.Card> cards, List<FindingRow> rows) {
+        if (suppressions == null || cards.isEmpty()) return cards;
+        try {
+            Instant now = clock.instant();
+            return LogCardSuppressions.apply(cards, rows, suppressions.list(false, now), d -> suppressions.deviceVendor(d).orElse(null), now);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log card suppression read failed cause={0}", e.getClass().getSimpleName());
+            return cards;
+        }
     }
 
     /** Reboots per device-day from the stored kern.boot anchors, read once per device; a failed read is "not read". */

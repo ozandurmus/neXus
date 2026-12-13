@@ -365,4 +365,41 @@ class LogCriticalFindingNotifierTest {
         assertEquals(null, LogCriticalFindingNotifier.Notice.parse("not a notice"));
         assertEquals(null, LogCriticalFindingNotifier.Notice.parse(null));
     }
+
+    @Test
+    void aCardHeldBySuppressionOfItsCardIdIsNotAnnouncedAndACardRaisedByAWeightOneMarkerStillIs() {
+        FindingRow io = new FindingRow("f-io", "dev-1", "messages", "layer-a", "v1", "MARKER", "io.error", "", DAY,
+                LocalDateTime.parse("2026-12-05T01:00"), LocalDateTime.parse("2026-12-05T03:00"), "ATTENTION", "WEIGHT_0_8", 0.8, "PROVISIONAL",
+                9, 4, 0, 0, 0, 0, 0, false, false, List.of(), "0123456789abcdef", "EVALUATED", List.of(), "mask-1", "markers-1",
+                "config-1", "OPEN", null, null, NOW, NOW);
+        FindingRow ro = finding("f-ro", "dev-2", "fs.readonly", 1, "2026-12-05T01:00", "2026-12-05T03:00");
+        Card held = new Card("card.disk", "Disk", "dev-1", DAY, "CRITICAL", "FS_READONLY", "MEASURED", List.of(), List.of(), null, List.of("f-io"),
+                LogScenarioCards.RAISED, null, "OPEN", List.of("f-io"), null, false);
+        Card weightOne = new Card("card.disk", "Disk", "dev-2", DAY, "CRITICAL", "FS_READONLY", "MEASURED", List.of(), List.of(), null, List.of("f-ro"),
+                LogScenarioCards.RAISED, null, "OPEN", List.of("f-ro"), null, false);
+        com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository suppressions =
+                mock(com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository.class);
+        com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository.SuppressionRow rule =
+                new com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository.SuppressionRow(
+                        "00000000-0000-0000-0000-000000000001", "MARKER", "card.disk", List.of("dev-1", "dev-2"), "known noisy disk", "actor-synthetic",
+                        NOW.minusSeconds(60), NOW.plusSeconds(3600), null, null, null);
+        when(suppressions.list(org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(List.of(rule));
+
+        LogDetectionRepository repository = mock(LogDetectionRepository.class);
+        TransactionBoundary tx = mock(TransactionBoundary.class);
+        when(repository.settings()).thenReturn(logSettings(true, true, null));
+        when(repository.findingsOfMarkers(any(), any(), anyInt(), anyInt())).thenReturn(List.of(io, ro));
+        assertEquals(0, notifier(repository, tx, List.of(held)).withSuppressions(suppressions).run(NOW));
+        verify(tx, never()).inTransaction(any());
+
+        // the same pass without the suppression store reads the card as OPEN and goes on to announce it
+        LogCriticalFindingNotifier unwired = notifier(repository, tx, List.of(held));
+        unwired.run(NOW);
+        verify(tx).inTransaction(any());
+
+        // a card a weight 1.0 marker raised is never held by the card suppression: the pass goes on to announce it
+        org.mockito.Mockito.clearInvocations(tx);
+        notifier(repository, tx, List.of(weightOne)).withSuppressions(suppressions).run(NOW);
+        verify(tx).inTransaction(any());
+    }
 }

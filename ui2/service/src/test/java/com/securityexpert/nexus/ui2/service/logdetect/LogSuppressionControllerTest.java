@@ -159,6 +159,29 @@ class LogSuppressionControllerTest {
     }
 
     @Test
+    void aCardIdIsSuppressedBySecurityAdminOnlyAndAnUnderivedCardIsRefusedWithAClosedCode() {
+        Map<String, Object> card = body();
+        card.put("rule_key", "card.memory.dimm");
+        var created = controller(true).create(card, request(false, true));
+        assertEquals(200, created.getStatusCode().value());
+        @SuppressWarnings("unchecked")
+        var s = (Map<String, Object>) created.getBody().get("suppression");
+        assertEquals("card.memory.dimm", s.get("rule_key"));
+        assertEquals("MARKER", s.get("rule_kind"));
+        assertEquals(1, store.rows.size());
+        Map<String, Object> underived = body();
+        underived.put("rule_key", "card.reboot.unexpected");
+        var refused = controller(true).create(underived, request(false, true));
+        assertEquals(400, refused.getStatusCode().value());
+        assertEquals("CARD_NOT_DERIVED", refused.getBody().get("code"));
+        assertFalse(refused.getBody().toString().contains("card.reboot.unexpected"));
+        // a session without the action, and aiview, never suppress a card either
+        assertEquals(403, controller(false).create(card, request(false, true)).getStatusCode().value());
+        assertEquals(403, controller(true).create(card, request(true, true)).getStatusCode().value());
+        assertEquals(1, store.rows.size());
+    }
+
+    @Test
     void theListSaysWhetherThisSessionMayWrite() {
         assertEquals(true, controller(true).list(null, null, null, request(false, true)).getBody().get("may_write"));
         assertEquals(false, controller(false).list(null, null, null, request(false, true)).getBody().get("may_write"), "a session without the action");

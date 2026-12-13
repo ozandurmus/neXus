@@ -639,6 +639,15 @@ export interface LogScenarioCard {
   readonly finding_ids: readonly string[];
   readonly review_state: string;
   readonly reason: string | null;
+  /**
+   * The suppression of the card id that holds a SUPPRESSED card (design section 7.3; the object a suppressed finding carries);
+   * null on every other card. Absent from a server that predates card suppression.
+   */
+  readonly suppression?: LogFindingSuppressionRef | null;
+  /** True when a suppression names this card but a severity-weight-1.0 marker raised it: it keeps its findings' review state. */
+  readonly suppression_not_applied?: boolean;
+  /** The server's sentence for `suppression_not_applied`; null otherwise. */
+  readonly suppression_note?: string | null;
 }
 
 export interface LogFindingsAnswer extends LogFindingEnvelope {

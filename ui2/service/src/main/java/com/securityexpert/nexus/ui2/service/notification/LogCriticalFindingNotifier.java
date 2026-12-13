@@ -27,6 +27,8 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
+import com.securityexpert.nexus.ui2.service.logdetect.LogCardSuppressions;
 import com.securityexpert.nexus.ui2.service.logdetect.LogScenarioCards;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -118,6 +120,8 @@ public class LogCriticalFindingNotifier {
     private final int lookbackDays;
     private final BiFunction<List<FindingRow>, LogScenarioCards.Thresholds, List<LogScenarioCards.Card>> deriver;
     private NotificationForwarder.SyslogSink syslog = SyslogSender::send;
+    /** The suppressions a card id can be held by (design 7.3); null where none is wired (no card is then read as suppressed). */
+    private LogSuppressionRepository suppressions;
 
     @Autowired
     public LogCriticalFindingNotifier(NotificationSettingsStore settingsStore, TransactionBoundary transactionBoundary,
@@ -150,6 +154,13 @@ public class LogCriticalFindingNotifier {
                 (BiFunction<List<FindingRow>, LogScenarioCards.Thresholds, List<LogScenarioCards.Card>>) (rows, thresholds) -> fixedDeriver.apply(rows));
     }
 
+    /** Wires the suppression store: a card held by an active suppression of its card id reads SUPPRESSED and is not announced. */
+    @Autowired(required = false)
+    public LogCriticalFindingNotifier withSuppressions(LogSuppressionRepository repositoryOrNull) {
+        this.suppressions = repositoryOrNull;
+        return this;
+    }
+
     LogCriticalFindingNotifier withSyslog(NotificationForwarder.SyslogSink sink) {
         this.syslog = Objects.requireNonNull(sink, "sink");
         return this;
@@ -173,7 +184,12 @@ public class LogCriticalFindingNotifier {
         }
         NotificationSettings settings = settingsStore.read();
         List<FindingRow> stored = storedFindings(now);
-        List<LogScenarioCards.Card> cards = announceable(deriver.apply(stored, LogScenarioCards.Thresholds.of(logSettings.tuning())));
+        List<LogScenarioCards.Card> derived = deriver.apply(stored, LogScenarioCards.Thresholds.of(logSettings.tuning()));
+        // A card held by a suppression of its card id is not announced, as a card of suppressed findings is not. A failed read
+        // of the suppressions ends the pass: nothing is recorded, and the next tick reads again.
+        List<LogScenarioCards.Card> cards = announceable(suppressions == null ? derived
+                : LogCardSuppressions.apply(derived, stored, suppressions.list(false, now),
+                        d -> suppressions.deviceVendor(d).orElse(null), now));
         if (cards.isEmpty()) {
             return 0;
         }
