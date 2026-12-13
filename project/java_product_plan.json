@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "zone_matrix_delivery__report_not_applicable_count": "java_feature",
     "change_tracking__home_unknown_actor_row_exact_count": "java_feature",
     "log_detection_engine_design_open_questions__catalog_diff_lists": "java_feature",
     "log_detection_p1_shadow_validation__baseline_version_day": "java_feature",

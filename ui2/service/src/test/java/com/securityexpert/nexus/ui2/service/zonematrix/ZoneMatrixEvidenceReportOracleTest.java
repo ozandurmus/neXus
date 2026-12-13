@@ -416,7 +416,8 @@ class ZoneMatrixEvidenceReportOracleTest {
                 chance(r, 30) ? List.of() : List.of("FW-TANGO-04-A", "FW-TANGO-04-B"),
                 chance(r, 20) ? null : tick(r.nextInt(40)), chance(r, 30) ? null : tick(r.nextInt(40)), s,
                 chance(r, 25) ? null : 1 + r.nextInt(9),
-                pick(r, java.util.Arrays.asList("COMPLETE", "INCOMPLETE", null, "complete", " COMPLETE", "PARTIAL", "")), items);
+                pick(r, java.util.Arrays.asList("COMPLETE", "INCOMPLETE", null, "complete", " COMPLETE", "PARTIAL", "")), items,
+                chance(r, 30) ? null : r.nextInt(50));
     }
 
     // ------------------------------------------------------------------ the independent models
@@ -982,6 +983,8 @@ class ZoneMatrixEvidenceReportOracleTest {
                             () -> "coverage items without items for coverage '" + p.coverage() + "': " + items);
                 }
                 check(g, "P6", row.get(col(policies, "policy")).text().equals(orUnknown(p.policy())), () -> "policy name");
+                check(g, "P6", row.get(col(policies, "notApplicable")).text().equals(p.notApplicable() == null ? "UNKNOWN" : p.notApplicable().toString()),
+                        () -> "set-aside count '" + p.notApplicable() + "' printed as '" + row.get(col(policies, "notApplicable")).text() + "'");
             }
 
             // zone definition gaps: an unknown total is never printed as complete
@@ -998,6 +1001,14 @@ class ZoneMatrixEvidenceReportOracleTest {
                 check(g, "P6", gapNote.contains(in.zoneDefinitionGaps().size() + " zone definition gaps."), () -> "complete gap evidence, note: " + gapNote);
                 check(g, "P6", gaps.rows().size() == in.zoneDefinitionGaps().size(), () -> "gap rows");
             }
+
+            // set-aside total: the sum of the stored numbers, and the policies without one counted as UNKNOWN
+            long naTotal = in.policies().stream().filter(p -> p.notApplicable() != null).mapToLong(PolicyScope::notApplicable).sum();
+            long naKnown = in.policies().stream().filter(p -> p.notApplicable() != null).count();
+            long naUnknown = in.policies().size() - naKnown;
+            String naLine = "Rules set aside (not applicable): " + naTotal + " across " + naKnown + (naKnown == 1 ? " policy" : " policies")
+                    + "; " + naUnknown + (naUnknown == 1 ? " policy" : " policies") + " UNKNOWN";
+            check(g, "P6", section(b, "summary").notes().contains(naLine), () -> "set-aside summary line: " + section(b, "summary").notes());
 
             // headline text
             Summary s = in.summary();
