@@ -565,6 +565,102 @@ class LogFindingReadServiceTest {
         }
     }
 
+    // ------------------------------------------------------------ overflow counts (design 7.2, alert budget)
+
+    private void severities(String device, int critical, int attention, int unknown, int info) {
+        int i = 0;
+        for (String[] spec : new String[][] {{"CRITICAL", "" + critical}, {"ATTENTION", "" + attention}, {"UNKNOWN", "" + unknown}, {"INFO", "" + info}}) {
+            for (int n = 0; n < Integer.parseInt(spec[1]); n++) {
+                String id = String.format("%032x", ++i + device.hashCode() * 1000L + 0x1000000L).substring(0, 32);
+                repo.findings.put(id, finding(id, device, "m" + i, spec[0], "OPEN"));
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> overflowOf(Map<String, Object> body) {
+        return (Map<String, Object>) body.get("overflow_by_severity");
+    }
+
+    @Test
+    void aListUnderTheBoundLeftNothingOutAndRunsNoCountQuery() {
+        severities("FW-TANGO-04", 1, 2, 0, 0);
+        var body = service.findings("FW-TANGO-04", null, null, 7, 10).body();
+        assertEquals(false, body.get("truncated"));
+        assertEquals(3, body.get("total_matching"));
+        assertEquals(0, body.get("overflow_total"));
+        assertEquals(Map.of(), overflowOf(body));
+        assertEquals(0, repo.findingCountCalls);
+        assertTrue(body.get("overflow_counts").toString().contains("beyond the read limit"));
+    }
+
+    @Test
+    void aListOverTheBoundCountsWhatItLeftOutPerSeverityInListOrder() {
+        severities("FW-TANGO-04", 1, 6, 2, 3);
+        var body = service.findings("FW-TANGO-04", null, null, 7, 4).body();
+        // the 4 returned rows are the most severe: 1 CRITICAL then 3 ATTENTION
+        assertEquals(4, ((List<?>) body.get("findings")).size());
+        assertEquals(true, body.get("truncated"));
+        assertEquals(12, body.get("total_matching"));
+        assertEquals(8, body.get("overflow_total"));
+        assertEquals(List.of("ATTENTION", "UNKNOWN", "INFO"), List.copyOf(overflowOf(body).keySet()));
+        assertEquals(Map.of("ATTENTION", 3, "UNKNOWN", 2, "INFO", 3), overflowOf(body));
+        assertEquals(1, repo.findingCountCalls);
+    }
+
+    @Test
+    void aLeftOutCriticalIsCountedAmongTheOverflow() {
+        severities("FW-TANGO-04", 3, 2, 0, 0);
+        var body = service.findings("FW-TANGO-04", null, null, 7, 2).body();
+        assertEquals(Map.of("CRITICAL", 1, "ATTENTION", 2), overflowOf(body));
+        assertEquals(List.of("CRITICAL", "ATTENTION"), List.copyOf(overflowOf(body).keySet()));
+    }
+
+    @Test
+    void aListThatExactlyFillsTheBoundIsNotTruncated() {
+        severities("FW-TANGO-04", 1, 3, 0, 0);
+        var body = service.findings("FW-TANGO-04", null, null, 7, 4).body();
+        assertEquals(4, ((List<?>) body.get("findings")).size());
+        assertEquals(false, body.get("truncated"));
+        assertEquals(0, body.get("overflow_total"));
+        assertEquals(Map.of(), overflowOf(body));
+        assertEquals(4, body.get("total_matching"));
+        assertEquals(1, repo.findingCountCalls, "the bound was reached, so the count decided it");
+    }
+
+    @Test
+    void theCountFollowsTheSeverityStateDeviceAndDayFilters() {
+        severities("FW-TANGO-04", 0, 5, 0, 2);
+        severities("FW-JULIET-06", 0, 9, 0, 0);
+        String closed = "c".repeat(32);
+        repo.findings.put(closed, finding(closed, "FW-TANGO-04", "hw.mce", "ATTENTION", "CLOSED"));
+        String old = "d".repeat(32);
+        repo.findings.put(old, finding(old, "FW-TANGO-04", "hw.old", "ATTENTION", "OPEN", DAY.minusDays(40)));
+        var sev = service.findings("FW-TANGO-04", "ATTENTION", null, 7, 2).body();
+        assertEquals(Map.of("ATTENTION", 4), overflowOf(sev), "the INFO rows, the other device, and the old day are not counted");
+        assertEquals(5 + 1, sev.get("total_matching"), "5 open + 1 closed ATTENTION of the device in the window");
+        var open = service.findings("FW-TANGO-04", null, "OPEN", 7, 2).body();
+        assertEquals(7, open.get("total_matching"));
+        assertEquals(Map.of("ATTENTION", 3, "INFO", 2), overflowOf(open));
+        var wide = service.findings("FW-TANGO-04", "ATTENTION", "OPEN", 180, 2).body();
+        assertEquals(6, wide.get("total_matching"), "the day window is part of the count");
+        var all = service.findings(null, "ATTENTION", "OPEN", 7, 2).body();
+        assertEquals(14, all.get("total_matching"), "no device filter counts every device");
+    }
+
+    @Test
+    void anUnreadableCountIsUnknownKeepsTheBoundFlagAndStillAnswersTheList() {
+        severities("FW-TANGO-04", 0, 3, 0, 0);
+        repo.findingCountFailure = new IllegalStateException("synthetic");
+        var body = service.findings("FW-TANGO-04", null, null, 7, 2).body();
+        assertEquals(2, ((List<?>) body.get("findings")).size());
+        assertEquals(true, body.get("truncated"));
+        assertTrue(body.containsKey("overflow_total") && body.get("overflow_total") == null);
+        assertTrue(body.containsKey("overflow_by_severity") && body.get("overflow_by_severity") == null);
+        assertEquals("UNKNOWN: the count of the findings left out could not be read", body.get("overflow_counts"));
+        assertFalse(body.containsKey("total_matching"));
+    }
+
     // ------------------------------------------------------------ layer C cards (design section 5)
 
     @Test

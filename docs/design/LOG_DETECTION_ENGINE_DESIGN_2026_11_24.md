@@ -642,6 +642,19 @@ The budget is a **tuning target and a release gate**, not a runtime filter. If f
 or configuration version tightens thresholds. At runtime nothing is dropped to meet a number: overflow stays listed
 and is counted ("+12 more ATTENTION").
 
+**Amendment 2026-12-13 (overflow counts).** The device Log findings list counts what its read limit left out. When the read
+reaches its bound (default 200, at most 500), the service runs one grouped count of the same filters (device, severity,
+effective review state, window) and the answer carries `total_matching`, `overflow_total` and `overflow_by_severity` (the
+findings NOT returned, per severity in the order CRITICAL, ATTENTION, UNKNOWN, INFO, only severities above 0). `truncated` is now
+exact: true only when more findings match than were returned, so a list that exactly fills the bound is not truncated. A read
+that did not reach its bound answers `overflow_total` 0 and an empty object and runs no count. The panel prints "+12 more
+ATTENTION" (the server's words and order) under the truncation caption and words a CRITICAL among the left-out findings so it
+cannot be read as the quiet case; the CSV of the list records the left-out total in `findings_left_out` next to `list_capped`.
+A count that cannot be read is UNKNOWN, never 0: `overflow_total` and `overflow_by_severity` are null, `truncated` keeps its
+bound-reached meaning, the answer says "UNKNOWN: the count of the findings left out could not be read", the panel says the
+count is UNKNOWN, and the list itself is still answered. The scenario cards still read the stored rows of the device-day
+as before (their own `cards_complete` flag), and the CLI `log-findings` prints the answer unchanged.
+
 ### 7.3 Acknowledgement and suppression
 
 - **Acknowledge** (`operation_admin`, `security_admin`): one finding, with a note. It clears the chip. The finding is

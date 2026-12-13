@@ -514,6 +514,13 @@ public interface LogDetectionRepository {
 
     List<FindingRow> findings(FindingQuery query);
 
+    /**
+     * The number of stored findings per severity that {@link #findings(FindingQuery)} selects for the same filters (device,
+     * severity, effective review state, since day), ignoring {@code limit} and {@code offset}: one grouped read, no row is read.
+     * Only severities with at least one finding are keys. Counts only; no identity, no text.
+     */
+    Map<String, Integer> findingSeverityCounts(FindingQuery query);
+
     List<CoverageRow> coverage(String deviceId, LocalDate sinceDay);
 
     /**

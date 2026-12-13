@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipCaption, chipCoverageText, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
+  chipCaption, chipCoverageText, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
@@ -507,5 +507,25 @@ describe("incident groups (design 3.4 rule 2, section 9)", () => {
     expect(worstIncidentSeverity([at("a", { severity: "UNKNOWN" }), at("b", { severity: "ATTENTION" })])).toBe("ATTENTION");
     expect(worstIncidentSeverity([])).toBe("UNKNOWN");
     expect(incidentHeader([at("a", { window_start: "" }), at("b", { window_end: "x" })])).toContain("window UNKNOWN");
+  });
+});
+
+describe("findings overflow (design 7.2, alert budget)", () => {
+  it("words the left-out findings per severity in the server's order and flags a CRITICAL", () => {
+    expect(findingsOverflow({ truncated: true, overflow_total: 14, overflow_by_severity: { CRITICAL: 2, ATTENTION: 12 } }))
+      .toEqual({ text: "+2 more CRITICAL, +12 more ATTENTION", critical: true, unknown: false });
+    expect(findingsOverflow({ truncated: true, overflow_total: 12, overflow_by_severity: { ATTENTION: 12 } })?.critical).toBe(false);
+  });
+
+  it("says nothing for a complete list", () => {
+    expect(findingsOverflow({ truncated: false, overflow_total: 0, overflow_by_severity: {} })).toBeNull();
+    expect(findingsOverflow({ truncated: false })).toBeNull();
+  });
+
+  it("gives a bare total as UNKNOWN by severity and an unreadable count as UNKNOWN, never a number", () => {
+    expect(findingsOverflow({ truncated: true, overflow_total: 7 })?.text).toBe("+7 more findings (UNKNOWN by severity)");
+    for (const a of [{ truncated: true, overflow_total: null, overflow_by_severity: null }, { truncated: true }]) {
+      expect(findingsOverflow(a)).toEqual({ text: "the count of the findings left out is UNKNOWN", critical: false, unknown: true });
+    }
   });
 });

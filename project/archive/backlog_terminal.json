@@ -342,6 +342,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 13",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__overflow_counts",
+      "category": "engineering",
+      "title": "Device log findings list: what the read limit left out is counted by severity, never only flagged as truncated",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.2",
+      "note": ""
     }
   ]
 }

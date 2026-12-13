@@ -222,6 +222,7 @@
     "system_log_device_health__thresholds_setting": "java_feature",
     "log_detection_engine_design_open_questions__retention_days_settings": "java_feature",
     "log_detection_engine_design_open_questions__fleet_suppress_devices": "java_feature",
+    "log_detection_engine_design_open_questions__overflow_counts": "java_feature",
     "log_detection_engine_design_open_questions__rare_template_suppress": "java_feature",
     "log_detection_engine_design_open_questions__catalog_linked_cards": "java_feature",
     "failover_controlled_execution__ha_pair_detail_state": "java_feature",
