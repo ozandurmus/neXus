@@ -551,6 +551,23 @@ can test layers A and C only. That is reported as such.
    A miss means changing thresholds or classes in a new catalog or configuration version, then running a new
    backtest. The backtest is never edited after the fact.
 
+**Amendment 2026-12-13 (backtest layer C).** The Replay check counts the layer C scenario cards of the replay window instead of
+saying "not replayed (out of scope)". Layer A is stored per day and is not replayed, so layer C is **derived from the stored
+layer A input findings** (`LogScenarioCards.INPUT_MARKERS`) of `window_from` to `window_to`, exactly as the shipped card volume
+(`LogCardVolume`) derives it: no reboot or peer lookup, the card suppressions applied, and only RAISED cards of ATTENTION or
+CRITICAL severity that are not SUPPRESSED are counted. There is no look-ahead issue, because a card reads only the stored layer A
+rows of its own device-day. Each vendor block carries `layer_c`: `device_days_counted`, `device_days_unknown`, the
+`per_device_day` and `per_device_week` distributions (median, p90, p95 and maximum like layers A and B) and `by_card` (card id,
+name, severity, cards). A card is counted under the vendor of the source of its input rows (a card whose rows span two vendors,
+which cannot occur today, is counted under OTHER), and only on an evaluated device-day whose layer A coverage is known and only in
+a fully evaluated week, the rule layer A already follows. Each `fleet_days` row carries `layer_c_cards` (null for an incomplete
+day, never 0). The stored rows are read in bounded pages: a read that reached the page bound answers `state: "PARTIAL"` and the
+`counts` sentence says the figures are "at least"; a read that failed answers `state: "UNKNOWN"` with null figures, never 0; a
+vendor with no evaluated device-day has no layer C block. Cards are not findings: the alert budget counters, `within_budget` and
+`fleet_days_over_budget` count layers A and B only and are unchanged by this amendment. The Replay check card prints one line per
+vendor: "Layer C cards (derived from stored layer A rows): median M, p90 P, maximum X per device-day; by card: ...", worded "at
+least" for PARTIAL and UNKNOWN for UNKNOWN. This closes the card-volume part of §10 row P3 for the replay.
+
 ### 6.3 Determinism and reproducibility
 
 Same chunks + same masking rule set + same catalog version + same configuration version gives the same evidence rows
@@ -834,6 +851,8 @@ there is nothing to show. The rows below are illustrative, not measured; only th
 ```
 
 **Amendment 2026-12-13 (chip coverage caption).** The coverage sentence is printed on the row under the chip, not only in the hover title: "N of M windows evaluated" for no findings, with ", K UNKNOWN (gap / not collected / ...)" and ", K learning" when coverage is incomplete or still forming, the reason word for an UNKNOWN device, "coverage UNKNOWN" when the payload carries none, and for a finding chip only when the coverage is incomplete; the title keeps the full sentence.
+
+**Amendment 2026-12-13 (history days).** A young device says how far it is from a full baseline (§12 question 1). The coverage summary of the chip and of the device coverage answer (the device summary and each per-source summary) carries `history_days_least`: the smallest `history_days` among the newest recorded window of each source whose newest window is NOT_EVALUABLE with the reason `HISTORY_UNDER_7_DAYS` or BASELINE_LEARNING, with `history_days_counts` saying that it counts the days with an indexed chunk of the least-covered learning source, all time. It is null when no source is in either state (no history word is needed) and null, with the sentence saying so, when the history of a learning window is not a readable non-negative number; an older server does not carry the key and prints no history words, never "0 days". The words are "learning (history 4 of 7 days)" while the history is under 7 days (the windows are not evaluated by a baseline yet) and "learning (history 9 of 14 days)" for 7 to 13 days: the chip caption prints them after ", K learning" (the reason words are shortened to one before the history words are dropped), the coverage line of the panel header and the chip title carry them too, and a device with no learning window prints exactly what it printed before. A finding whose `counts.history_days` is under 14 shows the label "history N days" next to its other labels; a finding without the number shows none. A young device is never worded as healthy: the chip state, tone and the totals are unchanged and its UNKNOWN windows stay UNKNOWN.
 
 **Amendment 2026-12-13 (incident header).** The device Log findings panel groups the findings it lists by the stored incident group (§3.4 rule 2, §7.2: `log_finding.incident_group`, the gap being the `incident_gap_minutes` setting) and draws one header above the cards of a group: "Incident: N findings, <earliest window start> to <latest window end> (device-local), worst severity <word>". N counts the findings shown in the list now, so a finding hidden by the suppressed toggle or the selector is not counted and the header never claims to be the whole incident. A group is the exact stored id; a finding with an empty or missing id (an older server) is its own group of one, a group of one has no header and renders as before, and two different ids are never merged (the layer A and layer B groups of one device carry different ids and stay two groups). The id itself is never printed. The CSV export, the timeline, the chip, the counts line and the selector are unchanged.
 

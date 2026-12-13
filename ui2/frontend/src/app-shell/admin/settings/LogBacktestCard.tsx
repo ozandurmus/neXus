@@ -17,7 +17,7 @@ import { RestrictedPanel, StatePanel, isRestricted } from "../../../ui-kit/State
 import { MONO, m3 } from "../../../theme/m3Theme";
 import { BACKTEST_DEFAULT_DAYS, BACKTEST_MAX_DAYS, getLogBacktest, type BacktestVendor, type LogBacktestAnswer } from "./logBacktestApi";
 import {
-  DIFFERENT_EVIDENCE_SENTENCE, UNKNOWN_WORD, budgetVerdict, capped, distText, hasDifference, parseDays, truncationSentence, vendorLabel,
+  DIFFERENT_EVIDENCE_SENTENCE, UNKNOWN_WORD, budgetVerdict, capped, distText, hasDifference, layerCLine, parseDays, truncationSentence, vendorLabel,
 } from "./logBacktestModel";
 
 const FLEET_DAY_ROWS = 10;
@@ -36,7 +36,8 @@ function Distributions({ vendors }: { readonly vendors: readonly BacktestVendor[
       <Typography variant="subtitle2">Findings per device-day and per device-week</Typography>
       <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
         A device-day is one device and one source on one day with stored evidence counts. A device-week is a device with at least one
-        replayed device-day in a 7-day week that was fully replayed. Layer B is replayed; layer A is stored, not replayed.
+        replayed device-day in a 7-day week that was fully replayed. Layer B is replayed; layer A is stored, not replayed; layer C
+        cards are derived from the stored layer A rows and are not findings.
       </Typography>
       <Table size="small" data-testid="backtest-distribution">
         <TableHead>
@@ -80,6 +81,14 @@ function Distributions({ vendors }: { readonly vendors: readonly BacktestVendor[
           })}
         </TableBody>
       </Table>
+      {vendors.map((v) => {
+        const line = layerCLine(v.layer_c);
+        return line ? (
+          <Typography key={`${v.vendor}-c`} variant="body2" data-testid={`backtest-layer-c-${v.vendor}`}>
+            {`${vendorLabel(v.vendor)}: ${line}`}
+          </Typography>
+        ) : null;
+      })}
     </Stack>
   );
 }
@@ -143,6 +152,7 @@ function Budget({ answer }: { readonly answer: LogBacktestAnswer }) {
   const verdict = budgetVerdict(answer);
   const days = answer.fleet_days ?? [];
   const shownDays = days.slice(-FLEET_DAY_ROWS);
+  const withCards = shownDays.some((d) => d.layer_c_cards !== undefined);
   return (
     <Stack spacing={0.75} data-testid="backtest-budget">
       <Typography variant="subtitle2">{`Alert budget (${b.status})`}</Typography>
@@ -175,6 +185,7 @@ function Budget({ answer }: { readonly answer: LogBacktestAnswer }) {
               <TableCell align="right">Layer B replayed (all severities)</TableCell>
               <TableCell align="right">Layer A stored (all severities)</TableCell>
               <TableCell align="right">ATTENTION or higher (A and B)</TableCell>
+              {withCards && <TableCell align="right">Layer C cards (derived, not in the budget)</TableCell>}
             </TableRow>
           </TableHead>
           <TableBody>
@@ -184,6 +195,11 @@ function Budget({ answer }: { readonly answer: LogBacktestAnswer }) {
                 <TableCell align="right" sx={{ fontFamily: MONO }}>{d.complete ? d.layer_b_replayed : UNKNOWN_WORD}</TableCell>
                 <TableCell align="right" sx={{ fontFamily: MONO }}>{d.complete ? d.layer_a_stored : UNKNOWN_WORD}</TableCell>
                 <TableCell align="right" sx={{ fontFamily: MONO }}>{d.complete ? d.attention_or_higher : UNKNOWN_WORD}</TableCell>
+                {withCards && (
+                  <TableCell align="right" sx={{ fontFamily: MONO }} data-testid={`backtest-day-c-${d.day}`}>
+                    {d.complete && d.layer_c_cards !== null && d.layer_c_cards !== undefined ? d.layer_c_cards : UNKNOWN_WORD}
+                  </TableCell>
+                )}
               </TableRow>
             ))}
           </TableBody>

@@ -187,15 +187,51 @@ class PolicyHygieneScheduleStateTest {
         var service = service(NOW);
         var row = byNumber(csv(service, panSnapshot(), masked)).get(number);
         assertNotNull(row, "csv row of rule " + number);
-        assertEquals(13, row.size());
+        assertEquals(17, row.size());
         return row.subList(11, 13);
     }
-    @Test void theCsvHeaderKeepsTheOldColumnsAndAppendsTwo() {
+    /** The four judgement cells: days left, time zone known, evaluated at, recurring. */
+    private List<String> judgementCells(String number, boolean masked) {
+        var row = byNumber(csv(service(NOW), panSnapshot(), masked)).get(number);
+        assertNotNull(row, "csv row of rule " + number);
+        return row.subList(13, 17);
+    }
+    @Test void theCsvHeaderKeepsTheOldColumnsAndAppendsSix() {
         for (boolean masked : new boolean[] {false, true}) {
             var rows = csv(service(NOW), panSnapshot(), masked);
-            assertEquals(OLD_HEADER + ",Schedule end,Schedule state", String.join(",", rows.get(0)));
-            assertTrue(rows.stream().allMatch(r -> r.size() == 13));
+            assertEquals(OLD_HEADER + ",Schedule end,Schedule state,Schedule days left,Schedule time zone known,Schedule evaluated at,Schedule recurring", String.join(",", rows.get(0)));
+            assertEquals(17, rows.get(0).size());
+            assertTrue(rows.stream().allMatch(r -> r.size() == 17));
         }
+    }
+    @Test void judgementEndedScheduleHasNoDaysLeft() { assertEquals(List.of("", "YES", NOW.toString(), "NO"), judgementCells("1", false)); }
+    @Test void judgementExpiringScheduleSaysDaysLeft() { assertEquals(List.of("3", "YES", NOW.toString(), "NO"), judgementCells("2", false)); }
+    @Test void judgementUnknownZoneSaysNo() {
+        assertEquals(List.of("", "NO", NOW.toString(), "NO"), judgementCells("3", false));
+        assertEquals(List.of("", "NO", NOW.toString(), "NO"), judgementCells("4", false));
+    }
+    @Test void judgementRecurringScheduleSaysYes() { assertEquals(List.of("", "YES", NOW.toString(), "YES"), judgementCells("6", false)); }
+    @Test void judgementRuleWithoutScheduleHasFourEmptyCells() { assertEquals(List.of("", "", "", ""), judgementCells("7", false)); }
+    @Test void judgementTwoSchedulesAreJoinedWithTheRulesCsvSeparator() { assertEquals(List.of(" | 3", "YES | YES", NOW.toString(), "NO | NO"), judgementCells("8", false)); }
+    @Test void judgementInstantIsTheSameOnEveryRowAndAMaskedCallerGetsTheSameCells() {
+        var plain = csv(service(NOW), panSnapshot(), false);
+        var masked = csv(service(NOW), panSnapshot(), true);
+        assertEquals(plain.size(), masked.size());
+        for (int i = 1; i < plain.size(); i++) {
+            assertEquals(plain.get(i).subList(13, 17), masked.get(i).subList(13, 17));
+            var asOf = plain.get(i).get(15);
+            assertTrue(asOf.isEmpty() || asOf.equals(NOW.toString()));
+        }
+    }
+    @Test void judgementWithoutAStateSaysUnknownNeverAGuess() {
+        var cells = PolicyRulesCsv.scheduleCells(List.<Map<String, Object>>of(), 1);
+        assertEquals(List.of("UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"), List.of(cells));
+    }
+    @Test void theFirstThirteenColumnsAreUnchangedOnAPinnedLine() {
+        var row = byNumber(csv(service(NOW), panSnapshot(), false)).get("2");
+        assertEquals("Expiring within 14 days", row.get(12));
+        assertEquals("4 Dec 2026", row.get(11));
+        assertEquals("2", row.get(1));
     }
     @Test void csvEndedSchedule() { for (boolean m : new boolean[] {false, true}) assertEquals(List.of("29 Nov 2026", "Ended"), scheduleCells("1", m)); }
     @Test void csvExpiringSchedule() { assertEquals(List.of("4 Dec 2026", "Expiring within 14 days"), scheduleCells("2", false)); }
@@ -221,8 +257,10 @@ class PolicyHygieneScheduleStateTest {
         var snapshot = panSnapshot();
         var rows = byNumber(CsvGuardCases.readRecords(new String(service.hygieneCsv(snapshot, "", "", 90, false, NOW), StandardCharsets.UTF_8)));
         assertEquals("Expiring within 14 days", rows.get("2").get(12));
+        assertEquals(NOW.toString(), rows.get("2").get(15));
         var later = byNumber(CsvGuardCases.readRecords(new String(service.hygieneCsv(snapshot, "", "", 90, false, NOW.plus(Duration.ofDays(40))), StandardCharsets.UTF_8)));
         assertEquals("Ended", later.get("2").get(12));
+        assertEquals(NOW.plus(Duration.ofDays(40)).toString(), later.get("2").get(15));
     }
 
     @Test void aCheckPointTimeObjectResolvedFromTheInventoryShowsItsScheduleAndUnknownIsNeverEndedOrActive() {

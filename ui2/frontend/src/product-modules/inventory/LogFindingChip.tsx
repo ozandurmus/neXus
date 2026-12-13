@@ -26,7 +26,7 @@ export function LogFindingChip({ chip }: { readonly chip: LogFindingChipData }) 
           variant="caption"
           data-testid="log-finding-chip-caption"
           title={title}
-          sx={{ fontSize: 10, lineHeight: "13px", color: m3.onSurfaceVar, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          sx={{ fontSize: 10, lineHeight: "13px", color: m3.onSurfaceVar, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: caption.includes("(history ") ? "normal" : "nowrap" }}
         >
           {caption}
         </Typography>

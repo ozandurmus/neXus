@@ -13,8 +13,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CoverageRow;
@@ -33,7 +35,8 @@ import com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService.Answ
  * device-day with the findings stored for it, and reports the distribution against the PROVISIONAL alert budget.
  *
  * <p>Layer A reads raw masked chunks that may be past retention and is not replayed: its findings are counted from the stored
- * rows and labelled so. Layer C cards are out of scope. The answer holds counts, dates and closed words only: no device id, no
+ * rows and labelled so. Layer C scenario cards are derived from those stored layer A input rows and counted per vendor,
+ * device-day and device-week ({@link LogBacktestLayerC}); they are not findings and never enter the alert budget counters. The answer holds counts, dates and closed words only: no device id, no
  * finding text. A device-day or a week that could not be fully evaluated is UNKNOWN (null), never 0; the replay is bounded by a
  * deadline and a device cap and says {@code truncated: true} when either is hit.</p>
  *
@@ -71,13 +74,36 @@ public final class LogBacktestService {
     private final Replay replay;
     private final Clock clock;
     private final LongSupplier nanoClock;
+    /** The card thresholds in force (the live tuning of the read side); read once per run. */
+    private final Supplier<LogScenarioCards.Thresholds> cardThresholds;
+    /** The card suppressions as the shipped read applies them. */
+    private final BiFunction<List<LogScenarioCards.Card>, List<FindingRow>, List<LogScenarioCards.Card>> cardSuppressions;
+    private final int cardMaxPages;
 
+    /** The design default card thresholds and no card suppression. */
     public LogBacktestService(LogDetectionRepository findings, LogTemplateRepository templates, LogDetectionP2Service p2, Clock clock) {
-        this(findings, templates, Objects.requireNonNull(p2, "p2")::replayDay, clock, System::nanoTime);
+        this(findings, templates, p2, clock, () -> LogScenarioCards.Thresholds.DEFAULTS, (cards, rows) -> cards);
+    }
+
+    public LogBacktestService(LogDetectionRepository findings, LogTemplateRepository templates, LogDetectionP2Service p2, Clock clock,
+            Supplier<LogScenarioCards.Thresholds> cardThresholds,
+            BiFunction<List<LogScenarioCards.Card>, List<FindingRow>, List<LogScenarioCards.Card>> cardSuppressions) {
+        this(findings, templates, Objects.requireNonNull(p2, "p2")::replayDay, clock, System::nanoTime, cardThresholds, cardSuppressions,
+                LogCardVolume.MAX_PAGES);
     }
 
     LogBacktestService(LogDetectionRepository findings, LogTemplateRepository templates, Replay replay, Clock clock,
             LongSupplier nanoClock) {
+        this(findings, templates, replay, clock, nanoClock, () -> LogScenarioCards.Thresholds.DEFAULTS, (cards, rows) -> cards,
+                LogCardVolume.MAX_PAGES);
+    }
+
+    LogBacktestService(LogDetectionRepository findings, LogTemplateRepository templates, Replay replay, Clock clock,
+            LongSupplier nanoClock, Supplier<LogScenarioCards.Thresholds> cardThresholds,
+            BiFunction<List<LogScenarioCards.Card>, List<FindingRow>, List<LogScenarioCards.Card>> cardSuppressions, int cardMaxPages) {
+        this.cardThresholds = Objects.requireNonNull(cardThresholds, "cardThresholds");
+        this.cardSuppressions = Objects.requireNonNull(cardSuppressions, "cardSuppressions");
+        this.cardMaxPages = cardMaxPages;
         this.findings = Objects.requireNonNull(findings, "findings");
         this.templates = Objects.requireNonNull(templates, "templates");
         this.replay = Objects.requireNonNull(replay, "replay");
@@ -167,10 +193,11 @@ public final class LogBacktestService {
         body.put("window_from", from.toString());
         body.put("window_to", newestDay.toString());
         body.put("counts", "device-days with stored evidence counts in the window; layer B findings are replayed, layer A findings are"
-                + " counted from the stored rows (stored, not replayed); layer C is not part of the replay");
+                + " counted from the stored rows (stored, not replayed); layer C scenario cards are derived from the stored layer A rows"
+                + " (derived, not replayed)");
         body.put("layer_b", "replayed: computed again from the stored counts, nothing stored");
         body.put("layer_a", "stored, not replayed");
-        body.put("layer_c", "not replayed (out of scope)");
+        body.put("layer_c", LogBacktestLayerC.TOP_LEVEL);
         if (active.isEmpty()) {
             body.put("status", "NOT_EVALUABLE");
             body.put("reason", "NO_FROZEN_CATALOG");
@@ -276,7 +303,14 @@ public final class LogBacktestService {
         body.put("max_devices", maxDevices);
         body.put("days_complete", completeDays.size());
         body.put("days_incomplete", days - completeDays.size());
-        aggregate(body, days, newestDay, cells, completeDays, tallies);
+        LogBacktestLayerC.Read cardRead = LogBacktestLayerC.read(findings, from, newestDay, cardThresholds, cardSuppressions, cardMaxPages);
+        body.put("layer_c_state", cardRead.state());
+        if (LogCardVolume.PARTIAL.equals(cardRead.state())) {
+            body.put("counts", body.get("counts") + "; the layer C counts are at least the figures shown (the stored rows read reached the bound)");
+        } else if (cardRead.unknown()) {
+            body.put("counts", body.get("counts") + "; the layer C counts could not be read (UNKNOWN)");
+        }
+        aggregate(body, days, newestDay, cells, completeDays, tallies, cardRead);
         return Answer.ok(body);
     }
 
@@ -381,7 +415,8 @@ public final class LogBacktestService {
     // ------------------------------------------------------------ the aggregation (pure)
 
     private static void aggregate(Map<String, Object> body, int days, LocalDate newest, List<Cell> cells, Set<LocalDate> completeDays,
-            Map<String, Tally> tallies) {
+            Map<String, Tally> tallies, LogBacktestLayerC.Read cardRead) {
+        Map<String, List<LogBacktestLayerC.Hit>> hitsByCell = cardRead.byCell();
         int fullWeeks = days / 7;
         Map<String, Object> weeks = new LinkedHashMap<>();
         weeks.put("counts", "7-day weeks that end on the newest day; a week counts only when all 7 of its days were fully evaluated;"
@@ -413,7 +448,9 @@ public final class LogBacktestService {
             List<Integer> bDayAttn = new ArrayList<>();
             List<Integer> aDay = new ArrayList<>();
             List<Integer> aDayAttn = new ArrayList<>();
-            // week -> device -> sums [bAll, bAttn, aAll, aAttn, aUnknownDays]
+            List<Integer> cDay = new ArrayList<>();
+            List<LogBacktestLayerC.Hit> cCounted = new ArrayList<>();
+            // week -> device -> sums [bAll, bAttn, aAll, aAttn, aUnknownDays, layer C cards]
             Map<Integer, Map<String, int[]>> byWeek = new TreeMap<>();
             for (Cell c : mine) {
                 bDay.add(c.bAll());
@@ -421,19 +458,24 @@ public final class LogBacktestService {
                 if (c.aKnown()) {
                     aDay.add(c.aAll());
                     aDayAttn.add(c.aAttn());
+                    List<LogBacktestLayerC.Hit> hits = hitsByCell.getOrDefault(LogBacktestLayerC.key(c.vendor(), c.device(), c.day()), List.of());
+                    cDay.add(hits.size());
+                    cCounted.addAll(hits);
                 }
                 int w = (int) (ChronoUnit.DAYS.between(c.day(), newest) / 7);
                 if (!evaluableWeeks.contains(w)) continue;
-                int[] sums = byWeek.computeIfAbsent(w, k -> new TreeMap<>()).computeIfAbsent(c.device(), k -> new int[5]);
+                int[] sums = byWeek.computeIfAbsent(w, k -> new TreeMap<>()).computeIfAbsent(c.device(), k -> new int[6]);
                 sums[0] += c.bAll();
                 sums[1] += c.bAttn();
                 if (c.aKnown()) {
                     sums[2] += c.aAll();
                     sums[3] += c.aAttn();
+                    sums[5] += hitsByCell.getOrDefault(LogBacktestLayerC.key(c.vendor(), c.device(), c.day()), List.of()).size();
                 } else {
                     sums[4]++;
                 }
             }
+            List<Integer> cWeek = new ArrayList<>();
             List<Integer> bWeek = new ArrayList<>();
             List<Integer> bWeekAttn = new ArrayList<>();
             List<Integer> aWeek = new ArrayList<>();
@@ -446,6 +488,7 @@ public final class LogBacktestService {
                     if (s[4] == 0) {
                         aWeek.add(s[2]);
                         aWeekAttn.add(s[3]);
+                        cWeek.add(s[5]);
                     } else {
                         budgetBasisComplete = false;
                     }
@@ -482,6 +525,8 @@ public final class LogBacktestService {
             a.put("by_kind", t.kindsA);
             a.put("by_severity", t.severitiesA);
             v.put("layer_a", a);
+            v.put("layer_c", t.deviceDays == 0 ? null
+                    : LogBacktestLayerC.block(cardRead.state(), cDay, cWeek, t.layerAUnknownDeviceDays, cCounted));
             v.put("attention_or_higher_layers_a_and_b_per_device_week", LogBacktestStats.of(combinedWeek).toMap());
             Map<String, Object> cmp = new LinkedHashMap<>();
             cmp.put("counts", "layer B findings by finding id, replayed against stored; the stored side is read from the stored rows"
@@ -500,12 +545,13 @@ public final class LogBacktestService {
         // the fleet total per day (complete days only; an incomplete day is UNKNOWN)
         Map<LocalDate, int[]> perDay = new TreeMap<>();
         for (Cell c : cells) {
-            int[] s = perDay.computeIfAbsent(c.day(), k -> new int[5]);
+            int[] s = perDay.computeIfAbsent(c.day(), k -> new int[6]);
             s[0] += c.bAll();
             s[1] += c.bAttn();
             if (c.aKnown()) {
                 s[2] += c.aAll();
                 s[3] += c.aAttn();
+                s[5] += hitsByCell.getOrDefault(LogBacktestLayerC.key(c.vendor(), c.device(), c.day()), List.of()).size();
             } else {
                 s[4]++;
             }
@@ -525,11 +571,13 @@ public final class LogBacktestService {
                 row.put("layer_a_stored", null);
                 row.put("attention_or_higher", null);
                 row.put("over_budget", null);
+                row.put("layer_c_cards", null);
             } else {
                 int total = s[1] + s[3];
                 row.put("layer_b_replayed", s[0]);
                 row.put("layer_a_stored", s[2]);
                 row.put("layer_a_device_days_unknown", s[4]);
+                row.put("layer_c_cards", cardRead.unknown() ? null : s[5]);
                 row.put("attention_or_higher", total);
                 boolean over = total > LogFindingReadService.DEFAULT_BUDGET_FLEET_DAY;
                 row.put("over_budget", over);
@@ -585,6 +633,7 @@ public final class LogBacktestService {
         v.put("device_weeks_evaluated", 0);
         v.put("layer_b", null);
         v.put("layer_a", null);
+        v.put("layer_c", null);
         v.put("comparison", null);
         return v;
     }

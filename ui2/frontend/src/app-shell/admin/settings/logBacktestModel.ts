@@ -1,4 +1,4 @@
-import type { BacktestDist, BacktestVendor, LogBacktestAnswer } from "./logBacktestApi";
+import type { BacktestDist, BacktestLayerC, BacktestVendor, LogBacktestAnswer } from "./logBacktestApi";
 import { BACKTEST_MAX_DAYS } from "./logBacktestApi";
 
 /** The words of the Replay check card: pure, so the table and the tests read the same sentences. */
@@ -26,6 +26,32 @@ export function parseDays(text: string): number | null {
 export function distText(d: BacktestDist | null | undefined, unit: string): string {
   if (!d || d.n === 0 || d.median === null || d.p90 === null || d.max === null) return `${UNKNOWN_WORD} (no ${unit} counted)`;
   return `median ${d.median} · p90 ${d.p90} · max ${d.max} (of ${d.n} ${unit}${d.n === 1 ? "" : "s"})`;
+}
+
+const LAYER_C_PREFIX = "Layer C cards (derived from stored layer A rows)";
+const LAYER_C_CARDS_SHOWN = 6;
+
+/**
+ * The one line of a vendor's layer C count: "Layer C cards (derived from stored layer A rows): median M, p90 P, maximum X per
+ * device-day; ...; by card: card.memory.dimm CRITICAL N, ...". PARTIAL says "at least" before every figure, UNKNOWN says UNKNOWN and
+ * gives no figure; a server without the block gives null (nothing is printed).
+ */
+export function layerCLine(c: BacktestLayerC | null | undefined): string | null {
+  if (!c) return null;
+  if (c.state === "UNKNOWN") return `${LAYER_C_PREFIX}: ${UNKNOWN_WORD} (the stored rows could not be read).`;
+  const least = c.state === "PARTIAL" ? "at least " : "";
+  const d = c.per_device_day;
+  if (!d || d.n === 0 || d.median === null || d.p90 === null || d.max === null) {
+    return `${LAYER_C_PREFIX}: ${UNKNOWN_WORD} (no device-day with a known layer A coverage counted).`;
+  }
+  const w = c.per_device_week;
+  const week = w && w.n > 0 && w.median !== null && w.p90 !== null && w.max !== null
+    ? `; per device-week: median ${least}${w.median}, p90 ${least}${w.p90}, maximum ${least}${w.max}`
+    : `; per device-week: ${UNKNOWN_WORD} (no fully replayed device-week)`;
+  const by = (c.by_card ?? []).map((e) => `${e.card_id} ${e.severity} ${least}${e.cards}`);
+  const byText = by.length === 0 ? "none raised" : by.length > LAYER_C_CARDS_SHOWN ? capped(by, LAYER_C_CARDS_SHOWN) : by.join(", ");
+  const unknown = (c.device_days_unknown ?? 0) > 0 ? ` (${c.device_days_unknown} device-days ${UNKNOWN_WORD}: layer A coverage not evaluated)` : "";
+  return `${LAYER_C_PREFIX}: median ${least}${d.median}, p90 ${least}${d.p90}, maximum ${least}${d.max} per device-day${week}; by card: ${byText}${unknown}.`;
 }
 
 /** True when the stored findings were computed on other evidence than the stored counts now give. */

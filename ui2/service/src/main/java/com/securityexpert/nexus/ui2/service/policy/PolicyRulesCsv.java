@@ -145,9 +145,16 @@ final class PolicyRulesCsv {
      */
     static String[] scheduleCells(Map<?, ?> rule) {
         int alternatives = rule.get("schedules") instanceof List<?> list ? (int) list.stream().filter(s -> s instanceof Map<?, ?>).count() : 0;
-        if (alternatives == 0) return new String[] {"", "", "", ""};
         List<Map<?, ?>> states = rule.get("scheduleStates") instanceof List<?> list
             ? list.stream().filter(s -> s instanceof Map<?, ?>).<Map<?, ?>>map(s -> (Map<?, ?>) s).toList() : List.of();
+        return scheduleCells(states, alternatives);
+    }
+    /**
+     * The same four cells from the already evaluated {@code scheduleStates} of one rule and the number of its stored schedule
+     * alternatives (the hygiene CSV, which judges the schedules itself at the request's instant). Same words, same " | " joins.
+     */
+    static String[] scheduleCells(List<? extends Map<?, ?>> states, int alternatives) {
+        if (alternatives == 0) return new String[] {"", "", "", ""};
         if (states.size() != alternatives) return new String[] {"UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"};
         String asOf = states.stream().map(s -> text(s.get("asOf"))).filter(t -> !t.isEmpty()).findFirst().orElse("UNKNOWN");
         return new String[] {

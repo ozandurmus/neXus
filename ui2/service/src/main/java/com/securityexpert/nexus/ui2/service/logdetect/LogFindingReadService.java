@@ -262,7 +262,7 @@ public final class LogFindingReadService {
      * scope rules as a finding suppression, one list read and at most one vendor read per device. A failed read leaves every card
      * as derived: a card is never hidden by a suppression that could not be read.
      */
-    private List<LogScenarioCards.Card> withCardSuppressions(List<LogScenarioCards.Card> cards, List<FindingRow> rows) {
+    List<LogScenarioCards.Card> withCardSuppressions(List<LogScenarioCards.Card> cards, List<FindingRow> rows) {
         if (suppressions == null || cards.isEmpty()) return cards;
         try {
             Instant now = clock.instant();
@@ -602,7 +602,38 @@ public final class LogFindingReadService {
         m.put("windows_evaluated", evaluated);
         m.put("by_state", byState);
         m.put("counts", "recorded collection windows of the last " + CHIP_WINDOW_DAYS + " days; a window without a row is not counted");
+        putHistoryDays(m, rows);
         return m;
+    }
+
+    /**
+     * {@code history_days_least} (design section 9, section 12 question 1; amendment 2026-12-13, history days): the smallest
+     * {@code historyDays} among the newest recorded window of each source whose newest window is still learning, that is
+     * NOT_EVALUABLE with the reason HISTORY_UNDER_7_DAYS or BASELINE_LEARNING. Null when no source is in either state (no history
+     * word is needed) and null, with the sentence saying so, when a learning window's history is not a readable non-negative
+     * number. When a source has several windows on its newest day, each of them counts on its own state.
+     */
+    private static void putHistoryDays(Map<String, Object> m, List<CoverageRow> rows) {
+        Map<String, LocalDate> newestDay = new java.util.HashMap<>();
+        for (CoverageRow c : rows) newestDay.merge(c.sourceKey(), c.windowDay(), (a, b) -> a.isAfter(b) ? a : b);
+        Integer least = null;
+        boolean unreadable = false;
+        for (CoverageRow c : rows) {
+            if (!c.windowDay().equals(newestDay.get(c.sourceKey()))) continue;
+            boolean learning = LogCoverage.BASELINE_LEARNING.equals(c.state())
+                    || (LogCoverage.NOT_EVALUABLE.equals(c.state()) && "HISTORY_UNDER_7_DAYS".equals(c.reason()));
+            if (!learning) continue;
+            if (c.historyDays() < 0) {
+                unreadable = true;
+            } else if (least == null || c.historyDays() < least) {
+                least = c.historyDays();
+            }
+        }
+        m.put("history_days_least", unreadable ? null : least);
+        m.put("history_days_counts", unreadable
+                ? "UNKNOWN: the history of a learning source is not a readable number of days, so no history is shown"
+                : "days with an indexed chunk, all time, of the least-covered source whose newest window is still learning "
+                        + "(under 7 days: not evaluated yet; 7 to 13 days: baseline learning); null when no source is learning");
     }
 
     /**
@@ -841,6 +872,11 @@ public final class LogFindingReadService {
         body.put("days_over_budget", overBudget);
         body.put("fleet_per_day_counts", "findings of ATTENTION or higher (not suppressed) per device-local day over the whole fleet, oldest "
                 + "day first; over budget means more than the PROVISIONAL fleet-day budget of " + budgetFleetDay);
+    }
+
+    /** The card thresholds of the live tuning (the design defaults when the settings could not be read); the backtest reads them here. */
+    LogScenarioCards.Thresholds cardThresholds() {
+        return LogScenarioCards.Thresholds.of(tuning.current().tuning());
     }
 
     /** The layer C card count for {@code since..today}; a failed tuning read is UNKNOWN too, never 0. */

@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { LogBacktestCard } from "../src/app-shell/admin/settings/LogBacktestCard";
-import type { BacktestDist, BacktestVendor, LogBacktestAnswer } from "../src/app-shell/admin/settings/logBacktestApi";
-import { capped, distText, parseDays } from "../src/app-shell/admin/settings/logBacktestModel";
+import type { BacktestDist, BacktestLayerC, BacktestVendor, LogBacktestAnswer } from "../src/app-shell/admin/settings/logBacktestApi";
+import { capped, distText, layerCLine, parseDays } from "../src/app-shell/admin/settings/logBacktestModel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /** The Replay check card (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 and 6.3). Synthetic counts only. */
@@ -50,6 +50,22 @@ function vendor(over: Partial<BacktestVendor> = {}): BacktestVendor {
       device_days_identical: 70, device_days_differing: 0, device_days_not_compared: 0, stored_only_without_evidence: 0,
     },
     catalog_training_overlap_device_days: 0,
+    ...over,
+  };
+}
+
+function layerC(over: Partial<BacktestLayerC> = {}): BacktestLayerC {
+  return {
+    label: "layer C, derived from stored layer A rows, not replayed",
+    state: "COUNTED",
+    device_days_counted: 70,
+    device_days_unknown: 0,
+    per_device_day: dist(70, 0, 1, 2),
+    per_device_week: dist(10, 0, 3, 4),
+    by_card: [
+      { card_id: "card.disk", name: "Disk I/O errors or read-only filesystem", severity: "ATTENTION", cards: 2 },
+      { card_id: "card.memory.dimm", name: "DIMM memory errors", severity: "CRITICAL", cards: 5 },
+    ],
     ...over,
   };
 }
@@ -150,6 +166,61 @@ describe("LogBacktestCard", () => {
     expect(cpA.textContent).toContain("layer A, stored, not replayed");
     expect(screen.getByTestId("backtest-row-PALO_ALTO-b").textContent).toContain("median 2 · p90 2 · max 2 (of 7 device-days)");
     expect(screen.getByTestId("backtest-counts").textContent).toContain("77 of 77 device-days replayed");
+  });
+
+  it("prints the layer C card line per vendor, derived from stored layer A rows, with the by-card counts", async () => {
+    api.run.mockResolvedValue(answer({
+      layer_c: "derived from the stored layer A input findings; cards are not findings and are not part of the alert budget counters",
+      layer_c_state: "COUNTED",
+      vendors: [vendor({ layer_c: layerC() }), vendor({ vendor: "PALO_ALTO", layer_c: null })],
+    }));
+    renderCard();
+    await runIt();
+    const line = (await screen.findByTestId("backtest-layer-c-CHECK_POINT")).textContent ?? "";
+    expect(line).toContain("Check Point: Layer C cards (derived from stored layer A rows): median 0, p90 1, maximum 2 per device-day");
+    expect(line).toContain("per device-week: median 0, p90 3, maximum 4");
+    expect(line).toContain("by card: card.disk ATTENTION 2, card.memory.dimm CRITICAL 5");
+    expect(line).not.toContain("at least");
+    expect(screen.queryByTestId("backtest-layer-c-PALO_ALTO")).toBeNull();
+  });
+
+  it("words a PARTIAL layer C read as at least and an UNKNOWN one as UNKNOWN with no figure", async () => {
+    api.run.mockResolvedValue(answer({ vendors: [vendor({ layer_c: layerC({ state: "PARTIAL" }) }),
+      vendor({ vendor: "PALO_ALTO", layer_c: layerC({ state: "UNKNOWN", device_days_counted: null, device_days_unknown: null, per_device_day: null, per_device_week: null, by_card: null }) })] }));
+    renderCard();
+    await runIt();
+    const partial = (await screen.findByTestId("backtest-layer-c-CHECK_POINT")).textContent ?? "";
+    expect(partial).toContain("median at least 0, p90 at least 1, maximum at least 2 per device-day");
+    expect(partial).toContain("card.memory.dimm CRITICAL at least 5");
+    const unknown = screen.getByTestId("backtest-layer-c-PALO_ALTO").textContent ?? "";
+    expect(unknown).toContain("UNKNOWN");
+    expect(unknown).not.toMatch(/median|maximum|\b0\b/);
+  });
+
+  it("shows UNKNOWN, not 0, when no device-day has a known coverage, and caps a long by-card list with +N more", () => {
+    expect(layerCLine(layerC({ per_device_day: EMPTY, device_days_counted: 0 }))).toContain("UNKNOWN (no device-day with a known layer A coverage counted)");
+    const many = Array.from({ length: 8 }, (_, i) => ({ card_id: `card.x${i}`, name: null, severity: "ATTENTION", cards: 1 }));
+    expect(layerCLine(layerC({ by_card: many }))).toContain("+2 more");
+    expect(layerCLine(layerC({ by_card: [] }))).toContain("by card: none raised");
+    expect(layerCLine(layerC({ device_days_unknown: 3 }))).toContain("3 device-days UNKNOWN: layer A coverage not evaluated");
+  });
+
+  it("prints nothing about layer C for a server without the block, and shows the fleet-day layer C column only when the server sends it", async () => {
+    renderCard();
+    await runIt();
+    await screen.findByTestId("backtest-result");
+    expect(screen.queryByTestId("backtest-layer-c-CHECK_POINT")).toBeNull();
+    expect(layerCLine(undefined)).toBeNull();
+    expect(screen.queryByText(/Layer C cards \(derived, not in the budget\)/)).toBeNull();
+    const days = Array.from({ length: 2 }, (_, i) => ({
+      day: `2026-12-0${4 + i}`, complete: i === 1, layer_b_replayed: 1, layer_a_stored: 1, attention_or_higher: 1, over_budget: false as boolean | null,
+      layer_c_cards: i === 1 ? 3 : null,
+    }));
+    api.run.mockResolvedValue(answer({ fleet_days: days }));
+    await runIt();
+    expect(await screen.findByText("Layer C cards (derived, not in the budget)")).toBeTruthy();
+    expect(screen.getByTestId("backtest-day-c-2026-12-05").textContent).toBe("3");
+    expect(screen.getByTestId("backtest-day-c-2026-12-04").textContent).toBe("UNKNOWN");
   });
 
   it("shows the SAME, REPLAY_ONLY, STORED_ONLY and SEVERITY_DIFFERS counts and no different-evidence sentence when nothing differs", async () => {

@@ -97,12 +97,47 @@ function silentDaysText(silent: number): string {
 /** "3 of 4 recorded windows evaluated"; never a bare "OK". With silent days: "3 of 5 windows evaluated, 1 day(s) with no collection record". */
 export function coverageLine(c: LogCoverageSummary): string {
   if (c.windows_total === 0) return "UNKNOWN: no window has been evaluated yet";
+  const base = coverageTotals(c);
+  const history = historyWords(c);
+  return history ? `${base}; learning (${history})` : base;
+}
+
+function coverageTotals(c: LogCoverageSummary): string {
   const silent = silentDayCount(c);
   if (silent > 0) return `${c.windows_evaluated} of ${expectedWindows(c)} windows evaluated, ${silentDaysText(silent)}`;
   const unknown = c.windows_total - c.windows_evaluated;
   return unknown === 0
     ? `${c.windows_evaluated} of ${c.windows_total} recorded windows evaluated`
     : `${c.windows_evaluated} of ${c.windows_total} recorded windows evaluated; ${unknown} UNKNOWN`;
+}
+
+/** The history thresholds of design 7.4: under 7 days nothing is evaluated by the baseline, 7 to 13 days it is learning. */
+const HISTORY_NOT_EVALUATED_BELOW = 7;
+const HISTORY_FULL_BASELINE_FROM = 14;
+
+/**
+ * "history 4 of 7 days" (under 7 days of history: the windows are not evaluated by a baseline yet) or "history 9 of 14 days"
+ * (7 to 13 days: baseline learning); the server's `history_days_least`, the days with an indexed chunk of the least-covered
+ * learning source. Null when the key is absent (an older server), null, not a readable non-negative number, or 14 and over:
+ * then no history is worded, never "0 days". A summary with no learning window prints none either.
+ */
+export function historyWords(c: LogCoverageSummary | null | undefined): string | null {
+  const n = c?.history_days_least;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || learningWindows(c as LogCoverageSummary) <= 0) return null;
+  const days = Math.floor(n);
+  if (days < HISTORY_NOT_EVALUATED_BELOW) return `history ${days} of ${HISTORY_NOT_EVALUATED_BELOW} days`;
+  if (days < HISTORY_FULL_BASELINE_FROM) return `history ${days} of ${HISTORY_FULL_BASELINE_FROM} days`;
+  return null;
+}
+
+/**
+ * The label of a finding raised on a young device: "history N days" while the finding's own `counts.history_days` is under 14
+ * (design section 12 question 1). Null for a finding without the number (an older server) or one on a full baseline.
+ */
+export function findingHistoryLabel(f: LogFinding): string | null {
+  const n = f.counts?.history_days;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n >= HISTORY_FULL_BASELINE_FROM) return null;
+  return `history ${Math.floor(n)} days`;
 }
 
 /** The sources layer A analyses when the server does not say (design 3.1); every other source is UNSUPPORTED until the template census. */
@@ -190,13 +225,13 @@ function learningWindows(c: LogCoverageSummary): number {
 }
 
 /** The closed reader words of the non-evaluated states, the most frequent first; at most two, then "+N". */
-function unknownReasonWords(c: LogCoverageSummary): string {
+function unknownReasonWords(c: LogCoverageSummary, maxWords = 2): string {
   const states = Object.entries(c.by_state ?? {})
     .filter(([state, n]) => n > 0 && !coverageEvaluated(state))
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   if (states.length === 0) return "reason not recorded";
   const words = states.map(([state]) => CAPTION_REASON_WORDS[state] ?? state.toLowerCase().replace(/_/g, " "));
-  return words.length <= 2 ? words.join(", ") : `${words.slice(0, 2).join(", ")}, +${words.length - 2}`;
+  return words.length <= maxWords ? words.join(", ") : `${words.slice(0, maxWords).join(", ")}, +${words.length - maxWords}`;
 }
 
 /**
@@ -216,12 +251,14 @@ export function chipCaption(chip: LogFindingChipData): string {
   const evaluated = silent > 0
     ? `${c.windows_evaluated} of ${expectedWindows(c)} windows evaluated, ${silentDaysText(silent)}`
     : `${c.windows_evaluated} of ${c.windows_total} windows evaluated`;
+  // The history words travel with the learning count; to keep the caption short the reason words are shortened first.
+  const history = historyWords(c);
+  const learningPart = learning > 0 ? `, ${learning} learning${history ? ` (${history})` : ""}` : "";
   if (unknown === 0) {
-    if (chip.state === "FINDINGS" && silent === 0) return "";
-    return learning > 0 ? `${evaluated}, ${learning} learning` : evaluated;
+    if (chip.state === "FINDINGS" && silent === 0 && !history) return "";
+    return `${evaluated}${learningPart}`;
   }
-  const incomplete = `${evaluated}, ${unknown} UNKNOWN (${unknownReasonWords(c)})`;
-  return learning > 0 ? `${incomplete}, ${learning} learning` : incomplete;
+  return `${evaluated}, ${unknown} UNKNOWN (${unknownReasonWords(c, history ? 1 : 2)})${learningPart}`;
 }
 
 export function chipTone(chip: LogFindingChipData): Tone {
@@ -624,12 +661,16 @@ export function clusterLogChip(
       byState[k] = (byState[k] ?? 0) + v;
     }
   }
+  // The cluster's history is the least of its members' (a member with no learning window says null and adds nothing).
+  const histories = present.map((e) => e.chip.coverage.history_days_least).filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0);
+  const historyCounts = present.find((e) => typeof e.chip.coverage.history_days_least === "number")?.chip.coverage.history_days_counts;
   const coverage: LogCoverageSummary = {
     windows_total: windowsTotal,
     windows_evaluated: windowsEvaluated,
     by_state: byState,
     counts: present[0].chip.coverage.counts,
     ...(silentKnown ? { silent_days: silentDays, windows_expected: windowsExpected } : {}),
+    ...(histories.length > 0 ? { history_days_least: Math.min(...histories), ...(historyCounts ? { history_days_counts: historyCounts } : {}) } : {}),
   };
 
   const withFindings = present.filter((e) => e.chip.state === "FINDINGS" && e.chip.severity !== null);

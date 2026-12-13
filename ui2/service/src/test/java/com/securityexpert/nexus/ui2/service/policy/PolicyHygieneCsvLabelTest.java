@@ -97,8 +97,8 @@ class PolicyHygieneCsvLabelTest {
         assessments.put("c", assessment("always", false, "Stored schedule has expired."));
         for (boolean masked : new boolean[] {false, true}) {
             var rows = records(rules, assessments, masked);
-            assertEquals(ORIGINAL_NINE + ",Time status,Expiring,Schedule end,Schedule state", String.join(",", rows.get(0)));
-            assertEquals(13, rows.get(0).size());
+            assertEquals(ORIGINAL_NINE + ",Time status,Expiring,Schedule end,Schedule state,Schedule days left,Schedule time zone known,Schedule evaluated at,Schedule recurring", String.join(",", rows.get(0)));
+            assertEquals(17, rows.get(0).size());
             assertEquals(List.of("expired", "false"), rows.get(1).subList(9, 11));
             assertEquals(List.of("active", "true"), rows.get(2).subList(9, 11));
             assertEquals(List.of("always", "false"), rows.get(3).subList(9, 11), "the assessment's own word for a rule with no schedule; never a guessed active");

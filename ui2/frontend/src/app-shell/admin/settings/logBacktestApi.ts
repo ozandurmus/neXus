@@ -33,6 +33,30 @@ export interface BacktestLayerA extends BacktestLayerB {
   readonly device_days_unknown: number;
 }
 
+/** One scenario card id and severity with the cards counted; `name` is the card's display name or null. */
+export interface BacktestLayerCCard {
+  readonly card_id: string;
+  readonly name: string | null;
+  readonly severity: string;
+  readonly cards: number;
+}
+
+/**
+ * Layer C, the scenario cards derived from the stored layer A rows (not replayed, not findings, not part of the alert budget
+ * counters). `COUNTED` is a full read; `PARTIAL` hit the page bound, so every figure is "at least"; `UNKNOWN` could not be read and
+ * carries no figure (null), never 0. Only device-days whose layer A coverage is known are counted.
+ */
+export interface BacktestLayerC {
+  readonly label: string;
+  readonly state: "COUNTED" | "PARTIAL" | "UNKNOWN";
+  readonly counts?: string;
+  readonly device_days_counted: number | null;
+  readonly device_days_unknown: number | null;
+  readonly per_device_day: BacktestDist | null;
+  readonly per_device_week: BacktestDist | null;
+  readonly by_card: readonly BacktestLayerCCard[] | null;
+}
+
 export interface BacktestComparison {
   readonly counts: string;
   readonly SAME: number;
@@ -53,6 +77,8 @@ export interface BacktestVendor {
   readonly device_weeks_evaluated: number;
   readonly layer_b: BacktestLayerB | null;
   readonly layer_a: BacktestLayerA | null;
+  /** Absent on an older server; null when the vendor has no evaluated device-day. */
+  readonly layer_c?: BacktestLayerC | null;
   readonly comparison: BacktestComparison | null;
   readonly catalog_training_overlap_device_days?: number;
 }
@@ -64,6 +90,8 @@ export interface BacktestFleetDay {
   readonly layer_a_stored: number | null;
   readonly attention_or_higher: number | null;
   readonly over_budget: boolean | null;
+  /** Layer C cards of the fleet day (derived, not in the budget); null for an incomplete day or an unreadable layer C. Absent on an older server. */
+  readonly layer_c_cards?: number | null;
 }
 
 export interface BacktestWeekOver {
@@ -99,6 +127,8 @@ export interface LogBacktestAnswer {
   readonly layer_b: string;
   readonly layer_a: string;
   readonly layer_c: string;
+  /** COUNTED, PARTIAL or UNKNOWN; absent on an older server and on a NOT_EVALUABLE answer. */
+  readonly layer_c_state?: string;
   readonly catalog_version?: string;
   readonly truncated: boolean;
   readonly truncated_reason?: string | null;
