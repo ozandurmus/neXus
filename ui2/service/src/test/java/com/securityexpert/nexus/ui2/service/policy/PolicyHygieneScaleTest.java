@@ -22,20 +22,23 @@ import java.util.concurrent.atomic.AtomicReference;
  * </pre>
  * The bound below is generous for shared CI runners; it fails on a return to quadratic set and stream work per pair.
  *
- * Timing: the analysed section is timed with this thread's CPU time (analyze runs on the calling thread; a loaded host
- * stretches wall time, not CPU time), the minimum of three samples after a warm-up. Besides the absolute bound each test
- * checks a growth ratio that does not depend on machine speed: the same analysis at 2,500 and at 10,000 rules. The
- * candidate comparisons are themselves close to quadratic in the rule count (every rule against the earlier rules of its
- * key), so this is not a linearity check: a 4x input costs about 16x in the model and 10-17x measured. Fifteen runs on
- * a laptop JVM, 2026-11-26, 4x ratio: CP 7.8-13.3, PAN 5.0-9.5, PAN many zone keys 10.3-17.3; the limit of 35 is over
- * twice the largest. It fails when growth turns clearly worse than that (a scratch copy with a per-rule scan of order n^2/40
- * ahead of the comparison gave 49 for CP and 36 in the partial-prior test; PAN many zone keys gave 34, just under its limit). A constant-factor
- * regression (the former scan, 25x slower per pair) is caught by the budget assertions, which count work units and
- * therefore do not depend on the host either.
+ * Growth guard: it counts work units, not time. {@link PolicyHygiene} spends one {@link PolicyNormalization.Budget} unit per
+ * object resolution, range step or candidate comparison, and the unit count of a fixed snapshot is the same on every run
+ * and every host (2026-12-13: the former guard compared two CPU-time minima, which still moved with a loaded HOST-A that
+ * runs several JVMs at once and failed two unrelated ship pretests; a count cannot). Each test compares the units spent
+ * on 2,500 and on 10,000 rules. The candidate comparisons are themselves close to quadratic in the rule count (every
+ * rule against the earlier rules of its key), so this is not a linearity check: a 4x input costs about 16x in the
+ * model, and 12-16 measured on HOST-A (2026-12-13: Checkpoint and Palo Alto 14-16, Palo Alto many zone keys 12-14); the
+ * limit of 24 is 1.5x the largest. It fails when growth turns clearly worse than that. A constant-factor regression
+ * (the former scan, 25x slower per pair) is caught by the budget assertions and the absolute bounds.
+ *
+ * Time is kept as an observation and as a pathological blow-up bound: the analysed section is timed with this thread's
+ * CPU time (analyze runs on the calling thread), the minimum of several samples after a warm-up, printed with the time
+ * ratio on every run, and only the generous absolute bound asserts on it.
  */
 class PolicyHygieneScaleTest {
-    static final int SAMPLES = 9; // min-of-N CPU time; 9 keeps the 4x ratio guard stable when the full suite loads the machine
-    static final double MAX_RATIO_FOR_4X_RULES = 35.0;
+    static final int SAMPLES = 9; // min-of-N CPU time, printed as an observation next to the work-unit ratio
+    static final double MAX_WORK_RATIO_FOR_4X_RULES = 24.0; // work units, deterministic; see the class comment
     @Test void tenThousandRulePoliciesFinishWithinSecondsAndWithoutBudget() {
         for (String vendor : List.of("CP", "PAN")) {
             var snapshot = SyntheticPolicies.large(vendor, 10_000, 7);
@@ -47,13 +50,15 @@ class PolicyHygieneScaleTest {
             long smallNanos = CpuTimeGuard.minNanos(SAMPLES, () -> PolicyHygiene.analyze(small, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK));
             var result = last.get();
             long millis = CpuTimeGuard.millis(nanos);
+            long bigUnits = workUnits(snapshot), smallUnits = workUnits(small);
             System.out.println("SCALE " + vendor + " 10000 rules: " + millis + " ms " + (CpuTimeGuard.cpuTimed() ? "thread CPU" : "wall clock")
-                + ", 2500 rules " + CpuTimeGuard.millis(smallNanos) + " ms, ratio " + String.format("%.2f", ratio(nanos, smallNanos)));
+                + ", 2500 rules " + CpuTimeGuard.millis(smallNanos) + " ms, time ratio " + String.format("%.2f", ratio(nanos, smallNanos))
+                + ", work units " + smallUnits + " -> " + bigUnits + ", work ratio " + String.format("%.2f", ratio(bigUnits, smallUnits)));
             assertFalse(result.budgetReached(), vendor);
             assertEquals(10_000, result.rules().size());
             assertTrue(result.rules().values().stream().noneMatch(a -> "analysis budget".equals(a.shadowReason())), vendor);
             assertTrue(millis < 30_000, vendor + " took " + millis + " ms"); // blow-up guard, thread CPU time
-            assertRatio(vendor, nanos, smallNanos);
+            assertWorkRatio(vendor, bigUnits, smallUnits);
         }
     }
     /**
@@ -77,14 +82,16 @@ class PolicyHygieneScaleTest {
         }
         var result = last.get();
         long millis = CpuTimeGuard.millis(nanos);
+        long bigUnits = workUnits(snapshot), smallUnits = workUnits(small);
         Map<String, Long> verdicts = new TreeMap<>();
         for (var a : result.rules().values()) verdicts.merge(a.shadowStatus() + (a.shadowReason() == null ? "" : " / " + a.shadowReason()), 1L, Long::sum);
         System.out.println("SCALE PAN 10000 rules, many zone keys: " + millis + " ms " + (CpuTimeGuard.cpuTimed() ? "thread CPU" : "wall clock")
-            + ", 2500 rules " + CpuTimeGuard.millis(smallNanos) + " ms, ratio " + String.format("%.2f", ratio(nanos, smallNanos)) + " " + verdicts);
+            + ", 2500 rules " + CpuTimeGuard.millis(smallNanos) + " ms, time ratio " + String.format("%.2f", ratio(nanos, smallNanos))
+            + ", work units " + smallUnits + " -> " + bigUnits + ", work ratio " + String.format("%.2f", ratio(bigUnits, smallUnits)) + " " + verdicts);
         assertFalse(result.budgetReached());
         assertTrue(result.rules().values().stream().noneMatch(a -> "analysis budget".equals(a.shadowReason())));
         assertTrue(millis < 90_000, "took " + millis + " ms"); // pathological blow-up guard only, thread CPU time; the budget assertions above are the real check
-        assertRatio("PAN many zone keys", nanos, smallNanos);
+        assertWorkRatio("PAN many zone keys", bigUnits, smallUnits);
     }
     private static PolicySnapshot manyZoneKeys(int size) {
         var base = SyntheticPolicies.large("PAN", size, 7); var random = new Random(13);
@@ -95,10 +102,31 @@ class PolicyHygieneScaleTest {
         return new PolicySnapshot(base.metadata(), List.of(new PolicySnapshot.Section(section.id(), section.name(), section.source(), null, rules)), base.objects());
     }
     private static double ratio(long big, long small) { return (double) big / Math.max(1L, small); }
-    /** Machine-speed independent growth guard: 4x the rules costs about 16x for quadratic comparison work; see the class comment. */
-    private static void assertRatio(String what, long bigNanos, long smallNanos) {
-        assertTrue(ratio(bigNanos, smallNanos) < MAX_RATIO_FOR_4X_RULES,
-            what + ": 4x the rules must not cost " + MAX_RATIO_FOR_4X_RULES + "x: " + CpuTimeGuard.millis(smallNanos) + " ms vs " + CpuTimeGuard.millis(bigNanos) + " ms");
+    /** Not TOTAL_WORK: far above every fixed limit and below Integer.MAX_VALUE, so the analysis' own pools are told apart by their remaining units. */
+    static final int PROBE_LIMIT = 1_500_000_000;
+    /**
+     * Work units the analysis spends on the snapshot, summed over the pools of one run (shadowing, typed cover, placement
+     * pass; the rule-side pool is private and is not counted), run with {@link #PROBE_LIMIT}. The proposal probe lists every
+     * budget the run creates, also the ones of other work (Checkpoint layer and region checks use Integer.MAX_VALUE pools);
+     * the count is a property of the snapshot and the code, not of the host.
+     */
+    private static long workUnits(PolicySnapshot snapshot) {
+        var probe = new ArrayList<PolicyNormalization.Budget>();
+        PolicyNormalization.Budget.PROBE.set(probe);
+        try { PolicyHygiene.analyze(snapshot, 90, PolicyHygieneTest.NOW, PROBE_LIMIT); }
+        finally { PolicyNormalization.Budget.PROBE.remove(); }
+        long units = 0;
+        for (var budget : probe) {
+            long left = budget.left[0]; // pools made with another limit (a fixed window, Integer.MAX_VALUE) are not ours
+            if (left <= PROBE_LIMIT && left > PROBE_LIMIT - 1_000_000_000L) units += PROBE_LIMIT - left;
+        }
+        assertTrue(units > 0, "the probe saw no work");
+        return units;
+    }
+    /** Machine-independent growth guard on work units: 4x the rules costs about 16x for quadratic comparison work; see the class comment. */
+    private static void assertWorkRatio(String what, long bigUnits, long smallUnits) {
+        assertTrue(ratio(bigUnits, smallUnits) < MAX_WORK_RATIO_FOR_4X_RULES,
+            what + ": 4x the rules must not cost " + MAX_WORK_RATIO_FOR_4X_RULES + "x work units: " + smallUnits + " vs " + bigUnits);
     }
     private static List<String> zones(Random random) {
         if (random.nextInt(10) == 0) return List.of("any");
