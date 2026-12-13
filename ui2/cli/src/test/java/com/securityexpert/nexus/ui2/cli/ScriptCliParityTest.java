@@ -493,4 +493,194 @@ class ScriptCliParityTest {
             assertFalse(PolicyCli.names().contains(name), name + " collides with a command in PolicyCli");
         }
     }
+
+    /** The seven flags of a new script that a new version cannot carry, with a valid value each, plus --mail-on-failure-only. */
+    private static final List<String[]> NEW_SCRIPT_ONLY = List.of(
+            new String[] {"--name", "nightly-check"},
+            new String[] {"--schedule", "0 2 * * *"},
+            new String[] {"--enabled", "on"},
+            new String[] {"--timeout", "600"},
+            new String[] {"--egress", "192.0.2.10:443"},
+            new String[] {"--notify", "syslog"},
+            new String[] {"--mail-on-failure-only", "true"},
+            new String[] {"--run-as", "role:operator"});
+
+    private static String[] concat(String[] head, String[]... tails) {
+        List<String> all = new ArrayList<>(List.of(head));
+        for (String[] tail : tails) {
+            all.addAll(List.of(tail));
+        }
+        return all.toArray(new String[0]);
+    }
+
+    @Test
+    @DisplayName("script-add --script-id refuses every flag a new version cannot carry, names it and script-set, and sends nothing")
+    void scriptAddWithScriptIdRefusesFlagsItCannotApply(@TempDir Path home) throws Exception {
+        Path scriptFile = home.resolve("nightly_check.sh");
+        Files.writeString(scriptFile, "#!/bin/bash\necho ok\n", StandardCharsets.UTF_8);
+        String[] head = {"script-add", scriptFile.toString(), "--script-id", SCRIPT_ID};
+
+        List<String[]> lines = new ArrayList<>();
+        List<List<String>> expectedNamed = new ArrayList<>();
+        for (String[] flag : NEW_SCRIPT_ONLY) {
+            lines.add(concat(head, flag));
+            expectedNamed.add(List.of(flag[0]));
+        }
+        // together, and with the flag before --script-id and next to the allowed ones
+        lines.add(concat(head, NEW_SCRIPT_ONLY.toArray(new String[0][])));
+        expectedNamed.add(NEW_SCRIPT_ONLY.stream().map(f -> f[0]).toList());
+        lines.add(concat(new String[] {"script-add", scriptFile.toString(), "--schedule", "0 2 * * *"},
+                new String[] {"--script-id", SCRIPT_ID}, new String[] {"--kind", "sh"}));
+        expectedNamed.add(List.of("--schedule"));
+        lines.add(concat(head, new String[] {"--credential-refs", "cred-ref-1"}, new String[] {"--name", "x"},
+                new String[] {"--timeout", "30"}));
+        expectedNamed.add(List.of("--name", "--timeout"));
+
+        PrintStream err = System.err;
+        try {
+            withServer(home, "{}", (cli, seen, expectedOrigin) -> {
+                for (int n = 0; n < lines.size(); n++) {
+                    String[] args = lines.get(n);
+                    ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+                    System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+                    int code = cli.run(args);
+                    System.setErr(err);
+                    String text = stderr.toString(StandardCharsets.UTF_8);
+                    String where = String.join(" ", args);
+                    assertEquals(2, code, where);
+                    assertTrue(text.startsWith("usage: "), where + " -> " + text);
+                    assertTrue(text.contains("script-set " + SCRIPT_ID), where + " -> " + text);
+                    for (String flag : expectedNamed.get(n)) {
+                        assertTrue(text.contains(flag), where + " must name " + flag + " -> " + text);
+                    }
+                    for (String[] other : NEW_SCRIPT_ONLY) {
+                        if (!expectedNamed.get(n).contains(other[0])) {
+                            assertFalse(text.contains(other[0] + " ") || text.contains(other[0] + "\n"),
+                                    where + " must not name " + other[0] + " -> " + text);
+                        }
+                    }
+                }
+                assertEquals(List.of(), seen, "a refused command line must not send any HTTP request");
+            });
+        } finally {
+            System.setErr(err);
+        }
+    }
+
+    @Test
+    @DisplayName("script-add --script-id with --kind and --credential-refs still posts exactly those fields to /versions")
+    void scriptAddWithScriptIdKeepsKindAndCredentialRefs(@TempDir Path home) throws Exception {
+        Path scriptFile = home.resolve("run.v2");
+        Files.writeString(scriptFile, "echo ok\n", StandardCharsets.UTF_8);
+        String base64 = java.util.Base64.getEncoder().encodeToString("echo ok\n".getBytes(StandardCharsets.UTF_8));
+        withServer(home, "{\"ok\":true}", (cli, seen, expectedOrigin) -> {
+            Seen call = one(cli, seen, "script-add", scriptFile.toString(), "--script-id", SCRIPT_ID,
+                    "--kind", "sh", "--credential-refs", "cred-ref-1,cred-ref-2");
+            assertEquals("POST", call.method());
+            assertEquals("/api/v2/scripts/" + SCRIPT_ID + "/versions", call.path());
+            assertEquals("{\"file_name\":\"run.v2\",\"content_base64\":\"" + base64 + "\",\"kind\":\"sh\","
+                    + "\"credential_refs\":[\"cred-ref-1\",\"cred-ref-2\"]}", call.body());
+            assertEquals("csrf-9", call.csrf());
+            assertEquals(expectedOrigin, call.origin());
+
+            Seen plain = one(cli, seen, "script-add", scriptFile.toString(), "--script-id", SCRIPT_ID);
+            assertEquals("{\"file_name\":\"run.v2\",\"content_base64\":\"" + base64 + "\"}", plain.body());
+        });
+    }
+
+    private static final String OFF_LINE =
+            "disabled: 1 script has its schedule off (next_five_fires preview does not fire)";
+
+    private static String stdoutOf(Path home, String answer, String... args) throws Exception {
+        PrintStream out = System.out;
+        String[] printed = new String[1];
+        try {
+            withServer(home, answer, (cli, seen, expectedOrigin) -> {
+                ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+                System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+                int code = cli.run(args);
+                System.setOut(out);
+                assertEquals(0, code, String.join(" ", args));
+                printed[0] = stdout.toString(StandardCharsets.UTF_8);
+            });
+        } finally {
+            System.setOut(out);
+        }
+        return printed[0];
+    }
+
+    @Test
+    @DisplayName("every command that answers one script labels a disabled script's schedule preview as off")
+    void oneScriptAnswersLabelADisabledScript(@TempDir Path home) throws Exception {
+        Path scriptFile = home.resolve("nightly_check.sh");
+        Files.writeString(scriptFile, "#!/bin/bash\necho ok\n", StandardCharsets.UTF_8);
+        String disabled = "{\"script_id\":\"" + SCRIPT_ID + "\",\"name\":\"paused-check\",\"enabled\":false,"
+                + "\"schedule\":\"0 2 * * *\",\"next_five_fires\":[\"2026-12-14T02:00:00Z\"]}";
+        String enabled = "{\"script_id\":\"" + SCRIPT_ID + "\",\"name\":\"active-check\",\"enabled\":true,"
+                + "\"schedule\":\"0 2 * * *\",\"next_five_fires\":[\"2026-12-14T02:00:00Z\"]}";
+        List<String[]> commands = List.of(
+                new String[] {"script-disable", SCRIPT_ID},
+                new String[] {"script-set", SCRIPT_ID, "--enabled", "off"},
+                new String[] {"script-get", SCRIPT_ID},
+                new String[] {"script-add", scriptFile.toString(), "--enabled", "off"},
+                new String[] {"script-add", scriptFile.toString(), "--script-id", SCRIPT_ID},
+                new String[] {"script-version-add", SCRIPT_ID, scriptFile.toString()});
+        for (String[] command : commands) {
+            assertEquals(disabled + "\n" + OFF_LINE + "\n", stdoutOf(home, disabled, command), String.join(" ", command));
+        }
+        for (String[] command : List.of(new String[] {"script-enable", SCRIPT_ID},
+                new String[] {"script-set", SCRIPT_ID, "--enabled", "on"},
+                new String[] {"script-get", SCRIPT_ID},
+                new String[] {"script-add", scriptFile.toString(), "--enabled", "on"})) {
+            assertEquals(enabled + "\n", stdoutOf(home, enabled, command), String.join(" ", command));
+        }
+        // an answer that carries no enabled key says nothing
+        assertEquals("{\"ok\":true}\n", stdoutOf(home, "{\"ok\":true}", "script-get", SCRIPT_ID));
+    }
+
+    @Test
+    @DisplayName("a one-script answer counts only the script's own enabled flag, never one nested in versions or text")
+    void oneScriptAnswerIgnoresNestedEnabledFlags(@TempDir Path home) throws Exception {
+        String nestedOnly = "{\"script_id\":\"" + SCRIPT_ID + "\",\"enabled\":true,\"versions\":["
+                + "{\"version\":1,\"enabled\":false},{\"version\":2,\"enabled\":false}],"
+                + "\"warnings\":[\"echoed \\\"enabled\\\":false\"]}";
+        assertEquals(nestedOnly + "\n", stdoutOf(home, nestedOnly, "script-get", SCRIPT_ID));
+
+        String ownAndNested = "{\"script_id\":\"" + SCRIPT_ID + "\",\"versions\":["
+                + "{\"version\":1,\"enabled\":false},{\"version\":2,\"enabled\":false}],"
+                + "\"enabled\" : false,\"next_five_fires\":[]}";
+        assertEquals(ownAndNested + "\n" + OFF_LINE + "\n", stdoutOf(home, ownAndNested, "script-get", SCRIPT_ID));
+    }
+
+    @Test
+    @DisplayName("script-list output is unchanged: it counts every disabled script of the answer")
+    void scriptListIsUnchanged(@TempDir Path home) throws Exception {
+        String list = "{\"scripts\":[{\"script_id\":\"" + SCRIPT_ID + "\",\"enabled\":false},"
+                + "{\"script_id\":\"22222222-3333-4444-8555-666666666666\",\"enabled\":false}]}";
+        assertEquals(list + "\ndisabled: 2 scripts have their schedule off (next_five_fires preview does not fire)\n",
+                stdoutOf(home, list, "script-list"));
+        String single = "{\"script_id\":\"" + SCRIPT_ID + "\",\"enabled\":false}";
+        assertEquals(single + "\n" + OFF_LINE + "\n", stdoutOf(home, single, "script-list", SCRIPT_ID));
+    }
+
+    @Test
+    @DisplayName("the usage text names the --run-as roles of the server's allowlist, never an actor")
+    void usageNamesTheRunAsRoles() {
+        PrintStream out = System.out;
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+            NexusSessionCli.printUsage();
+        } finally {
+            System.setOut(out);
+        }
+        String usage = stdout.toString(StandardCharsets.UTF_8);
+        String roles = String.join("|", com.securityexpert.nexus.ui2.platform.ScriptExecutionJob.RUN_AS_ALLOWLIST);
+        assertEquals(roles, ScriptCli.RUN_AS_ROLES);
+        assertTrue(roles.contains("role:operator") && roles.contains("role:viewer") && roles.contains("role:replay_viewer"), roles);
+        assertTrue(usage.contains("[--run-as <" + roles + ">] [--script-id <id>]"), usage);
+        assertTrue(usage.contains("[--run-as <" + roles + ">]\n"), usage);
+        assertFalse(usage.contains("--run-as <actor>"), usage);
+        assertTrue(usage.contains("script-set <scriptId> ..."), usage);
+    }
 }
