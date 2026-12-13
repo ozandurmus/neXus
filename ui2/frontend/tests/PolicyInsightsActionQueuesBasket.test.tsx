@@ -941,4 +941,36 @@ describe("Policy Insights queue columns (Part R section 2.2: hits, install-on, c
     fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="disabled"]')!);
     expect(document.querySelector('[data-field="queueComment"]')).toHaveTextContent("Withheld in AIView");
   });
+
+  const I13_COUNTER = {
+    dimension: "source", notSeenCoveredDays: 91, coveredDays: 91, rangeStart: "2026-09-01T00:00:00Z", rangeEnd: "2026-11-30T00:00:00Z",
+    calendarFacts: { monthEnd: true, quarterEnd: true, yearEnd: false, spanDays: 91 },
+    coverageGaps: { PARTIAL_GATEWAYS: 10, RULE_CHANGED: 2, NOT_LOGGED: 3, DEGRADED: 1 },
+  } as unknown as PolicyInsight["counter"];
+
+  it("an I13 queue cell says which days it counted, the calendar facts, the no-year-end sentence and the uncounted days (at most three words)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    try {
+      const withWindow = makeInsight("i13-win", "I13", "SUPPORTED", "r801", 801, "RULE-ALPHA-801", { objectIds: ["obj-1"], evidence: ["Member not seen in covered log window."], counter: I13_COUNTER });
+      mountTab({ pageFactory: () => buildPage([withWindow, i13Member]) });
+      await screen.findByRole("region", { name: "Action queues" });
+      fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="broad"]')!);
+      const cell = document.querySelector<HTMLElement>('tr[data-insight-id="i13-win"] [data-unused-member]')!;
+      expect(cell).toHaveTextContent("Unused cell member (I13) · not seen 91 of 91 covered log days");
+      const lines = Array.from(cell.querySelectorAll("[data-unused-member-line]")).map(n => n.textContent);
+      expect(lines).toEqual([
+        "Counted window: 2026-09-01 - 2026-11-30, 91 calendar days",
+        "Calendar facts: contains a month end, a quarter end; no year end",
+        "This window does not contain a year end; a yearly job would not show in it.",
+        "10 days not counted: partial gateways; 3 days not counted: rule not logging; 2 days not counted: rule changed +1 more",
+      ]);
+      // A counter without a window prints today's line only: never "no year end".
+      const plain = document.querySelector<HTMLElement>('tr[data-insight-id="i13-mem"] [data-unused-member]')!;
+      expect(plain.querySelectorAll("[data-unused-member-line]")).toHaveLength(0);
+      expect(plain).not.toHaveTextContent(/year end|calendar/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

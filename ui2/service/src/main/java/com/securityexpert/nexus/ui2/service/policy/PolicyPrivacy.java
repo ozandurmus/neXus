@@ -63,7 +63,9 @@ public final class PolicyPrivacy {
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
         if (key.equals("removedRules")) return maskRemovedRules(value, names);
         if (key.equals("earlierRemovedRuleSameName")) return maskSameNameHint(value);
-        if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
+        if (key.equals("coverageWordCounts") || key.equals("coverageGaps")) return maskCoverageWordCounts(value);
+        // The calendar facts of an I13 window (design 3.3): three booleans and the span in days, nothing else passes.
+        if (key.equals("calendarFacts")) return maskCalendarFacts(value);
         if (key.equals("distinctRules")) return maskDistinctRules(value);
         if (key.equals("byScheduleSubKind")) return maskScheduleSubKindCounts(value);
         if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
@@ -486,6 +488,17 @@ public final class PolicyPrivacy {
             if (!RouLedgerRuleDetail.COVERAGE_WORDS.contains(word)) return;
             out.put(word, v instanceof Number n ? (int) Math.max(0L, Math.min(Integer.MAX_VALUE, n.longValue())) : 0);
         });
+        return out;
+    }
+
+    /** The calendar facts of a counted window: the three booleans and a non-negative span; null when the value is not that shape (never "no month end"). */
+    private static Map<String, Object> maskCalendarFacts(Object value) {
+        if (!(value instanceof Map<?, ?> facts)) return null;
+        if (!(facts.get("monthEnd") instanceof Boolean month && facts.get("quarterEnd") instanceof Boolean quarter && facts.get("yearEnd") instanceof Boolean year
+                && facts.get("spanDays") instanceof Number span)) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("monthEnd", month); out.put("quarterEnd", quarter); out.put("yearEnd", year);
+        out.put("spanDays", (int) Math.max(0L, Math.min(Integer.MAX_VALUE, span.longValue())));
         return out;
     }
 

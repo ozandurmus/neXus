@@ -397,6 +397,8 @@ Read-only. No device change, no proposal enters "no behaviour change" (Policy In
 `UNKNOWN`, `NOT_AUDITABLE`, `NOT_LOGGED`, `LOG_UNKNOWN` and `ASA` members never produce I13 or I14. Every I13/I14 carries
 the contract wording: "Not seen in the covered period. This is not proof that the object is unused."
 
+I13 window and calendar facts reach the queue, the detail and the export, 2026-12-13: the finding counter carries the calendar facts of its counted window (omitted when the window is unknown) and the coverage gaps as closed-word counts, and the queue cell and the detail sentence word them.
+
 ## 13. UI and masking (question 7)
 
 - **Policy rule table:** the existing counter columns (hits, last hit, R5) stay and are labelled **"Last hit

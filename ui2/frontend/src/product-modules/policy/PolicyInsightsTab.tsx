@@ -68,6 +68,7 @@ import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
 import { commentPreview, installOnNames, queueHitFacts } from "./policyInsightQueueColumns";
+import { i13WindowLines } from "./policyInsightWindow";
 import { RADIUS } from "../../theme/tokens";
 import { m3 } from "../../theme/m3Theme";
 
@@ -1782,10 +1783,15 @@ export function PolicyInsightsTab({
                 })}
               </Box>
             ) : (
-              <Typography variant="body2">
-                Unused cell member (I13){typeof c.notSeenCoveredDays === "number" && typeof c.coveredDays === "number"
-                  ? ` · not seen ${formatCount(c.notSeenCoveredDays)} of ${formatCount(c.coveredDays)} covered log days` : ""}
-              </Typography>
+              <Box data-unused-member>
+                <Typography variant="body2">
+                  Unused cell member (I13){typeof c.notSeenCoveredDays === "number" && typeof c.coveredDays === "number"
+                    ? ` · not seen ${formatCount(c.notSeenCoveredDays)} of ${formatCount(c.coveredDays)} covered log days` : ""}
+                </Typography>
+                {i13WindowLines(insight.counter).map((line, index) => (
+                  <Typography key={index} variant="caption" data-unused-member-line sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Typography>
+                ))}
+              </Box>
             )}
           </TableCell>
           {insight.insightType === "I6" ? renderHitCells(insight)
