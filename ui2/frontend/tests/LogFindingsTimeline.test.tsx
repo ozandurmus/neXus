@@ -109,8 +109,9 @@ describe("LogFindingsTimeline", () => {
       win(TODAY, "UNSUPPORTED", "cp_fwd_elg"),
     ] }));
     const lane = laneOf(TODAY);
-    expect(within(lane).getByTestId("timeline-coverage-divider").textContent).toBe("Coverage windows (no clock position)");
+    expect(within(lane).getByTestId("timeline-coverage-divider").textContent).toBe("Coverage windows (a stretch is the span of the window's stored lines; a cell has no clock position)");
     expect(within(lane).getAllByTestId("timeline-window")).toHaveLength(1);
+    expect(within(lane).getByTestId("timeline-clock-unknown").textContent).toBe("clock position UNKNOWN:");
     const toggle = within(lane).getByTestId("timeline-unsupported-toggle");
     expect(toggle.textContent).toContain("2 sources not analysed in P1 (UNSUPPORTED · UNKNOWN)");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -119,5 +120,46 @@ describe("LogFindingsTimeline", () => {
     const cells = within(lane).getAllByTestId("timeline-window");
     expect(cells).toHaveLength(4);
     expect(cells.filter((c) => c.getAttribute("data-hatched") === "true")).toHaveLength(3);
+  });
+
+  it("draws a window with a stored line span as a stretch with its device-local title, and hatches an unevaluated one", () => {
+    const span = { window_start: "2026-11-24T06:00:00", window_end: "2026-11-24T12:00:00" };
+    view([], coverage({ windows: [{ ...win(TODAY, "EVALUATED"), ...span }, { ...win(TODAY, "GAP", "cp_fwd_elg"), window_start: "2026-11-24T18:00:00", window_end: "2026-11-24T21:30:00" }] }));
+    const lane = laneOf(TODAY);
+    expect(within(lane).queryAllByTestId("timeline-window")).toHaveLength(0);
+    const stretches = within(lane).getAllByTestId("timeline-window-stretch");
+    expect(stretches).toHaveLength(2);
+    const ok = stretches.find((s) => s.getAttribute("data-state") === "EVALUATED")!;
+    expect(ok.getAttribute("title")).toContain("window 06:00 to 12:00 (device-local), first to last stored line");
+    expect(ok.getAttribute("data-hatched")).toBe("false");
+    expect(ok.style.left).toBe("25%");
+    expect(ok.style.width).toBe("25%");
+    const gap = stretches.find((s) => s.getAttribute("data-state") === "GAP")!;
+    expect(gap.getAttribute("data-hatched")).toBe("true");
+    expect(gap.textContent).toBe("GAP · UNKNOWN");
+    expect(within(lane).getAllByTestId("timeline-source-track")).toHaveLength(2); // one sub-row per source
+    expect(within(lane).queryByTestId("timeline-clock-unknown")).toBeNull();
+  });
+
+  it("keeps a window without a span as a cell labelled clock position UNKNOWN, next to a placed one, and leaves a no-coverage day unchanged", () => {
+    view([], coverage({ windows: [
+      { ...win(TODAY, "EVALUATED"), window_start: "2026-11-24T06:00:00", window_end: "2026-11-24T07:00:00" },
+      { ...win(TODAY, "GAP"), job_id: "job-2", window_start: null, window_end: null },
+    ] }));
+    const lane = laneOf(TODAY);
+    expect(within(lane).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
+    const cell = within(lane).getByTestId("timeline-window");
+    expect(cell.textContent).toBe("GAP · UNKNOWN");
+    expect(cell.getAttribute("title")).toContain("clock position UNKNOWN");
+    expect(within(lane).getByTestId("timeline-clock-unknown").textContent).toBe("clock position UNKNOWN:");
+    const none = laneOf("2026-11-23");
+    expect(within(none).getByTestId("timeline-no-coverage").textContent).toBe("no coverage (UNKNOWN)");
+    expect(within(none).queryAllByTestId("timeline-window-stretch")).toHaveLength(0);
+  });
+
+  it("draws a stretch across midnight on both days", () => {
+    view([], coverage({ windows: [{ ...win("2026-11-23", "EVALUATED"), window_start: "2026-11-23T23:00:00", window_end: "2026-11-24T01:00:00" }] }));
+    expect(within(laneOf("2026-11-23")).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
+    expect(within(laneOf(TODAY)).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
   });
 });

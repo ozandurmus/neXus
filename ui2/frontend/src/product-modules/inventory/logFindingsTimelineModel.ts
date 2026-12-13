@@ -7,8 +7,10 @@ import { coverageEvaluated, coverageWord, layerBKinds, severityTone } from "./lo
  * 3.4 rule 1): one lane per device-local day, with the findings as bars, the stored `kern.boot` anchors as markers and the
  * coverage windows of that day as cells. Pure functions over the two answers the panel already holds; no fetch.
  *
- * What it does not do: a coverage window carries no clock position in the answer, so a window is a cell of its day,
- * never a stretch of the axis; and a day without a coverage row is UNKNOWN, never an empty healthy lane.
+ * A coverage window with a stored line-time span (`window_start`..`window_end`: the first and last stored line time of its
+ * chunks, never the time the job ran or was analysed) is drawn as a stretch of the 24-hour axis, clipped to each day it
+ * touches. A window without a readable span stays a labelled cell of its day ("clock position UNKNOWN"), never placed on the
+ * axis. A day without a coverage row is UNKNOWN, never an empty healthy lane.
  */
 
 export const TIMELINE_DAYS = 7;
@@ -88,9 +90,29 @@ export interface TimelineCell {
   readonly title: string;
 }
 
+/** A coverage window drawn at the time span of its stored lines on one lane's 24-hour axis (clipped to the day). */
+export interface TimelineStretch {
+  readonly key: string;
+  readonly state: string;
+  readonly evaluated: boolean;
+  readonly text: string;
+  readonly title: string;
+  readonly startPct: number;
+  readonly widthPct: number;
+  /** Stacking row inside the source's sub-row (stretches of one source that overlap in time sit on different rows). */
+  readonly row: number;
+  readonly continuesBefore: boolean;
+  readonly continuesAfter: boolean;
+}
+
 export interface TimelineSource {
   readonly sourceKey: string;
+  /** Windows without a readable span: cells of the day, no clock position. */
   readonly cells: readonly TimelineCell[];
+  /** Windows with a span, drawn on the axis. */
+  readonly stretches: readonly TimelineStretch[];
+  /** Number of stacked rows of `stretches` (0 when there are none). */
+  readonly stretchRows: number;
 }
 
 export interface TimelineLane {
@@ -134,10 +156,12 @@ function barTitle(f: LogFinding, startText: string, endText: string, title: stri
   return `${f.severity} ${title}, ${startText} to ${endText}`;
 }
 
-/** Lays the bars of one lane out on rows so two bars never overlap in time on the same row. */
-function stack(bars: readonly Omit<TimelineBar, "row">[]): { readonly bars: readonly TimelineBar[]; readonly rows: number } {
+/** Lays the bars (or stretches) of one lane out on rows so two never overlap in time on the same row. */
+function stack<T extends { readonly key: string; readonly startPct: number; readonly widthPct: number }>(
+  bars: readonly T[],
+): { readonly bars: readonly (T & { readonly row: number })[]; readonly rows: number } {
   const ends: number[] = [];
-  const out: TimelineBar[] = [];
+  const out: (T & { readonly row: number })[] = [];
   for (const bar of [...bars].sort((a, b) => a.startPct - b.startPct || a.key.localeCompare(b.key))) {
     let row = ends.findIndex((end) => end <= bar.startPct);
     if (row < 0) {
@@ -148,6 +172,35 @@ function stack(bars: readonly Omit<TimelineBar, "row">[]): { readonly bars: read
     out.push({ ...bar, row });
   }
   return { bars: out, rows: Math.max(1, ends.length) };
+}
+
+const CLOCK_UNKNOWN = "clock position UNKNOWN";
+
+interface WindowSpanAbs {
+  readonly start: LocalTime;
+  readonly end: LocalTime;
+  readonly startAbs: number;
+  readonly endAbs: number;
+}
+
+/**
+ * The stored line-time span of a coverage window, or null when it is not known: either time missing, not the local
+ * date-time shape, or the end before the start. A null span is never replaced by another time (no processing time here).
+ */
+export function windowSpan(w: { readonly window_start?: string | null; readonly window_end?: string | null }): WindowSpanAbs | null {
+  if (typeof w.window_start !== "string" || typeof w.window_end !== "string") return null;
+  const start = parseLocal(w.window_start);
+  const end = parseLocal(w.window_end);
+  if (!start || !end) return null;
+  const startAbs = absoluteSeconds(start);
+  const endAbs = absoluteSeconds(end);
+  return endAbs < startAbs ? null : { start, end, startAbs, endAbs };
+}
+
+/** "HH:MM to HH:MM" of a span; an end on another day than the lane's carries its date. */
+function spanText(span: WindowSpanAbs, laneDay: string): string {
+  const at = (t: LocalTime) => `${t.day === laneDay ? "" : `${t.day} `}${clock(t.seconds)}`;
+  return `${at(span.start)} to ${at(span.end)}`;
 }
 
 /**
@@ -218,34 +271,85 @@ export function buildTimeline(
     lane.push({ key: `${anchor.at}`, pct: Math.min((t.seconds / DAY_SECONDS) * 100, 100), label: `boot ${clock(t.seconds)}` });
   }
 
-  const windowsByDay = new Map<string, LogCoverageAnswer["windows"][number][]>(days.map((d) => [d, []]));
-  for (const w of coverage.windows) {
+  type Win = LogCoverageAnswer["windows"][number];
+  const windowsByDay = new Map<string, { readonly w: Win; readonly index: number }[]>(days.map((d) => [d, []]));
+  /** Stretches by lane day and source, in the order the answer gives the windows. */
+  const stretchesByDay = new Map<string, Map<string, Omit<TimelineStretch, "row">[]>>(days.map((d) => [d, new Map()]));
+  /** Windows (by answer index) whose stretch was drawn on at least one lane, and the days it was drawn on. */
+  const drawnOn = new Map<number, string[]>();
+  coverage.windows.forEach((w, index) => {
     const lane = windowsByDay.get(w.window_day);
-    if (lane) lane.push(w);
-    else outside += 1;
-  }
+    if (lane) lane.push({ w, index });
+    const span = windowSpan(w);
+    if (!span) {
+      if (!lane) outside += 1;
+      return;
+    }
+    const ok = coverageEvaluated(w.state);
+    const baseText = !ok ? `${w.state} · UNKNOWN` : w.state === "EVALUATED" ? w.state : `${w.state} · evaluated`;
+    for (const day of days) {
+      const laneStart = dayStarts.get(day) as number;
+      const laneEnd = laneStart + DAY_SECONDS;
+      const overlaps = span.startAbs === span.endAbs ? span.startAbs >= laneStart && span.startAbs < laneEnd : span.startAbs < laneEnd && span.endAbs > laneStart;
+      if (!overlaps) continue;
+      const from = Math.max(span.startAbs, laneStart);
+      const to = Math.min(span.endAbs, laneEnd);
+      const startPct = ((from - laneStart) / DAY_SECONDS) * 100;
+      const widthPct = Math.min(Math.max(((to - from) / DAY_SECONDS) * 100, MIN_BAR_PCT), 100 - startPct);
+      const bySource = stretchesByDay.get(day) as Map<string, Omit<TimelineStretch, "row">[]>;
+      if (!bySource.has(w.source_key)) bySource.set(w.source_key, []);
+      bySource.get(w.source_key)?.push({
+        key: `${w.source_key}-${index}-${day}`,
+        state: w.state,
+        evaluated: ok,
+        text: baseText,
+        title: `${coverageWord(w.state, w.reason_sentence)}; window ${spanText(span, day)} (device-local), first to last stored line${w.window_day === day ? "" : `; window of ${w.window_day}`}`,
+        startPct,
+        widthPct,
+        continuesBefore: span.startAbs < laneStart,
+        continuesAfter: span.endAbs > laneEnd,
+      });
+      drawnOn.set(index, [...(drawnOn.get(index) ?? []), day]);
+    }
+    if (!drawnOn.has(index) && !lane) outside += 1;
+  });
 
   const lanes = days.map((day): TimelineLane => {
     const windows = windowsByDay.get(day) ?? [];
-    const evaluated = windows.filter((w) => coverageEvaluated(w.state)).length;
+    const evaluated = windows.filter(({ w }) => coverageEvaluated(w.state)).length;
     const stacked = stack(barsByDay.get(day) ?? []);
     const boots = (bootsByDay.get(day) ?? []).sort((a, b) => a.pct - b.pct);
     const sourceOrder: string[] = [];
-    const bySource = new Map<string, TimelineCell[]>();
-    windows.forEach((w, i) => {
-      if (!bySource.has(w.source_key)) {
-        bySource.set(w.source_key, []);
-        sourceOrder.push(w.source_key);
+    const cellsBySource = new Map<string, TimelineCell[]>();
+    const noteSource = (sourceKey: string) => {
+      if (!cellsBySource.has(sourceKey)) {
+        cellsBySource.set(sourceKey, []);
+        sourceOrder.push(sourceKey);
       }
+    };
+    windows.forEach(({ w, index }) => {
+      noteSource(w.source_key);
       const ok = coverageEvaluated(w.state);
-      bySource.get(w.source_key)?.push({
-        key: `${w.source_key}-${i}`,
+      const text = !ok ? `${w.state} · UNKNOWN` : w.state === "EVALUATED" ? w.state : `${w.state} · evaluated`;
+      const drawn = drawnOn.get(index);
+      if (drawn?.includes(day)) return; // drawn as a stretch of this lane
+      const where = drawn
+        ? `${text} · clock position on ${drawn[0]}`
+        : windowSpan(w) ? `${text} · clock position outside the drawn days` : text;
+      const reason = drawn
+        ? `the window's stored lines lie on ${drawn.join(", ")}, drawn there`
+        : windowSpan(w) ? "the window's stored lines lie outside the drawn days" : CLOCK_UNKNOWN;
+      cellsBySource.get(w.source_key)?.push({
+        key: `${w.source_key}-${index}`,
         state: w.state,
         evaluated: ok,
-        text: !ok ? `${w.state} · UNKNOWN` : w.state === "EVALUATED" ? w.state : `${w.state} · evaluated`,
-        title: coverageWord(w.state, w.reason_sentence),
+        text: where,
+        title: `${coverageWord(w.state, w.reason_sentence)}; ${reason}`,
       });
     });
+    const laneStretches = stretchesByDay.get(day) as Map<string, Omit<TimelineStretch, "row">[]>;
+    for (const sourceKey of laneStretches.keys()) noteSource(sourceKey);
+    const stretchStacks = new Map(sourceOrder.map((sourceKey) => [sourceKey, stack(laneStretches.get(sourceKey) ?? [])]));
     const parts: string[] = [];
     if (windows.length === 0) {
       parts.push("no coverage (UNKNOWN)");
@@ -255,8 +359,13 @@ export function buildTimeline(
     }
     parts.push(`${plural(stacked.bars.length, "finding")} drawn`);
     parts.push(plural(boots.length, "boot anchor"));
-    const allSources = sourceOrder.map((sourceKey) => ({ sourceKey, cells: bySource.get(sourceKey) ?? [] }));
-    const pureUnsupported = (src: TimelineSource) => src.cells.length > 0 && src.cells.every((c) => c.state === "UNSUPPORTED");
+    const allSources = sourceOrder.map((sourceKey): TimelineSource => {
+      const stacked = stretchStacks.get(sourceKey);
+      const stretches = stacked?.bars ?? [];
+      return { sourceKey, cells: cellsBySource.get(sourceKey) ?? [], stretches, stretchRows: stretches.length === 0 ? 0 : (stacked?.rows ?? 0) };
+    });
+    const pureUnsupported = (src: TimelineSource) =>
+      src.cells.length + src.stretches.length > 0 && src.cells.every((c) => c.state === "UNSUPPORTED") && src.stretches.every((c) => c.state === "UNSUPPORTED");
     return {
       day,
       hasCoverage: windows.length > 0,

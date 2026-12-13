@@ -808,12 +808,27 @@ from the two answers it already reads (no extra fetch). Each lane shows a 24-hou
 bars clipped to the day (a window across midnight is drawn on both days; a bar scrolls to its card), the stored `kern.boot`
 anchors as markers (`boot_anchors` of `GET /api/v2/log-findings/coverage`: device-local `at` and `day` only, at most 200,
 newest kept, `boot_anchors_truncated` when the cap is reached; a boot that left no stored evidence is not shown, and the
-sentence `boot_anchors_counts` says so), and the day's coverage windows as cells, per source, in the order the answer gives
-them. A non-evaluated window is a hatched cell with its state word and `UNKNOWN`; a day with no coverage row is drawn as
-"no coverage (UNKNOWN)", never as an empty lane. What it does not show: a clock position for a collection window (the answer
-carries none, so a window is a cell of its day, not a stretch of the axis), an expected number of windows (only the counted
-number is printed), the peer member's state, and anything older than the seven drawn days (counted as "+N more"). The CLI
-`log-coverage` prints the answer as it comes, so the new keys need no CLI change.
+sentence `boot_anchors_counts` says so), and the day's coverage windows, one sub-row per source, in the order the answer gives
+them. A window whose stored chunks have line times (`window_start` and `window_end` of each entry of `windows`) is drawn
+as a stretch of the same 24-hour axis, clipped to the day and drawn on both days across midnight, with the hover title
+"window HH:MM to HH:MM (device-local), first to last stored line"; a window without them is a cell of its day labelled
+"clock position UNKNOWN", never placed on the axis. A non-evaluated window, stretch or cell, is hatched with its state word
+and `UNKNOWN`; a day with no coverage row is drawn as "no coverage (UNKNOWN)", never as an empty lane. What it does not
+show: an expected number of windows (only the counted number is printed), the peer member's state, and anything older than
+the seven drawn days (counted as "+N more"). The CLI `log-coverage` prints the answer as it comes, so the new keys need no
+CLI change.
+
+*Amendment 2026-12-13 (window clock position).* The span of a collection window is the earliest `first_line_time` and the
+latest `last_line_time` of the stored `system_log_chunk` rows of the same device, source and job (device-local,
+`line_time_basis = DEVICE_LOCAL`, the basis of the boot anchors and the finding windows), read in one grouped query for the
+whole answer; pruned chunks count, because pruning removes the stored bytes and the row keeps its line times as the ledger.
+The answer carries it as `window_start` and `window_end` (ISO local date-time to the second) on every window, always present
+and null when no chunk of that source and job has a line time (a GAP, NOT_COLLECTED or never-collected window has no chunk),
+or when only one end is known, or the end lies before the start; `windows_counts` says what the span is. It is never a
+fallback from a processing time: `log_coverage.evaluated_at` and `system_log_chunk.collected_at` say when the job ran or was
+analysed, not where the evidence lies, and an UNKNOWN span is never drawn as a measured position. A stretch is placed by its
+span, not by `window_day`; when it lands on another drawn day than its `window_day`, that day keeps a labelled cell for the
+window ("clock position on <day>"), and a span wholly outside the seven drawn days stays a cell on its own day.
 
 A coverage strip shows the states of §7.4 per source.
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogCoverageAnswer, LogFinding } from "../src/auth/adminApi";
 import { findingTitle } from "../src/product-modules/inventory/logFindingsModel";
-import { addDays, buildTimeline, clock, parseLocal, serverToday } from "../src/product-modules/inventory/logFindingsTimelineModel";
+import { addDays, buildTimeline, clock, parseLocal, serverToday, windowSpan } from "../src/product-modules/inventory/logFindingsTimelineModel";
 
 /** The device timeline's pure part: lane placement, clipping at midnight, boot anchors, and UNKNOWN days. Synthetic state only. */
 const TODAY = "2026-11-24";
@@ -121,7 +121,9 @@ describe("logFindingsTimelineModel", () => {
       { ...window(TODAY, "UNPARSED_HIGH"), reason: "CHUNK_UNREADABLE", reason_sentence: null },
     ] }));
     const titles = lane(t, TODAY).sources[0].cells.map((c) => c.title);
-    expect(titles).toEqual([`UNKNOWN: ${sentence}`, `UNKNOWN: ${sentence}`, "UNKNOWN: too many lines could not be read"]);
+    expect(titles).toEqual([
+      `UNKNOWN: ${sentence}; clock position UNKNOWN`, `UNKNOWN: ${sentence}; clock position UNKNOWN`, "UNKNOWN: too many lines could not be read; clock position UNKNOWN",
+    ]);
     expect(titles.join(" ")).not.toContain("5 %");
   });
 
@@ -160,5 +162,96 @@ describe("logFindingsTimelineModel", () => {
     expect(l.unsupportedSources.map((s) => s.sourceKey)).toEqual(["cp_cpd_elg"]);
     expect(l.sources).toHaveLength(3);
     expect(l.windowsEvaluated).toBe(1);
+  });
+
+  describe("window clock position (design section 9, amendment 2026-12-13)", () => {
+    const spanned = (day: string, state: string, start: string | null, end: string | null, source = "cp_messages", job = "job") =>
+      ({ ...window(day, state, source), job_id: job, window_start: start, window_end: end });
+
+    it("places a window inside a day at the fractions of its stored line span, with the device-local title", () => {
+      const t = build([], coverage({ windows: [spanned(TODAY, "EVALUATED", "2026-11-24T06:00:00", "2026-11-24T12:00:00")] }));
+      const src = lane(t, TODAY).sources[0];
+      expect(src.cells).toEqual([]);
+      expect(src.stretches).toHaveLength(1);
+      const st = src.stretches[0];
+      expect(st.startPct).toBeCloseTo(25, 6);
+      expect(st.widthPct).toBeCloseTo(25, 6);
+      expect(st.continuesBefore).toBe(false);
+      expect(st.continuesAfter).toBe(false);
+      expect(st.text).toBe("EVALUATED");
+      expect(st.title).toContain("window 06:00 to 12:00 (device-local), first to last stored line");
+      expect(src.stretchRows).toBe(1);
+    });
+
+    it("draws a window across midnight on both days, clipped, and names the other day in the title", () => {
+      const t = build([], coverage({ windows: [spanned("2026-11-23", "GAP", "2026-11-23T22:00:00", "2026-11-24T03:00:00")] }));
+      const before = lane(t, "2026-11-23").sources[0].stretches[0];
+      expect(before.startPct).toBeCloseTo((22 / 24) * 100, 6);
+      expect(before.startPct + before.widthPct).toBeCloseTo(100, 6);
+      expect(before.continuesAfter).toBe(true);
+      expect(before.continuesBefore).toBe(false);
+      expect(before.text).toBe("GAP · UNKNOWN");
+      expect(before.title).toContain("window 22:00 to 2026-11-24 03:00 (device-local), first to last stored line");
+      const after = lane(t, TODAY).sources[0].stretches[0];
+      expect(after.startPct).toBe(0);
+      expect(after.widthPct).toBeCloseTo((3 / 24) * 100, 6);
+      expect(after.continuesBefore).toBe(true);
+      expect(after.title).toContain("window 2026-11-23 22:00 to 03:00");
+      expect(after.title).toContain("window of 2026-11-23");
+      expect(lane(t, TODAY).hasCoverage).toBe(false); // the day's own coverage is still by window_day
+      expect(lane(t, "2026-11-23").windowsTotal).toBe(1);
+    });
+
+    it("keeps a window with a null span, a missing span or a malformed time as a cell of its day, never on the axis", () => {
+      const t = build([], coverage({ windows: [
+        spanned(TODAY, "GAP", null, null, "cp_messages", "j1"),
+        window(TODAY, "EVALUATED", "cp_messages"), // an older server: the keys are absent
+        spanned(TODAY, "EVALUATED", "garbage", "2026-11-24T05:00:00", "cp_messages", "j3"),
+        spanned(TODAY, "EVALUATED", "2026-11-24T09:00:00", "2026-11-24T08:00:00", "cp_messages", "j4"), // backwards
+        spanned(TODAY, "EVALUATED", "2026-11-24T09:00:00", null, "cp_messages", "j5"), // half a span
+      ] }));
+      const src = lane(t, TODAY).sources[0];
+      expect(src.stretches).toEqual([]);
+      expect(src.stretchRows).toBe(0);
+      expect(src.cells).toHaveLength(5);
+      expect(src.cells[0].text).toBe("GAP · UNKNOWN");
+      for (const c of src.cells) expect(c.title).toContain("clock position UNKNOWN");
+      expect(t.unplaced).toBe(0);
+      expect(windowSpan({ window_start: "garbage", window_end: "2026-11-24T05:00:00" })).toBeNull();
+      expect(windowSpan({ window_start: null, window_end: null })).toBeNull();
+    });
+
+    it("gives one sub-row per source in the answer's order and stacks overlapping stretches of one source", () => {
+      const t = build([], coverage({ windows: [
+        spanned(TODAY, "EVALUATED", "2026-11-24T01:00:00", "2026-11-24T05:00:00", "cp_fwd_elg", "j1"),
+        spanned(TODAY, "EVALUATED", "2026-11-24T02:00:00", "2026-11-24T04:00:00", "cp_messages", "j2"),
+        spanned(TODAY, "EVALUATED", "2026-11-24T04:00:00", "2026-11-24T06:00:00", "cp_fwd_elg", "j3"),
+        spanned(TODAY, "EVALUATED", "2026-11-24T08:00:00", "2026-11-24T09:00:00", "cp_fwd_elg", "j4"),
+      ] }));
+      const l = lane(t, TODAY);
+      expect(l.sources.map((s) => s.sourceKey)).toEqual(["cp_fwd_elg", "cp_messages"]);
+      expect(l.sources[0].stretches.map((s) => s.row)).toEqual([0, 1, 0]);
+      expect(l.sources[0].stretchRows).toBe(2);
+      expect(l.sources[1].stretchRows).toBe(1);
+    });
+
+    it("shows a window whose lines lie on another drawn day as a cell on its own day, and one outside the seven days as a cell too", () => {
+      const t = build([], coverage({ windows: [
+        spanned(TODAY, "EVALUATED", "2026-11-23T10:00:00", "2026-11-23T11:00:00", "cp_messages", "j1"),
+        spanned(TODAY, "EVALUATED", "2026-10-01T10:00:00", "2026-10-01T11:00:00", "cp_fwd_elg", "j2"),
+      ] }));
+      const l = lane(t, TODAY);
+      expect(l.sources[0].cells[0].text).toBe("EVALUATED · clock position on 2026-11-23");
+      expect(lane(t, "2026-11-23").sources[0].stretches).toHaveLength(1);
+      expect(l.sources[1].cells[0].text).toBe("EVALUATED · clock position outside the drawn days");
+      expect(l.windowsTotal).toBe(2);
+    });
+
+    it("never reads a processing time: only window_start and window_end place a window", () => {
+      const w = { ...window(TODAY, "EVALUATED"), evaluated_at: "2026-11-24T10:00:00", collected_at: "2026-11-24T10:00:00" };
+      const t = build([], coverage({ windows: [w] }));
+      expect(lane(t, TODAY).sources[0].stretches).toEqual([]);
+      expect(lane(t, TODAY).sources[0].cells).toHaveLength(1);
+    });
   });
 });

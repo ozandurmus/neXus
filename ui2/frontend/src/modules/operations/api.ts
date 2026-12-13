@@ -691,7 +691,9 @@ export interface LogCoverageAnswer extends LogFindingEnvelope {
   readonly sources: readonly (LogCoverageSummary & { readonly source_key: string })[];
   /** The unparsed share limit in force (basis points of lines, 500 = 5 %); absent from a server that predates it. */
   readonly unparsed_share_limit_bp?: number;
-  readonly windows: readonly { readonly source_key: string; readonly job_id: string; readonly window_day: string; readonly state: string; readonly reason: string; readonly history_days: number; readonly reason_sentence?: string | null }[];
+  readonly windows: readonly { readonly source_key: string; readonly job_id: string; readonly window_day: string; readonly state: string; readonly reason: string; readonly history_days: number; readonly reason_sentence?: string | null; /** First stored line time of the window's chunks (device-local, yyyy-MM-ddTHH:mm:ss); null when unknown; absent from a server that predates it. Never the time of collection. */ readonly window_start?: string | null; /** Last stored line time of the window's chunks (same form). */ readonly window_end?: string | null }[];
+  /** What `window_start` and `window_end` are, as the server words it. */
+  readonly windows_counts?: string;
   /** The device timeline's boot anchors (device-local, labelled by `time_basis`); absent from a server that predates them. */
   readonly boot_anchors?: readonly LogBootAnchor[];
   /** What `boot_anchors` counts, as the server words it. */
