@@ -189,6 +189,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__pan_sessions_carried_line",
+      "category": "failover",
+      "title": "Palo Alto run view reports the Sessions carried check; incident card reason in words",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_PAN_CONTRACT.md",
+      "note": ""
     }
   ]
 }

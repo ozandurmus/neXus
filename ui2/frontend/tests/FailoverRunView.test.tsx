@@ -351,3 +351,52 @@ it("a planned run, and a run with no pre-check row, say so instead of showing an
   expect(baTable(noPre.container)).toHaveTextContent("No pre-check values recorded for this run");
   expect(noPre.container.querySelector("table")).toBeNull();
 });
+
+// Palo Alto's check 6 (Sessions carried) blocks, so its run reports that check and never "session continuity not evaluated".
+const panUnit = { ...unit, vendor: "palo_alto" as const } as CpFailoverUnit;
+const carried = (over: Record<string, unknown> = {}) => ({ status: "PASS", preCount: 1000, postCount: 900, source: "session meter", reason: null, ...over });
+
+it("Palo Alto, DONE: the outcome card carries the run's own Sessions carried result with both counts, the threshold and the source", () => {
+  const { container } = render(<FailoverRunView unit={panUnit} run={run({ state: "DONE", step: "DONE", outcome: "SUCCESS", message: null, lastConfirmedRoles: { m1: "STANDBY", m2: "ACTIVE" },
+    checks: [...post("PASS", 1), ...post("PASS", 2)] as never, sessionsCarried: carried() as never })} />);
+  const card = container.querySelector("[data-run-outcome='verified']") as HTMLElement;
+  expect(card).toHaveTextContent("4 of 4 required checks passed · Sessions carried: PASS · before 1000, after 900 (≥ 80 % required) · source session meter");
+  expect(container.textContent).not.toMatch(/continuity/i);
+  expect(container.textContent).not.toMatch(/survived/i);
+  expect(screen.getAllByText(/Sessions carried/)).toHaveLength(1);
+});
+
+it("Palo Alto: the session info source and a FAIL result are printed as stored", () => {
+  const { container } = render(<FailoverRunView unit={panUnit} run={run({ sessionsCarried: carried({ status: "FAIL", postCount: 100, source: "session info" }) as never })} />);
+  expect(container.querySelector("[data-run-sessions]")).toHaveTextContent("Sessions carried: FAIL · before 1000, after 100 (≥ 80 % required) · source session info");
+});
+
+it("Palo Alto, UNKNOWN: says not evaluated with the reason in words, no counts, nothing verified", () => {
+  const { container } = render(<FailoverRunView unit={panUnit} run={run({ sessionsCarried: carried({ status: "UNKNOWN", preCount: null, postCount: null, source: null, reason: "mixed_sources" }) as never })} />);
+  const line = container.querySelector("[data-run-sessions]") as HTMLElement;
+  expect(line).toHaveTextContent("Sessions carried: not evaluated · the counts came from different reads and were not compared");
+  expect(line.textContent).not.toMatch(/\d|verified|survived|continuity/i);
+});
+
+it("Palo Alto: a closed reason with no words is printed as it came", () => {
+  const { container } = render(<FailoverRunView unit={panUnit} run={run({ sessionsCarried: carried({ status: "UNKNOWN", preCount: null, postCount: null, source: null, reason: "not_collected" }) as never })} />);
+  expect(container.querySelector("[data-run-sessions]")).toHaveTextContent("Sessions carried: not evaluated · the session count was not read");
+});
+
+it("Palo Alto, a run that is not DONE: NOT_RUN and an answer without the field read the same, never 'Session continuity'", () => {
+  for (const over of [{ sessionsCarried: carried({ status: "NOT_RUN", preCount: null, postCount: null, source: null }) as never }, {}]) {
+    const { container, unmount } = render(<FailoverRunView unit={panUnit} run={run({ state: "POSTCHECK", step: "POSTCHECK", message: null, ...over })} />);
+    expect(container.querySelector("[data-run-sessions]")).toHaveTextContent(/^Sessions carried: not evaluated$/);
+    expect(screen.queryByText(/Session continuity/)).toBeNull();
+    unmount();
+  }
+});
+
+it("Check Point and FortiGate keep their exact session-continuity words", () => {
+  for (const vendor of ["check_point", "fortinet"] as const) {
+    const { container, unmount } = render(<FailoverRunView unit={{ ...unit, vendor } as CpFailoverUnit}
+      run={run({ state: "POSTCHECK", step: "POSTCHECK", message: null, sessionContinuity: "NOT_EVALUATED" })} />);
+    expect(container.querySelector("[data-run-sessions]")).toHaveTextContent("Session continuity: not evaluated");
+    unmount();
+  }
+});

@@ -7,6 +7,7 @@ import { m3 } from "../../theme/m3Theme";
 import { vendorLabel } from "../../ui-kit/presenters";
 import { failoverVendorLabel } from "./failover/failoverRowModel";
 import { formatStamp } from "../../ui-kit/time";
+import { incidentReasonWords } from "../../ui-kit/failoverStopWords";
 import { ReleaseIncidentDialog } from "./failover/ReleaseIncidentDialog";
 import { listFailoverIncidents, type FailoverIncident, type FailoverIncidents } from "../../auth/adminApi";
 
@@ -53,7 +54,8 @@ export function FailoverIncidentsPanel({ clusterId, onReleased, shared }: { clus
           : "Unresolved send: the outcome of a device write was never observed."}
         {incident.blocksEstate ? ` Blocks every failover in the estate (${incident.unresolvedSends} unresolved send${incident.unresolvedSends === 1 ? "" : "s"}).` : ""}
       </Typography>
-      <Typography variant="caption">Reason: {incident.reason} · Opened: {formatStamp(incident.openedAt)} · Incident: {incident.incidentRef}</Typography>
+      <Typography variant="caption" data-incident-reason-line>Reason: <span title={incident.reason}>{incidentReasonWords(incident.reason)}</span>
+        {!incidentReasonWords(incident.reason).includes(incident.reason) && <span> · {incident.reason}</span>} · Opened: {formatStamp(incident.openedAt)} · Incident: {incident.incidentRef}</Typography>
       {data?.canRelease
         ? <Stack direction="row" sx={{ mt: 1 }}><M3Button emphasis="outlined"
             onClick={() => setTarget(incident)}>Release incident</M3Button></Stack>

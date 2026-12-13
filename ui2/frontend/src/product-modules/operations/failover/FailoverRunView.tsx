@@ -17,6 +17,7 @@ import { RunReleaseIncident, runIncidentVendor } from "./RunReleaseIncident";
 import { useFallbackIncidents } from "./useFallbackIncidents";
 import type { SharedIncidents } from "../FailoverIncidentsPanel";
 import { resumeHistoryLine } from "./resumeHistoryLine";
+import { sessionsCarriedLine } from "./sessionsCarriedLine";
 
 /** The six steps of a failover run, in plain words (the worker's last two steps are one for the reader: the final checks). */
 export const RUN_STEPS = ["Pre-checks", "Switch", "Roles confirmed", "Post-checks", "Return", "Final checks"] as const;
@@ -122,6 +123,8 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
   const required = run.checks.filter(c => c.blocking);
   const passedRequired = required.filter(c => c.status === "PASS").length;
   const resume = run.resume;
+  // Palo Alto's check 6 compares two session counts and blocks, so its run reports that check; the other vendors do not measure continuity.
+  const sessionsLine = unit.vendor === "palo_alto" ? sessionsCarriedLine(run.sessionsCarried) : null;
   // The server says the run cannot be resumed because nothing was switched: there is nothing to offer, so nothing is drawn.
   const showResume = resumeActions && Boolean(resume) && !(resume?.refusal === "RESUME_RUN_NOT_ELIGIBLE" && run.mutationPossible === false);
   const resumeOffered = Boolean(resume?.canResume || resume?.state);
@@ -136,9 +139,9 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
     {(line => line && <Typography variant="body2" data-resume-history-line>{line}</Typography>)(resumeHistoryLine(run, RUN_STEPS))}
     {done && <Box data-run-outcome="verified" sx={{ p: 1.5, borderRadius: 1.5, bgcolor: m3.successContainer, color: m3.onSuccessContainer }}>
       <Typography sx={{ fontWeight: 600 }}>Failover verified{rolesText ? ` · roles now ${rolesText}` : ""}</Typography>
-      <Typography variant="body2">{passedRequired} of {required.length} required checks passed · session continuity not evaluated</Typography>
+      <Typography variant="body2" data-run-sessions>{passedRequired} of {required.length} required checks passed · {sessionsLine ?? "session continuity not evaluated"}</Typography>
     </Box>}
-    {!done && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>Session continuity: not evaluated</Typography>}
+    {!done && <Typography variant="body2" data-run-sessions sx={{ color: m3.onSurfaceVar }}>{sessionsLine ?? "Session continuity: not evaluated"}</Typography>}
     {stopped && <Stack spacing={0.5} data-run-stopped>
       {run.mutationPossible === false && <Typography>Nothing was sent to a device.</Typography>}
       <Typography>Reason: {run.message ? <><span title={run.message}>{stopWords(run.message)}</span>{!stopWords(run.message).includes(run.message) && <span> · {run.message}</span>}</> : "Unknown"}</Typography>

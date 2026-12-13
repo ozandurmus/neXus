@@ -505,7 +505,10 @@ public final class CpFailoverController {
             });
             if ("check_point".equals(d.run().vendor()) && "FAILOVER".equals(d.run().kind()))
                 view.put("resume",resumeView(d.run(),request));
-            view.put("sessionContinuity","NOT_EVALUATED");
+            // Palo Alto's check 6 compares two session counts and blocks (PAN contract section 6/10): its run view carries that
+            // check's own result. Check Point, FortiGate and Cisco ASA do not measure continuity.
+            if ("palo_alto".equals(d.run().vendor())) view.put("sessionsCarried",PanSessionsCarriedView.of(d.checks()));
+            else view.put("sessionContinuity","NOT_EVALUATED");
             String standbyRef=asaStandbyRef(d.run().vendor(),d.checks());
             view.put("lastConfirmedRoles",d.checks().stream().filter(c -> c.checkNo()==1 && "PASS".equals(c.status()))
                 .collect(java.util.stream.Collectors.toMap(JooqCpFailoverRepository.Check::memberRef,c -> {
