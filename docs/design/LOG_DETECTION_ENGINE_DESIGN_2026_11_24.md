@@ -850,6 +850,22 @@ fleet, trend. A second tab lists fleet findings (the same new template on many d
 S, class, provenance, prevalence, lines per day, chronic share, linked cards, suppressions. "Show an example" opens
 the masked log viewer at a pointer. Freeze, reclassify and suppress are `security_admin` actions; aiview reads.
 
+**Amendment 2026-12-13 (catalog suppress).** Every template row of the catalog screen, on a draft and on a frozen version and
+for any template class, carries "Suppress for the cohort" for a `security_admin` session; aiview sees no button. The control
+reads the cohort of the row's log source with `GET /api/v2/log-suppressions?cohort_source_key=<key>` (no device) and confirms
+"Suppress template <text> (<id>) for the cohort <vendor>, source <source> (N stored devices today; devices that join later are
+covered too) for D days, until <date>?" with the days (1 to 90) and the reason of the other suppression controls; the request is
+the existing cohort create (`rule_key` the template id, `scope` COHORT, `vendor`, `source_key`, `days`, `reason`). A catalog
+template carries a source key and no vendor, and the vendor is never guessed from the spelling of the key (no `cp_` or `pan_`
+rule): the server reads the distinct stored vendor words of the devices that have coverage of that source (`devices.vendor_hint`,
+`log_coverage`). Exactly one stored vendor gives that cohort with its device count; none stored, or more than one, gives
+`available: false` with a note (no vendor stored; or the source is read from devices of more than one vendor and a cohort is
+started from a device finding), and the control offers no way to confirm. The device-based preview and every server refusal
+(`SUPPRESSION_COHORT_INVALID`, `SUPPRESSION_COHORT_EMPTY`, the weight-1.0 `MARKER_NOT_SUPPRESSIBLE`, the 90-day cap) are
+unchanged and are shown in words on the row. The row's "N active" already counts cohort suppressions (it counts by rule key) and
+moves when the page's templates are re-read after the create. CLI parity: `log-suppress <ruleKey> cohort:<vendor>:<sourceKey>
+<days> <reason> --yes` already creates the same suppression; the CLI has no cohort preview verb, so none gains a source-only form.
+
 **CLI parity** (phase B §14 rule):
 
 - `log-findings [--device <id>] [--severity <s>]`, `log-finding <id>`;

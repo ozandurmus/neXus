@@ -39,6 +39,7 @@ class LogSuppressionControllerTest {
 
     private static final class Store implements LogSuppressionRepository {
         final List<SuppressionRow> rows = new java.util.ArrayList<>();
+        Map<String, Integer> vendorsOfSource = new java.util.LinkedHashMap<>();
 
         @Override
         public SuppressionRow create(String actor, SuppressionRow row) {
@@ -70,6 +71,11 @@ class LogSuppressionControllerTest {
         @Override
         public int cohortDevices(String vendor, String sourceKey) {
             return 0;
+        }
+
+        @Override
+        public Map<String, Integer> cohortVendors(String sourceKey) {
+            return vendorsOfSource;
         }
 
         @Override
@@ -196,5 +202,20 @@ class LogSuppressionControllerTest {
         var bad = controller(true).list("everything", null, null, request(false, true));
         assertEquals(400, bad.getStatusCode().value());
         assertEquals("SUPPRESSION_INCLUDE_INVALID", bad.getBody().get("code"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theSourceOnlyCohortPreviewIsReadableAndAnInvalidSourceKeyIs400() {
+        store.vendorsOfSource.put("check_point", 2);
+        var ok = controller(false).list(null, null, "cp_messages", request(true, true));
+        assertEquals(200, ok.getStatusCode().value());
+        var preview = (Map<String, Object>) ok.getBody().get("cohort_preview");
+        assertEquals(true, preview.get("available"));
+        assertEquals("check_point", preview.get("vendor"));
+        var bad = controller(true).list(null, null, "Bad Source", request(false, true));
+        assertEquals(400, bad.getStatusCode().value());
+        assertEquals("SUPPRESSION_COHORT_INVALID", bad.getBody().get("code"));
+        assertEquals("SUPPRESSION_COHORT_INVALID", controller(true).list(null, "FW-TANGO-04", null, request(false, true)).getBody().get("code"));
     }
 }

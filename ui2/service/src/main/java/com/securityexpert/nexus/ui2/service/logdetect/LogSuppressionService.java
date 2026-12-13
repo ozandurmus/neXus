@@ -124,11 +124,15 @@ public final class LogSuppressionService {
     /**
      * The list, and, when {@code cohortDeviceId} and {@code cohortSourceKey} are given, the cohort a suppression of that device's
      * finding would name: the device's stored vendor, the log source and how many devices the cohort has today. The device is
-     * never echoed; a device whose vendor is not stored gets no cohort ({@code available} false), never a guessed one.
+     * never echoed; a device whose vendor is not stored gets no cohort ({@code available} false), never a guessed one. With a
+     * {@code cohortSourceKey} and no device (the template catalog row, which has a source key and no vendor) the preview reads
+     * the vendor from the stored coverage of that source: exactly one stored vendor gives its cohort, none or several give
+     * {@code available} false with a note, never a first-found or guessed vendor.
      */
     public Answer list(boolean includeInactive, String cohortDeviceId, String cohortSourceKey) {
+        boolean sourceOnly = cohortDeviceId == null && cohortSourceKey != null;
         if (cohortDeviceId != null || cohortSourceKey != null) {
-            if (cohortDeviceId == null || !DEVICE_ID.matcher(cohortDeviceId).matches()) {
+            if (!sourceOnly && (cohortDeviceId == null || !DEVICE_ID.matcher(cohortDeviceId).matches())) {
                 return refused(400, "SUPPRESSION_DEVICES_INVALID", "A device id is not a valid opaque identifier.");
             }
             if (!LogSuppressionRules.validSourceKey(cohortSourceKey)) {
@@ -144,7 +148,39 @@ public final class LogSuppressionService {
         body.put("counts", (includeInactive ? "active, expired and revoked suppressions" : "active suppressions (not revoked, not expired)")
                 + "; at most 500, newest first");
         if (cohortDeviceId != null) body.put("cohort_preview", cohortPreview(cohortDeviceId, cohortSourceKey));
+        else if (sourceOnly) body.put("cohort_preview", sourceCohortPreview(cohortSourceKey));
         return Answer.ok(body);
+    }
+
+    private Map<String, Object> sourceCohortPreview(String sourceKey) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        Map<String, Integer> vendors = new java.util.TreeMap<>();
+        repository.cohortVendors(sourceKey).forEach((v, n) -> {
+            if (LogSuppressionRules.validVendor(v) && n != null && n > 0) vendors.put(v, n);
+        });
+        if (vendors.isEmpty()) {
+            m.put("available", false);
+            m.put("source_key", sourceKey);
+            m.put("source_words", LogSuppressionRules.sourceWords(sourceKey));
+            m.put("note", "No vendor is stored for any device with coverage of this log source, so its cohort is unknown; a suppression for the cohort is not offered.");
+            return m;
+        }
+        if (vendors.size() > 1) {
+            m.put("available", false);
+            m.put("source_key", sourceKey);
+            m.put("source_words", LogSuppressionRules.sourceWords(sourceKey));
+            m.put("note", "This log source is read from devices of more than one vendor, so a cohort cannot be named from the source alone; start the suppression from a device finding.");
+            return m;
+        }
+        var only = vendors.entrySet().iterator().next();
+        m.put("available", true);
+        m.put("vendor", only.getKey());
+        m.put("vendor_words", LogSuppressionRules.vendorWords(only.getKey()));
+        m.put("source_key", sourceKey);
+        m.put("source_words", LogSuppressionRules.sourceWords(sourceKey));
+        m.put("devices", only.getValue());
+        m.put("counts", "stored devices of this vendor with log coverage of this source today (any coverage state); the vendor is the only one stored for this source; devices that join later are covered too");
+        return m;
     }
 
     private Map<String, Object> cohortPreview(String deviceId, String sourceKey) {

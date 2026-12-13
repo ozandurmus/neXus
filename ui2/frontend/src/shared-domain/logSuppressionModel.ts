@@ -1,4 +1,4 @@
-import type { LogSuppression, LogSuppressionRequest } from "../auth/adminApi";
+import type { LogCohortPreview, LogSuppression, LogSuppressionRequest } from "../auth/adminApi";
 
 /**
  * The pure rules of a log suppression that both the device finding card (product-modules) and the fleet finding row
@@ -102,4 +102,29 @@ export function suppressedUntilByDevice(suppressions: readonly LogSuppression[],
 export function suppressedWord(device: { readonly device_id: string }, until: ReadonlyMap<string, string>): string | null {
   const day = until.get(device.device_id);
   return day === undefined ? null : `suppressed until ${day}`;
+}
+
+/** A source-only cohort preview that names one vendor with devices: only then can a catalog row confirm a cohort suppression. */
+export type OfferedSourceCohort = LogCohortPreview & { readonly vendor: string; readonly source_key: string };
+
+export function sourceCohortOffered(preview: LogCohortPreview | null | undefined): preview is OfferedSourceCohort {
+  return !!preview && preview.available === true && !!preview.vendor && !!preview.source_key && (preview.devices ?? 0) > 0;
+}
+
+/** The request body of a cohort suppression of one catalog template: the template id is the rule key, the cohort the preview's own vendor and source. */
+export function templateCohortSuppressionRequest(templateId: string, cohort: OfferedSourceCohort, days: number, reason: string): LogSuppressionRequest {
+  return { rule_key: templateId, scope: "COHORT", vendor: cohort.vendor, source_key: cohort.source_key, days, reason };
+}
+
+/** The confirmation sentence of a cohort suppression started from a catalog row: template, cohort, today's device count, until when, what is kept. */
+export function templateCohortConfirmText(
+  t: { readonly template_id: string; readonly template_text?: string | null }, cohort: OfferedSourceCohort, days: number, now: number,
+): string {
+  const n = cohort.devices ?? 0;
+  const length = `${days} day${days === 1 ? "" : "s"}`;
+  const template = `${t.template_text ?? "UNKNOWN (template text not in the catalog)"} (${t.template_id})`;
+  const kept = "The findings stay created and counted and are listed under suppressed; they leave the chip and the open counts until the "
+    + "suppression expires or is revoked.";
+  return `Suppress template ${template} for the cohort ${cohort.vendor_words ?? cohort.vendor}, source ${cohort.source_words ?? cohort.source_key} `
+    + `(${n} stored device${n === 1 ? "" : "s"} today; devices that join later are covered too) for ${length}, until ${suppressionExpiryDate(now, days)}? ${kept}`;
 }

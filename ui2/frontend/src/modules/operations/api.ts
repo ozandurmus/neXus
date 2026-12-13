@@ -807,7 +807,7 @@ export interface LogCohortPreview {
 
 export interface LogSuppressionsAnswer {
   readonly suppressions: readonly LogSuppression[];
-  /** Present when the request named a device and a source (see {@link getLogCohortPreview}). */
+  /** Present when the request named a source, with or without a device (see {@link getLogCohortPreview}, {@link getLogSourceCohortPreview}). */
   readonly cohort_preview?: LogCohortPreview;
   readonly include: "active" | "expired";
   readonly counts: string;
@@ -821,6 +821,13 @@ export const getLogSuppressions = (includeExpired = false) =>
 export const getLogCohortPreview = (deviceId: string, sourceKey: string) =>
   call<LogSuppressionsAnswer>(
     `/api/v2/log-suppressions?cohort_device_id=${encodeURIComponent(deviceId)}&cohort_source_key=${encodeURIComponent(sourceKey)}`, "GET");
+
+/**
+ * The cohort a suppression of one log source would name when no device is at hand (the template catalog row): the vendor is read
+ * from the stored coverage of the source and is `available: false` with a note when none or more than one is stored.
+ */
+export const getLogSourceCohortPreview = (sourceKey: string) =>
+  call<LogSuppressionsAnswer>(`/api/v2/log-suppressions?cohort_source_key=${encodeURIComponent(sourceKey)}`, "GET");
 
 export type LogSuppressionRequest =
   | { readonly rule_key: string; readonly device_ids: readonly string[]; readonly days: number; readonly reason: string }

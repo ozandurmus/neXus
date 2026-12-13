@@ -472,6 +472,9 @@ class LogFindingSuppressionRepositoryTest {
             assertEquals(1, r.suppressions().cohortDevices("palo_alto", "cp_messages"));
             assertEquals(0, r.suppressions().cohortDevices("check_point", "pan_system"), "no coverage of that source");
             assertEquals(0, r.suppressions().cohortDevices("fortinet", "cp_messages"));
+            assertEquals(Map.of("check_point", 2, "palo_alto", 1), r.suppressions().cohortVendors("cp_messages"),
+                    "one grouped read: each stored vendor of the source with its distinct devices");
+            assertTrue(r.suppressions().cohortVendors("pan_system").isEmpty(), "no coverage of that source");
             assertEquals("check_point", r.suppressions().deviceVendor("FW-TANGO-04").orElseThrow());
             assertTrue(r.suppressions().deviceVendor("FW-ECHO-09").isEmpty());
 
