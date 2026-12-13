@@ -275,3 +275,23 @@ describe("Readiness card", () => {
     expect(headers[1].querySelector("[data-role-source]")).toHaveAttribute("data-role-source", "inventory");
   });
 });
+
+describe("Readiness card vendor label by member count", () => {
+  const labelOf = () => screen.getByText(/CLS-ROMEO-01 · /).textContent ?? "";
+  it("a FortiGate card with two members says each member is read on its own address", () => {
+    render(<ReadinessCard {...props} vendor="fortinet" status="READY" />);
+    expect(labelOf()).toContain("each member read on its own address");
+    expect(labelOf()).not.toContain("as the primary reports");
+  });
+  it("a FortiGate card with one member keeps the single-address label", () => {
+    render(<ReadinessCard {...props} vendor="fortinet" members={members.slice(0, 1)} status="READY" />);
+    expect(labelOf()).toContain("FortiGate · FGCP active-passive (as the primary reports)");
+    expect(labelOf()).not.toContain("each member read on its own address");
+  });
+  it.each([["check_point", "Check Point · ClusterXL HA"], ["palo_alto", "Palo Alto · Active/passive"], ["cisco_asa", "Cisco ASA · Active/standby failover"]])(
+    "the %s label is unchanged", (vendor, label) => {
+      render(<ReadinessCard {...props} vendor={vendor} status="READY" />);
+      expect(labelOf()).toContain(label);
+      expect(labelOf()).not.toContain("each member read on its own address");
+    });
+});

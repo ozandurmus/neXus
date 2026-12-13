@@ -30,6 +30,13 @@ export const SECONDARY_NOT_ACTIVE = "Read on the active member only";
 export function primaryReportsPeer(vendor: string | undefined, members: ReadinessMember[]) {
   return vendor === "fortinet" && members.length === 1;
 }
+/**
+ * A FortiGate two-member pair (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md Amendment A1): each member is read on its own
+ * address, so no label may say "as the primary reports". Kept here, not imported from failover/failoverRowModel (it imports this file).
+ */
+export function fortigateTwoMemberCard(vendor: string | undefined, members: readonly unknown[] | undefined) {
+  return vendor === "fortinet" && (members?.length ?? 0) === 2;
+}
 /** Check 1 PASS means one primary and one secondary, the enrolled unit identified as the primary (identity MATCH). */
 export function primaryRolesConfirmed(checks: ReadinessCheck[]) {
   return checks.some(check => check.checkNo === 1 && check.result === "PASS");
@@ -215,7 +222,7 @@ export function ReadinessCard({ checks, members, status, cluster, vendor, observ
   const observed = observedAt ? Date.parse(observedAt) : NaN;
   const minutes = Math.max(0, Math.floor((Date.now() - observed) / 60_000));
   const age = Number.isFinite(minutes) ? minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago` : "Not evaluated";
-  const vendorLabel = vendor === "palo_alto" ? "Palo Alto · Active/passive" : vendor === "cisco_asa" ? "Cisco ASA · Active/standby failover" : vendor === "fortinet" ? "FortiGate · FGCP active-passive (as the primary reports)" : "Check Point · ClusterXL HA";
+  const vendorLabel = vendor === "palo_alto" ? "Palo Alto · Active/passive" : vendor === "cisco_asa" ? "Cisco ASA · Active/standby failover" : vendor === "fortinet" ? `FortiGate · FGCP active-passive (${fortigateTwoMemberCard(vendor, members) ? "each member read on its own address" : "as the primary reports"})` : "Check Point · ClusterXL HA";
   return <Card component="section" aria-label="Readiness checks" sx={{ p: { xs: 2, md: 3 }, bgcolor: m3.scLow, border: `1px solid ${m3.outlineVar}`, borderRadius: 3 }}>
     <Stack direction="row" alignItems="center" spacing={2} useFlexGap sx={{ flexWrap: "wrap" }}>
       <Box sx={{ display: "flex", p: 1.25, borderRadius: "50%", bgcolor: readyClean ? m3.successContainer : notReady ? m3.errorContainer : m3.warningContainer,
