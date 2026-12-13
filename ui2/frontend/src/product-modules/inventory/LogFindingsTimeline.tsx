@@ -40,6 +40,7 @@ function WindowCell({ cell }: { readonly cell: TimelineCell }) {
       data-evaluated={cell.evaluated ? "true" : "false"}
       data-hatched={cell.evaluated ? "false" : "true"}
       title={cell.title}
+      aria-label={`${cell.text}: ${cell.title}`}
       style={cell.evaluated ? undefined : { backgroundImage: HATCH }}
       sx={{
         px: 0.75, py: 0.125, fontSize: 11, fontFamily: MONO, borderRadius: 0.75, color: m3.onSurface,

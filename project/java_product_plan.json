@@ -755,6 +755,7 @@
     "log_detection_engine_design_open_questions__device_findings_window_filters": "java_feature",
     "log_detection_engine_design_open_questions__layer_c_card_volume": "java_feature",
     "log_detection_engine_design_open_questions__backtest_layer_c": "java_feature",
+    "log_detection_engine_design_open_questions__window_reason_words": "java_feature",
     "policy_change_event_trigger__receiver_settings_backend": "java_feature",
     "policy_change_event_trigger__event_retention_setting": "java_feature",
     "policy_change_event_trigger__durable_intake_scope": "java_feature",

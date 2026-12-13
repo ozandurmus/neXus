@@ -390,7 +390,7 @@ export function buildTimeline(
         state: w.state,
         evaluated: ok,
         text: baseText,
-        title: `${coverageWord(w.state, w.reason_sentence)}; window ${spanText(span, day)} (device-local), first to last stored line${w.window_day === day ? "" : `; window of ${w.window_day}`}`,
+        title: `${coverageWord(w.state, w.reason_sentence, w.reason)}; window ${spanText(span, day)} (device-local), first to last stored line${w.window_day === day ? "" : `; window of ${w.window_day}`}`,
         startPct,
         widthPct,
         continuesBefore: span.startAbs < laneStart,
@@ -431,7 +431,7 @@ export function buildTimeline(
         state: w.state,
         evaluated: ok,
         text: where,
-        title: `${coverageWord(w.state, w.reason_sentence)}; ${reason}`,
+        title: `${coverageWord(w.state, w.reason_sentence, w.reason)}; ${reason}`,
       });
     });
     const laneStretches = stretchesByDay.get(day) as Map<string, Omit<TimelineStretch, "row">[]>;

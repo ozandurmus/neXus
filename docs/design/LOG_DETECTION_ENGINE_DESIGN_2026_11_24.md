@@ -766,6 +766,21 @@ is shown as the same UNKNOWN (the screen already states elsewhere that collectio
 migration, no device command, no new setting, no change to the worker or to what is collected. This document's status line
 stays FROZEN.
 
+**Amendment 2026-12-13 (window reason sentences).** A window that is not evaluated says why in words, not only in a closed
+code. The coverage answer's `windows[].reason_sentence` (the key already existed and carried a sentence only for the unparsed
+words) is now the sentence of every closed reason word `LogCoverage` writes: the run outcomes (`RUN_<outcome>`), the gap kinds
+(`GAP_<kind>`), `NO_RUN_RECORD`, the chunk index statuses, `EVIDENCE_PRUNED_BEFORE_INDEX`, `DEVICE_NOT_APPLICABLE`,
+`SOURCE_NOT_ANALYSED_IN_P1`, `ESTATE_DICTIONARY_UNAVAILABLE`, `EVALUATION_FAILED`, the unparsed words (with the limit in force,
+unchanged) and the history words of the windows that are evaluated. The sentences live in one class
+(`LogCoverageReasonWords`) and are taken from the wording of `DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md` (run outcomes, section 9;
+gap kinds, section 4.5); a word the contract gives no meaning of its own (the chunk index statuses, `NO_RUN_RECORD`,
+`SEQ_GAP_SUSPECTED`) gets a sentence that says only what the stored word says in plain form, and a word the class does not know
+gives `null`, never a guess. A reader prints a `null` sentence as "reason code <WORD>" with the stored word; an answer from a
+server without the key reads as before. The timeline cell and stretch titles, the cells' accessible names and the Log findings
+panel's list of not-evaluated windows carry the sentence; the visible cell text stays the state word. Nothing about evaluation,
+the states, the counts or the chip caption changed. No migration, no device command, no new setting. This document's status line
+stays FROZEN.
+
 ## 8. Placement and privacy
 
 ### 8.1 Where the job runs

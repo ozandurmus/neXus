@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
   chipCaption, chipCoverageText, findingHistoryLabel, historyWords, silentDayCount, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
-  layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
+  layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, unknownWindowLines, windowReason, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
 } from "../src/product-modules/inventory/logFindingsModel";
@@ -234,8 +234,42 @@ describe("log findings model", () => {
     expect(coverageWord("UNPARSED_HIGH", null)).toBe("UNKNOWN: too many lines could not be read");
     expect(coverageWord("UNPARSED_HIGH", "more than 3 % of the window's lines could not be read"))
       .toBe("UNKNOWN: more than 3 % of the window's lines could not be read");
-    // the sentence belongs to the unparsed state only
-    expect(coverageWord("GAP", "more than 3 % of the window's lines could not be read")).toBe(coverageWord("GAP"));
+  });
+
+  it("prints the server's sentence for every non-evaluated state, and keeps the state's own word for an evaluated one", () => {
+    const refused = "the free-space guard refused to store the run; the cursor did not move, so nothing is lost while the device still holds the bytes";
+    expect(coverageWord("NOT_COLLECTED", refused, "RUN_STORAGE_REFUSED")).toBe(`UNKNOWN: ${refused}`);
+    expect(coverageWord("GAP", "a gap was recorded", "GAP_ROTATED_AWAY")).toBe("UNKNOWN: a gap was recorded");
+    expect(coverageWord("EVALUATION_FAILED", "the findings of this window could not be evaluated")).toBe("UNKNOWN: the findings of this window could not be evaluated");
+    // an evaluated window is never UNKNOWN, whatever sentence it carries
+    expect(coverageWord("EVALUATED", "evaluated; the stored reason says layer A only", "LAYER_A_ONLY")).toBe("evaluated");
+    expect(coverageWord("NOT_EVALUABLE", "evaluated by the hardware rules only: under 7 days of history", "HISTORY_UNDER_7_DAYS"))
+      .toBe("evaluated by the hardware rules only (under 7 days of history)");
+  });
+
+  it("falls back to 'reason code <WORD>' when the server sent the key with null, and to today's word when the key is absent", () => {
+    expect(coverageWord("NOT_COLLECTED", null, "RUN_SOMETHING_NEW")).toBe("UNKNOWN: the window was not collected; reason code RUN_SOMETHING_NEW");
+    expect(coverageWord("NOT_COLLECTED", undefined, "RUN_SOMETHING_NEW")).toBe("UNKNOWN: the window was not collected");
+    expect(coverageWord("NOT_COLLECTED")).toBe("UNKNOWN: the window was not collected");
+    expect(coverageWord("EVALUATED", null, "LAYER_A_ONLY")).toBe("evaluated");
+  });
+
+  it("says why a window is UNKNOWN in the panel's lines, capped with '+N more', and prints no line for an evaluated window", () => {
+    const w = (state: string, reason: string, reason_sentence?: string | null, day = "2026-11-24") => ({ source_key: "cp_messages", window_day: day, state, reason, ...(reason_sentence === undefined ? {} : { reason_sentence }) });
+    expect(windowReason(w("EVALUATED", "LAYER_A_ONLY", "x"))).toBeNull();
+    expect(windowReason(w("NOT_COLLECTED", "NO_RUN_RECORD", "no run outcome was recorded"))).toBe("no run outcome was recorded");
+    expect(windowReason(w("NOT_COLLECTED", "RUN_SOMETHING_NEW", null))).toBe("reason code RUN_SOMETHING_NEW");
+    expect(windowReason(w("NOT_COLLECTED", "NO_RUN_RECORD"))).toBeNull();
+    const one = unknownWindowLines([w("EVALUATED", "LAYER_A_ONLY", "x"), w("NOT_COLLECTED", "NO_RUN_RECORD", "no run outcome was recorded"), w("GAP", "GAP_NEW", null), w("GAP", "GAP_OLD")]);
+    expect(one.lines).toEqual([
+      "cp_messages, 2026-11-24: NOT_COLLECTED, no run outcome was recorded",
+      "cp_messages, 2026-11-24: GAP, reason code GAP_NEW",
+      "cp_messages, 2026-11-24: GAP",
+    ]);
+    expect(one.more).toBe(0);
+    const many = unknownWindowLines(Array.from({ length: 11 }, (_, i) => w("NOT_COLLECTED", "NO_RUN_RECORD", "s", `2026-11-${10 + i}`)));
+    expect(many.lines).toHaveLength(8);
+    expect(many.more).toBe(3);
   });
 
   it("titles and counts a finding from its closed-vocabulary parts", () => {

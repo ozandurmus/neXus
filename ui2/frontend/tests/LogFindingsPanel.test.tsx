@@ -202,6 +202,33 @@ describe("LogFindingsPanel", () => {
     expect(urls.filter((u) => u.startsWith("/api/v2/log-findings?")).length).toBe(1);
   });
 
+  it("prints the reason sentence beside each non-evaluated window, the reason code when the server has none, and nothing for an evaluated window", async () => {
+    const win = (job: string, state: string, reason: string, reason_sentence?: string | null) =>
+      ({ source_key: "cp_messages", job_id: job, window_day: "2026-11-24", state, reason, history_days: 30, ...(reason_sentence === undefined ? {} : { reason_sentence }) });
+    const base = coverage(4, 1, { EVALUATED: 1, NOT_COLLECTED: 2, GAP: 1 });
+    stub(findings([]), { ...base, windows: [
+      win("j1", "EVALUATED", "LAYER_A_ONLY", "evaluated; the stored reason says layer A only, with 14 days of history or more"),
+      win("j2", "NOT_COLLECTED", "RUN_STORAGE_REFUSED", "the free-space guard refused to store the run; the cursor did not move, so nothing is lost while the device still holds the bytes"),
+      win("j3", "NOT_COLLECTED", "RUN_SOMETHING_NEW", null),
+      win("j4", "GAP", "GAP_ROTATED_AWAY"),
+    ] });
+    view();
+    const lines = await screen.findAllByTestId("log-findings-unknown-window");
+    expect(lines.map((l) => l.textContent)).toEqual([
+      "cp_messages, 2026-11-24: NOT_COLLECTED, the free-space guard refused to store the run; the cursor did not move, so nothing is lost while the device still holds the bytes",
+      "cp_messages, 2026-11-24: NOT_COLLECTED, reason code RUN_SOMETHING_NEW",
+      "cp_messages, 2026-11-24: GAP",
+    ]);
+    expect(screen.queryByTestId("log-findings-unknown-windows-more")).toBeNull();
+  });
+
+  it("lists no window lines when every window is evaluated or the answer carries none", async () => {
+    stub(findings([]), coverage(4, 4));
+    view();
+    await screen.findByTestId("log-findings-empty");
+    expect(screen.queryByTestId("log-findings-unknown-windows")).toBeNull();
+  });
+
   it("never reads a device with unevaluated windows as healthy", async () => {
     stub(findings([]), coverage(3, 2, { EVALUATED: 2, GAP: 1 }));
     view();

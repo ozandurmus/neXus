@@ -492,13 +492,14 @@ class LogDetectionTuningSettingsTest {
         for (var w : windows) sentenceByReason.put((String) w.get("reason"), (String) w.get("reason_sentence"));
         assertEquals("more than 5 % of the window's lines could not be read", sentenceByReason.get("UNPARSED_OVER_5_PERCENT"));
         assertEquals("more than 5 % of the window's lines could not be read", sentenceByReason.get("UNPARSED_OVER_LIMIT"));
-        assertEquals(null, sentenceByReason.get("CHUNK_UNREADABLE"), "an unreadable chunk is not an unparsed share");
+        assertEquals("a stored chunk of this window has the index status UNREADABLE", sentenceByReason.get("CHUNK_UNREADABLE"),
+                "an unreadable chunk has its own sentence and is not an unparsed share");
         assertEquals(500, service.coverage("FW-TANGO-04").body().get("unparsed_share_limit_bp"));
         // the number is the live setting, 4.5 % printed as such
         assertTrue(service.updateSettings("actor", body("unparsed_share_bp", 450)).isOk());
         windows = (List<Map<String, Object>>) service.coverage("FW-TANGO-04").body().get("windows");
         for (var w : windows) {
-            if (w.get("reason_sentence") != null) {
+            if (LogCoverage.isUnparsedOverLimit((String) w.get("reason"))) {
                 assertEquals("more than 4.5 % of the window's lines could not be read", w.get("reason_sentence"), (String) w.get("reason"));
             }
         }

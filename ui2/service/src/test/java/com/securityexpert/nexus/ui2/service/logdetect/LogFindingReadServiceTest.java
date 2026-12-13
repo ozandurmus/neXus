@@ -580,6 +580,31 @@ class LogFindingReadServiceTest {
     }
 
     @Test
+    void everyNonEvaluatedWindowCarriesTheSentenceOfItsStoredReasonWordAndTheExistingKeysAreUnchanged() {
+        repo.coverage.put("a", new CoverageRow("FW-TANGO-04", "cp_messages", "job-a", DAY, "NOT_COLLECTED", "RUN_STORAGE_REFUSED", 30));
+        repo.coverage.put("b", new CoverageRow("FW-TANGO-04", "cp_messages", "job-b", DAY, "NOT_COLLECTED", "NO_RUN_RECORD", 30));
+        repo.coverage.put("c", new CoverageRow("FW-TANGO-04", "cp_messages", "job-c", DAY, "GAP", "GAP_ROTATED_AWAY", 30));
+        repo.coverage.put("d", new CoverageRow("FW-TANGO-04", "cp_messages", "job-d", DAY, "GAP", "A_WORD_NOBODY_WROTE", 30));
+        var body = service.coverage("FW-TANGO-04").body();
+        var a = window(body, "cp_messages", "job-a");
+        assertEquals(LogCoverageReasonWords.sentence("RUN_STORAGE_REFUSED", 500), a.get("reason_sentence"));
+        assertTrue(String.valueOf(a.get("reason_sentence")).contains("free-space guard"));
+        assertEquals("no run outcome was recorded for this source and collection job", window(body, "cp_messages", "job-b").get("reason_sentence"));
+        assertTrue(String.valueOf(window(body, "cp_messages", "job-c").get("reason_sentence")).contains("rotated away"));
+        assertNull(window(body, "cp_messages", "job-d").get("reason_sentence"), "a word the class does not know has no sentence, never a guess");
+        // pinned: the keys and values of the window answer other than the sentence do not change
+        assertEquals(List.of("source_key", "job_id", "window_day", "window_start", "window_end", "state", "reason", "history_days", "reason_sentence"),
+                List.copyOf(a.keySet()));
+        assertEquals("NOT_COLLECTED", a.get("state"));
+        assertEquals("RUN_STORAGE_REFUSED", a.get("reason"));
+        assertEquals(30, a.get("history_days"));
+        @SuppressWarnings("unchecked")
+        var summary = (Map<String, Object>) body.get("summary");
+        assertEquals(4, summary.get("windows_total"));
+        assertEquals(0, summary.get("windows_evaluated"));
+    }
+
+    @Test
     void aWindowCarriesTheFirstAndLastStoredLineTimeOfItsChunksAndAWindowWithoutChunksCarriesNullKeys() {
         repo.coverage.put("a", new CoverageRow("FW-TANGO-04", "cp_messages", "job-a", DAY, "EVALUATED", "R", 30));
         repo.coverage.put("b", new CoverageRow("FW-TANGO-04", "cp_messages", "job-b", DAY, "GAP", "GAP_ROTATED_AWAY", 30));

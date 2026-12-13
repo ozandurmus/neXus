@@ -504,6 +504,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md section 4 step S3 and section 6 D3",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__window_reason_words",
+      "category": "engineering",
+      "title": "Log coverage windows state why they are UNKNOWN (reason sentence for every closed reason word)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.4",
+      "note": ""
     }
   ]
 }
