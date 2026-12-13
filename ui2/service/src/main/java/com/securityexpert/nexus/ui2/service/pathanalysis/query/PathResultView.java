@@ -168,6 +168,8 @@ public final class PathResultView {
         m.put("skipped_expired_rules", h.skippedExpired().map(k -> skippedRules(k.rules(), ruleIdentity)).orElse(List.of()));
         m.put("skipped_expired_total", h.skippedExpired().map(k -> k.total()).orElse(0));
         m.put("skipped_expired_as_of", h.skippedExpired().map(k -> k.asOf()).orElse(null));
+        // The instant the rules' time state was judged at: the one the access evaluation took (null when it ran without one).
+        m.put("rule_time_as_of", h.skippedExpired().map(k -> k.asOf()).orElse(null));
         m.put("policy_stale", h.policyStale());
         m.put("policy_collected_at", h.policyCollectedAt().map(Object::toString).orElse(null));
         m.put("own_verdict", h.ownVerdict());
@@ -260,7 +262,87 @@ public final class PathResultView {
         m.put("action", text(r.get("action")));
         Optional.ofNullable(text(r.get("lookupReason"))).ifPresent(v -> m.put("lookup_reason", v));
         Optional.ofNullable(text(r.get("pathReason"))).ifPresent(v -> m.put("path_reason", v));
+        putTime(m, r);
         return m;
+    }
+
+    /** The closed words of a rule's time state the lookup stamps ({@code PolicyRuleMetrics.time}); "always" is never stamped and is never shown. */
+    private static final java.util.Set<String> TIME_STATUS = java.util.Set.of("active", "upcoming", "expired", "unknown");
+    private static final String ZONE_REASON = "TIMEZONE_UNKNOWN";
+    private static final java.util.Set<String> SCHEDULE_KIND = java.util.Set.of("one-time", "recurring", "unknown");
+    /** An ISO date or instant as {@code PolicySchedule.date} stores it; nothing else (no free text) is carried. */
+    private static final java.util.regex.Pattern DATE = java.util.regex.Pattern.compile("[0-9TZ:+.\\-]{1,40}");
+    private static final java.util.regex.Pattern CLOCK = java.util.regex.Pattern.compile("[0-9:.]{1,12}");
+    /** An IANA region id, or the closed word UNKNOWN the schedule carries when the device zone is not stored. */
+    private static final java.util.regex.Pattern ZONE = java.util.regex.Pattern.compile("[A-Za-z0-9_+\\-/]{1,64}");
+
+    /**
+     * The time state the lookup stamped on a rule it names (PO 2026-12-01): only when present, so a rule with no time limit gains
+     * nothing. A state outside the closed words reads "unknown", never "always". Nothing here is a name or free text.
+     */
+    private static void putTime(Map<String, Object> m, Map<String, Object> r) {
+        if (!(r.get("timeStatus") instanceof String status) || status.equals("always")) {
+            return;
+        }
+        m.put("time_status", TIME_STATUS.contains(status) ? status : "unknown");
+        if (r.get("expiring") instanceof Boolean expiring) {
+            m.put("expiring", expiring);
+        }
+        if (ZONE_REASON.equals(r.get("timeStatusReason"))) {
+            m.put("time_status_reason", ZONE_REASON);
+        }
+        if (r.get("schedules") instanceof List<?> schedules) {
+            List<Map<String, Object>> out = new ArrayList<>(schedules.size());
+            for (Object s : schedules) {
+                if (s instanceof Map<?, ?> schedule) {
+                    out.add(schedule(schedule));
+                }
+            }
+            m.put("schedules", out);
+        }
+    }
+
+    /** Kind, dates, recurrence windows and zone of one schedule: the fields the Policy lookup screen shows, each held to its closed shape. */
+    private static Map<String, Object> schedule(Map<?, ?> s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("kind", s.get("kind") instanceof String k && SCHEDULE_KIND.contains(k) ? k : "unknown");
+        m.put("start", matching(s.get("start"), DATE));
+        m.put("end", matching(s.get("end"), DATE));
+        List<Map<String, Object>> windows = new ArrayList<>();
+        if (s.get("windows") instanceof List<?> list) {
+            for (Object w : list) {
+                if (w instanceof Map<?, ?> window) {
+                    Map<String, Object> x = new LinkedHashMap<>();
+                    x.put("days", numbers(window.get("days")));
+                    x.put("monthDays", numbers(window.get("monthDays")));
+                    x.put("months", numbers(window.get("months")));
+                    x.put("start", matching(window.get("start"), CLOCK));
+                    x.put("end", matching(window.get("end"), CLOCK));
+                    windows.add(x);
+                }
+            }
+        }
+        m.put("windows", windows);
+        boolean known = Boolean.TRUE.equals(s.get("timezoneKnown"));
+        m.put("timezone", known ? matching(s.get("timezone"), ZONE) : "UNKNOWN");
+        m.put("timezoneKnown", known && m.get("timezone") != null);
+        return m;
+    }
+
+    private static String matching(Object value, java.util.regex.Pattern shape) {
+        return value instanceof String s && shape.matcher(s).matches() ? s : null;
+    }
+
+    private static List<Integer> numbers(Object value) {
+        List<Integer> out = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            for (Object n : list) {
+                if (n instanceof Integer i) {
+                    out.add(i);
+                }
+            }
+        }
+        return out;
     }
 
     private static String text(Object value) {
