@@ -392,7 +392,8 @@ public final class ZoneMatrixEvidenceReportInputs {
         }
         return new PolicyScope(policy, p.vendor(), source == null || source.isBlank() ? List.of() : List.of(source),
                 ZoneMatrixStaleness.parse(p.collectedAt()), complete == null ? null : complete.finishedAt(), staleness,
-                complete == null ? null : complete.versionNumber(), p.coverage(), items);
+                complete == null ? null : complete.versionNumber(), p.coverage(), items,
+                complete == null || complete.counts() == null ? null : complete.counts().notApplicable());
     }
 
     /** Run state text to {@link RunState}, exact names only; anything else is unknown ({@code null}). */

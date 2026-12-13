@@ -503,6 +503,21 @@ stored file's sha256, written before the first byte is streamed. CSV and PDF. CS
   listed." and the limitations text (policy intent as defined in management; implicit and default rules listed in
   coverage; IPv4 only in the first delivery; rule-level evaluation; NAT dual view).
 
+**Amendment 2026-12-13 (not applicable count).** Section 5.4 says a `NOT_APPLICABLE` rule is "counted, not a finding",
+and the Summary of this section asks for counts per outcome; the summary tables count the listed finding rows only, so
+the report did not say how many rules were set aside. The Scope policy table gains the column "Rules set aside (not
+applicable, counted)": the `NOT_APPLICABLE` total stored with the policy's latest COMPLETE run, shown beside that run's
+"Run time". A policy with no COMPLETE run, or whose run carries no stored counts, prints `UNKNOWN`, never 0. The
+Summary gains one line, "Rules set aside (not applicable): N across K policies; M policies UNKNOWN", the total over the
+policies whose number is stored and the count of policies whose number is not. Only the total is stored: the split by
+kind (disabled, deny-type, outside the rulebase, decided by its layer, one-time schedule ended) and the schedule end
+dates exist only in the on-demand Evaluate result, so the report prints neither, and a split by kind would need a stored
+column and is not part of this amendment. The existing tables, their order and the fixed sentences are unchanged; CSV
+and PDF render the same section model, so both carry the column and the line, and the masked and the raw report carry
+the same numbers (the cells hold numbers and words, never names). No migration, device command or gate row is involved.
+Automated validation only (`ZoneMatrixEvidenceReportInputsTest`, `ZoneMatrixEvidenceReportTest`,
+`ZoneMatrixEvidenceReportOracleTest`).
+
 ## 8. Storage, privacy, retention
 
 ### 8.1 Storage (one migration, dry-run in BEGIN/ROLLBACK on the live database before rollout)

@@ -378,6 +378,12 @@ class ZoneMatrixEvidenceReportTest {
         assertEquals("INCOMPLETE", column(policies, "coverage").get(juliet));
         assertTrue(column(policies, "coverageItems").get(juliet).contains("DEFAULT_RULES_NOT_COLLECTED: default rules"));
         assertEquals("UNKNOWN", column(policies, "runAt").get(juliet));
+        assertEquals("7", column(policies, "notApplicable").get(tango));
+        assertEquals("UNKNOWN", column(policies, "notApplicable").get(juliet), "not stored is UNKNOWN, never 0");
+        assertTrue(section(built, "summary").notes()
+                .contains("Rules set aside (not applicable): 7 across 1 policy; 1 policy UNKNOWN"));
+        assertTrue(section(built, "scope").notes().stream().anyMatch(n -> n.contains("Rules set aside")
+                && n.contains("not findings") && n.contains("Evaluate tab") && n.contains("\"Run time\"")));
         Table ne = table(built, "scope-not-evaluated");
         assertEquals(List.of("Vendor-X"), column(ne, "subject"));
         assertEquals(List.of("policy not collected"), column(ne, "reason"));
@@ -387,7 +393,7 @@ class ZoneMatrixEvidenceReportTest {
 
     @Test
     void unknownCoverageOrStalenessIsNeverShownAsCompleteOrCurrent() {
-        PolicyScope p = new PolicyScope("FW-TANGO-04", "VendorY", List.of(), null, null, null, null, "weird", null);
+        PolicyScope p = new PolicyScope("FW-TANGO-04", "VendorY", List.of(), null, null, null, null, "weird", null, null);
         Input in = new Input("1.0", "u", "MASKED", null, null, null, null, null, null, null, List.of(), null, List.of(p),
                 List.of(), null, List.of());
         Table policies = table(ZoneMatrixEvidenceReport.build(in, NOW), "scope-policies");
@@ -494,12 +500,12 @@ class ZoneMatrixEvidenceReportTest {
                 t("2026-11-25T11:00:00Z"), t("2026-11-25T11:05:00Z"),
                 ZoneMatrixStaleness.assess(new PolicyInput("POL-1", "2026-11-25T11:00:00Z", RunState.COMPLETE, "ver-1", "ver-1"),
                         NOW, ZoneMatrixStaleness.INTERIM_PO_2026_11_23),
-                7, "COMPLETE", List.of());
+                7, "COMPLETE", List.of(), 7);
         PolicyScope juliet = new PolicyScope("FW-JULIET-06", "VendorX", List.of("FW-JULIET-06-A"),
                 t("2026-11-20T11:00:00Z"), null,
                 ZoneMatrixStaleness.assess(new PolicyInput("POL-2", "2026-11-20T11:00:00Z", RunState.COMPLETE, "ver-1", "ver-1"),
                         NOW, ZoneMatrixStaleness.INTERIM_PO_2026_11_23),
-                null, "INCOMPLETE", List.of(new CoverageItem("DEFAULT_RULES_NOT_COLLECTED", "default rules were not collected")));
+                null, "INCOMPLETE", List.of(new CoverageItem("DEFAULT_RULES_NOT_COLLECTED", "default rules were not collected")), null);
         return new Input("1.2.3-synthetic", "report-user-1", "MASKED", from, to, "policy FW-TANGO-04", 12, 40, NAMED,
                 version, List.of(), ZoneMatrixStaleness.INTERIM_PO_2026_11_23, List.of(tango, juliet),
                 List.of(new NotEvaluated("Vendor-X", "VENDOR", "policy not collected")),

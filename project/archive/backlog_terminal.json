@@ -315,6 +315,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 Device detail timeline",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__report_not_applicable_count",
+      "category": "engineering",
+      "title": "Zone matrix evidence report: the not applicable rules of each policy's run are counted in the report, not only in the screen",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md sections 5.4, 7.3",
+      "note": ""
     }
   ]
 }

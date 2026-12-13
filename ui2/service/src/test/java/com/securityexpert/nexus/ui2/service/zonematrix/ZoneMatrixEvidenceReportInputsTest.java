@@ -174,6 +174,20 @@ class ZoneMatrixEvidenceReportInputsTest {
                 gaps));
     }
 
+    /** A COMPLETE run with the given stored counts ({@code null} = a run stored without counts). */
+    private void completeRunWithCounts(String policy, Counts counts) {
+        String runId = UUID.randomUUID().toString();
+        runs.start(new NewRun(runId, activeId, 1, versions.rows.get(activeId).contentSha256(), policy, "test",
+                NOW.minus(Duration.ofMinutes(10)), NOW.minus(Duration.ofHours(1))));
+        assertTrue(runs.complete(runId, NOW.minus(Duration.ofMinutes(5)), 100,
+                counts == null ? new Counts(0, 0, 0, 0, 0, 0) : counts,
+                new Coverage("COMPLETE", List.of(), 0, true, "CP", NOW.minus(Duration.ofHours(1)), 12),
+                List.of(), List.of()));
+        if (counts == null) {
+            runs.rows.get(runId).counts = null; // a run stored before the counts columns existed
+        }
+    }
+
     private void failedRun(String policy) {
         String runId = UUID.randomUUID().toString();
         runs.start(new NewRun(runId, activeId, 1, versions.rows.get(activeId).contentSha256(), policy, "test",
@@ -277,6 +291,83 @@ class ZoneMatrixEvidenceReportInputsTest {
 
     private static String sha256(byte[] bytes) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    }
+
+    // ------------------------------------------------------------------ the set-aside (not applicable) count
+
+    /** The "Rules set aside" cell of each policy row, keyed by the policy id suffix of the raw name. */
+    private static Map<String, String> setAsideByPolicy(Built built, String... ids) {
+        var t = built.sections().stream().flatMap(s -> s.tables().stream()).filter(x -> x.id().equals("scope-policies"))
+                .findFirst().orElseThrow();
+        int col = -1;
+        for (int i = 0; i < t.columns().size(); i++) {
+            if (t.columns().get(i).key().equals("notApplicable")) col = i;
+        }
+        assertTrue(col >= 0, "the scope table carries the set-aside column");
+        assertEquals("Rules set aside (not applicable, counted)", t.columns().get(col).label());
+        Map<String, String> out = new LinkedHashMap<>();
+        for (var row : t.rows()) {
+            for (String id : ids) {
+                if (row.get(0).text().startsWith(POLICY_NAME + "-" + id)) out.put(id, row.get(col).text());
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void evidenceReportCountsTheRulesSetAsideAndNeverPrintsZeroForAnUnknownCount() throws Exception {
+        defaultVersion();
+        for (String id : List.of("P-SEVEN", "P-NORUN", "P-NOCNT", "P-TWO")) policy(id, "CP", hoursAgo(1));
+        completeRunWithCounts("P-SEVEN", new Counts(0, 3, 0, 0, 7, 0));
+        failedRun("P-NORUN");
+        completeRunWithCounts("P-NOCNT", null);
+        completeRunWithCounts("P-TWO", new Counts(0, 3, 0, 0, 2, 0));
+        StoredSummary summary = runService().storedSummary();
+
+        Input in = assemble(summary, raw(), request());
+        Map<String, PolicyScope> byId = new LinkedHashMap<>();
+        for (PolicyScope p : in.policies()) {
+            for (String id : List.of("P-SEVEN", "P-NORUN", "P-NOCNT", "P-TWO")) {
+                if (p.policy().startsWith(POLICY_NAME + "-" + id)) byId.put(id, p);
+            }
+        }
+        assertEquals(Integer.valueOf(7), byId.get("P-SEVEN").notApplicable());
+        assertNull(byId.get("P-NORUN").notApplicable(), "no COMPLETE run: not stored, not 0");
+        assertNull(byId.get("P-NOCNT").notApplicable(), "a run without stored counts: not stored, not 0");
+        assertEquals(Integer.valueOf(2), byId.get("P-TWO").notApplicable());
+
+        Built built = ZoneMatrixEvidenceReport.build(in, NOW);
+        Map<String, String> cells = setAsideByPolicy(built, "P-SEVEN", "P-NORUN", "P-NOCNT", "P-TWO");
+        assertEquals(Map.of("P-SEVEN", "7", "P-NORUN", "UNKNOWN", "P-NOCNT", "UNKNOWN", "P-TWO", "2"), cells);
+        String line = "Rules set aside (not applicable): 9 across 2 policies; 2 policies UNKNOWN";
+        assertTrue(built.sections().stream().filter(x -> x.id().equals("summary")).findFirst().orElseThrow().notes()
+                .contains(line));
+        assertTrue(built.sections().stream().filter(x -> x.id().equals("scope")).findFirst().orElseThrow().notes()
+                .stream().anyMatch(n -> n.contains("split by kind") && n.contains("Evaluate tab")
+                        && n.contains("NOT_APPLICABLE") && n.contains("not findings")));
+
+        // CSV and PDF come from the one section model and carry the column, the numbers, the UNKNOWNs and the line.
+        String csvText = new String(csv(built, "RAW"), StandardCharsets.UTF_8);
+        assertTrue(csvText.contains("Rules set aside (not applicable, counted)"), "CSV column header");
+        assertTrue(csvText.contains(line), "CSV summary line");
+        var doc = new ReportDocument("ZM-EVIDENCE-TEST", built.title(), "Compliance", "q", NOW, "RAW", Map.of(),
+                List.of(), built.notices(), built.sections());
+        var reader = new com.lowagie.text.pdf.PdfReader(new com.securityexpert.nexus.ui2.service.report.PdfReportRenderer()
+                .render(doc));
+        StringBuilder pdf = new StringBuilder();
+        for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+            pdf.append(new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(page)).append('\n');
+        }
+        String flat = pdf.toString().replaceAll("\\s+", " ");
+        assertTrue(flat.contains("Rules set aside"), "PDF column header");
+        assertTrue(flat.replace(" ", "").contains(line.replace(" ", "")), "PDF summary line");
+
+        // The masked report differs from the raw one only where it did before: the new cells are numbers and words.
+        Built masked = ZoneMatrixEvidenceReport.build(assemble(summary, masked(), request()), NOW);
+        List<String> maskedCol = table(masked, "scope-policies").stream().map(r -> r.get(r.size() - 1)).sorted().toList();
+        List<String> rawCol = table(built, "scope-policies").stream().map(r -> r.get(r.size() - 1)).sorted().toList();
+        assertEquals(rawCol, maskedCol);
+        assertEquals(List.of("2", "7", "UNKNOWN", "UNKNOWN"), rawCol);
     }
 
     // ------------------------------------------------------------------ ZM-31 projection half

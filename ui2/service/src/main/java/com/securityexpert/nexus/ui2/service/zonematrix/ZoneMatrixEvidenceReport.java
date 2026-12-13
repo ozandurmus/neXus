@@ -127,9 +127,14 @@ public final class ZoneMatrixEvidenceReport {
         }
     }
 
-    /** One evaluated policy: staleness from {@link ZoneMatrixStaleness}, coverage items from the evaluator. */
+    /**
+     * One evaluated policy: staleness from {@link ZoneMatrixStaleness}, coverage items from the evaluator.
+     * {@code notApplicable} is the number of rules the policy's COMPLETE run set aside as NOT_APPLICABLE (section 5.4,
+     * counted, not a finding); {@code null} = not stored or no COMPLETE run, printed UNKNOWN, never 0.
+     */
     public record PolicyScope(String policy, String vendor, List<String> devices, Instant snapshotAt, Instant runAt,
-            PolicyStaleness staleness, Integer matrixVersionNumber, String coverage, List<CoverageItem> coverageItems) {
+            PolicyStaleness staleness, Integer matrixVersionNumber, String coverage, List<CoverageItem> coverageItems,
+            Integer notApplicable) {
         public PolicyScope {
             devices = devices == null ? List.of() : List.copyOf(devices);
             coverageItems = coverageItems == null ? List.of() : List.copyOf(coverageItems);
@@ -549,14 +554,16 @@ public final class ZoneMatrixEvidenceReport {
                     Cell.status(verdict + reasons),
                     Cell.status(coverage(p.coverage())),
                     Cell.text(p.matrixVersionNumber() == null ? UNKNOWN : Integer.toString(p.matrixVersionNumber())),
-                    Cell.text(coverageItems(p))));
+                    Cell.text(coverageItems(p)),
+                    count(p.notApplicable())));
         }
         Table policies = new Table("scope-policies", "Evaluated policies", List.of(
                 new Column("policy", "Policy"), new Column("vendor", "Vendor"), new Column("devices", "Devices"),
                 new Column("snapshotAt", "Snapshot time"), new Column("snapshotAge", "Snapshot age at generation"),
                 new Column("runAt", "Run time"), new Column("staleness", "CURRENT / STALE"),
                 new Column("coverage", "COMPLETE / INCOMPLETE"), new Column("version", "Matrix version evaluated"),
-                new Column("coverageItems", "Coverage items")),
+                new Column("coverageItems", "Coverage items"),
+                new Column("notApplicable", "Rules set aside (not applicable, counted)")),
                 rows, "No policy was evaluated.");
 
         List<List<Cell>> nrows = new ArrayList<>();
@@ -596,9 +603,17 @@ public final class ZoneMatrixEvidenceReport {
         List<String> notes = List.of(thresholdText(in.threshold()),
                 "Policies listed: " + in.policies().size() + " evaluated policies; " + in.notEvaluated().size()
                         + " subjects not evaluated.", "Stored evidence on the active version in the selected policy scope: "
-                        + gapCount);
+                        + gapCount, NOT_APPLICABLE_NOTE);
         return new Section("scope", "Scope and coverage", List.of(), List.of(), List.of(policies, notEvaluated, gaps), notes);
     }
+
+    /** What the "Rules set aside" column of the scope table counts (section 5.4, Amendment 2026-12-13). */
+    private static final String NOT_APPLICABLE_NOTE = "Rules set aside (not applicable, counted): the number of rules of "
+            + "the run's snapshot that the evaluation set aside as NOT_APPLICABLE (disabled, deny-type, outside the "
+            + "rulebase, decided by their layer, or a one-time schedule that has ended). They are not findings. The "
+            + "split by kind and the schedule end dates are shown on the Evaluate tab; this report prints only the "
+            + "stored total. The number is the run's number at the \"Run time\" of the same row (a stale or incomplete "
+            + "policy keeps its own staleness words in that row); UNKNOWN = no COMPLETE run or no stored count, never 0.";
 
     /**
      * The coverage code of the two fixed not-evaluated reasons of Amendment 2026-11-30 A.2, read from the reason text
@@ -641,6 +656,7 @@ public final class ZoneMatrixEvidenceReport {
         }
         notes.add("Counts in this section are counts of the finding rows listed in this report (after the period "
                 + "filter), not counts of rules evaluated.");
+        notes.add(notApplicableTotal(in.policies()));
 
         Map<String, Integer> byOutcome = new LinkedHashMap<>();
         for (String o : OUTCOME_ORDER) {
@@ -686,6 +702,23 @@ public final class ZoneMatrixEvidenceReport {
         Table cell = countTable("summary-cell", "VIOLATION rows listed, per violated matrix cell (a row that violates "
                 + "several cells counts once in each)", "Matrix cell (from zone -> to zone)", byCell);
         return new Section("summary", "Summary", List.of(), kpis, List.of(outcome, severity, cell), notes);
+    }
+
+    /** The set-aside total over the policies whose number is stored, and how many policies have none (UNKNOWN). */
+    private static String notApplicableTotal(List<PolicyScope> policies) {
+        long total = 0;
+        int known = 0;
+        int unknown = 0;
+        for (PolicyScope p : policies) {
+            if (p.notApplicable() == null) {
+                unknown++;
+            } else {
+                known++;
+                total += p.notApplicable();
+            }
+        }
+        return "Rules set aside (not applicable): " + total + " across " + known + (known == 1 ? " policy" : " policies")
+                + "; " + unknown + (unknown == 1 ? " policy" : " policies") + " UNKNOWN";
     }
 
     private static Table countTable(String id, String title, String keyLabel, Map<String, Integer> counts) {
