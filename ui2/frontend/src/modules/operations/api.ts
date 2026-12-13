@@ -706,6 +706,14 @@ export interface LogCoverageSummary {
   readonly silent_day_list?: readonly string[];
   /** `windows_total + silent_days`: the windows the days of the span call for. */
   readonly windows_expected?: number;
+  /**
+   * Amendment 2026-12-13 (history days): the days with an indexed chunk (all time) of the least-covered source whose newest window
+   * is still learning. Null when no source is learning (no history word is needed) or its history is unreadable; absent from a
+   * server that predates it: then no history words are printed, never "0 days".
+   */
+  readonly history_days_least?: number | null;
+  /** What `history_days_least` counts, as the server words it. */
+  readonly history_days_counts?: string;
 }
 
 export interface LogCoverageAnswer extends LogFindingEnvelope {

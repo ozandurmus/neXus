@@ -158,11 +158,14 @@ public class LogDetectionConfiguration {
         }, Clock.systemUTC());
     }
 
-    /** The backtest replay of layer B: a dry run over stored evidence, compared with the stored findings; stores nothing. */
+    /**
+     * The backtest replay of layer B: a dry run over stored evidence, compared with the stored findings; stores nothing. The layer C
+     * card count takes the card thresholds and suppressions from the finding read side, so it counts what that read would.
+     */
     @Bean
     public LogBacktestService logBacktestService(LogDetectionRepository findings, LogTemplateRepository templates,
-            LogDetectionP2Service p2) {
-        return new LogBacktestService(findings, templates, p2, Clock.systemUTC());
+            LogDetectionP2Service p2, LogFindingReadService reader) {
+        return new LogBacktestService(findings, templates, p2, Clock.systemUTC(), reader::cardThresholds, reader::withCardSuppressions);
     }
 
     /** The pipeline status read (how far the indexer is, what it could not read); counts only. */

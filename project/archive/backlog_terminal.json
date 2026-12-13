@@ -450,6 +450,33 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 7.4 and 13 (calendar export amendment 2026-12-13 as the pattern)",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__backtest_layer_c",
+      "category": "engineering",
+      "title": "Log backtest counts the scenario cards (layer C) per vendor, device-day and device-week",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 6.2 item 2 and section 10 P3",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__hygiene_csv_schedule_judgement",
+      "category": "policy",
+      "title": "Hygiene CSV carries the schedule judgement columns: days left, time zone known, evaluated at, recurring",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO decision 2026-12-01 decision 8 (print as of); docs/design/NEXUS_CLI.md policy-hygiene-csv",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__history_days_chip",
+      "category": "engineering",
+      "title": "Log chip and coverage line show the days of history of a young device (learning N of 7 days)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 (devices list chip) and section 12 question 1",
+      "note": ""
     }
   ]
 }

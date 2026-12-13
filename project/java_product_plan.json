@@ -200,6 +200,7 @@
     "policy_collection_gaps__lookup_and_table_schedule_state": "java_feature",
     "policy_collection_gaps__pan_nat_where_used_parity": "java_feature",
     "policy_collection_gaps__rules_csv_schedule_evaluated_at": "java_feature",
+    "policy_collection_gaps__hygiene_csv_schedule_judgement": "java_feature",
     "policy_collection_gaps__rule_recurring_fact": "java_feature",
     "policy_collection_gaps__pan_insights_usage_reasons": "java_feature",
     "policy_collection_gaps__path_rule_time_state": "java_feature",
@@ -752,6 +753,7 @@
     "log_detection_engine_design_open_questions__catalog_template_stats": "java_feature",
     "log_detection_engine_design_open_questions__device_findings_window_filters": "java_feature",
     "log_detection_engine_design_open_questions__layer_c_card_volume": "java_feature",
+    "log_detection_engine_design_open_questions__backtest_layer_c": "java_feature",
     "policy_change_event_trigger__receiver_settings_backend": "java_feature",
     "policy_change_event_trigger__event_retention_setting": "java_feature",
     "policy_change_event_trigger__durable_intake_scope": "java_feature",
@@ -810,7 +812,8 @@
     "policy_schedule_settings__lookup_horizon": "java_feature",
     "failover_controlled_execution__run_times": "java_feature",
     "log_detection_engine_design_open_questions__silent_day_coverage": "java_feature",
-    "log_detection_engine_design_open_questions__timeline_card_names": "java_feature"
+    "log_detection_engine_design_open_questions__timeline_card_names": "java_feature",
+    "log_detection_engine_design_open_questions__history_days_chip": "java_feature"
   },
   "converted_lessons": [
     {

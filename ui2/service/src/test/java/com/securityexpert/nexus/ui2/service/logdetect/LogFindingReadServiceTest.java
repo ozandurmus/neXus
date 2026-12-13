@@ -182,6 +182,68 @@ class LogFindingReadServiceTest {
         assertFalse(source.containsKey("silent_days"), "a source can be legitimately absent: no silent days per source");
     }
 
+    private CoverageRow learning(String source, LocalDate day, String state, String reason, int history) {
+        return new CoverageRow("FW-TANGO-04", source, "job-" + source + "-" + day, day, state, reason, history);
+    }
+
+    @Test
+    void historyDaysLeastIsTheSmallestHistoryOfTheNewestLearningWindowPerSource() {
+        LocalDate today = DAY;
+        // One source, NOT_EVALUABLE with 4 days of history.
+        var one = LogFindingReadService.coverageSummary(List.of(learning("cp_messages", today.minusDays(1), "NOT_EVALUABLE", "HISTORY_UNDER_7_DAYS", 4)), today);
+        assertEquals(4, one.get("history_days_least"));
+        assertTrue(one.get("history_days_counts").toString().contains("all time"));
+        // Two sources: 4 and 9 (a learning window of 7 to 13 days) give 4.
+        var two = LogFindingReadService.coverageSummary(List.of(
+                learning("cp_messages", today.minusDays(1), "NOT_EVALUABLE", "HISTORY_UNDER_7_DAYS", 4),
+                learning("pan_system", today.minusDays(1), "BASELINE_LEARNING", "HISTORY_7_TO_13_DAYS", 9)), today);
+        assertEquals(4, two.get("history_days_least"));
+        // Only the newest window of a source counts: the older window with the smaller history is ignored.
+        var newest = LogFindingReadService.coverageSummary(List.of(
+                learning("cp_messages", today.minusDays(3), "NOT_EVALUABLE", "HISTORY_UNDER_7_DAYS", 1),
+                learning("cp_messages", today.minusDays(1), "BASELINE_LEARNING", "HISTORY_7_TO_13_DAYS", 8)), today);
+        assertEquals(8, newest.get("history_days_least"));
+        // A source whose newest window is evaluated no longer counts, whatever its older windows said.
+        var graduated = LogFindingReadService.coverageSummary(List.of(
+                learning("cp_messages", today.minusDays(2), "NOT_EVALUABLE", "HISTORY_UNDER_7_DAYS", 5),
+                learning("cp_messages", today.minusDays(1), "EVALUATED", "LAYER_A_ONLY", 14)), today);
+        assertNull(graduated.get("history_days_least"));
+        assertTrue(graduated.containsKey("history_days_least"), "the key is present and null, not absent");
+    }
+
+    @Test
+    void historyDaysLeastIsNullWhenNoSourceIsLearningAndWhenAHistoryIsNotReadable() {
+        var evaluated = LogFindingReadService.coverageSummary(List.of(
+                learning("cp_messages", DAY.minusDays(1), "EVALUATED", "LAYER_A_ONLY", 30),
+                learning("pan_system", DAY.minusDays(1), "GAP", "RUN_GAP", 3)), DAY);
+        assertNull(evaluated.get("history_days_least"), "a GAP window is UNKNOWN, not learning: no history word");
+        var bad = LogFindingReadService.coverageSummary(List.of(
+                learning("cp_messages", DAY.minusDays(1), "NOT_EVALUABLE", "HISTORY_UNDER_7_DAYS", -1),
+                learning("pan_system", DAY.minusDays(1), "NOT_EVALUABLE", "HISTORY_UNDER_7_DAYS", 4)), DAY);
+        assertNull(bad.get("history_days_least"));
+        assertTrue(bad.get("history_days_counts").toString().startsWith("UNKNOWN"));
+    }
+
+    @Test
+    void historyDaysLeastLeavesTheExistingSummaryKeysUnchangedAndIsCarriedPerSource() {
+        windowOn("FW-TANGO-04", 1, DAY.minusDays(3), "EVALUATED");
+        repo.coverage.put("learn", new CoverageRow("FW-TANGO-04", "pan_system", "job-learn", DAY.minusDays(1), "NOT_EVALUABLE", "HISTORY_UNDER_7_DAYS", 4));
+        var body = service.coverage("FW-TANGO-04").body();
+        @SuppressWarnings("unchecked")
+        var summary = (Map<String, Object>) body.get("summary");
+        assertEquals(2, summary.get("windows_total"));
+        assertEquals(2, summary.get("windows_evaluated"));
+        assertEquals(1, summary.get("silent_days"));
+        assertEquals(3, summary.get("windows_expected"));
+        assertEquals(4, summary.get("history_days_least"));
+        @SuppressWarnings("unchecked")
+        var sources = (List<Map<String, Object>>) body.get("sources");
+        for (var s : sources) {
+            if ("pan_system".equals(s.get("source_key"))) assertEquals(4, s.get("history_days_least"));
+            else assertNull(s.get("history_days_least"));
+        }
+    }
+
     @Test
     void coverageListsEveryWindowAndTheStateCounts() {
         windows("FW-TANGO-04", "EVALUATED", "UNSUPPORTED");

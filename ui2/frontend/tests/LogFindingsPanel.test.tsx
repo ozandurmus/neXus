@@ -85,6 +85,23 @@ describe("LogFindingsPanel", () => {
     expect(document.body.textContent).not.toMatch(/memory read error/);
   });
 
+  it("says how many days of history a young device has in the panel header, the chip caption and the finding card", async () => {
+    const young = { ...summary(2, 2, { NOT_EVALUABLE: 2 }), history_days_least: 4, history_days_counts: "days with an indexed chunk" };
+    stub(findings([finding()]), { ...coverage(2, 2, { NOT_EVALUABLE: 2 }), summary: young });
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.getByTestId("log-findings-coverage").textContent).toContain("2 of 2 recorded windows evaluated; learning (history 4 of 7 days)");
+    expect(screen.getAllByText("history 1 days").length).toBeGreaterThan(0);
+  });
+
+  it("prints no history words for an older server without the key", async () => {
+    stub(findings([finding({ counts: { ...finding().counts, history_days: undefined as never } })]), coverage(2, 2, { NOT_EVALUABLE: 2 }));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.getByTestId("log-findings-coverage").textContent).not.toContain("history");
+    expect(screen.queryByText(/^history \d+ days$/)).toBeNull();
+  });
+
   it("shows the scenario cards above the findings table, with the PROVISIONAL cap in words, the evidence and the finding ids", async () => {
     const card: LogScenarioCard = {
       card_id: "card.memory.dimm", name: "DIMM memory errors", device_id: DEVICE, window_day: "2026-11-24", state: "RAISED", severity: "ATTENTION",
@@ -489,6 +506,14 @@ describe("LogFindingChip and chipFromAnswers", () => {
     expect(title()).toContain("3 of 4 recorded windows evaluated; 1 UNKNOWN");
     rerender(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "UNKNOWN", severity: null, count: 0, text: "UNKNOWN", coverage: summary(0, 0, {}) })} /></ThemeProvider>);
     expect(screen.getByTestId("log-finding-chip-caption").textContent).toBe("UNKNOWN: no window recorded");
+  });
+
+  it("prints the days of history on the row of a young device and keeps the full sentence in the title", () => {
+    const young = { ...summary(2, 2, { NOT_EVALUABLE: 2 }), history_days_least: 4 };
+    render(<ThemeProvider theme={m3Theme}><LogFindingChip chip={data({ state: "NO_FINDINGS", severity: null, count: 0, text: "No findings; 2 of 2 recorded windows evaluated", coverage: young })} /></ThemeProvider>);
+    expect(screen.getByTestId("log-finding-chip-caption").textContent).toBe("2 of 2 windows evaluated, 2 learning (history 4 of 7 days)");
+    const tip = screen.getByTestId("log-finding-chip").querySelector("[aria-label]")?.getAttribute("aria-label") ?? "";
+    expect(tip).toContain("learning (history 4 of 7 days)");
   });
 
   it("keeps the findings chip bare while coverage is complete and adds the caption when it is not", () => {

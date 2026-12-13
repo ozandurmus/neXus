@@ -56,40 +56,58 @@ final class LogCardVolume {
         return read(repository, since, today, thresholds, suppress, MAX_PAGES);
     }
 
+    /**
+     * The counted cards themselves: the RAISED, ATTENTION or CRITICAL, not SUPPRESSED cards of the window, with the stored rows
+     * they were derived from (a card names its findings by id) and whether the bounded read reached the end. Throws on a failed read.
+     */
+    record Derived(boolean complete, List<FindingRow> rows, List<LogScenarioCards.Card> counted) {
+    }
+
+    static Derived derive(LogDetectionRepository repository, LocalDate since, LocalDate today, LogScenarioCards.Thresholds thresholds,
+            BiFunction<List<LogScenarioCards.Card>, List<FindingRow>, List<LogScenarioCards.Card>> suppress, int maxPages) {
+        List<FindingRow> rows = new ArrayList<>();
+        boolean complete = false;
+        for (int page = 0; page < maxPages; page++) {
+            List<FindingRow> part = repository.findingsOfMarkers(LogScenarioCards.INPUT_MARKERS, since, PAGE, page * PAGE);
+            for (FindingRow r : part) {
+                if (!r.windowDay().isBefore(since) && !r.windowDay().isAfter(today)) rows.add(r);
+            }
+            if (part.size() < PAGE) {
+                complete = true;
+                break;
+            }
+        }
+        List<LogScenarioCards.Card> cards = LogScenarioCards.derive(rows, LogScenarioCards.Lookups.NONE, thresholds);
+        cards = suppress.apply(cards, rows);
+        List<LogScenarioCards.Card> counted = new ArrayList<>();
+        for (LogScenarioCards.Card c : cards) {
+            if (!LogScenarioCards.RAISED.equals(c.state()) || "SUPPRESSED".equals(c.reviewState())) continue;
+            if (!"ATTENTION".equals(c.severity()) && !"CRITICAL".equals(c.severity())) continue;
+            counted.add(c);
+        }
+        return new Derived(complete, rows, counted);
+    }
+
     static Result read(LogDetectionRepository repository, LocalDate since, LocalDate today, LogScenarioCards.Thresholds thresholds,
             BiFunction<List<LogScenarioCards.Card>, List<FindingRow>, List<LogScenarioCards.Card>> suppress, int maxPages) {
         try {
-            List<FindingRow> rows = new ArrayList<>();
-            boolean complete = false;
-            for (int page = 0; page < maxPages; page++) {
-                List<FindingRow> part = repository.findingsOfMarkers(LogScenarioCards.INPUT_MARKERS, since, PAGE, page * PAGE);
-                for (FindingRow r : part) {
-                    if (!r.windowDay().isBefore(since) && !r.windowDay().isAfter(today)) rows.add(r);
-                }
-                if (part.size() < PAGE) {
-                    complete = true;
-                    break;
-                }
-            }
-            List<LogScenarioCards.Card> cards = LogScenarioCards.derive(rows, LogScenarioCards.Lookups.NONE, thresholds);
-            cards = suppress.apply(cards, rows);
-            Map<String, Integer> counts = new TreeMap<>();
-            int total = 0;
-            for (LogScenarioCards.Card c : cards) {
-                if (!LogScenarioCards.RAISED.equals(c.state()) || "SUPPRESSED".equals(c.reviewState())) continue;
-                if (!"ATTENTION".equals(c.severity()) && !"CRITICAL".equals(c.severity())) continue;
-                counts.merge(c.cardId() + "\n" + c.severity(), 1, Integer::sum);
-                total++;
-            }
-            List<Entry> byCard = new ArrayList<>();
-            for (var e : counts.entrySet()) {
-                int cut = e.getKey().indexOf('\n');
-                byCard.add(new Entry(e.getKey().substring(0, cut), e.getKey().substring(cut + 1), e.getValue()));
-            }
-            byCard.sort(Comparator.comparing(Entry::cardId).thenComparing(Entry::severity));
-            return new Result(complete ? COUNTED : PARTIAL, total, byCard);
+            Derived derived = derive(repository, since, today, thresholds, suppress, maxPages);
+            return new Result(derived.complete() ? COUNTED : PARTIAL, derived.counted().size(), byCard(derived.counted()));
         } catch (RuntimeException e) {
             return Result.unknown();
         }
+    }
+
+    /** The counted cards per card id and severity, in card id then severity order. */
+    static List<Entry> byCard(List<LogScenarioCards.Card> counted) {
+        Map<String, Integer> counts = new TreeMap<>();
+        for (LogScenarioCards.Card c : counted) counts.merge(c.cardId() + "\n" + c.severity(), 1, Integer::sum);
+        List<Entry> byCard = new ArrayList<>();
+        for (var e : counts.entrySet()) {
+            int cut = e.getKey().indexOf('\n');
+            byCard.add(new Entry(e.getKey().substring(0, cut), e.getKey().substring(cut + 1), e.getValue()));
+        }
+        byCard.sort(Comparator.comparing(Entry::cardId).thenComparing(Entry::severity));
+        return byCard;
     }
 }

@@ -1745,8 +1745,8 @@ public final class PolicyQueryService {
     private static String shown(String stored, Object projected) {
         return stored == null || stored.isBlank() || projected == null ? "" : String.valueOf(projected);
     }
-    /** Header of {@link #hygieneCsv}: the original nine columns in their original order, then the rule's time status and expiring flag, then the end and state of each stored schedule. */
-    static final String HYGIENE_CSV_HEADER = "Rule,Number,Class,Severity,Evidence,Covering rule,Counter window,Hit source,Collected at,Time status,Expiring,Schedule end,Schedule state\r\n";
+    /** Header of {@link #hygieneCsv}: the original nine columns in their original order, then the rule's time status and expiring flag, then the end and state of each stored schedule, then the four judgement columns of the rules CSV. */
+    static final String HYGIENE_CSV_HEADER = "Rule,Number,Class,Severity,Evidence,Covering rule,Counter window,Hit source,Collected at,Time status,Expiring,Schedule end,Schedule state,Schedule days left,Schedule time zone known,Schedule evaluated at,Schedule recurring\r\n";
     /**
      * The hygiene findings as CSV, one row per finding that matches the class and severity filters. The {@code Rule} column is
      * the one rule label ({@link RuleLabel#of}: the number, then the name, else the comment, else the number alone; the same
@@ -1756,7 +1756,11 @@ public final class PolicyQueryService {
      * (empty when the rule has no assessment, never a guessed "active"). The two columns after them, {@code Schedule end} and
      * {@code Schedule state}, say per stored schedule of the rule (joined with "; ", in the rule's schedule order) the date of its end
      * and its state at the request's one instant {@code now} ({@link PolicyHygieneScheduleWords}); both are empty for a rule without a
-     * schedule. They are evaluated again at {@code now} on the joined objects, never read from the cached assessment. Nothing here reads the clock.
+     * schedule. They are evaluated again at {@code now} on the joined objects, never read from the cached assessment. The last four columns
+     * are the rules CSV's ({@link PolicyRulesCsv#scheduleCells}, one word per stored schedule joined with " | "): {@code Schedule days left},
+     * {@code Schedule time zone known} (YES, NO or UNKNOWN), {@code Schedule evaluated at} (the one instant {@code now}, the same on every row)
+     * and {@code Schedule recurring}; four empty cells for a rule without a schedule, UNKNOWN when the schedules have no judgement.
+     * Nothing here reads the clock.
      */
     public byte[] hygieneCsv(PolicySnapshot snapshot, String cls, String severity, int days, boolean masked) {
         return hygieneCsv(snapshot, cls, severity, days, masked, requestInstant());
@@ -1781,11 +1785,14 @@ public final class PolicyQueryService {
                 Map<?, ?> projected = i < safeFindings.size() && safeFindings.get(i) instanceof Map<?, ?> m ? m : Map.of();
                 if (scheduleCells == null) {
                     var time = ruleSchedules(rule, snapshot, analysis, now);
-                    scheduleCells = new String[] {PolicyHygieneScheduleWords.endCell(time.schedules()), PolicyHygieneScheduleWords.stateCell(scheduleStates(time, now, analysis))};
+                    var states = scheduleStates(time, now, analysis);
+                    var judgement = PolicyRulesCsv.scheduleCells(states, time.schedules().size());
+                    scheduleCells = new String[] {PolicyHygieneScheduleWords.endCell(time.schedules()), PolicyHygieneScheduleWords.stateCell(states),
+                        judgement[0], judgement[1], judgement[2], judgement[3]};
                 }
                 var fields = Arrays.asList(label, rule.number(), projected.get("findingClass"), projected.get("severity"), projected.get("evidence"),
                     safe.get("coveringRuleId"), safe.get("counterWindow"), safe.get("hitSource"), safe.get("hitsCollectedAt"),
-                    safe.get("timeStatus"), safe.get("expiring"), scheduleCells[0], scheduleCells[1]);
+                    safe.get("timeStatus"), safe.get("expiring"), scheduleCells[0], scheduleCells[1], scheduleCells[2], scheduleCells[3], scheduleCells[4], scheduleCells[5]);
                 csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
             }
         }

@@ -233,11 +233,17 @@ class LogBacktestServiceTest {
 
     /** Ten Check Point devices over seven days, device i raises i ATTENTION and one INFO layer B finding a day; one Palo Alto device two. */
     private static class Pool {
-        final InMemoryLogDetectionRepository p1 = new InMemoryLogDetectionRepository();
-        final InMemoryLogTemplateRepository repo = new InMemoryLogTemplateRepository(p1);
+        final InMemoryLogDetectionRepository p1;
+        final InMemoryLogTemplateRepository repo;
         private int serial;
 
         Pool() {
+            this(new InMemoryLogDetectionRepository());
+        }
+
+        Pool(InMemoryLogDetectionRepository store) {
+            p1 = store;
+            repo = new InMemoryLogTemplateRepository(p1);
             repo.catalogs.put(VERSION, new CatalogRow(VERSION, "FROZEN", null, "{}", "a".repeat(64), 1, "{}", NOW, NOW));
             for (int k = 0; k < 7; k++) {
                 LocalDate day = NEWEST.minusDays(k);
@@ -391,6 +397,208 @@ class LogBacktestServiceTest {
         assertNull(map(unknown.get("budget")).get("within_budget"));
         assertEquals(false, map(unknown.get("budget")).get("basis_complete"));
         assertEquals(1, map(vendor(unknown, "CHECK_POINT").get("layer_a")).get("device_days_unknown"));
+    }
+
+    // ------------------------------------------------------------ layer C: the scenario cards, derived from the stored layer A rows
+
+    /** A stored layer A hw.edac.ce row of {@code lines} lines on one slot token: ten or more raise card.memory.dimm. */
+    private static FindingRow ceRow(String id, String device, String source, LocalDate day, long lines) {
+        return new FindingRow(id, device, source, "layer-a-severity", "p1-1", "MARKER", "hw.edac.ce", "DIMM_A1", day, day.atTime(1, 0),
+                day.atTime(3, 0), "ATTENTION", "WEIGHT_AT_LEAST_0_5", 0.8, "PROVISIONAL", lines, 1, 30, 0, 0, 0, 0, false, false, List.of(),
+                "0123456789abcdef", "EVALUATED", List.of(new Pointer("c", 1, 2)), "logmask-v8", "markers-p1-1", "p1-config-1", "OPEN", null,
+                null, null, null, null);
+    }
+
+    private static void addCe(Pool pool, String device, String source, LocalDate day, long lines) {
+        String id = Pool.id(device, day, "ce" + lines + source);
+        pool.p1.findings.put(id, ceRow(id, device, source, day, lines));
+    }
+
+    private static final java.util.function.BiFunction<List<LogScenarioCards.Card>, List<FindingRow>, List<LogScenarioCards.Card>> NO_SUPPRESSION =
+            (cards, rows) -> cards;
+
+    private static LogBacktestService withCards(Pool pool, java.util.function.BiFunction<List<LogScenarioCards.Card>, List<FindingRow>,
+            List<LogScenarioCards.Card>> suppress, int maxPages) {
+        return new LogBacktestService(pool.p1, pool.repo, pool::replay, CLOCK, System::nanoTime, () -> LogScenarioCards.Thresholds.DEFAULTS,
+                suppress, maxPages);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> byCard(Map<String, Object> layerC) {
+        return (List<Map<String, Object>>) (List<?>) layerC.get("by_card");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aCardRaisedByStoredLayerARowsIsCountedPerVendorDeviceDayDeviceWeekAndFleetDay() {
+        Pool pool = new Pool();
+        addCe(pool, "dev-03", CP, NEWEST, 10);
+        addCe(pool, "dev-03", CP, NEWEST.minusDays(1), 12);
+        addCe(pool, "pan-01", PAN, NEWEST, 11);
+        Map<String, Object> body = withCards(pool, NO_SUPPRESSION, 5).run(7, null, 500, NEWEST, () -> false).body();
+
+        assertEquals("COUNTED", body.get("layer_c_state"));
+        assertTrue(String.valueOf(body.get("layer_c")).startsWith("derived from the stored layer A input findings"));
+        assertFalse(String.valueOf(body.get("counts")).contains("layer C is not part of the replay"));
+        assertFalse(String.valueOf(body.get("counts")).contains("at least"));
+        Map<String, Object> c = map(vendor(body, "CHECK_POINT").get("layer_c"));
+        assertEquals("layer C, derived from stored layer A rows, not replayed", c.get("label"));
+        assertEquals("COUNTED", c.get("state"));
+        assertEquals(70, c.get("device_days_counted"));
+        assertEquals(0, c.get("device_days_unknown"));
+        // 68 device-days with no card and two with one: the 63rd and 67th values are 0, the maximum is 1
+        assertDist(c.get("per_device_day"), 70, 0, 0, 0, 1);
+        // one device had two cards in the week: ten device-weeks, nine with 0 and one with 2
+        assertDist(c.get("per_device_week"), 10, 0, 0, 2, 2);
+        assertEquals(List.of(Map.of("card_id", "card.memory.dimm", "name", "DIMM memory errors", "severity", "ATTENTION", "cards", 2)), byCard(c));
+        // the Palo Alto card is counted under Palo Alto, not under Check Point
+        Map<String, Object> pan = map(vendor(body, "PALO_ALTO").get("layer_c"));
+        assertDist(pan.get("per_device_day"), 7, 0, 1, 1, 1);
+        assertEquals(List.of(Map.of("card_id", "card.memory.dimm", "name", "DIMM memory errors", "severity", "ATTENTION", "cards", 1)), byCard(pan));
+        // the fleet total per day: Check Point and Palo Alto cards of the day, 0 where a complete day raised none
+        List<Map<String, Object>> days = (List<Map<String, Object>>) (List<?>) body.get("fleet_days");
+        assertEquals(2, days.get(6).get("layer_c_cards"));
+        assertEquals(1, days.get(5).get("layer_c_cards"));
+        assertEquals(0, days.get(0).get("layer_c_cards"));
+        // the answer still names no device
+        assertFalse(body.toString().contains("dev-0"), body.toString());
+    }
+
+    @Test
+    void aSuppressedCardAndABelowThresholdDayAreNotCounted() {
+        Pool pool = new Pool();
+        addCe(pool, "dev-03", CP, NEWEST, 10);
+        addCe(pool, "dev-04", CP, NEWEST, 9);
+        Map<String, Object> suppressed = withCards(pool, (cards, rows) -> cards.stream().map(card -> card.suppressedBy(Map.of())).toList(), 5)
+                .run(7, null, 500, NEWEST, () -> false).body();
+        Map<String, Object> c = map(vendor(suppressed, "CHECK_POINT").get("layer_c"));
+        assertEquals(70, c.get("device_days_counted"), "known coverage and nothing raised is 0, not UNKNOWN");
+        assertDist(c.get("per_device_day"), 70, 0, 0, 0, 0);
+        assertTrue(byCard(c).isEmpty());
+        // not suppressed: the ten-line day raises one card, the nine-line day none
+        Map<String, Object> open = map(vendor(withCards(pool, NO_SUPPRESSION, 5).run(7, null, 500, NEWEST, () -> false).body(), "CHECK_POINT").get("layer_c"));
+        assertDist(open.get("per_device_day"), 70, 0, 0, 0, 1);
+        assertEquals(1, byCard(open).get(0).get("cards"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aDeviceDayWhoseLayerACoverageIsUnknownIsLeftOutNeverCountedAsZero() {
+        Pool pool = new Pool();
+        addCe(pool, "dev-03", CP, NEWEST, 10);
+        pool.p1.coverage.remove("dev-03|" + NEWEST);
+        Map<String, Object> body = withCards(pool, NO_SUPPRESSION, 5).run(7, null, 500, NEWEST, () -> false).body();
+        Map<String, Object> c = map(vendor(body, "CHECK_POINT").get("layer_c"));
+        assertEquals(69, c.get("device_days_counted"));
+        assertEquals(1, c.get("device_days_unknown"));
+        assertDist(c.get("per_device_day"), 69, 0, 0, 0, 0);
+        assertTrue(byCard(c).isEmpty(), "the card sits on a device-day that is not counted");
+        // the device-week holding the unknown day is not counted either
+        assertDist(c.get("per_device_week"), 9, 0, 0, 0, 0);
+        // the fleet day still lists the layer C cards of the days it can count (none here)
+        assertEquals(0, ((List<Map<String, Object>>) (List<?>) body.get("fleet_days")).get(6).get("layer_c_cards"));
+    }
+
+    @Test
+    void aReadThatHitTheBoundIsPartialAndSaysAtLeastAndAReadThatReachedTheEndIsCounted() {
+        Pool pool = new Pool();
+        // the card sits on the oldest day; the newest day is filled with 1000 other rows that raise nothing, so a one-page read ends first
+        addCe(pool, "dev-03", CP, NEWEST.minusDays(6), 10);
+        for (int i = 0; i < LogCardVolume.PAGE; i++) {
+            String id = String.format("%032x", i + 1);
+            pool.p1.findings.put(id, ceRow(id, "fill-" + i, CP, NEWEST, 1));
+        }
+        Map<String, Object> partial = withCards(pool, NO_SUPPRESSION, 1).run(7, null, 500, NEWEST, () -> false).body();
+        assertEquals("PARTIAL", partial.get("layer_c_state"));
+        assertTrue(String.valueOf(partial.get("counts")).contains("at least"), String.valueOf(partial.get("counts")));
+        Map<String, Object> c = map(vendor(partial, "CHECK_POINT").get("layer_c"));
+        assertEquals("PARTIAL", c.get("state"));
+        assertTrue(String.valueOf(c.get("counts")).contains("at least"));
+        assertDist(c.get("per_device_day"), 70, 0, 0, 0, 0);
+        Map<String, Object> counted = withCards(pool, NO_SUPPRESSION, 2).run(7, null, 500, NEWEST, () -> false).body();
+        assertEquals("COUNTED", counted.get("layer_c_state"));
+        assertFalse(String.valueOf(counted.get("counts")).contains("at least"));
+        assertDist(map(vendor(counted, "CHECK_POINT").get("layer_c")).get("per_device_day"), 70, 0, 0, 0, 1);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFailedCardReadIsUnknownWithNoFigureAndTheRestOfTheAnswerIsUnchanged() {
+        Pool healthy = new Pool();
+        addCe(healthy, "dev-03", CP, NEWEST, 10);
+        Map<String, Object> reference = withCards(healthy, NO_SUPPRESSION, 5).run(7, null, 500, NEWEST, () -> false).body();
+        InMemoryLogDetectionRepository broken = new InMemoryLogDetectionRepository() {
+            @Override
+            public List<FindingRow> findingsOfMarkers(java.util.Collection<String> markerIds, LocalDate sinceDay, int limit, int offset) {
+                throw new IllegalStateException("synthetic");
+            }
+        };
+        Pool pool = new Pool(broken);
+        addCe(pool, "dev-03", CP, NEWEST, 10); // the same stored rows as the healthy pool: only the card read differs
+        Map<String, Object> body = withCards(pool, NO_SUPPRESSION, 5).run(7, null, 500, NEWEST, () -> false).body();
+        assertEquals("UNKNOWN", body.get("layer_c_state"));
+        assertTrue(String.valueOf(body.get("counts")).contains("UNKNOWN"));
+        Map<String, Object> c = map(vendor(body, "CHECK_POINT").get("layer_c"));
+        assertEquals("UNKNOWN", c.get("state"));
+        assertNull(c.get("device_days_counted"));
+        assertNull(c.get("per_device_day"));
+        assertNull(c.get("per_device_week"));
+        assertNull(c.get("by_card"));
+        for (Map<String, Object> d : (List<Map<String, Object>>) (List<?>) body.get("fleet_days")) assertNull(d.get("layer_c_cards"));
+        // a thrown tuning read or suppression read is UNKNOWN too, never 0
+        Pool other = new Pool();
+        var thrown = new LogBacktestService(other.p1, other.repo, other::replay, CLOCK, System::nanoTime, () -> {
+            throw new IllegalStateException("synthetic");
+        }, NO_SUPPRESSION, 5);
+        assertEquals("UNKNOWN", thrown.run(7, null, 500, NEWEST, () -> false).body().get("layer_c_state"));
+        // the budget, layers A and B and the comparison do not depend on layer C
+        assertEquals(withoutLayerC(reference), withoutLayerC(body));
+    }
+
+    @Test
+    void theAlertBudgetBlockIsByteIdenticalWithAndWithoutCards() {
+        // the same stored rows, read twice: once with the card thresholds so high that no card is raised, once with the defaults
+        Pool pool = new Pool();
+        addCe(pool, "dev-03", CP, NEWEST, 10);
+        addCe(pool, "dev-05", CP, NEWEST.minusDays(2), 40);
+        var noCards = new LogBacktestService(pool.p1, pool.repo, pool::replay, CLOCK, System::nanoTime,
+                () -> new LogScenarioCards.Thresholds(1_000_000L, 1_000_000), NO_SUPPRESSION, 5);
+        Map<String, Object> without = noCards.run(7, null, 500, NEWEST, () -> false).body();
+        Map<String, Object> with = withCards(pool, NO_SUPPRESSION, 5).run(7, null, 500, NEWEST, () -> false).body();
+        assertDist(map(vendor(without, "CHECK_POINT").get("layer_c")).get("per_device_day"), 70, 0, 0, 0, 0);
+        assertDist(map(vendor(with, "CHECK_POINT").get("layer_c")).get("per_device_day"), 70, 0, 0, 0, 1);
+        assertEquals(without.get("budget").toString(), with.get("budget").toString(), "the cards are not findings: the budget is the same");
+        assertEquals(false, map(with.get("budget")).get("within_budget"));
+        // the two stored ATTENTION layer A rows are counted by the budget as layer A findings, as before: 58 + 1 on two days
+        assertEquals(59, map(with.get("budget")).get("max_fleet_day_observed"));
+        assertEquals(List.of("2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"),
+                map(with.get("budget")).get("fleet_days_over_budget"));
+        assertEquals(LogFindingReadService.DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK, map(with.get("budget")).get("median_device_week"));
+        assertEquals(withoutLayerC(without), withoutLayerC(with), "layer A, layer B, the comparison, the weeks and the fleet days do not move");
+    }
+
+    /** The answer without the layer C keys and the counts sentence: what must not move when layer C is read or fails. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> withoutLayerC(Map<String, Object> body) {
+        Map<String, Object> out = new LinkedHashMap<>(body);
+        out.remove("layer_c");
+        out.remove("layer_c_state");
+        out.remove("counts");
+        List<Map<String, Object>> vendors = new ArrayList<>();
+        for (Object o : (List<Object>) out.get("vendors")) {
+            Map<String, Object> v = new LinkedHashMap<>((Map<String, Object>) o);
+            v.remove("layer_c");
+            vendors.add(v);
+        }
+        out.put("vendors", vendors);
+        List<Map<String, Object>> days = new ArrayList<>();
+        for (Object o : (List<Object>) out.get("fleet_days")) {
+            Map<String, Object> d = new LinkedHashMap<>((Map<String, Object>) o);
+            d.remove("layer_c_cards");
+            days.add(d);
+        }
+        out.put("fleet_days", days);
+        return out;
     }
 
     // ------------------------------------------------------------ bounds

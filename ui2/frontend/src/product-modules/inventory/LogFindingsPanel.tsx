@@ -28,7 +28,7 @@ import { LogDeviceTemplates } from "./LogDeviceTemplates";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount,
+  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingHistoryLabel, findingTitle, findingsOverflow, groupByIncident, historyWords, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount,
   logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstIncidentSeverity,
 } from "./logFindingsModel";
 import { cardsOf } from "../../shared-domain/logFindingCardsModel";
@@ -184,9 +184,10 @@ function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false 
       <Typography data-testid="finding-versions" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5, fontFamily: MONO }}>
         {versionsLine(finding)}
       </Typography>
-      {finding.labels.length > 0 && (
+      {(finding.labels.length > 0 || findingHistoryLabel(finding)) && (
         <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
           {finding.labels.map((l) => <StatusChip key={l} tone="neutral" label={labelWord(l)} dense />)}
+          {findingHistoryLabel(finding) && <StatusChip tone="neutral" label={findingHistoryLabel(finding) as string} dense />}
         </Stack>
       )}
       <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5, fontFamily: MONO }}>
@@ -288,7 +289,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
       )}
       {shadow && <Typography data-testid="log-findings-shadow" variant="body2" sx={{ color: m3.onSurfaceVar }}>{shadow}</Typography>}
       <Box data-testid="log-findings-coverage">
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>{`Coverage: ${coverageLine(c.summary)}`}</Typography>
+        <Typography variant="body2" sx={{ fontWeight: 600 }} title={historyWords(c.summary) ? c.summary.history_days_counts : undefined}>{`Coverage: ${coverageLine(c.summary)}`}</Typography>
         {analysedCoverageLine(c) && (
           <Typography data-testid="log-findings-analysed-coverage" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
             {analysedCoverageLine(c)}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipCaption, chipCoverageText, silentDayCount, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
+  chipCaption, chipCoverageText, findingHistoryLabel, historyWords, silentDayCount, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
@@ -25,6 +25,40 @@ const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
 });
 
 describe("log findings model", () => {
+  it("words the history of a young device on the coverage line and nowhere else without a learning window", () => {
+    const learn = (n: number | null | undefined, by: Record<string, number>, ev: number, total: number) => ({ ...summary(total, ev), by_state: by, ...(n === undefined ? {} : { history_days_least: n }) });
+    expect(coverageLine(learn(4, { NOT_EVALUABLE: 2 }, 2, 2))).toBe("2 of 2 recorded windows evaluated; learning (history 4 of 7 days)");
+    expect(coverageLine(learn(9, { BASELINE_LEARNING: 1, GAP: 1 }, 1, 2))).toBe("1 of 2 recorded windows evaluated; 1 UNKNOWN; learning (history 9 of 14 days)");
+    expect(chipCoverageText(learn(4, { NOT_EVALUABLE: 2 }, 2, 2))).toContain("learning (history 4 of 7 days)");
+    expect(coverageLine(learn(null, { EVALUATED: 2 }, 2, 2))).toBe("2 of 2 recorded windows evaluated");
+    expect(coverageLine(learn(undefined, { NOT_EVALUABLE: 2 }, 2, 2))).toBe("2 of 2 recorded windows evaluated");
+    expect(historyWords(learn(0, { NOT_EVALUABLE: 1 }, 1, 1))).toBe("history 0 of 7 days");
+    expect(historyWords(learn(14, { EVALUATED: 1, BASELINE_LEARNING: 1 }, 2, 2))).toBeNull();
+    expect(historyWords(undefined)).toBeNull();
+  });
+
+  it("keeps the least history of the members on a cluster chip", () => {
+    const mk = (id: string, n: number | null) => chip({
+      device_id: id, state: "NO_FINDINGS", severity: null, count: 0,
+      coverage: { windows_total: 2, windows_evaluated: 2, by_state: n === null ? { EVALUATED: 2 } : { NOT_EVALUABLE: 2 }, counts: "recorded windows", history_days_least: n },
+    });
+    const m = (id: string) => ({ device_id: id, hostname: id });
+    const merged = clusterLogChip([m("FW-TANGO-04"), m("FW-TANGO-05"), m("FW-TANGO-06")], new Map([["FW-TANGO-04", mk("FW-TANGO-04", 9)], ["FW-TANGO-05", mk("FW-TANGO-05", 4)], ["FW-TANGO-06", mk("FW-TANGO-06", null)]]));
+    expect(merged?.coverage.history_days_least).toBe(4);
+    const none = clusterLogChip([m("FW-TANGO-06")], new Map([["FW-TANGO-06", mk("FW-TANGO-06", null)]]));
+    expect(none?.coverage.history_days_least).toBeUndefined();
+  });
+
+  it("labels a finding of a young device with its own history days and no label without the number", () => {
+    const withHistory = (n: number | undefined) => finding({ counts: { ...finding().counts, history_days: n as number } });
+    expect(findingHistoryLabel(withHistory(4))).toBe("history 4 days");
+    expect(findingHistoryLabel(withHistory(13))).toBe("history 13 days");
+    expect(findingHistoryLabel(withHistory(14))).toBeNull();
+    expect(findingHistoryLabel(withHistory(undefined))).toBeNull();
+    expect(findingHistoryLabel(withHistory(Number.NaN))).toBeNull();
+    expect(findingHistoryLabel(finding({ counts: undefined as never }))).toBeNull();
+  });
+
   it("colours severities and never reads UNKNOWN as healthy", () => {
     expect(severityTone("CRITICAL")).toBe("bad");
     expect(severityTone("ATTENTION")).toBe("warn");
@@ -49,6 +83,25 @@ describe("log findings model", () => {
     it("adds the learning count for windows evaluated by a still-forming baseline", () => {
       expect(chipCaption(none(withCov({ EVALUATED: 2, BASELINE_LEARNING: 2 }, 4, 4)))).toBe("4 of 4 windows evaluated, 2 learning");
       expect(chipCaption(none(withCov({ EVALUATED: 1, NOT_EVALUABLE: 1, GAP: 1 }, 2, 3)))).toBe("2 of 3 windows evaluated, 1 UNKNOWN (gap), 1 learning");
+    });
+
+    it("adds the days of history to the learning count: 4 of 7 while not evaluated yet, 9 of 14 while the baseline learns", () => {
+      const young = (n: number | null | undefined, by: Record<string, number>, ev: number, total: number) => ({ ...withCov(by, ev, total), ...(n === undefined ? {} : { history_days_least: n }) });
+      expect(chipCaption(none(young(4, { NOT_EVALUABLE: 2 }, 2, 2)))).toBe("2 of 2 windows evaluated, 2 learning (history 4 of 7 days)");
+      expect(chipCaption(none(young(9, { EVALUATED: 2, BASELINE_LEARNING: 2 }, 4, 4)))).toBe("4 of 4 windows evaluated, 2 learning (history 9 of 14 days)");
+      // the reason words are shortened to one before the history words are dropped
+      expect(chipCaption(unk(young(4, { NOT_EVALUABLE: 1, GAP: 2, NOT_COLLECTED: 1 }, 1, 4)))).toBe("1 of 4 windows evaluated, 3 UNKNOWN (gap, +1), 1 learning (history 4 of 7 days)");
+      // a findings chip with a young device carries the caption too: its history is not a complete picture
+      expect(chipCaption(chip({ coverage: young(3, { NOT_EVALUABLE: 4 }, 4, 4) }))).toBe("4 of 4 windows evaluated, 4 learning (history 3 of 7 days)");
+    });
+
+    it("prints exactly what it printed before without a learning window, without the key, with null or an unreadable number", () => {
+      expect(chipCaption(none({ ...withCov({ EVALUATED: 4 }, 4, 4), history_days_least: null }))).toBe("4 of 4 windows evaluated");
+      expect(chipCaption(none({ ...withCov({ EVALUATED: 4 }, 4, 4), history_days_least: 4 }))).toBe("4 of 4 windows evaluated");
+      expect(chipCaption(none(withCov({ EVALUATED: 2, BASELINE_LEARNING: 2 }, 4, 4)))).toBe("4 of 4 windows evaluated, 2 learning");
+      expect(chipCaption(none({ ...withCov({ BASELINE_LEARNING: 2 }, 2, 2), history_days_least: Number.NaN }))).toBe("2 of 2 windows evaluated, 2 learning");
+      expect(chipCaption(none({ ...withCov({ BASELINE_LEARNING: 2 }, 2, 2), history_days_least: -1 }))).toBe("2 of 2 windows evaluated, 2 learning");
+      expect(chipCaption(chip({ coverage: { ...withCov({ EVALUATED: 4 }, 4, 4), history_days_least: null } }))).toBe("");
     });
 
     it("has a reader word for every UNKNOWN reason the model knows", () => {
