@@ -47,11 +47,12 @@ describe("one-click POL-01 report (Policy Insights Part R lane R-6)", () => {
     });
   });
 
-  it("sends a queue as policy_id and finding_queue, with unused_days only where the window applies (default 180)", () => {
+  it("sends a queue as policy_id and finding_queue, with unused_days only where the window applies and a number is given (none: the server applies the installation setting)", () => {
     expect(policyReportRequest({ kind: "queue", policyId: "pol-1", queue: "expired" }, "CSV")).toEqual({
       template_id: "POL-01", projection: "MASKED", format: "CSV", policy_id: "pol-1", finding_queue: "expired",
     });
-    expect(policyReportRequest({ kind: "queue", policyId: "pol-1", queue: "unused" }, "PDF")).toMatchObject({ unused_days: 180 });
+    expect(policyReportRequest({ kind: "queue", policyId: "pol-1", queue: "unused" }, "PDF")).not.toHaveProperty("unused_days");
+    expect(policyReportRequest({ kind: "queue", policyId: "pol-1", queue: "all" }, "PDF")).not.toHaveProperty("unused_days");
     expect(policyReportRequest({ kind: "queue", policyId: "pol-1", queue: "unused", unusedDays: 365 }, "PDF")).toMatchObject({ unused_days: 365 });
     expect(policyReportRequest({ kind: "queue", policyId: "pol-1", queue: "all", unusedDays: 90 }, "PDF")).toMatchObject({ unused_days: 90 });
     expect(policyReportRequest({ kind: "queue", policyId: "pol-1", queue: "disabled", unusedDays: 90 }, "PDF")).not.toHaveProperty("unused_days");

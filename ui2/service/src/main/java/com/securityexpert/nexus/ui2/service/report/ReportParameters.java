@@ -27,12 +27,21 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
  *
  * <p>POL-01 (Policy Insights cleanup and change proposal, Part R lane R-6) takes either one {@code proposalId} (the opaque
  * UUID of a stored proposal) or one {@code policyId} with a {@code findingQueue} and an optional {@code unusedDays}
- * (1..36500, default 180, PO Q-R1), and no date range, framework or zone matrix parameter. Every other template refuses
+ * (1..36500); a request that names none gets the installation setting, which the caller passes in (PO D3 2026-12-09;
+ * {@link #DEFAULT_UNUSED_DAYS} is only the last-resort fallback), and {@link #unusedDaysFromSetting} says so. No date range, framework or zone matrix parameter. Every other template refuses
  * the proposal id, the finding queue and the unused days (fail closed, like the ACI-01 assessment id).</p>
  */
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
         boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
-        Integer unusedDays) {
+        Integer unusedDays, boolean unusedDaysFromSetting) {
+
+    /** The POL-01 parameters with the unused days named by the request (or none). */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+            Integer unusedDays) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, proposalId, findingQueue,
+                unusedDays, false);
+    }
 
     /** Every parameter but the POL-01 ones. */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
@@ -80,7 +89,10 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public static final String UNUSED_DAYS = "unused_days";
     /** The closed POL-01 finding queues: the six Insights Action Queues and every insight of the policy. */
     public static final List<String> FINDING_QUEUES = List.of("expired", "disabled", "shadowed", "unused", "broad", "reorder", "all");
-    /** PO Q-R1 (2026-12-07): the Unused queue defaults to 180 days. */
+    /**
+     * The last-resort Unused queue threshold (PO Q-R1, 2026-12-07: 180 days). The installation setting is the default
+     * (PO D3, 2026-12-09); this number is used only where no setting can be read.
+     */
     public static final int DEFAULT_UNUSED_DAYS = 180;
     public static final int MAX_UNUSED_DAYS = 36500;
     private static final java.util.regex.Pattern UUID_SHAPE = java.util.regex.Pattern
@@ -134,18 +146,18 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
             String policyId, String outcome, Boolean includeBlocksAppendix, String assessmentId, String licenseScope,
             Instant now) {
         return parse(template, from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
-                null, null, null, now);
+                null, null, null, DEFAULT_UNUSED_DAYS, now);
     }
 
     /**
      * As above, with the POL-01 parameters: one {@code proposalId}, or {@code policyId} with a {@code findingQueue} and an
-     * optional {@code unusedDays} ({@code null}: 180). Only POL-01 accepts them; any other template refuses each of them with
-     * {@code INVALID_PARAMETER}. Whether the proposal or the policy is stored is decided by the report service
+     * optional {@code unusedDays} ({@code null}: {@code installationUnusedDays}, the installation setting the caller read). Only
+     * POL-01 accepts them; any other template refuses each of them with {@code INVALID_PARAMETER}. Whether the proposal or the policy is stored is decided by the report service
      * ({@code PROPOSAL_NOT_FOUND}, {@code POLICY_NOT_FOUND}).
      */
     public static ReportParameters parse(ReportTemplate template, String from, String to, String framework,
             String policyId, String outcome, Boolean includeBlocksAppendix, String assessmentId, String licenseScope,
-            String proposalId, String findingQueue, Integer unusedDays, Instant now) {
+            String proposalId, String findingQueue, Integer unusedDays, int installationUnusedDays, Instant now) {
         if (!template.policyProposalParameters() && (proposalId != null || findingQueue != null || unusedDays != null)) {
             throw new Invalid("INVALID_PARAMETER", "This report takes no proposal id, finding queue or unused days");
         }
@@ -174,7 +186,7 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         }
         if (template.policyProposalParameters()) {
             return policyProposal(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, proposalId,
-                    findingQueue, unusedDays, now);
+                    findingQueue, unusedDays, installationUnusedDays, now);
         }
         if (assessmentId != null) {
             throw new Invalid("INVALID_PARAMETER", "This report takes no assessment id");
@@ -215,7 +227,7 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     /** POL-01: one stored proposal, or one policy with one finding queue; never a date range, framework or zone matrix parameter. */
     private static ReportParameters policyProposal(String from, String to, String framework, String policyId, String outcome,
             Boolean includeBlocksAppendix, String assessmentId, String proposalId, String findingQueue, Integer unusedDays,
-            Instant now) {
+            int installationUnusedDays, Instant now) {
         if (from != null && !from.isBlank() || to != null && !to.isBlank()) {
             throw new Invalid("INVALID_PARAMETER", "This report takes no date range, only one proposal or one policy queue");
         }
@@ -242,9 +254,11 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         }
         String queue = findingQueue == null ? "" : findingQueue.strip();
         if (!FINDING_QUEUES.contains(queue)) throw new Invalid("INVALID_FINDING_QUEUE", "Unknown finding queue");
-        int days = unusedDays == null ? DEFAULT_UNUSED_DAYS : unusedDays;
+        boolean fromSetting = unusedDays == null;
+        int days = fromSetting ? (installationUnusedDays < 1 || installationUnusedDays > MAX_UNUSED_DAYS
+                ? DEFAULT_UNUSED_DAYS : installationUnusedDays) : unusedDays;
         if (days < 1 || days > MAX_UNUSED_DAYS) throw new Invalid("INVALID_UNUSED_DAYS", "Unused days are 1 to " + MAX_UNUSED_DAYS);
-        return new ReportParameters(today, today, null, policy, null, false, null, null, null, queue, days);
+        return new ReportParameters(today, today, null, policy, null, false, null, null, null, queue, days, fromSetting);
     }
 
     /** True when this POL-01 run names one stored proposal (otherwise one policy queue). */
