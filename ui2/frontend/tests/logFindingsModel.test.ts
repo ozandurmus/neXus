@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipCaption, chipCoverageText, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
+  chipCaption, chipCoverageText, silentDayCount, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
@@ -80,6 +80,39 @@ describe("log findings model", () => {
     it("adds coverage to a FINDINGS chip only when it is incomplete", () => {
       expect(chipCaption(chip({ coverage: withCov({ EVALUATED: 4 }, 4, 4) }))).toBe("");
       expect(chipCaption(chip({ coverage: withCov({ EVALUATED: 3, GAP: 1 }, 3, 4) }))).toBe("3 of 4 windows evaluated, 1 UNKNOWN (gap)");
+    });
+
+    it("names the days with no collection record and counts them as UNKNOWN windows of the expected total", () => {
+      const silent = (n: number | undefined, evaluated: number, total: number, by: Record<string, number> = { EVALUATED: evaluated }) =>
+        ({ ...withCov(by, evaluated, total), ...(n === undefined ? {} : { silent_days: n, windows_expected: total + n, silent_day_list: [] }) });
+      expect(chipCaption(unk(silent(2, 4, 4)))).toBe("4 of 6 windows evaluated, 2 day(s) with no collection record");
+      expect(chipCaption(chip({ coverage: silent(2, 4, 4) }))).toBe("4 of 6 windows evaluated, 2 day(s) with no collection record");
+      expect(chipCaption(unk(silent(1, 3, 4, { EVALUATED: 3, GAP: 1 })))).toBe("3 of 5 windows evaluated, 1 day(s) with no collection record, 1 UNKNOWN (gap)");
+      // silent_days 0 and an answer without the key read as before: nothing extra, never "all days covered"
+      expect(chipCaption(none(silent(0, 4, 4)))).toBe("4 of 4 windows evaluated");
+      expect(chipCaption(none(silent(undefined, 4, 4)))).toBe("4 of 4 windows evaluated");
+      expect(chipCaption(none(silent(undefined, 4, 4))).toLowerCase()).not.toContain("covered");
+    });
+
+    it("words the summary sentence with the expected windows when a day has no collection record", () => {
+      const c = { ...withCov({ EVALUATED: 4 }, 4, 4), silent_days: 2, windows_expected: 6, silent_day_list: [] };
+      expect(coverageLine(c)).toBe("4 of 6 windows evaluated, 2 day(s) with no collection record");
+      expect(chipCoverageText(c)).toBe("4 of 6 windows evaluated, 2 day(s) with no collection record");
+      expect(coverageLine(withCov({ EVALUATED: 4 }, 4, 4))).toBe("4 of 4 recorded windows evaluated");
+      expect(coverageLine({ ...withCov({ EVALUATED: 4 }, 4, 4), silent_days: 0 })).toBe("4 of 4 recorded windows evaluated");
+      expect(silentDayCount(c)).toBe(2);
+      expect(silentDayCount(withCov({}, 0, 0))).toBe(0);
+    });
+
+    it("sums the silent days of a cluster only when every member's answer carries them", () => {
+      const m = (id: string) => ({ device_id: id, hostname: id });
+      const mk = (id: string, coverage: LogFindingChipData["coverage"]) => chip({ device_id: id, state: "UNKNOWN", severity: null, count: 0, coverage });
+      const withSilent = (silent: number) => ({ ...withCov({ EVALUATED: 3 }, 3, 3), silent_days: silent, windows_expected: 3 + silent, silent_day_list: [] });
+      const both = clusterLogChip([m("FW-TANGO-04"), m("FW-TANGO-05")], new Map([["FW-TANGO-04", mk("FW-TANGO-04", withSilent(1))], ["FW-TANGO-05", mk("FW-TANGO-05", withSilent(2))]]));
+      expect(both?.coverage.silent_days).toBe(3);
+      expect(both?.coverage.windows_expected).toBe(9);
+      const older = clusterLogChip([m("FW-TANGO-04"), m("FW-TANGO-05")], new Map([["FW-TANGO-04", mk("FW-TANGO-04", withSilent(1))], ["FW-TANGO-05", mk("FW-TANGO-05", withCov({ EVALUATED: 3 }, 3, 3))]]));
+      expect(older?.coverage.silent_days).toBeUndefined();
     });
 
     it("never words any coverage as OK or healthy", () => {

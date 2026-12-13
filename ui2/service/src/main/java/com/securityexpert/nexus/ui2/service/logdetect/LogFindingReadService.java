@@ -425,7 +425,8 @@ public final class LogFindingReadService {
 
     /** One chip per device that has a finding in the window: the worst open finding, or only its coverage when none. */
     public Answer chips() {
-        LocalDate since = today().minusDays(CHIP_WINDOW_DAYS);
+        LocalDate today = today();
+        LocalDate since = today.minusDays(CHIP_WINDOW_DAYS);
         List<FindingRow> rows = new ArrayList<>();
         boolean truncated = false;
         for (int page = 0; ; page++) {
@@ -445,11 +446,11 @@ public final class LogFindingReadService {
         Map<String, Boolean> seen = new LinkedHashMap<>();
         for (var e : byDevice.entrySet()) {
             seen.put(e.getKey(), true);
-            chips.add(chip(e.getKey(), e.getValue(), coverageByDevice.getOrDefault(e.getKey(), List.of())));
+            chips.add(chip(e.getKey(), e.getValue(), coverageByDevice.getOrDefault(e.getKey(), List.of()), today));
         }
         for (var e : coverageByDevice.entrySet()) {
             if (seen.containsKey(e.getKey())) continue;
-            chips.add(chip(e.getKey(), List.of(), e.getValue()));
+            chips.add(chip(e.getKey(), List.of(), e.getValue(), today));
         }
         Map<String, Object> body = envelope();
         body.put("window_days", CHIP_WINDOW_DAYS);
@@ -462,25 +463,32 @@ public final class LogFindingReadService {
         return Answer.ok(body);
     }
 
-    static Map<String, Object> chip(String deviceId, List<FindingRow> open, List<CoverageRow> coverage) {
+    /** The chip of one device; {@code today} (the service clock's day) bounds the silent days of its coverage (design section 7.4). */
+    static Map<String, Object> chip(String deviceId, List<FindingRow> open, List<CoverageRow> coverage, LocalDate today) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("device_id", deviceId);
         List<FindingRow> counted = open.stream().filter(f -> LogSeverity.rank(f.severity()) >= LogSeverity.rank("ATTENTION")).toList();
         FindingRow worst = counted.stream().max((a, b) -> Integer.compare(LogSeverity.rank(a.severity()), LogSeverity.rank(b.severity())))
                 .orElse(null);
-        Map<String, Object> cov = coverageSummary(coverage);
+        Map<String, Object> cov = coverageSummary(coverage, today);
         m.put("coverage", cov);
         if (worst == null) {
-            // Nothing to count: say what the device's coverage allows to be said, never plain "healthy".
-            boolean allEvaluated = (int) cov.get("windows_total") > 0 && (int) cov.get("windows_evaluated") == (int) cov.get("windows_total");
+            // Nothing to count: say what the device's coverage allows to be said, never plain "healthy". A day with no
+            // coverage row at all (a silent day) is an UNKNOWN window, so it keeps the device from being green.
+            int silentDays = (int) cov.get("silent_days");
+            boolean allEvaluated = (int) cov.get("windows_total") > 0 && (int) cov.get("windows_evaluated") == (int) cov.get("windows_total")
+                    && silentDays == 0;
             m.put("state", allEvaluated ? "NO_FINDINGS" : "UNKNOWN");
             m.put("severity", null);
             m.put("count", 0);
             m.put("text", allEvaluated
                     ? "No findings; " + cov.get("windows_evaluated") + " of " + cov.get("windows_total") + " recorded windows evaluated"
                     : (int) cov.get("windows_total") == 0 ? "UNKNOWN: no windows evaluated"
-                            : "No findings in the evaluated windows; " + (int) ((int) cov.get("windows_total") - (int) cov.get("windows_evaluated"))
-                                    + " of " + cov.get("windows_total") + " windows UNKNOWN");
+                            : silentDays > 0
+                                    ? "No findings in the evaluated windows; " + ((int) cov.get("windows_expected") - (int) cov.get("windows_evaluated"))
+                                            + " UNKNOWN (" + silentDays + " day(s) with no collection record)"
+                                    : "No findings in the evaluated windows; " + (int) ((int) cov.get("windows_total") - (int) cov.get("windows_evaluated"))
+                                            + " of " + cov.get("windows_total") + " windows UNKNOWN");
             return m;
         }
         m.put("state", "FINDINGS");
@@ -501,7 +509,7 @@ public final class LogFindingReadService {
         body.put("p2_status", p2Status());
         body.put("device_id", deviceId);
         body.put("window_days", CHIP_WINDOW_DAYS);
-        Map<String, Object> summary = coverageSummary(rows);
+        Map<String, Object> summary = coverageSummary(rows, today());
         body.put("summary", summary);
         Map<String, List<CoverageRow>> bySource = new TreeMap<>();
         for (CoverageRow c : rows) bySource.computeIfAbsent(c.sourceKey(), k -> new ArrayList<>()).add(c);
@@ -578,6 +586,10 @@ public final class LogFindingReadService {
         body.put("boot_anchors_truncated", anchors.size() >= LogDetectionRepository.BOOT_ANCHOR_LIMIT);
     }
 
+    /** The most silent days listed by name; older ones are still counted in {@code silent_days}. */
+    static final int SILENT_DAY_LIST_CAP = 14;
+
+    /** One source's summary: a source can be legitimately absent, so it carries no silent days. */
     static Map<String, Object> coverageSummary(List<CoverageRow> rows) {
         Map<String, Integer> byState = new TreeMap<>();
         int evaluated = 0;
@@ -591,6 +603,39 @@ public final class LogFindingReadService {
         m.put("by_state", byState);
         m.put("counts", "recorded collection windows of the last " + CHIP_WINDOW_DAYS + " days; a window without a row is not counted");
         return m;
+    }
+
+    /**
+     * The device summary (design section 7.4, amendment 2026-12-13): the recorded windows as {@link #coverageSummary(List)}
+     * plus the silent days. A silent day is a calendar day from the device's first recorded {@code window_day} in the rows
+     * up to and including yesterday ({@code today} is still being collected and is never counted) on which no source wrote
+     * a coverage row; each is one UNKNOWN window with the reason {@code NO_COVERAGE_RECORD}. A device with no row has none
+     * (it is UNKNOWN as a whole), and neither has one whose only row is today's.
+     */
+    static Map<String, Object> coverageSummary(List<CoverageRow> rows, LocalDate today) {
+        Map<String, Object> m = coverageSummary(rows);
+        List<LocalDate> silent = silentDays(rows, today);
+        List<String> list = new ArrayList<>();
+        for (LocalDate d : silent.subList(Math.max(0, silent.size() - SILENT_DAY_LIST_CAP), silent.size())) list.add(d.toString());
+        m.put("silent_days", silent.size());
+        m.put("silent_day_list", list);
+        m.put("windows_expected", rows.size() + silent.size());
+        m.put("counts", "recorded collection windows of the last " + CHIP_WINDOW_DAYS + " days; windows_expected adds silent_days, the calendar days "
+                + "from the first recorded day up to yesterday with no coverage row of any source (reason NO_COVERAGE_RECORD)");
+        return m;
+    }
+
+    /** The days without any coverage row between the first recorded day and yesterday, oldest first. */
+    static List<LocalDate> silentDays(List<CoverageRow> rows, LocalDate today) {
+        if (rows.isEmpty()) return List.of();
+        LocalDate first = rows.stream().map(CoverageRow::windowDay).min(LocalDate::compareTo).orElseThrow();
+        java.util.Set<LocalDate> recorded = new java.util.HashSet<>();
+        for (CoverageRow c : rows) recorded.add(c.windowDay());
+        List<LocalDate> silent = new ArrayList<>();
+        for (LocalDate d = first; d.isBefore(today); d = d.plusDays(1)) {
+            if (!recorded.contains(d)) silent.add(d);
+        }
+        return silent;
     }
 
     /**

@@ -74,9 +74,31 @@ export function coverageEvaluated(state: string): boolean {
   return state === "EVALUATED" || state === "BASELINE_LEARNING" || state === "NOT_EVALUABLE";
 }
 
-/** "3 of 4 recorded windows evaluated"; never a bare "OK". */
+/**
+ * The days with no coverage row of any source (each an UNKNOWN window). Zero when the answer does not carry the key: an older
+ * server's silence about it is "not known", so callers print nothing extra and never claim "all days covered" from it.
+ */
+export function silentDayCount(c: LogCoverageSummary | null | undefined): number {
+  const n = c?.silent_days;
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/** The windows the span calls for: the server's `windows_expected`, else the recorded windows plus the silent days. */
+function expectedWindows(c: LogCoverageSummary): number {
+  const e = c.windows_expected;
+  return typeof e === "number" && Number.isFinite(e) && e >= c.windows_total ? e : c.windows_total + silentDayCount(c);
+}
+
+/** "3 days with no collection record" / "1 day with no collection record". */
+function silentDaysText(silent: number): string {
+  return `${silent} day(s) with no collection record`;
+}
+
+/** "3 of 4 recorded windows evaluated"; never a bare "OK". With silent days: "3 of 5 windows evaluated, 1 day(s) with no collection record". */
 export function coverageLine(c: LogCoverageSummary): string {
   if (c.windows_total === 0) return "UNKNOWN: no window has been evaluated yet";
+  const silent = silentDayCount(c);
+  if (silent > 0) return `${c.windows_evaluated} of ${expectedWindows(c)} windows evaluated, ${silentDaysText(silent)}`;
   const unknown = c.windows_total - c.windows_evaluated;
   return unknown === 0
     ? `${c.windows_evaluated} of ${c.windows_total} recorded windows evaluated`
@@ -190,9 +212,12 @@ export function chipCaption(chip: LogFindingChipData): string {
   if (c.windows_total <= 0) return "UNKNOWN: no window recorded";
   const unknown = Math.max(0, c.windows_total - c.windows_evaluated);
   const learning = learningWindows(c);
-  const evaluated = `${c.windows_evaluated} of ${c.windows_total} windows evaluated`;
+  const silent = silentDayCount(c);
+  const evaluated = silent > 0
+    ? `${c.windows_evaluated} of ${expectedWindows(c)} windows evaluated, ${silentDaysText(silent)}`
+    : `${c.windows_evaluated} of ${c.windows_total} windows evaluated`;
   if (unknown === 0) {
-    if (chip.state === "FINDINGS") return "";
+    if (chip.state === "FINDINGS" && silent === 0) return "";
     return learning > 0 ? `${evaluated}, ${learning} learning` : evaluated;
   }
   const incomplete = `${evaluated}, ${unknown} UNKNOWN (${unknownReasonWords(c)})`;
@@ -582,9 +607,19 @@ export function clusterLogChip(
   const byState: Record<string, number> = {};
   let windowsTotal = 0;
   let windowsEvaluated = 0;
+  let silentDays = 0;
+  let windowsExpected = 0;
+  // The silent-day facts are summed only when every member's answer carries them; one older answer makes them unknown, not zero.
+  let silentKnown = true;
   for (const { chip } of present) {
     windowsTotal += chip.coverage.windows_total;
     windowsEvaluated += chip.coverage.windows_evaluated;
+    if (typeof chip.coverage.silent_days === "number" && typeof chip.coverage.windows_expected === "number") {
+      silentDays += chip.coverage.silent_days;
+      windowsExpected += chip.coverage.windows_expected;
+    } else {
+      silentKnown = false;
+    }
     for (const [k, v] of Object.entries(chip.coverage.by_state ?? {})) {
       byState[k] = (byState[k] ?? 0) + v;
     }
@@ -594,6 +629,7 @@ export function clusterLogChip(
     windows_evaluated: windowsEvaluated,
     by_state: byState,
     counts: present[0].chip.coverage.counts,
+    ...(silentKnown ? { silent_days: silentDays, windows_expected: windowsExpected } : {}),
   };
 
   const withFindings = present.filter((e) => e.chip.state === "FINDINGS" && e.chip.severity !== null);

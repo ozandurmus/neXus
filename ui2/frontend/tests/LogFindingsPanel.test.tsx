@@ -202,6 +202,28 @@ describe("LogFindingsPanel", () => {
     expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("NO_FINDINGS");
   });
 
+  it("is never green when a day has no collection record, even though every recorded window was evaluated", async () => {
+    const silent = coverage(4, 4, { EVALUATED: 4 });
+    stub(findings([]), { ...silent, summary: { ...silent.summary, silent_days: 2, silent_day_list: ["2026-11-20", "2026-11-22"], windows_expected: 6 } });
+    view();
+    const empty = await screen.findByTestId("log-findings-empty");
+    expect(empty.textContent).toContain("4 of 6 windows evaluated, 2 day(s) with no collection record");
+    expect(empty.textContent).toContain("not a statement of health");
+    expect(empty.textContent).not.toMatch(/^No findings; /);
+    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("UNKNOWN");
+    expect(screen.getByTestId("log-findings-silent-days").textContent).toContain("2026-11-20, 2026-11-22");
+  });
+
+  it("keeps the green no-findings state for a device with silent_days 0 and for an answer that does not carry the key", async () => {
+    const zero = coverage(4, 4, { EVALUATED: 4 });
+    stub(findings([]), { ...zero, summary: { ...zero.summary, silent_days: 0, silent_day_list: [], windows_expected: 4 } });
+    view();
+    const empty = await screen.findByTestId("log-findings-empty");
+    expect(empty.textContent).toBe("No findings; 4 of 4 recorded windows evaluated.");
+    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("NO_FINDINGS");
+    expect(screen.queryByTestId("log-findings-silent-days")).toBeNull();
+  });
+
   it("explains a switched-off engine instead of showing it as healthy", async () => {
     stub(findings([], { enabled: false }), coverage(0, 0));
     view();

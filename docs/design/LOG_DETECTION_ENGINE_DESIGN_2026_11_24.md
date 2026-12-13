@@ -716,6 +716,29 @@ changed limit applies to the windows a pass touches from then on; recorded windo
 states, counts and sentences are unchanged. The range is an engineering range, not a policy limit: the screen warns about a
 lower or a higher value and the server refuses only a value outside the range. This document's status line stays FROZEN.
 
+**Amendment 2026-12-13 (silent days).** A coverage row is written per (device, source, collection job): one row for each
+collected window, dated by its `window_day` (the device-local log day of the window's chunks), once every chunk of the window
+has an index state. A day on which collection silently stopped (the job did not run) writes no row at all, not even
+`NOT_COLLECTED` / `NO_RUN_RECORD`, so counting only rows lets such a device read "N of N recorded windows evaluated". That is a
+window that did not produce a row, which is a gap, never health (section 3 item 5, section 9 timeline note). The device
+summary therefore adds the **silent days**, by calendar days only and from evidence only (no collection interval is assumed and
+nothing is derived from a schedule): for one device, a silent day is a calendar day from the device's **first recorded
+`window_day` inside the 7-day chip window** up to and including **yesterday** on which **no source** has a coverage row. Each
+silent day is one UNKNOWN window with the reason `NO_COVERAGE_RECORD`. Today (the service clock's day) is still being collected
+and is never counted; days before the first recorded day are not silent (a device enrolled in the middle of the window is not a
+gap); a device with no row at all in the window keeps "UNKNOWN: no windows evaluated"; a device whose only row is today's has
+no silent day. The coverage answer's device `summary` (and the chip's `coverage`) keeps every existing key and meaning and adds
+`silent_days` (integer), `silent_day_list` (the day strings, at most 14, newest last) and `windows_expected` =
+`windows_total + silent_days`; the per-source summaries carry no silent days (a source can be legitimately absent). With
+`silent_days > 0` the chip is `UNKNOWN`, never `NO_FINDINGS`, with the text "No findings in the evaluated windows; K UNKNOWN (D
+day(s) with no collection record)" (K the not-evaluated recorded windows plus the silent days); a device with an open finding
+keeps its `FINDINGS` chip and carries the silent-day facts in its `coverage`. The screens print "N of M windows evaluated, D
+day(s) with no collection record" with M = `windows_expected`; an older answer without `silent_days` reads as unknown, not zero
+(nothing extra is printed and "all days covered" is never claimed). A day that is silent because collection is switched off
+is shown as the same UNKNOWN (the screen already states elsewhere that collection is off; that statement is not suppressed). No
+migration, no device command, no new setting, no change to the worker or to what is collected. This document's status line
+stays FROZEN.
+
 ## 8. Placement and privacy
 
 ### 8.1 Where the job runs

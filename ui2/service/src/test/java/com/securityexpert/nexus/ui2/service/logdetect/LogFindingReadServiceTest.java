@@ -73,6 +73,115 @@ class LogFindingReadServiceTest {
         assertEquals("NO_FINDINGS", byDevice.get("FW-JULIET-06").get("state"), "NOT_EVALUABLE counts as evaluated by layer A, with its reason in the coverage strip");
     }
 
+    private void windowOn(String device, int index, LocalDate day, String state) {
+        repo.coverage.put(device + "-d" + index, new CoverageRow(device, "cp_messages", "job-" + device + "-d" + index, day, state, "R", 30));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> chipOf(String device) {
+        for (var c : (List<Map<String, Object>>) service.chips().body().get("chips")) {
+            if (device.equals(c.get("device_id"))) return c;
+        }
+        throw new AssertionError("no chip for " + device);
+    }
+
+    @Test
+    void aDayWithNoCoverageRowOfAnySourceIsAnUnknownWindowAndTheDeviceIsNeverGreen() {
+        // Today is DAY; the days 1, 2 and 4 of a 4-day span have a row, day 3 has none, yesterday (day 4) is the last counted day.
+        LocalDate day1 = DAY.minusDays(4);
+        windowOn("FW-TANGO-04", 1, day1, "EVALUATED");
+        windowOn("FW-TANGO-04", 2, day1.plusDays(1), "EVALUATED");
+        windowOn("FW-TANGO-04", 4, day1.plusDays(3), "EVALUATED");
+        Map<String, Object> chip = chipOf("FW-TANGO-04");
+        assertEquals("UNKNOWN", chip.get("state"), "a day that wrote no row is never health");
+        assertEquals("No findings in the evaluated windows; 1 UNKNOWN (1 day(s) with no collection record)", chip.get("text"));
+        @SuppressWarnings("unchecked")
+        var cov = (Map<String, Object>) chip.get("coverage");
+        assertEquals(1, cov.get("silent_days"));
+        assertEquals(List.of(day1.plusDays(2).toString()), cov.get("silent_day_list"));
+        assertEquals(3, cov.get("windows_total"));
+        assertEquals(4, cov.get("windows_expected"), "windows_expected = windows_total + silent_days");
+        assertEquals(3, cov.get("windows_evaluated"));
+    }
+
+    @Test
+    void silentDaysAddToTheRecordedWindowsThatWereNotEvaluated() {
+        windowOn("FW-TANGO-04", 1, DAY.minusDays(4), "EVALUATED");
+        windowOn("FW-TANGO-04", 2, DAY.minusDays(1), "GAP");
+        Map<String, Object> chip = chipOf("FW-TANGO-04");
+        assertEquals("UNKNOWN", chip.get("state"));
+        assertEquals("No findings in the evaluated windows; 3 UNKNOWN (2 day(s) with no collection record)", chip.get("text"));
+    }
+
+    @Test
+    void aDeviceWithARowOnEveryDayUpToYesterdayIsGreenAsBefore() {
+        for (int i = 0; i < 4; i++) windowOn("FW-SIERRA-06", i, DAY.minusDays(4 - i), "EVALUATED");
+        Map<String, Object> chip = chipOf("FW-SIERRA-06");
+        assertEquals("NO_FINDINGS", chip.get("state"));
+        assertEquals("No findings; 4 of 4 recorded windows evaluated", chip.get("text"));
+        @SuppressWarnings("unchecked")
+        var cov = (Map<String, Object>) chip.get("coverage");
+        assertEquals(0, cov.get("silent_days"));
+        assertEquals(List.of(), cov.get("silent_day_list"));
+        assertEquals(4, cov.get("windows_expected"));
+    }
+
+    @Test
+    void todayIsNeverASilentDayAndAFirstRowOfTodayHasNone() {
+        windowOn("FW-TANGO-04", 1, DAY, "EVALUATED");
+        Map<String, Object> chip = chipOf("FW-TANGO-04");
+        assertEquals("NO_FINDINGS", chip.get("state"));
+        @SuppressWarnings("unchecked")
+        var cov = (Map<String, Object>) chip.get("coverage");
+        assertEquals(0, cov.get("silent_days"));
+        // Yesterday's row and today's row: no day between them is missing, today itself is not counted either way.
+        windowOn("FW-BRAVO-02", 1, DAY.minusDays(1), "EVALUATED");
+        assertEquals("NO_FINDINGS", chipOf("FW-BRAVO-02").get("state"));
+    }
+
+    @Test
+    void daysBeforeTheFirstRecordedDayAreNotSilentAndADeviceWithoutRowsKeepsTheOldAnswer() {
+        windowOn("FW-TANGO-04", 1, DAY.minusDays(2), "EVALUATED");
+        windowOn("FW-TANGO-04", 2, DAY.minusDays(1), "EVALUATED");
+        @SuppressWarnings("unchecked")
+        var cov = (Map<String, Object>) chipOf("FW-TANGO-04").get("coverage");
+        assertEquals(0, cov.get("silent_days"), "an enrolment in the middle of the window is not a gap");
+        var none = LogFindingReadService.chip("FW-JULIET-06", List.of(), List.of(), DAY);
+        assertEquals("UNKNOWN", none.get("state"));
+        assertEquals("UNKNOWN: no windows evaluated", none.get("text"));
+        @SuppressWarnings("unchecked")
+        var noneCov = (Map<String, Object>) none.get("coverage");
+        assertEquals(0, noneCov.get("silent_days"));
+        assertEquals(0, noneCov.get("windows_expected"));
+    }
+
+    @Test
+    void aDeviceWithAnOpenFindingKeepsItsFindingsChipAndCarriesTheSilentDayFacts() {
+        windowOn("FW-TANGO-04", 1, DAY.minusDays(3), "EVALUATED");
+        windowOn("FW-TANGO-04", 2, DAY.minusDays(1), "EVALUATED");
+        repo.findings.put("a".repeat(32), finding("a".repeat(32), "FW-TANGO-04", "hw.mce", "CRITICAL", "OPEN"));
+        Map<String, Object> chip = chipOf("FW-TANGO-04");
+        assertEquals("FINDINGS", chip.get("state"));
+        @SuppressWarnings("unchecked")
+        var cov = (Map<String, Object>) chip.get("coverage");
+        assertEquals(1, cov.get("silent_days"));
+    }
+
+    @Test
+    void theDeviceCoverageAnswerCarriesSilentDaysOnTheDeviceSummaryOnly() {
+        windowOn("FW-TANGO-04", 1, DAY.minusDays(3), "EVALUATED");
+        windowOn("FW-TANGO-04", 2, DAY.minusDays(1), "EVALUATED");
+        var body = service.coverage("FW-TANGO-04").body();
+        @SuppressWarnings("unchecked")
+        var summary = (Map<String, Object>) body.get("summary");
+        assertEquals(1, summary.get("silent_days"));
+        assertEquals(List.of(DAY.minusDays(2).toString()), summary.get("silent_day_list"));
+        assertEquals(3, summary.get("windows_expected"));
+        @SuppressWarnings("unchecked")
+        var source = ((List<Map<String, Object>>) body.get("sources")).get(0);
+        assertFalse(source.containsKey("silent_days"), "a source can be legitimately absent: no silent days per source");
+    }
+
     @Test
     void coverageListsEveryWindowAndTheStateCounts() {
         windows("FW-TANGO-04", "EVALUATED", "UNSUPPORTED");

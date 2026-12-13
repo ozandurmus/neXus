@@ -261,7 +261,7 @@ class LogDetectionServiceTest {
         var window = repo.coverage.get("FW-TANGO-04|cp_messages|job-c-ev");
         assertEquals(LogCoverage.EVALUATION_FAILED, window.state(), "a day whose findings were not evaluated is never EVALUATED");
         assertFalse(LogCoverage.evaluated(window.state()));
-        var chip = LogFindingReadService.chip("FW-TANGO-04", List.of(), List.copyOf(repo.coverage.values()));
+        var chip = LogFindingReadService.chip("FW-TANGO-04", List.of(), List.copyOf(repo.coverage.values()), DAY);
         assertEquals("UNKNOWN", chip.get("state"), "UNKNOWN is never shown as NO_FINDINGS");
 
         repo.failEvaluation = false;
@@ -272,7 +272,7 @@ class LogDetectionServiceTest {
         assertEquals(1, repo.findings.size());
         assertEquals("EVALUATED", repo.coverage.get("FW-TANGO-04|cp_messages|job-c-ev").state());
         assertEquals("FINDINGS", LogFindingReadService.chip("FW-TANGO-04", List.copyOf(repo.findings.values()),
-                List.copyOf(repo.coverage.values())).get("state"));
+                List.copyOf(repo.coverage.values()), DAY).get("state"));
         assertTrue(repo.failedEvaluations(10).isEmpty());
     }
 

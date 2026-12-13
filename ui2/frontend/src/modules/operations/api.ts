@@ -696,6 +696,16 @@ export interface LogCoverageSummary {
   readonly windows_evaluated: number;
   readonly by_state: Readonly<Record<string, number>>;
   readonly counts: string;
+  /**
+   * Device summary only (design 7.4, amendment 2026-12-13): the calendar days from the first recorded day up to yesterday on which
+   * no source wrote a coverage row. Each is one UNKNOWN window (reason NO_COVERAGE_RECORD). Absent from a server that predates it
+   * (and from a per-source summary): then the number is unknown, never zero.
+   */
+  readonly silent_days?: number;
+  /** The silent days by name, at most 14, newest last. */
+  readonly silent_day_list?: readonly string[];
+  /** `windows_total + silent_days`: the windows the days of the span call for. */
+  readonly windows_expected?: number;
 }
 
 export interface LogCoverageAnswer extends LogFindingEnvelope {
