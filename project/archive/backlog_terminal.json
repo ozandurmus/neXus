@@ -243,6 +243,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 6.5",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__insights_expired_queue_row_words",
+      "category": "policy",
+      "title": "Insights Expired queue row words the schedule state, end and time-zone caveat from the stored facts",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.2 row 1 (Part R, FROZEN)",
+      "note": ""
     }
   ]
 }
