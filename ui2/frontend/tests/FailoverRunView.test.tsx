@@ -436,3 +436,34 @@ it.each(["fortinet", "palo_alto"] as const)("a %s run shows the same line", vend
   render(<FailoverRunView unit={{ ...unit, vendor } as CpFailoverUnit} run={run({ state: "DONE", step: "DONE", outcome: "SUCCESS", message: null, startedAt: RELEASED, finishedAt: ENDED, durationSeconds: 95 })} />);
   expect(timesLine()).toBe(`Released ${formatStamp(RELEASED)} · ended ${formatStamp(ENDED)} · took 1 min 35 s`);
 });
+
+// Amendment A1 sections 7 and 8: a finished FortiGate run says failing back is a new failover (words only, no device number).
+const fgtNoteUnit = (over: Record<string, unknown> = {}) => ({ ...unit, vendor: "fortinet" as const, ...over,
+  members: [{ device_id: "m1", hostname: "FW-TANGO-04", ha_role: "ACTIVE" }, { device_id: "m2", hostname: "FW-TANGO-05", ha_role: "STANDBY" }] }) as CpFailoverUnit;
+const doneRun = (state: "DONE" | "STOPPED") => run({ state, step: state, message: state === "DONE" ? null : "OUTCOME_UNCERTAIN", mutationPossible: true });
+
+it("a finished FortiGate run says failing back is a new failover through a new request and approval", () => {
+  render(<FailoverRunView unit={fgtNoteUnit()} resumeActions={false} run={doneRun("DONE")} />);
+  const note = screen.getByTestId("fgt-failback-note");
+  expect(note).toHaveTextContent("new failover");
+  expect(note).toHaveTextContent("new request and approval");
+  expect(note).toHaveTextContent("300 s by default");
+  expect(note.closest("[data-run-outcome='verified']")).not.toBeNull();
+});
+
+it("a single-address FortiGate run gets the same sentence", () => {
+  const single = fgtNoteUnit({ members: [{ device_id: "m1", hostname: "FW-TANGO-04", ha_role: "ACTIVE" }] });
+  render(<FailoverRunView unit={single} resumeActions={false} run={doneRun("DONE")} />);
+  expect(screen.getByTestId("fgt-failback-note")).toHaveTextContent("new failover");
+});
+
+it("no failback note for a Check Point run, a stopped FortiGate run or a masked FortiGate unit", () => {
+  const cp = render(<FailoverRunView unit={unit} resumeActions={false} run={doneRun("DONE")} />);
+  expect(cp.queryByTestId("fgt-failback-note")).toBeNull();
+  cp.unmount();
+  const stopped = render(<FailoverRunView unit={fgtNoteUnit()} resumeActions={false} run={doneRun("STOPPED")} />);
+  expect(stopped.queryByTestId("fgt-failback-note")).toBeNull();
+  stopped.unmount();
+  const masked = render(<FailoverRunView unit={fgtNoteUnit({ masked: true })} resumeActions={false} run={doneRun("DONE")} />);
+  expect(masked.queryByTestId("fgt-failback-note")).toBeNull();
+});

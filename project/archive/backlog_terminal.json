@@ -423,6 +423,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 (device detail: each incident card shows its name)",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__fortigate_pair_screens",
+      "category": "engineering",
+      "title": "FortiGate pair: the readiness card names each member read on its own address and the finished run says failback is a new failover",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md A1 sections 7, 8",
+      "note": ""
     }
   ]
 }
