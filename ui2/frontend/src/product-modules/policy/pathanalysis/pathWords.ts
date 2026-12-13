@@ -1,5 +1,6 @@
 import type { ApiError, PathBranch, PathHop, PathRule } from "../../../auth/adminApi";
 import type { Tone } from "../../../ui-kit/tone";
+import { lookupRuleTimeLine } from "../policyRuleTime";
 
 /**
  * The path engine's fixed vocabulary (`PathReasons`, `HopPolicyEvaluator`) in the words a firewall engineer reads:
@@ -232,6 +233,34 @@ export function skippedExpiredNote(hop: Pick<PathHop, "skipped_expired_rules" | 
     return [number, r.rule_name?.trim() || null].filter(Boolean).join(" · ");
   });
   return { lead: `${total} rule(s) skipped: every schedule they use had ended as of`, asOf: hop.skipped_expired_as_of ?? null, named, more: total - named.length, total };
+}
+
+/** Said under a deciding rule whose schedule is not active (or not readable): the verdict is conditional on the schedule. Fixed text, no probability. */
+export const TIME_LIMITED_VERDICT_SENTENCE = "This rule is time-limited; the verdict holds only while its schedule is active.";
+
+/** `2026-12-13 02:00 UTC` for the instant the rules' schedules were judged at; null when there is none or it does not read (never today's time). */
+export function ruleTimeAsOfText(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? null : `${new Date(time).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * The time line under a rule a hop names (deciding or could match): the words of the Policy lookup's line
+ * ({@link lookupRuleTimeLine}) on the rule's `time_status`, end and zone caveat, then "as of" the instant the hop judged them at.
+ * `null` for a rule with no time limit (the server sends none of the keys), so a permanent rule gains no line.
+ */
+export function pathRuleTimeLine(rule: PathRule, asOf: string | null | undefined): string | null {
+  if (rule.time_status === undefined) return null;
+  return lookupRuleTimeLine({
+    timeStatus: rule.time_status, expiring: rule.expiring ?? false, timeStatusReason: rule.time_status_reason,
+    schedules: rule.schedules ? [...rule.schedules] : [],
+  }, ruleTimeAsOfText(asOf));
+}
+
+/** Whether a deciding rule's verdict is conditional on its schedule: not active now (not yet, or its state is not readable). */
+export function decidingRuleScheduleConditional(rule: PathRule | null | undefined): boolean {
+  return rule?.time_status === "upcoming" || rule?.time_status === "unknown";
 }
 
 /** A decided hop whose rule is not in the body: the server withheld it (fail-closed rule map, or a masked view). */

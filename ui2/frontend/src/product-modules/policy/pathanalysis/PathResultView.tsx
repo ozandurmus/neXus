@@ -6,7 +6,7 @@ import Collapse from "@mui/material/Collapse";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import type { PathBranch, PathHop, PathResult, PathReturnHop, PathRoute, PathSecurity, PathTuple, PathValidation, TopologySnapshotView } from "../../../auth/adminApi";
+import type { PathBranch, PathHop, PathResult, PathReturnHop, PathRoute, PathRule, PathSecurity, PathTuple, PathValidation, TopologySnapshotView } from "../../../auth/adminApi";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { VendorBadge } from "../../../ui-kit/States";
 import { PillRow, StatusPill } from "../../../ui-kit/StatusPill";
@@ -24,7 +24,7 @@ import {
 } from "./PathDiagram";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { VERDICT_SENTENCE, branchEndCode, dependsOn, explain, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
+import { TIME_LIMITED_VERDICT_SENTENCE, VERDICT_SENTENCE, branchEndCode, decidingRuleScheduleConditional, dependsOn, explain, pathRuleTimeLine, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 export {
@@ -316,10 +316,10 @@ export function HopCard({
                 : <Muted>{explain(hop.nat.nat_reason)}</Muted>}
         </Fact>
         <Fact label={hop.post_nat_security ? "Rule (pre-NAT address)" : "Matched rule"}>
-          <SecurityText security={hop.security} stale={stale} />
+          <SecurityText security={hop.security} stale={stale} ruleTimeAsOf={hop.rule_time_as_of ?? null} />
         </Fact>
         {hop.post_nat_security && (
-          <Fact label="Rule (post-NAT address)"><SecurityText security={hop.post_nat_security} stale={stale} /></Fact>
+          <Fact label="Rule (post-NAT address)"><SecurityText security={hop.post_nat_security} stale={stale} ruleTimeAsOf={hop.rule_time_as_of ?? null} /></Fact>
         )}
         <Fact label="Context">
           {hop.context}{hop.routing_context ? ` · ${hop.routing_context}` : ""}
@@ -392,7 +392,7 @@ function SkippedExpired({ hop }: { readonly hop: PathHop }) {
   );
 }
 
-function SecurityText({ security, stale }: { readonly security: PathSecurity | null; readonly stale: boolean }) {
+function SecurityText({ security, stale, ruleTimeAsOf }: { readonly security: PathSecurity | null; readonly stale: boolean; readonly ruleTimeAsOf: string | null }) {
   if (!security) return <Muted>Not evaluated</Muted>;
   const rule = security.deciding_rule;
   const withheld = ruleWithheld(security.security_verdict, rule);
@@ -409,16 +409,28 @@ function SecurityText({ security, stale }: { readonly security: PathSecurity | n
       ) : withheld ? (
         <Box component="span" data-testid="rule-withheld" sx={{ color: m3.onSurfaceVar, fontStyle: "italic" }}>Rule withheld</Box>
       ) : null}
+      {rule ? <RuleTimeLine rule={rule} asOf={ruleTimeAsOf} testId="rule-time" /> : null}
+      {rule && decidingRuleScheduleConditional(rule) ? (
+        <Typography component="span" variant="body2" data-testid="rule-time-conditional" sx={{ color: m3.onSurfaceVar }}>{TIME_LIMITED_VERDICT_SENTENCE}</Typography>
+      ) : null}
       {security.security_reason && security.security_reason !== "FIRST_MATCHING_RULE" && (
         <Typography component="span" variant="body2" sx={{ color: m3.onSurfaceVar }}>{explain(security.security_reason)}</Typography>
       )}
       {security.undecidable_rules.map((r, i) => (
         <Typography key={`${r.rule_id ?? i}`} component="span" variant="body2" sx={{ color: m3.onSurfaceVar }}>
           UNKNOWN: rule {ruleLabel(r)} could match{r.lookup_reason ? ` (${explain(r.lookup_reason)})` : ""}.
+          <RuleTimeLine rule={r} asOf={ruleTimeAsOf} testId="could-match-time" />
         </Typography>
       ))}
     </Stack>
   );
+}
+
+/** The schedule state of a rule a hop names, on its own line; nothing for a rule with no time limit. */
+function RuleTimeLine({ rule, asOf, testId }: { readonly rule: PathRule; readonly asOf: string | null; readonly testId: string }) {
+  const line = pathRuleTimeLine(rule, asOf);
+  if (line === null) return null;
+  return <Box component="span" data-testid={testId} data-time-state={rule.time_status} sx={{ display: "block", color: m3.onSurfaceVar }}>{line}</Box>;
 }
 
 function RouteText({ route }: { readonly route: PathRoute | null }) {

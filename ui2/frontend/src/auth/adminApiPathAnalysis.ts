@@ -1,4 +1,5 @@
 import { call } from "./adminApi";
+import type { PolicySchedule } from "../modules/policy/api";
 
 // ---- Path analysis (PATH_ANALYSIS_DESIGN.md §5, stage A5a API / A5b screen) ------------------------------------------
 
@@ -38,6 +39,12 @@ export interface PathRule {
   readonly action: string | null;
   readonly lookup_reason?: string;
   readonly path_reason?: string;
+  /** Only on a rule with a time limit (absent = no limit): the state the lookup judged at the hop's `rule_time_as_of`. Closed words, no name. */
+  readonly time_status?: "active" | "upcoming" | "expired" | "unknown";
+  readonly expiring?: boolean;
+  /** "TIMEZONE_UNKNOWN" when `time_status` is "unknown" only because the device time zone is not stored. */
+  readonly time_status_reason?: "TIMEZONE_UNKNOWN";
+  readonly schedules?: readonly PolicySchedule[];
 }
 export interface PathNat {
   readonly nat_status: string;
@@ -79,6 +86,8 @@ export interface PathHop {
   readonly skipped_expired_rules?: readonly PathSkippedRule[];
   readonly skipped_expired_total?: number;
   readonly skipped_expired_as_of?: string | null;
+  /** The instant the rules' time state (`time_status`) was judged at; null/absent = none reported, so no "as of" is printed. */
+  readonly rule_time_as_of?: string | null;
   readonly policy_stale: boolean;
   readonly policy_collected_at: string | null;
   readonly own_verdict: string;
