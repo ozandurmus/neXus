@@ -255,4 +255,34 @@ class LayerBExpectedWindowGoldenTest {
         assertEquals("ATTENTION", f.severity(), "a failing read gives no window");
         assertFalse(f.labels().contains("EXPECTED_WINDOW"));
     }
+
+    /** A projection of the layer-B findings of {@code device} that does not depend on object identity. */
+    private static List<String> projection(Rig rig, String device) {
+        return findings(rig, device).stream().map(f -> f.findingId() + "|" + f.windowStart() + "|" + f.severity() + "|" + f.severityRule()
+                + "|" + f.labels() + "|" + f.layerB().kinds()).toList();
+    }
+
+    private List<String> goldenRun(Path dir, boolean withEarlierUpgrade) throws Exception {
+        Rig rig = frozenRig(dir);
+        if (withEarlierUpgrade) { // design 4.2: an upgrade three days before the day is a day left out of the rolling baseline
+            rig.p1.eventWindows.add(new EventWindow(LayerBTestPool.TANGO, "UPGRADE", "row-9",
+                    DAY.minusDays(3).atTime(12, 0).atZone(LogDetectionP2Service.DEVICE_ZONE).toInstant()));
+        }
+        seedEvents(rig);
+        List<Burst> bursts = List.of(burst(2, 5, ALPHA), burst(6, 5, BRAVO), burst(10, 5, CHARLIE), burst(14, 0, DELTA), burst(18, 0, ECHO));
+        rig.storeDay("day-tango", LayerBTestPool.TANGO, dayText(LayerBTestPool.TANGO, bursts), DAY);
+        pass(rig);
+        List<String> out = projection(rig, LayerBTestPool.TANGO);
+        assertFalse(out.isEmpty());
+        return out;
+    }
+
+    @Test
+    void anUpgradeBeforeTheDayLeavesTheGoldenFindingsByteEqualAndEveryRunGivesTheSameFindings(@TempDir Path dir) throws Exception {
+        List<String> plain = goldenRun(dir.resolve("plain"), false);
+        List<String> first = goldenRun(dir.resolve("first"), true);
+        List<String> second = goldenRun(dir.resolve("second"), true);
+        assertEquals(first, second, "same inputs, same findings (design 6.3)");
+        assertEquals(plain, first, "no usable rolling day lies in the window here: the baseline is the catalog's, the finding rows do not change");
+    }
 }

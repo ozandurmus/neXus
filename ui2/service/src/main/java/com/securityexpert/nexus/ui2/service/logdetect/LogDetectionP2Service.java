@@ -477,6 +477,7 @@ public final class LogDetectionP2Service {
         Set<LocalDate> gaps = repository.gapDays(List.of(source), from, day).getOrDefault(deviceId + "|" + source, Set.of());
         Set<LocalDate> usable = new TreeSet<>(repository.indexedDays(version, deviceId, source, from, day));
         usable.removeAll(gaps);
+        usable.removeAll(upgradeDays(deviceId, from, day)); // design 4.2: the day of a software version change is no baseline day
         Map<String, LayerBEvaluator.Baseline> baselines = new TreeMap<>();
         int baselineDays;
         boolean fromCatalog;
@@ -668,6 +669,34 @@ public final class LogDetectionP2Service {
             LOG.log(System.Logger.Level.WARNING, "log detection P2: install event windows not read cause={0}",
                     e.getClass().getSimpleName());
         }
+        return out;
+    }
+
+    /**
+     * The device-local dates in {@code [from, day)} on which {@code deviceId} had a software version change (design 4.2: such a
+     * day is left out of the rolling rate and silence baseline): a software upgrade event with an exact time (read in
+     * {@link #DEVICE_ZONE}) and a Check Point software install (its own wall-clock date as is). A policy install is not a version
+     * change and never counts. An event of another device or without a time contributes nothing, and {@code day} itself is never
+     * returned. A read that fails gives an empty set (the baseline stays what it was), logged by cause class only.
+     */
+    private Set<LocalDate> upgradeDays(String deviceId, LocalDate from, LocalDate day) {
+        Set<LocalDate> out = new TreeSet<>();
+        try {
+            for (LogDetectionRepository.EventWindow e : findings.eventWindows(List.of(deviceId),
+                    from.atStartOfDay(DEVICE_ZONE).toInstant(), day.atStartOfDay(DEVICE_ZONE).toInstant())) {
+                if (e.event() == null || !deviceId.equals(e.deviceId()) || !LogDetectionRepository.EVENT_UPGRADE.equals(e.kind())) continue;
+                out.add(e.event().atZone(DEVICE_ZONE).toLocalDate());
+            }
+            for (LogDetectionRepository.LocalEventWindow e : findings.installEventWindows(List.of(deviceId),
+                    from.atStartOfDay(), day.atStartOfDay())) {
+                if (e.eventLocal() == null || !deviceId.equals(e.deviceId())) continue;
+                out.add(e.eventLocal().toLocalDate());
+            }
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection P2: upgrade days not read cause={0}", e.getClass().getSimpleName());
+            return Set.of();
+        }
+        out.remove(day);
         return out;
     }
 

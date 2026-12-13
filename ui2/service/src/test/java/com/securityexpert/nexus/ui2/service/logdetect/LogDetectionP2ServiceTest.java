@@ -18,7 +18,9 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.EventWindow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.LocalEventWindow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.SoftwareStretch;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CountRow;
@@ -317,5 +319,110 @@ class LogDetectionP2ServiceTest {
         LayerBG1GoldenTest.Rig rig = segmentRig(dir);
         rig.p1.eventReadFailure = new IllegalStateException("synthetic");
         assertNull(segmentInput(rig).versionSegment());
+    }
+
+    // ---- design 4.2: the day of a software version change is no baseline day ----
+
+    /** A normal day carries a count in the hours 0 to 10 only (11 of 24 buckets); the spike day carries 500 in every hour. */
+    private static void hourlyCounts(LayerBG1GoldenTest.Rig rig, String device, LocalDate day, int lines, int hours) {
+        for (int h = 0; h < hours; h++) {
+            LocalDateTime t = day.atTime(h, 0);
+            rig.repo.counts.add(new CountRow("n-" + device + "-" + day + "-" + h, "c-" + device, "cat-1", device, "cp_messages",
+                    SEG_TEMPLATE, true, t, 0.5, null, lines, t, t.plusMinutes(5), List.of()));
+        }
+    }
+
+    /** {@code days} indexed days before {@link #SEG_DAY}; the day {@code spikeDaysBefore} days before it is the spike day. */
+    private static LayerBG1GoldenTest.Rig baselineRig(Path dir, int days, int spikeDaysBefore) throws Exception {
+        LayerBG1GoldenTest.Rig rig = new LayerBG1GoldenTest.Rig(dir);
+        indexDays(rig, OWN, days);
+        for (int d = 1; d <= days; d++) {
+            if (d == spikeDaysBefore) hourlyCounts(rig, OWN, SEG_DAY.minusDays(d), 500, 24);
+            else hourlyCounts(rig, OWN, SEG_DAY.minusDays(d), 5, 11);
+        }
+        return rig;
+    }
+
+    private static Instant localInstant(LocalDate day, int hour, int minute) {
+        return day.atTime(hour, minute).atZone(LogDetectionP2Service.DEVICE_ZONE).toInstant();
+    }
+
+    @Test
+    void theDayOfAnUpgradeLeavesTheRollingBaselineAndItsMedianAndMadAreComputedWithoutIt(@TempDir Path dir) throws Exception {
+        LayerBEvaluator.DayInput without = segmentInput(baselineRig(dir.resolve("a"), 8, 3));
+        assertEquals(8, without.baselineDays());
+        LayerBEvaluator.Baseline kept = without.baselines().get(SEG_TEMPLATE);
+        assertEquals(5.0, kept.median(), "the spike day makes more than half of the buckets non-zero");
+        assertEquals(5.0, kept.mad());
+        assertEquals(8, kept.presenceDays());
+
+        LayerBG1GoldenTest.Rig rig = baselineRig(dir.resolve("b"), 8, 3);
+        rig.p1.eventWindows.add(new EventWindow(OWN, "UPGRADE", "row-1", localInstant(SEG_DAY.minusDays(3), 12, 0)));
+        LayerBEvaluator.DayInput with = segmentInput(rig);
+        assertEquals(7, with.baselineDays(), "one usable day lower");
+        assertFalse(with.baselineFromCatalog());
+        LayerBEvaluator.Baseline b = with.baselines().get(SEG_TEMPLATE);
+        assertEquals(0.0, b.median(), "the spike counts of the upgrade day are not in the median");
+        assertEquals(0.0, b.mad());
+        assertEquals(7, b.presenceDays());
+        assertEquals(77.0 / (7 * 24), b.periodicity(), 1e-12, "buckets are 7 days of 24, not 8");
+    }
+
+    @Test
+    void anInstallLogEventIsExcludedByItsLocalDateAndAnUpgradeByItsDeviceLocalDate(@TempDir Path dir) throws Exception {
+        LayerBG1GoldenTest.Rig install = baselineRig(dir.resolve("a"), 8, 3);
+        install.p1.installEventWindows.add(new LocalEventWindow(OWN, "row-2", SEG_DAY.minusDays(3).atTime(23, 30)));
+        assertEquals(7, segmentInput(install).baselineDays());
+        assertEquals(0.0, segmentInput(install).baselines().get(SEG_TEMPLATE).median());
+        // 00:30 device time is the evening before in UTC: the device-local date counts, the spike day is the one left in
+        LayerBG1GoldenTest.Rig early = baselineRig(dir.resolve("b"), 8, 4);
+        early.p1.eventWindows.add(new EventWindow(OWN, "UPGRADE", "row-3", localInstant(SEG_DAY.minusDays(3), 0, 30)));
+        LayerBEvaluator.DayInput in = segmentInput(early);
+        assertEquals(7, in.baselineDays());
+        assertEquals(5.0, in.baselines().get(SEG_TEMPLATE).median(), "day -4 stays: only day -3 was removed");
+        assertEquals(7, in.baselines().get(SEG_TEMPLATE).presenceDays());
+    }
+
+    @Test
+    void aPolicyInstallAnotherDevicesEventAnEventWithoutATimeAndTheEvaluatedDayChangeNothing(@TempDir Path dir) throws Exception {
+        LayerBEvaluator.DayInput plain = segmentInput(baselineRig(dir.resolve("a"), 8, 3));
+        LayerBG1GoldenTest.Rig rig = baselineRig(dir.resolve("b"), 8, 3);
+        Instant onSpikeDay = localInstant(SEG_DAY.minusDays(3), 12, 0);
+        rig.p1.eventWindows.add(new EventWindow(OWN, "POLICY_INSTALL", OWN, onSpikeDay));
+        rig.p1.eventWindows.add(new EventWindow(OWN, "INSTALL", "row-4", onSpikeDay));
+        rig.p1.eventWindows.add(new EventWindow("dev-01", "UPGRADE", "row-5", onSpikeDay));
+        rig.p1.eventWindows.add(new EventWindow(OWN, "UPGRADE", "row-6", null));
+        rig.p1.installEventWindows.add(new LocalEventWindow("dev-01", "row-7", SEG_DAY.minusDays(3).atTime(12, 0)));
+        rig.p1.installEventWindows.add(new LocalEventWindow(OWN, "row-8", null));
+        // the evaluated day and a later one are no baseline days and never remove one
+        rig.p1.eventWindows.add(new EventWindow(OWN, "UPGRADE", "row-9", localInstant(SEG_DAY, 12, 0)));
+        rig.p1.eventWindows.add(new EventWindow(OWN, "UPGRADE", "row-10", localInstant(SEG_DAY.plusDays(1), 12, 0)));
+        rig.p1.installEventWindows.add(new LocalEventWindow(OWN, "row-11", SEG_DAY.atTime(0, 0)));
+        LayerBEvaluator.DayInput in = segmentInput(rig);
+        assertEquals(plain.baselineDays(), in.baselineDays());
+        assertEquals(plain.baselines(), in.baselines());
+    }
+
+    @Test
+    void aDeviceWhoseUsableDaysFallBelowSevenBecauseOfTheExclusionIsLearningAgain(@TempDir Path dir) throws Exception {
+        LayerBEvaluator.DayInput seven = segmentInput(baselineRig(dir.resolve("a"), 7, 3));
+        assertEquals(7, seven.baselineDays());
+        LayerBG1GoldenTest.Rig rig = baselineRig(dir.resolve("b"), 7, 3);
+        rig.p1.eventWindows.add(new EventWindow(OWN, "UPGRADE", "row-1", localInstant(SEG_DAY.minusDays(3), 9, 0)));
+        LayerBEvaluator.DayInput six = segmentInput(rig);
+        assertEquals(0, six.baselineDays(), "6 usable days and no catalog window: no baseline (BASELINE_LEARNING), as today");
+        assertTrue(six.baselines().isEmpty());
+        assertFalse(six.baselineFromCatalog());
+    }
+
+    @Test
+    void aFailingEventReadLeavesTheBaselineAsItWasWithoutTheExclusion(@TempDir Path dir) throws Exception {
+        LayerBEvaluator.DayInput plain = segmentInput(baselineRig(dir.resolve("a"), 8, 3));
+        LayerBG1GoldenTest.Rig rig = baselineRig(dir.resolve("b"), 8, 3);
+        rig.p1.eventWindows.add(new EventWindow(OWN, "UPGRADE", "row-1", localInstant(SEG_DAY.minusDays(3), 12, 0)));
+        rig.p1.eventReadFailure = new IllegalStateException("synthetic");
+        LayerBEvaluator.DayInput in = segmentInput(rig);
+        assertEquals(8, in.baselineDays(), "fail closed to today's baseline, never a guessed day");
+        assertEquals(plain.baselines(), in.baselines());
     }
 }
