@@ -109,9 +109,84 @@ class PolicyRuleQueryTest {
         }
         // Unknown timezone: the end passed 3 h ago, expiry is not provable until 26 h past it.
         var unprovable = new PolicySchedule("one-time", null, "2026-10-02T09:00", List.of(), "UTC", false);
-        for (String clause : List.of("schedule='expired'", "schedule='active'", "expiring=true", "expiring=false", "recurring=true", "recurring=false")) {
+        for (String clause : List.of("schedule='expired'", "schedule='active'", "expiring=true", "expiring=false")) {
             assertFalse(matchTimed(clause, unprovable), clause);
             assertFalse(matchTimed("NOT " + clause, unprovable), "NOT " + clause);
+        }
+    }
+    private final PolicySchedule.Window weekdayWindow = new PolicySchedule.Window(List.of(1, 2, 3, 4, 5), List.of(), "08:00", "17:00");
+    private void assertRecurring(PolicySchedule schedule, Boolean expected) {
+        assertEquals(expected == null ? false : expected, matchTimed("recurring=true", schedule), "recurring=true");
+        assertEquals(expected == null ? false : !expected, matchTimed("recurring=false", schedule), "recurring=false");
+        assertEquals(expected == null ? false : !expected, matchTimed("NOT recurring=true", schedule), "NOT recurring=true");
+    }
+    @Test void recurringAnswersFromTheScheduleKindAlsoWhenTheDeviceTimeZoneIsNotStored() {
+        var noZone = new PolicySchedule("recurring", null, null, List.of(weekdayWindow), "UTC", false);
+        assertRecurring(noZone, true);
+        // The other time words stay on the evaluated status: a zone-unknown rule is not expired or active until proven.
+        assertEquals("unknown", PolicyRuleMetrics.time(timedRule(new HashMap<>(objects()), noZone), timeObjectsOf(noZone), now, "").status());
+        for (String clause : List.of("expired=true", "expired=false", "schedule='active'", "schedule='upcoming'", "schedule='expired'", "expiring=true", "expiring=false")) {
+            assertFalse(matchTimed(clause, noZone), clause);
+            assertFalse(matchTimed("NOT " + clause, noZone), "NOT " + clause);
+        }
+        assertRecurring(new PolicySchedule("recurring", null, null, List.of(weekdayWindow), "UTC", true), true);
+    }
+    @Test void oneTimeScheduleWithoutAStoredZoneIsNotRecurring() {
+        assertRecurring(new PolicySchedule("one-time", "2026-10-01T00:00", "2026-12-31T23:59", List.of(), "UTC", false), false);
+        assertRecurring(new PolicySchedule("one-time", null, "2026-10-02T09:00", List.of(), "UTC", false), false);
+        assertRecurring(new PolicySchedule("one-time", null, "2026-09-01T00:00", List.of(), "UTC", true), false);
+    }
+    @Test void unreadableOrContradictorySchedulesStayUnknownForBothValues() {
+        assertRecurring(new PolicySchedule("one-time", "2026-12-31T00:00", "2026-10-01T00:00", List.of(), "UTC", false), null); // start after end
+        assertRecurring(new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "22:00", "06:00")), "UTC", false), null); // crosses midnight
+        assertRecurring(new PolicySchedule("recurring", null, null, List.of(), "UTC", false), null); // no window
+        assertRecurring(PolicySchedule.unknown(), null);
+        assertRecurring(new PolicySchedule("monthly", null, null, List.of(weekdayWindow), "UTC", true), null);
+    }
+    @Test void aRuleWithoutATimeRestrictionKeepsItsAnswerAndAnUnreadOneStaysUnknown() {
+        var plain = rule(new Cell(List.of("any"), false));
+        assertTrue(match("recurring=false", plain)); assertFalse(match("recurring=true", plain));
+        // A rule that names a time object that did not resolve is not read completely: NO would be a guess.
+        var dangling = new Rule(plain.id(), plain.uuid(), 1, plain.name(), true, plain.source(), plain.destination(), plain.service(), plain.application(), "Accept", "Log", "", Map.of("time", List.of("missing")));
+        assertFalse(match("recurring=false", dangling)); assertFalse(match("recurring=true", dangling));
+        // One readable recurring schedule among others decides YES; a one-time schedule beside an unreadable one stays UNKNOWN.
+        var oneTime = new PolicySchedule("one-time", "2026-10-01T00:00", "2026-12-31T23:59", List.of(), "UTC", false);
+        var recurring = new PolicySchedule("recurring", null, null, List.of(weekdayWindow), "UTC", false);
+        assertTrue(matchGroup("recurring=true", oneTime, recurring)); assertFalse(matchGroup("recurring=false", oneTime, recurring));
+        assertTrue(matchGroup("recurring=false", oneTime, oneTime));
+        assertFalse(matchGroup("recurring=false", oneTime, PolicySchedule.unknown())); assertFalse(matchGroup("recurring=true", oneTime, PolicySchedule.unknown()));
+    }
+    private Map<String, PolicyObject> timeObjectsOf(PolicySchedule schedule) {
+        Map<String, PolicyObject> objects = new HashMap<>(objects());
+        timedRule(objects, schedule);
+        return objects;
+    }
+    private boolean matchGroup(String query, PolicySchedule first, PolicySchedule second) {
+        Map<String, PolicyObject> objects = new HashMap<>(objects());
+        objects.put("t1", new PolicyObject("t1", "OBJ-TIME-01", "time", List.of(), List.of(), "RESOLVED", first));
+        objects.put("t2", new PolicyObject("t2", "OBJ-TIME-02", "time", List.of(), List.of(), "RESOLVED", second));
+        objects.put("tg", new PolicyObject("tg", "OBJ-TIME-GROUP-01", "time-group", List.of("t1", "t2"), List.of(), "RESOLVED"));
+        var base = rule(new Cell(List.of("any"), false));
+        var timed = new Rule(base.id(), base.uuid(), 1, base.name(), true, base.source(), base.destination(), base.service(), base.application(), "Accept", "Log", "", Map.of("time", List.of("tg")));
+        return PolicyRuleQuery.compile(query, objects, now).test(timed);
+    }
+    /** The rules query and the Objects list judge a schedule's recurrence through the same helper: rule by rule they cannot disagree. */
+    @Test void rulesQueryAndObjectsListAgreeOnTheRecurringFlagForTheSameSchedules() {
+        var schedules = List.of(
+            new PolicySchedule("recurring", null, null, List.of(weekdayWindow), "UTC", false),
+            new PolicySchedule("recurring", null, null, List.of(weekdayWindow), "UTC", true),
+            new PolicySchedule("one-time", "2026-10-01T00:00", "2026-12-31T23:59", List.of(), "UTC", false),
+            new PolicySchedule("one-time", null, "2026-09-01T00:00", List.of(), "UTC", true),
+            new PolicySchedule("one-time", "2026-12-31T00:00", "2026-10-01T00:00", List.of(), "UTC", false),
+            new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "22:00", "06:00")), "UTC", false),
+            new PolicySchedule("recurring", null, null, List.of(), "UTC", false),
+            PolicySchedule.unknown());
+        for (var schedule : schedules) {
+            var state = PolicyScheduleState.of(schedule, now);
+            boolean listed = PolicyScheduleState.matches("recurring", state);
+            assertEquals(listed, matchTimed("recurring=true", schedule), schedule.toString());
+            Boolean flag = (Boolean) state.get("recurring");
+            assertEquals(flag != null && !flag, matchTimed("recurring=false", schedule), schedule.toString());
         }
     }
     @Test void invalidScheduleStateValuesAreRejected() {

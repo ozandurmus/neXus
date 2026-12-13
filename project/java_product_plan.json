@@ -708,6 +708,7 @@
     "log_detection_engine_design_open_questions__findings_csv_export": "java_feature",
     "policy_collection_gaps__asa_fgt_schedule_build": "java_feature",
     "policy_collection_gaps__asa_fgt_schedule_contract": "java_feature",
+    "policy_collection_gaps__rule_query_recurring_kind": "java_feature",
     "rule_recertification_campaigns__rou_reason_words": "java_feature",
     "rule_recertification_campaigns__ledger_object_usage_csv": "java_feature",
     "policy_collection_gaps__hygiene_expiring_words": "java_feature",

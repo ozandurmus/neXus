@@ -114,7 +114,7 @@ final class PolicyRuleQuery {
             case "time" -> { String status = PolicyRuleMetrics.time(r, timeObjects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(expected.equals("any") == status.equals("always")); }
             case "schedule" -> { String status = PolicyRuleMetrics.time(r, timeObjects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(status.equals(expected)); }
             case "expiring" -> { var t = PolicyRuleMetrics.time(r, timeObjects, now, vendor, horizon); yield t.status().equals("unknown") ? Truth.UNKNOWN : truth(t.expiring() == Boolean.parseBoolean(expected)); }
-            case "recurring" -> { var t = PolicyRuleMetrics.time(r, timeObjects, now, vendor); yield t.status().equals("unknown") ? Truth.UNKNOWN : truth(t.schedules().stream().anyMatch(s -> s.kind().equals("recurring")) == Boolean.parseBoolean(expected)); }
+            case "recurring" -> recurring(PolicyRuleMetrics.time(r, timeObjects, now, vendor), now, Boolean.parseBoolean(expected));
             case "service", "application" -> cells.computeIfAbsent(field.equals("service") ? r.service() : r.application(), c -> refs(c, expected));
             default -> {
                 List<String> values = switch (field) {
@@ -126,6 +126,22 @@ final class PolicyRuleQuery {
                 yield values.isEmpty() ? Truth.UNKNOWN : truth(values.stream().anyMatch(v -> v.equalsIgnoreCase(expected)));
             }
         };
+    }
+    /**
+     * The {@code recurring} field answers from the schedules' kind, never from the evaluated status, so a readable recurring schedule on a
+     * device whose time zone is not stored is YES, exactly as {@link PolicyScheduleState#recurring} (the Objects list) judges it. YES when
+     * one schedule of the rule is readable and recurring; NO when the rule has no time restriction or every schedule is a readable one-time
+     * schedule and the rule was read completely; UNKNOWN when a schedule is unreadable or contradictory, an object did not resolve, or the
+     * time restriction was not collected. {@code expired}, {@code expiring}, {@code time} and {@code schedule} stay on the status (2026-12-13).
+     */
+    private static Truth recurring(PolicyRuleMetrics.Time t, java.time.Instant now, boolean expected) {
+        boolean readable = true;
+        for (var s : t.schedules()) {
+            Boolean recurring = PolicyScheduleState.recurring(s, now);
+            if (Boolean.TRUE.equals(recurring)) return truth(expected);
+            if (recurring == null) readable = false;
+        }
+        return readable && t.complete() ? truth(!expected) : Truth.UNKNOWN;
     }
     private Truth refs(Cell cell, String expected) {
         Truth match = Truth.NO;
