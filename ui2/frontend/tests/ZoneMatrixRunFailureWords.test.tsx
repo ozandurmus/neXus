@@ -147,7 +147,8 @@ describe("Zone matrix Coverage: why a run failed", () => {
     const row = await coverageRow([failedPolicy("disk went away")]);
     const failure = within(row).getByTestId("run-failure");
     expect(failure.textContent).toBe("disk went away");
-    expect(row).not.toHaveTextContent("UNKNOWN");
+    // The failure line itself carries no UNKNOWN; the run's own counts line says UNKNOWN for a FAILED run (Amendment 2026-12-13).
+    expect(failure).not.toHaveTextContent("UNKNOWN");
   });
 
   it("prints Failure reason UNKNOWN for a FAILED run whose reason is null", async () => {

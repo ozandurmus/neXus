@@ -10,7 +10,7 @@ import { mono } from "./zoneMatrixUi";
 export const ENDED_SCHEDULE_ROW_CAP = 25;
 
 /**
- * Contract 7.1 / ZM-24: the rules left out of the matrix evaluation because their one-time schedule had ended, each with
+ * Contract 7.1 / ZM-24: the rules left out of the matrix evaluation because their schedule had ended (whatever the schedule kind), each with
  * its end date (the server's `detail`). The names arrive already pseudonymised for a masked caller; nothing here re-masks.
  * The stamp is the evidence time already on the result, never the browser clock.
  */
@@ -34,7 +34,7 @@ export function EndedScheduleRules({ notApplicable, stamp }: {
         Rules left out: schedule ended ({counted})
       </Typography>
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }} data-testid="ended-schedule-meaning">
-        These rules were not evaluated against the matrix because their one-time schedule had ended at the evaluation time;
+        These rules were not evaluated against the matrix because their schedule had ended at the evaluation time;
         with an unknown time zone a schedule counts as ended only 26 h after its end.
       </Typography>
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }} data-testid="ended-schedule-stamp">

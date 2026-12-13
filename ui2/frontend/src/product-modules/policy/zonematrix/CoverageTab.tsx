@@ -17,6 +17,7 @@ import { FOLLOW_CAPPED_TEXT, FOLLOW_LINE_TEXT, inProgressText, useRunFollow } fr
 import { coverageItemText } from "./coverageItemWords";
 import { StalenessThresholdControl } from "./StalenessThresholdControl";
 import { zoneMatrixRuleCountsText } from "./zoneMatrixRuleCounts";
+import { runCountsLine } from "./zoneMatrixRunCounts";
 import { ALL_VENDORS, coverageVendorOptions, matchesCoverageVendor, showingText } from "./coverageVendorFilter";
 import { UNKNOWN_VENDOR_VALUE } from "./violationFilters";
 import {
@@ -42,13 +43,22 @@ function RunFailure({ run }: { readonly run: SummaryRun }) {
   );
 }
 
-function RunCell({ run, label }: { readonly run: SummaryRun | null; readonly label: string }) {
+/**
+ * One stored run. The neutral counts line (contract 5.4, 7.1; ZM-26, ZM-35) is printed once per run: `sameRunAs` names the cell that
+ * carries it when the latest run and the latest complete run are the same run id.
+ */
+function RunCell({ run, label, sameRunAs }: { readonly run: SummaryRun | null; readonly label: string; readonly sameRunAs?: string }) {
   if (run === null) return <Box>{label}: <Unknown reason="No such run is stored" /></Box>;
   return (
     <Box data-testid="run-cell">
       {label}: {flagWords(run.state)} · version {run.version_number}
       {run.finished_at ? <> · finished <Ts at={run.finished_at} /></> : run.state === "RUNNING" ? " · running" : <> · finish time <Unknown /></>}
       <RunFailure run={run} />
+      {sameRunAs !== undefined ? (
+        <Box data-testid="run-counts-same" sx={{ color: m3.onSurfaceVar }}>Same run as the {sameRunAs}: its rule counts are printed there</Box>
+      ) : (
+        <Box data-testid="run-counts" sx={{ color: m3.onSurfaceVar }}>{runCountsLine(run, flagWords(run.state))}</Box>
+      )}
       {run.retried_once === true && (
         <Box data-testid="run-retried-once" sx={{ color: m3.onSurfaceVar }}>
           Retried once after an earlier run ended without a result
@@ -149,7 +159,9 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
         const busy = inFlightPolicies.has(p.policy_id) || p.latest_run?.state === "RUNNING";
         return (
           <Box>
-            <RunCell run={p.latest_run} label="Latest run" />
+            <RunCell run={p.latest_run} label="Latest run"
+              sameRunAs={p.latest_run !== null && p.latest_complete_run !== null && p.latest_run.run_id === p.latest_complete_run.run_id
+                ? "latest complete run" : undefined} />
             <RunCell run={p.latest_complete_run} label="Latest complete run" />
             {canTriggerRun ? (
               <Box

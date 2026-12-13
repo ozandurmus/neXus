@@ -36,6 +36,10 @@ describe("EndedScheduleRules (ZM-24)", () => {
     expect(rows[1]).toHaveTextContent("#2");
     expect(screen.getByTestId("ended-schedule-stamp")).toHaveTextContent(/^as of /);
     expect(screen.getByTestId("ended-schedule-meaning")).toHaveTextContent("26 h after its end");
+    const meaning = screen.getByTestId("ended-schedule-meaning");
+    expect(meaning.textContent).not.toMatch(/one-time/i);
+    expect(meaning).toHaveTextContent("because their schedule had ended at the evaluation time");
+    expect(meaning).toHaveTextContent("26 h");
     expect(screen.queryByTestId("ended-schedule-more")).toBeNull();
     expect(screen.queryByTestId("ended-schedule-gap")).toBeNull();
   });
