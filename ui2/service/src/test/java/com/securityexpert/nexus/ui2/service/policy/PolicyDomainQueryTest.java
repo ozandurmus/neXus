@@ -439,6 +439,80 @@ class PolicyDomainQueryTest {
         }
     }
 
+    // ---- Where used of a time object (backlog policy_collection_gaps__where_used_schedule_state) ----
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> usageObject(PolicyQueryService service, String uid) {
+        return (Map<String, Object>) service.objectUsage("source-1", "domain-1", uid, 0).orElseThrow().body().get("object");
+    }
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> usageState(PolicyQueryService service, String uid) { return (Map<String, Object>) usageObject(service, uid).get("scheduleState"); }
+    @SuppressWarnings("unchecked")
+    @Test void whereUsedOfAnExpiredOneTimeObjectCarriesTheStateAtTheInjectedClockAndTheEvaluationTime() {
+        recurringFixtures();
+        var state = usageState(query(), "known-expired");
+        assertEquals("expired", state.get("status"));
+        assertEquals(false, state.get("recurring"));
+        assertEquals(true, state.get("timezoneKnown"));
+        assertEquals("2026-12-01T12:00:00Z", state.get("asOf"));
+        // the same evaluation the Objects list prints for the same object
+        var listed = ((List<Map<String, Object>>) query().domainObjects("source-1", "domain-1", 0, "", "", "", false).orElseThrow().body().get("objects")).stream()
+            .filter(r -> "known-expired".equals(r.get("uid"))).findFirst().orElseThrow();
+        assertEquals(listed.get("scheduleState"), state);
+    }
+    @Test void whereUsedOfARecurringObjectIsRecurringAndOfAZoneUnknownOneCarriesTheZoneBasis() {
+        recurringFixtures();
+        var service = query();
+        assertEquals(true, usageState(service, "recurring-in").get("recurring"));
+        assertEquals("active", usageState(service, "recurring-in").get("status"));
+        var zone = usageState(service, "recurring-pan-daily");
+        assertEquals("unknown", zone.get("status"));
+        assertEquals("ZONE_UNKNOWN", zone.get("statusBasis"));
+        assertEquals(false, zone.get("timezoneKnown"));
+        assertEquals(true, zone.get("recurring"));
+        // inside the 26 h margin an unknown zone is never expired
+        assertEquals("unknown", usageState(service, "unknown-zone-25h").get("status"));
+        assertEquals("expired", usageState(service, "unknown-zone-27h").get("status"));
+    }
+    @Test void whereUsedOfAnObjectWithoutAScheduleCarriesNoStateKeyAndKeepsTheResponseShape() {
+        recurringFixtures();
+        var body = query().objectUsage("source-1", "domain-1", "host-1", 0).orElseThrow().body();
+        assertFalse(usageObject(query(), "host-1").containsKey("scheduleState"));
+        assertEquals(Set.of("object", "rules", "groups", "ruleCount", "groupCount", "page", "pageSize", "usageComplete", "managementInUse", "usageReasons"), body.keySet());
+        // an unreadable schedule is still a schedule: it reads unknown, never absent-as-fine
+        assertEquals("unknown", usageState(query(), "bad-kind").get("status"));
+    }
+    @Test void whereUsedEvaluatesAtEachRequestClockAndNeverChangesTheCachedObject() {
+        recurringFixtures();
+        var morning = query(false, java.time.Clock.fixed(java.time.Instant.parse("2026-12-01T12:00:00Z"), java.time.ZoneOffset.UTC));
+        var evening = query(false, java.time.Clock.fixed(java.time.Instant.parse("2026-12-01T22:00:00Z"), java.time.ZoneOffset.UTC));
+        var first = usageState(morning, "recurring-in");
+        var second = usageState(evening, "recurring-in");
+        assertEquals("active", first.get("status")); assertEquals("2026-12-01T12:00:00Z", first.get("asOf"));
+        assertEquals("upcoming", second.get("status")); assertEquals("2026-12-01T22:00:00Z", second.get("asOf"));
+        // the cached index object holds no state: the usage answer was a copy
+        var cached = morning.domainIndex("source-1", "domain-1").objects.stream().filter(o -> "recurring-in".equals(o.get("uid"))).findFirst().orElseThrow();
+        assertFalse(cached.containsKey("scheduleState"));
+        assertNotSame(cached, usageObject(morning, "recurring-in"));
+        assertEquals("active", usageState(morning, "recurring-in").get("status"));
+    }
+    @Test void whereUsedMaskedKeepsTheClosedStateShapeAndNoScheduleDetailTheMaskedListWithholds() {
+        recurringFixtures();
+        var service = query();
+        for (var uid : List.of("known-expired", "recurring-pan-daily", "unknown-zone-27h")) {
+            var body = service.objectUsage("source-1", "domain-1", uid, 0).orElseThrow().body();
+            var json = mapper.valueToTree(PolicyPrivacy.mask(body, "", names, ips));
+            var state = json.path("object").path("scheduleState");
+            var keys = new ArrayList<String>(); state.fieldNames().forEachRemaining(keys::add);
+            assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf", "expiringHorizonDays"), keys, uid);
+            assertEquals("2026-12-01T12:00:00Z", state.path("asOf").asText(), uid);
+            // the object's own schedule (windows, end, zone name) is withheld as in the masked Objects list
+            assertEquals("Withheld in AIView", json.path("object").path("schedule").asText(), uid);
+        }
+        var masked = mapper.valueToTree(PolicyPrivacy.mask(service.objectUsage("source-1", "domain-1", "recurring-pan-daily", 0).orElseThrow().body(), "", names, ips));
+        assertEquals("ZONE_UNKNOWN", masked.path("object").path("scheduleState").path("statusBasis").asText());
+        assertTrue(masked.path("object").path("scheduleState").path("recurring").asBoolean());
+    }
+
     // ---- Objects CSV (backlog policy_collection_gaps__policy_objects_csv) ----
     private static List<String> csvFields(String line) {
         var out = new ArrayList<String>(); var cell = new StringBuilder(); boolean quoted = false;

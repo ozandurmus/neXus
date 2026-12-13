@@ -748,6 +748,7 @@
     "policy_schedule_objects__hygiene_schedule_state": "java_feature",
     "overview_attention__thresholds_as_settings": "java_feature",
     "policy_collection_gaps__policy_objects_csv": "java_feature",
+    "policy_collection_gaps__where_used_schedule_state": "java_feature",
     "local_password_policy__screen_and_cli": "java_feature",
     "overview_attention__policy_gateway_coverage_row": "java_feature",
     "platform__device_onboarding_https_trust_cli": "java_feature",

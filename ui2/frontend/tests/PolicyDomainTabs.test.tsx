@@ -237,3 +237,75 @@ it("offers the export on the Objects tab only", async () => {
   await screen.findByRole("table", { name: "Policy installation" });
   expect(screen.queryByRole("button", { name: /Export CSV/ })).toBeNull();
 });
+
+// ---- The Object usage drawer carries the schedule state line of the opened time object (backlog policy_collection_gaps__where_used_schedule_state) ----
+async function openUsage(listed: PolicyInventoryObject, usageObject: PolicyInventoryObject) {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/object-usage")
+    ? response({ object: usageObject, rules: [], groups: [], ruleCount: 0, groupCount: 0, page: 0, pageSize: 200, usageComplete: true, usageReasons: [] })
+    : response(timePage([listed]))));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: `Where used: ${listed.name}` }));
+  return screen.findByRole("dialog", { name: "Object usage" });
+}
+const recurringSchedule = (known: boolean) => ({ kind: "recurring" as const, start: null, end: null, windows: [{ days: [], monthDays: [], start: "08:00", end: "18:00" }], timezone: "UTC", timezoneKnown: known });
+const pinClock = () => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-01T12:00:30Z")); };
+
+it("shows the schedule state line and its as-of time in the usage drawer of an expired time object, directly under the name", async () => {
+  pinClock();
+  try {
+    const expired = timeRow("t1", "TIME-EXPIRED-01", "expired");
+    const drawer = await openUsage(expired, expired);
+    const line = await waitFor(() => { const found = drawer.querySelector("[data-schedule-state]"); expect(found).not.toBeNull(); return found as HTMLElement; });
+    expect(line).toHaveAttribute("data-schedule-state", "expired");
+    expect(line).toHaveTextContent("Expired 28 Nov 2026 · as of 1 Dec 2026 12:00 UTC");
+    expect(line).not.toHaveTextContent("time zone unknown");
+    expect(within(drawer).getByRole("heading", { name: "TIME-EXPIRED-01" }).nextElementSibling).toBe(line);
+  } finally { vi.useRealTimers(); }
+});
+
+it("says in the usage drawer why a one-time schedule with no stored zone is not shown as expired", async () => {
+  pinClock();
+  try {
+    const unknownZone = timeRow("t3", "TIME-ZONE-03", "unknown", { timezoneKnown: false }, schedule("2026-11-30T11:00", false));
+    const drawer = await openUsage(unknownZone, unknownZone);
+    await waitFor(() => expect(within(drawer).getByText("Unknown schedule")).toBeInTheDocument());
+    expect(drawer).toHaveTextContent("time zone unknown: expiry is shown only 26 h after the end");
+    expect(drawer).toHaveTextContent("as of 1 Dec 2026 12:00 UTC");
+    expect(drawer).not.toHaveTextContent("Expired");
+  } finally { vi.useRealTimers(); }
+});
+
+it("says recurring in the usage drawer of a recurring time object", async () => {
+  pinClock();
+  try {
+    const nightly = timeRow("t6", "TIME-NIGHTLY-06", "upcoming", { recurring: true }, recurringSchedule(true) as never);
+    const drawer = await openUsage(nightly, nightly);
+    await waitFor(() => expect(drawer).toHaveTextContent("Not active now (outside its window) · recurring"));
+    expect(drawer).toHaveTextContent("as of 1 Dec 2026 12:00 UTC");
+  } finally { vi.useRealTimers(); }
+});
+
+it("reads 'Unknown (time zone unknown)' in the usage drawer when only the device zone is missing", async () => {
+  pinClock();
+  try {
+    const zone = timeRow("t7", "TIME-DAILY-07", "unknown", { recurring: true, timezoneKnown: false, statusBasis: "ZONE_UNKNOWN" }, recurringSchedule(false) as never);
+    const drawer = await openUsage(zone, zone);
+    await waitFor(() => expect(drawer).toHaveTextContent("Unknown (time zone unknown) · recurring"));
+    expect(drawer).not.toHaveTextContent("Active now");
+    expect(drawer).not.toHaveTextContent("Expired");
+  } finally { vi.useRealTimers(); }
+});
+
+it("shows no state line in the usage drawer of an object without a schedule", async () => {
+  const plain = { ...rows[0], id: "h1", uid: "h1", name: "ADDR-PLAIN-01" } as PolicyInventoryObject;
+  const drawer = await openUsage(plain, plain);
+  expect(await within(drawer).findByText("Where used: 0 rules · 0 groups")).toBeInTheDocument();
+  expect(drawer.querySelector("[data-schedule-state]")).toBeNull();
+});
+
+it("shows no state line in the usage drawer when the answer carries no state for a time object: nothing is invented", async () => {
+  const stateless = { ...timeRow("t8", "TIME-NOSTATE-08", "expired"), scheduleState: undefined } as unknown as PolicyInventoryObject;
+  const drawer = await openUsage(stateless, stateless);
+  expect(await within(drawer).findByText("Where used: 0 rules · 0 groups")).toBeInTheDocument();
+  expect(drawer.querySelector("[data-schedule-state]")).toBeNull();
+});
