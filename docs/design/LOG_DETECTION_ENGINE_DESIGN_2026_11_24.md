@@ -866,6 +866,18 @@ analysed, not where the evidence lies, and an UNKNOWN span is never drawn as a m
 span, not by `window_day`; when it lands on another drawn day than its `window_day`, that day keeps a labelled cell for the
 window ("clock position on <day>"), and a span wholly outside the seven drawn days stays a cell on its own day.
 
+*Amendment 2026-12-13 (card names on the timeline).* The bars and the day lanes of the timeline name the RAISED scenario
+cards (`card.memory.dimm`, `card.disk`), read from the `cards` of the findings answer the panel already holds (no extra
+fetch). A bar whose finding id is in a RAISED card's `finding_ids` carries the card name after its label and "feeds card
+<name>" in its title and accessible name (two cards: names joined with " + "); a NOT_EVALUATED card names nothing. A lane shows
+a chip "<name> <severity word>" for each distinct RAISED card of that device-day (`window_day` equal to the lane day), in
+severity order CRITICAL, ATTENTION, INFO, UNKNOWN, then card id, and only when at least one finding of that card is drawn on
+that lane, so a chip never names a card whose evidence is not drawn (a finding hidden by the list selector keeps its bar
+and its card name, as before). A SUPPRESSED card is still a card: its chip says "suppressed" in its text, from the card's
+`review_state`. When `cards_complete` is false the caption says that the findings read reached its limit and that a bar
+without a card name is not proof that no card was built; an answer without `cards` (an older server) shows no card text and
+adds no sentence.
+
 A coverage strip shows the states of §7.4 per source.
 
 ```

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { LogCoverageAnswer, LogFinding } from "../src/auth/adminApi";
+import type { LogCoverageAnswer, LogFinding, LogScenarioCard } from "../src/auth/adminApi";
 import { findingTitle } from "../src/product-modules/inventory/logFindingsModel";
-import { addDays, buildTimeline, clock, parseLocal, serverToday, windowSpan } from "../src/product-modules/inventory/logFindingsTimelineModel";
+import { addDays, buildTimeline, cardNamesByFinding, clock, parseLocal, serverToday, windowSpan } from "../src/product-modules/inventory/logFindingsTimelineModel";
 
 /** The device timeline's pure part: lane placement, clipping at midnight, boot anchors, and UNKNOWN days. Synthetic state only. */
 const TODAY = "2026-11-24";
@@ -252,6 +252,91 @@ describe("logFindingsTimelineModel", () => {
       const t = build([], coverage({ windows: [w] }));
       expect(lane(t, TODAY).sources[0].stretches).toEqual([]);
       expect(lane(t, TODAY).sources[0].cells).toHaveLength(1);
+    });
+  });
+
+  describe("scenario card names", () => {
+    const FA = "a".repeat(32);
+    const FB = "b".repeat(32);
+    const FC = "c".repeat(32);
+    const card = (over: Partial<LogScenarioCard> = {}): LogScenarioCard => ({
+      card_id: "card.memory.dimm", name: "card.memory.dimm", device_id: "FW-TANGO-04", window_day: TODAY, state: "RAISED", severity: "ATTENTION",
+      severity_rule: "CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H", provenance: "PROVISIONAL", labels: [], evidence: [], action_text: null, finding_ids: [FA],
+      review_state: "OPEN", reason: null, ...over,
+    });
+    const withCards = (findings: LogFinding[], cards: LogScenarioCard[], complete?: boolean) =>
+      buildTimeline(findings, coverage(), findingTitle, TODAY, cardNamesByFinding(cards, complete));
+
+    it("names the bars of a RAISED card's finding ids in the label and the title, and leaves other bars alone", () => {
+      const t = withCards([finding({ finding_id: FA }), finding({ finding_id: FB, window_start: "2026-11-24T13:00:00", window_end: "2026-11-24T14:00:00" })], [card()]);
+      const [a, b] = lane(t, TODAY).bars;
+      expect(a.findingId).toBe(FA);
+      expect(a.cardNames).toBe("card.memory.dimm");
+      expect(a.label).toBe("hw.edac.ce - card.memory.dimm");
+      expect(a.title).toBe("ATTENTION hw.edac.ce, 06:00 to 12:00 - feeds card card.memory.dimm");
+      expect(b.cardNames).toBeUndefined();
+      expect(b.label).toBe("hw.edac.ce");
+      expect(b.title).toBe("ATTENTION hw.edac.ce, 13:00 to 14:00");
+    });
+
+    it("names both cards of a finding that feeds two, joined with a plus", () => {
+      const t = withCards([finding({ finding_id: FA })], [card({ card_id: "card.memory.dimm", name: "card.memory.dimm" }), card({ card_id: "card.disk", name: "card.disk" })]);
+      const bar = lane(t, TODAY).bars[0];
+      expect(bar.cardNames).toBe("card.memory.dimm + card.disk");
+      expect(bar.label).toBe("hw.edac.ce - card.memory.dimm + card.disk");
+    });
+
+    it("names nothing for a NOT_EVALUATED card", () => {
+      const t = withCards([finding({ finding_id: FA })], [card({ state: "NOT_EVALUATED", severity: null, reason: "GAP" })]);
+      const l = lane(t, TODAY);
+      expect(l.bars[0].cardNames).toBeUndefined();
+      expect(l.cards).toBeUndefined();
+    });
+
+    it("keeps a card of another day off this lane", () => {
+      const f = finding({ finding_id: FA, window_day: "2026-11-23", window_start: "2026-11-23T06:00:00", window_end: "2026-11-23T07:00:00" });
+      const t = withCards([f], [card({ window_day: "2026-11-23" })]);
+      expect(lane(t, "2026-11-23").cards?.map((c) => c.cardId)).toEqual(["card.memory.dimm"]);
+      expect(lane(t, TODAY).cards).toBeUndefined();
+    });
+
+    it("draws no chip when none of the card's findings is drawn on the lane", () => {
+      const t = withCards([finding({ finding_id: FB })], [card({ finding_ids: [FA] })]);
+      expect(lane(t, TODAY).cards).toBeUndefined();
+      expect(lane(t, TODAY).bars[0].cardNames).toBeUndefined();
+    });
+
+    it("orders the chips CRITICAL, ATTENTION, INFO, UNKNOWN, then card id, one chip per card", () => {
+      const ids = ["card.z", "card.a", "card.b", "card.c"];
+      const cards = [
+        card({ card_id: "card.z", name: "card.z", severity: null, finding_ids: [FA, FB] }),
+        card({ card_id: "card.a", name: "card.a", severity: "INFO", finding_ids: [FA, FB] }),
+        card({ card_id: "card.c", name: "card.c", severity: "CRITICAL", finding_ids: [FA] }),
+        card({ card_id: "card.b", name: "card.b", severity: "ATTENTION", finding_ids: [FB], review_state: "SUPPRESSED" }),
+      ];
+      const t = withCards([finding({ finding_id: FA }), finding({ finding_id: FB })], cards);
+      const chips = lane(t, TODAY).cards!;
+      expect(chips.map((c) => c.cardId)).toEqual(["card.c", "card.b", "card.a", "card.z"]);
+      expect(new Set(ids).size).toBe(chips.length);
+      expect(chips.map((c) => c.text)).toEqual(["card.c CRITICAL", "card.b ATTENTION · suppressed", "card.a INFO", "card.z UNKNOWN"]);
+      expect(chips[1].suppressed).toBe(true);
+    });
+
+    it("returns what it returned before when the parameter is not given", () => {
+      const t = build([finding({ finding_id: FA })], coverage());
+      const bar = lane(t, TODAY).bars[0];
+      expect(bar.title).toBe("ATTENTION hw.edac.ce, 06:00 to 12:00");
+      expect(bar.label).toBe("hw.edac.ce");
+      expect(bar).not.toHaveProperty("cardNames");
+      expect(lane(t, TODAY)).not.toHaveProperty("cards");
+    });
+
+    it("reads an absent cards list as nothing to say, and an incomplete read only when cards are present", () => {
+      expect(cardNamesByFinding(undefined, false).incomplete).toBe(false);
+      expect(cardNamesByFinding([], false).incomplete).toBe(true);
+      expect(cardNamesByFinding([card()], true).incomplete).toBe(false);
+      expect(cardNamesByFinding([card()], undefined).incomplete).toBe(false);
+      expect(cardNamesByFinding([card({ finding_ids: [FA, FC] })], true).byFinding.get(FC)?.[0].name).toBe("card.memory.dimm");
     });
   });
 });

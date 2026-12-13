@@ -7,8 +7,8 @@ import type { LogCoverageAnswer, LogFindingsAnswer } from "../../auth/adminApi";
 import { TONE_COLORS } from "../../ui-kit/tone";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { sourceLabel } from "./DeviceLogsPanel";
-import { findingTitle } from "./logFindingsModel";
-import { TIMELINE_DAYS, buildTimeline, serverToday, type TimelineCell, type TimelineLane, type TimelineSource, type TimelineStretch } from "./logFindingsTimelineModel";
+import { findingTitle, severityTone } from "./logFindingsModel";
+import { CARDS_INCOMPLETE_NOTE, TIMELINE_DAYS, buildTimeline, cardNamesByFinding, serverToday, type TimelineCell, type TimelineLane, type TimelineSource, type TimelineStretch } from "./logFindingsTimelineModel";
 
 /**
  * Device > Logs > Findings > timeline (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 "Device detail", 7.4, 3.4 rule 1).
@@ -144,6 +144,28 @@ function Lane({ lane }: { readonly lane: TimelineLane }) {
         <Typography data-testid="timeline-lane-summary" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
           {lane.summary}
         </Typography>
+        {lane.cards && lane.cards.length > 0 && (
+          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+            {lane.cards.map((card) => {
+              const colors = TONE_COLORS[severityTone(card.severity)];
+              return (
+                <Box
+                  key={card.cardId}
+                  component="span"
+                  data-card-chip={card.cardId}
+                  data-suppressed={card.suppressed ? "true" : "false"}
+                  title={`Scenario card ${card.name}, severity ${card.severity}${card.suppressed ? ", suppressed (the card is still derived and counted)" : ""}`}
+                  sx={{
+                    px: 0.5, fontFamily: MONO, fontSize: 11, lineHeight: "16px", borderRadius: 0.75, bgcolor: colors.bg, color: colors.fg,
+                    border: `1px ${card.suppressed ? "dashed" : "solid"} ${colors.fg}`, wordBreak: "break-all",
+                  }}
+                >
+                  {card.text}
+                </Box>
+              );
+            })}
+          </Stack>
+        )}
       </Box>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Box
@@ -227,13 +249,17 @@ export interface LogFindingsTimelineProps {
 
 export function LogFindingsTimeline({ findings, coverage, today }: LogFindingsTimelineProps) {
   const day = today ?? serverToday();
-  const timeline = useMemo(() => buildTimeline(findings.findings, coverage, findingTitle, day), [findings, coverage, day]);
+  const cardNames = useMemo(() => cardNamesByFinding(findings.cards, findings.cards_complete), [findings.cards, findings.cards_complete]);
+  const timeline = useMemo(
+    () => buildTimeline(findings.findings, coverage, findingTitle, day, cardNames),
+    [findings.findings, coverage, day, cardNames],
+  );
   const basis = coverage.time_basis === "DEVICE_LOCAL" ? "times are device-local" : `time basis: ${coverage.time_basis}`;
   return (
     <Box data-testid="log-findings-timeline">
       <Typography component="h4" sx={{ fontSize: 14, fontWeight: 650 }}>{`Timeline: last ${TIMELINE_DAYS} days`}</Typography>
       <Typography data-testid="timeline-caption" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
-        {`Day lanes, newest first; ${basis}. Bars are findings, vertical markers are boots, stretches under a lane are coverage windows at the time span of their stored lines (first to last); cells labelled clock position UNKNOWN are windows without one; hatched cells, stretches and lanes are UNKNOWN.`}
+        {`Day lanes, newest first; ${basis}. Bars are findings, vertical markers are boots, stretches under a lane are coverage windows at the time span of their stored lines (first to last); cells labelled clock position UNKNOWN are windows without one; hatched cells, stretches and lanes are UNKNOWN.${cardNames.cards.length > 0 ? " A bar and a lane chip name the scenario card the finding fed." : ""}${cardNames.incomplete ? ` ${CARDS_INCOMPLETE_NOTE}` : ""}`}
       </Typography>
       {timeline.someUnknown && (
         <Typography data-testid="timeline-unknown-note" variant="caption" sx={{ display: "block", fontWeight: 600 }}>

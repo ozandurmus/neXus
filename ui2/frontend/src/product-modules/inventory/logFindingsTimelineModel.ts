@@ -1,4 +1,4 @@
-import type { LogCoverageAnswer, LogFinding } from "../../auth/adminApi";
+import type { LogCoverageAnswer, LogFinding, LogFindingSeverity, LogScenarioCard } from "../../auth/adminApi";
 import type { Tone } from "../../ui-kit/tone";
 import { coverageEvaluated, coverageWord, layerBKinds, severityTone } from "./logFindingsModel";
 
@@ -72,6 +72,8 @@ export interface TimelineBar {
   readonly tone: Tone;
   readonly continuesBefore: boolean;
   readonly continuesAfter: boolean;
+  /** The RAISED scenario cards this finding fed, names joined with " + "; absent when the finding feeds no card in the answer read. */
+  readonly cardNames?: string;
 }
 
 export interface TimelineBoot {
@@ -130,6 +132,86 @@ export interface TimelineLane {
   readonly unsupportedSources: readonly TimelineSource[];
   /** Counts only; never a word of health. */
   readonly summary: string;
+  /** The RAISED scenario cards of this device-day whose findings are drawn on this lane; absent when the answer carries none. */
+  readonly cards?: readonly TimelineLaneCard[];
+}
+
+/** One scenario card named on a lane header: its name and the severity word, "suppressed" when its review state says so. */
+export interface TimelineLaneCard {
+  readonly cardId: string;
+  readonly name: string;
+  readonly severity: LogFindingSeverity;
+  readonly reviewState: string;
+  readonly suppressed: boolean;
+  /** "card.memory.dimm ATTENTION" or "card.memory.dimm ATTENTION · suppressed": colour is never the only carrier. */
+  readonly text: string;
+}
+
+/** A RAISED scenario card as the timeline reads it. */
+export interface TimelineCardRef {
+  readonly cardId: string;
+  readonly name: string;
+  /** The card's severity; UNKNOWN when the card carries none (never read as INFO or health). */
+  readonly severity: LogFindingSeverity;
+  readonly reviewState: string;
+}
+
+export interface TimelineCardEntry extends TimelineCardRef {
+  readonly windowDay: string;
+  readonly findingIds: readonly string[];
+}
+
+/** What the timeline reads of the scenario cards of the answer it already holds (design section 9; no extra fetch). */
+export interface TimelineCardNames {
+  /** Per finding id, the RAISED cards whose `finding_ids` contain it. A NOT_EVALUATED card names nothing. */
+  readonly byFinding: ReadonlyMap<string, readonly TimelineCardRef[]>;
+  /** The distinct RAISED cards (one per card id and day), for the lane chips. */
+  readonly cards: readonly TimelineCardEntry[];
+  /** True when the answer carried `cards` and said its findings read reached its limit: a card may be missing. */
+  readonly incomplete: boolean;
+}
+
+export const CARDS_INCOMPLETE_NOTE =
+  "The findings read reached its limit: a card may be missing, so a bar without a card name is not proof that no card was built.";
+
+const SEVERITY_ORDER: readonly string[] = ["CRITICAL", "ATTENTION", "INFO", "UNKNOWN"];
+
+function severityIndex(severity: string): number {
+  const i = SEVERITY_ORDER.indexOf(severity);
+  return i < 0 ? SEVERITY_ORDER.length : i;
+}
+
+/**
+ * The RAISED scenario cards by the finding ids they are made of. `cards` undefined (a server that predates the cards) gives
+ * an empty result that names nothing and claims nothing; `complete === false` with cards present marks the read incomplete.
+ */
+export function cardNamesByFinding(cards: readonly LogScenarioCard[] | undefined, complete: boolean | undefined): TimelineCardNames {
+  const byFinding = new Map<string, TimelineCardRef[]>();
+  const entries = new Map<string, TimelineCardEntry>();
+  for (const card of cards ?? []) {
+    if (card.state !== "RAISED") continue;
+    const ref: TimelineCardRef = { cardId: card.card_id, name: card.name, severity: card.severity ?? "UNKNOWN", reviewState: card.review_state };
+    entries.set(`${card.card_id}|${card.window_day}`, { ...ref, windowDay: card.window_day, findingIds: card.finding_ids });
+    for (const id of card.finding_ids) {
+      const list = byFinding.get(id) ?? [];
+      if (!list.some((r) => r.cardId === ref.cardId)) list.push(ref);
+      byFinding.set(id, list);
+    }
+  }
+  return { byFinding, cards: [...entries.values()], incomplete: cards !== undefined && complete === false };
+}
+
+function laneCards(day: string, bars: readonly { readonly findingId: string }[], names: TimelineCardNames | undefined): readonly TimelineLaneCard[] | undefined {
+  if (!names || names.cards.length === 0) return undefined;
+  const drawn = new Set(bars.map((b) => b.findingId));
+  const out = new Map<string, TimelineLaneCard>();
+  for (const c of names.cards) {
+    if (c.windowDay !== day || !c.findingIds.some((id) => drawn.has(id)) || out.has(c.cardId)) continue;
+    const suppressed = c.reviewState === "SUPPRESSED";
+    out.set(c.cardId, { cardId: c.cardId, name: c.name, severity: c.severity, reviewState: c.reviewState, suppressed, text: `${c.name} ${c.severity}${suppressed ? " · suppressed" : ""}` });
+  }
+  const list = [...out.values()].sort((a, b) => severityIndex(a.severity) - severityIndex(b.severity) || a.cardId.localeCompare(b.cardId));
+  return list.length === 0 ? undefined : list;
 }
 
 export interface Timeline {
@@ -206,12 +288,14 @@ function spanText(span: WindowSpanAbs, laneDay: string): string {
 /**
  * The lanes of the last {@link TIMELINE_DAYS} device-local days ending on `today`, newest first.
  * `findingTitleOf` is the card's title (kept as an argument so this model does not own the wording).
+ * `cardNames` (optional) names the RAISED scenario cards on the bars of the findings that raised them and on the day lanes.
  */
 export function buildTimeline(
   findings: readonly LogFinding[],
   coverage: LogCoverageAnswer,
   findingTitleOf: (f: LogFinding) => string,
   today: string,
+  cardNames?: TimelineCardNames,
 ): Timeline {
   const days = Array.from({ length: TIMELINE_DAYS }, (_, i) => addDays(today, -i));
   const dayStarts = new Map(days.map((d) => [d, epochDay(d) * DAY_SECONDS]));
@@ -229,6 +313,8 @@ export function buildTimeline(
     const startAbs = absoluteSeconds(start);
     const endAbs = Math.max(absoluteSeconds(end), startAbs);
     const title = findingTitleOf(f);
+    const fed = cardNames?.byFinding.get(f.finding_id);
+    const names = fed && fed.length > 0 ? fed.map((c) => c.name).join(" + ") : undefined;
     let drawn = false;
     for (const day of days) {
       const laneStart = dayStarts.get(day) as number;
@@ -244,12 +330,13 @@ export function buildTimeline(
         findingId: f.finding_id,
         startPct,
         widthPct,
-        label: barLabel(f),
-        title: barTitle(f, clock(from - laneStart), to === laneEnd ? "24:00" : clock(to - laneStart), title),
+        label: names ? `${barLabel(f)} - ${names}` : barLabel(f),
+        title: `${barTitle(f, clock(from - laneStart), to === laneEnd ? "24:00" : clock(to - laneStart), title)}${names ? ` - feeds card ${names}` : ""}`,
         severity: f.severity,
         tone: severityTone(f.severity),
         continuesBefore: startAbs < laneStart,
         continuesAfter: endAbs > laneEnd,
+        ...(names ? { cardNames: names } : {}),
       });
       drawn = true;
     }
@@ -350,6 +437,7 @@ export function buildTimeline(
     const laneStretches = stretchesByDay.get(day) as Map<string, Omit<TimelineStretch, "row">[]>;
     for (const sourceKey of laneStretches.keys()) noteSource(sourceKey);
     const stretchStacks = new Map(sourceOrder.map((sourceKey) => [sourceKey, stack(laneStretches.get(sourceKey) ?? [])]));
+    const cards = laneCards(day, stacked.bars, cardNames);
     const parts: string[] = [];
     if (windows.length === 0) {
       parts.push("no coverage (UNKNOWN)");
@@ -378,6 +466,7 @@ export function buildTimeline(
       analysedSources: allSources.filter((src) => !pureUnsupported(src)),
       unsupportedSources: allSources.filter(pureUnsupported),
       summary: parts.join(" · "),
+      ...(cards ? { cards } : {}),
     };
   });
 

@@ -4,7 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
 import { LogFindingsTimeline } from "../src/product-modules/inventory/LogFindingsTimeline";
-import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer } from "../src/auth/adminApi";
+import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer, LogScenarioCard } from "../src/auth/adminApi";
 
 /** The device timeline as the operator reads it: hatch and word for UNKNOWN, accessible bars and markers, no claim of health. */
 const TODAY = "2026-11-24";
@@ -161,5 +161,52 @@ describe("LogFindingsTimeline", () => {
     view([], coverage({ windows: [{ ...win("2026-11-23", "EVALUATED"), window_start: "2026-11-23T23:00:00", window_end: "2026-11-24T01:00:00" }] }));
     expect(within(laneOf("2026-11-23")).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
     expect(within(laneOf(TODAY)).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
+  });
+
+  describe("scenario card names", () => {
+    const FA = "a".repeat(32);
+    const card = (over: Partial<LogScenarioCard> = {}): LogScenarioCard => ({
+      card_id: "card.memory.dimm", name: "card.memory.dimm", device_id: "FW-TANGO-04", window_day: TODAY, state: "RAISED", severity: "ATTENTION",
+      severity_rule: "CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H", provenance: "PROVISIONAL", labels: [], evidence: [], action_text: null, finding_ids: [FA],
+      review_state: "OPEN", reason: null, ...over,
+    });
+    const viewWith = (extra: Partial<LogFindingsAnswer>) => render(
+      <ThemeProvider theme={m3Theme}>
+        <LogFindingsTimeline findings={{ ...findings([finding({ finding_id: FA })]), ...extra }} coverage={coverage()} today={TODAY} />
+      </ThemeProvider>);
+
+    it("shows the card name and its severity word on the lane and the bar", () => {
+      viewWith({ cards: [card()], cards_complete: true });
+      const chip = within(laneOf(TODAY)).getByText("card.memory.dimm ATTENTION");
+      expect(chip.getAttribute("data-card-chip")).toBe("card.memory.dimm");
+      const bar = within(laneOf(TODAY)).getByTestId("timeline-bar");
+      expect(bar.textContent).toBe("hw.edac.ce - card.memory.dimm");
+      expect(bar.getAttribute("aria-label")).toContain("feeds card card.memory.dimm");
+      expect(screen.queryByText(/reached its limit/)).toBeNull();
+    });
+
+    it("says suppressed in the chip text of a SUPPRESSED card", () => {
+      viewWith({ cards: [card({ review_state: "SUPPRESSED" })], cards_complete: true });
+      const chip = within(laneOf(TODAY)).getByText("card.memory.dimm ATTENTION · suppressed");
+      expect(chip.getAttribute("data-suppressed")).toBe("true");
+    });
+
+    it("adds the incomplete-read sentence to the caption when cards_complete is false", () => {
+      viewWith({ cards: [card()], cards_complete: false });
+      expect(screen.getByTestId("timeline-caption").textContent).toContain(
+        "The findings read reached its limit: a card may be missing, so a bar without a card name is not proof that no card was built.");
+    });
+
+    it("prints no card text and no sentence when the answer carries no cards", () => {
+      viewWith({ cards_complete: false });
+      expect(document.querySelector("[data-card-chip]")).toBeNull();
+      expect(screen.getByTestId("timeline-caption").textContent).not.toContain("reached its limit");
+      expect(within(laneOf(TODAY)).getByTestId("timeline-bar").textContent).toBe("hw.edac.ce");
+    });
+
+    it("draws no chip for a card whose findings are not drawn", () => {
+      viewWith({ cards: [card({ finding_ids: ["f".repeat(32)] })], cards_complete: true });
+      expect(document.querySelector("[data-card-chip]")).toBeNull();
+    });
   });
 });
