@@ -10,7 +10,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 /**
  * The policy schedule and hygiene settings row (V360, V364 and the snapshot freshness migration): how many days ahead a schedule
  * end counts as "expiring" (default 14, allowed 1 to 90), after how many days without a hit a rule counts as "unused" (default
- * 90, allowed 1 to 3650), after how many hours a stored policy snapshot counts as "stale" (default 24, allowed 1 to 168) and after
+ * 180 since the V364 default of 90 was replaced under the Policy Insights decision D3 of 2026-12-09, allowed 1 to 3650), after how many hours a stored policy snapshot counts as "stale" (default 24, allowed 1 to 168) and after
  * how many days it counts as "old" (default 7, allowed 1 to 90). One
  * row (the table's CHECKs are the last guard; the service validates first). A write goes through
  * {@link AuditedTransactionBoundary}, so the V360 audit trigger records the actor and the old and new value.
@@ -19,7 +19,7 @@ public final class PolicyScheduleSettingsRepository {
     /** The audit action id of every write ({@code app.action_id}); the same id the action registry carries. */
     public static final String WRITE_ACTION = "policy_schedule_settings_write";
     public static final int DEFAULT_EXPIRING_HORIZON_DAYS = 14, MIN_EXPIRING_HORIZON_DAYS = 1, MAX_EXPIRING_HORIZON_DAYS = 90;
-    public static final int DEFAULT_UNUSED_DAYS = 90, MIN_UNUSED_DAYS = 1, MAX_UNUSED_DAYS = 3650;
+    public static final int DEFAULT_UNUSED_DAYS = 180, MIN_UNUSED_DAYS = 1, MAX_UNUSED_DAYS = 3650;
     public static final int DEFAULT_SNAPSHOT_STALE_HOURS = 24, MIN_SNAPSHOT_STALE_HOURS = 1, MAX_SNAPSHOT_STALE_HOURS = 168;
     public static final int DEFAULT_SNAPSHOT_OLD_DAYS = 7, MIN_SNAPSHOT_OLD_DAYS = 1, MAX_SNAPSHOT_OLD_DAYS = 90;
 

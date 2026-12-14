@@ -71,14 +71,14 @@ class PolicyScheduleSettingsCliTest {
     }
 
     @Test
-    @DisplayName("unused_days is sent alone or with the horizon, default sends 90, odd values are sent as typed")
+    @DisplayName("unused_days is sent alone or with the horizon, default sends 180, odd values are sent as typed")
     void theUnusedThresholdKeyIsSentAsTyped(@TempDir Path home) throws Exception {
         withServer(home, (cli, seen) -> {
             assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=180"}));
             assertEquals(new Seen("PUT " + ROUTE, "{\"unused_days\":180}"), seen.get(0));
             seen.clear();
             assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "unused_days=default"}));
-            assertEquals("{\"unused_days\":90}", seen.get(0).body(), "default sends the 90 days the service declares");
+            assertEquals("{\"unused_days\":180}", seen.get(0).body(), "default sends the 180 days the service declares");
             seen.clear();
             assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "expiring_horizon_days=default", "unused_days=365"}));
             assertEquals("{\"expiring_horizon_days\":14,\"unused_days\":365}", seen.get(0).body(), "both keys in one call, in the order typed");
@@ -132,6 +132,7 @@ class PolicyScheduleSettingsCliTest {
         assertTrue(source.contains("stored policy snapshot counts as stale (1 to 168, default 24) and after how many days as old (1 to 90, default 7)"));
         assertEquals(24, NexusSessionCli.POLICY_SNAPSHOT_STALE_DEFAULT_HOURS);
         assertEquals(7, NexusSessionCli.POLICY_SNAPSHOT_OLD_DEFAULT_DAYS);
+        assertEquals(180, NexusSessionCli.POLICY_UNUSED_DEFAULT_DAYS, "the CLI default word is the installation default of the service");
     }
 
     @Test
@@ -139,7 +140,7 @@ class PolicyScheduleSettingsCliTest {
     void theUsageLinesNameBothKeys() throws Exception {
         String source = Files.readString(Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli", "NexusSessionCli.java"), StandardCharsets.UTF_8);
         assertTrue(source.contains("policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default"));
-        assertTrue(source.contains("without a hit a rule counts as unused (1 to 3650, default 90)"));
+        assertTrue(source.contains("without a hit a rule counts as unused (1 to 3650, default 180)"));
     }
 
     @Test

@@ -57,7 +57,7 @@ class PolicyScheduleSettingsControllerTest {
 
     @BeforeEach
     void setUp() {
-        stored = new Settings(14, 90, T0.minusSeconds(3600), "policy-schedule-settings-migration");
+        stored = new Settings(14, 180, T0.minusSeconds(3600), "policy-schedule-settings-migration");
         service = new PolicyScheduleSettingsService(new PolicyScheduleSettingsService.Store() {
             @Override public Settings read() {
                 reads++;
@@ -155,7 +155,7 @@ class PolicyScheduleSettingsControllerTest {
     @Test void theHorizonIsCachedSixtySecondsAndAWriteRefreshesItAtOnce() {
         assertEquals(Duration.ofDays(14), service.expiringHorizon());
         int afterFirst = reads;
-        stored = new Settings(30, 90, T0, "x");
+        stored = new Settings(30, 180, T0, "x");
         clockAt.set(T0.plusSeconds(59));
         assertEquals(Duration.ofDays(14), service.expiringHorizon(), "still cached at 59 s");
         assertEquals(afterFirst, reads);
@@ -171,10 +171,10 @@ class PolicyScheduleSettingsControllerTest {
         assertEquals(14, service.view(false).get("expiring_horizon_days"));
         failReads = false;
         clockAt.set(T0.plusSeconds(61));
-        stored = new Settings(500, 90, T0, "x");   // cannot happen (CHECK), but never trusted
+        stored = new Settings(500, 180, T0, "x");   // cannot happen (CHECK), but never trusted
         assertEquals(Duration.ofDays(14), service.expiringHorizon());
         assertNull(new PolicyScheduleSettingsService(new PolicyScheduleSettingsService.Store() {
-            @Override public Settings read() { return new Settings(14, 90, null, null); }
+            @Override public Settings read() { return new Settings(14, 180, null, null); }
             @Override public Settings write(String actor, Integer days, Integer unused, Integer staleHours, Integer oldDays) { return null; }
         }, clock).view(true).get("updated_at"));
         assertEquals(Duration.ofDays(14), PolicyScheduleSettingsService.defaultHorizon().get());

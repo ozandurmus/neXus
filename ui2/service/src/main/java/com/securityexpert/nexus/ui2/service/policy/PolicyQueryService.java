@@ -21,7 +21,7 @@ public final class PolicyQueryService {
     private final java.time.Clock scheduleClock;
     /** How far ahead a schedule end counts as "expiring"; read once per request through {@link #horizon()}, default 14 days. */
     private volatile java.util.function.Supplier<java.time.Duration> expiringHorizon = () -> PolicySchedule.DEFAULT_EXPIRING_HORIZON;
-    /** The "unused for N days" threshold of a read that names none; read through {@link #unusedDays()}, default 90 days. */
+    /** The "unused for N days" threshold of a read that names none; read through {@link #unusedDays()}, default 180 days. */
     private volatile java.util.function.IntSupplier unusedDaysSource = () -> com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository.DEFAULT_UNUSED_DAYS;
     private final PolicySnapshotRepository repository;
     private final com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository panInventory;
@@ -85,7 +85,7 @@ public final class PolicyQueryService {
     }
     /**
      * The "unused for N days" threshold a policy read starts from when the request names none: the stored operator setting when it is
-     * a whole number from 1 to 3650, else the default 90. A failing or implausible read never fails a policy read.
+     * a whole number from 1 to 3650, else the default 180. A failing or implausible read never fails a policy read.
      */
     int unusedDays() {
         try {

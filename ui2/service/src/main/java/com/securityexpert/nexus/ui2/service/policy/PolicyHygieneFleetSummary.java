@@ -30,7 +30,7 @@ import org.springframework.stereotype.Component;
 public class PolicyHygieneFleetSummary {
     private static final System.Logger LOG = System.getLogger(PolicyHygieneFleetSummary.class.getName());
     /** The default "unused for N days" threshold; the summary itself uses the stored operator setting ({@code PolicyQueryService#unusedDays}). */
-    public static final int DAYS = 90;
+    public static final int DAYS = 180;
     /** Counted classes in display order; {@code unknown} is reported beside them, not among them. */
     public static final List<String> COUNTED = List.of("shadowed", "conflict", "disabled", "unused", "expired", "broad");
 
