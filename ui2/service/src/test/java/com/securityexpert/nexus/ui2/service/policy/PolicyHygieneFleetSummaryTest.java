@@ -116,23 +116,23 @@ class PolicyHygieneFleetSummaryTest {
         var summary = new PolicyHygieneFleetSummary(query);
         assertTrue(summary.refreshNext());
         assertFalse(summary.refreshNext());
-        assertEquals(90, summary.view().get("days"), "the default threshold until an operator edits it");
+        assertEquals(180, summary.view().get("days"), "the default threshold until an operator edits it");
         assertEquals(0, summary.view().get("pending"));
-        verify(query, times(1)).hygieneReport(any(), eq(90));
+        verify(query, times(1)).hygieneReport(any(), eq(180));
 
-        query.setUnusedDays(() -> 180);
-        assertEquals(180, summary.view().get("days"));
+        query.setUnusedDays(() -> 90);
+        assertEquals(90, summary.view().get("days"));
         assertEquals(1, summary.view().get("pending"), "the old counts were computed at another threshold: never served as the new one");
         assertTrue(summary.refreshNext(), "the container is analysed again, snapshots unchanged");
-        verify(query, times(1)).hygieneReport(any(), eq(180));
+        verify(query, times(1)).hygieneReport(any(), eq(90));
         assertEquals(0, summary.view().get("pending"));
         assertFalse(summary.refreshNext(), "and then it is current again");
         verify(query, times(2)).hygieneReport(any(), anyInt());
         @SuppressWarnings("unchecked") var rows = (List<Map<String, Object>>) summary.view().get("containers");
         assertEquals("READY", rows.get(0).get("state"));
 
-        query.setUnusedDays(() -> 0); // an implausible value is the default, so the threshold is back at 90 and is analysed once more
-        assertEquals(90, summary.view().get("days"));
+        query.setUnusedDays(() -> 0); // an implausible value is the default, so the threshold is back at 180 and is analysed once more
+        assertEquals(180, summary.view().get("days"));
         assertEquals(1, summary.view().get("pending"));
     }
 

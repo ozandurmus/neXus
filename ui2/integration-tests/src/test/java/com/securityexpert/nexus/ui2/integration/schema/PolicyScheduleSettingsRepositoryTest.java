@@ -85,7 +85,7 @@ class PolicyScheduleSettingsRepositoryTest {
             fixture.runFlyway();
             var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
             repository.write("actor-synthetic", 45, 200, 36, 12);
-            for (String file : new String[] {"V360__policy_schedule_settings.sql", "V364__policy_unused_days_setting.sql", "V381__policy_snapshot_freshness_setting.sql"}) {
+            for (String file : new String[] {"V360__policy_schedule_settings.sql", "V364__policy_unused_days_setting.sql", "V381__policy_snapshot_freshness_setting.sql", "V391__policy_unused_days_default_180.sql"}) {
                 String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve(file));
                 try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
                     db.setAutoCommit(false);
@@ -97,7 +97,7 @@ class PolicyScheduleSettingsRepositoryTest {
                 }
             }
             assertEquals(45, repository.read().expiringHorizonDays(), "ON CONFLICT DO NOTHING keeps the operator's value");
-            assertEquals(200, repository.read().unusedDays(), "the V364 file keeps the operator's value too");
+            assertEquals(200, repository.read().unusedDays(), "the V364 and V391 files keep the operator's value too");
             assertEquals(36, repository.read().snapshotStaleHours(), "the V381 file keeps the operator's stale threshold");
             assertEquals(12, repository.read().snapshotOldDays(), "and the old threshold");
             assertEquals("actor-synthetic", repository.read().updatedBy());
@@ -105,11 +105,11 @@ class PolicyScheduleSettingsRepositoryTest {
     }
 
     @Test
-    void theUnusedDaysThresholdIsSeededAtNinetyRangedOneToThirtySixFiftyAndWrittenAuditedWithoutTouchingTheHorizon() throws Exception {
+    void theUnusedDaysThresholdIsSeededAtOneHundredEightyRangedOneToThirtySixFiftyAndWrittenAuditedWithoutTouchingTheHorizon() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_unused_days_setting")) {
             fixture.runFlyway();
             var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-            assertEquals(90, repository.read().unusedDays(), "the default is today's 90, so nothing changes until an operator edits it");
+            assertEquals(180, repository.read().unusedDays(), "the installation default is 180 since V391 (PO decision D3 of 2026-12-09)");
             assertEquals(14, repository.read().expiringHorizonDays());
             for (int days : new int[] {1, 365, 3650}) {
                 var written = repository.write("actor-synthetic", null, days, null, null);
@@ -139,6 +139,94 @@ class PolicyScheduleSettingsRepositoryTest {
         }
     }
 
+
+    private static final String V391 = "V391__policy_unused_days_default_180.sql";
+    private static final String V391_ACTOR = "migration:V391_policy_unused_days_default_180";
+
+    /** Puts the row back into the state V364 left it in before V391 (column default 90) and sets the stored value and editor. */
+    private static void resetToPreV391(Ui2PostgresFixture fixture, int unusedDays, String updatedBy) throws Exception {
+        try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+            st.execute("select set_config('app.actor_fingerprint', 'test-setup-synthetic', false), set_config('app.action_id', 'test_setup_synthetic', false)");
+            st.execute("alter table policy_schedule_settings alter column unused_days set default 90");
+            st.execute("update policy_schedule_settings set unused_days = " + unusedDays + ", updated_by = "
+                    + (updatedBy == null ? "null" : "'" + updatedBy + "'") + " where settings_id = 'default'");
+        }
+    }
+
+    private static void runV391Twice(Ui2PostgresFixture fixture) throws Exception {
+        String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve(V391));
+        try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+            st.execute(script);
+            st.execute(script);   // repeatable: the second run matches nothing
+        }
+    }
+
+    private static int migrationAuditRows(Connection db) throws SQLException {
+        try (var st = db.createStatement(); ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'policy_schedule_settings' "
+                + "and actor_fingerprint = '" + V391_ACTOR + "' and action_id = 'policy_schedule_settings_default_change_by_migration'")) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+
+    @Test
+    void aFreshDatabaseDefaultsToOneHundredEightyAndV391MovesOnlyAnUntouchedRowAndAuditsTheMove() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_unused_days_default_180")) {
+            fixture.runFlyway();
+            var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            // (iv) a fresh database: the column default and the seeded row are 180, and V391 audited the move of the seeded row.
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                try (ResultSet rs = st.executeQuery("select column_default from information_schema.columns where table_name = 'policy_schedule_settings' "
+                        + "and column_name = 'unused_days'")) {
+                    assertTrue(rs.next());
+                    assertEquals("180", rs.getString(1));
+                }
+                assertEquals(1, migrationAuditRows(db), "the seeded row moved from 90 to 180 once, audited under the V391 actor");
+                try (ResultSet rs = st.executeQuery("select before_state::text, after_state::text from audit_log where table_name = 'policy_schedule_settings' "
+                        + "and actor_fingerprint = '" + V391_ACTOR + "'")) {
+                    assertTrue(rs.next());
+                    assertTrue(rs.getString(1).contains("\"unused_days\": 90") || rs.getString(1).contains("\"unused_days\":90"), rs.getString(1));
+                    assertTrue(rs.getString(2).contains("\"unused_days\": 180") || rs.getString(2).contains("\"unused_days\":180"), rs.getString(2));
+                }
+            }
+            var seeded = repository.read();
+            assertEquals(180, seeded.unusedDays());
+            assertEquals("policy-schedule-settings-migration", seeded.updatedBy(), "the move leaves the editor as it was, so the row still reads as untouched");
+            assertEquals(14, seeded.expiringHorizonDays());
+
+            // (i) an untouched row (90, the seed editor) -> 180, audited; the second run adds no audit row.
+            resetToPreV391(fixture, 90, "policy-schedule-settings-migration");
+            int before;
+            try (var db = fixture.migrateConnection()) { before = migrationAuditRows(db); }
+            runV391Twice(fixture);
+            assertEquals(180, repository.read().unusedDays());
+            try (var db = fixture.migrateConnection()) { assertEquals(before + 1, migrationAuditRows(db), "one audit row for one move, none for the repeat"); }
+            // the same for a row with no editor at all
+            resetToPreV391(fixture, 90, null);
+            runV391Twice(fixture);
+            assertEquals(180, repository.read().unusedDays());
+            // and for a migration actor fingerprint
+            resetToPreV391(fixture, 90, "migration:V364_policy_unused_days_setting");
+            runV391Twice(fixture);
+            assertEquals(180, repository.read().unusedDays());
+
+            // (ii) an operator chose 90 through the write path -> stays 90.
+            resetToPreV391(fixture, 120, null);
+            repository.write("actor-synthetic", null, 90, null, null);
+            runV391Twice(fixture);
+            assertEquals(90, repository.read().unusedDays(), "an operator's 90 is not the untouched default");
+            assertEquals("actor-synthetic", repository.read().updatedBy());
+
+            // (iii) an operator chose 120 -> stays 120.
+            repository.write("actor-synthetic", null, 120, null, null);
+            runV391Twice(fixture);
+            assertEquals(120, repository.read().unusedDays());
+
+            // The default word: writing the new default over an edited value stores 180.
+            assertEquals(180, repository.write("actor-synthetic", null, PolicyScheduleSettingsRepository.DEFAULT_UNUSED_DAYS, null, null).unusedDays());
+        }
+    }
+
     @Test
     void theSnapshotFreshnessThresholdsAreSeededAtTwentyFourHoursAndSevenDaysRangedAndWrittenAuditedWithTheNewColumnsNamed() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_snapshot_freshness_setting")) {
@@ -147,12 +235,12 @@ class PolicyScheduleSettingsRepositoryTest {
             assertEquals(24, repository.read().snapshotStaleHours(), "the default is today's 24 h, so nothing changes until an operator edits it");
             assertEquals(7, repository.read().snapshotOldDays(), "the default is today's 7 days");
             assertEquals(14, repository.read().expiringHorizonDays());
-            assertEquals(90, repository.read().unusedDays());
+            assertEquals(180, repository.read().unusedDays());
             for (int hours : new int[] {1, 12, 168}) {
                 var written = repository.write("actor-synthetic", null, null, hours, null);
                 assertEquals(hours, written.snapshotStaleHours());
                 assertEquals(7, written.snapshotOldDays(), "a one-key write keeps the other value");
-                assertEquals(90, written.unusedDays());
+                assertEquals(180, written.unusedDays());
             }
             for (int days : new int[] {1, 3, 90}) {
                 var written = repository.write("actor-synthetic", null, null, null, days);
@@ -211,9 +299,9 @@ class PolicyScheduleSettingsRepositoryTest {
             assertEquals(Duration.ofDays(21), service.expiringHorizon());
             assertTrue(service.update("actor-synthetic", Map.of("expiring_horizon_days", 21)).isOk());
             assertEquals(400, service.update("actor-synthetic", Map.of("expiring_horizon_days", 91)).refusal().status());
-            assertEquals(90, service.unusedDays());
-            assertTrue(service.update("actor-synthetic", Map.of("unused_days", 180)).isOk());
             assertEquals(180, service.unusedDays());
+            assertTrue(service.update("actor-synthetic", Map.of("unused_days", 365)).isOk());
+            assertEquals(365, service.unusedDays());
             assertEquals(21, service.expiringHorizon().toDays(), "the horizon is kept");
             assertEquals(400, service.update("actor-synthetic", Map.of("unused_days", 3651)).refusal().status());
             assertEquals(24, service.snapshotFreshness().staleHours());

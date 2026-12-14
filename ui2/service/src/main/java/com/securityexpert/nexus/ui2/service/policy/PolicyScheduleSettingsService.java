@@ -20,7 +20,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRep
 /**
  * The policy schedule and hygiene settings (V360, V364 and the snapshot freshness migration): how many days ahead a schedule
  * end counts as "expiring" (1 to 90, default 14), after how many days without a hit a rule counts as "unused" (1 to 3650,
- * default 90), after how many hours a stored policy snapshot counts as "stale" (1 to 168, default 24) and after how many days
+ * default 180), after how many hours a stored policy snapshot counts as "stale" (1 to 168, default 24) and after how many days
  * as "old" (1 to 90, default 7). The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
  * {@link #snapshotFreshness()}: the stored values cached for 60 seconds against the injected clock, the defaults on any read
  * failure, so a policy read never fails because of these settings. The write side validates the whole body (any subset of the
@@ -94,7 +94,7 @@ public class PolicyScheduleSettingsService {
 
     /**
      * The "unused for N days" threshold the policy reads use when the request names none: stored value cached 60 s (the same
-     * cache as the horizon), the default 90 on any read failure or implausible value; never throws.
+     * cache as the horizon), the default 180 on any read failure or implausible value; never throws.
      */
     public int unusedDays() { return current().unusedDays(); }
 
@@ -137,7 +137,7 @@ public class PolicyScheduleSettingsService {
             unreadable = true;
         }
         Map<String, Object> body = view(stored, canWrite);
-        // True when the value shown is the built-in default because nothing could be read, never a stored 90.
+        // True when the value shown is the built-in default because nothing could be read, never a stored value.
         body.put("unused_days_is_default", unreadable);
         body.put("snapshot_freshness_is_default", unreadable);
         return body;

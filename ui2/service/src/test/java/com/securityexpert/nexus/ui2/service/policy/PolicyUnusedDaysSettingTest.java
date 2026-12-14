@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository.Settings;
 
 /**
@@ -39,7 +40,7 @@ class PolicyUnusedDaysSettingTest {
 
     @BeforeEach
     void setUp() {
-        stored = new Settings(14, 90, T0.minusSeconds(3600), "policy-schedule-settings-migration");
+        stored = new Settings(14, 180, T0.minusSeconds(3600), "policy-schedule-settings-migration");
         service = new PolicyScheduleSettingsService(new PolicyScheduleSettingsService.Store() {
             @Override public Settings read() {
                 reads++;
@@ -62,14 +63,14 @@ class PolicyUnusedDaysSettingTest {
 
     @Test void theViewCarriesTheThresholdItsDefaultAndItsRange() {
         var view = service.view(true);
-        assertEquals(90, view.get("unused_days"));
-        assertEquals(90, view.get("unused_default_days")); assertEquals(1, view.get("unused_min_days")); assertEquals(3650, view.get("unused_max_days"));
+        assertEquals(180, view.get("unused_days"));
+        assertEquals(180, view.get("unused_default_days")); assertEquals(1, view.get("unused_min_days")); assertEquals(3650, view.get("unused_max_days"));
         assertEquals(14, view.get("expiring_horizon_days"), "the V360 keys are unchanged");
         assertEquals(false, view.get("unused_days_is_default"));
     }
 
     @Test void validValuesAreStoredAndTheOtherKeyIsKept() {
-        for (int days : new int[] {1, 30, 180, 3650}) {
+        for (int days : new int[] {1, 30, 365, 3650}) {
             var result = service.update("actor-synthetic", body("unused_days", days));
             assertTrue(result.isOk(), String.valueOf(days));
             assertEquals(days, result.body().get("unused_days"));
@@ -88,7 +89,7 @@ class PolicyUnusedDaysSettingTest {
             assertTrue(result.refusal().message().contains("1 to 3650"), result.refusal().message());
         }
         assertTrue(writes.isEmpty());
-        assertEquals(90, stored.unusedDays());
+        assertEquals(180, stored.unusedDays());
     }
 
     @Test void bothKeysInOneCallAreWrittenTogetherAndOneBadKeyRefusesTheWholeBody() {
@@ -111,61 +112,76 @@ class PolicyUnusedDaysSettingTest {
     }
 
     @Test void theSameValuesAreANoOpWithNoWrite() {
-        assertTrue(service.update("actor-synthetic", body("unused_days", 90)).isOk());
-        assertTrue(service.update("actor-synthetic", body("unused_days", 90, "expiring_horizon_days", 14)).isOk());
+        assertTrue(service.update("actor-synthetic", body("unused_days", 180)).isOk());
+        assertTrue(service.update("actor-synthetic", body("unused_days", 180, "expiring_horizon_days", 14)).isOk());
         assertTrue(writes.isEmpty(), "the stored value again writes nothing, so no audit row");
-        assertTrue(service.update("actor-synthetic", body("unused_days", 90, "expiring_horizon_days", 15)).isOk());
+        assertTrue(service.update("actor-synthetic", body("unused_days", 180, "expiring_horizon_days", 15)).isOk());
         assertEquals(1, writes.size(), "one key changed, so the call is written");
     }
 
+    @Test void writingTheDefaultResetsAnEditedValueToOneHundredEightyAndAStoredNinetyIsNotTheDefault() {
+        stored = new Settings(14, 120, T0, "actor-synthetic");
+        var reset = service.update("actor-synthetic", body("unused_days", PolicyScheduleSettingsRepository.DEFAULT_UNUSED_DAYS));
+        assertTrue(reset.isOk());
+        assertEquals(180, reset.body().get("unused_days"));
+        assertEquals(180, stored.unusedDays(), "the default word of the CLI sends 180, which replaces the edited value");
+        assertEquals(1, writes.size());
+        stored = new Settings(14, 90, T0, "actor-synthetic");
+        assertEquals(90, service.view(true).get("unused_days"), "an operator-chosen 90 stays 90");
+        assertEquals(180, service.view(true).get("unused_default_days"));
+        assertEquals(false, service.view(true).get("unused_days_is_default"));
+        assertEquals(180, PolicyScheduleSettingsRepository.DEFAULT_UNUSED_DAYS);
+    }
+
     @Test void aMissingStoredRowWritesEvenTheDefaultValue() {
-        stored = new Settings(14, 90, null, null);
-        assertTrue(service.update("actor-synthetic", body("unused_days", 90)).isOk());
+        stored = new Settings(14, 180, null, null);
+        assertTrue(service.update("actor-synthetic", body("unused_days", 180)).isOk());
         assertEquals(1, writes.size());
     }
 
     @Test void theThresholdIsCachedSixtySecondsAgainstTheInjectedClock() {
-        assertEquals(90, service.unusedDays());
+        assertEquals(180, service.unusedDays());
         int afterFirst = reads;
         stored = new Settings(14, 200, T0, "x");
         clockAt.set(T0.plusSeconds(59));
-        assertEquals(90, service.unusedDays(), "still cached at 59 s");
+        assertEquals(180, service.unusedDays(), "still cached at 59 s");
         assertEquals(afterFirst, reads);
         clockAt.set(T0.plusSeconds(60));
         assertEquals(200, service.unusedDays(), "read again at 60 s");
         assertEquals(14, service.expiringHorizon().toDays(), "both values come from the one cached read");
     }
 
-    @Test void aFailingOrImplausibleReadFallsBackToNinetyAndSaysSo() {
+    @Test void aFailingOrImplausibleReadFallsBackToTheDefaultOneHundredEightyAndSaysSo() {
         stored = new Settings(14, 200, T0, "x");
         clockAt.set(T0.plusSeconds(120));
         assertEquals(200, service.unusedDays());
         failReads = true;
         clockAt.set(T0.plusSeconds(240));
-        assertEquals(90, service.unusedDays(), "a policy read never fails because of the setting");
+        assertEquals(180, service.unusedDays(), "a policy read never fails because of the setting");
         var view = service.view(false);
-        assertEquals(90, view.get("unused_days"));
+        assertEquals(180, view.get("unused_days"));
+        assertEquals(180, view.get("unused_default_days"));
         assertEquals(true, view.get("unused_days_is_default"), "the default is flagged as the default, never as a stored value");
         assertNull(view.get("updated_at"));
         failReads = false;
         stored = new Settings(14, 99999, T0, "x");   // cannot happen (CHECK), but never trusted
         clockAt.set(T0.plusSeconds(360));
-        assertEquals(90, service.unusedDays());
+        assertEquals(180, service.unusedDays());
     }
 
-    @Test void thePolicyQueryServiceStartsFromTheStoredThresholdAndFallsBackToNinety() {
+    @Test void thePolicyQueryServiceStartsFromTheStoredThresholdAndFallsBackToTheDefault() {
         var query = new PolicyQueryService(org.mockito.Mockito.mock(com.securityexpert.nexus.ui2.persistence.TransactionBoundary.class),
                 new com.fasterxml.jackson.databind.ObjectMapper(), new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(new byte[32]));
-        assertEquals(90, query.unusedDays(), "no wiring: the default");
+        assertEquals(180, query.unusedDays(), "no wiring: the default");
         query.setScheduleSettings(service);
-        service.update("actor-synthetic", body("unused_days", 180));
-        assertEquals(180, query.unusedDays());
+        service.update("actor-synthetic", body("unused_days", 365));
+        assertEquals(365, query.unusedDays());
         failReads = true;
         clockAt.set(T0.plusSeconds(3600));
-        assertEquals(90, query.unusedDays());
+        assertEquals(180, query.unusedDays());
         query.setUnusedDays(() -> 0);
-        assertEquals(90, query.unusedDays(), "an implausible value is the default");
+        assertEquals(180, query.unusedDays(), "an implausible value is the default");
         query.setUnusedDays(() -> { throw new IllegalStateException("unreadable"); });
-        assertEquals(90, query.unusedDays());
+        assertEquals(180, query.unusedDays());
     }
 }

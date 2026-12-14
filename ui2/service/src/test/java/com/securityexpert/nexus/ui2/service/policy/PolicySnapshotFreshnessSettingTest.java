@@ -56,7 +56,7 @@ class PolicySnapshotFreshnessSettingTest {
 
     @BeforeEach
     void setUp() {
-        stored = new Settings(14, 90, 24, 7, T0.minusSeconds(3600), "policy-schedule-settings-migration");
+        stored = new Settings(14, 180, 24, 7, T0.minusSeconds(3600), "policy-schedule-settings-migration");
         service = new PolicyScheduleSettingsService(new PolicyScheduleSettingsService.Store() {
             @Override public Settings read() {
                 reads++;
@@ -98,7 +98,7 @@ class PolicySnapshotFreshnessSettingTest {
         assertEquals(7, view.get("snapshot_old_days"));
         assertEquals(7, view.get("snapshot_old_default_days")); assertEquals(1, view.get("snapshot_old_min_days")); assertEquals(90, view.get("snapshot_old_max_days"));
         assertEquals(false, view.get("snapshot_freshness_is_default"));
-        assertEquals(90, view.get("unused_days"), "the older keys are unchanged");
+        assertEquals(180, view.get("unused_days"), "the older keys are unchanged");
         assertEquals(14, view.get("expiring_horizon_days"));
     }
 
@@ -120,7 +120,7 @@ class PolicySnapshotFreshnessSettingTest {
             assertEquals(pair[0], service.snapshotFreshness().staleHours(), "a write drops the cache");
             assertEquals(pair[1], service.snapshotFreshness().oldDays());
         }
-        assertEquals(90, stored.unusedDays());
+        assertEquals(180, stored.unusedDays());
         assertEquals(14, stored.expiringHorizonDays());
     }
 
@@ -210,14 +210,14 @@ class PolicySnapshotFreshnessSettingTest {
 
     @Test void theSameValuesAreANoOpWithNoWrite() {
         assertTrue(service.update("actor-synthetic", body("snapshot_stale_hours", 24)).isOk());
-        assertTrue(service.update("actor-synthetic", body("snapshot_stale_hours", 24, "snapshot_old_days", 7, "unused_days", 90, "expiring_horizon_days", 14)).isOk());
+        assertTrue(service.update("actor-synthetic", body("snapshot_stale_hours", 24, "snapshot_old_days", 7, "unused_days", 180, "expiring_horizon_days", 14)).isOk());
         assertTrue(writes.isEmpty(), "the stored values again write nothing, so no audit row");
         assertTrue(service.update("actor-synthetic", body("snapshot_stale_hours", 24, "snapshot_old_days", 8)).isOk());
         assertEquals(1, writes.size(), "one key changed, so the call is written");
     }
 
     @Test void aMissingStoredRowWritesEvenTheDefaultValues() {
-        stored = new Settings(14, 90, 24, 7, null, null);
+        stored = new Settings(14, 180, 24, 7, null, null);
         assertTrue(service.update("actor-synthetic", body("snapshot_old_days", 7)).isOk());
         assertEquals(1, writes.size());
     }
@@ -225,7 +225,7 @@ class PolicySnapshotFreshnessSettingTest {
     @Test void theThresholdsAreCachedSixtySecondsAgainstTheInjectedClock() {
         assertEquals(24, service.snapshotFreshness().staleHours());
         int afterFirst = reads;
-        stored = new Settings(14, 90, 12, 3, T0, "x");
+        stored = new Settings(14, 180, 12, 3, T0, "x");
         clockAt.set(T0.plusSeconds(59));
         assertEquals(24, service.snapshotFreshness().staleHours(), "still cached at 59 s");
         assertEquals(afterFirst, reads);
@@ -236,7 +236,7 @@ class PolicySnapshotFreshnessSettingTest {
     }
 
     @Test void aFailingOrImplausibleReadFallsBackToTheDefaultsAndSaysSo() {
-        stored = new Settings(14, 90, 12, 3, T0, "x");
+        stored = new Settings(14, 180, 12, 3, T0, "x");
         clockAt.set(T0.plusSeconds(120));
         assertEquals(12, service.snapshotFreshness().staleHours());
         failReads = true;
@@ -249,7 +249,7 @@ class PolicySnapshotFreshnessSettingTest {
         assertEquals(true, view.get("snapshot_freshness_is_default"), "the default is flagged as the default, never as a stored value");
         assertNull(view.get("updated_at"));
         failReads = false;
-        for (Settings odd : new Settings[] {new Settings(14, 90, 500, 7, T0, "x"), new Settings(14, 90, 12, 0, T0, "x"), new Settings(14, 90, 48, 2, T0, "x")}) {
+        for (Settings odd : new Settings[] {new Settings(14, 180, 500, 7, T0, "x"), new Settings(14, 180, 12, 0, T0, "x"), new Settings(14, 180, 48, 2, T0, "x")}) {
             stored = odd;   // cannot happen (CHECK and the service's rule), but never trusted
             clockAt.set(clockAt.get().plusSeconds(120));
             assertEquals(24, service.snapshotFreshness().staleHours());
