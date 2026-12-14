@@ -206,8 +206,9 @@ it("offers the export for a rule with no listed object, and it carries the note"
   mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
   fireEvent.click(await screen.findByRole("button", EXPORT));
   const body = vi.mocked(downloadText).mock.calls[0][1] as string;
-  expect(body.split("\r\n").filter(Boolean)).toHaveLength(2);
+  expect(body.split("\r\n").filter(Boolean)).toHaveLength(3);
   expect(body).toContain("NOTE,policy-1,rule-1,OBJ-RULE-01");
+  expect(body).toContain("The server sent no coverage days for this rule");
 });
 
 const coverageDetail = () => detail({

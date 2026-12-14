@@ -21,7 +21,9 @@ const detail = (over: Partial<RuleLedgerDetail> = {}): RuleLedgerDetail => ({
     member({ objectId: "o-4", name: "ANY", dimension: "destination", ledgerState: "NOT_AUDITABLE", ledgerReason: "any", ...none }),
     member({ objectId: "o-5", name: "OBJ-SERVICE-01", dimension: "service", ledgerState: "UNKNOWN", ledgerReason: "rule does not log", ...none }),
   ],
-  membersNotShown: 0, membersNotShownIsLowerBound: false, removedMembers: [], ...over,
+  membersNotShown: 0, membersNotShownIsLowerBound: false, removedMembers: [],
+  coverageDayList: [{ day: "2026-11-30", word: "COVERED", missingGateways: 0, basis: "SNAPSHOT_IN_FORCE" }], coverageDayListNotShown: 0, coverageWordCounts: { COVERED: 1 },
+  earlierRemovedRuleSameName: null, ...over,
 });
 const options = { policyId: "policy-1", exportedAt: new Date("2026-12-05T10:00:00Z") };
 const col = (name: string) => LEDGER_OBJECT_USAGE_CSV_HEADER.indexOf(name);
@@ -30,10 +32,13 @@ it("writes the header, then one row per member in the panel's order", () => {
   const rows = ledgerObjectUsageCsv(detail(), options);
   expect(rows[0]).toEqual(["Row type", "Policy id", "Rule id", "Rule name", "Object kind", "Object", "Nesting depth", "State", "State explanation", "Observation",
     "Last seen day (UTC)", "First seen day (UTC)", "Days seen", "Flows", "Removed on", "Rule covered days", "Rule calendar span days", "Rule last covered day", "Rule log coverage word",
-    "Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end", "In the rule since (first uploaded day)"]);
-  expect(rows.slice(1).map(r => r[col("Object")])).toEqual(["OBJ-ADDRESS-01", "OBJ-ADDRESS-02", "OBJ-ADDRESS-03", "ANY", "OBJ-SERVICE-01"]);
-  expect(rows.slice(1).map(r => r[col("Row type")])).toEqual(["OBJECT", "OBJECT", "OBJECT", "OBJECT", "OBJECT"]);
-  expect(rows.slice(1).map(r => r[col("Object kind")])).toEqual(["Source", "Source", "Source", "Destination", "Service"]);
+    "Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end", "In the rule since (first uploaded day)",
+    "Coverage day", "Coverage word", "Coverage counted", "Coverage gateways missing", "Coverage basis"]);
+  expect(rows[0]).toHaveLength(30);
+  const objects = rows.filter(r => r[col("Row type")] === "OBJECT");
+  expect(objects.map(r => r[col("Object")])).toEqual(["OBJ-ADDRESS-01", "OBJ-ADDRESS-02", "OBJ-ADDRESS-03", "ANY", "OBJ-SERVICE-01"]);
+  expect(rows.slice(1, 6).map(r => r[col("Row type")])).toEqual(["OBJECT", "OBJECT", "OBJECT", "OBJECT", "OBJECT"]);
+  expect(objects.map(r => r[col("Object kind")])).toEqual(["Source", "Source", "Source", "Destination", "Service"]);
   expect(rows.every(r => r.length === LEDGER_OBJECT_USAGE_CSV_HEADER.length)).toBe(true);
 });
 
@@ -67,7 +72,7 @@ it("writes the nesting depth and repeats the rule-wide columns on every row", ()
   const rows = ledgerObjectUsageCsv(detail({ removedMembers: [member({ objectId: "o-6", name: "OBJ-ADDRESS-06", ledgerState: "REMOVED_FROM_RULE", ledgerRemovedOn: "2026-11-20" })], membersNotShown: 3 }), options);
   expect(rows[2][col("Nesting depth")]).toBe(1);
   expect(rows[1][col("Nesting depth")]).toBe(0);
-  for (const row of rows.slice(1)) {
+  for (const row of rows.slice(1, 8)) {
     expect([row[col("Policy id")], row[col("Rule id")], row[col("Rule name")], row[col("Rule covered days")], row[col("Rule calendar span days")], row[col("Rule last covered day")], row[col("Rule log coverage word")]])
       .toEqual(["policy-1", "rule-1", "OBJ-RULE-01", 120, 150, "2026-11-30", "COVERED"]);
   }
@@ -109,18 +114,19 @@ it("adds a NOTE for an UNKNOWN or NOT_AUDITABLE rule and for an identity fallbac
     "This rule is identified by its name: a rename starts a new history.",
     "The ledger lists no object for this rule.",
   ]);
+  expect(unknown.filter(r => r[0] === "COVERAGE_DAY")).toHaveLength(1);
   expect(notes[0][col("State")]).toBe("Rule: UNKNOWN");
   expect(notes[0][col("Rule last covered day")]).toBe("");
   expect(notes[0][col("Rule log coverage word")]).toBe("");
-  const empty = ledgerObjectUsageCsv(detail({ members: [] }), options);
-  expect(empty).toHaveLength(2);
-  expect(empty[1][0]).toBe("NOTE");
+  const empty = ledgerObjectUsageCsv(detail({ members: [], coverageDayList: [], coverageWordCounts: {} }), options);
+  expect(empty.map(r => r[0])).toEqual(["Row type", "NOTE", "NOTE"]);
+  expect(empty[1][col("State explanation")]).toBe("The ledger lists no object for this rule.");
 });
 
 it("passes pseudonymized names through unchanged", () => {
   const names = ["FW-TANGO-04", "192.0.2.17", "CLS-ROMEO-01", "FW-JULIET-06 (198.51.100.5)"];
   const rows = ledgerObjectUsageCsv(detail({ members: names.map((name, i) => member({ objectId: `p-${i}`, name })), removedMembers: [member({ objectId: "p-r", name: "FW-BRAVO-02", ledgerState: "REMOVED_FROM_RULE" })] }), options);
-  expect(rows.slice(1).map(r => r[col("Object")])).toEqual([...names, "FW-BRAVO-02"]);
+  expect(rows.filter(r => r[0] === "OBJECT" || r[0] === "REMOVED").map(r => r[col("Object")])).toEqual([...names, "FW-BRAVO-02"]);
 });
 
 it("names the file by the rule id or the rule name and the UTC day, with no object name and no unsafe character", () => {
@@ -135,7 +141,7 @@ it("names the file by the rule id or the rule name and the UTC day, with no obje
 });
 
 it("appends the not-seen window and its calendar facts after the earlier columns, empty where there is no window", () => {
-  expect(LEDGER_OBJECT_USAGE_CSV_HEADER.slice(-6, -1)).toEqual(["Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end"]);
+  expect(LEDGER_OBJECT_USAGE_CSV_HEADER.slice(col("Not seen from"), col("Not seen from") + 5)).toEqual(["Not seen from", "Not seen to", "Contains month end", "Contains quarter end", "Contains year end"]);
   expect(col("Not seen from")).toBe(col("Rule log coverage word") + 1);
   const rows = ledgerObjectUsageCsv(detail({
     members: [
@@ -158,24 +164,92 @@ it("appends the not-seen window and its calendar facts after the earlier columns
 it("leaves the five new columns empty on a note row", () => {
   const rows = ledgerObjectUsageCsv(detail({ members: [], membersNotShown: 4 }), options);
   const note = rows.find(r => r[col("Row type")] === "NOTE")!;
-  expect(note.slice(-5)).toEqual(["", "", "", "", ""]);
+  expect(note.slice(col("Not seen from"), col("Not seen from") + 5)).toEqual(["", "", "", "", ""]);
+  expect(note.slice(col("Coverage day"))).toEqual(["", "", "", "", ""]);
   expect(note.length).toBe(LEDGER_OBJECT_USAGE_CSV_HEADER.length);
 });
 
 it("ends every member row with the first uploaded day the object was in the rule, empty when the server sent none, and keeps one width for OBJECT, REMOVED and NOTE rows", () => {
   const since = "In the rule since (first uploaded day)";
-  expect(LEDGER_OBJECT_USAGE_CSV_HEADER[LEDGER_OBJECT_USAGE_CSV_HEADER.length - 1]).toBe(since);
+  expect(LEDGER_OBJECT_USAGE_CSV_HEADER[LEDGER_OBJECT_USAGE_CSV_HEADER.length - 6]).toBe(since);
   const rows = ledgerObjectUsageCsv(detail({
     members: [member({ ledgerMemberSince: "2026-10-01" }), member({ objectId: "o-2", name: "OBJ-ADDRESS-02", ledgerMemberSince: null })],
     removedMembers: [member({ objectId: "o-6", name: "OBJ-ADDRESS-06", ledgerState: "REMOVED_FROM_RULE", ledgerRemovedOn: "2026-11-20", ledgerMemberSince: "2026-09-15" })],
     membersNotShown: 3,
   }), options);
-  const last = (row: readonly unknown[]) => row[row.length - 1];
+  const last = (row: readonly unknown[]) => row[col(since)];
   const byType = (type: string) => rows.filter(r => r[col("Row type")] === type);
   expect(byType("OBJECT").map(last)).toEqual(["2026-10-01", ""]);
   expect(byType("REMOVED").map(last)).toEqual(["2026-09-15"]);
   expect(byType("NOTE")).toHaveLength(1);
   expect(last(byType("NOTE")[0])).toBe("");
   expect(rows.every(r => r.length === LEDGER_OBJECT_USAGE_CSV_HEADER.length)).toBe(true);
-  expect(col(since)).toBe(LEDGER_OBJECT_USAGE_CSV_HEADER.length - 1);
+  expect(col(since)).toBe(LEDGER_OBJECT_USAGE_CSV_HEADER.length - 6);
+});
+
+const days = [
+  { day: "2026-11-30", word: "COVERED", missingGateways: 0, basis: "SNAPSHOT_IN_FORCE" },
+  { day: "2026-11-29", word: "PARTIAL_GATEWAYS", missingGateways: 2, basis: "SNAPSHOT_NEAREST" },
+  { day: "2026-11-28", word: "SURPRISE", missingGateways: 0, basis: null },
+  { day: "2026-11-27", word: "NOT_LOGGED", missingGateways: Number.NaN, basis: "OTHER_BASIS" },
+];
+const coverage = (over: Partial<RuleLedgerDetail> = {}) => detail({ coverageDayList: days, coverageDayListNotShown: 0, coverageWordCounts: { SURPRISE: 1, NOT_LOGGED: 1, PARTIAL_GATEWAYS: 1, COVERED: 1 }, ...over });
+const cov = (row: readonly unknown[]) => ["Coverage day", "Coverage word", "Coverage counted", "Coverage gateways missing", "Coverage basis"].map(name => row[col(name)]);
+
+it("lists one COVERAGE_COUNT row per word in the panel's order, unknown words last, after the member rows and before the notes", () => {
+  const rows = ledgerObjectUsageCsv(coverage({ coverageDayListNotShown: 5 }), options);
+  const types = rows.map(r => r[0]);
+  expect(types).toEqual(["Row type", "OBJECT", "OBJECT", "OBJECT", "OBJECT", "OBJECT", "COVERAGE_COUNT", "COVERAGE_COUNT", "COVERAGE_COUNT", "COVERAGE_COUNT",
+    "COVERAGE_DAY", "COVERAGE_DAY", "COVERAGE_DAY", "COVERAGE_DAY", "NOTE"]);
+  const counts = rows.filter(r => r[0] === "COVERAGE_COUNT");
+  expect(counts.map(r => r[col("Coverage word")])).toEqual(["COVERED", "PARTIAL_GATEWAYS", "NOT_LOGGED", "SURPRISE"]);
+  expect(counts.map(r => r[col("State")])).toEqual(["covered", "partial gateways", "rule not logging", "unknown word SURPRISE"]);
+  expect(counts[0][col("State explanation")]).toBe("counted (1 day)");
+  expect(counts[1][col("State explanation")]).toBe("not every gateway of the rule was uploaded (1 day)");
+  expect(counts[3][col("State explanation")]).toBe("the server sent a word this screen does not know; it is not counted (1 day)");
+  expect(cov(counts[0])).toEqual(["", "COVERED", "", "", ""]);
+  for (const row of counts) {
+    expect([row[col("Object kind")], row[col("Object")], row[col("Nesting depth")], row[col("Observation")], row[col("Days seen")]]).toEqual(["", "", "", "", ""]);
+    expect([row[col("Policy id")], row[col("Rule id")], row[col("Rule name")], row[col("Rule covered days")], row[col("Rule log coverage word")]]).toEqual(["policy-1", "rule-1", "OBJ-RULE-01", 120, "COVERED"]);
+  }
+  expect(rows.every(r => r.length === LEDGER_OBJECT_USAGE_CSV_HEADER.length)).toBe(true);
+});
+
+it("lists the coverage days oldest first with word, counted flag, missing gateways and basis; an unknown word is never counted", () => {
+  const rows = ledgerObjectUsageCsv(coverage(), options).filter(r => r[0] === "COVERAGE_DAY");
+  expect(rows.map(cov)).toEqual([
+    ["2026-11-27", "NOT_LOGGED", "no", "", "OTHER_BASIS"],
+    ["2026-11-28", "SURPRISE", "no", 0, ""],
+    ["2026-11-29", "PARTIAL_GATEWAYS", "no", 2, "nearest earlier snapshot"],
+    ["2026-11-30", "COVERED", "yes", 0, "SNAPSHOT_IN_FORCE"],
+  ]);
+  for (const row of rows) expect([row[col("Object")], row[col("State")], row[col("State explanation")]]).toEqual(["", "", ""]);
+  const odd = ledgerObjectUsageCsv(coverage({ coverageDayList: [{ day: "yesterday", word: null as unknown as string, missingGateways: null as unknown as number, basis: null }], coverageWordCounts: {} }), options).filter(r => r[0] === "COVERAGE_DAY");
+  expect(cov(odd[0])).toEqual(["", "", "no", "", ""]);
+});
+
+it("adds a NOTE for older coverage days not listed, for the same-name removed rule hint, and for a missing or empty list", () => {
+  const notes = (over: Partial<RuleLedgerDetail>) => ledgerObjectUsageCsv(coverage(over), options).filter(r => r[0] === "NOTE").map(r => r[col("State explanation")]);
+  expect(notes({})).toEqual([]);
+  expect(notes({ coverageDayListNotShown: 12 })).toEqual(["12 older coverage days exist and were not listed by the server"]);
+  expect(notes({ coverageDayListNotShown: 1 })).toEqual(["1 older coverage day exists and was not listed by the server"]);
+  expect(notes({ earlierRemovedRuleSameName: { removedOn: "2026-11-02", count: 1 } }))
+    .toEqual(["A removed rule had this name (removed on 2026-11-02). It is a different rule: its usage history is not carried over, so this rule starts under observation."]);
+  expect(notes({ earlierRemovedRuleSameName: null })).toEqual([]);
+  expect(notes({ earlierRemovedRuleSameName: { removedOn: "soon", count: 2 } })).toEqual([]);
+  expect(notes({ earlierRemovedRuleSameName: { removedOn: "2026-11-02", count: 0 } })).toEqual([]);
+  expect(notes({ coverageDayList: undefined, coverageWordCounts: undefined })).toEqual(["The server sent no coverage days for this rule (an older server or none recorded)."]);
+  const missing = ledgerObjectUsageCsv(coverage({ coverageDayList: undefined, coverageWordCounts: undefined }), options);
+  expect(missing.filter(r => r[0] === "COVERAGE_DAY" || r[0] === "COVERAGE_COUNT")).toHaveLength(0);
+  expect(notes({ coverageDayList: [], coverageWordCounts: {} })).toEqual(["No coverage day is recorded for this rule."]);
+});
+
+it("adds no object name and no gateway alias through the coverage rows, and keeps one width on every row", () => {
+  const all = ledgerObjectUsageCsv(coverage({ coverageDayListNotShown: 3, earlierRemovedRuleSameName: { removedOn: "2026-11-02", count: 3 }, removedMembers: [member({ objectId: "o-6", name: "OBJ-ADDRESS-06", ledgerState: "REMOVED_FROM_RULE" })], membersNotShown: 1 }), options);
+  expect(all.every(r => r.length === 30)).toBe(true);
+  const coverageText = all.filter(r => r[0] === "COVERAGE_COUNT" || r[0] === "COVERAGE_DAY" || (r[0] === "NOTE" && String(r[col("State explanation")]).includes("older")))
+    .map(r => r.join("|")).join("\n");
+  expect(coverageText).not.toMatch(/OBJ-ADDRESS|OBJ-SERVICE|alias/i);
+  expect(toCsv(all)).not.toMatch(/alias/i);
+  expect(all.filter(r => r[0] === "NOTE").map(r => r[col("State explanation")]).join(" ")).toContain("3 removed rules with this name");
 });
