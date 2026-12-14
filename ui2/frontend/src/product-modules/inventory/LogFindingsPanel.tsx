@@ -28,7 +28,7 @@ import { LogDeviceTemplates } from "./LogDeviceTemplates";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingHistoryLabel, findingTitle, findingsOverflow, groupByIncident, historyWords, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount,
+  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingHistoryLabel, findingTitle, findingsOverflow, groupByIncident, historyWords, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount, unknownWindowLines,
   logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstIncidentSeverity,
 } from "./logFindingsModel";
 import { cardsOf } from "../../shared-domain/logFindingCardsModel";
@@ -267,6 +267,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   // A review-state selection shows exactly that state; only "any" hides the suppressed rows behind the toggle.
   const splitList = !selected || selection.state === "";
   const overflow = list ? findingsOverflow(list) : null;
+  const unknownWindows = unknownWindowLines(c.windows ?? []);
   const listShown = !list ? [] : splitList && !showSuppressed ? listSplit.open : list.findings;
   const exportRows = () => {
     if (list && listShown.length > 0) {
@@ -299,6 +300,17 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           <Typography data-testid="log-findings-silent-days" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
             {`${silentDayCount(c.summary)} day(s) with no collection record, each counted as an UNKNOWN window${c.summary.silent_day_list && c.summary.silent_day_list.length > 0 ? `: ${c.summary.silent_day_list.join(", ")}` : ""}`}
           </Typography>
+        )}
+        {unknownWindows.lines.length > 0 && (
+          <Box data-testid="log-findings-unknown-windows" sx={{ color: m3.onSurfaceVar }}>
+            <Typography variant="caption" sx={{ display: "block" }}>Windows not evaluated (UNKNOWN), with the reason:</Typography>
+            {unknownWindows.lines.map((line, i) => (
+              <Typography key={`${i}-${line}`} data-testid="log-findings-unknown-window" variant="caption" sx={{ display: "block", pl: 1 }}>{line}</Typography>
+            ))}
+            {unknownWindows.more > 0 && (
+              <Typography data-testid="log-findings-unknown-windows-more" variant="caption" sx={{ display: "block", pl: 1 }}>{`+${unknownWindows.more} more (see the timeline)`}</Typography>
+            )}
+          </Box>
         )}
         {layerBStatusLine(f.p2_status ?? c.p2_status) && (
           <Typography data-testid="log-findings-layer-b-status" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>

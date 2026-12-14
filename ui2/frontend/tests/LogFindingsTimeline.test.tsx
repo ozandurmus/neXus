@@ -31,6 +31,17 @@ const laneOf = (day: string) => screen.getAllByTestId("timeline-lane").find((l) 
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("LogFindingsTimeline window reasons", () => {
+  it("keeps the cell text short and reads the reason sentence in the hover title and the accessible name", () => {
+    const sentence = "no run outcome was recorded for this source and collection job";
+    view([], coverage({ windows: [{ ...win(TODAY, "NOT_COLLECTED"), reason: "NO_RUN_RECORD", reason_sentence: sentence }] }));
+    const cell = within(laneOf(TODAY)).getByTestId("timeline-window");
+    expect(cell.textContent).toBe("NOT_COLLECTED · UNKNOWN");
+    expect(cell.getAttribute("title")).toContain(`UNKNOWN: ${sentence}`);
+    expect(cell.getAttribute("aria-label")).toContain(sentence);
+  });
+});
+
 describe("LogFindingsTimeline", () => {
   it("draws one lane per day, newest first, with the device-local caption and the axis ticks", () => {
     view([], coverage());
