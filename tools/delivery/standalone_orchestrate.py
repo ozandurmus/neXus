@@ -649,7 +649,9 @@ IMAGE_BAKED_PROJECT_PREFIXES = ("project/archive/",)
 # Paths that reach no runtime workload (PO 2026-12-05, fast delivery): tooling, documentation, project state and relay
 # text, markdown anywhere, and test-only sources are not in any image the ship rolls out. The image-baked project files
 # above and the UI mockups stay baked (checked first). An unknown non-test runtime path still deploys every target.
-NO_RUNTIME_PREFIXES = ("tools/", "docs/", "project/", "relay/")
+# deploy/hosta/ holds HOST-A host files (systemd units, nft, sysctl, the platform backup script), installed on the host by
+# hand and in no image; D20261214-02 rolled 8 of 8 workloads for deploy/hosta/nexus-platform-backup.sh.
+NO_RUNTIME_PREFIXES = ("tools/", "docs/", "project/", "relay/", "deploy/hosta/")
 # Gradle test modules nothing depends on and no image contains (module independence phase 2, step 1, D6; D20261206-40 rolled
 # 8 of 8 workloads for ui2/integration-tests/build.gradle.kts).
 NO_RUNTIME_TEST_MODULES = ("ui2/architecture-tests/", "ui2/integration-tests/")
