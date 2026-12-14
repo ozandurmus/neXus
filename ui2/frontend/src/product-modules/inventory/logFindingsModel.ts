@@ -60,13 +60,54 @@ const COVERAGE_WORDS: Record<string, string> = {
 };
 
 /**
- * The reader's word for a window state. {@code reasonSentence} is the server's sentence for an unparsed-over-limit window, written
- * with the limit in force (both stored reason words, the old fixed-5 % one and the current one, give it); without it the word
- * names no number, never a hard-coded one.
+ * The reader's word for a window state. {@code reasonSentence} is the server's sentence for the window's stored reason word (the
+ * collection contract's wording; the unparsed words carry the limit in force, both stored words, the old fixed-5 % one and the
+ * current one); a non-evaluated window with a sentence reads "UNKNOWN: <sentence>". A server that sent the key with null has no
+ * sentence for that word: the window then also says "reason code <WORD>" when {@code reason} is given, the stored closed word and
+ * never an invented sentence. An answer without the key (an older server) reads as the state's own word, no number and no code.
  */
-export function coverageWord(state: string, reasonSentence?: string | null): string {
-  if (state === "UNPARSED_HIGH" && reasonSentence) return `UNKNOWN: ${reasonSentence}`;
-  return COVERAGE_WORDS[state] ?? `UNKNOWN: ${state}`;
+export function coverageWord(state: string, reasonSentence?: string | null, reason?: string): string {
+  const evaluated = coverageEvaluated(state);
+  if (!evaluated && reasonSentence) return `UNKNOWN: ${reasonSentence}`;
+  const word = COVERAGE_WORDS[state] ?? `UNKNOWN: ${state}`;
+  if (!evaluated && reasonSentence === null && reason) return `${word}; reason code ${reason}`;
+  return word;
+}
+
+/** One window of the coverage answer, as far as the reason words need it. */
+export interface CoverageWindowReason {
+  readonly source_key: string;
+  readonly window_day: string;
+  readonly state: string;
+  readonly reason: string;
+  readonly reason_sentence?: string | null;
+}
+
+/**
+ * Why a non-evaluated window is UNKNOWN: the server's sentence, or "reason code <WORD>" when it sent the key with null; null when the
+ * answer carries no key at all (an older server) or the window is evaluated.
+ */
+export function windowReason(w: CoverageWindowReason): string | null {
+  if (coverageEvaluated(w.state)) return null;
+  if (w.reason_sentence) return w.reason_sentence;
+  return w.reason_sentence === null && w.reason ? `reason code ${w.reason}` : null;
+}
+
+/** The number of windows listed by {@link unknownWindowLines} before the rest is counted as "+N more". */
+export const UNKNOWN_WINDOW_LINES_SHOWN = 8;
+
+/**
+ * The panel's lines for the windows that are not evaluated, each stating why: "cp_messages, 2026-11-24: NOT_COLLECTED, the free-space
+ * guard refused ...". Never more than {@link UNKNOWN_WINDOW_LINES_SHOWN} lines; {@code more} counts the rest. A window with no reason
+ * to print (an older server) still gets its line with the state word alone.
+ */
+export function unknownWindowLines(windows: readonly CoverageWindowReason[]): { readonly lines: readonly string[]; readonly more: number } {
+  const unknown = windows.filter((w) => !coverageEvaluated(w.state));
+  const lines = unknown.slice(0, UNKNOWN_WINDOW_LINES_SHOWN).map((w) => {
+    const why = windowReason(w);
+    return `${w.source_key}, ${w.window_day}: ${w.state}${why ? `, ${why}` : ""}`;
+  });
+  return { lines, more: Math.max(0, unknown.length - lines.length) };
 }
 
 /** True for the states in which the window was evaluated; the others are UNKNOWN to the reader. */

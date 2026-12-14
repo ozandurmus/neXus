@@ -513,6 +513,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 6.4, 7.4 and 13 (rule detail)",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__window_reason_words",
+      "category": "engineering",
+      "title": "Log coverage windows state why they are UNKNOWN (reason sentence for every closed reason word)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.4",
+      "note": ""
     }
   ]
 }

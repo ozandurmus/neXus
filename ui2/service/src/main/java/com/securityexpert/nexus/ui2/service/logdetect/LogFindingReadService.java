@@ -538,13 +538,16 @@ public final class LogFindingReadService {
             w.put("state", c.state());
             w.put("reason", c.reason());
             w.put("history_days", c.historyDays());
-            // Both closed words (the fixed-5 % one of old rows and the current one) read the same, with the limit in force now.
-            w.put("reason_sentence", LogCoverage.isUnparsedOverLimit(c.reason()) ? unparsedSentence(unparsedShareBp) : null);
+            // The contract's sentence of the stored closed word; the two unparsed words read with the limit in force now. A word
+            // the class does not know gives null, never a guess.
+            w.put("reason_sentence", LogCoverageReasonWords.sentence(c.reason(), unparsedShareBp));
             windows.add(w);
         }
         body.put("windows", windows);
         body.put("windows_counts", "window_start and window_end are the first and last stored line time of the window's chunks "
-                + "(device-local); not the time of collection. A window with no stored line time has no clock position (null).");
+                + "(device-local); not the time of collection. A window with no stored line time has no clock position (null). "
+                + "reason_sentence is the wording of the stored reason word taken from the collection contract (null for a word it does not "
+                + "define; the unparsed words carry the limit in force).");
         putBootAnchors(body, deviceId, since);
         return Answer.ok(body);
     }

@@ -122,9 +122,37 @@ describe("logFindingsTimelineModel", () => {
     ] }));
     const titles = lane(t, TODAY).sources[0].cells.map((c) => c.title);
     expect(titles).toEqual([
-      `UNKNOWN: ${sentence}; clock position UNKNOWN`, `UNKNOWN: ${sentence}; clock position UNKNOWN`, "UNKNOWN: too many lines could not be read; clock position UNKNOWN",
+      `UNKNOWN: ${sentence}; clock position UNKNOWN`, `UNKNOWN: ${sentence}; clock position UNKNOWN`,
+      "UNKNOWN: too many lines could not be read; reason code CHUNK_UNREADABLE; clock position UNKNOWN",
     ]);
     expect(titles.join(" ")).not.toContain("5 %");
+  });
+
+  it("titles a NOT_COLLECTED window with its reason sentence, the reason code when the server has none, and today's word for an older server", () => {
+    const sentence = "the free-space guard refused to store the run; the cursor did not move, so nothing is lost while the device still holds the bytes";
+    const t = build([], coverage({ windows: [
+      { ...window(TODAY, "NOT_COLLECTED"), reason: "RUN_STORAGE_REFUSED", reason_sentence: sentence },
+      { ...window(TODAY, "NOT_COLLECTED"), reason: "RUN_SOMETHING_NEW", reason_sentence: null },
+      window(TODAY, "NOT_COLLECTED"),
+    ] }));
+    const cells = lane(t, TODAY).sources[0].cells;
+    expect(cells.map((c) => c.title)).toEqual([
+      `UNKNOWN: ${sentence}; clock position UNKNOWN`,
+      "UNKNOWN: the window was not collected; reason code RUN_SOMETHING_NEW; clock position UNKNOWN",
+      "UNKNOWN: the window was not collected; clock position UNKNOWN",
+    ]);
+    // the visible text stays short: the state word, never the sentence
+    expect(cells.map((c) => c.text)).toEqual(Array(3).fill("NOT_COLLECTED · UNKNOWN"));
+  });
+
+  it("carries the sentence on the stretch title of a window drawn at its clock position", () => {
+    const sentence = "a collection gap of kind sequence gap suspected was recorded";
+    const t = build([], coverage({ windows: [
+      { ...window(TODAY, "GAP"), reason: "GAP_SEQ_GAP_SUSPECTED", reason_sentence: sentence, window_start: "2026-11-24T02:00:00", window_end: "2026-11-24T05:00:00" },
+    ] }));
+    const stretch = lane(t, TODAY).sources[0].stretches[0];
+    expect(stretch.title).toContain(`UNKNOWN: ${sentence}; window `);
+    expect(stretch.text).toBe("GAP · UNKNOWN");
   });
 
   it("counts what it cannot draw: unreadable times and days outside the seven", () => {
