@@ -31,7 +31,7 @@ LANE = "20261205-1000-G1-D1-sample-hotfix"
 
 @pytest.mark.parametrize("path", [
     "tools/delivery/ops/shipq3.sh", "tools/tests/test_x.py", "docs/design/X.md", "docs/repo_inventory.csv",
-    "project/QUEUE.md", "relay/NOTE.txt",
+    "project/QUEUE.md", "relay/NOTE.txt", "deploy/hosta/nexus-platform-backup.sh",
     "README.md", "ui2/frontend/README.md", WORKER_POLICY_TEST, "ui2/frontend/src/screens/PolicyScreen.test.tsx",
     "ui2/frontend/src/lib/format.test.ts",
 ])
