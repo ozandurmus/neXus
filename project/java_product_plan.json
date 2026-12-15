@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "security_review_1215__ssh_enrollment_fail_closed": "java_debt",
     "zone_matrix_delivery__coverage_run_counts": "java_feature",
     "failover_controlled_execution__fortigate_pair_screens": "java_feature",
     "zone_matrix_delivery__report_not_applicable_count": "java_feature",

@@ -8,8 +8,10 @@ import java.util.Optional;
  * capability's trust_rule_ref before any command is sent"). {@code empty}
  * means no trust rule is registered for this ref -- {@link
  * HostKeyVerifier} treats that as a definite rejection (fail-closed,
- * AGENTS.md "Check Point" note: "the adapter never defaults to accept-any
- * or trust-on-first-use"), never as "skip verification."
+ * never accept-any), never as "skip verification" -- unless the resolver
+ * explicitly allows trust on first use for that endpoint (PO-approved), in
+ * which case the first key is recorded and accepted only if recording it
+ * succeeded.
  */
 public interface TrustRuleResolver {
 
@@ -28,6 +30,12 @@ public interface TrustRuleResolver {
         return false;
     }
 
-    default void recordTrustOnFirstUse(String host, int port, String algorithm, String fingerprint) {
+    /**
+     * Records the first-use key. Returns {@code true} only when the key is now
+     * durably recorded; {@code false} (default: nothing recorded) makes the
+     * verifier refuse the connection.
+     */
+    default boolean recordTrustOnFirstUse(String host, int port, String algorithm, String fingerprint) {
+        return false;
     }
 }
