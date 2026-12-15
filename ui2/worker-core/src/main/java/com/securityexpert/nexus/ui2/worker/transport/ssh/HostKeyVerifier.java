@@ -5,15 +5,24 @@ import java.util.Optional;
 /**
  * Pure host-key trust decision (contract §5, AC-10, test 11). Deliberately
  * independent of JSch/any real socket -- the property this class embodies
- * ("never accept-any, never trust-on-first-use, always a definite
- * yes/no") is provable without a network connection, which is exactly
+ * ("never accept-any, always a definite yes/no") is provable without a
+ * network connection. Trust on first use is PO-approved behaviour and stays:
+ * when the resolver allows it for the endpoint and no key is recorded yet,
+ * the presented key is recorded and accepted -- but only if recording it
+ * succeeded (PO 2026-12-15, M-03). A first-use key that could not be recorded
+ * is refused ({@link Decision#ENROLLMENT_FAILED}), because accepting it would
+ * make every later connection first use again. That is exactly
  * what {@code SshExecTrustRuleRejectsUntrustedHostKeyTest}'s non-container
  * half proves; the container-hosted-endpoint half (an actual TCP
  * handshake against an untrusted key) is the disabled placeholder.
  */
 public final class HostKeyVerifier {
 
-    public enum Decision { MATCH, MISMATCH, MISSING }
+    /**
+     * {@code ENROLLMENT_FAILED}: first use was allowed but the key could not be
+     * recorded; the connection is refused and nothing is marked trusted.
+     */
+    public enum Decision { MATCH, MISMATCH, MISSING, ENROLLMENT_FAILED }
 
     private final TrustRuleResolver trustRuleResolver;
 
@@ -22,10 +31,11 @@ public final class HostKeyVerifier {
     }
 
     /**
-     * @return {@code true} only when a trust rule is registered for {@code
-     *         trustRuleRef} AND the presented fingerprint matches it
-     *         exactly. Never {@code true} for an unregistered rule, and
-     *         never a partial/case-insensitive match.
+     * @return {@code true} only when the decision is {@code MATCH}: a recorded
+     *         key equals the presented fingerprint exactly (never partial or
+     *         case-insensitive), or first use was allowed and the key was
+     *         recorded. Never {@code true} for an unregistered rule when first
+     *         use is not allowed, or when recording the first-use key failed.
      */
     public boolean isTrusted(String ref, String host, int port, String algorithm, String presentedFingerprint) {
         return verify(ref, host, port, algorithm, presentedFingerprint) == Decision.MATCH;
@@ -40,8 +50,13 @@ public final class HostKeyVerifier {
             return expected.get().equals(presentedFingerprint) ? Decision.MATCH : Decision.MISMATCH;
         }
         if (trustRuleResolver.allowTrustOnFirstUse(ref, host, port)) {
-            trustRuleResolver.recordTrustOnFirstUse(host, port, algorithm, presentedFingerprint);
-            return Decision.MATCH;
+            boolean recorded;
+            try {
+                recorded = trustRuleResolver.recordTrustOnFirstUse(host, port, algorithm, presentedFingerprint);
+            } catch (RuntimeException e) {
+                recorded = false;
+            }
+            return recorded ? Decision.MATCH : Decision.ENROLLMENT_FAILED;
         }
         return Decision.MISSING;
     }

@@ -1263,6 +1263,7 @@ public final class SshExecTransport implements DeviceTransport {
                     trustFailure[0] = switch (decision) {
                         case MATCH -> null;
                         case MISSING -> "TRUST_ENTRY_MISSING";
+                        case ENROLLMENT_FAILED -> "TRUST_ENROLLMENT_FAILED";
                         case MISMATCH -> "host_key_mismatch: " + presented;
                     };
                     if (decision == HostKeyVerifier.Decision.MISMATCH) {
@@ -1285,9 +1286,9 @@ public final class SshExecTransport implements DeviceTransport {
 
             @Override
             public void add(HostKey hostkey, UserInfo userinfo) {
-                // Never trust-on-first-use: adding an unverified key to the
-                // repository is exactly the behavior AGENTS.md's "Check
-                // Point" note forbids -- deliberately a no-op.
+                // JSch never adds a key itself: first-use enrollment, where the PO
+                // allows it, goes through HostKeyVerifier and the trust resolver
+                // (and is refused if it cannot be recorded) -- deliberately a no-op.
             }
 
             @Override

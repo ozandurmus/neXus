@@ -75,13 +75,17 @@ public final class PersistedManagementEndpointTrustResolver implements TrustRule
     }
 
     @Override
-    public void recordTrustOnFirstUse(String host, int port, String algorithm, String fingerprint) {
-        if (allowTofu) {
-            try {
-                repository.enroll(host, port, algorithm, fingerprint, "system_auto_enroll", java.time.Instant.now(), false);
-            } catch (RuntimeException ignored) {
-                // If already enrolled concurrently or transaction rolled back, ignore
-            }
+    public boolean recordTrustOnFirstUse(String host, int port, String algorithm, String fingerprint) {
+        if (!allowTofu) {
+            return false;
+        }
+        try {
+            // false: an entry already exists (a concurrent enrollment won) -- this key is not what was recorded.
+            return repository.enroll(host, port, algorithm, fingerprint, "system_auto_enroll",
+                    java.time.Instant.now(), false);
+        } catch (RuntimeException e) {
+            // Not recorded: the caller refuses the connection rather than accepting an unrecorded key.
+            return false;
         }
     }
 }

@@ -85,6 +85,46 @@ class PersistedManagementEndpointTrustResolverTest {
     }
 
     @Test
+    void failedFirstUseEnrollmentRefusesTheConnectionAndMarksNothingTrusted() throws Exception {
+        for (boolean throwing : new boolean[] {true, false}) {
+            Store store = new Store() {
+                @Override
+                public boolean enroll(String a, int p, String k, String f, String actor, Instant at, boolean re) {
+                    if (throwing) throw new IllegalStateException("store down");
+                    return false;
+                }
+            };
+            store.fingerprint = null;
+            var resolver = new PersistedManagementEndpointTrustResolver(store, ref -> Optional.empty(), true);
+            var verifier = new HostKeyVerifier(resolver);
+            String ref = PersistedManagementEndpointTrustResolver.scopeRef(HOST, PORT);
+            assertEquals(HostKeyVerifier.Decision.ENROLLMENT_FAILED, verifier.verify(ref, HOST, PORT, ALGORITHM, FINGERPRINT));
+            assertFalse(verifier.isTrusted(ref, HOST, PORT, ALGORITHM, FINGERPRINT));
+            assertNull(store.fingerprint);
+
+            var transport = new SshExecTransport(c -> { throw new AssertionError("credentials reached"); }, resolver);
+            var method = SshExecTransport.class.getDeclaredMethod("trustedOnlyRepository", String.class,
+                    ConnectionTarget.class, String[].class, boolean[].class);
+            method.setAccessible(true);
+            String[] failure = {null};
+            boolean[] trusted = {true};
+            var hook = (HostKeyRepository) method.invoke(transport, ref, new ConnectionTarget(HOST, HOST, PORT), failure, trusted);
+            assertEquals(HostKeyRepository.NOT_INCLUDED, hook.check(HOST, KEY));
+            assertEquals("TRUST_ENROLLMENT_FAILED", failure[0]);
+            assertFalse(trusted[0]);
+        }
+    }
+
+    @Test
+    void recordedKeyMatchIsAcceptedAndChangedKeyIsRefusedWithTofuOn() {
+        Store store = new Store();
+        var verifier = new HostKeyVerifier(new PersistedManagementEndpointTrustResolver(store, ref -> Optional.empty(), true));
+        String ref = PersistedManagementEndpointTrustResolver.scopeRef(HOST, PORT);
+        assertEquals(HostKeyVerifier.Decision.MATCH, verifier.verify(ref, HOST, PORT, ALGORITHM, FINGERPRINT));
+        assertEquals(HostKeyVerifier.Decision.MISMATCH, verifier.verify(ref, HOST, PORT, ALGORITHM, "0".repeat(64)));
+    }
+
+    @Test
     void keyExchangeHookRejectsRotationAndUnauthorizedAlgorithmWithoutTofu() throws Exception {
         Store store = new Store();
         var transport = new SshExecTransport(ref -> { throw new AssertionError("credentials reached"); },
