@@ -364,3 +364,5 @@ Also record once, as plain facts: the deployed build/image digest or release tag
 at `AUTOMATED_VALIDATED` and opens a follow-up item for that finding. Automated validation (including the CLI
 conformance test pinning this checklist) never replaces real-environment evidence, and recording the result table is
 evidence for — never by itself — the Product Owner's decision to advance to `REAL_ENV_VALIDATED`.
+
+**Result (2026-12-15):** S2 run recorded in `docs/design/POLICY_INSIGHTS_S2_REAL_ENV_RESULT_2026_12_15.md` (PO accepted; Tufin cross-check).
