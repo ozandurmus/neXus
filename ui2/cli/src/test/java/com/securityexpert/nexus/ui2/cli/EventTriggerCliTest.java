@@ -107,6 +107,35 @@ class EventTriggerCliTest {
     }
 
     @Test
+    void theStatusVerbPrintsEachSourcesOutcomeWindowAsTheServerSendsIt(@TempDir Path home) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] out = ("{\"sources\":[{\"sourceRef\":\"cp-src-1\",\"outcomeWindow\":{\"days\":7,\"measured\":true,"
+                    + "\"newestHourCounted\":\"2026-12-12T10:00:00Z\",\"counts\":{\"ACCEPTED\":0,\"NOT_ALLOWLISTED\":9}}},"
+                    + "{\"sourceRef\":\"cp-src-2\",\"outcomeWindow\":null}]}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            assertEquals(0, cli.run(new String[] {"event-trigger-status"}));
+        } finally {
+            System.setOut(original);
+            server.stop(0);
+        }
+        String printed = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(printed.contains("\"outcomeWindow\":{\"days\":7"), printed);
+        assertTrue(printed.contains("\"NOT_ALLOWLISTED\":9"), printed);
+        assertTrue(printed.contains("\"outcomeWindow\":null"), "not measured stays null, never zeros: " + printed);
+    }
+
+    @Test
     void aMalformedCommandIsRefusedBeforeAnyCall(@TempDir Path home) throws Exception {
         List<String> calls = new CopyOnWriteArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

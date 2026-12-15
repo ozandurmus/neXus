@@ -558,6 +558,15 @@
       "priority": "P1",
       "target": "docs/design/DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 5.1",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__source_frame_outcomes",
+      "category": "policy",
+      "title": "Event trigger Sources: per-source outcome counts of the lookback in words, and identity problems degrade a source",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7.1",
+      "note": ""
     }
   ]
 }

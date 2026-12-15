@@ -335,6 +335,9 @@ public final class EventTriggerStatusService {
         }
     }
 
+    /** The degraded sentence of a source whose lookback holds an identity problem and no dropped or lost frame. */
+    static final String IDENTITY_ONLY_FRAMES = "Frames that did not match the enrolled vendor or could not be evaluated";
+
     private SourceRow toSourceRow(SourceStatus status, Instant now, boolean masked, EffectiveLivenessWindows windows,
             EffectiveDegradedLookback lookback) {
         String liveness = EventSourceLiveness.derive(status, now, windows.windows());
@@ -351,7 +354,9 @@ public final class EventTriggerStatusService {
                 status.durable() == null ? null : status.durable().eventsStored24h(),
                 toScope(status.durable()),
                 withLookbackNote(
-                        EventSourceLiveness.windowNote(status, now, windows.windows(), windows.settingUnreadable()), liveness, lookback));
+                        EventSourceLiveness.windowNote(status, now, windows.windows(), windows.settingUnreadable()), liveness, lookback,
+                        status.outcomeWindow()),
+                status.outcomeWindow());
     }
 
     /**
@@ -359,11 +364,15 @@ public final class EventTriggerStatusService {
      * counter retention cut it or the shipped number is in use because the setting could not be read; any other state keeps its
      * window note.
      */
-    private static String withLookbackNote(String windowNote, String liveness, EffectiveDegradedLookback lookback) {
+    private static String withLookbackNote(
+            String windowNote, String liveness, EffectiveDegradedLookback lookback, EventTriggerStatusSource.OutcomeWindow outcomeWindow) {
         if (!"DEGRADED".equals(liveness)) {
             return windowNote;
         }
-        StringBuilder note = new StringBuilder("Dropped or unmatched frames in the last ").append(lookback.days())
+        // A source degraded by an identity problem alone says so; any dropped or lost frame keeps the general sentence.
+        String frames = outcomeWindow != null && outcomeWindow.identityOnly()
+                ? IDENTITY_ONLY_FRAMES : "Dropped or unmatched frames";
+        StringBuilder note = new StringBuilder(frames).append(" in the last ").append(lookback.days())
                 .append(lookback.days() == 1 ? " day" : " days");
         if (lookback.limitedByRetention()) {
             note.append("; ").append(EffectiveDegradedLookback.LIMITED_BY_RETENTION_NOTE);

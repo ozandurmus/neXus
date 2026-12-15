@@ -702,6 +702,17 @@ that cannot be read falls back to 7 and says "default in use (setting unreadable
 `degradedLast7d` (compatibility; only the number is live). The wire-speed shedder keeps its own compiled 7 days: it is not on the
 status read path.
 
+**Note 2026-12-14: per-source outcome window of the lookback; `IDENTITY_PROBLEM` is `VENDOR_MISMATCH` or `NOT_EVALUABLE`; `AMBIGUOUS` has no
+receiver outcome.** Each Sources row carries `outcomeWindow`: the stored hourly counters of the whole `DEGRADED` lookback summed per closed
+receiver outcome word (section 4.7; they survive a pod restart), `days`, `measured` (true only when a flush heartbeat was stored in the
+lookback, so a 0 is a counted 0) and `newestHourCounted` (the age of the evidence; the newest hour can be short by the last flush interval,
+30 seconds). `null` = not measured (no counter store, or it could not be read), never zeros. The screen turns it into one sentence per source
+from closed words only ("N events recorded", "frames arrived but none became an event: most were ...", "no frame counted in the last N days",
+"Not measured") plus the non-zero words as chips with a plain sentence each; no frame, address or free text is shown or stored. The
+`IDENTITY_PROBLEM` input of the `DEGRADED` row is now fed: a stored or in-memory `VENDOR_MISMATCH` or `NOT_EVALUABLE` count above 0 in the
+lookback degrades the source, and a source degraded by identity alone says "frames that did not match the enrolled vendor or could not be
+evaluated". `AMBIGUOUS` has no receiver outcome, so it is not an input. `EventSourceLivenessClassifier` is unchanged.
+
 ### 7.2 Change-event activity & collection freshness (per Domain / DG / device, informational)
 
 - **Last change event at** (`device_event_time` as sent + Overwatch `received_at`) and **policy collected at** (with

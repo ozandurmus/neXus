@@ -458,4 +458,22 @@ class EventTriggerStatusServiceTest {
         var row = withLookback(source, () -> EffectiveDegradedLookback.of(14, 90, false)).status(false).sources().get(0);
         assertThat(row.livenessWindowNote()).isEqualTo("No heartbeat for 20 min, window 15 min");
     }
+
+    @Test
+    void theOutcomeWindowPassesThroughAndTheMaskedViewCarriesTheSameCounts() {
+        EventTriggerStatusSource.OutcomeWindow window = new EventTriggerStatusSource.OutcomeWindow(
+                14, Map.of("ACCEPTED", 0L, "NOT_ALLOWLISTED", 9L), true, NOW.minus(Duration.ofHours(1)));
+        SourceStatus withWindow = new SourceStatus("src-1", "checkpoint", Transport.UDP_LEGACY, null, null, false, null,
+                ExporterHealth.NOT_MONITORED, null, null, null, null, null, "UDP", window);
+        SourceStatus without = new SourceStatus("src-2", "checkpoint", Transport.UDP_LEGACY, null, null, false, null,
+                ExporterHealth.NOT_MONITORED, null, null, null, null, null, "UDP");
+        var open = service(() -> ALL_ON, fake(List.of(withWindow, without), List.of(), Optional.empty())).status(false);
+        var masked = service(() -> ALL_ON, fake(List.of(withWindow, without), List.of(), Optional.empty())).status(true);
+        assertThat(open.sources().stream().filter(r -> r.sourceRef().equals("src-1")).findFirst().orElseThrow().outcomeWindow())
+                .isEqualTo(window);
+        assertThat(open.sources().stream().filter(r -> r.sourceRef().equals("src-2")).findFirst().orElseThrow().outcomeWindow())
+                .as("not measured stays null, never zeros").isNull();
+        assertThat(masked.sources().stream().map(EventTriggerStatusResponse.SourceRow::outcomeWindow).filter(w -> w != null).toList())
+                .containsExactly(window);
+    }
 }
