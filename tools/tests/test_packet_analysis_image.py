@@ -362,3 +362,11 @@ def test_build_script_builds_the_analysis_image_from_the_main_digest_before_the_
     # The deploy observer watches the main build pods only; the analysis build Job is named apart from them.
     assert not pa.NAME.startswith("ui2-image-build-")
     assert 'export NEXUS_BUILD_PACKET_ANALYSIS_IMAGE="$PA_BUILD"' in observer
+
+
+def test_the_build_passes_the_proxy_to_run_steps_even_though_template_build_args_are_dropped():
+    template = ["--context=dir:///workspace", "--build-arg=HTTP_PROXY", "--build-arg=EXTRA=1"]
+    args = pa.builder_args(template, COMMIT, MAIN)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
+        assert args.count("--build-arg=" + name) == 1, name
+    assert "--build-arg=EXTRA=1" not in args
