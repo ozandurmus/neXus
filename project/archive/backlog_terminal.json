@@ -531,6 +531,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md section 4 step S3 and section 6 D3",
       "note": ""
+    },
+    {
+      "id": "security_review_1215__decision_record",
+      "category": "engineering",
+      "title": "Record PO 2026-12-15 security review decisions and bring the Mythos review onto main",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/MYTHOS_SECURITY_REVIEW_2026_12_15_TRIAGE.md",
+      "note": ""
     }
   ]
 }
