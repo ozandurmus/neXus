@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "path_analysis_phase_b__tufin_parity_plan": "java_feature",
     "security_review_1215__ssh_enrollment_fail_closed": "java_debt",
     "security_review_1215__credential_transit_edges": "java_debt",
     "security_review_1215__script_credential_store_design": "java_feature",

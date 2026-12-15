@@ -612,6 +612,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "path_analysis_phase_b__tufin_parity_plan",
+      "category": "UI 2.0 (Java product line)",
+      "title": "Path analysis Tufin parity plan (DRAFT): onboard F5, Nexus and ACI, Tufin as validation oracle",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md",
+      "note": ""
     }
   ]
 }
