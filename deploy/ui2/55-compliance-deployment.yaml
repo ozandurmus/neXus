@@ -36,6 +36,8 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
+      # M-09 (2026-12-15): this pod does not call the Kubernetes API, so it carries no service-account token.
+      automountServiceAccountToken: false
       priorityClassName: ui2-core
       tolerations:
         - key: "node.kubernetes.io/disk-pressure"

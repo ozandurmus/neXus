@@ -562,4 +562,86 @@ class GateChainTest {
         assertTrue(outcome instanceof GateOutcome.Proceed, "with the posture off, a seeded password blocks nothing");
     }
 
+    private GateOutcome roleBindingCreate(GateChain chain, String cookie, Optional<String> csrf, Optional<String> origin) {
+        return chain.evaluate(new GateRequest("POST", Optional.of(cookie), csrf, origin,
+                ActionRegistry.ROLE_BINDING_CREATE, Optional.empty()), NOW);
+    }
+
+    private GateChain chainWithSession(String cookie, String publicOrigin) {
+        FakeSessionRepository sessions = new FakeSessionRepository();
+        sessions.put(activeSession(SessionHasher.hash(cookie)));
+        return newChain(sessions, new FakeRoleBindingRepository(), new FakeAuthzDecisionRepository())
+                .withPublicOrigin(publicOrigin);
+    }
+
+    @Test
+    void csrfTokenIsComparedInConstantTimeAndOnlyAnExactTokenPasses() {
+        assertTrue(GateChain.constantTimeEquals("csrf-secret", "csrf-secret"));
+        assertTrue(!GateChain.constantTimeEquals("csrf-secreT", "csrf-secret"));
+        assertTrue(!GateChain.constantTimeEquals("csrf-secre", "csrf-secret"));
+        assertTrue(!GateChain.constantTimeEquals("csrf-secret-longer", "csrf-secret"));
+        assertTrue(!GateChain.constantTimeEquals("", "csrf-secret"));
+        assertTrue(!GateChain.constantTimeEquals(null, "csrf-secret"));
+        assertTrue(!GateChain.constantTimeEquals("csrf-secret", null));
+
+        GateChain chain = chainWithSession("csrf-cookie", null);
+        Optional<String> origin = Optional.of("https://ui2.example.com");
+        // The right token passes E1 (this action is then refused at E4: no binding), a wrong or absent one stops at E1.
+        assertEquals("E4", ((GateOutcome.Refused) roleBindingCreate(chain, "csrf-cookie", Optional.of("csrf-secret"), origin)).gate());
+        for (Optional<String> bad : List.of(Optional.of("csrf-secreT"), Optional.of("csrf"), Optional.of(""), Optional.<String>empty())) {
+            assertEquals("E1", ((GateOutcome.Refused) roleBindingCreate(chain, "csrf-cookie", bad, origin)).gate());
+        }
+    }
+
+    @Test
+    void withoutAConfiguredPublicOriginAnyPresentOriginIsStillEnoughAndAnAbsentOneIsRefused() {
+        GateChain chain = chainWithSession("origin-cookie-a", "  ");
+        assertEquals("E4", ((GateOutcome.Refused) roleBindingCreate(chain, "origin-cookie-a", Optional.of("csrf-secret"),
+                Optional.of("https://elsewhere.example.net"))).gate());
+        assertEquals("E1", ((GateOutcome.Refused) roleBindingCreate(chain, "origin-cookie-a", Optional.of("csrf-secret"),
+                Optional.empty())).gate());
+    }
+
+    @Test
+    void aConfiguredPublicOriginMustMatchTheOriginHeaderOnAStateChangingRequest() {
+        GateChain chain = chainWithSession("origin-cookie-b", "HTTPS://UI2.Example.com:443/");
+        Optional<String> csrf = Optional.of("csrf-secret");
+        // Equal after normalization (case, default port, trailing slash): E1 passes, E4 then refuses for lack of a binding.
+        for (String same : List.of("https://ui2.example.com", "https://UI2.EXAMPLE.COM", "https://ui2.example.com:443",
+                "https://ui2.example.com/")) {
+            assertEquals("E4", ((GateOutcome.Refused) roleBindingCreate(chain, "origin-cookie-b", csrf, Optional.of(same))).gate(), same);
+        }
+        for (String other : List.of("https://elsewhere.example.net", "http://ui2.example.com", "https://ui2.example.com:8443",
+                "https://ui2.example.com.evil.example.net", "https://evil.example.net/https://ui2.example.com",
+                "https://ui2.example.com/path", "null", "", "ui2.example.com")) {
+            GateOutcome outcome = roleBindingCreate(chain, "origin-cookie-b", csrf, Optional.of(other));
+            assertEquals("E1", ((GateOutcome.Refused) outcome).gate(), other);
+            assertEquals("SESSION_INVALID", ((GateOutcome.Refused) outcome).body().get("error"), other);
+        }
+        assertEquals("E1", ((GateOutcome.Refused) roleBindingCreate(chain, "origin-cookie-b", csrf, Optional.empty())).gate());
+    }
+
+    @Test
+    void aReadRequestIsNotHeldToTheOriginMatch() {
+        GateChain chain = chainWithSession("origin-cookie-c", "https://ui2.example.com");
+        GateOutcome outcome = chain.evaluate(new GateRequest("GET", Optional.of("origin-cookie-c"), Optional.empty(),
+                Optional.of("https://elsewhere.example.net"), ActionRegistry.SESSION_REVOKE, Optional.empty()), NOW);
+        assertTrue(outcome instanceof GateOutcome.Refused);
+        assertEquals("E4", ((GateOutcome.Refused) outcome).gate());
+    }
+
+    @Test
+    void aPublicOriginThatIsNotABareOriginIsAConfigurationError() {
+        GateChain chain = chainWithSession("origin-cookie-d", null);
+        for (String bad : List.of("ui2.example.com", "https://ui2.example.com/console", "ftp://ui2.example.com",
+                "https://user@ui2.example.com", "https://ui2.example.com?x=1")) {
+            try {
+                chain.withPublicOrigin(bad);
+                throw new AssertionError("accepted: " + bad);
+            } catch (IllegalArgumentException expected) {
+                // fail fast at start-up rather than refusing every write later
+            }
+        }
+    }
+
 }

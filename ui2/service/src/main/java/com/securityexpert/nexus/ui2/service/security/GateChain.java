@@ -71,6 +71,56 @@ public final class GateChain {
 
     private volatile java.util.function.BiPredicate<LocalCredentialRecord, Instant> passwordExpiry = (record, now) -> false;
 
+    /** The normalized public origin ({@code scheme://host[:port]}), or {@code null} when none is configured (Origin presence only). */
+    private volatile String publicOrigin;
+
+    /**
+     * Optional (M-10, 2026-12-15): the origin the console is served from. When set, a state-changing request whose
+     * {@code Origin} header is not this origin is refused at E1. Blank leaves the earlier behaviour (a present Origin is enough),
+     * so a deployment that has not named its origin is unchanged. A value that is not a bare origin is a configuration error.
+     */
+    public GateChain withPublicOrigin(String origin) {
+        if (origin == null || origin.isBlank()) {
+            this.publicOrigin = null;
+            return this;
+        }
+        String normalized = normalizeOrigin(origin);
+        if (normalized == null) {
+            throw new IllegalArgumentException("ui2.security.public-origin must be a bare origin: scheme://host[:port]");
+        }
+        this.publicOrigin = normalized;
+        return this;
+    }
+
+    /** Constant-time comparison of two secrets (the digests are compared, so unequal lengths leak nothing either). */
+    static boolean constantTimeEquals(String presented, String expected) {
+        if (presented == null || expected == null) return false;
+        return java.security.MessageDigest.isEqual(
+                presented.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                expected.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /**
+     * {@code scheme://host[:port]} in lower case with the scheme's default port dropped, or {@code null} for anything that is
+     * not a bare http(s) origin (a path, query, fragment, user info, a missing host, the literal {@code null} origin).
+     */
+    static String normalizeOrigin(String value) {
+        if (value == null) return null;
+        try {
+            java.net.URI uri = new java.net.URI(value.strip());
+            String scheme = uri.getScheme() == null ? null : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+            if (!"http".equals(scheme) && !"https".equals(scheme)) return null;
+            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null) return null;
+            String path = uri.getRawPath();
+            if (path != null && !path.isEmpty() && !"/".equals(path)) return null;
+            int port = uri.getPort();
+            boolean defaultPort = port == -1 || ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
+            return scheme + "://" + uri.getHost().toLowerCase(java.util.Locale.ROOT) + (defaultPort ? "" : ":" + port);
+        } catch (java.net.URISyntaxException e) {
+            return null;
+        }
+    }
+
     /** Optional: an over-age password (configurable policy) is held to the same must-change gate; default never. */
     public GateChain withPasswordExpiry(java.util.function.BiPredicate<LocalCredentialRecord, Instant> expiry) {
         this.passwordExpiry = java.util.Objects.requireNonNull(expiry, "expiry");
@@ -110,11 +160,16 @@ public final class GateChain {
             return refuse("MACHINE", 403, "MACHINE_SESSION_READ_ONLY", "machine session attempted a write");
         }
         if (request.isStateChanging()) {
-            if (request.csrfHeader().isEmpty() || !request.csrfHeader().get().equals(session.csrfSecret())) {
+            if (request.csrfHeader().isEmpty() || !constantTimeEquals(request.csrfHeader().get(), session.csrfSecret())) {
                 return refuse("E1", 401, "SESSION_INVALID", "CSRF token missing or mismatched");
             }
             if (request.origin().isEmpty()) {
                 return refuse("E1", 401, "SESSION_INVALID", "request origin missing on a state-changing method");
+            }
+            // M-10 (2026-12-15): when the deployment names its public origin, the presented Origin must be exactly it.
+            String expectedOrigin = publicOrigin;
+            if (expectedOrigin != null && !expectedOrigin.equals(normalizeOrigin(request.origin().get()))) {
+                return refuse("E1", 401, "SESSION_INVALID", "request origin does not match the configured public origin");
             }
         }
         // The idle window is minutes long; writing last-seen on every request (several per screen) was

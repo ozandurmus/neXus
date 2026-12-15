@@ -2,7 +2,7 @@ package com.securityexpert.nexus.ui2.service.security;
 
 import java.time.Instant;
 import java.time.Duration;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
@@ -11,8 +11,18 @@ import java.util.HexFormat;
 /** C3 source/identity admission before LDAP. Exact opaque submitted identity, no normalization. */
 public final class LoginAttemptThrottle {
     private record Window(Instant expires, int used) { }
-    private final Map<String, Window> sources = new HashMap<>();
-    private final Map<String, Window> identities = new HashMap<>();
+    /** Tracked entries per map. Insertion order is creation order, and a window's expiry is fixed at creation. */
+    static final int DEFAULT_MAX_ENTRIES = 10000;
+    private final int maxEntries;
+    private final Map<String, Window> sources = new LinkedHashMap<>();
+    private final Map<String, Window> identities = new LinkedHashMap<>();
+
+    public LoginAttemptThrottle() { this(DEFAULT_MAX_ENTRIES); }
+
+    LoginAttemptThrottle(int maxEntries) {
+        if (maxEntries < 1) throw new IllegalArgumentException("maxEntries");
+        this.maxEntries = maxEntries;
+    }
 
     public synchronized boolean admit(String source, String identity, Instant now) {
         sources.values().removeIf(window -> !now.isBefore(window.expires()));
@@ -21,11 +31,25 @@ public final class LoginAttemptThrottle {
         String identityKey = key(identity);
         Window s = sources.getOrDefault(sourceKey, new Window(now.plusSeconds(60), 0));
         Window i = identities.getOrDefault(identityKey, new Window(now.plusSeconds(300), 0));
-        if (s.used() >= 10 || i.used() >= 5 || sources.size() >= 10000 || identities.size() >= 10000) return false;
+        if (s.used() >= 10 || i.used() >= 5) return false;
+        // M-13 (2026-12-15): at the cap the oldest tracked entries make room for a new one; the table full of other sources'
+        // entries used to refuse every login, which let a flood from many sources lock everyone out.
+        makeRoom(sources, sourceKey);
+        makeRoom(identities, identityKey);
         sources.put(sourceKey, new Window(s.expires(), s.used() + 1));
         // Reserve before the call, so simultaneous binds cannot exceed the failed-attempt ceiling.
         identities.put(identityKey, new Window(i.expires(), i.used() + 1));
         return true;
+    }
+
+    /** A key not yet tracked evicts the oldest entry when the map is full; a tracked key keeps its place. */
+    private void makeRoom(Map<String, Window> map, String key) {
+        if (map.containsKey(key)) return;
+        var oldest = map.keySet().iterator();
+        while (map.size() >= maxEntries && oldest.hasNext()) {
+            oldest.next();
+            oldest.remove();
+        }
     }
 
     public synchronized void succeeded(String identity) {
