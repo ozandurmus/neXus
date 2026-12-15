@@ -425,6 +425,81 @@ class DatabaseRoleGrantMatrixIntegrationTest {
         assertEquals(List.of(), violations);
     }
 
+    /**
+     * PO 2026-12-15 (Mythos M-02): {@code ui2_packet_analysis} is the pod's own login. It holds exactly what the
+     * packet-analysis pod's code path reads and writes (module heartbeat and pool statistics, job claim and step
+     * attempts, runtime task lease for the retention pruner, the five packet_analysis_* tables, pseudonym mint and
+     * lookup, provenance append, gate and event-trigger settings) and nothing else: any table or view added to this
+     * list is a decision to review, not a side effect of a later migration.
+     */
+    @Test
+    void packetAnalysisLoginHoldsExactlyItsCodePathGrantsAndNothingElse() throws SQLException {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("event_trigger_settings", "S");
+        expected.put("gate_registry", "S");
+        expected.put("job_step_attempt", "SIU");
+        expected.put("job_steps", "SIU");
+        expected.put("jobs", "SU");
+        expected.put("module_runtime_control", "S");
+        expected.put("packet_analysis_capture", "SUD");
+        expected.put("packet_analysis_case", "SUD");
+        expected.put("packet_analysis_host_telemetry", "SUD");
+        expected.put("packet_analysis_ledger", "SI");
+        expected.put("packet_analysis_run", "SUD");
+        expected.put("provenance_records", "SI");
+        expected.put("pseudonym_registry", "SI");
+        expected.put("runtime_instance_heartbeat", "SIU");
+        expected.put("runtime_task_lease", "SIUD");
+        expected.put("v_active_pseudonym_lookup", "S");
+        Map<String, String> actual = new LinkedHashMap<>();
+        List<String> relations = new ArrayList<>();
+        try (Connection admin = fixture.adminDatabaseConnection(); Statement statement = admin.createStatement()) {
+            try (ResultSet rows = statement.executeQuery("SELECT c.relname FROM pg_class c JOIN pg_namespace n "
+                    + "ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm') "
+                    + "ORDER BY c.relname")) {
+                while (rows.next()) {
+                    relations.add(rows.getString(1));
+                }
+            }
+            for (String relation : relations) {
+                StringBuilder letters = new StringBuilder();
+                for (String[] privilege : new String[][] {{"SELECT", "S"}, {"INSERT", "I"}, {"UPDATE", "U"},
+                        {"DELETE", "D"}, {"TRUNCATE", "T"}, {"REFERENCES", "R"}, {"TRIGGER", "G"}}) {
+                    if (has(statement, "ui2_packet_analysis", relation, privilege[0])) {
+                        letters.append(privilege[1]);
+                    }
+                }
+                if (letters.length() > 0) {
+                    actual.put(relation, letters.toString());
+                }
+            }
+            for (String forbidden : List.of("sessions", "local_credentials", "local_password_history",
+                    "local_break_glass_event", "role_bindings", "rbac_roles", "rbac_role_permissions", "credentials",
+                    "credential_references", "device_secret_reference", "secrets_metadata", "devices", "endpoints",
+                    "audit_log", "audit_redaction_policy", "flyway_schema_history")) {
+                assertFalse(actual.containsKey(forbidden), "ui2_packet_analysis must not reach " + forbidden);
+            }
+            // Sequences: none directly (task leases use ui2_next_task_lease_epoch(), V261).
+            try (ResultSet rows = statement.executeQuery("SELECT c.relname FROM pg_class c JOIN pg_namespace n "
+                    + "ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'S' ORDER BY c.relname")) {
+                List<String> sequences = new ArrayList<>();
+                while (rows.next()) {
+                    sequences.add(rows.getString(1));
+                }
+                for (String sequence : sequences) {
+                    for (String privilege : List.of("USAGE", "SELECT", "UPDATE")) {
+                        assertFalse(scalarBoolean(statement, "SELECT has_sequence_privilege('ui2_packet_analysis', 'public."
+                                + sequence + "', '" + privilege + "')"), "ui2_packet_analysis holds " + privilege + " on " + sequence);
+                    }
+                }
+            }
+            assertTrue(scalarBoolean(statement,
+                    "SELECT has_function_privilege('ui2_packet_analysis', 'public.ui2_next_task_lease_epoch()', 'EXECUTE')"));
+        }
+        assertEquals(expected, actual, "ui2_packet_analysis grants (table or view -> privileges) changed; review the pod's "
+                + "code path, then update this list and docs/design/DATABASE_ROLES_AND_DATA_OWNERSHIP_DESIGN_2026_11_14.md");
+    }
+
     @Test
     void sequencesFunctionsAndColumnGrantsFollowTheMatrix() throws SQLException {
         try (Connection admin = fixture.adminDatabaseConnection(); Statement statement = admin.createStatement()) {

@@ -65,6 +65,8 @@ def test_first_release_applies_the_claim_and_manifest_and_keeps_ownership(monkey
     events = []
     def run(*args, input=None, timeout=660):
         events.append((args, input))
+        if 'secret' in args:
+            return deploy.PACKET_ANALYSIS_DB_SECRET
         if args[:5] == ('kubectl', '-n', 'ui2', 'get', 'deployment') and 'ui2-packet-analysis' in args:
             return ''
         if 'pods' in args:
@@ -91,6 +93,8 @@ def test_first_release_does_not_wait_for_its_own_new_pod_to_stop(monkeypatch):
     events = []
     def run(*args, input=None, timeout=660):
         events.append((args, input))
+        if 'secret' in args:
+            return deploy.PACKET_ANALYSIS_DB_SECRET
         if args[:5] == ('kubectl', '-n', 'ui2', 'get', 'deployment') and 'ui2-packet-analysis' in args:
             return ''
         if 'pods' in args:
@@ -110,6 +114,8 @@ def test_a_failed_release_never_resets_the_module_to_general(monkeypatch):
     events = []
     def run(*args, input=None, timeout=660):
         events.append(args)
+        if 'secret' in args:
+            return deploy.PACKET_ANALYSIS_DB_SECRET
         if 'get' in args and 'deployment' in args:
             return json.dumps({'spec': {'template': {'spec': {'containers': [{'image': OLD}]}}}})
         if 'pods' in args:
@@ -131,6 +137,8 @@ def existing_deployment_cluster(monkeypatch, differs=True):
     events, queries, diffs = [], [], []
     def run(*args, input=None, timeout=660):
         events.append((args, input))
+        if 'secret' in args:
+            return deploy.PACKET_ANALYSIS_DB_SECRET
         if args[:5] == ('kubectl', '-n', 'ui2', 'get', 'deployment') and 'ui2-packet-analysis' in args:
             return json.dumps({'spec': {'template': {'spec': {'containers': [{'image': OLD}]}}}})
         if 'pods' in args:
@@ -371,3 +379,130 @@ def test_default_ship_targets_include_the_analysis_worker_last():
         targets = re.search(pattern, (ROOT / path).read_text(), re.M)[1].split()
         assert deploy.validate_targets(" ".join(targets)) == targets
         assert targets[-1] == 'packet-analysis', path
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# PO 2026-12-15 (Mythos M-02): its own database login, and the database ingress policy applied by the deploy
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def awaiting_secret_cluster(monkeypatch, deployment=True):
+    """A cluster without Secret ui2-db-packet-analysis; records every kubectl call and drain query."""
+    events, queries = [], []
+    def run(*args, input=None, timeout=660):
+        events.append((args, input))
+        if 'secret' in args:
+            return ''
+        if args[:5] == ('kubectl', '-n', 'ui2', 'get', 'deployment') and 'ui2-packet-analysis' in args:
+            if not deployment:
+                return ''
+            return OLD if 'jsonpath={.spec.template.spec.containers[0].image}' in args else json.dumps(
+                {'spec': {'template': {'spec': {'containers': [{'image': OLD}]}}}})
+        return ''
+    monkeypatch.setattr(deploy, 'run', run)
+    monkeypatch.setattr(deploy, 'kubectl_diff', lambda manifest: events.append((('diff',), manifest)) or True)
+    monkeypatch.setattr(deploy, 'query', lambda sql: queries.append(sql) or 't')
+    monkeypatch.setattr(deploy, 'module_e2e', lambda commit=None: events.append((('e2e',), None)))
+    return events, queries
+
+
+@pytest.mark.parametrize('deployment', [True, False])
+def test_without_its_login_secret_the_release_leaves_the_analysis_pod_alone(monkeypatch, capsys, deployment):
+    events, queries = awaiting_secret_cluster(monkeypatch, deployment)
+    result = deploy.replace('packet-analysis', IMAGE, 'synthetic-snapshot', 20)
+    assert result['unchanged'] is True and result['module'] == 'packet-analysis'
+    assert result['old_digest'] == (OLD.rsplit('@', 1)[1] if deployment else None)
+    assert not queries, 'no drain, no ownership change'
+    calls = [args for args, _ in events]
+    assert not any('apply' in args or 'set' in args or 'rollout' in args for args in calls)
+    assert not any(args == ('diff',) for args in calls) and ('e2e',) not in calls
+    out = capsys.readouterr().out
+    assert 'Secret ui2-db-packet-analysis not present yet' in out and 'README-packet-analysis-db-login.md' in out
+
+
+def test_a_rollback_never_waits_for_the_login_secret(monkeypatch):
+    events, queries, diffs = existing_deployment_cluster(monkeypatch)
+    seen = []
+    base = deploy.run
+    monkeypatch.setattr(deploy, 'run', lambda *a, **kw: seen.append(a) or ('' if 'secret' in a else base(*a, **kw)))
+    deploy.replace('packet-analysis', PREVIOUS, 'synthetic-snapshot', 20, rollback=True)
+    assert not any('secret' in args for args in seen), 'the recorded image is restored whatever the Secret'
+    assert any(args[-1] == 'packet-analysis=' + PREVIOUS for args, _ in events if 'set' in args)
+
+
+def test_the_committed_manifest_names_the_secret_the_release_waits_for():
+    manifest = deploy.render_packet_analysis(IMAGE)
+    assert 'secretName: ' + deploy.PACKET_ANALYSIS_DB_SECRET + '\n' in manifest
+    assert 'secretName: ui2-db\n' not in manifest
+
+
+DATABASE_POLICY = (ROOT / deploy.DATABASE_POLICY_MANIFEST).read_text()
+
+
+def pod(name, component, url=True, phase='Running', part_of='nexus-ui2'):
+    env = [{'name': 'UI2_DB_URL', 'value': 'jdbc:postgresql://$(UI2_DB_HOST):5432/ui2'}] if url else []
+    return {'metadata': {'name': name, 'labels': {'app.kubernetes.io/part-of': part_of, 'app.kubernetes.io/component': component}},
+            'status': {'phase': phase}, 'spec': {'containers': [{'env': env}]}}
+
+
+def test_the_policy_lists_every_database_client_the_manifests_declare():
+    admitted = deploy.database_policy_components(DATABASE_POLICY)
+    assert admitted == {'service', 'worker', 'backup', 'policy', 'packet-analysis', 'script-runner', 'migration'}
+    live = [pod('a', c) for c in sorted(admitted)] + [pod('db', 'database', url=False), pod('cfg', 'configuration', url=False),
+            pod('job', 'e2e', url=False), pod('done', 'unknown', phase='Succeeded')]
+    assert deploy.database_clients_not_admitted(DATABASE_POLICY, json.dumps({'items': live})) == []
+
+
+def init_container_client():
+    """A pod whose only PostgreSQL URL is in an init container (a Flyway-style bootstrap)."""
+    stranger = pod('init-only', 'inventory', url=False)
+    stranger['spec'] = {'containers': [{'env': []}], 'initContainers': [{'env': [
+        {'name': 'FLYWAY_URL', 'value': 'jdbc:postgresql://192.0.2.10:5432/ui2'}]}]}
+    return stranger
+
+
+@pytest.mark.parametrize('stranger', [pod('new-client', 'inventory'), pod('look-alike', 'service', part_of='other'),
+                                      init_container_client()])
+def test_a_database_client_missing_from_the_policy_stops_the_release_before_it_is_applied(monkeypatch, stranger):
+    calls = []
+    def run(*args, input=None, timeout=660):
+        calls.append(args)
+        return json.dumps({'items': [pod('ok', 'service'), stranger]}) if 'pods' in args else 'statefulset.apps/ui2-db'
+    monkeypatch.setattr(deploy, 'run', run)
+    with pytest.raises(deploy.Blocked, match='not on its allow list: ' + stranger['metadata']['name']):
+        deploy.ensure_database_policy()
+    assert not any('apply' in args for args in calls)
+
+
+def test_the_policy_is_applied_once_per_release_and_never_for_an_external_database(monkeypatch, capsys):
+    calls = []
+    def run(*args, input=None, timeout=660):
+        calls.append((args, input))
+        if 'statefulset' in args:
+            return 'statefulset.apps/ui2-db'
+        return json.dumps({'items': [pod(c, c) for c in ('service', 'worker', 'packet-analysis')]}) if 'pods' in args else ''
+    monkeypatch.setattr(deploy, 'run', run)
+    deploy.ensure_database_policy()
+    (applied,) = [payload for args, payload in calls if 'apply' in args]
+    assert applied == DATABASE_POLICY and 'name: ui2-db-ingress' in applied
+    assert 'database ingress policy: applied' in capsys.readouterr().out
+    calls.clear()
+    monkeypatch.setattr(deploy, 'run', lambda *args, input=None, timeout=660: calls.append(args) or '')
+    deploy.ensure_database_policy()
+    assert not any('apply' in args for args in calls) and 'not applied' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('flag,rollback,applied', [(True, False, True), (False, False, False), (True, True, False)])
+def test_main_applies_the_policy_only_when_asked_and_never_for_a_rollback(monkeypatch, tmp_path, capsys, flag, rollback, applied):
+    seen = []
+    monkeypatch.setattr(deploy, 'ensure_database_policy', lambda: seen.append('policy'))
+    argv = ['--targets', 'service', '--image', MAIN] + (['--database-policy'] if flag else []) + (['--rollback'] if rollback else [])
+    replaced, code, _ = run_main(monkeypatch, tmp_path, argv, capsys)
+    assert code == 0 and replaced
+    assert (seen == ['policy']) is applied
+
+
+def test_the_build_script_asks_for_the_policy_on_every_rollout():
+    source = (ROOT / 'deploy/ui2-image-build/run_build.sh').read_text()
+    line = next(l for l in source.splitlines() if 'module_deploy.py" --targets' in l)
+    assert '--database-policy' in line

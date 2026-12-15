@@ -572,7 +572,7 @@ def test_packet_analysis_worker_is_low_priority_bounded_and_isolated():
     assert volumes["packet-analysis-data"]["persistentVolumeClaim"]["claimName"] == "ui2-packet-analysis-data"
     # No device credential, no credential-store or artefact-store key, no recovery volume.
     secret_names = {(volume.get("secret") or {}).get("secretName") for volume in spec["volumes"]}
-    assert secret_names - {None} == {"ui2-db"}
+    assert secret_names - {None} == {"ui2-db-packet-analysis"}, "its own database login, never the shared ui2-db"
     assert all((volume.get("persistentVolumeClaim") or {}).get("claimName") != "ui2-artefact-store" for volume in spec["volumes"])
     policy, = [doc for doc in documents if doc["kind"] == "NetworkPolicy"]
     ports = {port["port"] for rule in policy["spec"]["egress"] for port in rule.get("ports", [])}
@@ -1681,14 +1681,67 @@ def test_no_worker_deployment_mounts_or_references_migrate_credentials():
             assert "UI2_DB_MIGRATE_PASSWORD_FILE" not in env_names, f"{owner}: must not expose UI2_DB_MIGRATE_PASSWORD_FILE"
         for volume in spec.get("volumes") or []:
             secret = volume.get("secret")
-            if not secret or secret.get("secretName") != "ui2-db":
+            if not secret or secret.get("secretName") not in DATABASE_LOGIN_ITEMS:
                 continue
-            items = secret.get("items")
-            assert items == [
-                {"key": "app-user", "path": "app-user"},
-                {"key": "app-password", "path": "app-password"},
-            ], f"{owner}: db-credentials volume must project only app-user and app-password via items"
+            assert secret.get("items") == DATABASE_LOGIN_ITEMS[secret["secretName"]], (
+                f"{owner}: db-credentials volume must project only app-user and app-password via items")
     assert seen == worker_deployments
+
+
+# The shared login Secret keeps app-user/app-password; a module's own login Secret (DATABASE_ROLES design section 3.1)
+# carries user/password and is projected to the same two file names the pod reads.
+DATABASE_LOGIN_ITEMS = {
+    "ui2-db": [{"key": "app-user", "path": "app-user"}, {"key": "app-password", "path": "app-password"}],
+    "ui2-db-packet-analysis": [{"key": "user", "path": "app-user"}, {"key": "password", "path": "app-password"}],
+}
+
+
+def test_packet_analysis_uses_its_own_database_login_and_nobody_else_mounts_it():
+    """PO 2026-12-15 (Mythos M-02): the analysis pod no longer shares ui2_app / ui2_migrate with service and worker."""
+    owners = {}
+    for _, owner, spec in _pod_specs():
+        names = {(v.get("secret") or {}).get("secretName") for v in spec.get("volumes") or []}
+        for container in spec.get("containers") or []:
+            for entry in container.get("env") or []:
+                ref = (entry.get("valueFrom") or {}).get("secretKeyRef")
+                if ref:
+                    names.add(ref["name"])
+        owners[owner] = names - {None}
+    mine = owners["Deployment/ui2-packet-analysis"]
+    assert mine == {"ui2-db-packet-analysis"}, "no ui2-db (ui2_app, ui2_migrate) and no store key"
+    assert [owner for owner, names in owners.items() if "ui2-db-packet-analysis" in names] == ["Deployment/ui2-packet-analysis"]
+    pod = next(spec for _, owner, spec in _pod_specs() if owner == "Deployment/ui2-packet-analysis")
+    volume, = [v for v in pod["volumes"] if (v.get("secret") or {}).get("secretName") == "ui2-db-packet-analysis"]
+    assert volume["name"] == "db-credentials" and volume["secret"]["items"] == DATABASE_LOGIN_ITEMS["ui2-db-packet-analysis"]
+    container, = pod["containers"]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert env["UI2_DB_APP_USER_FILE"] == "/run/secrets/ui2-db/app-user"
+    assert env["UI2_DB_APP_PASSWORD_FILE"] == "/run/secrets/ui2-db/app-password"
+    assert not [n for n in env if "MIGRATE" in n]
+    mount, = [m for m in container["volumeMounts"] if m["name"] == "db-credentials"]
+    assert mount["mountPath"] == "/run/secrets/ui2-db" and mount["readOnly"] is True
+    # The contract is written down but never as a Secret object: a declared empty Secret would look present to the release.
+    assert not [doc for doc in _all_docs() if doc.get("kind") == "Secret" and doc["metadata"]["name"] == "ui2-db-packet-analysis"]
+    assert "ui2-db-packet-analysis" in (MANIFEST_DIR / "20-secret.yaml").read_text(encoding="utf-8")
+
+
+def test_the_deploy_applies_the_database_ingress_policy_and_its_readme_says_how_the_login_is_made():
+    """PO 2026-12-15: 46-database-networkpolicy.yaml was applied by hand; run_build.sh now passes --database-policy to
+    module_deploy.py, which applies exactly this file. The README holds the manual HOST-A steps, with no password."""
+    sys.path.insert(0, str(REPO_ROOT / "tools" / "delivery"))
+    import module_deploy
+    assert module_deploy.DATABASE_POLICY_MANIFEST == "deploy/ui2/46-database-networkpolicy.yaml"
+    assert (REPO_ROOT / module_deploy.DATABASE_POLICY_MANIFEST).is_file()
+    build = (REPO_ROOT / "deploy/ui2-image-build/run_build.sh").read_text(encoding="utf-8")
+    invocation = build[build.index('module_deploy.py" --targets'):]
+    assert "--database-policy" in invocation.split("\n", 1)[0]
+    admitted = module_deploy.database_policy_components((MANIFEST_DIR / "46-database-networkpolicy.yaml").read_text(encoding="utf-8"))
+    assert admitted == {"service", "worker", "backup", "policy", "packet-analysis", "script-runner", "migration"}
+    readme = (MANIFEST_DIR / "README-packet-analysis-db-login.md").read_text(encoding="utf-8")
+    for needle in ("packet_analysis_db_login.py db-login", "ui2-db-packet-analysis", "ui2_packet_analysis",
+                   "46-database-networkpolicy.yaml", "kubectl -n ui2 delete networkpolicy ui2-db-ingress"):
+        assert needle in readme, needle
+    assert not re.search(r"(?i)password\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{12,}", readme)
 
 
 

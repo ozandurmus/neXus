@@ -823,7 +823,8 @@
     "log_detection_engine_design_open_questions__silent_day_coverage": "java_feature",
     "log_detection_engine_design_open_questions__timeline_card_names": "java_feature",
     "log_detection_engine_design_open_questions__history_days_chip": "java_feature",
-    "log_detection_engine_design_open_questions__collection_outcomes_card": "java_feature"
+    "log_detection_engine_design_open_questions__collection_outcomes_card": "java_feature",
+    "security_review_1215__packet_analysis_db_login": "java_debt"
   },
   "converted_lessons": [
     {

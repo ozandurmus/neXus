@@ -455,8 +455,24 @@ def preview_references(value, rename=None):
             preview_references(item, rename)
 
 
+# Production Secrets that hold one module's own database login (keys user, password; DATABASE_ROLES design section 3.1).
+# The preview database is a copy of the cluster with the shared ui2_app login, so a preview workload reads the preview's
+# own ui2-db Secret instead; the production login Secret is never copied into a preview namespace.
+MODULE_DB_SECRETS = frozenset({"ui2-db-packet-analysis"})
+PREVIEW_DB_ITEMS = [dict(key="app-user", path="app-user"), dict(key="app-password", path="app-password")]
+
+
+def use_preview_database_login(spec):
+    for volume in spec.get("volumes", []):
+        secret = volume.get("secret")
+        if secret and secret.get("secretName") in MODULE_DB_SECRETS:
+            secret["secretName"] = "ui2-db"
+            secret["items"] = copy.deepcopy(PREVIEW_DB_ITEMS)
+
+
 def pod_spec(template):
     spec = copy.deepcopy(template["spec"]["template"]["spec"])
+    use_preview_database_login(spec)
     for key in ("priorityClassName", "tolerations", "serviceAccountName"):
         spec.pop(key, None)
     if PREVIEW_PRIORITY:
@@ -1501,7 +1517,7 @@ def setup_workload(template, image, db_ip, endpoints):
     required.update(e["valueFrom"]["secretKeyRef"]["name"] for c in source_spec["containers"] for e in c.get("env", [])
                     if "secretKeyRef" in e.get("valueFrom", {}) and not e["valueFrom"]["secretKeyRef"].get("optional"))
     deployment = workload_manifest(template, image, db_ip, endpoints)
-    for name in sorted(names - {"ui2-db"}):
+    for name in sorted(names - {"ui2-db"} - MODULE_DB_SECRETS):
         # A secret that every reference marks optional may legitimately not exist yet (the advisory fetch token is
         # created by the host setup after the first ship); the pod starts without it, so the preview must too.
         if name not in required and not k("ui2", "get", "secret", name, "--ignore-not-found", "-o", "name").strip():

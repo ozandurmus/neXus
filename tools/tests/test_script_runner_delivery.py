@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/delivery"))
 import module_deploy as deploy  # noqa: E402
 import script_runner_db_login as login  # noqa: E402
+import packet_analysis_db_login as pa_login  # noqa: E402
 
 SERVICE = "registry.kube-system.svc.cluster.local/nexus-ui2-service@sha256:" + "a" * 64
 EXEC = "registry.kube-system.svc.cluster.local/nexus-ui2-service@sha256:" + "b" * 64
@@ -137,6 +138,40 @@ def test_db_login_sends_secrets_on_stdin_only():
     doc = json.loads(calls[0][1])
     assert base64.b64decode(doc["data"]["sha256"]).decode() == hashlib.sha256(token.encode()).hexdigest()
     assert token not in " ".join(calls[0][0])
+
+
+def test_packet_analysis_db_login_sends_secrets_on_stdin_only_and_names_its_own_role_and_secret():
+    """PO 2026-12-15 (Mythos M-02): same pattern as the broker's login, for ui2_packet_analysis / ui2-db-packet-analysis."""
+    calls = []
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def runner(args, input=None, **kw):
+        calls.append((args, input))
+        return Result()
+
+    password = "pw-" + "p" * 30
+    assert pa_login.db_login(runner=runner, password=password) == ["ui2-db-packet-analysis", "role ui2_packet_analysis"]
+    for args, _ in calls:
+        assert password not in " ".join(args), "never on a command line"
+    assert calls[0][0][:7] == ["kubectl", "-n", "ui2", "exec", "-i", "ui2-db-0", "--"] and "postgres" in calls[0][0]
+    sql = calls[0][1]
+    assert "ALTER ROLE ui2_packet_analysis LOGIN PASSWORD 'SCRAM-SHA-256$" in sql and password not in sql
+    assert "CONNECTION LIMIT 8;" in sql and "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" in sql
+    assert "to_regprocedure('ui2_apply_module_role_grants(text)') IS NOT NULL" in sql
+    assert "ui2_script_runner" not in sql and "ui2_migrate" not in sql and "ROLE ui2_app " not in sql
+    assert sql.count("ALTER ROLE") == 1 and sql.count("CREATE ROLE") == 1, "this role only; the other module roles are not touched"
+    secret = json.loads(calls[1][1])
+    assert secret["metadata"]["name"] == "ui2-db-packet-analysis" == pa_login.DB_SECRET == deploy.PACKET_ANALYSIS_DB_SECRET
+    assert secret["metadata"]["labels"]["app.kubernetes.io/component"] == "packet-analysis"
+    assert set(secret["data"]) == {"user", "password"}
+    assert base64.b64decode(secret["data"]["user"]).decode() == "ui2_packet_analysis"
+    assert base64.b64decode(secret["data"]["password"]).decode() == password
+    with pytest.raises(ValueError):
+        pa_login.role_sql("not-a-verifier")
 
 
 def test_first_ship_defers_broker_deployment_until_broker_secrets_exist(monkeypatch):

@@ -291,7 +291,9 @@ SNAPSHOT_ID=$(printf '%s\n' "$RELEASE_SNAPSHOT" | python3 -c 'import json,sys; p
 if [ -z "$NEXUS_DEPLOY_TARGETS" ]; then
   echo "No deployment targets left after dropping packet-analysis; nothing to roll out."
 else
-  python3 "$REPO/tools/delivery/module_deploy.py" --targets "$NEXUS_DEPLOY_TARGETS" \
+  # --database-policy: the in-cluster database's ingress policy (deploy/ui2/46-database-networkpolicy.yaml) is applied with
+  # every rollout, after a check that no live database client is missing from its allow list (PO 2026-12-15, Mythos M-02).
+  python3 "$REPO/tools/delivery/module_deploy.py" --targets "$NEXUS_DEPLOY_TARGETS" --database-policy \
     --image "registry.kube-system.svc.cluster.local/nexus-ui2-service@$IMAGE_DIGEST" \
     ${PA_IMAGE:+--packet-analysis-image "$PA_IMAGE"} \
     ${SX_IMAGE:+--script-exec-image "$SX_IMAGE"} \

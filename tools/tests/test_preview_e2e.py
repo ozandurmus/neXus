@@ -853,6 +853,24 @@ def test_worker_setup_uses_candidate_preview_services_and_waits_for_readiness(mo
         assert endpoints[worker["services"][0]["metadata"]["name"]] == "http://192.0.2.30:" + str(worker["ports"][0])
 
 
+def test_a_module_database_login_secret_is_never_copied_into_a_preview(monkeypatch):
+    """PO 2026-12-15 (Mythos M-02): the analysis pod mounts its own production login Secret; the preview database is a
+    copy that knows only the shared login, so the preview pod reads the preview's own ui2-db Secret instead."""
+    copied, objects = [], []
+    monkeypatch.setattr(preview, "load", local_load)
+    monkeypatch.setattr(preview, "copy_secret", copied.append)
+    monkeypatch.setattr(preview, "create", lambda ns, obj: objects.append(obj))
+    monkeypatch.setattr(preview, "k", lambda *a, **kw: json.dumps(dict(spec=dict(clusterIP="192.0.2.30"))))
+    worker = next(w for w in preview.worker_templates(ROOT) if w["component"] == "packet-analysis")
+    source = copy.deepcopy(worker["deployment"])
+    preview.setup_workload(worker["deployment"], IMAGE, "192.0.2.10", ENDPOINTS)
+    assert not [name for name in copied if name.startswith("ui2-db")]
+    volume = next(v for v in objects[-1]["spec"]["template"]["spec"]["volumes"] if v["name"] == "db-credentials")
+    assert volume["secret"]["secretName"] == preview.preview_name("ui2-db")
+    assert volume["secret"]["items"] == [{"key": "app-user", "path": "app-user"}, {"key": "app-password", "path": "app-password"}]
+    assert worker["deployment"] == source, "the production template is not modified"
+
+
 def test_service_copies_only_required_keys_and_has_namespace_only_service(monkeypatch):
     objects, copied = [], []
     monkeypatch.setattr(preview, "load", local_load)
