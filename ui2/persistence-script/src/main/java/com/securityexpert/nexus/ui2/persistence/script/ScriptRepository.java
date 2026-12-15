@@ -68,6 +68,14 @@ public interface ScriptRepository {
         return Optional.empty();
     }
 
+    /**
+     * The actor (a gate actor fingerprint) who last set the script's schedule (V393), or empty when the script has no
+     * schedule or no recorded owner. A scheduled run is held to the script_run rule for this actor at dispatch.
+     */
+    default Optional<String> findScheduleActor(String scriptId) {
+        return Optional.empty();
+    }
+
     default Optional<ScriptRunRecord> admitRun(
             String jobId,
             String scriptId,

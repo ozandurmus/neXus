@@ -43,6 +43,9 @@ public final class JooqRbacRoleRepository implements RbacRoleRepository {
         if (tokenString.endsWith("policy_engineer")) {
             return List.of("Policy");
         }
+        if (tokenString.endsWith("script_executor")) {
+            return List.of("Operations");
+        }
         return List.of();
     }
 

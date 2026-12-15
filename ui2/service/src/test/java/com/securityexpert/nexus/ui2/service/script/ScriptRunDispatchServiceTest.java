@@ -84,6 +84,13 @@ class ScriptRunDispatchServiceTest {
         int lastStderrBytes = -1;
         boolean lastStdoutTruncated;
         boolean lastStderrTruncated;
+        /** The actor who set the script's schedule (V393); empty = none recorded. */
+        Optional<String> scheduleActor = Optional.empty();
+
+        @Override
+        public Optional<String> findScheduleActor(String scriptId) {
+            return scheduleActor;
+        }
 
         private boolean open() {
             return "REQUESTED".equals(runState) || "RUNNING".equals(runState);
@@ -283,6 +290,97 @@ class ScriptRunDispatchServiceTest {
         assertEquals("SCRIPT_RUN_LEASE_MISMATCH",
                 ((ScriptRunDispatchService.StartOutcome.Refused) dispatch.start(JOB, 5L)).code());
         verify(sessions, never()).createActive(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    /** The run row of {@link #JOB} as a scheduled slot. */
+    private static ScriptRunRecord scheduledRun(String runAs) {
+        return new ScriptRunRecord(JOB, "script-1", 2, "REQUESTED", Optional.empty(), "SCHEDULED", Optional.of(NOW),
+                runAs, "system:script_scheduler", NOW, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), 0, 0, false, false, Optional.empty(), Optional.empty(), null, Optional.empty(),
+                Optional.empty(), Optional.empty(), List.of("192.0.2.10:443"), List.of(), List.of(), Optional.empty(),
+                Optional.empty());
+    }
+
+    /** The roles an actor holds, as the route gate's evaluator answers for the {@code script_run} token set. */
+    private static com.securityexpert.nexus.ui2.service.security.RbacEvaluator holding(java.util.Set<String> roles) {
+        var rbac = mock(com.securityexpert.nexus.ui2.service.security.RbacEvaluator.class);
+        var permitted = new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
+                com.securityexpert.nexus.ui2.platform.AuthzOutcome.PERMITTED, Optional.empty(), Optional.empty(), Optional.empty());
+        var denied = new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
+                com.securityexpert.nexus.ui2.platform.AuthzOutcome.DENIED, Optional.empty(), Optional.empty(), Optional.empty());
+        org.mockito.Mockito.when(rbac.evaluateAny(anyString(), org.mockito.ArgumentMatchers.anySet(), any()))
+                .thenAnswer(call -> ((java.util.Set<?>) call.getArgument(1)).stream().anyMatch(roles::contains)
+                        ? permitted : denied);
+        return rbac;
+    }
+
+    @Test
+    void aScheduledRunStartsForAScheduleOwnerWhoHoldsTheScriptExecutePermission() throws Exception {
+        ArtefactStore store = store();
+        Repo repo = repo(store, List.of(), List.of(), RoleToken.OPERATOR);
+        repo.run = scheduledRun(RoleToken.OPERATOR);
+        repo.scheduleActor = Optional.of("owner-1");
+        ScriptRunDispatchService dispatch = new ScriptRunDispatchService(repo, credentials(Map.of()),
+                mock(SessionRepository.class), store, Clock.fixed(NOW, ZoneOffset.UTC));
+        dispatch.useRunAuthority(com.securityexpert.nexus.ui2.service.boot.ScriptExecutionConfiguration.runAuthority(
+                new com.securityexpert.nexus.ui2.service.security.ActionRegistry(), holding(java.util.Set.of(RoleToken.SCRIPT_EXECUTOR))));
+        assertInstanceOf(ScriptRunDispatchService.StartOutcome.Started.class, dispatch.start(JOB, 5L));
+    }
+
+    @Test
+    void aScheduledRunIsRefusedWithAReasonOnceTheScheduleOwnerLosesThePermission() throws Exception {
+        ArtefactStore store = store();
+        Repo repo = repo(store, List.of(), List.of(), RoleToken.OPERATOR);
+        repo.run = scheduledRun(RoleToken.OPERATOR);
+        repo.scheduleActor = Optional.of("owner-1");
+        SessionRepository sessions = mock(SessionRepository.class);
+        ScriptRunDispatchService dispatch = new ScriptRunDispatchService(repo, credentials(Map.of()), sessions, store,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        java.util.Set<String> held = new java.util.HashSet<>(java.util.Set.of(RoleToken.SCRIPT_EXECUTOR));
+        var registry = new com.securityexpert.nexus.ui2.service.security.ActionRegistry();
+        // The owner's roles change between the schedule being set and the run starting: the evaluator reads them live.
+        dispatch.useRunAuthority(com.securityexpert.nexus.ui2.service.boot.ScriptExecutionConfiguration.runAuthority(registry, holding(held)));
+
+        held.clear();
+        held.add(RoleToken.OPERATOR);
+        var refused = assertInstanceOf(ScriptRunDispatchService.StartOutcome.Refused.class, dispatch.start(JOB, 5L));
+        assertEquals("SCRIPT_RUN_PERMISSION_REVOKED", refused.code(), "operator alone no longer runs a schedule");
+        assertEquals(409, refused.status());
+        assertEquals("REQUESTED", repo.runState, "nothing was dispatched");
+        verify(sessions, never()).createActive(any(), any(), any(), any(), any(), any(), any());
+
+        held.add(RoleToken.SECURITY_ADMIN);
+        assertInstanceOf(ScriptRunDispatchService.StartOutcome.Started.class, dispatch.start(JOB, 5L));
+    }
+
+    @Test
+    void aScheduledRunWithoutARecordedOwnerOrAnUnreadableDecisionIsRefused() throws Exception {
+        ArtefactStore store = store();
+        Repo repo = repo(store, List.of(), List.of(), RoleToken.OPERATOR);
+        repo.run = scheduledRun(RoleToken.OPERATOR);
+        ScriptRunDispatchService dispatch = new ScriptRunDispatchService(repo, credentials(Map.of()),
+                mock(SessionRepository.class), store, Clock.fixed(NOW, ZoneOffset.UTC));
+        dispatch.useRunAuthority((actor, now) -> true);
+        assertEquals("SCRIPT_RUN_PERMISSION_REVOKED",
+                ((ScriptRunDispatchService.StartOutcome.Refused) dispatch.start(JOB, 5L)).code(), "no owner on record");
+
+        repo.scheduleActor = Optional.of("owner-1");
+        dispatch.useRunAuthority((actor, now) -> {
+            throw new IllegalStateException("directory unreachable");
+        });
+        assertEquals("SCRIPT_RUN_PERMISSION_REVOKED",
+                ((ScriptRunDispatchService.StartOutcome.Refused) dispatch.start(JOB, 5L)).code(), "fail closed");
+    }
+
+    @Test
+    void aManualRunIsNotHeldToTheScheduleOwnersPermission() throws Exception {
+        ArtefactStore store = store();
+        Repo repo = repo(store, List.of(), List.of(), RoleToken.OPERATOR);
+        ScriptRunDispatchService dispatch = new ScriptRunDispatchService(repo, credentials(Map.of()),
+                mock(SessionRepository.class), store, Clock.fixed(NOW, ZoneOffset.UTC));
+        dispatch.useRunAuthority((actor, now) -> false);
+        assertInstanceOf(ScriptRunDispatchService.StartOutcome.Started.class, dispatch.start(JOB, 5L),
+                "a manual run passed the route gate for its caller; only a scheduled run has no caller to ask");
     }
 
     @Test

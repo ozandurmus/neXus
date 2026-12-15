@@ -232,11 +232,17 @@ class ScriptSchedulerAndRunServiceTest {
         var routeGate = com.securityexpert.nexus.ui2.service.security.SecurityWebMvcConfig.routeGate(
                 gateChain, null, null);
 
-        // 1. Active per-run operator session is permitted on operator action (POST /api/v2/scripts/script-1/run)
-        // and open read (GET /devices)
+        // 1. Active per-run operator session is permitted on an operator action (GET /api/v2/scripts/runs/run-1/output)
+        // and open read (GET /devices); it is refused on POST /api/v2/scripts/script-1/run since PO 2026-12-15 (Mythos
+        // M-01): running a script needs script_executor or security_admin, so a running script cannot start another one.
         assertTrue(routeGate.decide(
-                authedRequest("POST", "/api/v2/scripts/script-1/run", rawCookie, csrf),
+                authedRequest("GET", "/api/v2/scripts/runs/run-1/output", rawCookie, csrf),
                 false).permitted());
+        var runVerdict = routeGate.decide(
+                authedRequest("POST", "/api/v2/scripts/script-1/run", rawCookie, csrf),
+                false);
+        assertFalse(runVerdict.permitted());
+        assertEquals(403, runVerdict.status());
         assertTrue(routeGate.decide(
                 authedRequest("GET", "/devices", rawCookie, csrf),
                 false).permitted());

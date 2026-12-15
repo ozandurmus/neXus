@@ -439,13 +439,20 @@ class ScriptExecutionContractPinsTest {
                 "secadmin");
         var v2Details = assertInstanceOf(Outcome.Ok.class, v2Outcome).details();
         assertEquals(2, v2Details.script().currentVersion());
+        // PO 2026-12-15 (Mythos M-01): an access_token assignment is also a clear-text credential (kind, never the value).
         assertEquals(List.of(
+                new ScriptSecretFinding(3, ScriptCredentialPatterns.KIND_ASSIGNMENT),
                 new ScriptSecretFinding(3, ScriptSecretScanner.RULE_CREDENTIAL_LITERAL),
                 new ScriptSecretFinding(4, ScriptSecretScanner.RULE_PRIVATE_KEY_MATERIAL)),
                 v2Details.versions().get(0).secretFindings());
-        assertEquals(1, v2Details.warnings().size());
+        assertEquals(2, v2Details.warnings().size());
         assertFalse(v2Details.warnings().get(0).contains(v2Secret));
         assertTrue(v2Details.warnings().get(0).contains("credential_refs"));
+        assertEquals(ScriptCredentialPatterns.WARNING, v2Details.warnings().get(1));
+        assertFalse(v2Details.warnings().get(1).contains(v2Secret));
+        assertTrue(ScriptCredentialPatterns.containsCredentials(v2Details.versions().get(0).secretFindings()));
+        // The clean version above carries neither a finding nor the credential warning.
+        assertFalse(ScriptCredentialPatterns.containsCredentials(cleanDetails.versions().get(0).secretFindings()));
 
         // Binary scan finds embedded credential assignment without UTF-8 failure.
         String binSecret = runtimeSecret("scanBin");
@@ -1174,8 +1181,7 @@ class ScriptExecutionContractPinsTest {
                 "every script reader also reads the job log");
         assertEquals(ActionRegistry.OPERATIONS_READ_ROLES, scriptRead.requiredRoleTokens());
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN), scriptWrite.requiredRoleTokens());
-        assertEquals(Set.of(RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN),
-                scriptRun.requiredRoleTokens());
+        assertEquals(Set.of(RoleToken.SCRIPT_EXECUTOR, RoleToken.SECURITY_ADMIN), scriptRun.requiredRoleTokens());
         assertEquals(Set.of(RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN),
                 scriptOutputRead.requiredRoleTokens());
     }

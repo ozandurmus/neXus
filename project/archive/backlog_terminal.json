@@ -596,6 +596,15 @@
       "note": ""
     },
     {
+      "id": "security_review_1215__script_executor_permission",
+      "category": "engineering",
+      "title": "Script Executor permission and credential-in-script warning",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-01",
+      "note": ""
+    },
+    {
       "id": "security_review_1215__hardening_batch",
       "category": "engineering",
       "title": "Security hardening batch M-08 M-09 M-10 M-12 M-13 M-14",

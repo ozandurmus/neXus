@@ -31,6 +31,9 @@ const START_REFUSAL_SENTENCES: Readonly<Record<string, string>> = {
   // start: a credential reference declared by the script version could not be resolved; refused before any pod exists.
   SCRIPT_CREDENTIAL_UNRESOLVED:
     "A credential reference declared by this script version could not be resolved, so the service refused this start attempt before dispatch",
+  // start: a scheduled run is held to the script_run rule for the person who set the schedule; refused before any pod exists.
+  SCRIPT_RUN_PERMISSION_REVOKED:
+    "The service refused this scheduled run because the person who set the schedule no longer holds the Script Executor permission (or it could not be confirmed)",
   // leaseRefusal: the job is not executing under this worker's lease and epoch (or an older epoch tried to close it).
   SCRIPT_RUN_LEASE_MISMATCH: "The service refused the start because the worker's lease on this run did not match the run's current lease",
   // leaseRefusal: the run is neither requested nor running any more.
@@ -85,6 +88,7 @@ const PRE_DISPATCH_ATTEMPT_REFUSALS: Readonly<Record<string, string>> = {
   STORE_UNAVAILABLE: "the artefact store is not available",
   SCRIPT_BODY_UNAVAILABLE: "the stored script body could not be read",
   SCRIPT_CREDENTIAL_UNRESOLVED: "a declared credential reference could not be resolved",
+  SCRIPT_RUN_PERMISSION_REVOKED: "the person who set the schedule no longer holds the Script Executor permission",
 };
 
 /**

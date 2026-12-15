@@ -1574,6 +1574,10 @@ export interface ScriptSummary {
   readonly sha256: string | null;
   readonly size_bytes: number;
   readonly secret_findings: ScriptSecretFindings;
+  /** PO 2026-12-15 (Mythos M-01): the current version holds a user name or password in clear text (the value is never sent). */
+  readonly contains_credentials?: boolean;
+  /** The pattern kinds that matched (closed words such as CREDENTIAL_ASSIGNMENT); never a value or a line of the script. */
+  readonly credential_pattern_kinds?: readonly string[];
   readonly enabled: boolean;
   readonly schedule: string | null;
   readonly next_five_fires: readonly string[];

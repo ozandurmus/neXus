@@ -121,6 +121,19 @@ public final class ScriptRunDispatchService {
     private final ArtefactStore artefactStore;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
+    private volatile ScriptRunAuthority runAuthority;
+
+    /** Refusal code of a scheduled run whose schedule owner no longer holds the script_run permission (or cannot be confirmed). */
+    public static final String PERMISSION_REVOKED_CODE = "SCRIPT_RUN_PERMISSION_REVOKED";
+    static final String TRIGGER_SCHEDULED = "SCHEDULED";
+
+    /**
+     * Wires the run-permission check of a scheduled run (PO 2026-12-15, Mythos M-01). The production configuration always
+     * sets it; without it (unit rigs only) no scheduled-run permission check is made.
+     */
+    public void useRunAuthority(ScriptRunAuthority authority) {
+        this.runAuthority = authority;
+    }
 
     public ScriptRunDispatchService(
             ScriptRepository repository,
@@ -176,6 +189,23 @@ public final class ScriptRunDispatchService {
         ScriptRunRecord run = runOpt.get();
         if (!ScriptExecutionJob.isAllowedRunAs(run.runAs())) {
             return new StartOutcome.Refused(409, "SCRIPT_RUN_AS_NOT_ALLOWED");
+        }
+        // A scheduled run has no caller: it runs for the actor who set the schedule, and only while that actor still holds the
+        // script_run permission. Fail closed: no recorded owner, or an answer that is not a clear yes, refuses the start; the
+        // broker records START_REFUSED:SCRIPT_RUN_PERMISSION_REVOKED on the run, so the reason is on the run record.
+        ScriptRunAuthority authority = runAuthority;
+        if (authority != null && TRIGGER_SCHEDULED.equals(run.triggerKind())) {
+            Optional<String> scheduleActor = repository.findScheduleActor(run.scriptId());
+            boolean permitted;
+            try {
+                permitted = scheduleActor.isPresent() && authority.permits(scheduleActor.get(), clock.instant());
+            } catch (RuntimeException e) {
+                permitted = false;
+            }
+            if (!permitted) {
+                LOG.log(Level.WARNING, "script_scheduled_run_refused: job_id={0} reason=schedule_owner_not_permitted", jobId);
+                return new StartOutcome.Refused(409, PERMISSION_REVOKED_CODE);
+            }
         }
         Optional<ScriptRecord> scriptOpt = repository.findById(run.scriptId());
         Optional<ScriptVersionRecord> versionOpt = repository.findVersion(run.scriptId(), run.version());

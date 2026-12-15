@@ -97,6 +97,10 @@ function notifyLabel(mode: string | null | undefined, mailOnFailureOnly?: boolea
   return mailOnFailureOnly && notifySendsMail(mode) ? `${label}; mail on failure only` : label;
 }
 
+/** The sentence the server adds to a script's warnings when its current version holds a user name or password in clear text. */
+const CLEAR_TEXT_CREDENTIAL_WARNING =
+  "This script contains a user name or password in clear text; a script credential store is planned.";
+
 function ScriptWarningsCard({
   script,
   title,
@@ -115,9 +119,12 @@ function ScriptWarningsCard({
   const serverWarnings = script.warnings ?? [];
   const aliasWarnings = extractAliasWarnings(serverWarnings);
   const aliasSet = new Set(aliasWarnings);
-  const otherServerWarnings = serverWarnings.filter((w) => !aliasSet.has(w));
+  const containsCredentials = script.contains_credentials === true;
+  const otherServerWarnings = serverWarnings.filter(
+    (w) => !aliasSet.has(w) && !(containsCredentials && w === CLEAR_TEXT_CREDENTIAL_WARNING),
+  );
 
-  if (secretCount === 0 && deviceTargets.length === 0 && serverWarnings.length === 0) {
+  if (secretCount === 0 && deviceTargets.length === 0 && serverWarnings.length === 0 && !containsCredentials) {
     return null;
   }
 
@@ -143,6 +150,16 @@ function ScriptWarningsCard({
             </M3Button>
           ) : null}
         </Stack>
+
+        {containsCredentials ? (
+          <Box data-testid={`${testId}-clear-text-credential`}>
+            <Typography sx={{ ...TYPE.body, fontWeight: 600 }}>{CLEAR_TEXT_CREDENTIAL_WARNING}</Typography>
+            <Typography sx={{ ...TYPE.body, mt: 0.25 }}>
+              The script is saved and can still run; the value is never stored or shown. A notification names this script by its id
+              and title only.
+            </Typography>
+          </Box>
+        ) : null}
 
         {secretCount > 0 ? (
           <Box data-testid={`${testId}-secrets`}>
@@ -1156,7 +1173,7 @@ export function ScriptExecutionPanel() {
             >
               <Typography sx={{ ...TYPE.body, color: m3.onSurface }}>
                 <strong>{canRun ? "Edit controls gated (can_write required):" : "Read-only view:"}</strong> Only a Security Admin can create scripts, upload new versions, or change script settings.
-                {canRun ? " Operator execution and audited run output downloads remain available." : ""}
+                {canRun ? " Running a script (Script Executor permission) and audited run output downloads remain available." : ""}
                 {isMasked ? " Identity, egress, and run output values are shown in masked projection." : ""}
               </Typography>
             </Box>
@@ -1325,8 +1342,9 @@ export function ScriptExecutionPanel() {
                   secretCount === 0 && deviceEgressCount === 0 && aliasWarnings.length === 0
                     ? (row.warnings?.length ?? 0)
                     : 0;
+                const rowContainsCredentials = row.contains_credentials === true;
                 const hasAnyBadgeWarning =
-                  secretCount > 0 || deviceEgressCount > 0 || aliasWarnings.length > 0 || otherWarningCount > 0;
+                  secretCount > 0 || deviceEgressCount > 0 || aliasWarnings.length > 0 || otherWarningCount > 0 || rowContainsCredentials;
                 const isSelected = selectedId === row.script_id;
                 const rowCanRun = !isMasked && (typeof row.can_run === "boolean" ? row.can_run : canRun);
                 const rowRunnerAvailable =
@@ -1402,6 +1420,14 @@ export function ScriptExecutionPanel() {
                         <StatusPill tone="neutral" word="None" dense />
                       ) : (
                         <PillRow testId={`warnings-badge-${row.script_id}`}>
+                          {rowContainsCredentials ? (
+                            <StatusPill
+                              tone="warn"
+                              word="Clear-text credential"
+                              title={CLEAR_TEXT_CREDENTIAL_WARNING}
+                              dense
+                            />
+                          ) : null}
                           {secretCount > 0 ? (
                             <StatusPill
                               tone="warn"

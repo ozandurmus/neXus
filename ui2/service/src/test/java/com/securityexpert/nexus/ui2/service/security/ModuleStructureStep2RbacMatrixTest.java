@@ -146,7 +146,9 @@ class ModuleStructureStep2RbacMatrixTest {
         // onboarding_admin: the Policy Insights R-4 proposal routes (policy_proposal_write, PO decision Q-R2) are policy
         // domain routes, so the mechanical section 4.1 derivation entitles it to policy although it lost policy_read.
         want.put("policy", Set.of(SA, PE, CA, ON, VI, RV));
-        want.put("operations", Set.of(SA, OA, OP, VI, RV));
+        // script_executor (PO 2026-12-15) is not one of the nine matrix roles; script_run is an operations domain route, so
+        // the mechanical derivation entitles it to operations (it is a grant on top of an Operations role).
+        want.put("operations", Set.of(SA, OA, OP, VI, RV, RoleToken.SCRIPT_EXECUTOR));
         want.put("recovery", Set.of(SA, BA, VI, RV));
         assertEquals(want, ModuleEntitlements.rolesByModule(registry));
     }

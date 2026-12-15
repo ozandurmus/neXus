@@ -271,7 +271,7 @@ export function ScriptRunsSection({
               {canRunNow
                 ? `Submits an immediate manual script_run job for v${script.current_version} in an isolated execution pod.`
                 : isMasked || !canRun
-                  ? "Run now requires Operator role or above (read-only execution status for this account)."
+                  ? "Run now requires the Script Executor permission or the Security Admin role (read-only execution status for this account)."
                   : !runnerAvailable
                     ? "Run now is disabled because the script runner broker has no active heartbeat."
                     : RUN_NOW_DISABLED_SCRIPT_SENTENCE}
@@ -287,13 +287,15 @@ export function ScriptRunsSection({
             <M3Button emphasis="outlined" disabled={runsLoading} onClick={() => void loadRuns()}>
               Refresh runs
             </M3Button>
-            <M3Button
-              emphasis="filled"
-              disabled={!canRunNow || runBusy}
-              onClick={() => void handleRunNow()}
-            >
-              {runBusy ? "Starting…" : "Run now"}
-            </M3Button>
+            {!isMasked && canRun ? (
+              <M3Button
+                emphasis="filled"
+                disabled={!canRunNow || runBusy}
+                onClick={() => void handleRunNow()}
+              >
+                {runBusy ? "Starting…" : "Run now"}
+              </M3Button>
+            ) : null}
           </Stack>
         </Stack>
 

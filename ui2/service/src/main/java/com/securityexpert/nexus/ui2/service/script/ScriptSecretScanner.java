@@ -20,6 +20,9 @@ import com.securityexpert.nexus.ui2.persistence.script.ScriptSecretFinding;
  * <p>Per Product Owner decision 2026-11-18 ({@code PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTION_NO_REFUSALS.md}),
  * secret matches produce a structured warning (line numbers and pattern classes, never the matched value) and are
  * recorded on {@code script_version.secret_findings}; they never refuse the upload.</p>
+ *
+ * <p>Since PO 2026-12-15 (Mythos M-01) the scan also reports user names and passwords in clear text
+ * ({@link ScriptCredentialPatterns}); those findings feed {@code contains_credentials} and the credential notice.</p>
  */
 public final class ScriptSecretScanner {
 
@@ -48,10 +51,18 @@ public final class ScriptSecretScanner {
             return List.of();
         }
         String text = new String(bytes, textKind ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1);
-        return scanText(text);
+        return scanText(text, textKind);
     }
 
     public static List<ScriptSecretFinding> scanText(String text) {
+        return scanText(text, true);
+    }
+
+    /**
+     * {@code withCredentialPatterns}: also run {@link ScriptCredentialPatterns} (user name / password in clear text, PO
+     * 2026-12-15); off for binary kinds, whose bytes are not typed text.
+     */
+    static List<ScriptSecretFinding> scanText(String text, boolean withCredentialPatterns) {
         if (text == null || text.isEmpty()) {
             return List.of();
         }
@@ -74,6 +85,9 @@ public final class ScriptSecretScanner {
                     break;
                 }
             }
+        }
+        if (withCredentialPatterns) {
+            findings.addAll(ScriptCredentialPatterns.scanLines(lines));
         }
         List<ScriptSecretFinding> sorted = new ArrayList<>(findings);
         sorted.sort(Comparator.comparingInt(ScriptSecretFinding::line)

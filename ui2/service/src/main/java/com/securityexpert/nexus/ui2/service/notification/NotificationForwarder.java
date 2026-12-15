@@ -70,6 +70,16 @@ public class NotificationForwarder {
         }
     }
 
+    /** PO 2026-12-15 (Mythos M-01): one line per saved script version that holds a user name or password in clear text. */
+    int forwardScriptCredentialNotices(NotificationSettings settings, NotificationIdentity identity) {
+        try {
+            return new ScriptCredentialNotifier(transactionBoundary, syslog).forward(settings, identity);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "[NOTIFY_SCRIPT_CREDENTIAL_FAILED] {0}", e.getClass().getSimpleName());
+            return 0;
+        }
+    }
+
     static final String CREDENTIAL_ALERT_WATERMARK_KEY = "credential_alert_syslog_watermark";
     static final String CREDENTIAL_ALERT_TAG = "CREDENTIAL_FAILED";
     static final String BREAK_GLASS_WATERMARK_KEY = "break_glass_alert_syslog_watermark";
@@ -100,6 +110,7 @@ public class NotificationForwarder {
             if (settings.syslogEnabled()) forwardCredentialAlerts(settings);
             if (settings.syslogEnabled()) forwardBreakGlassAlerts(settings);
             forwardScriptRuns(settings, identity);
+            forwardScriptCredentialNotices(settings, identity);
             NotificationMailRouter.tick(dsl, settings, identity);
             return null;
         });

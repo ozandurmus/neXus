@@ -478,11 +478,12 @@ public final class AuditPresentationAllowlist {
             // script.egress, script.credential_refs, script_version.credential_refs, script_version.secret_findings,
             // script_run.egress_declared, script_run.output_tail, script_run.credential_refs_used (tier 2) and
             // script_version.wrapped_data_key, script_run.output_wrapped_data_key (tier 1) are in audit_redaction_policy
-            // and therefore absent here. No plaintext body column exists.
+            // and therefore absent here. No plaintext body column exists. V393 adds script.schedule_actor_fingerprint (a gate
+            // actor fingerprint, like created_by_actor_fingerprint).
             Map.entry("script", Set.of(
                     "created_at", "created_by_actor_fingerprint", "current_version",
                     "egress_device_targets", "enabled", "kind", "last_scheduled_slot", "name", "notify", "run_as", "schedule",
-                    "script_id", "timeout_s", "updated_at")),
+                    "schedule_actor_fingerprint", "script_id", "timeout_s", "updated_at")),
             Map.entry("script_run", Set.of(
                     "dispatch_epoch", "duration_ms", "egress_device_targets", "exit_code", "failure_reason",
                     "finished_at", "job_id", "outcome", "output_artefact_ref", "output_key_id", "output_sha256",
