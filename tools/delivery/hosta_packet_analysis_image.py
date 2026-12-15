@@ -48,6 +48,10 @@ def builder_args(template_args, commit, base):
         "--dockerfile=" + CONTAINERFILE,
         "--destination=" + REPOSITORY + ":" + commit[:12] + TAG_SUFFIX,
         "--build-arg=SERVICE_IMAGE=" + base,
+        # Kaniko RUN steps (dnf, curl) see the build proxy only through the predefined proxy build args; the template's
+        # own --build-arg values are dropped above. Without them the build went direct and failed once direct HTTPS
+        # egress from HOST-A stopped verifying (2026-12-13; D20261214-02/-03/-08 rolled back).
+        "--build-arg=HTTP_PROXY", "--build-arg=HTTPS_PROXY", "--build-arg=NO_PROXY",
         # The base is pulled from the in-cluster registry (plain HTTP), as the push already is.
         "--insecure-registry=" + REGISTRY,
         "--skip-tls-verify-registry=" + REGISTRY,
