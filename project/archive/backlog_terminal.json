@@ -603,6 +603,15 @@
       "priority": "P1",
       "target": "docs/design/MYTHOS_SECURITY_REVIEW_2026_12_15_TRIAGE.md",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s2_real_env_run",
+      "category": "policy",
+      "title": "Policy Insights S2 real-environment run (Tufin cross-check)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
