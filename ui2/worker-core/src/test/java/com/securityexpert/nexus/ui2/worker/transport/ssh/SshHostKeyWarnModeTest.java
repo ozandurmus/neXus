@@ -24,7 +24,7 @@ class SshHostKeyWarnModeTest {
         var tofuRecorded = new java.util.concurrent.atomic.AtomicBoolean();
         TrustRuleResolver resolver = new TrustRuleResolver() {
             @Override public Optional<String> resolveExpectedFingerprint(String trustRuleRef) { return Optional.of("1".repeat(64)); }
-            @Override public void recordTrustOnFirstUse(String host, int port, String algorithm, String fingerprint) { tofuRecorded.set(true); }
+            @Override public boolean recordTrustOnFirstUse(String host, int port, String algorithm, String fingerprint) { tofuRecorded.set(true); return true; }
         };
         when(policy.observe(anyString(), anyLong(), anyBoolean(), anyString(), anyString(), anyInt(), anyString(), anyString(), anyString())).thenReturn(true);
         var transport = new SshExecTransport(ref -> null, resolver, false, policy);

@@ -540,6 +540,15 @@
       "priority": "P1",
       "target": "docs/design/MYTHOS_SECURITY_REVIEW_2026_12_15_TRIAGE.md",
       "note": ""
+    },
+    {
+      "id": "security_review_1215__ssh_enrollment_fail_closed",
+      "category": "engineering",
+      "title": "SSH: refuse when the first-use host key cannot be recorded",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-03",
+      "note": ""
     }
   ]
 }
