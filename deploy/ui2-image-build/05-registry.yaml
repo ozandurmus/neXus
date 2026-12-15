@@ -40,3 +40,25 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim: { claimName: registry-data }
+---
+# M-08 residual (Mythos review 2026-12-15, PO approved): the registry is plain HTTP without authentication, so who can
+# reach it is the control. Ingress only: the one in-cluster client is the image builder (kaniko build, e2e-build and
+# image Jobs, which push and pull layers/cache) in the ui2-build namespace; nothing else in the cluster has a reason
+# to reach the registry on port 5000. No egress rule: the registry makes no outbound calls and egress stays unrestricted.
+#
+# Not affected, by design: image pulls for every workload. containerd on the host pulls through the mirror in
+# /etc/rancher/k3s/registries.yaml (the registry Service ClusterIP over the HOST network), and Kubernetes always allows
+# traffic between a node and the pods running on it (NetworkPolicy documentation), so kubelet/containerd pulls and the
+# readiness probe (kubelet, node-originated) keep working; `kubectl exec` (hosta_registry_prune) goes through the API
+# server and kubelet and never crosses this policy. Single-node cluster; a multi-node move re-checks this.
+# Rollback: kubectl -n kube-system delete networkpolicy registry-ingress  (reachable as before at once).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: registry-ingress, namespace: kube-system }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/component: registry } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ui2-build } }
+      ports: [{ protocol: TCP, port: 5000 }]

@@ -49,6 +49,8 @@ spec:
         # OS-3a (amendment 2026-09-24): the group of the Radware Cyber Controller push inbox (HOST-A nexuscc, gid
         # 2600), so the worker can read and delete its uploads -- a supplemental group, not a fixed uid/gid (FS-7).
         supplementalGroups: [2600]
+      # M-09 (2026-12-15): this pod does not call the Kubernetes API, so it carries no service-account token.
+      automountServiceAccountToken: false
       priorityClassName: ui2-worker
       tolerations:
         - key: "node.kubernetes.io/disk-pressure"

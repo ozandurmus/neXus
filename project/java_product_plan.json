@@ -175,6 +175,7 @@
   "backlog_classifications": {
     "security_review_1215__ssh_enrollment_fail_closed": "java_debt",
     "security_review_1215__credential_transit_edges": "java_debt",
+    "security_review_1215__script_credential_store_design": "java_feature",
     "zone_matrix_delivery__coverage_run_counts": "java_feature",
     "failover_controlled_execution__fortigate_pair_screens": "java_feature",
     "zone_matrix_delivery__report_not_applicable_count": "java_feature",
@@ -825,7 +826,8 @@
     "log_detection_engine_design_open_questions__timeline_card_names": "java_feature",
     "log_detection_engine_design_open_questions__history_days_chip": "java_feature",
     "log_detection_engine_design_open_questions__collection_outcomes_card": "java_feature",
-    "security_review_1215__packet_analysis_db_login": "java_debt"
+    "security_review_1215__packet_analysis_db_login": "java_debt",
+    "security_review_1215__hardening_batch": "java_debt"
   },
   "converted_lessons": [
     {

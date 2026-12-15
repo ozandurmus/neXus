@@ -34,8 +34,15 @@ table inet nexus_host {
         ct state established,related accept
         ct state invalid drop
         # pods and the overlay reach the node (API server via the service VIP, kubelet, DNS)
+        # M-12 (Mythos review 2026-12-15, PO approved): the pod/service source ranges (10.42.0.0/16, 10.43.0.0/16) are
+        # trusted only on the overlay interfaces: cni0 (local pods) and flannel.1 (the vxlan overlay, k3s default). A
+        # separate "ip saddr <pod range> accept" on ANY interface let a packet from outside that carries a pod source
+        # address in, whenever reverse-path filtering did not drop it; it added nothing for real pod traffic, which
+        # always arrives on one of these two interfaces, so it is removed. Chosen over strict rp_filter because this
+        # changes nothing for flannel traffic (the line below is untouched), whereas strict rp_filter on a live k3s
+        # node can drop legitimate asymmetric flows and is a per-interface sysctl. If the flannel backend ever becomes
+        # host-gw (pod traffic then arrives on the physical interface), add that interface here.
         iifname { "cni0", "flannel.1" } accept
-        ip saddr { 10.42.0.0/16, 10.43.0.0/16 } accept
         meta l4proto { icmp, ipv6-icmp } accept
         tcp dport 22 ip saddr @ssh_allowed accept
         tcp dport 22 ip saddr @sftp_push_allowed accept

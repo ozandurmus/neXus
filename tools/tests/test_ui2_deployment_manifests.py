@@ -1861,3 +1861,77 @@ def test_no_network_policy_opens_the_worker_probe_port():
             if doc.get("kind") in ("NetworkPolicy", "Service", "Ingress", "Route"):
                 text = json.dumps(doc)
                 assert "9405" not in text and '"health"' not in text, (path.name, doc["metadata"]["name"])
+
+
+# ---------------------------------------------------------------------------
+# Security hardening batch (Mythos review 2026-12-15, PO approved): M-08, M-09, M-12
+# ---------------------------------------------------------------------------
+
+SERVICE_ACCOUNT_FOR_STATUS = "ui2-service"
+NO_API_WORKLOADS = ("Deployment/ui2-worker", "Deployment/ui2-configuration", "Deployment/ui2-compliance")
+
+
+def test_m09_only_the_service_mounts_a_kubernetes_token_and_under_its_own_account():
+    by_owner = {owner: spec for _, owner, spec in _pod_specs()}
+    for owner in NO_API_WORKLOADS:
+        assert by_owner[owner].get("automountServiceAccountToken") is False, f"{owner} calls no Kubernetes API"
+        assert by_owner[owner].get("serviceAccountName") in (None, "default"), owner
+    service = by_owner["Deployment/ui2-service"]
+    assert service["serviceAccountName"] == SERVICE_ACCOUNT_FOR_STATUS
+    assert service["automountServiceAccountToken"] is True
+
+
+def test_m09_the_service_account_is_defined_with_the_service_deployment_so_a_release_creates_it():
+    documents = load_documents((MANIFEST_DIR / "50-service-deployment.yaml").read_text(encoding="utf-8"))
+    accounts = [d for d in documents if d.get("kind") == "ServiceAccount"]
+    assert [a["metadata"]["name"] for a in accounts] == [SERVICE_ACCOUNT_FOR_STATUS]
+    assert accounts[0]["metadata"]["namespace"] == "ui2"
+
+
+def test_m09_the_status_read_is_bound_to_the_service_account_alone_and_is_read_only():
+    documents = load_documents((MANIFEST_DIR / "54-service-status-rbac.yaml").read_text(encoding="utf-8"))
+    role = next(d for d in documents if d["kind"] == "Role")
+    binding = next(d for d in documents if d["kind"] == "RoleBinding")
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": SERVICE_ACCOUNT_FOR_STATUS, "namespace": "ui2"}]
+    assert binding["roleRef"]["name"] == role["metadata"]["name"]
+    for rule in role["rules"]:
+        assert set(rule["verbs"]) <= {"get", "list"}, rule
+        assert set(rule["resources"]) == {"pods"}, rule
+
+
+def test_m09_no_binding_in_the_set_grants_anything_to_the_default_account():
+    for path, doc in _documents():
+        if doc.get("kind") in ("RoleBinding", "ClusterRoleBinding"):
+            for subject in doc.get("subjects") or []:
+                assert subject.get("name") != "default", (path.name, doc["metadata"]["name"])
+
+
+def _registry_documents() -> list[dict]:
+    path = REPO_ROOT / "deploy" / "ui2-image-build" / "05-registry.yaml"
+    return load_documents(path.read_text(encoding="utf-8"))
+
+
+def test_m08_the_registry_accepts_connections_only_from_the_image_build_namespace():
+    documents = _registry_documents()
+    deployment = next(d for d in documents if d["kind"] == "Deployment")
+    policy = next(d for d in documents if d["kind"] == "NetworkPolicy")
+    assert policy["metadata"]["namespace"] == deployment["metadata"]["namespace"] == "kube-system"
+    selector = policy["spec"]["podSelector"]["matchLabels"]
+    pod_labels = deployment["spec"]["template"]["metadata"]["labels"]
+    assert selector and selector.items() <= pod_labels.items(), "the policy selects the registry pod"
+    assert policy["spec"]["policyTypes"] == ["Ingress"], "ingress only: the registry's own egress is unchanged"
+    assert "egress" not in policy["spec"]
+    (rule,) = policy["spec"]["ingress"]
+    assert rule["from"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ui2-build"}}}]
+    assert rule["ports"] == [{"protocol": "TCP", "port": 5000}]
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert {"name": "REGISTRY_HTTP_ADDR", "value": ":5000"} in container["env"], "the policy port is the registry's"
+
+
+def test_m12_the_pod_and_service_source_ranges_are_trusted_only_on_the_overlay_interfaces():
+    firewall = (REPO_ROOT / "deploy" / "hosta" / "nexus-host-firewall.nft").read_text(encoding="utf-8")
+    rules = [line.strip() for line in firewall.splitlines() if line.strip() and not line.strip().startswith("#")]
+    assert 'iifname { "cni0", "flannel.1" } accept' in rules, "overlay traffic is still let in"
+    for rule in rules:
+        if "10.42.0.0/16" in rule or "10.43.0.0/16" in rule:
+            assert "iifname" in rule and "accept" not in rule.split("iifname")[0], f"a pod range accepted on any interface: {rule}"
