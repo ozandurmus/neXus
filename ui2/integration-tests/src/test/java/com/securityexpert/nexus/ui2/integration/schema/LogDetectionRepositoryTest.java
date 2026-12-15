@@ -1311,6 +1311,35 @@ class LogDetectionRepositoryTest {
         }
     }
 
+    @Test
+    void collectionRunsReadsTheFreePercentAndTheGuardARefusedRunRecordedAsIntegersAndNothingElse() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_collection_runs_free_percent")) {
+            fixture.runFlyway();
+            var repo = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            Instant since = Instant.parse("2026-12-06T09:00:00Z");
+            String low = "\"reason\":\"ARTEFACT_VOLUME_LOW_SPACE\"";
+            try (var db = fixture.migrateConnection()) {
+                runRow(db, "job-1", DEV, "cp_messages", "STORAGE_REFUSED", "{" + low + ",\"free_percent\":14,\"guard_percent\":15}", "2026-12-12 12:00:00+00");
+                runRow(db, "job-2", "dev-other", "cp_messages", "STORAGE_REFUSED", "{" + low + ",\"free_percent\":9,\"guard_percent\":15}", "2026-12-12 11:00:00+00");
+                runRow(db, "job-3", "dev-third", "cp_messages", "STORAGE_REFUSED", "{" + low + ",\"free_percent\":21,\"guard_percent\":25}", "2026-12-13 08:00:00+00");
+                // An older run that recorded nothing, and a run whose volume could not be measured (the guard only).
+                runRow(db, "job-4", "dev-fourth", "cp_messages", "STORAGE_REFUSED", "{" + low + "}", "2026-12-13 09:00:00+00");
+                runRow(db, "job-5", DEV, "pan_system", "STORAGE_REFUSED", "{" + low + ",\"volume_unreadable\":true,\"guard_percent\":20}", "2026-12-12 12:05:00+00");
+                runRow(db, "job-6", DEV, "cp_fwk_elg", "STORAGE_REFUSED", "{" + low + "}", "2026-12-12 12:06:00+00");
+                // Not read: a value that is not a plain whole number, a run before the window, another outcome and another reason.
+                runRow(db, "job-7", DEV, "cp_cpd_elg", "STORAGE_REFUSED", "{" + low + ",\"free_percent\":\"7\",\"guard_percent\":1.5}", "2026-12-12 12:07:00+00");
+                runRow(db, "job-8", DEV, "cp_messages", "STORAGE_REFUSED", "{" + low + ",\"free_percent\":1,\"guard_percent\":50}", "2026-12-06 08:59:59+00");
+                runRow(db, "job-9", DEV, "cp_messages", "COLLECTED", "{\"free_percent\":2,\"guard_percent\":50}", "2026-12-12 12:08:00+00");
+                runRow(db, "job-10", DEV, "pan_config", "STORAGE_REFUSED", "{\"reason\":\"SOME_OTHER_WORD\",\"free_percent\":3,\"guard_percent\":15}", "2026-12-12 12:09:00+00");
+            }
+            var seen = repo.collectionRuns(since).lowSpaceSeen().stream()
+                    .map(l -> l.sourceKey() + "/" + l.lowestFreePercent() + "/" + l.newestGuardPercent()).toList();
+            assertEquals(List.of("cp_cpd_elg/null/null", "cp_fwk_elg/null/null", "cp_messages/9/25", "pan_system/null/20"), seen,
+                    "the minimum free percent, the guard of the newest run that has one, and null (never 0) for what was not recorded");
+            assertTrue(repo.collectionRuns(Instant.parse("2026-12-20T00:00:00Z")).lowSpaceSeen().isEmpty());
+        }
+    }
+
     private static void runRow(Connection db, String job, String device, String source, String outcome, String detail,
             String createdAt) throws SQLException {
         audited(db, "insert into system_log_run(run_id, device_id, job_id, source_key, outcome, detail, created_at) values ('run-"

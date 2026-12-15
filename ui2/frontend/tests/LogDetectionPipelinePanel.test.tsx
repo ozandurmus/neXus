@@ -76,7 +76,7 @@ const OUTCOME_MEANINGS: Record<string, string> = {
   ABSENT: "The source is not present on this device (missing file or directory).",
   UNSUPPORTED: "The platform is not covered (Gaia Embedded, management server while disabled).",
   TOO_LARGE: "A whole-file fetch was over its bound.",
-  STORAGE_REFUSED: "The free-space guard refused the write: no chunk is written when the artefact volume has less than 15 % free space.",
+  STORAGE_REFUSED: "The free-space guard refused the write: no chunk is written when the artefact volume has less free space than the guard (15 % unless an administrator changed it).",
   UNKNOWN: "Transport failure, timeout, unreadable output, stat parse failure, SFTP unavailable, or anchor region not received.",
 };
 
@@ -94,8 +94,8 @@ const withCollection: LogPipelineStatus = {
     window_days: 7, runs: 412, devices: 52, not_collected_runs: 180, not_collected_devices: 40,
     by_outcome: outcomeRows({ COLLECTED: 200, NO_NEW_DATA: 32, STORAGE_REFUSED: 140, UNKNOWN: 40 }, { COLLECTED: 50, NO_NEW_DATA: 20, STORAGE_REFUSED: 38, UNKNOWN: 10 }, { STORAGE_REFUSED: 140 }),
     sources: [
-      { source_key: "cp_messages", runs: 300, outcomes: zeroOutcomes({ COLLECTED: 200, STORAGE_REFUSED: 100 }), low_space_runs: 100, newest_run_at: "2026-12-02T06:00:00Z", newest_run_age_minutes: 180 },
-      { source_key: "pan_system", runs: 112, outcomes: zeroOutcomes({ NO_NEW_DATA: 32, STORAGE_REFUSED: 40, UNKNOWN: 40 }), low_space_runs: 40, newest_run_at: null, newest_run_age_minutes: null },
+      { source_key: "cp_messages", runs: 300, outcomes: zeroOutcomes({ COLLECTED: 200, STORAGE_REFUSED: 100 }), low_space_runs: 100, lowest_free_percent: 9, guard_percent_newest: 25, newest_run_at: "2026-12-02T06:00:00Z", newest_run_age_minutes: 180 },
+      { source_key: "pan_system", runs: 112, outcomes: zeroOutcomes({ NO_NEW_DATA: 32, STORAGE_REFUSED: 40, UNKNOWN: 40 }), low_space_runs: 40, lowest_free_percent: null, guard_percent_newest: null, newest_run_at: null, newest_run_age_minutes: null },
     ],
     sentence: "Last 7 days: 412 collection runs on 52 devices; 180 runs on 40 devices did not end COLLECTED or NO_NEW_DATA, 140 of them STORAGE_REFUSED (artefact volume low on space).",
     counts: "These numbers count collection runs and the distinct devices of the stored run records of the last 7 days, not windows or device-days.",
@@ -205,6 +205,10 @@ describe("LogDetectionPipelinePanel", () => {
     expect(cp.querySelector('[data-pill="ok"]')).toBeNull();
     expect(within(cp).getByText("COLLECTED 200").closest("[data-pill]")).toHaveAttribute("data-pill", "neutral");
     expect(screen.getByTestId("pipeline-collection-lowspace-cp_messages")).toHaveTextContent("100 runs with the reason artefact volume low on space");
+    expect(screen.getByTestId("pipeline-collection-lowspace-cp_messages")).toHaveTextContent("the lowest free space a refused run saw: 9 % (guard 25 %)");
+    const older = screen.getByTestId("pipeline-collection-lowspace-pan_system");
+    expect(older).toHaveTextContent("40 runs with the reason artefact volume low on space; older runs did not record the free space.");
+    expect(older).not.toHaveTextContent("0 %");
     expect(screen.getByTestId("pipeline-collection-newest-cp_messages")).toHaveTextContent("newest run 3 h ago");
     expect(screen.getByTestId("pipeline-collection-newest-pan_system")).toHaveTextContent("newest run UNKNOWN");
     for (const outcome of Object.keys(OUTCOME_MEANINGS)) {

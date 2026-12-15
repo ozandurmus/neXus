@@ -19,8 +19,8 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogCollectionRe
 public final class JooqSystemLogSettingsRepository implements SystemLogSettingsRepository {
     static final String SELECT = "select raw_retention_days, include_management_servers, device_cap_bytes, hcp_retention_days, "
             + "spike_data_retention_days, spike_data_cap_bytes, ledger_retention_days, spike_data_enabled, "
-            + "health_cpu_p95_threshold_percent, health_cpu_days_critical, health_restarts_per_hour_attention, updated_at, "
-            + "updated_by from system_log_settings where settings_id = 'default'";
+            + "health_cpu_p95_threshold_percent, health_cpu_days_critical, health_restarts_per_hour_attention, min_free_percent, "
+            + "updated_at, updated_by from system_log_settings where settings_id = 'default'";
     private final TransactionBoundary transactions;
     private final AuditedTransactionBoundary audited;
 
@@ -42,8 +42,8 @@ public final class JooqSystemLogSettingsRepository implements SystemLogSettingsR
             dsl.execute("insert into system_log_settings(settings_id, raw_retention_days, device_cap_bytes, hcp_retention_days, "
                             + "spike_data_retention_days, spike_data_cap_bytes, ledger_retention_days, "
                             + "include_management_servers, spike_data_enabled, health_cpu_p95_threshold_percent, "
-                            + "health_cpu_days_critical, health_restarts_per_hour_attention, updated_at, updated_by) "
-                            + "values ('default', {0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, now(), {11}) "
+                            + "health_cpu_days_critical, health_restarts_per_hour_attention, min_free_percent, updated_at, updated_by) "
+                            + "values ('default', {0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, now(), {12}) "
                             + "on conflict (settings_id) do update set raw_retention_days = excluded.raw_retention_days, "
                             + "device_cap_bytes = excluded.device_cap_bytes, hcp_retention_days = excluded.hcp_retention_days, "
                             + "spike_data_retention_days = excluded.spike_data_retention_days, "
@@ -54,12 +54,13 @@ public final class JooqSystemLogSettingsRepository implements SystemLogSettingsR
                             + "health_cpu_p95_threshold_percent = excluded.health_cpu_p95_threshold_percent, "
                             + "health_cpu_days_critical = excluded.health_cpu_days_critical, "
                             + "health_restarts_per_hour_attention = excluded.health_restarts_per_hour_attention, "
+                            + "min_free_percent = excluded.min_free_percent, "
                             + "updated_at = now(), "
                             + "updated_by = excluded.updated_by",
                     s.rawRetentionDays(), s.deviceCapBytes(), s.hcpRetentionDays(), s.spikeDataRetentionDays(),
                     s.spikeDataCapBytes(), s.ledgerRetentionDays(), s.includeManagementServers(), s.spikeDataEnabled(),
                     s.healthCpuP95ThresholdPercent(), s.healthCpuDaysCritical(), s.healthRestartsPerHourAttention(),
-                    actorFingerprint);
+                    s.minFreePercent(), actorFingerprint);
             return select(dsl);
         });
     }
@@ -77,7 +78,7 @@ public final class JooqSystemLogSettingsRepository implements SystemLogSettingsR
                 r.get("ledger_retention_days", Integer.class),
                 Boolean.TRUE.equals(r.get("spike_data_enabled", Boolean.class)),
                 r.get("health_cpu_p95_threshold_percent", Integer.class), r.get("health_cpu_days_critical", Integer.class),
-                r.get("health_restarts_per_hour_attention", Integer.class));
+                r.get("health_restarts_per_hour_attention", Integer.class), r.get("min_free_percent", Integer.class));
         OffsetDateTime updatedAt = r.get("updated_at", OffsetDateTime.class);
         return new Row(settings, updatedAt == null ? null : updatedAt.toInstant(), r.get("updated_by", String.class));
     }

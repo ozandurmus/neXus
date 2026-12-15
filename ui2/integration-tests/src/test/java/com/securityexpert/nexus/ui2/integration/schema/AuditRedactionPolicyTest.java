@@ -736,6 +736,8 @@ class AuditRedactionPolicyTest {
             // V341: the three Device health thresholds are plain bounded integers
             "system_log_settings.health_cpu_days_critical", "system_log_settings.health_cpu_p95_threshold_percent",
             "system_log_settings.health_restarts_per_hour_attention",
+            // V392: the free-space guard of the artefact volume is a plain bounded integer
+            "system_log_settings.min_free_percent",
             // system_log_measurement (V151): counts, field names, formats and enum-like values only
             "system_log_measurement.device_id", "system_log_measurement.job_id",
             "system_log_measurement.measured_at", "system_log_measurement.measurement_id",

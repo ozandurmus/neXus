@@ -586,7 +586,11 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     }
 
     /** One stored collection run of the fake (the columns {@link #collectionRuns} reads). */
-    record CollectionRun(String deviceId, String sourceKey, String outcome, String reason, Instant createdAt) {
+    record CollectionRun(String deviceId, String sourceKey, String outcome, String reason, Instant createdAt, Integer freePercent,
+            Integer guardPercent) {
+        CollectionRun(String deviceId, String sourceKey, String outcome, String reason, Instant createdAt) {
+            this(deviceId, sourceKey, outcome, reason, createdAt, null, null);
+        }
     }
 
     /** The collection runs the fake holds, and the failure the next reads throw with (a run store that cannot be read). */
@@ -612,8 +616,21 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
         Map<String, Long> byOutcome = new TreeMap<>();
         in.stream().map(CollectionRun::outcome).distinct().forEach(o -> byOutcome.put(o,
                 in.stream().filter(r -> r.outcome().equals(o)).map(CollectionRun::deviceId).distinct().count()));
+        // The low-space runs the way the stored query reads them: the smallest free percent, and the guard of the newest run that has one.
+        List<LowSpaceSeen> seen = new ArrayList<>();
+        in.stream().filter(r -> "STORAGE_REFUSED".equals(r.outcome()) && REASON_LOW_SPACE.equals(r.reason()))
+                .map(CollectionRun::sourceKey).distinct().sorted().forEach(source -> {
+                    List<CollectionRun> low = in.stream().filter(r -> r.sourceKey().equals(source)
+                            && "STORAGE_REFUSED".equals(r.outcome()) && REASON_LOW_SPACE.equals(r.reason())).toList();
+                    Integer lowest = low.stream().map(CollectionRun::freePercent).filter(java.util.Objects::nonNull)
+                            .min(Integer::compareTo).orElse(null);
+                    Integer guard = low.stream().filter(r -> r.guardPercent() != null)
+                            .max(java.util.Comparator.comparing(CollectionRun::createdAt)).map(CollectionRun::guardPercent).orElse(null);
+                    seen.add(new LowSpaceSeen(source, lowest, guard));
+                });
         return new CollectionRuns(rows, in.size(), in.stream().map(CollectionRun::deviceId).distinct().count(), byOutcome,
-                in.stream().filter(r -> !COLLECTION_OK_OUTCOMES.contains(r.outcome())).map(CollectionRun::deviceId).distinct().count());
+                in.stream().filter(r -> !COLLECTION_OK_OUTCOMES.contains(r.outcome())).map(CollectionRun::deviceId).distinct().count(),
+                seen);
     }
 
     /** The newest indexed time the fake reports (the in-memory states carry no clock); null for none. */

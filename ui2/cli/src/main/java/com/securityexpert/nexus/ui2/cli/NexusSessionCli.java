@@ -149,9 +149,10 @@ final class NexusSessionCli {
         System.out.println("  syslog-gaps [deviceId] | syslog-crash-files [deviceId] | syslog-hcp <deviceId>");
         System.out.println("  syslog-health                                  Operations > System health: per device CPU p95 (sar), restarts (cpwd), crash alerts, collection state");
         System.out.println("  syslog-spike-data <deviceId>                   Spike Detective directories: time, member classes, sizes");
-        System.out.println("  syslog-settings                                collection settings: retention, caps, the management-server and spike-data switches, the three Device health thresholds");
+        System.out.println("  syslog-settings                                collection settings: retention, caps, the management-server and spike-data switches, the three Device health thresholds, the free-space guard");
         System.out.println("  syslog-settings-set <key>=<value> ...          security_admin; e.g. spike_data_enabled=true raw_retention_days=45 health_cpu_p95_threshold_percent=90 (audited)");
         System.out.println("                                                 Device health settings: health_cpu_p95_threshold_percent (1-100), health_cpu_days_critical (1-7), health_restarts_per_hour_attention (1-60)");
+        System.out.println("                                                 Collection free-space guard: min_free_percent (5-50, default 15; later runs only)");
         System.out.println("  log-findings [deviceId] [severity=..] [state=..] [days=..] [limit=..]   log detection findings (layer A), worst first; counts and pointers only");
         System.out.println("  log-finding <id> | log-coverage <deviceId> | log-chips | log-budget [days=7|14|28]   one finding (on a cluster member it carries the peer member's own count, never corroboration); coverage per source and window; the devices-list chip data; the alert-budget counters and, over the days asked (default 28), the findings per vendor, layer, kind and severity and the days over budget");
         System.out.println("  log-retention                                  what the log detection keeps: per table the rows, the oldest day, the last retention pass and the rows it removed (counts only)");

@@ -8,6 +8,7 @@ import {
   collectionKnown,
   countOf,
   findingsMeaning,
+  lowSpaceSeenWord,
   newestChunkWord,
   newestRunWord,
   outcomeTone,
@@ -127,5 +128,14 @@ describe("collection words", () => {
 
   it("lists only the outcomes of a source that hold runs", () => {
     expect(sourceOutcomes({ outcomes: { COLLECTED: 2, BACKLOG: 0, UNKNOWN: 1 } })).toEqual([["COLLECTED", 2], ["UNKNOWN", 1]]);
+  });
+
+  it("says the lowest free space a refused run saw with the guard, and says older runs did not record it when there is none (never 0)", () => {
+    expect(lowSpaceSeenWord({ lowest_free_percent: 9, guard_percent_newest: 25 })).toBe("the lowest free space a refused run saw: 9 % (guard 25 %)");
+    expect(lowSpaceSeenWord({ lowest_free_percent: 0, guard_percent_newest: 15 })).toBe("the lowest free space a refused run saw: 0 % (guard 15 %)");
+    expect(lowSpaceSeenWord({ lowest_free_percent: 12, guard_percent_newest: null })).toBe(`the lowest free space a refused run saw: 12 % (guard ${UNKNOWN_WORD})`);
+    for (const none of [{ lowest_free_percent: null, guard_percent_newest: 15 }, { lowest_free_percent: undefined }, {}]) {
+      expect(lowSpaceSeenWord(none)).toBe("older runs did not record the free space");
+    }
   });
 });

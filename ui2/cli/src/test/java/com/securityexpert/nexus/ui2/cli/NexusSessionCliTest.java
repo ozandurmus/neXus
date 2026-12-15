@@ -556,6 +556,10 @@ class NexusSessionCliTest {
             assertEquals("PUT /api/v2/config/system-logs", calls.get(calls.size() - 1));
             assertEquals("{\"health_cpu_p95_threshold_percent\":90,\"health_cpu_days_critical\":2,\"health_restarts_per_hour_attention\":5}",
                     bodies.get(bodies.size() - 1));
+            // The collection free-space guard (V392) goes through the same typed body.
+            assertEquals(0, cli.run(new String[] {"syslog-settings-set", "min_free_percent=20"}));
+            assertEquals("PUT /api/v2/config/system-logs", calls.get(calls.size() - 1));
+            assertEquals("{\"min_free_percent\":20}", bodies.get(bodies.size() - 1));
             calls.clear();
             // identifiers are opaque tokens: a path or query fragment is refused before any call
             assertEquals(2, cli.run(new String[] {"syslog-sources", "dev-1/../../x"}));

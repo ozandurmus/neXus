@@ -96,6 +96,18 @@ export const COLLECTION_OK_OUTCOMES: readonly string[] = ["COLLECTED", "NO_NEW_D
 /** The reason word of the one surfaced run reason, in plain form. */
 export const LOW_SPACE_WORDS = "artefact volume low on space";
 
+/**
+ * What the refused runs of one source saw of the volume (V392): "the lowest free space a refused run saw: 9 % (guard 25 %)", or the
+ * plain statement that older runs did not record it. Null is UNKNOWN and never printed as 0.
+ */
+export function lowSpaceSeenWord(source: Pick<LogPipelineCollectionSource, "lowest_free_percent" | "guard_percent_newest">): string {
+  const free = source.lowest_free_percent;
+  if (free === null || free === undefined || !Number.isFinite(free)) return "older runs did not record the free space";
+  const guard = source.guard_percent_newest;
+  const guardWord = guard === null || guard === undefined || !Number.isFinite(guard) ? UNKNOWN_WORD : `${guard} %`;
+  return `the lowest free space a refused run saw: ${free} % (guard ${guardWord})`;
+}
+
 /** A non-OK outcome that holds runs is a warning; an outcome with no run, or an OK outcome, is neutral (there is no green here). */
 export function outcomeTone(outcome: string, runs: number): Tone {
   return runs > 0 && !COLLECTION_OK_OUTCOMES.includes(outcome) ? "warn" : "neutral";

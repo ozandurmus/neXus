@@ -906,6 +906,13 @@ export interface LogPipelineCollectionSource {
   /** Runs per outcome (every closed outcome is present; 0 is a real 0). */
   readonly outcomes: Readonly<Record<string, number>>;
   readonly low_space_runs: number;
+  /**
+   * The smallest percent of the artefact volume free that any low-space run of the window recorded (the run's `free_percent`). Null is
+   * UNKNOWN, never 0: no low-space run carries it (older runs, or a volume that could not be measured). Absent on an older server.
+   */
+  readonly lowest_free_percent?: number | null;
+  /** The free-space guard (percent) the newest low-space run recorded; null when none recorded it. Absent on an older server. */
+  readonly guard_percent_newest?: number | null;
   readonly newest_run_at: string | null;
   readonly newest_run_age_minutes: number | null;
 }

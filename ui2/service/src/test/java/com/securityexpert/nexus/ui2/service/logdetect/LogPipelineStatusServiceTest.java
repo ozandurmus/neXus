@@ -316,6 +316,45 @@ class LogPipelineStatusServiceTest {
         assertFalse(c.toString().contains("FW-"), "no device id in the answer");
     }
 
+    private void lowSpaceRun(String device, String source, Instant at, Integer free, Integer guard) {
+        repo.collectionRuns.add(new InMemoryLogDetectionRepository.CollectionRun(device, source, "STORAGE_REFUSED",
+                "ARTEFACT_VOLUME_LOW_SPACE", at, free, guard));
+    }
+
+    @Test
+    void theLowestFreePercentIsTheMinimumOverTheLowSpaceRunsAndTheGuardIsTheNewestRunsOwn() {
+        Instant recent = NOW.minusSeconds(3 * 3600);
+        lowSpaceRun("FW-JULIET-06", "cp_messages", recent, 14, 15);
+        lowSpaceRun("FW-TANGO-04", "cp_messages", recent.minusSeconds(600), 9, 15);
+        lowSpaceRun("FW-BRAVO-02", "cp_messages", recent.plusSeconds(600), 21, 25);
+        // An old run that did not record the keys, and a run that recorded only the guard (the volume could not be measured).
+        lowSpaceRun("FW-ALPHA-01", "cp_messages", recent.minusSeconds(3600), null, null);
+        lowSpaceRun("FW-JULIET-06", "pan_system", recent, null, 20);
+        lowSpaceRun("FW-JULIET-06", "cp_fwk_elg", recent, null, null);
+        run("FW-TANGO-04", "pan_system", "COLLECTED", null, recent);
+
+        List<Map<String, Object>> sources = list(map(service.status().get("collection")).get("sources"));
+        Map<String, Map<String, Object>> bySource = new java.util.LinkedHashMap<>();
+        sources.forEach(x -> bySource.put((String) x.get("source_key"), x));
+        assertEquals(9, bySource.get("cp_messages").get("lowest_free_percent"), "the minimum over the runs that recorded it");
+        assertEquals(25, bySource.get("cp_messages").get("guard_percent_newest"), "the guard of the newest low-space run");
+        assertEquals(4L, bySource.get("cp_messages").get("low_space_runs"), "every low-space run is still counted");
+        assertNull(bySource.get("pan_system").get("lowest_free_percent"), "unreadable volume: UNKNOWN, never 0");
+        assertEquals(20, bySource.get("pan_system").get("guard_percent_newest"));
+        assertNull(bySource.get("cp_fwk_elg").get("lowest_free_percent"), "older runs: UNKNOWN, never 0");
+        assertNull(bySource.get("cp_fwk_elg").get("guard_percent_newest"));
+    }
+
+    @Test
+    void aSourceWithNoLowSpaceRunHasNoFreePercentNotZero() {
+        run("FW-TANGO-04", "cp_messages", "COLLECTED", null, NOW.minusSeconds(60));
+        Map<String, Object> source = list(map(service.status().get("collection")).get("sources")).get(0);
+        assertTrue(source.containsKey("lowest_free_percent"));
+        assertNull(source.get("lowest_free_percent"));
+        assertNull(source.get("guard_percent_newest"));
+        assertEquals(0L, source.get("low_space_runs"));
+    }
+
     @Test
     void noRunInTheWindowIsNoneRecordedNotZeroProblems() {
         run("FW-TANGO-04", "cp_messages", "COLLECTED", null, NOW.minus(java.time.Duration.ofDays(9)));

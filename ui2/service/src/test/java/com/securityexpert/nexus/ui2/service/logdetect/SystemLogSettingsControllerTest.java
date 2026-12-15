@@ -96,7 +96,7 @@ class SystemLogSettingsControllerTest {
         assertEquals(true, view.get("can_write"));
         @SuppressWarnings("unchecked")
         Map<String, Map<String, Object>> bounds = (Map<String, Map<String, Object>>) view.get("bounds");
-        assertEquals(11, bounds.size());
+        assertEquals(12, bounds.size());
         // Device health thresholds (PO 2026-12-02): the defaults equal the constants they replaced, the bounds are the CHECKs.
         assertEquals(85, view.get("health_cpu_p95_threshold_percent"));
         assertEquals(3, view.get("health_cpu_days_critical"));
@@ -104,6 +104,9 @@ class SystemLogSettingsControllerTest {
         assertEquals(Map.of("type", "integer", "min", 1L, "max", 100L), bounds.get("health_cpu_p95_threshold_percent"));
         assertEquals(Map.of("type", "integer", "min", 1L, "max", 7L), bounds.get("health_cpu_days_critical"));
         assertEquals(Map.of("type", "integer", "min", 1L, "max", 60L), bounds.get("health_restarts_per_hour_attention"));
+        // Collection free-space guard (V392): the default equals the constant it replaced, the bounds are the CHECK.
+        assertEquals(15, view.get("min_free_percent"));
+        assertEquals(Map.of("type", "integer", "min", 5L, "max", 50L), bounds.get("min_free_percent"));
         assertEquals(Map.of("type", "boolean"), bounds.get("spike_data_enabled"));
         assertEquals(1L, bounds.get("raw_retention_days").get("min"));
         assertEquals(3650L, bounds.get("raw_retention_days").get("max"));
@@ -229,6 +232,38 @@ class SystemLogSettingsControllerTest {
         assertEquals(200, next.getStatusCode().value());
         assertEquals(90, next.getBody().get("health_cpu_p95_threshold_percent"));
         assertEquals(5, next.getBody().get("health_restarts_per_hour_attention"));
+    }
+
+    @Test
+    void theFreeSpaceGuardIsWrittenMergedAndKeptByALaterWriteOfAnotherKey() {
+        var response = controller.write(body("min_free_percent", 20), request(RoleToken.SECURITY_ADMIN, false));
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(20, response.getBody().get("min_free_percent"));
+        assertEquals(30, response.getBody().get("raw_retention_days"), "untouched keys keep their stored value");
+        verify(repository).write("actor-" + RoleToken.SECURITY_ADMIN, new Settings(30, false, Settings.DEFAULT_DEVICE_CAP_BYTES, 7, 30,
+                Settings.DEFAULT_SPIKE_DATA_CAP_BYTES, 180, false, 85, 3, 3, 20));
+        var next = controller.write(body("raw_retention_days", 45), request(RoleToken.SECURITY_ADMIN, false));
+        assertEquals(200, next.getStatusCode().value());
+        assertEquals(20, next.getBody().get("min_free_percent"));
+    }
+
+    @Test
+    void theFreeSpaceGuardBoundsAreInclusiveAndAnythingOutsideOrNotAWholeNumberIsRefusedWithNothingStored() {
+        for (long inside : new long[] {5, 50}) {
+            assertEquals(200, controller.write(body("min_free_percent", inside), request(RoleToken.SECURITY_ADMIN, false))
+                    .getStatusCode().value(), "min_free_percent=" + inside);
+        }
+        org.mockito.Mockito.clearInvocations(repository);
+        for (Object value : new Object[] {4, 51, 0, -1, "15", 15.5, true}) {
+            var response = controller.write(body("min_free_percent", value), request(RoleToken.SECURITY_ADMIN, false));
+            assertEquals(400, response.getStatusCode().value(), "min_free_percent=" + value);
+            assertEquals("SYSTEM_LOG_SETTINGS_INVALID", response.getBody().get("code"));
+        }
+        var tooLow = controller.write(body("min_free_percent", 4), request(RoleToken.SECURITY_ADMIN, false));
+        assertEquals(List.of("min_free_percent: must be between 5 and 50"), tooLow.getBody().get("problems"));
+        var unknown = controller.write(body("min_free_fraction", 0.2), request(RoleToken.SECURITY_ADMIN, false));
+        assertEquals(List.of("min_free_fraction: not a system-log setting"), unknown.getBody().get("problems"));
+        verify(repository, never()).write(anyString(), any(Settings.class));
     }
 
     @Test

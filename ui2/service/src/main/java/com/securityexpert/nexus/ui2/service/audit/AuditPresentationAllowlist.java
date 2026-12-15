@@ -364,11 +364,12 @@ public final class AuditPresentationAllowlist {
             Map.entry("snmp_polling_override", Set.of(
                     "credential_reference_id", "device_id", "in_scope", "override_key", "scope_kind", "updated_at",
                     "updated_by", "vendor")),
-            // V341: the three Device health thresholds are plain bounded integers.
+            // V341: the three Device health thresholds are plain bounded integers. V392: so is min_free_percent (the
+            // free-space guard of the artefact volume, 5 to 50).
             Map.entry("system_log_settings", Set.of(
                     "device_cap_bytes", "hcp_retention_days", "health_cpu_days_critical", "health_cpu_p95_threshold_percent",
                     "health_restarts_per_hour_attention", "include_management_servers", "ledger_retention_days",
-                    "raw_retention_days", "settings_id", "spike_data_cap_bytes", "spike_data_enabled",
+                    "min_free_percent", "raw_retention_days", "settings_id", "spike_data_cap_bytes", "spike_data_enabled",
                     "spike_data_retention_days", "updated_at", "updated_by")),
             // V272 (log detection engine P1): the switch row holds a boolean, a shadow-period end and the writer's opaque
             // fingerprint; an acknowledgement event holds ids and a closed action word (note and actor are tier-2 redacted).

@@ -89,11 +89,12 @@ class PanSystemLogCollectJobExecutorTest {
         final Map<String, PanCursor> cursors = new HashMap<>();
         final Map<String, SourceWrite> writes = new LinkedHashMap<>();
         boolean accept = true;
+        Settings settings = Settings.DEFAULTS;
 
         @Override public Optional<PanCursor> findPanCursor(String deviceId, String sourceKey) {
             return Optional.ofNullable(cursors.get(sourceKey));
         }
-        @Override public Settings settings() { return Settings.DEFAULTS; }
+        @Override public Settings settings() { return settings; }
         @Override public boolean record(String jobId, long leaseEpoch, String deviceId, String sourceKey, SourceWrite write) {
             if (!accept) return false;
             writes.put(sourceKey, write);
@@ -115,6 +116,7 @@ class PanSystemLogCollectJobExecutorTest {
         final AtomicInteger sleeps = new AtomicInteger();
         final Map<String, Deque<String>> pages = new HashMap<>();
         double freeFraction = 0.5;
+        boolean volumeUnreadable;
         int activeBeforeFin = 1;
         Function<XmlApiSpec, XmlApiResult> override = spec -> null;
         String finalState, finalReason;
@@ -183,7 +185,10 @@ class PanSystemLogCollectJobExecutorTest {
                 @Override public Instant instant() { return Instant.ofEpochMilli(now.get()); }
             };
             SystemLogArtefactVolume volume = new SystemLogArtefactVolume() {
-                @Override public double freeFraction() { return freeFraction; }
+                @Override public double freeFraction() { return volumeUnreadable ? 0.0 : freeFraction; }
+                @Override public java.util.OptionalDouble measuredFreeFraction() {
+                    return volumeUnreadable ? java.util.OptionalDouble.empty() : java.util.OptionalDouble.of(freeFraction);
+                }
                 @Override public void discard(ArtefactRef ref) { discarded.add(ref); }
             };
             new PanSystemLogCollectJobExecutor(leases, attempts, devices, transport,
@@ -568,6 +573,91 @@ class PanSystemLogCollectJobExecutorTest {
         assertEquals("FAILED", h.finalState);
         assertEquals("partial:ARTEFACT_VOLUME_LOW_SPACE", h.finalReason);
         assertEquals(new PanCursor(ts(2), List.of("103")), h.repository.cursors.get("pan_system"));
+    }
+
+    private static SystemLogCollectionRepository.Settings withGuard(int minFreePercent) {
+        var d = SystemLogCollectionRepository.Settings.DEFAULTS;
+        return new SystemLogCollectionRepository.Settings(d.rawRetentionDays(), d.includeManagementServers(), d.deviceCapBytes(), d.hcpRetentionDays(),
+                d.spikeDataRetentionDays(), d.spikeDataCapBytes(), d.ledgerRetentionDays(), d.spikeDataEnabled(),
+                d.healthCpuP95ThresholdPercent(), d.healthCpuDaysCritical(), d.healthRestartsPerHourAttention(), minFreePercent);
+    }
+
+    private static void assertRefusalKeys(SystemLogCollectionRepository.Run run, Object freePercent, int guardPercent) {
+        var detail = new com.fasterxml.jackson.databind.ObjectMapper();
+        try {
+            var node = detail.readTree(run.detailJson());
+            assertEquals("ARTEFACT_VOLUME_LOW_SPACE", node.get("reason").asText());
+            assertEquals(guardPercent, node.get("guard_percent").asInt());
+            if (freePercent == null) {
+                assertFalse(node.has("free_percent"), run.detailJson());
+                assertTrue(node.get("volume_unreadable").asBoolean(), run.detailJson());
+            } else {
+                assertEquals(freePercent, node.get("free_percent").asInt());
+                assertFalse(node.has("volume_unreadable"), run.detailJson());
+            }
+        } catch (java.io.IOException unreadable) {
+            throw new AssertionError(unreadable);
+        }
+    }
+
+    @Test
+    void aRefusedRunRecordsTheFreePercentItSawAndTheGuardInForceAsIntegersOnly(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway", "palo_alto");
+        h.cursor("pan_system", ts(2), "103");
+        h.repository.settings = withGuard(30);
+        h.freeFraction = 0.25;
+        h.run();
+        for (String source : List.of("pan_system", "pan_config")) {
+            assertEquals("STORAGE_REFUSED", h.write(source).run().outcome());
+            assertRefusalKeys(h.write(source).run(), 25, 30);
+        }
+        assertTrue(h.logCalls().isEmpty());
+    }
+
+    @Test
+    void theDefaultGuardStaysFifteenAndRecordsTheFlooredFreePercent(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway", "palo_alto");
+        h.cursor("pan_system", ts(2), "103");
+        h.freeFraction = 0.149;
+        h.run();
+        assertRefusalKeys(h.write("pan_system").run(), 14, 15);
+    }
+
+    @Test
+    void aLowerGuardAcceptsTheSameVolumeThatTheDefaultRefuses(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway", "palo_alto");
+        h.cursor("pan_system", ts(2), "103");
+        h.cursor("pan_config", ts(5), "11");
+        h.page("system", List.of(entry(ts(2), "103")));
+        h.page("config", List.of(entry(ts(5), "11", "cmd", "set")));
+        h.repository.settings = withGuard(10);
+        h.freeFraction = 0.14;
+        h.run();
+        assertEquals("NO_NEW_DATA", h.write("pan_system").run().outcome());
+        assertFalse(h.logCalls().isEmpty(), "the device was asked: the guard let the run through");
+    }
+
+    @Test
+    void aSettingOutsideTheRangeFallsBackToFifteenNeverToNoGuard(@TempDir Path dir) throws Exception {
+        for (int nonsense : new int[] {0, 4, 51, -3, 1000}) {
+            var h = new Harness(java.nio.file.Files.createDirectories(dir.resolve("n" + nonsense)), "gateway", "palo_alto");
+            h.cursor("pan_system", ts(2), "103");
+            h.repository.settings = withGuard(nonsense);
+            h.freeFraction = 0.14;
+            h.run();
+            assertRefusalKeys(h.write("pan_system").run(), 14, 15);
+        }
+    }
+
+    @Test
+    void anUnreadableVolumeIsRefusedAndSaysSoInsteadOfRecordingAFakeZero(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway", "palo_alto");
+        h.cursor("pan_system", ts(2), "103");
+        h.volumeUnreadable = true;
+        h.run();
+        assertEquals("STORAGE_REFUSED", h.write("pan_system").run().outcome());
+        assertRefusalKeys(h.write("pan_system").run(), null, 15);
+        assertTrue(h.logCalls().isEmpty());
     }
 
     @Test

@@ -32,12 +32,14 @@ public interface SystemLogCollectionRepository {
     /**
      * The typed settings row (sections 5.3, 2.3, 8.3): retention days, per-device caps, the management-server switch and
      * the spike-data switch, plus the three Device health thresholds of Operations &gt; System health (PO rule
-     * 2026-12-02: an operational value an operator may change is a setting). The two-value and the eight-value
-     * constructors keep the other columns at their defaults, which equal the constants they replaced.
+     * 2026-12-02: an operational value an operator may change is a setting) and the free-space guard of the artefact
+     * volume (V392, section 5.1). The two-value, the eight-value and the eleven-value constructors keep the other
+     * columns at their defaults, which equal the constants they replaced.
      */
     record Settings(int rawRetentionDays, boolean includeManagementServers, long deviceCapBytes, int hcpRetentionDays,
             int spikeDataRetentionDays, long spikeDataCapBytes, int ledgerRetentionDays, boolean spikeDataEnabled,
-            int healthCpuP95ThresholdPercent, int healthCpuDaysCritical, int healthRestartsPerHourAttention) {
+            int healthCpuP95ThresholdPercent, int healthCpuDaysCritical, int healthRestartsPerHourAttention,
+            int minFreePercent) {
         public static final long DEFAULT_DEVICE_CAP_BYTES = 2L * 1024 * 1024 * 1024;
         public static final long DEFAULT_SPIKE_DATA_CAP_BYTES = 512L * 1024 * 1024;
         /** CPU p95 above this percent counts as a day over the threshold (V-health default; was a constant of the health service). */
@@ -46,6 +48,10 @@ public interface SystemLogCollectionRepository {
         public static final int DEFAULT_HEALTH_CPU_DAYS_CRITICAL = 3;
         /** This many process restarts in one hour make a device Attention. */
         public static final int DEFAULT_HEALTH_RESTARTS_PER_HOUR_ATTENTION = 3;
+        /** No chunk is written when less than this percent of the artefact volume is free (section 5.1; the 2026-10-10 disk incident). */
+        public static final int DEFAULT_MIN_FREE_PERCENT = 15;
+        public static final int MIN_FREE_PERCENT_LOWEST = 5;
+        public static final int MIN_FREE_PERCENT_HIGHEST = 50;
         public static final Settings DEFAULTS = new Settings(30, false);
 
         public Settings(int rawRetentionDays, boolean includeManagementServers) {
@@ -58,6 +64,14 @@ public interface SystemLogCollectionRepository {
             this(rawRetentionDays, includeManagementServers, deviceCapBytes, hcpRetentionDays, spikeDataRetentionDays,
                     spikeDataCapBytes, ledgerRetentionDays, spikeDataEnabled, DEFAULT_HEALTH_CPU_P95_THRESHOLD_PERCENT,
                     DEFAULT_HEALTH_CPU_DAYS_CRITICAL, DEFAULT_HEALTH_RESTARTS_PER_HOUR_ATTENTION);
+        }
+
+        public Settings(int rawRetentionDays, boolean includeManagementServers, long deviceCapBytes, int hcpRetentionDays,
+                int spikeDataRetentionDays, long spikeDataCapBytes, int ledgerRetentionDays, boolean spikeDataEnabled,
+                int healthCpuP95ThresholdPercent, int healthCpuDaysCritical, int healthRestartsPerHourAttention) {
+            this(rawRetentionDays, includeManagementServers, deviceCapBytes, hcpRetentionDays, spikeDataRetentionDays,
+                    spikeDataCapBytes, ledgerRetentionDays, spikeDataEnabled, healthCpuP95ThresholdPercent,
+                    healthCpuDaysCritical, healthRestartsPerHourAttention, DEFAULT_MIN_FREE_PERCENT);
         }
     }
 
