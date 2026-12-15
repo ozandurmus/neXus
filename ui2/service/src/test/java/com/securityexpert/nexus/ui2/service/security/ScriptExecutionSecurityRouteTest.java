@@ -49,7 +49,8 @@ class ScriptExecutionSecurityRouteTest {
         var registry = new ActionRegistry();
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN),
                 registry.find(ActionRegistry.SCRIPT_WRITE).orElseThrow().requiredRoleTokens());
-        assertEquals(Set.of(RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN),
+        // PO 2026-12-15 (Mythos M-01): run is the selectively granted script_executor or security_admin; operator alone is refused.
+        assertEquals(Set.of(RoleToken.SCRIPT_EXECUTOR, RoleToken.SECURITY_ADMIN),
                 registry.find(ActionRegistry.SCRIPT_RUN).orElseThrow().requiredRoleTokens());
         // Module structure step 2 (contract section 4.4 row 9): the script metadata read is explicit, Operations roles only.
         assertEquals(java.util.Set.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER),
@@ -158,15 +159,16 @@ class ScriptExecutionSecurityRouteTest {
     }
 
     @Test
-    void operatorAndAboveMayRunScriptsWhileViewerAndReplayViewerAreRefused() throws Exception {
-        for (String permitted : List.of(RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)) {
+    void onlyScriptExecutorAndSecurityAdminMayRunScriptsEveryOtherRoleIsRefused() throws Exception {
+        // PO 2026-12-15 (Mythos M-01): operator and operation_admin alone no longer run a script.
+        for (String permitted : List.of(RoleToken.SCRIPT_EXECUTOR, RoleToken.SECURITY_ADMIN)) {
             assertTrue(interceptor(permitted, false)
                     .preHandle(request("POST", RUN_ROUTE), new MockHttpServletResponse(), new Object()),
                     permitted + " must be permitted on POST " + RUN_ROUTE);
         }
         for (String refused : List.of(
-                RoleToken.VIEWER, RoleToken.ONBOARDING_ADMIN, RoleToken.BACKUP_ADMIN,
-                RoleToken.COMPLIANCE_ADMIN, RoleToken.REPLAY_VIEWER)) {
+                RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.VIEWER, RoleToken.ONBOARDING_ADMIN,
+                RoleToken.BACKUP_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.REPLAY_VIEWER)) {
             var response = new MockHttpServletResponse();
             assertFalse(interceptor(refused, false)
                     .preHandle(request("POST", RUN_ROUTE), response, new Object()),
@@ -174,7 +176,7 @@ class ScriptExecutionSecurityRouteTest {
             assertEquals(403, response.getStatus(), refused);
         }
         var machineResponse = new MockHttpServletResponse();
-        assertFalse(interceptor(RoleToken.OPERATOR, true)
+        assertFalse(interceptor(RoleToken.SCRIPT_EXECUTOR, true)
                 .preHandle(request("POST", RUN_ROUTE), machineResponse, new Object()),
                 "machine session must be refused on POST " + RUN_ROUTE);
         assertEquals(403, machineResponse.getStatus());

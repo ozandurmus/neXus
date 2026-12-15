@@ -125,6 +125,7 @@ describe("scriptRunFailureParts", () => {
       "STORE_UNAVAILABLE",
       "SCRIPT_BODY_UNAVAILABLE",
       "SCRIPT_CREDENTIAL_UNRESOLVED",
+      "SCRIPT_RUN_PERMISSION_REVOKED",
     ]) {
       expect(startAttemptRefused(`START_REFUSED:${code}`)).toMatch(/^This start attempt was refused before dispatch \(.+\)\. An earlier attempt of this run may still have started;/);
     }
@@ -175,6 +176,7 @@ describe("ScriptRunsSection failure reason in words", () => {
     ["STORE_UNAVAILABLE", true],
     ["SCRIPT_BODY_UNAVAILABLE", true],
     ["SCRIPT_CREDENTIAL_UNRESOLVED", true],
+    ["SCRIPT_RUN_PERMISSION_REVOKED", true],
     ["SCRIPT_RUN_ALREADY_DISPATCHED", false],
     ["SCRIPT_RUN_NOT_FOUND", false],
     ["SCRIPT_RUN_LEASE_MISMATCH", false],
@@ -222,6 +224,7 @@ describe("ScriptRunsSection failure reason in words", () => {
     "STORE_UNAVAILABLE",
     "SCRIPT_BODY_UNAVAILABLE",
     "SCRIPT_CREDENTIAL_UNRESOLVED",
+    "SCRIPT_RUN_PERMISSION_REVOKED",
     "SCRIPT_RUN_ALREADY_DISPATCHED",
     "SCRIPT_RUN_NOT_FOUND",
     "SCRIPT_RUN_LEASE_MISMATCH",

@@ -680,6 +680,8 @@ class AuditRedactionPolicyTest {
             // credential_refs and egress are redacted below
             "script.created_at", "script.created_by_actor_fingerprint", "script.current_version", "script.egress_device_targets",
             "script.enabled", "script.kind", "script.last_scheduled_slot", "script.name", "script.notify", "script.run_as", "script.schedule",
+            // V393: the gate actor fingerprint of whoever last set the schedule (a 12-hex SHA-256 prefix, never a name)
+            "script.schedule_actor_fingerprint",
             "script.script_id", "script.timeout_s", "script.updated_at",
             // script_run (V258): run ledger ids, counts, state/outcome enums, digests, role name and timestamps;
             // output_wrapped_data_key, egress_declared, output_tail and credential_refs_used are redacted below

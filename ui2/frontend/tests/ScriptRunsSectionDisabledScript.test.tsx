@@ -90,7 +90,8 @@ describe("ScriptRunsSection: Run now of a disabled script", () => {
   it("names the missing role before the disabled one", async () => {
     stubFetch({ status: 202, body: {} });
     renderSection({ ...SCRIPT, enabled: false }, { canRun: false });
-    expect(screen.getByText(/requires Operator role or above/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Run now" })).toBeNull();
+    expect(screen.getByText(/requires the Script Executor permission or the Security Admin role/)).toBeTruthy();
     expect(screen.queryByText(DISABLED_SENTENCE)).toBeNull();
     await waitFor(() => expect(screen.queryByText(/Loading/i)).toBeNull());
   });

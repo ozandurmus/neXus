@@ -1605,6 +1605,10 @@ public final class ScriptExecutionService {
         if (latest != null && !latest.secretFindings().isEmpty()) {
             warnings.add(ScriptSecretScanner.formatWarning(latest.secretFindings()));
         }
+        // PO 2026-12-15 (Mythos M-01): a user name or password in clear text in the current version; never the value.
+        if (latest != null && ScriptCredentialPatterns.containsCredentials(latest.secretFindings())) {
+            warnings.add(ScriptCredentialPatterns.WARNING);
+        }
         if (!script.egressDeviceTargets().isEmpty()) {
             warnings.add("Declared egress targets enrolled device management address(es) "
                     + script.egressDeviceTargets()

@@ -140,9 +140,9 @@ public final class JooqScriptRepository implements ScriptRepository {
             Timestamp updatedAt = Timestamp.from(script.updatedAt());
             dsl.execute("insert into script(script_id, name, kind, current_version, enabled, schedule, timeout_s, "
                     + "egress, egress_device_targets, credential_refs, notify, run_as, "
-                    + "created_by_actor_fingerprint, created_at, updated_at) "
+                    + "created_by_actor_fingerprint, created_at, updated_at, schedule_actor_fingerprint) "
                     + "values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}::text[], {8}::text[], {9}::text[], "
-                    + "{10}, {11}, {12}, {13}, {14})",
+                    + "{10}, {11}, {12}, {13}, {14}, {15})",
                     script.scriptId(),
                     script.name(),
                     script.kind(),
@@ -157,7 +157,8 @@ public final class JooqScriptRepository implements ScriptRepository {
                     script.runAs(),
                     script.createdByActorFingerprint(),
                     createdAt,
-                    updatedAt);
+                    updatedAt,
+                    script.schedule().isPresent() ? actorFingerprint : null);
             insertVersionRow(dsl, initialVersion);
             return fetchScriptById(dsl, script.scriptId()).orElseThrow();
         });
@@ -213,9 +214,15 @@ public final class JooqScriptRepository implements ScriptRepository {
             String actorFingerprint,
             String actionId) {
         return auditedTransactionBoundary.inTransaction(actorFingerprint, actionId, dsl -> {
+            // The schedule's owner (V393) is the actor who sets or changes the schedule; an unchanged schedule keeps its owner
+            // (an owner-less one, none after V393's backfill, is adopted); no schedule has no owner. Old row values are read.
             int updated = dsl.execute("update script set enabled = {1}, schedule = {2}, timeout_s = {3}, "
                     + "egress = {4}::text[], egress_device_targets = {5}::text[], credential_refs = {6}::text[], "
-                    + "notify = {7}, run_as = {8}, updated_at = {9} where script_id = {0}",
+                    + "notify = {7}, run_as = {8}, updated_at = {9}, "
+                    + "schedule_actor_fingerprint = case when {2}::text is null then null "
+                    + "when schedule is distinct from {2}::text or schedule_actor_fingerprint is null then {10} "
+                    + "else schedule_actor_fingerprint end "
+                    + "where script_id = {0}",
                     scriptId,
                     enabled,
                     schedule.orElse(null),
@@ -225,7 +232,8 @@ public final class JooqScriptRepository implements ScriptRepository {
                     credentialRefs.toArray(String[]::new),
                     storedNotify(notifyMode, notifyMailOnFailureOnly),
                     runAs,
-                    Timestamp.from(Instant.now()));
+                    Timestamp.from(Instant.now()),
+                    actorFingerprint);
             if (updated == 0) {
                 return Optional.empty();
             }
@@ -286,6 +294,19 @@ public final class JooqScriptRepository implements ScriptRepository {
                 .findFirst()
                 .flatMap(row -> Optional.ofNullable(row.get("last_scheduled_slot", Timestamp.class))
                         .map(Timestamp::toInstant)));
+    }
+
+    @Override
+    public Optional<String> findScheduleActor(String scriptId) {
+        if (scriptId == null || scriptId.isBlank()) {
+            return Optional.empty();
+        }
+        return transactionBoundary.inTransaction(dsl -> dsl
+                .fetch("select schedule_actor_fingerprint from script where script_id = {0} and schedule is not null",
+                        scriptId.strip())
+                .stream()
+                .findFirst()
+                .flatMap(row -> Optional.ofNullable(row.get("schedule_actor_fingerprint", String.class))));
     }
 
     @Override

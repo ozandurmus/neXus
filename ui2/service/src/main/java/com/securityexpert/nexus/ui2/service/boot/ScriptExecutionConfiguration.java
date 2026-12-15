@@ -17,7 +17,10 @@ import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
 import com.securityexpert.nexus.ui2.persistence.device.CredentialReferenceRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
+import com.securityexpert.nexus.ui2.service.script.ScriptRunAuthority;
 import com.securityexpert.nexus.ui2.service.script.ScriptRunnerInternalController;
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 import com.securityexpert.nexus.ui2.service.script.ScriptCredentialSource;
 import com.securityexpert.nexus.ui2.service.script.ScriptRunDispatchService;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
@@ -92,9 +95,29 @@ public class ScriptExecutionConfiguration {
             ScriptCredentialSource scriptCredentialSource,
             SessionRepository sessionRepository,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess,
-            TransactionBoundary transactionBoundary) {
-        return new ScriptRunDispatchService(scriptRepository, scriptCredentialSource, sessionRepository,
-                scriptArtefactStore(artefactStoreAccess, transactionBoundary), Clock.systemUTC());
+            TransactionBoundary transactionBoundary,
+            Optional<ActionRegistry> actionRegistry,
+            Optional<RbacEvaluator> rbacEvaluator) {
+        ScriptRunDispatchService dispatch = new ScriptRunDispatchService(scriptRepository, scriptCredentialSource,
+                sessionRepository, scriptArtefactStore(artefactStoreAccess, transactionBoundary), Clock.systemUTC());
+        // PO 2026-12-15 (Mythos M-01): a scheduled run is held to the script_run rule for the actor who set the schedule.
+        // Without the registry or the evaluator the authority answers no for everybody, so a scheduled run is refused.
+        dispatch.useRunAuthority(runAuthority(actionRegistry.orElse(null), rbacEvaluator.orElse(null)));
+        return dispatch;
+    }
+
+    /** The {@code script_run} decision of the route gate (E4), asked for a stored actor; anything but a clear yes is a no. */
+    public static ScriptRunAuthority runAuthority(ActionRegistry registry, RbacEvaluator rbac) {
+        return (actor, now) -> {
+            if (registry == null || rbac == null || actor == null || actor.isBlank()) {
+                return false;
+            }
+            var descriptor = registry.find(ActionRegistry.SCRIPT_RUN);
+            if (descriptor.isEmpty() || descriptor.get().requiredRoleToken().isEmpty()) {
+                return false;
+            }
+            return rbac.evaluateAny(actor, descriptor.get().requiredRoleTokens(), now).outcome().proceeds();
+        };
     }
 
     @Bean

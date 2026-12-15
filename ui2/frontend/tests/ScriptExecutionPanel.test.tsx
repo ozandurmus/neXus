@@ -1163,7 +1163,9 @@ describe("Run now, run history, audited output download, RBAC gating, and AIView
     fireEvent.click(screen.getByRole("button", { name: "dr-policy-audit" }));
     const detail = await screen.findByTestId("script-detail-panel");
     const runHistory = within(detail).getByTestId("script-run-history");
-    expect(within(runHistory).getByRole("button", { name: "Run now" })).toBeDisabled();
+    // No can_run: the Run now button is not rendered at all (PO 2026-12-15, Script Executor permission).
+    expect(within(runHistory).queryByRole("button", { name: "Run now" })).toBeNull();
+    expect(within(runHistory).getByText(/requires the Script Executor permission or the Security Admin role/)).toBeInTheDocument();
 
     // Inspect run -> shows gated note instead of Download run output button and hides output_tail
     fireEvent.click(await within(runHistory).findByRole("button", { name: "Inspect run" }));
@@ -1240,7 +1242,7 @@ describe("Run now, run history, audited output download, RBAC gating, and AIView
     const detail = await screen.findByTestId("script-detail-panel");
     expect(within(detail).getByText("192.0.2.10:443")).toBeInTheDocument();
     expect(within(detail).queryByTestId("script-settings-editor")).toBeNull();
-    expect(within(detail).getByRole("button", { name: "Run now" })).toBeDisabled();
+    expect(within(detail).queryByRole("button", { name: "Run now" })).toBeNull();
 
     fireEvent.click(await within(detail).findByRole("button", { name: "Inspect run" }));
     const runDetail = await within(detail).findByTestId("script-run-detail");
@@ -1483,5 +1485,89 @@ describe("ScriptExecutionPanel disabled script labels (contract 3.4 / 3.6)", () 
     const enabledPreview = within(enabledDetail).getByTestId("script-next-five-fires");
     expect(enabledPreview).toHaveTextContent("Next five fires (server preview)");
     expect(enabledPreview).not.toHaveTextContent("schedule is off");
+  });
+});
+
+describe("ScriptExecutionPanel: credential in clear text (PO 2026-12-15, Mythos M-01)", () => {
+  const CLEAR_TEXT = "This script contains a user name or password in clear text; a script credential store is planned.";
+  const CREDENTIAL_SCRIPT: ScriptSummary = {
+    ...WARNING_SCRIPT,
+    script_id: "scr-cred",
+    name: "nightly-sync",
+    secret_findings: { count: 1, line_numbers: [3], findings: [{ line: 3, pattern_class: "CREDENTIAL_ASSIGNMENT" }] },
+    contains_credentials: true,
+    credential_pattern_kinds: ["CREDENTIAL_ASSIGNMENT"],
+    egress_device_targets: [],
+    warnings: [CLEAR_TEXT],
+  };
+
+  function stubScripts(canRun: boolean) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v2/scripts") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                scripts: [{ ...CREDENTIAL_SCRIPT, can_run: canRun }],
+                can_write: true,
+                can_run: canRun,
+                can_read_output: true,
+                runner_available: true,
+                run_as_options: RUN_AS_OPTIONS,
+                schedule_zone: "Europe/Istanbul",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url === `/api/v2/scripts/${CREDENTIAL_SCRIPT.script_id}`) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ ...CREDENTIAL_SCRIPT, can_write: true, can_run: canRun, can_read_output: true, runner_available: true, run_as_options: RUN_AS_OPTIONS }), { status: 200 }),
+          );
+        }
+        if (url === `/api/v2/scripts/${CREDENTIAL_SCRIPT.script_id}/runs`) {
+          return Promise.resolve(new Response(JSON.stringify({ script_id: CREDENTIAL_SCRIPT.script_id, runs: [] }), { status: 200 }));
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }),
+    );
+  }
+
+  it("shows a Clear-text credential badge on the row and the warning in the detail, once", async () => {
+    stubScripts(true);
+    renderWithSession(SECURITY_ADMIN_SESSION);
+    const table = await screen.findByRole("table", { name: "Scripts table" });
+    const row = within(table).getByText("nightly-sync").closest("tr")!;
+    expect(within(row).getByTestId("warnings-badge-scr-cred")).toHaveTextContent(/Clear-text credential/);
+
+    fireEvent.click(screen.getByRole("button", { name: "nightly-sync" }));
+    const detail = await screen.findByTestId("script-detail-panel");
+    const card = within(detail).getByTestId("script-detail-warnings");
+    expect(within(card).getByTestId("script-detail-warnings-clear-text-credential")).toHaveTextContent(CLEAR_TEXT);
+    expect(within(card).queryByTestId("script-detail-warnings-server-messages")).toBeNull();
+  });
+
+  it("hides Run now on the row and in the detail for a user without the permission", async () => {
+    stubScripts(false);
+    renderWithSession(VIEWER_SESSION);
+    const table = await screen.findByRole("table", { name: "Scripts table" });
+    const row = within(table).getByText("nightly-sync").closest("tr")!;
+    expect(within(row).queryByRole("button", { name: "Run now" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "nightly-sync" }));
+    const detail = await screen.findByTestId("script-detail-panel");
+    expect(within(detail).queryByRole("button", { name: "Run now" })).toBeNull();
+  });
+
+  it("shows Run now on the row and in the detail for a user who holds it", async () => {
+    stubScripts(true);
+    renderWithSession(SECURITY_ADMIN_SESSION);
+    const table = await screen.findByRole("table", { name: "Scripts table" });
+    const row = within(table).getByText("nightly-sync").closest("tr")!;
+    expect(within(row).getByRole("button", { name: "Run now" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "nightly-sync" }));
+    const detail = await screen.findByTestId("script-detail-panel");
+    expect(within(detail).getByRole("button", { name: "Run now" })).toBeEnabled();
   });
 });

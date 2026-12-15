@@ -151,7 +151,7 @@ public final class RoleBindingAdminService {
     public Outcome createLocal(String actor, String session, String roleToken, String localIdentityId,
             Instant now) {
         if (sessions == null || locals == null || localIdentityId == null || !sessionAuthorized(actor, session, now)
-                || locals.resolve(actor).isEmpty() || java.util.Arrays.stream(RoleToken.values())
+                || locals.resolve(actor).isEmpty() || java.util.Arrays.stream(RoleToken.bindable())
                     .noneMatch(token -> token.equals(roleToken))) return new Outcome.NotEvaluated();
         try {
             return roleBindingRepository.directoryMutation(tx -> {
@@ -172,7 +172,7 @@ public final class RoleBindingAdminService {
         Selection selection = selections.remove(handle);
         if (selection == null || !selection.actor().equals(actor) || !selection.session().equals(session)
                 || !now.isBefore(selection.expiresAt()) || !selection.target().profileId().equals(profile)
-                || selection.target().kind() != kind || java.util.Arrays.stream(RoleToken.values())
+                || selection.target().kind() != kind || java.util.Arrays.stream(RoleToken.bindable())
                     .noneMatch(token -> token.equals(roleToken))) return new Outcome.NotEvaluated();
         long started = System.nanoTime();
         try {

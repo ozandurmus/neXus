@@ -582,6 +582,11 @@ public final class ScriptExecutionController {
         out.put("sha256", current == null ? null : current.sha256());
         out.put("size_bytes", current == null ? 0L : current.sizeBytes());
         out.put("secret_findings", toSecretFindingsMap(current == null ? List.of() : current.secretFindings()));
+        // PO 2026-12-15 (Mythos M-01): whether the current version carries a user name or password in clear text, and which
+        // pattern kinds matched (closed words, never a value). The editor and the list show a warning from this.
+        List<ScriptSecretFinding> currentFindings = current == null ? List.of() : current.secretFindings();
+        out.put("contains_credentials", ScriptCredentialPatterns.containsCredentials(currentFindings));
+        out.put("credential_pattern_kinds", ScriptCredentialPatterns.kindsOf(currentFindings));
         out.put("enabled", s.enabled());
         out.put("schedule", s.schedule().orElse(null));
         out.put("next_five_fires", details.nextFiveFires().stream().map(Instant::toString).toList());

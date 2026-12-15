@@ -311,7 +311,10 @@ public final class SessionStatusController {
             java.util.Map.entry("PacketAnalysis", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.PACKET_ANALYSIS_READ)),
             java.util.Map.entry("Sanitizer", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.DATA_SANITIZE_RUN)),
             java.util.Map.entry("Engineering", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.PROJECT_PLAN_READ)),
+            // script_run is held by script_executor and security_admin only since PO 2026-12-15; script_output_read keeps the
+            // plane of operator and operation_admin exactly as it was (it admits operator, operation_admin, security_admin).
             java.util.Map.entry("Operations", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.SCRIPT_RUN,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.SCRIPT_OUTPUT_READ,
                     com.securityexpert.nexus.ui2.service.security.ActionRegistry.SYSTEM_LOG_COLLECT_START,
                     com.securityexpert.nexus.ui2.service.security.ActionRegistry.DEVICE_BACKUP_COLLECT)),
             java.util.Map.entry("Admin", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.DEVICE_REGISTER,
