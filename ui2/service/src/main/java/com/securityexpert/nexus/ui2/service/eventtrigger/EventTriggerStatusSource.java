@@ -100,6 +100,8 @@ public interface EventTriggerStatusSource {
      * @param transportWord      the transport word the operator screen shows (the direct feed's effective transport {@code UDP} /
      *                           {@code TCP}, or {@code UNKNOWN}); {@code null} = show {@code transport}. Display only: the liveness
      *                           derivation reads {@code transport} and never this word
+     * @param outcomeWindow      what the stored hourly counters of the DEGRADED lookback say per closed outcome word; {@code null} =
+     *                           not measured (no counter store wired, or it could not be read), which is UNKNOWN and never zeros
      */
     record SourceStatus(
             String sourceId,
@@ -115,12 +117,33 @@ public interface EventTriggerStatusSource {
             String domainLabel,
             Map<String, Long> countsSinceStart,
             DurableEvidence durable,
-            String transportWord) {
+            String transportWord,
+            OutcomeWindow outcomeWindow) {
 
         public SourceStatus {
             Objects.requireNonNull(sourceId, "sourceId");
             Objects.requireNonNull(exporterHealth, "exporterHealth");
             countsSinceStart = countsSinceStart == null ? null : Map.copyOf(countsSinceStart);
+        }
+
+        /** A source with no outcome window (not measured). */
+        public SourceStatus(
+                String sourceId,
+                String vendor,
+                Transport transport,
+                Integer openSessions,
+                Instant noSessionSince,
+                boolean heartbeatConfigured,
+                Instant lastHeartbeatAt,
+                ExporterHealth exporterHealth,
+                Boolean degradedLast7d,
+                Instant lastEventAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart,
+                DurableEvidence durable,
+                String transportWord) {
+            this(sourceId, vendor, transport, openSessions, noSessionSince, heartbeatConfigured, lastHeartbeatAt,
+                    exporterHealth, degradedLast7d, lastEventAt, domainLabel, countsSinceStart, durable, transportWord, null);
         }
 
         /** A source whose Transport cell shows the {@code transport} token (every source but the direct syslog feed). */
@@ -174,6 +197,48 @@ public interface EventTriggerStatusSource {
                 Instant lastEventAt) {
             this(sourceId, vendor, transport, openSessions, noSessionSince, heartbeatConfigured, lastHeartbeatAt,
                     exporterHealth, degradedLast7d, lastEventAt, null, null);
+        }
+    }
+
+    /**
+     * What the stored hourly receiver counters ({@code event_intake_counter_hour}) say about one source over the whole DEGRADED
+     * lookback: every closed receiver outcome word summed over the stored hours, so it survives a pod restart. A word with no stored
+     * row is a real 0 when {@code measured}. Words and counts only: no frame, address or free text.
+     *
+     * <p>Age of the evidence: the flusher stores the difference of the receiver's counters every
+     * {@code EventIntakeCounterFlusher.FLUSH_INTERVAL_MS} (30 seconds) in the hour of the pass, so the newest hour can be short by
+     * the frames of the last 30 seconds (and of a pod that stopped between two passes, bar the one flush at an orderly shutdown).
+     * The screen says so in its caption.</p>
+     *
+     * @param days              the lookback in force, in days (the audited {@code degraded_lookback_days} setting)
+     * @param counts            every {@code ReceiveOutcome} word of the lookback, 0 being a real 0 (never an absent word)
+     * @param measured          true only when at least one flush heartbeat ({@code FLUSH_TICK}) of the lookback was stored: the
+     *                          receiver was up and recording, so a 0 is a counted 0; false = nothing was recorded in the window
+     * @param newestHourCounted the newest stored hour with a flush heartbeat (the age of the evidence); {@code null} = none
+     */
+    record OutcomeWindow(int days, Map<String, Long> counts, boolean measured, Instant newestHourCounted) {
+
+        /** The outcome words that make a source DEGRADED by a dropped or lost frame (not by an identity problem). */
+        private static final java.util.Set<String> LOSS_WORDS = java.util.Set.of(
+                "FLOOD_FUSE", "RATE_LIMITED_SOURCE", "RATE_LIMITED_GLOBAL", "QUEUE_FULL", "CONNECTION_LIMIT",
+                "OVERSIZE", "FRAMING_ERROR", "RECORD_FAILED");
+
+        public OutcomeWindow {
+            counts = counts == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(counts));
+        }
+
+        /** The count of one word; 0 for a word the window holds no row for. */
+        public long count(String word) {
+            return counts.getOrDefault(word, 0L);
+        }
+
+        /**
+         * True when the window carries an identity problem ({@code VENDOR_MISMATCH} or {@code NOT_EVALUABLE}) and no dropped or lost
+         * frame: the one case in which the degraded sentence names identity alone.
+         */
+        public boolean identityOnly() {
+            return count("VENDOR_MISMATCH") + count("NOT_EVALUABLE") > 0
+                    && LOSS_WORDS.stream().mapToLong(this::count).sum() == 0;
         }
     }
 

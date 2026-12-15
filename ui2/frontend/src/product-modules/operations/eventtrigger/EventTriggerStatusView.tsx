@@ -10,7 +10,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { getEventTriggerStatus, type EventTriggerStatus, type EventTriggerStatusSourceRow, type EventTriggerStatusTraffic } from "../../../auth/adminApi";
+import { getEventTriggerStatus, type EventTriggerStatus, type EventTriggerStatusOutcomeWindow, type EventTriggerStatusSourceRow, type EventTriggerStatusTraffic } from "../../../auth/adminApi";
 import { isRecord, malformedResponse } from "../../../ui-kit/malformedResponse";
 import { M3Button } from "../../../ui-kit/M3Widgets";
 import { StatePanel, isRestricted } from "../../../ui-kit/States";
@@ -37,7 +37,11 @@ import {
   type EventTriggerKillSwitchSummary,
   type EventTriggerProjection,
 } from "./eventTriggerModel";
+import { describeOutcomeWindow, isIdentityOnlyWindow } from "./eventTriggerOutcomeWords";
 import { LOOKBACK_LIMITED_LINE } from "./eventTriggerSilenceModel";
+
+/** The receiver stores its counters at this interval (`EventIntakeCounterFlusher.FLUSH_INTERVAL_MS`), so the newest counted hour can be short by it. */
+export const COUNTER_FLUSH_SECONDS = 30;
 
 /**
  * Operations › Event trigger: the operator view of the policy-change event trigger
@@ -110,6 +114,43 @@ function CountsCell({ counts }: { readonly counts: Readonly<Record<string, numbe
         <Box key={chip} component="span" sx={{ ...TYPE.label, px: 0.75, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLow, border: `1px solid ${m3.outlineVar}`, color: m3.onSurface }}>{chip}</Box>
       ))}
       {more > 0 ? <Typography component="span" sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-counts-more">{`+${more} more`}</Typography> : null}
+    </Stack>
+  );
+}
+
+/**
+ * What one source's frames became over the whole lookback, from the stored hourly counters (they survive a pod restart): a one-sentence
+ * verdict in closed words, the non-zero words as chips with their sentence in the title, and the age of the evidence. A window the server
+ * could not read is "Not measured", never zeros.
+ */
+function OutcomeWindowCell({ outcomes, fallbackDays, now }: {
+  readonly outcomes: EventTriggerStatusOutcomeWindow | null | undefined;
+  readonly fallbackDays?: number;
+  readonly now?: Date;
+}) {
+  const meta = describeOutcomeWindow(outcomes, fallbackDays);
+  const days = meta.days ?? fallbackDays ?? null;
+  return (
+    <Stack spacing={0.5} alignItems="flex-start" sx={{ maxWidth: 360 }} data-testid="source-outcome-window" data-outcome-shape={meta.shape}>
+      <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-outcome-heading">
+        {`Frames in the last ${days === null ? "?" : days} ${days === 1 ? "day" : "days"}`}
+      </Typography>
+      <Typography sx={{ ...TYPE.body, color: m3.onSurface }} data-testid="source-outcome-verdict">{meta.verdict}</Typography>
+      {meta.notMeasuredReason ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-outcome-reason">{meta.notMeasuredReason}</Typography> : null}
+      {meta.chips.length > 0 ? (
+        <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5} data-testid="source-outcome-chips">
+          {meta.chips.map((chip) => (
+            <Box key={chip.word} component="span" title={chip.title}
+              sx={{ ...TYPE.label, px: 0.75, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLow, border: `1px solid ${m3.outlineVar}`, color: m3.onSurface }}>{chip.text}</Box>
+          ))}
+          {meta.more > 0 ? <Typography component="span" sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-outcome-more">{`+${meta.more} more`}</Typography> : null}
+        </Stack>
+      ) : null}
+      {meta.shape !== "NOT_MEASURED" ? (
+        <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-outcome-age">
+          Counted through the hour of <Timestamp at={meta.newestHourCounted} now={now} />
+        </Typography>
+      ) : null}
     </Stack>
   );
 }
@@ -192,9 +233,15 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Last heartbeat</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Domain label</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>
+                  Frames by outcome word
+                  <Typography component="span" sx={{ ...TYPE.label, display: "block", textTransform: "none", color: m3.onSurfaceVar }}>
+                    stored hourly counters of the lookback
+                  </Typography>
+                </TableCell>
+                <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>
                   Events by word
                   <Typography component="span" sx={{ ...TYPE.label, display: "block", textTransform: "none", color: m3.onSurfaceVar }}>
-                    since the service started (not stored)
+                    since the pod started (not stored)
                   </Typography>
                 </TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>
@@ -209,7 +256,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
             </TableHead>
             <TableBody>
               {data.sources.map((row, index) => {
-                const liveness = describeLiveness(row.livenessState, data.degradedLookbackDays);
+                const liveness = describeLiveness(row.livenessState, data.degradedLookbackDays, isIdentityOnlyWindow(row.outcomeWindow));
                 return (
                   <TableRow key={`${row.sourceRef}:${index}`} data-testid={`event-trigger-source-${index}`}>
                     <TableCell>
@@ -234,6 +281,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                     <TableCell>
                       <Typography sx={{ ...TYPE.label, color: m3.onSurface }}>{row.domainLabel ? row.domainLabel : "—"}</Typography>
                     </TableCell>
+                    <TableCell><OutcomeWindowCell outcomes={row.outcomeWindow} fallbackDays={data.degradedLookbackDays} now={now} /></TableCell>
                     <TableCell><CountsCell counts={row.countsSinceStart} /></TableCell>
                     <TableCell><EventsStoredCell value={row.eventsStoredTotal24h} /></TableCell>
                     <TableCell><ScopeCell scope={row.scope} now={now} /></TableCell>
@@ -249,6 +297,9 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
           </Table>
         </TableContainer>
         {more ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="event-trigger-sources-more">{more}</Typography> : null}
+        <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="event-trigger-outcome-caption">
+          {`Frames by outcome word are summed from the receiver's stored hourly counters over the last ${data.degradedLookbackDays ?? "?"} days (the DEGRADED lookback) and survive a pod restart. The counters are stored every ${COUNTER_FLUSH_SECONDS} seconds, so the newest counted hour can be short by the last ${COUNTER_FLUSH_SECONDS} seconds; the age shown is that of the newest stored hour. A frame from an address that is not enrolled belongs to no source and is counted in the traffic card.`}
+        </Typography>
         {data.degradedLookbackLimitedByRetention === true
           ? <Typography sx={{ ...TYPE.label, color: m3.onSurface }} role="status" data-testid="event-trigger-lookback-limited">
             {`${LOOKBACK_LIMITED_LINE} Degraded is read over the last ${data.degradedLookbackDays ?? "?"} days only.`}

@@ -1591,14 +1591,30 @@ export interface EventTriggerStatusSourceRow {
   readonly lastHeartbeatAt: string | null;
   /** Optional label of the domain the source belongs to; absent on an older server. */
   readonly domainLabel?: string | null;
-  /** Events counted per word since the service started (in memory, not stored); a null or missing record is not measured, never zero. */
+  /** Events counted per word since the pod started (in memory, not stored); a null or missing record is not measured, never zero. */
   readonly countsSinceStart?: Readonly<Record<string, number>> | null;
+  /**
+   * The stored hourly counters of the whole lookback summed per closed outcome word (they survive a pod restart); absent or `null` =
+   * not measured, never zeros. Words and counts only.
+   */
+  readonly outcomeWindow?: EventTriggerStatusOutcomeWindow | null;
   /** Stored event rows of the last 24 hours (durable store); absent = not reported, `null` = the store could not be read (never zero). */
   readonly eventsStoredTotal24h?: number | null;
   /** The per-source debounce scope; absent = not reported. `UNKNOWN` carries a `reason` word. */
   readonly scope?: EventTriggerStatusScope | null;
   /** The liveness window in use with the age of its evidence ("No heartbeat for 20 min, window 15 min"); absent or null = no window applies to this source. */
   readonly livenessWindowNote?: string | null;
+}
+
+export interface EventTriggerStatusOutcomeWindow {
+  /** The lookback in force, in days (the audited degraded-lookback setting). */
+  readonly days: number;
+  /** Every closed receiver outcome word of the lookback; 0 is a counted 0 only when `measured`. */
+  readonly counts: Readonly<Record<string, number>>;
+  /** At least one receiver flush heartbeat was stored in the lookback, so the receiver was up and a 0 is a counted 0. */
+  readonly measured: boolean;
+  /** The newest stored hour that carries a flush heartbeat (the age of the evidence); the newest hour can be short by the last flush interval. */
+  readonly newestHourCounted: string | null;
 }
 
 export interface EventTriggerStatusScope {

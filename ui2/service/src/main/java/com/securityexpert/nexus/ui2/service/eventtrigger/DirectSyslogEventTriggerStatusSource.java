@@ -31,6 +31,7 @@ import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogRec
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiverRuntime;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverService.StoredSource;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorProjection.UnitActivity;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource.OutcomeWindow;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProfile.Transport;
 
 /**
@@ -39,7 +40,8 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProf
  * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md}).
  *
  * <p>Read-only. A plain syslog source has no heartbeat, so its liveness is at best {@code PASSIVE_NO_HEARTBEAT} (never green);
- * the existing {@link EventSourceLivenessClassifier} turns observed drops into {@code DEGRADED}. The per-source counts are frames
+ * the existing {@link EventSourceLivenessClassifier} turns observed drops into {@code DEGRADED}. Each row also carries the {@code outcomeWindow}: the stored hourly counters of the whole lookback summed per closed
+ * outcome word (null = not measured). The per-source counts are frames
  * since the pod started, kept in memory ({@code countsSinceStart}); the degraded flag covers the operator's DEGRADED lookback (7
  * days shipped, 1 to 14, V389; read per call through the supplier given at construction): it is set when the
  * pod's own counters or the stored hourly counters ({@link EventIntakeCounterStore}) of the window carry a degrading outcome (OR,
@@ -106,7 +108,8 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
         List<StoredSource> storedSources = service.readSources();
         Map<String, SourceSummary> summaries = readSummaries();
         String transportWord = effectiveTransportWord();
-        Map<String, Map<String, Long>> storedWindow = readStoredCounts();
+        StoredWindow window = readStoredCounts();
+        Map<String, Map<String, Long>> storedWindow = window == null ? null : window.bySource();
         for (StoredSource stored : storedSources) {
             SourceCounters counters = runtime.measuresCounters() ? runtime.countersFor(stored.sourceId()) : null;
             Map<String, Long> counts = counters == null ? null : countsByWord(counters);
@@ -128,7 +131,8 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
                     stored.domainLabel(),
                     counts,
                     durable(summaries, stored.sourceId()),
-                    transportWord));
+                    transportWord,
+                    window == null ? null : window.outcomesOf(stored.sourceId())));
         }
         return rows;
     }
@@ -231,29 +235,52 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
 
     /**
      * The stored hourly counts of the DEGRADED lookback per source id and outcome word, read once per call; {@code null} when no store is
-     * wired or it cannot be read (the caller then keeps the in-memory classification, which is never "clean" evidence).
+     * wired or it cannot be read (the caller then keeps the in-memory classification, which is never "clean" evidence, and the outcome
+     * window of every source is null = not measured).
      */
-    private Map<String, Map<String, Long>> readStoredCounts() {
+    private StoredWindow readStoredCounts() {
         if (counterStore == null) {
             return null;
         }
         try {
+            int days = lookbackDays();
             Instant hour = clock.instant().truncatedTo(ChronoUnit.HOURS);
-            List<HourRow> rows = counterStore.readRange(hour.minus(Duration.ofDays(lookbackDays())), hour.plus(1, ChronoUnit.HOURS));
+            List<HourRow> rows = counterStore.readRange(hour.minus(Duration.ofDays(days)), hour.plus(1, ChronoUnit.HOURS));
             Map<String, Map<String, Long>> bySource = new LinkedHashMap<>();
+            Instant newestTick = null;
             for (HourRow row : rows) {
-                // The unenrolled id and the heartbeat word never degrade an enrolled source.
-                if (row.sourceId() == null || row.sourceId().equals(EventIntakeCounterStore.UNENROLLED_SOURCE_ID)
-                        || row.outcome() == null || row.outcome().equals(EventIntakeCounterStore.FLUSH_TICK)) {
+                if (row.outcome() != null && row.outcome().equals(EventIntakeCounterStore.FLUSH_TICK)) {
+                    // The heartbeat of a flush pass: the receiver was up and recording that hour (it names no source).
+                    if (row.hourBucket() != null && (newestTick == null || row.hourBucket().isAfter(newestTick))) {
+                        newestTick = row.hourBucket();
+                    }
+                    continue;
+                }
+                // The unenrolled id never degrades an enrolled source.
+                if (row.sourceId() == null || row.sourceId().equals(EventIntakeCounterStore.UNENROLLED_SOURCE_ID) || row.outcome() == null) {
                     continue;
                 }
                 bySource.computeIfAbsent(row.sourceId(), id -> new LinkedHashMap<>()).merge(row.outcome(), row.count(), Long::sum);
             }
-            return bySource;
+            return new StoredWindow(days, bySource, newestTick);
         } catch (RuntimeException unreadable) {
             LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] stored receiver counters unreadable ({0}); degraded flag from memory only",
                     unreadable.getClass().getSimpleName());
             return null;
+        }
+    }
+
+    /** The stored counters of one read: the lookback, the per-source word sums and the newest hour that carries a flush heartbeat. */
+    private record StoredWindow(int days, Map<String, Map<String, Long>> bySource, Instant newestTick) {
+
+        /** The outcome window of one source: every closed word, 0 being a real 0; measured only when a flush heartbeat was stored. */
+        OutcomeWindow outcomesOf(String sourceId) {
+            Map<String, Long> stored = bySource.getOrDefault(sourceId, Map.of());
+            Map<String, Long> counts = new LinkedHashMap<>();
+            for (ReceiveOutcome outcome : ReceiveOutcome.values()) {
+                counts.put(outcome.name(), Math.max(0L, stored.getOrDefault(outcome.name(), 0L)));
+            }
+            return new OutcomeWindow(days, counts, newestTick != null, newestTick);
         }
     }
 
@@ -283,7 +310,9 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
                 count.applyAsLong(ReceiveOutcome.FLOOD_FUSE) > 0,
                 count.applyAsLong(ReceiveOutcome.RATE_LIMITED_SOURCE) + count.applyAsLong(ReceiveOutcome.RATE_LIMITED_GLOBAL)
                         + count.applyAsLong(ReceiveOutcome.QUEUE_FULL) + count.applyAsLong(ReceiveOutcome.CONNECTION_LIMIT) > 0,
-                false,
+                // An identity problem: a parsed frame whose vendor is not the enrolled one, or an allowlisted frame the parser could not
+                // evaluate (design 7.1 IDENTITY_PROBLEM). AMBIGUOUS has no receiver outcome and is not an input.
+                count.applyAsLong(ReceiveOutcome.VENDOR_MISMATCH) + count.applyAsLong(ReceiveOutcome.NOT_EVALUABLE) > 0,
                 // A frame lost to oversize, broken framing or a failed record is a missed event the pipeline saw.
                 count.applyAsLong(ReceiveOutcome.OVERSIZE) + count.applyAsLong(ReceiveOutcome.FRAMING_ERROR)
                         + count.applyAsLong(ReceiveOutcome.RECORD_FAILED) > 0);

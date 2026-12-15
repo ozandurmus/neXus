@@ -175,16 +175,22 @@ export function normalizeLivenessState(raw: string | null | undefined): Liveness
 /**
  * Maps any liveness state to its §7.1 wording and chip tone, failing closed to `UNKNOWN`.
  */
-export function describeLiveness(raw: string | null | undefined, degradedLookbackDays?: number | null): LivenessMeta {
+export function describeLiveness(
+  raw: string | null | undefined,
+  degradedLookbackDays?: number | null,
+  identityOnly?: boolean,
+): LivenessMeta {
   const normalized = normalizeLivenessState(raw);
   if (normalized === "UNKNOWN") {
     return UNKNOWN_LIVENESS_META;
   }
   if (normalized === "DEGRADED" && typeof degradedLookbackDays === "number" && Number.isInteger(degradedLookbackDays) && degradedLookbackDays >= 1) {
-    // The number the server read the stored counters with, never a guess of the page's own.
+    // The number the server read the stored counters with, never a guess of the page's own. A source degraded by an identity
+    // problem alone (design 7.1 IDENTITY_PROBLEM) says so; any dropped or lost frame keeps the general sentence.
+    const frames = identityOnly === true ? "frames that did not match the enrolled vendor or could not be evaluated" : "dropped or unmatched frames";
     return {
       ...LIVENESS_META.DEGRADED,
-      wording: `Event stream degraded (dropped or unmatched frames in the last ${degradedLookbackDays} ${degradedLookbackDays === 1 ? "day" : "days"}); see source counters.`,
+      wording: `Event stream degraded (${frames} in the last ${degradedLookbackDays} ${degradedLookbackDays === 1 ? "day" : "days"}); see source counters.`,
     };
   }
   return LIVENESS_META[normalized];

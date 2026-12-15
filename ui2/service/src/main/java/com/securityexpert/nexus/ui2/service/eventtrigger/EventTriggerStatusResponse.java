@@ -83,6 +83,11 @@ public record EventTriggerStatusResponse(
      * One enrolled event source; {@code sourceRef} is the opaque id, or a keyed token when masked. {@code livenessWindowNote} names
      * the liveness window in use and the age of the evidence it was measured against ("No heartbeat for 20 min, window 15 min");
      * {@code null} when no window applies to the source.
+     *
+     * <p>{@code outcomeWindow}: the stored hourly counters of the whole DEGRADED lookback summed per closed receiver outcome word
+     * ({@link EventTriggerStatusSource.OutcomeWindow}); {@code null} = not measured (the counter store is not wired or could not be
+     * read), which is UNKNOWN and never zeros. It carries counts and words only, so the masked view sees it unchanged. The newest
+     * hour can be short by the last flush interval (30 seconds, {@code EventIntakeCounterFlusher}).</p>
      */
     public record SourceRow(
             String sourceRef,
@@ -96,7 +101,26 @@ public record EventTriggerStatusResponse(
             Map<String, Long> countsSinceStart,
             Long eventsStoredTotal24h,
             Scope scope,
-            String livenessWindowNote) {
+            String livenessWindowNote,
+            EventTriggerStatusSource.OutcomeWindow outcomeWindow) {
+
+        /** A source row without an outcome window (not measured). */
+        public SourceRow(
+                String sourceRef,
+                String vendor,
+                String transport,
+                String livenessState,
+                boolean livenessHealthy,
+                Instant lastEventAt,
+                Instant lastHeartbeatAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart,
+                Long eventsStoredTotal24h,
+                Scope scope,
+                String livenessWindowNote) {
+            this(sourceRef, vendor, transport, livenessState, livenessHealthy, lastEventAt, lastHeartbeatAt, domainLabel,
+                    countsSinceStart, eventsStoredTotal24h, scope, livenessWindowNote, null);
+        }
 
         /** A source row without a liveness window note. */
         public SourceRow(

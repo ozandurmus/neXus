@@ -141,7 +141,7 @@ describe("Event trigger sources (read side)", () => {
     expect(row).toHaveTextContent("DOM-TANGO-04");
     expect(within(row).getByTestId("source-counts")).toHaveTextContent("policy_install: 3");
     expect(within(row).getByTestId("source-counts")).toHaveTextContent("login: 1");
-    expect(screen.getByText("since the service started (not stored)")).toBeInTheDocument();
+    expect(screen.getByText("since the pod started (not stored)")).toBeInTheDocument();
     expect(row).toHaveTextContent("5 min ago");
   });
 
