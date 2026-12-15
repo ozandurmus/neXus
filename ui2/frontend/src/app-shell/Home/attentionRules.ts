@@ -96,7 +96,7 @@ export type RuleKey =
   | "backup-stale" | "failed-jobs" | "not-read" | "license-expired" | "license-30" | "license-60" | "read-ageing"
   | "live-patch-missing" | "ha-unknown" | "change-unknown-actor" | "zone-matrix-violations"
   | "failover-incident-open" | "policy-schedule-ended" | "policy-gateway-coverage" | "log-findings-open" | "log-pipeline-blind"
-  | "script-runs-runner" | "script-runs" | "automatic-reads-off" | "event-feed-dead" | "log-coverage-unknown";
+  | "script-runs-runner" | "script-runs" | "automatic-reads-off" | "event-feed-dead" | "log-coverage-unknown" | "log-collection-refused";
 
 export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "compliance" | "zonematrix" | "incidents" | "schedules" | "logfindings" | "logpipeline" | "scriptruns" | "eventfeed";
 
@@ -156,6 +156,10 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   // Devices whose log coverage is UNKNOWN (rule 25; design 7.4 "a device with incomplete coverage is never shown green"): Review, an
   // engineering default awaiting the Product Owner. Read from the chips answer rule 20 reads (no new request); one row, never split.
   "log-coverage-unknown": { rank: 25, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory", log: "unknown" }), linkLabel: "Open Devices" },
+  // Log collection refused for lack of artefact space (rule 26; design 7.4 "coverage is shown, never hidden"): Review, an engineering
+  // default awaiting the Product Owner. Read from the pipeline answer rule 21 reads (its `collection` section, no new request), in every
+  // pipeline state; `logCollectionRefusedRows` sets the target like rule 21: the pipeline panel for a session that can open Administration.
+  "log-collection-refused": { rank: 26, severity: "serious", module: "operations", plane: null, href: LOG_PIPELINE_ADMIN_HREF, linkLabel: LOG_PIPELINE_ADMIN_LABEL },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
@@ -304,6 +308,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
   "script-runs": "enabled scripts whose latest finished run failed or timed out",
   "automatic-reads-off": "scheduled configuration and policy reads that are switched off or locked",
   "log-coverage-unknown": "devices whose log coverage is UNKNOWN",
+  "log-collection-refused": "log collections refused for lack of artefact space",
   "event-feed-dead": "an event feed receiver that is not listening, and enrolled event sources that are not delivering",
 };
 
@@ -760,7 +765,7 @@ function logFindingsRows(s: LogFindingsAttention, estate: readonly EstateDevice[
  * windows. Names are the hostnames the server sent in the overview's device list (a device the list lacks is counted, not named,
  * never shown by id); "at least N" when the chips answer was truncated. No "since": the answer carries no evidence time.
  */
-function logCoverageRows(s: LogFindingsAttention, estate: readonly EstateDevice[] | null): AttentionRow[] {
+function logCoverageRows(s: LogFindingsAttention, estate: readonly EstateDevice[] | null, refusedRowPresent = false): AttentionRow[] {
   const ids = s.unknownDeviceIds;
   if (s.gate !== "live" || ids.length === 0) return [];
   const hostnameOf = new Map<string, string>();
@@ -772,7 +777,7 @@ function logCoverageRows(s: LogFindingsAttention, estate: readonly EstateDevice[
   const what = `${subject}: their log windows were not collected, have a gap or could not be read, so no finding there is not proof of a quiet device`;
   const detail = ["Counts devices, not windows; a device is counted once",
     "UNKNOWN means the device's log coverage is not proven (a window was not collected, has a gap or could not be read), never 'no findings'",
-    "the cause is on the device's Log findings panel and, for an administrator, under Administration > Log detection pipeline",
+    `the cause is on the device's Log findings panel and, for an administrator, under Administration > Log detection pipeline${refusedRowPresent ? " (see the log collection row)" : ""}`,
     ...(s.truncated ? ["the findings read reached its limit, so more devices may have UNKNOWN coverage"] : []),
     ...(unnamed > 0 ? [`${plural(unnamed, "device is", "devices are")} not in the overview's device list, so ${unnamed === 1 ? "it has" : "they have"} no name here`] : []),
   ].join("; ");
@@ -820,6 +825,29 @@ function logPipelineRows(s: LogPipelineAttention, canReadAdministration: boolean
     ...(canReadAdministration ? [] : ["the per-status table is under Administration, which this session cannot open"]),
   ].join("; ");
   const r = row("log-pipeline-blind", [], what, stuck ? s.newestIndexedAt : null, s.newestIndexedAt && stuck ? "newest chunk indexed" : "—", { count: s.faultChunks + (stuck ? s.pending : 0), detail });
+  return [{ ...r, ...logPipelineTarget(canReadAdministration) }];
+}
+
+/**
+ * The log collection refused row (design note rule 26; design 7.4: coverage is shown, never hidden): one Review row when the
+ * pipeline answer's collection section counts runs of the last days that were refused for lack of artefact space. Same read as
+ * rule 21 and no other; shown in every pipeline state (OFF, shadow, live: collection does not depend on the detection switch).
+ * Counts runs, never devices (the answer's per-device count includes other reasons); names the source keys the server sent.
+ * No row when the section is absent or unreadable (never a zero); no "since": the count carries no evidence time.
+ */
+export function logCollectionRefusedRows(s: LogPipelineAttention, canReadAdministration: boolean | undefined): AttentionRow[] {
+  const c = s.collection;
+  if (c === null || c.lowSpaceRuns <= 0) return [];
+  const window = c.windowDays === 1 ? "last day" : `last ${c.windowDays} days`;
+  const sources = c.lowSpaceSources.length > 0 ? ` (sources: ${c.lowSpaceSources.join(", ")})` : "";
+  const what = `Log collection was refused for lack of space on the artefact volume in ${plural(c.lowSpaceRuns, "run")} of the ${window}${sources}`;
+  const detail = ["Counts runs (one run is one source on one device in one job), not devices",
+    "the devices' log windows in those runs were not collected, so no finding there is not proof of a quiet device",
+    "free space on the artefact volume (the collectors refuse to write below their free-space guard, 15 % free by default) and the next collection runs fill the gap; old windows stay UNKNOWN",
+    "collection runs whether or not log detection is on",
+    ...(canReadAdministration ? [] : ["the collection table is under Administration, which this session cannot open"]),
+  ].join("; ");
+  const r = row("log-collection-refused", [], what, null, "—", { count: c.lowSpaceRuns, detail });
   return [{ ...r, ...logPipelineTarget(canReadAdministration) }];
 }
 
@@ -1035,6 +1063,12 @@ export function buildAttention(
     } else if (read.state === "failed") rows.push(unknownRow("schedules"));
     sources.push({ key: "schedules", label: UNKNOWN_SOURCE.schedules.label, state, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) });
   }
+  // Rule 25 points at rule 26 only when rule 26 is present for the same answer (the pipeline answer rule 21 reads).
+  let refusedRowPresent = false;
+  if (x.logPipeline?.state === "ok") {
+    const pipe = parseLogPipelineAttention(x.logPipeline.value);
+    refusedRowPresent = pipe !== null && logCollectionRefusedRows(pipe, x.canReadAdministration).length > 0;
+  }
   if (x.logFindings) {
     const read = x.logFindings;
     let state: SourceRead<unknown>["state"] = read.state;
@@ -1049,7 +1083,7 @@ export function buildAttention(
       else if (logs.gate === "shadow") note = "log findings are in shadow, so open log findings are not counted";
       else {
         rows.push(...guarded(["log-findings-open"], () => logFindingsRows(logs, estate)));
-        rows.push(...guarded(["log-coverage-unknown"], () => logCoverageRows(logs, estate)));
+        rows.push(...guarded(["log-coverage-unknown"], () => logCoverageRows(logs, estate, refusedRowPresent)));
         if (logs.truncated) note = "the open log findings read reached its limit, so devices with open findings may be missing";
       }
     } else if (read.state === "failed") rows.push(unknownRow("logfindings"));
@@ -1066,8 +1100,11 @@ export function buildAttention(
         // A body that is not a pipeline answer (state UNKNOWN, a missing field, a word outside the closed lists) is unreadable, not "nothing wrong".
         state = "failed";
         rows.push({ ...unknownRow("logpipeline"), ...target });
-      } else if (!pipe.enabled) note = "log detection is off, so the log detection indexer is not checked";
-      else {
+      } else if (!pipe.enabled) {
+        note = "log detection is off, so the log detection indexer is not checked";
+        rows.push(...guarded(["log-collection-refused"], () => logCollectionRefusedRows(pipe, x.canReadAdministration)));
+      } else {
+        rows.push(...guarded(["log-collection-refused"], () => logCollectionRefusedRows(pipe, x.canReadAdministration)));
         rows.push(...guarded(["log-pipeline-blind"], () => logPipelineRows(pipe, x.canReadAdministration)));
         const notes: string[] = [];
         if (pipe.pending > 0 && pipe.newestIndexedAgeMinutes === null) notes.push("no chunk is indexed yet, so whether the indexer has stopped is not known");

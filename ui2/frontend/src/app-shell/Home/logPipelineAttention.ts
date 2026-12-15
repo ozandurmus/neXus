@@ -18,6 +18,17 @@ export const NON_FAULT_STATUSES = ["UNSUPPORTED", "PRUNED", "NOT_APPLICABLE"] as
 const ALL_STATUSES: readonly string[] = [...FAULT_STATUSES, ...NON_FAULT_STATUSES];
 const STATES: readonly string[] = ["OFF", "INDEXING", "COMPLETE", "NO_CHUNKS"];
 
+/**
+ * What the `collection` section of the answer says about runs refused for lack of artefact space (design 7.4 and 9): the server's own
+ * count of runs whose reason is the closed word ARTEFACT_VOLUME_LOW_SPACE over the last `windowDays` days, and the source keys that
+ * hold such a run. Runs, never devices: the section's per-device count includes other reasons.
+ */
+export interface LogPipelineCollectionSummary {
+  readonly windowDays: number;
+  readonly lowSpaceRuns: number;
+  readonly lowSpaceSources: readonly string[];
+}
+
 export interface LogPipelineAttention {
   readonly state: LogPipelineReadState;
   readonly enabled: boolean;
@@ -36,9 +47,40 @@ export interface LogPipelineAttention {
   readonly newestIndexedAt: string | null;
   /** The server's own pass cadence in minutes; null while detection is off. */
   readonly passMinutes: number | null;
+  /** Null when the answer has no collection section or the server marks it unreadable: never a zero. Present in every state, OFF included. */
+  readonly collection: LogPipelineCollectionSummary | null;
 }
 
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+
+/** A source key is a short closed word of the server (`cp_messages`); anything else is not shown and makes the answer unreadable. */
+const SOURCE_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/**
+ * The collection section: null when it is absent or the server says it could not read the run records (state UNKNOWN);
+ * `undefined` when it is present but mistyped (the whole answer is then unreadable).
+ */
+function parseCollection(raw: unknown): LogPipelineCollectionSummary | null | undefined {
+  if (raw === undefined || raw === null) return null;
+  const c = raw as Record<string, unknown>;
+  if (typeof c !== "object" || Array.isArray(c)) return undefined;
+  if (c.state === "UNKNOWN") return null;
+  if (c.state !== undefined) return undefined;
+  if (typeof c.window_days !== "number" || !Number.isInteger(c.window_days) || c.window_days <= 0 || !Array.isArray(c.by_outcome) || !Array.isArray(c.sources)) return undefined;
+  let lowSpaceRuns = 0;
+  for (const o of c.by_outcome) {
+    const r = o as { low_space_runs?: unknown } | null;
+    if (!r || typeof r !== "object" || !isCount(r.low_space_runs)) return undefined;
+    lowSpaceRuns += r.low_space_runs;
+  }
+  const lowSpaceSources: string[] = [];
+  for (const raw of c.sources) {
+    const s = raw as { source_key?: unknown; low_space_runs?: unknown } | null;
+    if (!s || typeof s !== "object" || typeof s.source_key !== "string" || !SOURCE_KEY.test(s.source_key) || !isCount(s.low_space_runs)) return undefined;
+    if (s.low_space_runs > 0 && !lowSpaceSources.includes(s.source_key)) lowSpaceSources.push(s.source_key);
+  }
+  return { windowDays: c.window_days, lowSpaceRuns, lowSpaceSources };
+}
 
 /**
  * The summary of a pipeline answer, or null when the body is not a readable pipeline answer (state UNKNOWN, a missing or
@@ -49,9 +91,11 @@ export function parseLogPipelineAttention(body: unknown): LogPipelineAttention |
   if (!b || typeof b !== "object" || Array.isArray(b)) return null;
   const state = b.state;
   if (typeof state !== "string" || !STATES.includes(state)) return null;
+  const collection = parseCollection(b.collection);
+  if (collection === undefined) return null;
   if (state === "OFF") {
     if (b.enabled !== false) return null;
-    return { state, enabled: false, shadow: null, faultChunks: 0, faultStatuses: [], nonFaultChunks: 0, pending: 0, newestIndexedAgeMinutes: null, newestIndexedAt: null, passMinutes: null };
+    return { state, enabled: false, shadow: null, faultChunks: 0, faultStatuses: [], nonFaultChunks: 0, pending: 0, newestIndexedAgeMinutes: null, newestIndexedAt: null, passMinutes: null, collection };
   }
   if (b.enabled !== true || typeof b.shadow !== "boolean") return null;
   if (typeof b.pass_minutes !== "number" || !Number.isFinite(b.pass_minutes) || b.pass_minutes <= 0) return null;
@@ -72,7 +116,7 @@ export function parseLogPipelineAttention(body: unknown): LogPipelineAttention |
     state: state as LogPipelineReadState, enabled: true, shadow: b.shadow,
     faultChunks: faultStatuses.reduce((n, s) => n + s.chunks, 0), faultStatuses,
     nonFaultChunks: NON_FAULT_STATUSES.reduce((n, s) => n + (counts.get(s) ?? 0), 0),
-    pending: c.pending, newestIndexedAgeMinutes: age, newestIndexedAt: age === null ? null : at, passMinutes: b.pass_minutes,
+    pending: c.pending, newestIndexedAgeMinutes: age, newestIndexedAt: age === null ? null : at, passMinutes: b.pass_minutes, collection,
   };
 }
 
