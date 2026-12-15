@@ -55,3 +55,5 @@ were not isolated from one another. The orchestrator session decided the fix the
 - The decisions of §1-§3 and §5 are unchanged: no refusal for secret findings or device egress (alias collisions are
   disambiguated and warned, not refused), bodies encrypted and never readable back, only declared refs injected and
   masked. The one new upload refusal is technical, like `.bat`: `.ps1` until PowerShell 7 is in the execution image.
+
+Note (2026-12-15, append-only): the Script Execution scope against the AGENTS.md 2026-09-22 amendment and the network-device command gate, and the `Script Executor` permission, are recorded in `PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md`.
