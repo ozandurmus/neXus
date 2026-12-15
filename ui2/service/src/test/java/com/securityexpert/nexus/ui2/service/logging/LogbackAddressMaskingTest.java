@@ -59,10 +59,15 @@ class LogbackAddressMaskingTest {
         try (var reqScope = com.securityexpert.nexus.ui2.platform.logging.JobLogContext.open(
                 "job-99", "cp_inventory_collect", "req-abc12345")) {
             String out = run(() -> { });
+            // System.out is process-wide: another test's thread may print a plain line while it is captured, so
+            // read the one JSON line this test's logger wrote instead of assuming it is the first line.
             String[] lines = out.trim().split("\n");
             assertTrue(lines.length >= 2, out);
             com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            com.fasterxml.jackson.databind.JsonNode first = mapper.readTree(lines[0]);
+            String peerLine = java.util.Arrays.stream(lines)
+                    .filter(l -> l.startsWith("{") && l.contains("peer <ip> version 10.1.2"))
+                    .findFirst().orElseThrow(() -> new AssertionError(out));
+            com.fasterxml.jackson.databind.JsonNode first = mapper.readTree(peerLine);
             org.junit.jupiter.api.Assertions.assertEquals("job:job-99", first.get("correlation_id").asText());
             org.junit.jupiter.api.Assertions.assertEquals("job-99", first.get("job_id").asText());
             org.junit.jupiter.api.Assertions.assertEquals("cp_inventory_collect", first.get("job_kind").asText());
