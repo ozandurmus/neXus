@@ -5,7 +5,9 @@
 # egress on every other pod. Only the workloads below open a PostgreSQL connection (each has a jdbc:postgresql URL in
 # its manifest); every other pod keeps exactly the network reach it has today, because no other pod is selected.
 #
-# Applied by hand AFTER the deploy, as a separate file (the deploy tooling applies named manifests, never this one).
+# Applied by the deploy (PO 2026-12-15, Mythos M-02): run_build.sh passes --database-policy to module_deploy.py, which
+# applies this file with every rollout (in-cluster database only) after checking that no live pod with a PostgreSQL URL is
+# missing from the list below. Adding a database client means adding its component label here in the same change.
 # Rollback: kubectl -n ui2 delete networkpolicy ui2-db-ingress  (the database is reachable as before at once).
 # External database: this file does not apply (no database pod); see external-db/README.md.
 apiVersion: networking.k8s.io/v1
@@ -25,7 +27,7 @@ spec:
   ingress:
     - from:
         # Same namespace only (no namespaceSelector). service, worker (scheduler runs inside them), backup, policy,
-        # packet-analysis and the Flyway bootstrap Job are the only workloads with a JDBC URL. kubectl exec / psql run
+        # packet-analysis, script-runner and the Flyway bootstrap Job are the only workloads with a JDBC URL. kubectl exec / psql run
         # inside the pod and the readiness probes are exec on 127.0.0.1, so neither crosses this policy.
         - podSelector:
             matchLabels:

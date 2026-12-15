@@ -6,7 +6,8 @@
 # is affected.
 #
 # It holds no device credential, no credential-store key and no artefact-store key, and has no egress beyond DNS
-# and the database: analysis makes no outbound call.
+# and the database: analysis makes no outbound call. Its database login is its own (ui2_packet_analysis): no access
+# to sessions, local credentials, credentials, device or audit tables (V242/V261/V363 grants).
 #
 # TODO(packet-analysis image split): this runs the shared ui2 service image for now. The analysis image (UBI9 glibc
 # base + JRE 21 + tshark, the only dissector; DuckDB JDBC natives need glibc) replaces it when the engine port lands
@@ -209,13 +210,17 @@ spec:
         emptyDir: {}
       - name: home
         emptyDir: {}
+      # Its own least-privilege login (PO 2026-12-15, Mythos M-02; DATABASE_ROLES_AND_DATA_OWNERSHIP_DESIGN section 3.1,
+      # Step 2): role ui2_packet_analysis, Secret ui2-db-packet-analysis (keys user, password), created by hand on
+      # HOST-A (deploy/ui2/README-packet-analysis-db-login.md). The shared ui2-db Secret (ui2_app, ui2_migrate) is no
+      # longer mounted here. module_deploy.py leaves this pod alone until the Secret exists.
       - name: db-credentials
         secret:
-          secretName: ui2-db
+          secretName: ui2-db-packet-analysis
           items:
-          - key: app-user
+          - key: user
             path: app-user
-          - key: app-password
+          - key: password
             path: app-password
           defaultMode: 288
       - name: packet-analysis-data

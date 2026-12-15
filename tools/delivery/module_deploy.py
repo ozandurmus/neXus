@@ -505,6 +505,67 @@ def ensure_script_runner(image):
 IMMUTABLE_IMAGE = r".+@sha256:[a-f0-9]{64}"
 PACKET_ANALYSIS_MANIFEST = "deploy/ui2/58-packet-analysis-deployment.yaml"
 SCRIPT_RUNNER_MANIFEST = "deploy/ui2/61-script-runner-deployment.yaml"
+DATABASE_POLICY_MANIFEST = "deploy/ui2/46-database-networkpolicy.yaml"
+# The pod's own database login (PO 2026-12-15, Mythos M-02), created by hand on the host with
+# tools/delivery/packet_analysis_db_login.py (deploy/ui2/README-packet-analysis-db-login.md). Never in the repository.
+PACKET_ANALYSIS_DB_SECRET = "ui2-db-packet-analysis"
+PACKET_ANALYSIS_AWAITING_SECRET = "awaiting-db-login-secret"
+
+
+def database_policy_components(manifest):
+    """The component labels the database ingress policy admits (the one matchExpressions `In` list in its template)."""
+    match = re.search(r"key:\s*app\.kubernetes\.io/component\s*\n\s*operator:\s*In\s*\n\s*values:\s*\[([^\]]*)\]", manifest)
+    if not match:
+        raise Blocked("database ingress policy template has no admitted component list")
+    return {value.strip() for value in match.group(1).split(",") if value.strip()}
+
+
+def database_clients_not_admitted(manifest, pods_json):
+    """Names of live pods that carry a PostgreSQL URL and that the policy template would NOT admit.
+
+    The policy is allow-only: a database client missing from its list loses the database the moment it is applied.
+    Finished pods and the database pod itself are not clients."""
+    admitted = database_policy_components(manifest)
+    refused = []
+    for pod in json.loads(pods_json or "{}").get("items", []):
+        if pod.get("status", {}).get("phase") in ("Succeeded", "Failed"):
+            continue
+        labels = pod.get("metadata", {}).get("labels") or {}
+        if labels.get("app.kubernetes.io/component") == "database":
+            continue
+        spec = pod.get("spec", {})
+        uses_database = any("jdbc:postgresql" in str(entry.get("value", ""))
+                            for container in spec.get("containers", []) + spec.get("initContainers", [])
+                            for entry in container.get("env") or [])
+        if uses_database and not (labels.get("app.kubernetes.io/part-of") == "nexus-ui2"
+                                  and labels.get("app.kubernetes.io/component") in admitted):
+            refused.append(pod.get("metadata", {}).get("name", "unnamed"))
+    return sorted(refused)
+
+
+def ensure_database_policy():
+    """Apply the in-cluster database's ingress policy (46-database-networkpolicy.yaml) with every forward release.
+
+    PO 2026-12-15 (Mythos M-02): layer 2 of database reach protection used to be applied by hand and could be missing.
+    Nothing is applied when the database is not a StatefulSet of this namespace (external database: the file does not
+    apply). Before applying, every live pod with a PostgreSQL URL must be on the policy's allow list; one that is not
+    stops the release before any module changes (the policy would cut its database). Idempotent."""
+    if not run("kubectl", "-n", "ui2", "get", "statefulset", "ui2-db", "--ignore-not-found", "-o", "name"):
+        print("database ingress policy: no in-cluster database (statefulset ui2-db); not applied", flush=True)
+        return
+    manifest = (REPO / DATABASE_POLICY_MANIFEST).read_text()
+    refused = database_clients_not_admitted(manifest, run("kubectl", "-n", "ui2", "get", "pods", "-o", "json"))
+    if refused:
+        raise Blocked("database ingress policy not applied: pods with a database URL are not on its allow list: "
+                      + ", ".join(refused))
+    run("kubectl", "-n", "ui2", "apply", "-f", "-", input=manifest)
+    print("database ingress policy: applied (ui2-db-ingress)", flush=True)
+
+
+def packet_analysis_secret_ready():
+    """True when the pod's own database login Secret exists (it is made by hand, never by the release)."""
+    return bool(run("kubectl", "-n", "ui2", "get", "secret", PACKET_ANALYSIS_DB_SECRET, "--ignore-not-found",
+                    "-o", "jsonpath={.metadata.name}"))
 
 
 # Deployments whose committed manifest is rendered with the candidate image, diffed before the drain and applied after
@@ -676,7 +737,14 @@ def ensure_packet_analysis(image, check_manifest=True):
     """First release of the analysis worker: apply its volume claim and its manifest set with the candidate image.
 
     Later releases change nothing here (the pod must be drained before it restarts); they only check, read-only,
-    that the candidate manifest is acceptable to the cluster. replace_image applies it after the drain."""
+    that the candidate manifest is acceptable to the cluster. replace_image applies it after the drain.
+
+    While Secret ui2-db-packet-analysis is absent (forward releases only) nothing is touched and
+    PACKET_ANALYSIS_AWAITING_SECRET is returned."""
+    if check_manifest and not packet_analysis_secret_ready():
+        # The committed manifest mounts Secret ui2-db-packet-analysis; applying it before the Secret exists would stop
+        # the running pod (Recreate) and leave the new one unable to start. Fail closed: leave the module as it is.
+        return PACKET_ANALYSIS_AWAITING_SECRET
     existing = run("kubectl", "-n", "ui2", "get", "deployment", "ui2-packet-analysis",
                    "--ignore-not-found", "-o", "json")
     if existing:
@@ -830,6 +898,16 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
                 module_e2e(commit)
         result = {"module": target, "e2e": "PASS", "old_digest": None,
                   "new_digest": image.rsplit("@", 1)[1], "ready": False, "drain_generation": None}
+        if not defer_e2e:
+            print(json.dumps(result), flush=True)
+        return result
+    if target == "packet-analysis" and old == PACKET_ANALYSIS_AWAITING_SECRET:
+        print("packet-analysis: Secret " + PACKET_ANALYSIS_DB_SECRET + " not present yet; the running pod and its manifest "
+              "are left as they are; create the login (deploy/ui2/README-packet-analysis-db-login.md) and release "
+              "packet-analysis again", flush=True)
+        live = run("kubectl", "-n", "ui2", "get", "deployment", "ui2-packet-analysis", "--ignore-not-found",
+                   "-o", "jsonpath={.spec.template.spec.containers[0].image}")
+        result = unchanged_result(target, live if "@" in live else None, image)
         if not defer_e2e:
             print(json.dumps(result), flush=True)
         return result
@@ -1152,6 +1230,8 @@ def main():
                         help="each: a module e2e after every step (default); edges: after the first and the last step only; "
                              "off: none (the ship's production e2e after the deploy still runs)")
     parser.add_argument("--allow-newer-schema", action="store_true")
+    parser.add_argument("--database-policy", action="store_true",
+                        help="forward releases: apply the in-cluster database ingress policy first (run_build.sh passes it)")
     parser.add_argument("--return-policy-to-general", action="store_true")
     parser.add_argument("--return-backup-to-general", action="store_true")
     parser.add_argument("--authorization-ref")
@@ -1228,6 +1308,8 @@ def main():
             return
         if "policy" in targets or "backup" in targets:
             prepare_policy_public_trust()
+        if args.database_policy and not args.rollback:
+            ensure_database_policy()
         failures = []
 
         def image_for(target):
