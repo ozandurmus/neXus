@@ -585,6 +585,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-05 M-06 M-07",
       "note": ""
+    },
+    {
+      "id": "security_review_1215__aiview_masking_catch",
+      "category": "engineering",
+      "title": "aiview: generic masking and notifier for unmapped response types",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-04",
+      "note": ""
     }
   ]
 }
