@@ -96,6 +96,9 @@ function formatValidationReason(reason: string): string {
   switch (reason) {
     case "address_ref_invalid":
       return `${reason} (Invalid IP address or hostname. Check for whitespace or unsupported characters)`;
+    case "address_ref_http_not_allowed":
+    case "management_address_http_not_allowed":
+      return `${reason} (A Palo Alto address must not start with http://. Credentials would travel unencrypted. Use https:// or just the host name or IP address)`;
     case "credential_reference_not_found":
       return `${reason} (Please select a valid credential from the list)`;
     case "vendor_hint_invalid":

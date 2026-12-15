@@ -136,6 +136,13 @@ class SupportBundleUploadStoreIntegrationTest {
             assertTrue(uploads.recordHostKey(ADMIN, "h.example", 22, "ssh-ed25519", "SHA256:two"));
             assertFalse(uploads.recordHostKey(ADMIN, "h.example", 22, "ssh-ed25519", "SHA256:two"));
             assertFalse(uploads.recordHostKey(ADMIN, "h.example", 2222, "ssh-ed25519", "SHA256:other-port"));
+            // the read-only comparison asked before the password goes out: a destination never seen is not changed
+            assertFalse(uploads.keyChangedSinceRecorded("never-seen.example", 22, "SHA256:one"));
+            assertFalse(uploads.keyChangedSinceRecorded("h.example", 22, "SHA256:one"));
+            assertFalse(uploads.keyChangedSinceRecorded("h.example", 22, "SHA256:two"));
+            assertTrue(uploads.keyChangedSinceRecorded("h.example", 22, "SHA256:three"));
+            assertFalse(uploads.keyChangedSinceRecorded("h.example", 2222, "SHA256:other-port"));
+            assertTrue(uploads.keyChangedSinceRecorded("h.example", 2222, "SHA256:one"));
             try (Connection db = fixture.migrateConnection()) {
                 assertEquals(3, count(db, "select count(*) from audit_log where table_name = 'support_bundle_upload_host_key'"),
                         "each first sighting of a key is audited, a repeat is not");

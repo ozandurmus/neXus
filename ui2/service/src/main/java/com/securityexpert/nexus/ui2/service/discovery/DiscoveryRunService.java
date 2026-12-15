@@ -103,6 +103,8 @@ public final class DiscoveryRunService {
 
     public static final String REASON_VENDOR_INVALID = "vendor_hint_invalid";
     public static final String REASON_ADDRESS_INVALID = "management_address_invalid";
+    /** M-07: a Palo Alto management address that names plain {@code http://}; a bare host defaults to https and is fine. */
+    public static final String REASON_ADDRESS_HTTP_NOT_ALLOWED = "management_address_http_not_allowed";
     public static final String REASON_CREDENTIAL_REFERENCE_NOT_FOUND = "credential_reference_not_found";
 
     private static final Map<String, String> START_CAPABILITY_BY_VENDOR = Map.of(
@@ -160,6 +162,10 @@ public final class DiscoveryRunService {
         }
         if (managementAddress == null || managementAddress.isBlank() || containsWhitespace(managementAddress)) {
             return new StartOutcome.ValidationFailed(REASON_ADDRESS_INVALID);
+        }
+        if ("palo_alto".equals(vendor)
+                && com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.hasPlainHttpScheme(managementAddress)) {
+            return new StartOutcome.ValidationFailed(REASON_ADDRESS_HTTP_NOT_ALLOWED);
         }
         if (credentialReferenceId == null || credentialReferenceId.isBlank()
                 || !credentialReferenceRepository.exists(credentialReferenceId)) {

@@ -12,11 +12,17 @@ import java.security.MessageDigest;
 import java.util.Base64;
 
 import com.jcraft.jsch.HostKey;
+import com.jcraft.jsch.HostKeyRepository;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;
+import com.jcraft.jsch.UserInfo;
 
-/** The JSch session shared by SFTP and SCP: password login, the host key recorded and compared but never enforced. */
+/**
+ * The JSch session shared by SFTP and SCP: password login. The server's host key is compared with the recorded one during
+ * the key exchange, BEFORE the password is sent (Mythos M-06, PO 2026-12-15): a first sight is accepted and recorded (PO rule
+ * of 2026-11-15), a key that differs from the recorded one refuses the upload before any credential leaves.
+ */
 final class SshSupport {
     private SshSupport() {}
 
@@ -28,11 +34,15 @@ final class SshSupport {
     static Opened open(UploadTarget target, char[] password, HostKeyLog hostKeys) throws UploadException {
         byte[] secret = utf8(password);
         Session session = null;
+        HostKeyGate gate = null;
         try {
             session = new JSch().getSession(target.user(), target.host(), target.port());
             session.setPassword(secret);
-            // PO rule: hardening must not break connections. The key is recorded and a change is warned about, never refused.
-            session.setConfig("StrictHostKeyChecking", "no");
+            // The repository answers during the key exchange, so a changed key stops the connection before password
+            // authentication. "yes" makes JSch act on that answer; a first sight is answered OK by the gate itself.
+            gate = new HostKeyGate(target, hostKeys);
+            session.setHostKeyRepository(gate);
+            session.setConfig("StrictHostKeyChecking", "yes");
             session.setConfig("PreferredAuthentications", "password,keyboard-interactive");
             session.setTimeout((int) UploadTarget.STALL_TIMEOUT.toMillis());
             session.setServerAliveInterval(15_000);
@@ -43,6 +53,15 @@ final class SshSupport {
             return new Opened(session, fp, changed);
         } catch (JSchException e) {
             if (session != null) session.disconnect();
+            if (gate != null && gate.unverifiable) {
+                throw new UploadException("HOST_KEY_UNVERIFIED", "The recorded host key of " + target.host() + ":" + target.port()
+                        + " could not be read, so no password was sent. Try again shortly.", true);
+            }
+            if (gate != null && gate.changed) {
+                throw new UploadException("HOST_KEY_CHANGED", "The host key presented by " + target.host() + ":" + target.port()
+                        + " differs from the one recorded for it. The upload was refused before any password was sent;"
+                        + " confirm with the owner of the destination that its key changed on purpose.", false);
+            }
             throw classify(e, target);
         } finally {
             java.util.Arrays.fill(secret, (byte) 0);
@@ -52,11 +71,50 @@ final class SshSupport {
     static String fingerprint(HostKey key) {
         if (key == null) return null;
         try {
-            byte[] blob = Base64.getDecoder().decode(key.getKey());
+            return fingerprint(Base64.getDecoder().decode(key.getKey()));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String fingerprint(byte[] blob) {
+        try {
             return "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(blob));
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * The host key check JSch runs after the key exchange and before any authentication. It never stores anything: a first
+     * sight is answered OK (and recorded after the connection), a key that differs from the recorded one is answered CHANGED,
+     * which makes JSch end the connection. A comparison that cannot be made also ends it: unverified is not accepted.
+     */
+    private static final class HostKeyGate implements HostKeyRepository {
+        private final UploadTarget target;
+        private final HostKeyLog hostKeys;
+        volatile boolean changed;
+        volatile boolean unverifiable;
+
+        HostKeyGate(UploadTarget target, HostKeyLog hostKeys) { this.target = target; this.hostKeys = hostKeys; }
+
+        @Override public int check(String host, byte[] key) {
+            String fp = key == null ? null : fingerprint(key);
+            if (fp == null) { unverifiable = true; return CHANGED; }
+            try {
+                if (hostKeys.changedSinceRecorded(target.host(), target.port(), fp)) { changed = true; return CHANGED; }
+            } catch (RuntimeException e) {
+                unverifiable = true;
+                return CHANGED;
+            }
+            return OK;
+        }
+        @Override public void add(HostKey hostkey, UserInfo ui) { }
+        @Override public void remove(String host, String type) { }
+        @Override public void remove(String host, String type, byte[] key) { }
+        @Override public String getKnownHostsRepositoryID() { return "overwatch-upload-host-keys"; }
+        @Override public HostKey[] getHostKey() { return new HostKey[0]; }
+        @Override public HostKey[] getHostKey(String host, String type) { return new HostKey[0]; }
     }
 
     /** A connection failure says plainly where it stopped; the egress hint is deliberate, the firewall opening is the likely cause. */

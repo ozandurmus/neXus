@@ -121,6 +121,20 @@ public final class JooqSupportBundleUploadStore {
         });
     }
 
+    /**
+     * Read only: true when this destination has a different key on record and never presented this one. Asked before the
+     * password goes out (Mythos M-06). A destination never seen before is not "changed" (first use is accepted and recorded).
+     */
+    public boolean keyChangedSinceRecorded(String host, int port, String fingerprintSha256) {
+        return tx.inTransaction(dsl -> {
+            boolean otherKnown = !dsl.fetch("select 1 from support_bundle_upload_host_key where host = {0} and port = {1} "
+                    + "and fingerprint_sha256 <> {2} limit 1", host, port, fingerprintSha256).isEmpty();
+            boolean thisKnown = !dsl.fetch("select 1 from support_bundle_upload_host_key where host = {0} and port = {1} "
+                    + "and fingerprint_sha256 = {2}", host, port, fingerprintSha256).isEmpty();
+            return otherKnown && !thisKnown;
+        });
+    }
+
     // ------------------------------------------------------------------ work directory cleanup
 
     public record CleanupTarget(UUID requestId, String deviceId, String vendor, String platformRole, String workDirPath, String state) {

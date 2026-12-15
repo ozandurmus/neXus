@@ -576,6 +576,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-02",
       "note": ""
+    },
+    {
+      "id": "security_review_1215__credential_transit_edges",
+      "category": "engineering",
+      "title": "Refuse http PAN addresses, support bundle host key before password, LDAP trust-any note",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-05 M-06 M-07",
+      "note": ""
     }
   ]
 }

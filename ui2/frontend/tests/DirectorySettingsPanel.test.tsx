@@ -131,6 +131,35 @@ describe("DirectorySettingsPanel", () => {
     expect(screen.queryByLabelText("Certificate (PEM)")).toBeNull();
   });
 
+  it("shows a quiet note, not an alert, while the saved mode is trust-any, and none otherwise", async () => {
+    mockApi({ get: { body: { ...savedView, trustMode: "TRUST_ANY", trustPem: "" } } });
+    const first = render(<DirectorySettingsPanel />);
+    const note = await screen.findByTestId("ldap-trust-any-note");
+    expect(note).toHaveTextContent("Certificate check is off for this directory (accepted 2026-11-11)");
+    expect(note.closest("[role='alert']")).toBeNull();
+    first.unmount();
+    vi.restoreAllMocks();
+
+    mockApi();
+    render(<DirectorySettingsPanel />);
+    await screen.findByLabelText("Server 1");
+    expect(screen.queryByTestId("ldap-trust-any-note")).toBeNull();
+  });
+
+  it("does not show the note for an unsaved choice, nor when LDAPS is off", async () => {
+    mockApi();
+    const first = render(<DirectorySettingsPanel />);
+    fireEvent.click(await screen.findByLabelText("Trust any certificate"));
+    expect(screen.queryByTestId("ldap-trust-any-note")).toBeNull();
+    first.unmount();
+    vi.restoreAllMocks();
+
+    mockApi({ get: { body: { ...savedView, ldaps: false, trustMode: "TRUST_ANY" } } });
+    render(<DirectorySettingsPanel />);
+    await screen.findByLabelText("Server 1");
+    expect(screen.queryByTestId("ldap-trust-any-note")).toBeNull();
+  });
+
   it("shows the clear-text warning when LDAPS is off and hides the trust choice", async () => {
     mockApi();
     render(<DirectorySettingsPanel />);

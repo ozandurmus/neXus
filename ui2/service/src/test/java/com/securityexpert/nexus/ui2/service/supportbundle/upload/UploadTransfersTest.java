@@ -39,6 +39,7 @@ class UploadTransfersTest {
     private static final char[] TOKEN = "synthetic-token-1".toCharArray();
     private SshServer sshd;
     private HttpServer http;
+    private final java.util.concurrent.atomic.AtomicInteger passwordChecks = new java.util.concurrent.atomic.AtomicInteger();
 
     @AfterEach
     void stop() throws Exception {
@@ -58,7 +59,10 @@ class UploadTransfersTest {
         s.setPort(0);
         s.setHost("127.0.0.1");
         s.setKeyPairProvider(new SimpleGeneratorHostKeyProvider(root.resolve("hostkey.ser")));
-        s.setPasswordAuthenticator((user, password, session) -> "CASE-1".equals(user) && "synthetic-token-1".equals(password));
+        s.setPasswordAuthenticator((user, password, session) -> {
+            passwordChecks.incrementAndGet();
+            return "CASE-1".equals(user) && "synthetic-token-1".equals(password);
+        });
         s.setFileSystemFactory(new VirtualFileSystemFactory(root));
         s.setSubsystemFactories(List.<SubsystemFactory>of(new SftpSubsystemFactory.Builder().build()));
         s.setCommandFactory(new ScpSink(scpReceived, scpHeaders));
@@ -88,12 +92,77 @@ class UploadTransfersTest {
     }
 
     @Test
-    void aChangedHostKeyIsReportedAndNeverRefused(@TempDir Path root) throws Exception {
+    void aKeyChangedMeanwhileIsStillReportedByTheLateRecordNotRefused(@TempDir Path root) throws Exception {
         server(root, new AtomicReference<>(), new ArrayList<>());
         TransferResult result = new SftpTransfer().send(target(UploadDestination.GENERIC_SFTP, sshd.getPort(), "CASE-1", "x.tgz"),
                 TOKEN.clone(), body(new byte[10]), (h, p, t, f) -> true);
         assertTrue(result.hostKeyChanged());
         assertTrue(Files.exists(root.resolve("x.tgz")), "the transfer went ahead");
+    }
+
+    /** Records the order of the two questions and answers the comparison the test chose. */
+    private static HostKeyLog keyLog(List<String> calls, boolean changed, boolean lookupFails) {
+        return new HostKeyLog() {
+            @Override public boolean record(String host, int port, String keyType, String fingerprintSha256) {
+                calls.add("record " + fingerprintSha256);
+                return false;
+            }
+            @Override public boolean changedSinceRecorded(String host, int port, String fingerprintSha256) {
+                calls.add("compare " + fingerprintSha256);
+                if (lookupFails) throw new IllegalStateException("store unavailable");
+                return changed;
+            }
+        };
+    }
+
+    @Test
+    void aKeyThatDiffersFromTheRecordedOneIsRefusedBeforeThePasswordIsSent(@TempDir Path root) throws Exception {
+        server(root, new AtomicReference<>(), new ArrayList<>());
+        List<String> calls = new ArrayList<>();
+        UploadException e = assertThrows(UploadException.class, () -> new SftpTransfer().send(
+                target(UploadDestination.GENERIC_SFTP, sshd.getPort(), "CASE-1", "x.tgz"), TOKEN.clone(), body(new byte[10]),
+                keyLog(calls, true, false)));
+        assertEquals("HOST_KEY_CHANGED", e.code());
+        assertFalse(e.retryable());
+        assertEquals(0, passwordChecks.get(), "the server never saw a password attempt");
+        assertEquals(1, calls.size(), calls.toString());
+        assertTrue(calls.get(0).startsWith("compare SHA256:"), calls.toString());
+        assertFalse(Files.exists(root.resolve("x.tgz")));
+        assertFalse(e.getMessage().contains("synthetic-token-1"));
+    }
+
+    @Test
+    void scpRefusesAChangedKeyBeforeThePasswordToo(@TempDir Path root) throws Exception {
+        server(root, new AtomicReference<>(), new ArrayList<>());
+        UploadException e = assertThrows(UploadException.class, () -> new ScpTransfer().send(
+                target(UploadDestination.PALOALTO_SCP, sshd.getPort(), "CASE-1", "x.tgz"), TOKEN.clone(), body(new byte[10]),
+                keyLog(new ArrayList<>(), true, false)));
+        assertEquals("HOST_KEY_CHANGED", e.code());
+        assertEquals(0, passwordChecks.get());
+    }
+
+    @Test
+    void aFirstSightIsComparedBeforeTheLoginThenAcceptedAndRecorded(@TempDir Path root) throws Exception {
+        server(root, new AtomicReference<>(), new ArrayList<>());
+        List<String> calls = new ArrayList<>();
+        TransferResult result = new SftpTransfer().send(target(UploadDestination.GENERIC_SFTP, sshd.getPort(), "CASE-1", "first.tgz"),
+                TOKEN.clone(), body(new byte[10]), keyLog(calls, false, false));
+        assertTrue(Files.exists(root.resolve("first.tgz")));
+        assertFalse(result.hostKeyChanged());
+        assertEquals(2, calls.size(), calls.toString());
+        assertTrue(calls.get(0).startsWith("compare SHA256:") && calls.get(1).startsWith("record SHA256:"), calls.toString());
+        assertEquals(calls.get(0).substring("compare ".length()), calls.get(1).substring("record ".length()));
+    }
+
+    @Test
+    void aComparisonThatCannotBeMadeEndsTheConnectionBeforeThePassword(@TempDir Path root) throws Exception {
+        server(root, new AtomicReference<>(), new ArrayList<>());
+        UploadException e = assertThrows(UploadException.class, () -> new SftpTransfer().send(
+                target(UploadDestination.GENERIC_SFTP, sshd.getPort(), "CASE-1", "x.tgz"), TOKEN.clone(), body(new byte[10]),
+                keyLog(new ArrayList<>(), false, true)));
+        assertEquals("HOST_KEY_UNVERIFIED", e.code());
+        assertTrue(e.retryable());
+        assertEquals(0, passwordChecks.get());
     }
 
     @Test
