@@ -16,7 +16,7 @@ describe("parseLogPipelineAttention (rule 21)", () => {
   it("reads a complete body", () => {
     expect(parseLogPipelineAttention(body())).toEqual({
       state: "INDEXING", enabled: true, shadow: false, faultChunks: 0, faultStatuses: [], nonFaultChunks: 0, pending: 20,
-      newestIndexedAgeMinutes: 10, newestIndexedAt: "2026-12-09T08:50:00Z", passMinutes: 5,
+      newestIndexedAgeMinutes: 10, newestIndexedAt: "2026-12-09T08:50:00Z", passMinutes: 5, collection: null,
     });
   });
 
@@ -85,5 +85,61 @@ describe("parseLogPipelineAttention (rule 21)", () => {
     expect(parseLogPipelineAttention(body({ chunks: twice }))).toBeNull();
     const noCount = { ...body().chunks, statuses: [{ status: "UNREADABLE", meaning: "x" }] };
     expect(parseLogPipelineAttention(body({ chunks: noCount }))).toBeNull();
+  });
+});
+
+/** The collection section (design 7.4 and 9): the server's own count of runs refused for lack of artefact space. */
+const OUTCOMES = ["COLLECTED", "STORAGE_REFUSED", "SOURCE_FAILED"];
+const collection = (lowByOutcome: Record<string, number> = {}, sources: Array<{ source_key: unknown; low_space_runs: unknown }> = [], over: Record<string, unknown> = {}) => ({
+  window_days: 7, runs: 40, devices: 9, not_collected_runs: 12, not_collected_devices: 6,
+  by_outcome: OUTCOMES.map((outcome) => ({ outcome, runs: 10, devices: 3, low_space_runs: lowByOutcome[outcome] ?? 0, meaning: "synthetic" })),
+  sources: sources.map((s) => ({ ...s, runs: 5, outcomes: {}, newest_run_at: null, newest_run_age_minutes: null })),
+  sentence: "synthetic", counts: "synthetic", ...over,
+});
+
+describe("parseLogPipelineAttention collection section (rule 26)", () => {
+  it("sums the low-space runs over the outcomes and keeps the source keys that hold one, in the server's order", () => {
+    const p = parseLogPipelineAttention(body({ collection: collection({ STORAGE_REFUSED: 4, SOURCE_FAILED: 1 },
+      [{ source_key: "cp_messages", low_space_runs: 3 }, { source_key: "cp_fwd_elg", low_space_runs: 0 }, { source_key: "pan_system", low_space_runs: 2 }]) }))!;
+    expect(p.collection).toEqual({ windowDays: 7, lowSpaceRuns: 5, lowSpaceSources: ["cp_messages", "pan_system"] });
+  });
+
+  it("reads a real zero as zero runs", () => {
+    expect(parseLogPipelineAttention(body({ collection: collection({}, [{ source_key: "cp_messages", low_space_runs: 0 }]) }))!.collection)
+      .toEqual({ windowDays: 7, lowSpaceRuns: 0, lowSpaceSources: [] });
+  });
+
+  it("is null, never a zero, when the section is missing or null", () => {
+    expect(parseLogPipelineAttention(body())!.collection).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: null }))!.collection).toBeNull();
+  });
+
+  it("is null when the server marks the section unreadable, and the rest of the answer still reads", () => {
+    const p = parseLogPipelineAttention(body({ collection: { state: "UNKNOWN", sentence: "synthetic" } }))!;
+    expect(p.collection).toBeNull();
+    expect(p.state).toBe("INDEXING");
+  });
+
+  it("makes the whole answer unreadable for a mistyped section field", () => {
+    expect(parseLogPipelineAttention(body({ collection: collection({}, [], { window_days: "7" }) }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: collection({}, [], { window_days: 0 }) }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: collection({}, [], { by_outcome: "x" }) }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: collection({}, [{ source_key: "cp_messages", low_space_runs: -1 }]) }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: collection({}, [{ source_key: 7, low_space_runs: 1 }]) }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: collection({}, [{ source_key: "has space; <b>", low_space_runs: 1 }]) }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: { ...collection(), by_outcome: [{ outcome: "X", low_space_runs: 1.5 }] } }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: { state: "OTHER" } }))).toBeNull();
+    expect(parseLogPipelineAttention(body({ collection: [] }))).toBeNull();
+  });
+
+  it("still returns null for an unreadable body as a whole", () => {
+    expect(parseLogPipelineAttention({ state: "UNKNOWN", collection: collection({ STORAGE_REFUSED: 2 }) })).toBeNull();
+    expect(parseLogPipelineAttention(null)).toBeNull();
+  });
+
+  it("parses an OFF answer with a collection section", () => {
+    const p = parseLogPipelineAttention({ ...body({ state: "OFF", enabled: false, collection: collection({ STORAGE_REFUSED: 6 }, [{ source_key: "cp_messages", low_space_runs: 6 }]) }),
+      chunks: null, newest_indexed_at: null, newest_indexed_age_minutes: null })!;
+    expect(p).toMatchObject({ state: "OFF", enabled: false, collection: { windowDays: 7, lowSpaceRuns: 6, lowSpaceSources: ["cp_messages"] } });
   });
 });
