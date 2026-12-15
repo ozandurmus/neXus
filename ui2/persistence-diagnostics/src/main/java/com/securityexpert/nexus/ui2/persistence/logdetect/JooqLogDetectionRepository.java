@@ -988,7 +988,22 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                     .forEach(r -> byOutcome.put(r.get("outcome", String.class), r.get("devices", Long.class)));
             long notCollected = dsl.fetchOne("select count(distinct device_id) as devices from system_log_run "
                     + "where created_at >= {0} and outcome not in ('COLLECTED', 'NO_NEW_DATA')", from).get("devices", Long.class);
-            return new CollectionRuns(rows, total.get("runs", Long.class), total.get("devices", Long.class), byOutcome, notCollected);
+            // V392: the integers a refused run recorded (free_percent, guard_percent). A value that is not a plain whole number of at
+            // most three digits reads as absent; no braces or question marks in the pattern (jOOQ plain-SQL templating).
+            List<LowSpaceSeen> seen = new ArrayList<>();
+            dsl.fetch("select source_key, min(free) as lowest_free, "
+                    + "(array_agg(guard order by created_at desc) filter (where guard is not null))[1] as guard_newest from ("
+                    + "select source_key, created_at, "
+                    + "case when jsonb_typeof(detail->'free_percent') = 'number' and (detail->>'free_percent') ~ '^[0-9]+$' "
+                    + "and length(detail->>'free_percent') <= 3 then (detail->>'free_percent')::int end as free, "
+                    + "case when jsonb_typeof(detail->'guard_percent') = 'number' and (detail->>'guard_percent') ~ '^[0-9]+$' "
+                    + "and length(detail->>'guard_percent') <= 3 then (detail->>'guard_percent')::int end as guard "
+                    + "from system_log_run where created_at >= {0} and outcome = 'STORAGE_REFUSED' "
+                    + "and detail->>'reason' = '" + REASON_LOW_SPACE + "') t group by source_key order by source_key", from)
+                    .forEach(r -> seen.add(new LowSpaceSeen(r.get("source_key", String.class), r.get("lowest_free", Integer.class),
+                            r.get("guard_newest", Integer.class))));
+            return new CollectionRuns(rows, total.get("runs", Long.class), total.get("devices", Long.class), byOutcome, notCollected,
+                    seen);
         });
     }
 

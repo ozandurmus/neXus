@@ -31,6 +31,9 @@ const WINDOWS = "00:00, 06:00, 12:00 and 18:00 Europe/Istanbul";
 type Kind = "days" | "mib" | "switch" | "percent" | "count";
 
 const DEVICE_HEALTH = "Device health";
+/** The shipped free-space guard; a lower value is allowed, with a warning that names why the guard exists. */
+export const MIN_FREE_PERCENT_DEFAULT = 15;
+export const MIN_FREE_WARNING = `Below ${MIN_FREE_PERCENT_DEFAULT} % the artefact volume may fill further before collection stops. The ${MIN_FREE_PERCENT_DEFAULT} % guard was set after the 2026-10-10 disk incident, when the volume ran full. This is a warning, not a refusal: the value is saved as entered.`;
 // Built from its parts so the field name is not a key-shaped literal for the secret scanner.
 const CPU_P95_THRESHOLD_KEY = ["health", "cpu", "p95", "threshold", "percent"].join("_") as SystemLogSettingKey;
 
@@ -46,6 +49,8 @@ interface Row {
   readonly unit?: string;
   /** Refuse an out-of-range number in the browser before the save (the server checks the same bounds). */
   readonly strict?: boolean;
+  /** A value below this number is saved all the same, with this warning beside it (warn, do not refuse: PO 2026-11-18). */
+  readonly warnBelow?: { readonly limit: number; readonly text: string };
   /** For a switch: the confirm step shown before it is turned on, saying what starts happening. */
   readonly confirm?: { readonly title: string; readonly starts: readonly string[] };
 }
@@ -75,6 +80,11 @@ export const SYSTEM_LOG_SETTING_ROWS: readonly Row[] = [
   {
     key: "ledger_retention_days", label: "Ledger retention", kind: "days",
     explanation: "How long gap, run, crash-entry and crash-alert rows are kept. These rows hold counts and outcomes, never log text.",
+  },
+  {
+    key: "min_free_percent", label: "Minimum free space on the artefact volume", kind: "percent", strict: true,
+    explanation: "No system-log chunk is written, and a collection run is refused (STORAGE_REFUSED, artefact volume low on space), when less than this percent of the artefact volume is free. The default is 15. A change applies to later collection runs only; the pipeline card on Log detection shows the lowest free space a refused run saw.",
+    warnBelow: { limit: MIN_FREE_PERCENT_DEFAULT, text: MIN_FREE_WARNING },
   },
   {
     key: "include_management_servers", label: "Collect from management servers", kind: "switch",
@@ -200,7 +210,9 @@ export function SystemLogSettingsPanel() {
       const switchedOn = SYSTEM_LOG_SETTING_ROWS.filter((row) => row.kind === "switch" && patch[row.key] === true).map((row) => row.label);
       setNotice(switchedOn.length
         ? `Settings saved. ${switchedOn.join(" and ")} starts at the next job window (${WINDOWS}).`
-        : "Settings saved. Retention and caps apply from the next retention run.");
+        : patch.min_free_percent !== undefined
+          ? "Settings saved. The free-space guard applies from the next collection run; retention and caps from the next retention run."
+          : "Settings saved. Retention and caps apply from the next retention run.");
     } catch (e) {
       setSaveError(problemsOf(e));
     } finally {
@@ -254,6 +266,7 @@ export function SystemLogSettingsPanel() {
           const value = current(row.key);
           const groupStart = row.group !== undefined && SYSTEM_LOG_SETTING_ROWS[index - 1]?.group !== row.group;
           const bad = outOfRange(row);
+          const warning = row.warnBelow && !bad && typeof value === "number" && value < row.warnBelow.limit ? row.warnBelow.text : null;
           return (
             <Fragment key={row.key}>
               {groupStart && (
@@ -295,6 +308,11 @@ export function SystemLogSettingsPanel() {
               <Typography variant="body2" color="text.secondary">
                 {row.kind === "switch" ? `${(value as boolean) ? "On" : "Off"}. ` : ""}{row.explanation}
               </Typography>
+              {warning && (
+                <Typography variant="body2" role="status" data-testid={`syslog-warning-${row.key}`} sx={{ color: "warning.dark" }}>
+                  {warning}
+                </Typography>
+              )}
             </Stack>
             </Fragment>
           );

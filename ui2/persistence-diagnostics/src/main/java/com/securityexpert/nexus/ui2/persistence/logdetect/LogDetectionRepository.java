@@ -713,16 +713,31 @@ public interface LogDetectionRepository {
     }
 
     /**
+     * What the low-space runs of one source recorded (V392; DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 5.1): the smallest
+     * {@code free_percent} any of them saw and the {@code guard_percent} of the newest one that recorded it. Each is null (UNKNOWN,
+     * never 0) when no low-space run of the source carries the key: older runs, or a volume that could not be measured.
+     */
+    record LowSpaceSeen(String sourceKey, Integer lowestFreePercent, Integer newestGuardPercent) {
+    }
+
+    /**
      * The collection runs recorded since an instant (design 7.4 and 9; DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 9):
      * {@code rows} per (source, outcome, reason); {@code runs} and {@code devices} (distinct) over all of them;
      * {@code outcomeDevices} the distinct devices per outcome across sources; {@code notCollectedDevices} the distinct devices
      * with at least one run whose outcome is not in {@link #COLLECTION_OK_OUTCOMES}. A device in two sources is one device.
+     * {@code lowSpaceSeen} is one entry per source that has a low-space run in the window.
      */
     record CollectionRuns(List<CollectionOutcomeRow> rows, long runs, long devices, Map<String, Long> outcomeDevices,
-            long notCollectedDevices) {
+            long notCollectedDevices, List<LowSpaceSeen> lowSpaceSeen) {
         public CollectionRuns {
             rows = List.copyOf(rows);
             outcomeDevices = Map.copyOf(outcomeDevices);
+            lowSpaceSeen = List.copyOf(lowSpaceSeen);
+        }
+
+        public CollectionRuns(List<CollectionOutcomeRow> rows, long runs, long devices, Map<String, Long> outcomeDevices,
+                long notCollectedDevices) {
+            this(rows, runs, devices, outcomeDevices, notCollectedDevices, List.of());
         }
     }
 

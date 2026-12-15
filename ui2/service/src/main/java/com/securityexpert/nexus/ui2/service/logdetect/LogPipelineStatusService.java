@@ -72,7 +72,7 @@ public final class LogPipelineStatusService {
         m.put("ABSENT", "The source is not present on this device (missing file or directory).");
         m.put("UNSUPPORTED", "The platform is not covered (Gaia Embedded, management server while disabled).");
         m.put("TOO_LARGE", "A whole-file fetch was over its bound.");
-        m.put("STORAGE_REFUSED", "The free-space guard refused the write: no chunk is written when the artefact volume has less than 15 % free space.");
+        m.put("STORAGE_REFUSED", "The free-space guard refused the write: no chunk is written when the artefact volume has less free space than the guard (15 % unless an administrator changed it).");
         m.put("UNKNOWN", "Transport failure, timeout, unreadable output, stat parse failure, SFTP unavailable, or anchor region not received.");
         return java.util.Collections.unmodifiableMap(m);
     }
@@ -239,6 +239,11 @@ public final class LogPipelineStatusService {
                     rows.stream().filter(r -> r.outcome().equals(o)).mapToLong(CollectionOutcomeRow::runs).sum()));
             s.put("outcomes", outcomes);
             s.put("low_space_runs", lowSpaceRuns(rows));
+            // V392: what the refused runs recorded of the volume; null is UNKNOWN (older runs, or a volume that could not be
+            // measured), never 0.
+            var seen = runs.lowSpaceSeen().stream().filter(l -> l.sourceKey().equals(key)).findFirst();
+            s.put("lowest_free_percent", seen.map(LogDetectionRepository.LowSpaceSeen::lowestFreePercent).orElse(null));
+            s.put("guard_percent_newest", seen.map(LogDetectionRepository.LowSpaceSeen::newestGuardPercent).orElse(null));
             Instant newest = rows.stream().map(CollectionOutcomeRow::newestAt).filter(Objects::nonNull).max(Instant::compareTo).orElse(null);
             s.put("newest_run_at", newest == null ? null : newest.toString());
             s.put("newest_run_age_minutes", newest == null ? null : Math.max(0, Duration.between(newest, now).toMinutes()));

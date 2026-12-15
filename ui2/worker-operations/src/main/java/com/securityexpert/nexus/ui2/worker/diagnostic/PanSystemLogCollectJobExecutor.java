@@ -125,6 +125,8 @@ public final class PanSystemLogCollectJobExecutor {
 
     private static final class Run {
         final String jobId; final long epoch; final String deviceId; final ApiTarget target; int step; int reads;
+        /** The free-space guard in force for this run, taken once from the settings (section 5.1; V392). */
+        VolumeGuard guard = VolumeGuard.DEFAULT;
         Run(String jobId, long epoch, String deviceId, ApiTarget target) {
             this.jobId = jobId; this.epoch = epoch; this.deviceId = deviceId; this.target = target;
         }
@@ -183,7 +185,9 @@ public final class PanSystemLogCollectJobExecutor {
         try {
             if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Abort(JobState.OUTCOME_UNKNOWN, "PRIOR_ATTEMPT_NOT_REPLAYED");
             Optional<String> key = apiKey(run.target, device.get().credentialReferenceId());
-            int retentionDays = repository.settings().rawRetentionDays();
+            var settings = repository.settings();
+            int retentionDays = settings.rawRetentionDays();
+            run.guard = VolumeGuard.of(settings);
             String hostnameSource = devices.findSummary(deviceId).flatMap(DeviceSummaryRecord::observedHostname).orElse(deviceId);
             List<String> failures = new ArrayList<>();
             for (String source : List.of(SystemLogCollectionRepository.SOURCE_PAN_SYSTEM, SystemLogCollectionRepository.SOURCE_PAN_CONFIG)) {
@@ -249,10 +253,12 @@ public final class PanSystemLogCollectJobExecutor {
             String hostnameSource, long started, List<PageStat> stats, long[] bytesRead) throws InterruptedException {
         boolean system = SystemLogCollectionRepository.SOURCE_PAN_SYSTEM.equals(source);
         String logType = system ? "system" : "config";
-        // Section 5.1: no chunk is written (and nothing is asked of the device) below 15 % free space.
-        if (volume.freeFraction() < SystemLogArtefactVolume.MIN_FREE_FRACTION) {
+        // Section 5.1: no chunk is written (and nothing is asked of the device) below the guard (15 % free by default).
+        Optional<Map<String, Object>> lowSpace = run.guard.refusal(volume);
+        if (lowSpace.isPresent()) {
             Map<String, Object> detail = new LinkedHashMap<>();
             detail.put("reason", "ARTEFACT_VOLUME_LOW_SPACE");
+            detail.putAll(lowSpace.get());
             return new SourceResult(new SystemLogCollectionRepository.SourceWrite(new SystemLogCollectionRepository.Run(
                     "STORAGE_REFUSED", 0, 0, 0, elapsed(started), detail(detail)), Optional.empty(), Optional.empty(), List.of()),
                     "STORAGE_REFUSED", "ARTEFACT_VOLUME_LOW_SPACE");

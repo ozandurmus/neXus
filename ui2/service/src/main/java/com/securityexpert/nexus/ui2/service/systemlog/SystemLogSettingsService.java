@@ -14,7 +14,8 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogSettingsRepo
 /**
  * System-log collection settings (DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 14, {@code GET/PUT
  * /api/v2/config/system-logs}; section 5.3 retention and caps, section 2.3 {@code include_management_servers}, section
- * 8.3 {@code spike_data_enabled}) and the three Device health thresholds of Operations &gt; System health. The documented keys are the closed list {@link Key}; a body naming any other key, a
+ * 8.3 {@code spike_data_enabled}), the three Device health thresholds of Operations &gt; System health and the free-space
+ * guard of the artefact volume ({@code min_free_percent}, section 5.1). The documented keys are the closed list {@link Key}; a body naming any other key, a
  * value of the wrong type, or a value outside the bounds of the V160 CHECK constraints is refused as a whole and
  * nothing is written. A write replaces the row in one audited transaction ({@link SystemLogSettingsRepository#WRITE_ACTION})
  * and answers the row as stored.
@@ -35,7 +36,12 @@ public final class SystemLogSettingsService {
         /** Device health: this many consecutive stored days over the threshold make a device Critical (default 3). */
         HEALTH_CPU_DAYS_CRITICAL("health_cpu_days_critical", Type.INTEGER, 1, 7),
         /** Device health: this many process restarts in one hour make a device Attention (default 3). */
-        HEALTH_RESTARTS_PER_HOUR_ATTENTION("health_restarts_per_hour_attention", Type.INTEGER, 1, 60);
+        HEALTH_RESTARTS_PER_HOUR_ATTENTION("health_restarts_per_hour_attention", Type.INTEGER, 1, 60),
+        /**
+         * Collection free-space guard (contract section 5.1, V392): no chunk is written when less than this percent of the
+         * artefact volume is free (default 15, was a constant of the collectors). 5 to 50 is an engineering range.
+         */
+        MIN_FREE_PERCENT("min_free_percent", Type.INTEGER, 5, 50);
 
         public enum Type { INTEGER, BOOLEAN }
 
@@ -141,7 +147,8 @@ public final class SystemLogSettingsService {
                 boolOf(values, Key.SPIKE_DATA_ENABLED, current.spikeDataEnabled()),
                 intOf(values, Key.HEALTH_CPU_P95_THRESHOLD_PERCENT, current.healthCpuP95ThresholdPercent()),
                 intOf(values, Key.HEALTH_CPU_DAYS_CRITICAL, current.healthCpuDaysCritical()),
-                intOf(values, Key.HEALTH_RESTARTS_PER_HOUR_ATTENTION, current.healthRestartsPerHourAttention()));
+                intOf(values, Key.HEALTH_RESTARTS_PER_HOUR_ATTENTION, current.healthRestartsPerHourAttention()),
+                intOf(values, Key.MIN_FREE_PERCENT, current.minFreePercent()));
         return Result.ok(view(repository.write(actorFingerprint, next), true));
     }
 
@@ -159,6 +166,7 @@ public final class SystemLogSettingsService {
         body.put(Key.HEALTH_CPU_P95_THRESHOLD_PERCENT.key, s.healthCpuP95ThresholdPercent());
         body.put(Key.HEALTH_CPU_DAYS_CRITICAL.key, s.healthCpuDaysCritical());
         body.put(Key.HEALTH_RESTARTS_PER_HOUR_ATTENTION.key, s.healthRestartsPerHourAttention());
+        body.put(Key.MIN_FREE_PERCENT.key, s.minFreePercent());
         body.put("updated_at", row.updatedAt() == null ? null : row.updatedAt().toString());
         body.put("updated_by", row.updatedBy());
         body.put("can_write", canWrite);

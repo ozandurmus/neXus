@@ -23,6 +23,7 @@ import {
   collectionKnown,
   countOf,
   findingsMeaning,
+  lowSpaceSeenWord,
   newestChunkWord,
   newestRunWord,
   outcomeTone,
@@ -152,7 +153,7 @@ function Collection({ status }: { readonly status: LogPipelineStatus }) {
                   </Stack>
                   {s.low_space_runs > 0 && (
                     <Typography variant="caption" component="div" sx={{ color: m3.onSurfaceVar }} data-testid={`pipeline-collection-lowspace-${s.source_key}`}>
-                      {`${countOf(s.low_space_runs, "run")} with the reason ${LOW_SPACE_WORDS}`}
+                      {`${countOf(s.low_space_runs, "run")} with the reason ${LOW_SPACE_WORDS}; ${lowSpaceSeenWord(s)}.`}
                     </Typography>
                   )}
                 </TableCell>

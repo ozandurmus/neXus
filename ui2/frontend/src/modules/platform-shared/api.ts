@@ -1844,6 +1844,7 @@ export const SYSTEM_LOG_SETTING_KEYS = [
   "raw_retention_days", "device_cap_bytes", "hcp_retention_days", "spike_data_retention_days", "spike_data_cap_bytes",
   "ledger_retention_days", "include_management_servers", "spike_data_enabled",
   "health_cpu_p95_threshold_percent", "health_cpu_days_critical", "health_restarts_per_hour_attention",
+  "min_free_percent",
 ] as const;
 
 export type SystemLogSettingKey = (typeof SYSTEM_LOG_SETTING_KEYS)[number];
@@ -1863,6 +1864,11 @@ export interface SystemLogSettingsView {
   readonly health_cpu_days_critical: number;
   /** Device health: this many process restarts in one hour make a device Attention (1 to 60, default 3). */
   readonly health_restarts_per_hour_attention: number;
+  /**
+   * Collection free-space guard (contract section 5.1; 5 to 50, default 15): no system-log chunk is written when less than this
+   * percent of the artefact volume is free. A change applies to later collection runs only.
+   */
+  readonly min_free_percent: number;
   /** When the row was last written (the database clock), or null before any write. */
   readonly updated_at: string | null;
   /** Who wrote it last: an actor fingerprint, or the migration that seeded the defaults. */

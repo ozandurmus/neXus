@@ -327,6 +327,10 @@ class CpSystemLogCollectJobExecutorTest {
         ChunkRedactor redactor = ChunkRedactor.of(new LogRedactor());
         PlannerConfig config = SMALL;
         double free = 0.5;
+        /** When set, every volume measurement after the first answers this (the volume fills up during a run). */
+        Double freeAfterFirstCheck;
+        boolean volumeUnreadable;
+        int volumeChecks;
         Instant now = NOON;
         List<GateRow> rows = fixture();
         String finalState, finalReason;
@@ -369,7 +373,10 @@ class CpSystemLogCollectJobExecutorTest {
                 @Override public Instant instant() { return now; }
             };
             SystemLogArtefactVolume volume = new SystemLogArtefactVolume() {
-                @Override public double freeFraction() { return free; }
+                @Override public double freeFraction() { return volumeUnreadable ? 0.0 : (volumeChecks++ == 0 || freeAfterFirstCheck == null ? free : freeAfterFirstCheck); }
+                @Override public java.util.OptionalDouble measuredFreeFraction() {
+                    return volumeUnreadable ? java.util.OptionalDouble.empty() : java.util.OptionalDouble.of(freeFraction());
+                }
                 @Override public void discard(ArtefactRef ref) { discarded.add(ref); }
             };
             new CpSystemLogCollectJobExecutor(leases, attempts, devices, device, gates, repo, store, volume,
@@ -915,6 +922,104 @@ class CpSystemLogCollectJobExecutorTest {
         assertEquals("FAILED", h.finalState);
     }
 
+    private static SystemLogCollectionRepository.Settings withGuard(int minFreePercent, boolean spikeDataEnabled) {
+        var d = SystemLogCollectionRepository.Settings.DEFAULTS;
+        return new SystemLogCollectionRepository.Settings(d.rawRetentionDays(), d.includeManagementServers(), d.deviceCapBytes(),
+                d.hcpRetentionDays(), d.spikeDataRetentionDays(), d.spikeDataCapBytes(), d.ledgerRetentionDays(), spikeDataEnabled,
+                d.healthCpuP95ThresholdPercent(), d.healthCpuDaysCritical(), d.healthRestartsPerHourAttention(), minFreePercent);
+    }
+
+    /** The run row of a refused source: the closed reason word and integers only, never a path or a name. */
+    private static void assertRefused(Harness h, String source, Integer freePercent, int guardPercent) throws IOException {
+        assertEquals("STORAGE_REFUSED", h.repo.outcome(source), source);
+        var detail = h.repo.detail(source);
+        assertEquals("ARTEFACT_VOLUME_LOW_SPACE", detail.get("reason"), source);
+        assertEquals(guardPercent, detail.get("guard_percent"), source);
+        if (freePercent == null) {
+            assertFalse(detail.containsKey("free_percent"), source + ": no fake zero");
+            assertEquals(true, detail.get("volume_unreadable"), source);
+        } else {
+            assertEquals(freePercent, detail.get("free_percent"), source);
+            assertFalse(detail.containsKey("volume_unreadable"), source);
+        }
+    }
+
+    @Test
+    void aRefusedSourceRecordsTheFreePercentItSawAndTheGuardInForce(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway");
+        h.repo.settings = withGuard(30, false);
+        h.free = 0.25;
+        h.device.put(MESSAGES, lines("a", 0, 3), 10);
+        h.run();
+        assertRefused(h, "cp_messages", 25, 30);
+        assertTrue(h.device.rangeReads.isEmpty());
+        h.assertNoDeviceTextInRecords();
+    }
+
+    @Test
+    void aLowerGuardLetsTheSameVolumeThroughAndTheDefaultStaysFifteen(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway");
+        h.repo.settings = withGuard(10, false);
+        h.free = 0.14;
+        h.device.put(MESSAGES, lines("a", 0, 3), 10);
+        h.run();
+        assertEquals("COLLECTED", h.repo.outcome("cp_messages"));
+
+        var defaults = new Harness(java.nio.file.Files.createDirectories(dir.resolve("default")), "gateway");
+        defaults.free = 0.14;
+        defaults.device.put(MESSAGES, lines("a", 0, 3), 10);
+        defaults.run();
+        assertRefused(defaults, "cp_messages", 14, 15);
+    }
+
+    @Test
+    void aSettingOutsideTheRangeFallsBackToFifteenNeverToNoGuard(@TempDir Path dir) throws Exception {
+        for (int nonsense : new int[] {0, 4, 51, -1}) {
+            var h = new Harness(java.nio.file.Files.createDirectories(dir.resolve("n" + nonsense)), "gateway");
+            h.repo.settings = withGuard(nonsense, false);
+            h.free = 0.14;
+            h.device.put(MESSAGES, lines("a", 0, 3), 10);
+            h.run();
+            assertRefused(h, "cp_messages", 14, 15);
+        }
+    }
+
+    @Test
+    void anUnreadableVolumeIsRefusedAndSaysSoInsteadOfRecordingAFakeZero(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway");
+        h.volumeUnreadable = true;
+        h.device.put(MESSAGES, lines("a", 0, 3), 10);
+        h.run();
+        assertRefused(h, "cp_messages", null, 15);
+        assertTrue(h.device.rangeReads.isEmpty());
+    }
+
+    @Test
+    void aVolumeThatFillsDuringTheRunRefusesTheChunkWithTheFreePercentOfThatMoment(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway");
+        h.repo.settings = withGuard(30, false);
+        h.free = 0.5;
+        h.freeAfterFirstCheck = 0.2;
+        h.device.put(MESSAGES, lines("a", 0, 3), 10);
+        h.run();
+        assertRefused(h, "cp_messages", 20, 30);
+        assertTrue(h.repo.chunks.isEmpty(), "nothing was stored once the guard refused");
+    }
+
+    @Test
+    void theDailyWholeFilesRecordTheFreePercentTooWhenTheGuardRefusesThem(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway");
+        h.config = PlannerConfig.defaults();
+        h.at(SIX_AM);
+        h.repo.settings = withGuard(40, false);
+        daily(h, 4096, tarGz("hcp/summary.txt", "synthetic report body"));
+        h.free = 0.35;
+        h.run();
+        assertRefused(h, "cp_sar_daily", 35, 40);
+        assertRefused(h, "cp_hcp_report", 35, 40);
+        assertTrue(h.device.wholeFetches.isEmpty());
+    }
+
     @Test
     void anUnreadableStatMakesEverySourceUnknownNeverAbsent(@TempDir Path dir) throws Exception {
         var h = new Harness(dir, "gateway");
@@ -1316,6 +1421,26 @@ class CpSystemLogCollectJobExecutorTest {
         assertEquals("NO_NEW_DATA", h.repo.outcome("cp_spike_data"));
         assertEquals(false, h.repo.detail("cp_spike_data").get("baseline"));
         assertEquals(0, h.repo.detail("cp_spike_data").get("new_directories"));
+    }
+
+    @Test
+    void aSpikeRunRefusedForLowSpaceRecordsTheFreePercentItSaw(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway");
+        h.config = PlannerConfig.defaults();
+        spikeOn(h);
+        h.repo.settings = withGuard(30, true);
+        Map<String, Long> dirs = new LinkedHashMap<>();
+        dirs.put(spikeName(1), h.device.epoch - 86_400);
+        h.device.spikeListing = spikeParent(dirs);
+        h.run();                                          // baseline
+        String settled = spikeName(2);
+        dirs.put(settled, h.device.epoch - 3600);
+        h.device.spikeListing = spikeParent(dirs);
+        spikeDirectory(h, settled, "perf".getBytes(StandardCharsets.US_ASCII), "p".getBytes(StandardCharsets.US_ASCII));
+        h.free = 0.25;
+        h.run();
+        assertRefused(h, "cp_spike_data", 25, 30);
+        assertTrue(h.device.wholeFetches.isEmpty());
     }
 
     @Test

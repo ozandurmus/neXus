@@ -75,7 +75,9 @@ class SystemLogPhaseBSchemaTest {
                     "spike_data_retention_days", "spike_data_cap_bytes", "ledger_retention_days",
                     "include_management_servers", "spike_data_enabled", "updated_at", "updated_by",
                     // V341: the Device health thresholds
-                    "health_cpu_p95_threshold_percent", "health_cpu_days_critical", "health_restarts_per_hour_attention"));
+                    "health_cpu_p95_threshold_percent", "health_cpu_days_critical", "health_restarts_per_hour_attention",
+                    // V392: the collection free-space guard
+                    "min_free_percent"));
 
     private static Ui2PostgresFixture fixture;
 

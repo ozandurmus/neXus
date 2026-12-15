@@ -459,6 +459,18 @@ local wall-clock text with the basis `DEVICE_LOCAL` and is never converted (the 
 - **Free-space guard.** A chunk is not written when the artefact volume has less than 15 % free space. The source
   records `STORAGE_REFUSED` (an `UNKNOWN` outcome; the cursor does not move, so nothing is lost while the device
   still holds the bytes). Reason: the 2026-10-10 disk incident.
+  - **2026-12-14:** the 15 % is the default of the audited setting `min_free_percent` (V392; one column of the
+    `system_log_settings` row of section 5.3, 5 to 50, set by a `security_admin` on the screen or with
+    `syslog-settings-set min_free_percent=N`, PO rule 2026-12-02: an operational value an operator may change is a
+    setting, not a constant). The collectors take it once per run from the settings they already read, so a change
+    applies to later runs only; a value that cannot be read, or lies outside 5 to 50, falls back to 15 (never to "no
+    guard"). A refused run records the free space it saw: its `detail` gets the integers `free_percent` (the measured
+    free fraction x 100, rounded down) and `guard_percent` (the value in force), or `volume_unreadable: true` and no
+    `free_percent` when the volume could not be measured (the refusal stays). The Administration > Log detection
+    pipeline "collection" card prints, per source, the lowest `free_percent` of the low-space runs in the window and
+    the guard of the newest one, `UNKNOWN` (never 0) for runs that did not record them. Incident behind it: on
+    2026-12-13 most Check Point and Palo Alto collections ended `STORAGE_REFUSED` / `ARTEFACT_VOLUME_LOW_SPACE` and
+    an operator could neither see how much space the refused run saw nor tune the guard.
 
 ### 5.2 Tables
 

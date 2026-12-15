@@ -213,12 +213,15 @@ public final class CpSystemLogCollectJobExecutor {
     private static final class Run {
         final String jobId; final long epoch; final String deviceId; final TransportSession session;
         final SystemLogCollectionRepository.Settings settings; final String softwareVersion; final String hostnameSource;
+        /** The free-space guard in force for this run, taken once from the settings (section 5.1; V392). */
+        final VolumeGuard guard;
         int step; long deviceSpent; String statFailure;
         final List<String> failures = new ArrayList<>();
         Run(String jobId, long epoch, String deviceId, TransportSession session, SystemLogCollectionRepository.Settings settings,
                 String softwareVersion, String hostnameSource) {
             this.jobId = jobId; this.epoch = epoch; this.deviceId = deviceId; this.session = session; this.settings = settings;
             this.softwareVersion = softwareVersion; this.hostnameSource = hostnameSource;
+            this.guard = VolumeGuard.of(settings);
         }
         void outcome(String outcome, String reason) {
             if (!CLEAN_OUTCOMES.contains(outcome)) failures.add(reason == null ? outcome : reason);
@@ -387,9 +390,13 @@ public final class CpSystemLogCollectJobExecutor {
             return none;
         }
         if (!firstPlan.reads().isEmpty() && redactor == ChunkRedactor.NOT_WIRED) return SourceResult.unknown("REDACTOR_MISSING");
-        if (!firstPlan.reads().isEmpty() && volume.freeFraction() < SystemLogArtefactVolume.MIN_FREE_FRACTION) {
-            SourceResult refused = SourceResult.of("STORAGE_REFUSED", "ARTEFACT_VOLUME_LOW_SPACE");
-            return refused;
+        if (!firstPlan.reads().isEmpty()) {
+            Optional<Map<String, Object>> lowSpace = run.guard.refusal(volume);
+            if (lowSpace.isPresent()) {
+                SourceResult refused = SourceResult.of("STORAGE_REFUSED", "ARTEFACT_VOLUME_LOW_SPACE");
+                refused.detail.putAll(lowSpace.get());
+                return refused;
+            }
         }
 
         Set<String> printed = new HashSet<>();
@@ -413,6 +420,7 @@ public final class CpSystemLogCollectJobExecutor {
         String ruleSet = null;
         Map<String, Integer> byRule = new TreeMap<>();
         String failure = null, failureOutcome = "UNKNOWN";
+        Map<String, Object> volumeRefusal = Map.of();
         boolean transportFailure = false;
         // Elapsed time of this source's reads: first read sent to the last read answered or chunk stored. The stat share
         // (C1) is before the first read and the listing after the last, so neither is counted.
@@ -540,8 +548,9 @@ public final class CpSystemLogCollectJobExecutor {
             Position next = new Position(Long.toString(r.inode()), newOffset, anchor);
             if (r.inode() == base.inode() && r.path().equals(base.path())) touchedBase = true;
             if (stored > 0) {
-                if (volume.freeFraction() < SystemLogArtefactVolume.MIN_FREE_FRACTION) {
-                    failure = "ARTEFACT_VOLUME_LOW_SPACE"; failureOutcome = "STORAGE_REFUSED"; break;
+                Optional<Map<String, Object>> lowSpace = run.guard.refusal(volume);
+                if (lowSpace.isPresent()) {
+                    failure = "ARTEFACT_VOLUME_LOW_SPACE"; failureOutcome = "STORAGE_REFUSED"; volumeRefusal = lowSpace.get(); break;
                 }
                 ChunkRedactor.Redaction redaction;
                 try {
@@ -609,6 +618,7 @@ public final class CpSystemLogCollectJobExecutor {
         detail.put("rotations_since_last_read", plan.rotationsSinceLastRead());
         if (!shrinkRestarts.isEmpty()) detail.put("shrink_restarts", shrinkRestarts.size());
         if ("BACKLOG".equals(failureOutcome)) detail.put("pending_bytes_unknown", true);
+        if ("STORAGE_REFUSED".equals(failureOutcome)) detail.putAll(volumeRefusal);
         // The plan's pending bytes sat in the file that shrank when its BACKLOG row names only that file: they are gone.
         Gap planBacklog = plan.gap(GapKind.BACKLOG);
         long planPending = !shrinkRestarts.isEmpty() && planBacklog != null
@@ -869,9 +879,11 @@ public final class CpSystemLogCollectJobExecutor {
         int fetchedFiles = 0, skippedMembers = 0, missingMembers = 0, processed = 0, index = 0;
         SpikeStop stop = SpikeStop.NONE;
         String stopReason = null;
+        Map<String, Object> volumeRefusal = Map.of();
         for (; index < candidates.size() && processed < CpSystemLogCollect.SPIKE_DIRECTORIES_PER_RUN; index++) {
-            if (volume.freeFraction() < SystemLogArtefactVolume.MIN_FREE_FRACTION) {
-                stop = SpikeStop.STORAGE_REFUSED; stopReason = "ARTEFACT_VOLUME_LOW_SPACE"; break;
+            Optional<Map<String, Object>> lowSpace = run.guard.refusal(volume);
+            if (lowSpace.isPresent()) {
+                stop = SpikeStop.STORAGE_REFUSED; stopReason = "ARTEFACT_VOLUME_LOW_SPACE"; volumeRefusal = lowSpace.get(); break;
             }
             if (run.deviceSpent >= config.deviceBudgetBytes()) { stop = SpikeStop.DEVICE_BUDGET; break; }
             SpikeResult result;
@@ -904,7 +916,10 @@ public final class CpSystemLogCollectJobExecutor {
         List<SystemLogCollectionRepository.Gap> gaps = new ArrayList<>();
         String outcome;
         if (stop == SpikeStop.UNKNOWN) outcome = "UNKNOWN";
-        else if (stop == SpikeStop.STORAGE_REFUSED) outcome = "STORAGE_REFUSED";
+        else if (stop == SpikeStop.STORAGE_REFUSED) {
+            outcome = "STORAGE_REFUSED";
+            detail.putAll(volumeRefusal);
+        }
         else if (pending > 0) {
             outcome = "BACKLOG";
             String why = stop == SpikeStop.DEVICE_BUDGET ? "DEVICE_BUDGET" : "DIRECTORY_LIMIT";
@@ -1099,6 +1114,7 @@ public final class CpSystemLogCollectJobExecutor {
         Optional<FileRow> row = Optional.empty();
         List<SystemLogCollectionRepository.Gap> gaps = new ArrayList<>();
         String outcome, reason = null;
+        Optional<Map<String, Object>> lowSpace = Optional.empty();
         long bytesRead = 0, durationMs = 0;
         int reads = 0;
         ArtefactStore.ArtefactMetadata meta = null;
@@ -1133,8 +1149,8 @@ public final class CpSystemLogCollectJobExecutor {
                     outcome = "BACKLOG";
                     gaps.add(new SystemLogCollectionRepository.Gap("BACKLOG", 0, candidate.size(), false, null, now,
                             detail(Map.of("reason", "DEVICE_BUDGET"))));
-                } else if (volume.freeFraction() < SystemLogArtefactVolume.MIN_FREE_FRACTION) {
-                    outcome = "STORAGE_REFUSED"; reason = "ARTEFACT_VOLUME_LOW_SPACE";
+                } else if ((lowSpace = run.guard.refusal(volume)).isPresent()) {
+                    outcome = "STORAGE_REFUSED"; reason = "ARTEFACT_VOLUME_LOW_SPACE"; detail.putAll(lowSpace.get());
                 } else {
                     long fetchStarted = clock.millis();
                     Fetched fetched = fetch(run, kind, names, candidate);

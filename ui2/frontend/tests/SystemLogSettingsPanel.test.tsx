@@ -15,6 +15,7 @@ const stored: SystemLogSettingsView = {
   raw_retention_days: 30, device_cap_bytes: 2 * GIB, hcp_retention_days: 7, spike_data_retention_days: 30,
   spike_data_cap_bytes: 512 * MIB, ledger_retention_days: 180, include_management_servers: false, spike_data_enabled: false,
   health_cpu_p95_threshold_percent: 85, health_cpu_days_critical: 3, health_restarts_per_hour_attention: 3,
+  min_free_percent: 15,
   updated_at: "2026-10-20T09:00:00Z", updated_by: "system-log-migration", can_write: true,
   bounds: {
     raw_retention_days: { type: "integer", min: 1, max: 3650 }, device_cap_bytes: { type: "integer", min: 64 * MIB, max: 1024 * GIB },
@@ -23,6 +24,7 @@ const stored: SystemLogSettingsView = {
     include_management_servers: { type: "boolean" }, spike_data_enabled: { type: "boolean" },
     health_cpu_p95_threshold_percent: { type: "integer", min: 1, max: 100 }, health_cpu_days_critical: { type: "integer", min: 1, max: 7 },
     health_restarts_per_hour_attention: { type: "integer", min: 1, max: 60 },
+    min_free_percent: { type: "integer", min: 5, max: 50 },
   },
 };
 
@@ -180,6 +182,65 @@ describe("SystemLogSettingsPanel", () => {
       expect(screen.getByTestId("syslog-value-health_restarts_per_hour_attention")).toHaveTextContent("3 restarts");
       expect(screen.queryByLabelText("CPU p95 threshold (%)")).toBeNull();
       expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    });
+  });
+  describe("Collection free-space guard", () => {
+    const LABEL = "Minimum free space on the artefact volume (%)";
+
+    it("shows the guard with its stored value, its 5 to 50 range and no warning at the default", async () => {
+      render(<SystemLogSettingsPanel />);
+      expect(await screen.findByLabelText(LABEL)).toHaveValue(15);
+      const section = within(screen.getByTestId("syslog-setting-min_free_percent"));
+      expect(section.getByText("5 to 50")).toBeInTheDocument();
+      expect(section.getByText(/applies to later collection runs only/)).toBeInTheDocument();
+      expect(screen.getByLabelText(LABEL)).toHaveAttribute("min", "5");
+      expect(screen.getByLabelText(LABEL)).toHaveAttribute("max", "50");
+      expect(screen.queryByTestId("syslog-warning-min_free_percent")).toBeNull();
+    });
+
+    it("saves a higher value directly with only that key", async () => {
+      render(<SystemLogSettingsPanel />);
+      fireEvent.change(await screen.findByLabelText(LABEL), { target: { value: "30" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+      expect(screen.queryByTestId("syslog-warning-min_free_percent")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.save).toHaveBeenCalledWith({ min_free_percent: 30 }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(await screen.findByText(/free-space guard applies from the next collection run/)).toBeInTheDocument();
+      expect(screen.getByLabelText(LABEL)).toHaveValue(30);
+    });
+
+    it("warns below 15 and names the 2026-10-10 incident, but still saves it (a warning, never a refusal)", async () => {
+      render(<SystemLogSettingsPanel />);
+      fireEvent.change(await screen.findByLabelText(LABEL), { target: { value: "8" } });
+      const warning = await screen.findByTestId("syslog-warning-min_free_percent");
+      expect(warning).toHaveTextContent("2026-10-10 disk incident");
+      expect(warning).toHaveTextContent("a warning, not a refusal");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.save).toHaveBeenCalledWith({ min_free_percent: 8 }));
+    });
+
+    it("refuses a number outside 5 to 50 in the browser and shows no warning for it", async () => {
+      render(<SystemLogSettingsPanel />);
+      const field = await screen.findByLabelText(LABEL);
+      for (const bad of ["4", "51"]) {
+        fireEvent.change(field, { target: { value: bad } });
+        expect(await screen.findByText("Must be a whole number from 5 to 50; not saved until it is.")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+        expect(screen.queryByTestId("syslog-warning-min_free_percent")).toBeNull();
+      }
+      expect(api.save).not.toHaveBeenCalled();
+      fireEvent.change(field, { target: { value: "5" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    });
+
+    it("without the write permission the value is plain read-only text", async () => {
+      api.get.mockResolvedValue({ ...stored, can_write: false, min_free_percent: 25 });
+      render(<SystemLogSettingsPanel />);
+      await screen.findByText(/needs the Security Admin role/);
+      expect(screen.getByTestId("syslog-value-min_free_percent")).toHaveTextContent("25 %");
+      expect(screen.queryByLabelText(LABEL)).toBeNull();
     });
   });
 });
