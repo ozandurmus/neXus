@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-15T17:38:00Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-15T18:01:11Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -13,6 +13,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-15T17:38:00Z
 - P1/in_progress policy_collection_gaps — Policy collection gaps: CP gateway objects (D-1), PAN App-
 - P1/in_progress rule_recertification_campaigns — Rule recertification and cleanup campaigns
 - P1/in_progress script_execution_module — Script Execution: operator scripts (.sh/.py/.jar or...
+- P1/in_progress topology_sources_apic_citrix_f5 — Topology sources: APIC, Citrix ADC, F5 (read-only)
 - P1/in_progress zone_matrix_delivery — Zone matrix: freeze contract, then deliver in steps
 - P1/in_progress zone_matrix_step_4b2 — Zone matrix step 4b-2: run lifecycle, triggers, routes and
 - P1/planned aci_segmentation_step1__bank_inputs
@@ -28,6 +29,9 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-15T17:38:00Z
 - P1/planned enterprise_phase0_logging_monitoring_scans
 - P1/planned log_detection_engine_design_open_questions
 - P1/planned log_detection_p1_shadow_validation
+- P1/planned path_analysis_phase_b__p1_tufin_oracle_access
+- P1/planned path_analysis_phase_b__p2_baseline_measurement
+- P1/planned path_analysis_phase_b__p3_semantics_freeze_registry
 - P1/planned policy_change_event_trigger
 - P1/planned policy_change_event_trigger__cp_pilot
 - P1/planned policy_change_event_trigger__fact_check
@@ -60,7 +64,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-15T17:38:00Z
 - P2/in_progress manifest_drift_service_worker_configuration_policy
 - P2/in_progress policy_insights_p2
 - P2/in_progress static_route_add_delete
-- P2/in_progress topology_sources_apic_citrix_f5
 - P2/in_progress ui2_database_roles_and_data_ownership
 - P2/planned analysis_container
 - P2/planned asa_failover_execution

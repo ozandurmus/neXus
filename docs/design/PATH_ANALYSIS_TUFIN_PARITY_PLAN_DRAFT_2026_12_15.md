@@ -1,6 +1,6 @@
 # Path analysis — onboarding load balancers, data-centre switches and ACI, and Tufin parity: plan
 
-**Status: DRAFT — DO NOT FREEZE.** Planning document only. It authorizes no code, migration, gate row, device command,
+**Status: DRAFT -- questions answered by PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md** (it stays a plan, not a contract; DO NOT FREEZE). Planning document only. It authorizes no code, migration, gate row, device command,
 API request or credential. Every device or API read named below is a **candidate** that needs the network-device
 command gate (`docs/AI_DEVELOPMENT_PROTOCOL.md`; AGENTS.md "Network action taxonomy", 2026-09-26 amendment; decision
 D-7 of `PO_DECISION_RECORD_2026_11_03_PATH_ANALYSIS_PHASE_A.md`) and the Product Owner's approval of the exact literal

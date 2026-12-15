@@ -832,7 +832,10 @@
     "security_review_1215__packet_analysis_db_login": "java_debt",
     "security_review_1215__hardening_batch": "java_debt",
     "security_review_1215__script_executor_permission": "java_feature",
-    "security_review_1215__aiview_masking_catch": "java_debt"
+    "security_review_1215__aiview_masking_catch": "java_debt",
+    "path_analysis_phase_b__p1_tufin_oracle_access": "java_feature",
+    "path_analysis_phase_b__p2_baseline_measurement": "java_feature",
+    "path_analysis_phase_b__p3_semantics_freeze_registry": "java_feature"
   },
   "converted_lessons": [
     {

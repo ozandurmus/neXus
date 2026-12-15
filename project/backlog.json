@@ -329,7 +329,7 @@
       "category": "topology",
       "title": "Topology sources: APIC, Citrix ADC, F5 (read-only)",
       "status": "in_progress",
-      "priority": "P2",
+      "priority": "P1",
       "target": "ACI decision 2026-11-14",
       "note": ""
     },
@@ -1042,6 +1042,33 @@
       "status": "planned",
       "priority": "P1",
       "target": "",
+      "note": ""
+    },
+    {
+      "id": "path_analysis_phase_b__p1_tufin_oracle_access",
+      "category": "UI 2.0 (Java product line)",
+      "title": "Path P1: Tufin oracle access (security review, exact-request gate)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md P1",
+      "note": ""
+    },
+    {
+      "id": "path_analysis_phase_b__p2_baseline_measurement",
+      "category": "UI 2.0 (Java product line)",
+      "title": "Path P2: baseline measurement against Tufin",
+      "status": "planned",
+      "priority": "P1",
+      "target": "PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md P2",
+      "note": ""
+    },
+    {
+      "id": "path_analysis_phase_b__p3_semantics_freeze_registry",
+      "category": "UI 2.0 (Java product line)",
+      "title": "Path P3: vendor-semantics freeze and topology-source registry",
+      "status": "planned",
+      "priority": "P1",
+      "target": "PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md P3",
       "note": ""
     }
   ]
