@@ -17,6 +17,20 @@ globalDefault: false
 preemptionPolicy: PreemptLowerPriority
 description: "neXus service and its HTTP microservices: below the database, above the workers."
 ---
+# M-09 (Mythos review 2026-12-15, PO approved): the service is the only pod of the set that calls the Kubernetes API
+# (SystemStatusService reads pod status and metrics, get/list only, via 54-service-status-rbac.yaml). It has its own
+# account, so the namespace's `default` account carries no permission and no other pod inherits one. Defined in this file
+# so a release that applies the Deployment also creates the account the Deployment names.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ui2-service
+  namespace: ui2
+  labels:
+    app.kubernetes.io/part-of: nexus-ui2
+    app.kubernetes.io/component: service
+automountServiceAccountToken: true
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -46,6 +60,9 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
+      serviceAccountName: ui2-service
+      # The one pod that reads the Kubernetes API (pods and their metrics, get/list); see the ServiceAccount above.
+      automountServiceAccountToken: true
       priorityClassName: ui2-core
       tolerations:
         - key: "node.kubernetes.io/disk-pressure"
@@ -154,6 +171,15 @@ spec:
                 configMapKeyRef:
                   name: ui2-config
                   key: session_cookie_secure
+            # M-10 (2026-12-15): the console's public origin, scheme://host[:port]. Optional: while the key is absent from
+            # ui2-config the service only requires that a state-changing request carries an Origin header (as before);
+            # with it, the Origin must match exactly. The value is set on the host, never committed.
+            - name: UI2_PUBLIC_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: ui2-config
+                  key: public_origin
+                  optional: true
             - name: UI2_E2E_MACHINE_TOKEN_SHA256
               valueFrom:
                 secretKeyRef:

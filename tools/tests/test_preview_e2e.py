@@ -82,7 +82,7 @@ def test_preview_job_windows_are_contiguous_without_changing_live_templates(path
      "valueFrom": {"configMapKeyRef": {"name": "synthetic-config", "key": "mutation"}}},
 ])
 def test_preview_forces_failover_mutation_disabled_without_changing_source(entry):
-    source = template("deploy/ui2/50-service-deployment.yaml")
+    source = template("deploy/ui2/50-service-deployment.yaml", "Deployment")
     container = source["spec"]["template"]["spec"]["containers"][0]
     container["env"] = [e for e in container["env"] if e["name"] != "NEXUS_FAILOVER_MUTATION_ENABLED"]
     if entry is not None:
@@ -204,7 +204,7 @@ def test_database_stream_watch_catches_eviction_and_reaps_processes(local_databa
 
 def test_runtime_manifests_are_ephemeral_and_use_only_the_preview_database():
     db_source = template("deploy/ui2/40-database-statefulset.yaml")
-    service_source = template("deploy/ui2/50-service-deployment.yaml")
+    service_source = template("deploy/ui2/50-service-deployment.yaml", "Deployment")
     db = preview.database_manifest(db_source)
     service = preview.workload_manifest(service_source, IMAGE, "192.0.2.10", ENDPOINTS)
     e2e = preview.e2e_manifest(template("deploy/ui2/70-e2e-job.yaml", "Job"), IMAGE, "192.0.2.20")

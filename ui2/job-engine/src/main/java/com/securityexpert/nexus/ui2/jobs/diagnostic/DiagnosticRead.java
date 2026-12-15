@@ -58,9 +58,11 @@ public final class DiagnosticRead {
             .flatMap(Optional::stream).toList();
     }
 
+    // M-14 (2026-12-15): the first character of a parameter is a letter or digit, never "-", so a parameter cannot be read as an
+    // option of the command it is placed into. Length 1..31 as before.
     public static Optional<Read> resolve(String vendor, String role, String model, String gateId,
             String parameter, GateRegistryPort gates) {
-        if (gateId == null || gateId.isBlank() || (parameter != null && !parameter.matches("[A-Za-z0-9_.-]{1,31}")))
+        if (gateId == null || gateId.isBlank() || (parameter != null && !parameter.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,30}")))
             return Optional.empty();
         for (GateRow row : ROWS) {
             if (!row.gateId().equals(gateId) || !eligible(row, vendor, role, model)) continue;

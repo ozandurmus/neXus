@@ -73,6 +73,10 @@ ui2:
     # production posture; PO directive 2026-09-14 (hardening is optional and
     # configurable, never a development-time obligation).
     enforce-password-change-on-first-login: ${UI2_LOCAL_AUTH_ENFORCE_PASSWORD_CHANGE_ON_FIRST_LOGIN:false}
+  security:
+    # M-10 (2026-12-15): the origin the console is served from, scheme://host[:port]. When set, a state-changing request
+    # must present exactly this Origin; blank (the default) only requires that an Origin header is present.
+    public-origin: ${UI2_PUBLIC_ORIGIN:}
   session:
     cookie:
       # Secure by default: a deployment must opt out explicitly. A browser

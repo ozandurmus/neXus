@@ -127,6 +127,13 @@ class DiagnosticReadTest {
             .noneMatch(c -> c.gateId().equals("cp_spark_show_diag")));
         assertTrue(DiagnosticRead.resolve("check_point","gateway",null,"cp_inventory_vsid_cphaprob_stat","13",gates).isPresent());
         assertTrue(DiagnosticRead.resolve("check_point","gateway",null,"cp_inventory_vsid_cphaprob_stat","13;id",gates).isEmpty());
+        // M-14 (2026-12-15): a parameter starts with a letter or digit; a leading "-", "." or "_" is refused, so it can
+        // never be read as an option of the command it is placed into.
+        for (String bad: new String[]{"-1","--help","-v",".13","_13","-","13 -x",""})
+            assertTrue(DiagnosticRead.resolve("check_point","gateway",null,"cp_inventory_vsid_cphaprob_stat",bad,gates).isEmpty(),bad);
+        for (String good: new String[]{"0","13","a","a-b","a_b.c","Z9-","1".repeat(31)})
+            assertTrue(DiagnosticRead.resolve("check_point","gateway",null,"cp_inventory_vsid_cphaprob_stat",good,gates).isPresent(),good);
+        assertTrue(DiagnosticRead.resolve("check_point","gateway",null,"cp_inventory_vsid_cphaprob_stat","1".repeat(32),gates).isEmpty());
         assertTrue(DiagnosticRead.resolve("check_point","gateway",null,"unknown_gate",null,gates).isEmpty());
         for (String destructive: new String[]{"cp_spark_backup_push","rb3b_add_backup_local",
                 "cp_backup_delete_backup_local","mds_backup_start","rdw_cc_backup_export",
