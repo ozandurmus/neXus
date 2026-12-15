@@ -19,4 +19,15 @@ class EndpointAddressTest {
         assertThrows(IllegalArgumentException.class, () -> EndpointAddress.key("192.0.2.17", 0));
         assertThrows(IllegalArgumentException.class, () -> EndpointAddress.key("192.0.2.17", 65536));
     }
+    @Test void onlyAnExplicitPlainHttpSchemeIsPlainHttp() {
+        assertTrue(EndpointAddress.hasPlainHttpScheme("http://192.0.2.17"));
+        assertTrue(EndpointAddress.hasPlainHttpScheme("  HTTP://192.0.2.17:8080/api "));
+        assertFalse(EndpointAddress.hasPlainHttpScheme("https://192.0.2.17"));
+        assertFalse(EndpointAddress.hasPlainHttpScheme("HTTPS://192.0.2.17"));
+        assertFalse(EndpointAddress.hasPlainHttpScheme("192.0.2.17"));
+        assertFalse(EndpointAddress.hasPlainHttpScheme("manager.example.invalid:8443"));
+        assertFalse(EndpointAddress.hasPlainHttpScheme("httpd.example.invalid"));
+        assertFalse(EndpointAddress.hasPlainHttpScheme("  "));
+        assertFalse(EndpointAddress.hasPlainHttpScheme(null));
+    }
 }

@@ -45,6 +45,8 @@ public final class DeviceRegistrationService {
     public static final String REASON_UNSUPPORTED_TRANSPORT = "unsupported_transport_kind";
     public static final String REASON_CREDENTIAL_REFERENCE_NOT_FOUND = "credential_reference_not_found";
     public static final String REASON_ADDRESS_REF_INVALID = "address_ref_invalid";
+    /** M-07: a Palo Alto address that names plain {@code http://}; a bare host defaults to https and is fine. */
+    public static final String REASON_ADDRESS_REF_HTTP_NOT_ALLOWED = "address_ref_http_not_allowed";
     public static final String REASON_VENDOR_HINT_INVALID = "vendor_hint_invalid";
     /** 14I MS-1: the role is not one of the two values the database will accept. */
     public static final String REASON_ROLE_INVALID = "role_invalid";
@@ -115,6 +117,9 @@ public final class DeviceRegistrationService {
         String effectiveAddress = addressRef != null ? addressRef.trim() : null;
         if (effectiveAddress == null || effectiveAddress.isBlank() || containsWhitespace(effectiveAddress)) {
             return new Outcome.ValidationFailed(REASON_ADDRESS_REF_INVALID);
+        }
+        if ("palo_alto".equals(vendorHint) && com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.hasPlainHttpScheme(effectiveAddress)) {
+            return new Outcome.ValidationFailed(REASON_ADDRESS_REF_HTTP_NOT_ALLOWED);
         }
         if (credentialReferenceId == null || !credentialReferenceRepository.exists(credentialReferenceId)) {
             return new Outcome.ValidationFailed(REASON_CREDENTIAL_REFERENCE_NOT_FOUND);

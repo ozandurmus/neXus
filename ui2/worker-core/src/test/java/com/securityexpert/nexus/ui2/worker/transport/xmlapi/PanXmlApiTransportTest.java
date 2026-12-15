@@ -52,6 +52,35 @@ class PanXmlApiTransportTest {
     }
 
     @Test
+    void anExplicitPlainHttpAddressIsRefusedBeforeAnyTrustOrNetworkWork() {
+        java.util.concurrent.atomic.AtomicInteger trustLookups = new java.util.concurrent.atomic.AtomicInteger();
+        PanXmlApiTransport transport = new PanXmlApiTransport("any-ref", ref -> {
+            trustLookups.incrementAndGet();
+            return new TrustResolution.AcceptAnyValidCertificate();
+        });
+        XmlApiSpec spec = new XmlApiSpec("POST", "op", "", "", Map.of("cmd", "<show/>"), Map.of());
+
+        for (String base : new String[] {"http://198.51.100.9", "HTTP://198.51.100.9:8443", "  http://fw-tango-04.example.invalid/ "}) {
+            XmlApiResult result = transport.xmlApiCall(new ApiTarget("ep-1", base), spec, Duration.ofSeconds(1));
+            assertInstanceOf(XmlApiResult.Failed.class, result, base);
+            assertEquals(PanXmlApiTransport.PLAIN_HTTP_REFUSED, ((XmlApiResult.Failed) result).reason());
+
+            var streamed = transport.xmlApiCallStreaming(new ApiTarget("ep-1", base), spec, Duration.ofSeconds(1), in -> "unused");
+            assertInstanceOf(com.securityexpert.nexus.ui2.jobs.transport.XmlApiStreamOutcome.Failed.class, streamed, base);
+        }
+        assertEquals(0, trustLookups.get(), "no trust lookup, no client, no connection for a plain http address");
+    }
+
+    @Test
+    void aBareHostStillDefaultsToHttpsAndHttpsIsNotRefused() {
+        assertTrue(!PanXmlApiTransport.isPlainHttp(new ApiTarget("ep-1", "198.51.100.9")));
+        assertTrue(!PanXmlApiTransport.isPlainHttp(new ApiTarget("ep-1", "fw-tango-04.example.invalid:8443")));
+        assertTrue(!PanXmlApiTransport.isPlainHttp(new ApiTarget("ep-1", "https://198.51.100.9")));
+        assertTrue(!PanXmlApiTransport.isPlainHttp(new ApiTarget("ep-1", "HTTPS://198.51.100.9")));
+        assertTrue(PanXmlApiTransport.isPlainHttp(new ApiTarget("ep-1", "http://198.51.100.9")));
+    }
+
+    @Test
     void paloAltoDeviceTrustResolvesUsableTransport() {
         PanXmlApiTransport transport = new PanXmlApiTransport("device-trust-ref",
                 ref -> new TrustResolution.AcceptAnyValidCertificate());

@@ -301,4 +301,37 @@ class DeviceRegistrationServiceTest {
                 ((DeviceRegistrationService.Outcome.ValidationFailed) outcome).reasonCode());
         assertTrue(devices.registered.isEmpty());
     }
+
+    @Test
+    void aPaloAltoAddressWithAnExplicitPlainHttpSchemeIsRefused() {
+        for (String address : new String[] {"http://198.51.100.9", "HTTP://198.51.100.9:8443", "  http://fw-tango-04.example.invalid/ "}) {
+            FakeDeviceRepository devices = new FakeDeviceRepository();
+            FakeCredentialReferenceRepository credentials = new FakeCredentialReferenceRepository();
+            credentials.addExisting("cred-ref-1");
+            DeviceRegistrationService service = new DeviceRegistrationService(devices, credentials);
+
+            DeviceRegistrationService.Outcome outcome = service.register("actor-onboarding-1", "gateway",
+                    "palo_alto", "pan_xml_api", address, "cred-ref-1", false);
+
+            assertEquals(new DeviceRegistrationService.Outcome.ValidationFailed(
+                    DeviceRegistrationService.REASON_ADDRESS_REF_HTTP_NOT_ALLOWED), outcome, address);
+            assertTrue(devices.registered.isEmpty(), "nothing was stored for " + address);
+        }
+    }
+
+    @Test
+    void aPaloAltoBareHostOrHttpsAddressIsStillAccepted() {
+        for (String address : new String[] {"198.51.100.9", "fw-tango-04.example.invalid:8443", "https://198.51.100.9"}) {
+            FakeDeviceRepository devices = new FakeDeviceRepository();
+            FakeCredentialReferenceRepository credentials = new FakeCredentialReferenceRepository();
+            credentials.addExisting("cred-ref-1");
+            DeviceRegistrationService service = new DeviceRegistrationService(devices, credentials);
+
+            DeviceRegistrationService.Outcome outcome = service.register("actor-onboarding-1", "gateway",
+                    "palo_alto", "pan_xml_api", address, "cred-ref-1", false);
+
+            assertTrue(outcome instanceof DeviceRegistrationService.Outcome.Registered, address);
+            assertEquals(address, devices.registered.get(0).addressRef(), "the address is stored as typed");
+        }
+    }
 }

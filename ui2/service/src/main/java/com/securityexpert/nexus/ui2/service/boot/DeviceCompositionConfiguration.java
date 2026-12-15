@@ -148,6 +148,15 @@ public class DeviceCompositionConfiguration {
         return new JooqDeviceRepository(transactionBoundary);
     }
 
+    /** M-07: one start-up warning with the number of stored Palo Alto endpoints that name plain http://. Never rewrites them. */
+    @Bean
+    public com.securityexpert.nexus.ui2.persistence.device.PlainHttpPaloAltoEndpointCount plainHttpPaloAltoEndpointCount(
+            TransactionBoundary transactionBoundary) {
+        var count = new com.securityexpert.nexus.ui2.persistence.device.PlainHttpPaloAltoEndpointCount(transactionBoundary);
+        PlainHttpEndpointStartupWarning.warnIfAny(count::count);
+        return count;
+    }
+
     @Bean
     public com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository cpFailoverRepository(
             TransactionBoundary transactionBoundary) {

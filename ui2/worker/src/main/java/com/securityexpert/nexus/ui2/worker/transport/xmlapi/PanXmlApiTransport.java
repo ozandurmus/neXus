@@ -78,9 +78,18 @@ public final class PanXmlApiTransport implements DeviceTransport {
         throw new TransportNotImplementedException("sftp_get/scp_get");
     }
 
+    /** M-07 (PO 2026-12-15): credentials and the API key must never travel in clear text; certificate trust is a separate, ratified matter. */
+    static final String PLAIN_HTTP_REFUSED = "the Palo Alto address names plain http://; the management API is reached over https only";
+
+    /** True when the target names an explicit plain {@code http://} scheme (any letter case). A bare host still defaults to https. */
+    static boolean isPlainHttp(ApiTarget target) {
+        String base = target.baseUrl();
+        return base != null && base.trim().regionMatches(true, 0, "http://", 0, "http://".length());
+    }
+
     private static URI resolveUri(ApiTarget target) {
         String base = target.baseUrl().trim();
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+        if (!base.regionMatches(true, 0, "https://", 0, "https://".length())) {
             base = "https://" + base;
         }
         if (base.endsWith("/")) {
@@ -110,6 +119,7 @@ public final class PanXmlApiTransport implements DeviceTransport {
     private XmlApiResult xmlApiCallOnce(ApiTarget target, XmlApiSpec spec, Duration timeout) {
         try {
         com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
+        if (isPlainHttp(target)) return new XmlApiResult.Failed(PLAIN_HTTP_REFUSED);
         HttpClient client;
         URI uri;
         try {
@@ -164,6 +174,7 @@ public final class PanXmlApiTransport implements DeviceTransport {
             XmlApiStreamHandler<T> handler) {
         try {
         com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
+        if (isPlainHttp(target)) return new XmlApiStreamOutcome.Failed<>(PLAIN_HTTP_REFUSED);
         HttpClient client;
         URI uri;
         try {

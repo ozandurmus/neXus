@@ -284,15 +284,23 @@ export function DirectorySettingsPanel() {
 
   return (
     <Stack spacing={2} sx={{ maxWidth: 900 }}>
-      <Box>
-        <Typography variant="h6" component="h3">LDAP directory</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Users sign in with their sAMAccountName (for example jdoe) and their directory password. Local accounts keep working.
-        </Typography>
-        <Typography variant="caption" color="text.secondary" data-testid="ldap-settings-last-saved">
-          {saved.configured ? <>Last saved <Timestamp at={saved.updatedAt} /></> : "Not configured yet: nothing is saved."}
-        </Typography>
-      </Box>
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="space-between" alignItems={{ sm: "flex-start" }}>
+        <Box>
+          <Typography variant="h6" component="h3">LDAP directory</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Users sign in with their sAMAccountName (for example jdoe) and their directory password. Local accounts keep working.
+          </Typography>
+          <Typography variant="caption" color="text.secondary" data-testid="ldap-settings-last-saved">
+            {saved.configured ? <>Last saved <Timestamp at={saved.updatedAt} /></> : "Not configured yet: nothing is saved."}
+          </Typography>
+        </Box>
+        {/* A quiet reminder of the active (saved) mode, not an alarm: the risk was accepted on 2026-11-11 (Mythos M-05). */}
+        {saved.configured && saved.ldaps && saved.trustMode === "TRUST_ANY" && (
+          <Typography variant="caption" color="text.secondary" data-testid="ldap-trust-any-note" sx={{ maxWidth: { sm: 260 } }}>
+            Certificate check is off for this directory (accepted 2026-11-11)
+          </Typography>
+        )}
+      </Stack>
 
       <Card variant="outlined"><CardContent><Stack spacing={2}>
         <Typography variant="subtitle1" component="h4">Directory</Typography>

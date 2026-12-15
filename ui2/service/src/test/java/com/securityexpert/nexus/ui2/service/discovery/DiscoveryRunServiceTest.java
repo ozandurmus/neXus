@@ -379,6 +379,26 @@ class DiscoveryRunServiceTest {
     }
 
     @Test
+    void aPaloAltoDiscoveryAddressWithAnExplicitPlainHttpSchemeIsRefused() {
+        Fixture fx = fixture();
+
+        assertEquals(new DiscoveryRunService.StartOutcome.ValidationFailed(DiscoveryRunService.REASON_ADDRESS_HTTP_NOT_ALLOWED),
+                fx.service.start(ACTOR, "http://198.51.100.9", "palo_alto", CREDENTIAL_REF));
+        assertEquals(new DiscoveryRunService.StartOutcome.ValidationFailed(DiscoveryRunService.REASON_ADDRESS_HTTP_NOT_ALLOWED),
+                fx.service.start(ACTOR, "HTTP://198.51.100.9:8443", "palo_alto", CREDENTIAL_REF));
+        assertTrue(fx.runs.runs.isEmpty(), "no run row for a plain http address");
+    }
+
+    @Test
+    void aPaloAltoDiscoveryBareHostStillStarts() {
+        Fixture fx = fixture();
+
+        DiscoveryRunService.StartOutcome outcome = fx.service.start(ACTOR, "198.51.100.9", "palo_alto", CREDENTIAL_REF);
+
+        assertTrue(outcome instanceof DiscoveryRunService.StartOutcome.Admitted, "got " + outcome);
+    }
+
+    @Test
     void readReturnsNotFoundForUnknownRun() {
         Fixture fx = fixture();
 

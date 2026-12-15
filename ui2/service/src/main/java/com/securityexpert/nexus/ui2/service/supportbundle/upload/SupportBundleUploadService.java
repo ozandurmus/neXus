@@ -35,7 +35,7 @@ import com.securityexpert.nexus.ui2.service.supportbundle.SupportBundleDownloadS
  * the deterministic archive, pass two sends it and must produce the same digest.
  *
  * <p>Credentials: held in a {@code char[]} for the job and zeroed in {@code finally}; never in a row, log line, audit row or
- * error text. Host key: recorded, a change warned about on the row, never a refusal. Retry: once, only for a connection that
+ * error text. Host key: compared with the recorded one before the password is sent; first use is accepted and recorded, a changed key refuses the upload. Retry: once, only for a connection that
  * failed before a single byte went out, and never after an authentication refusal (a token can lock).</p>
  */
 public final class SupportBundleUploadService {
@@ -165,6 +165,18 @@ public final class SupportBundleUploadService {
         return new Outcome.Started(id);
     }
 
+    /** The recorded keys: compared before the password is sent, recorded (and a late change flagged) after the connection. */
+    private HostKeyLog storedHostKeys(String actor) {
+        return new HostKeyLog() {
+            @Override public boolean record(String host, int port, String keyType, String fingerprintSha256) {
+                return uploads.recordHostKey(actor, host, port, keyType, fingerprintSha256);
+            }
+            @Override public boolean changedSinceRecorded(String host, int port, String fingerprintSha256) {
+                return uploads.keyChangedSinceRecorded(host, port, fingerprintSha256);
+            }
+        };
+    }
+
     static Outcome validate(Spec spec) {
         if (!spec.confirmed()) return new Outcome.Refused(400, "CONFIRMATION_REQUIRED",
                 "Confirm that this bundle may be sent to an external destination");
@@ -217,7 +229,7 @@ public final class SupportBundleUploadService {
                 sent.set(0);
                 Body body = new Body(plan, total, sent, sha);
                 try {
-                    TransferResult result = transfer.send(target, password, body, (h, p, t, f) -> uploads.recordHostKey(actor, h, p, t, f));
+                    TransferResult result = transfer.send(target, password, body, storedHostKeys(actor));
                     if (body.count != total) {
                         end(id, actor, "FAILED", body.count, total, sha, result.remoteStatus(), "LENGTH_MISMATCH",
                                 "The archive length changed between the two vault passes", result.hostKeyFingerprint(), result.hostKeyChanged(), attempts);

@@ -20,6 +20,13 @@ public final class EndpointAddress {
         if (uri.getHost() == null || uri.getUserInfo() != null) throw new IllegalArgumentException("ENDPOINT_INVALID");
         return uri;
     }
+    /**
+     * True when the address carries an explicit plain {@code http://} scheme (any letter case). A bare host is not plain
+     * http: it defaults to {@code https}. Credentials must not travel over plain http (Mythos M-07, PO 2026-12-15).
+     */
+    public static boolean hasPlainHttpScheme(String address) {
+        return address != null && address.strip().regionMatches(true, 0, "http://", 0, "http://".length());
+    }
     public static String host(String address) {
         String host = uri(address).getHost();
         return host.startsWith("[") ? host.substring(1, host.length()-1) : host;
