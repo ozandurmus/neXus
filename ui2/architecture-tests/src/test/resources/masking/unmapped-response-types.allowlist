@@ -1,0 +1,12 @@
+# Controller response types the masking advice does not list, as of PO decision 2026-12-15 (Mythos M-04).
+# One binary class name per line (pkg.Outer$Inner). ResponseTypeMaskingCoverageTest fails only when the set of unmapped
+# types grows beyond this file. A lane that adds masking for a type deletes its line here in the same change; the
+# class comment of ResponseTypeMaskingCoverageTest says how. At runtime these types reach aiview through the generic
+# masking pass and raise a once-per-hour notification.
+com.securityexpert.nexus.ui2.jobs.failover.schedule.FailoverScheduleRecord
+com.securityexpert.nexus.ui2.persistence.identity.RbacRoleRecord
+com.securityexpert.nexus.ui2.service.notification.NotificationSettings
+com.securityexpert.nexus.ui2.service.security.LdapSettingsService$View
+com.securityexpert.nexus.ui2.service.security.RoleBindingAdminService$RoleBindingView
+com.securityexpert.nexus.ui2.service.security.RoleBindingAdminService$SelectionView
+com.securityexpert.nexus.ui2.service.security.SamlSettingsService$View

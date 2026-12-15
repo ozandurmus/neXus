@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.privacy;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -7,21 +8,28 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.MethodParameter;
+import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.web.bind.annotation.ControllerAdvice;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.service.api.JobTranscriptController;
 import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService.JobEvent;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
@@ -41,6 +49,61 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             TopologyNamePseudonymizer topologyPseudonymizer) {
         this.ipMasker = Objects.requireNonNull(ipMasker, "ipMasker");
         this.topologyPseudonymizer = Objects.requireNonNull(topologyPseudonymizer, "topologyPseudonymizer");
+    }
+
+    private static final System.Logger LOG = System.getLogger(PrivacyMaskingResponseBodyAdvice.class.getName());
+
+    /**
+     * The identity-free body types the advice lists by class (counts, booleans, enums, opaque ids, closed vocabularies; the
+     * architecture test {@code ReplayViewerResponseMaskingArchTest} proves each component). They reach the replay viewer as
+     * they are and never raise the unmapped-body notification.
+     */
+    public static final Set<Class<?>> IDENTITY_FREE_BODY_TYPES = Set.of(
+            com.securityexpert.nexus.ui2.service.audit.JobLogQueryService.Stats.class,
+            com.securityexpert.nexus.ui2.service.audit.JobLogQueryService.Facets.class,
+            JobTranscriptController.TranscriptHealth.class);
+
+    /** One notification per endpoint and body type per hour (PO decision 2026-12-15, M-04). */
+    static final long UNMAPPED_NOTIFICATION_INTERVAL_MS = 60L * 60L * 1000L;
+
+    private volatile ObjectMapper objectMapper;
+    private volatile UnmappedBodyListener unmappedBodyListener;
+    private volatile GenericBodyMasker genericBodyMasker;
+    private volatile Clock clock = Clock.systemUTC();
+    private final ConcurrentHashMap<String, Long> lastUnmappedNotification = new ConcurrentHashMap<>();
+    private static final ThreadLocal<String> CURRENT_ENDPOINT = new ThreadLocal<>();
+
+    /** The application's own mapper, so the generic pass sees the tree the client would have received. */
+    @Autowired(required = false)
+    public void setObjectMapper(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+        this.genericBodyMasker = null;
+    }
+
+    /** Told once per endpoint and body type per hour about a body the advice does not list. */
+    @Autowired(required = false)
+    public void setUnmappedBodyListener(UnmappedBodyListener listener) {
+        this.unmappedBodyListener = listener;
+    }
+
+    /** Test seam: the clock of the once-per-hour limit. */
+    void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    private GenericBodyMasker generic() {
+        GenericBodyMasker masker = genericBodyMasker;
+        if (masker == null) {
+            ObjectMapper mapper = objectMapper;
+            if (mapper == null) {
+                mapper = new ObjectMapper().findAndRegisterModules()
+                        .disable(com.fasterxml.jackson.databind.SerializationFeature.FAIL_ON_EMPTY_BEANS)
+                        .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+            }
+            masker = new GenericBodyMasker(topologyPseudonymizer, mapper);
+            genericBodyMasker = masker;
+        }
+        return masker;
     }
 
     @Override
@@ -158,8 +221,101 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         if (response != null) {
             response.getHeaders().set(MASKED_HEADER, "true");
         }
-        preRegisterSubnets(body);
-        return maskObject(body, null);
+        String previousEndpoint = CURRENT_ENDPOINT.get();
+        CURRENT_ENDPOINT.set(endpointOf(returnType, httpRequest));
+        try {
+            preRegisterSubnets(body);
+            return maskObject(body, null);
+        } finally {
+            if (previousEndpoint == null) {
+                CURRENT_ENDPOINT.remove();
+            } else {
+                CURRENT_ENDPOINT.set(previousEndpoint);
+            }
+        }
+    }
+
+    /** The route pattern ({@code GET /api/v2/x/{id}}) of the handler, never the request path with its values. */
+    private static String endpointOf(MethodParameter returnType, HttpServletRequest request) {
+        Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (pattern instanceof String route && !route.isBlank()) {
+            return request.getMethod() + " " + route;
+        }
+        if (returnType != null && returnType.getMethod() != null) {
+            return returnType.getContainingClass().getName() + "#" + returnType.getMethod().getName();
+        }
+        return "(unknown endpoint)";
+    }
+
+    /**
+     * True for a value the advice lists: it is masked by {@code maskObject}'s own branches, is a scalar or an identity-free
+     * body, or is a raw body that its controller masks itself (reviewed by the architecture test). Anything else is an
+     * unlisted body type (PO decision 2026-12-15, M-04) and goes through the generic pass.
+     */
+    private static boolean isListedValue(Object value) {
+        return isListedType(value.getClass());
+    }
+
+    /**
+     * The classes {@code maskObject} lets through as they are: scalars (a number, a boolean, an enum constant, an
+     * identifier, a point in time, an array of primitives such as {@code byte[]}), the raw body types whose controllers mask their own bytes
+     * ({@code ReplayViewerResponseMaskingArchTest}) and {@link #IDENTITY_FREE_BODY_TYPES}. The architecture test that
+     * enumerates the controllers' response types reads this method, so the runtime and the build agree on what is listed.
+     */
+    public static boolean isListedType(Class<?> type) {
+        return Number.class.isAssignableFrom(type) || type == Boolean.class || type == Character.class || Enum.class.isAssignableFrom(type)
+                || java.util.UUID.class.isAssignableFrom(type)
+                || java.time.temporal.TemporalAccessor.class.isAssignableFrom(type)
+                || java.time.temporal.TemporalAmount.class.isAssignableFrom(type)
+                || java.util.Date.class.isAssignableFrom(type)
+                || (type.isArray() && type.getComponentType().isPrimitive()) || Resource.class.isAssignableFrom(type)
+                || org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody.class.isAssignableFrom(type)
+                || org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter.class.isAssignableFrom(type)
+                || IDENTITY_FREE_BODY_TYPES.contains(type);
+    }
+
+    /**
+     * An unlisted value for a replay viewer: serialized to a JSON tree, masked by the ordinary key-aware pass, then by the
+     * generic shape pass (hostnames, serials), and reported once per endpoint and type per hour. A value that cannot be
+     * serialized answers an empty object: it is never returned as it is.
+     */
+    private Object maskUnlisted(Object value) {
+        String type = value.getClass().getName();
+        String endpoint = CURRENT_ENDPOINT.get();
+        raiseUnmapped(endpoint == null ? "(outside a response)" : endpoint, type);
+        GenericBodyMasker masker = generic();
+        Object plain = masker.toPlain(value);
+        if (plain == null) {
+            return new LinkedHashMap<String, Object>();
+        }
+        preRegisterSubnets(plain);
+        return masker.maskShapes(maskObject(plain, null));
+    }
+
+    private void raiseUnmapped(String endpoint, String type) {
+        long now = clock.millis();
+        boolean[] raise = {false};
+        lastUnmappedNotification.compute(endpoint + " " + type, (key, last) -> {
+            if (last == null || now - last >= UNMAPPED_NOTIFICATION_INTERVAL_MS) {
+                raise[0] = true;
+                return now;
+            }
+            return last;
+        });
+        if (!raise[0]) {
+            return;
+        }
+        LOG.log(System.Logger.Level.WARNING,
+                "[AIVIEW_MASKING_CATCH] unmapped response body type={0} endpoint={1}: generic masking applied; add masking for the type",
+                type, endpoint);
+        UnmappedBodyListener listener = unmappedBodyListener;
+        if (listener != null) {
+            try {
+                listener.onUnmappedBody(endpoint, type);
+            } catch (RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "[AIVIEW_MASKING_CATCH] notifier failed: {0}", e.getClass().getSimpleName());
+            }
+        }
     }
 
     private void preRegisterSubnets(Object obj) {
@@ -281,7 +437,12 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         if (obj instanceof char[] chars) {
             return maskObject(new String(chars), parentContextRef);
         }
-        return obj;
+        if (isListedValue(obj)) {
+            return obj;
+        }
+        // PO decision 2026-12-15 (Mythos M-04): a type this method does not list was returned as it was and reached aiview
+        // unmasked. It now goes through the generic pass and raises the notification.
+        return maskUnlisted(obj);
     }
 
     /** A value that holds other values: a map, a collection (a Set, a List), an array or a JSON node. */
