@@ -831,7 +831,8 @@
     "log_detection_engine_design_open_questions__collection_outcomes_card": "java_feature",
     "security_review_1215__packet_analysis_db_login": "java_debt",
     "security_review_1215__hardening_batch": "java_debt",
-    "security_review_1215__script_executor_permission": "java_feature"
+    "security_review_1215__script_executor_permission": "java_feature",
+    "security_review_1215__aiview_masking_catch": "java_debt"
   },
   "converted_lessons": [
     {

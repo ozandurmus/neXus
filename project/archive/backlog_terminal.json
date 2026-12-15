@@ -639,6 +639,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.4; docs/design/OVERVIEW_ATTENTION_LIST_DESIGN_2026_11_13.md rules 21 and 25",
       "note": ""
+    },
+    {
+      "id": "security_review_1215__aiview_masking_catch",
+      "category": "engineering",
+      "title": "aiview: generic masking and notifier for unmapped response types",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-04",
+      "note": ""
     }
   ]
 }

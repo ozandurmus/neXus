@@ -396,8 +396,11 @@ class ReplayViewerResponseMaskingArchTest {
             }
             return null;
         }
-        return simple + " is not a self-masking wrapper, not a registered generic DTO and not allowlisted identity-free";
+        return simple + " " + UNMAPPED_REASON + ", not a registered generic DTO and not allowlisted identity-free";
     }
+
+    /** The reason text of a response type with no masking of its own: a work item, not a failure (PO 2026-12-15, M-04). */
+    static final String UNMAPPED_REASON = "is not a self-masking wrapper";
 
     private static boolean identityFreeComponent(Type type) {
         if (type instanceof Class<?> clazz) {
@@ -405,6 +408,47 @@ class ReplayViewerResponseMaskingArchTest {
                     || clazz.equals(UUID.class) || Temporal.class.isAssignableFrom(clazz) || clazz.equals(java.time.Duration.class);
         }
         return false;
+    }
+
+    /**
+     * Whether the advice lets a class through as it is at runtime (scalars, raw bodies, identity-free types). Read by
+     * reflection: the service module's Spring dependencies are not on this module's compile classpath.
+     */
+    static boolean adviceListsType(Class<?> type) throws ReflectiveOperationException {
+        return (boolean) Class.forName(ADVICE).getMethod("isListedType", Class.class).invoke(null, type);
+    }
+
+    /** The identity-free body classes the advice lists by class (read by reflection, see {@link #adviceListsType}). */
+    @SuppressWarnings("unchecked")
+    static Set<Class<?>> adviceIdentityFreeBodyTypes() throws ReflectiveOperationException {
+        return (Set<Class<?>>) Class.forName(ADVICE).getField("IDENTITY_FREE_BODY_TYPES").get(null);
+    }
+
+    /**
+     * The response types of every controller handler (not only the aiview-reachable ones) that no masking of the advice
+     * lists: leaf class binary name to the routes returning it. A type is listed when the advice has a wrapper branch for
+     * it, it is a registered generic DTO, it is identity-free, or the advice lets its class through as a scalar or a raw
+     * body ({@code PrivacyMaskingResponseBodyAdvice.isListedType}). Untyped bodies ({@code Map}, {@code Object},
+     * {@code JsonNode}, {@code ?}) are masked by the funnel's key-aware pass and are not in this list.
+     */
+    static java.util.SortedMap<String, java.util.SortedSet<String>> unmappedResponseTypes() throws Exception {
+        Map<String, String> branches = adviceBranches();
+        java.util.SortedMap<String, java.util.SortedSet<String>> unmapped = new TreeMap<>();
+        for (Endpoint endpoint : handlers().values()) {
+            for (Class<?> leaf : leaves(endpoint.handler().getGenericReturnType())) {
+                if (leaf == null || RAW_BODY_TYPES.contains(leaf.getName())) {
+                    continue;
+                }
+                if (adviceListsType(leaf)) {
+                    continue;
+                }
+                if (uncoveredReason(leaf, branches, IDENTITY_FREE_DTOS, GENERIC_MASKED_DTOS, CLOSED_VOCABULARY_COMPONENTS) == null) {
+                    continue;
+                }
+                unmapped.computeIfAbsent(leaf.getName(), name -> new java.util.TreeSet<>()).add(endpoint.routeKey());
+            }
+        }
+        return unmapped;
     }
 
     // ------------------------------------------------------------------------------------------------------------ tests
@@ -474,7 +518,10 @@ class ReplayViewerResponseMaskingArchTest {
                 }
                 typedLeavesSeen.add(leaf.getSimpleName());
                 String reason = uncoveredReason(leaf, branches, IDENTITY_FREE_DTOS, GENERIC_MASKED_DTOS, CLOSED_VOCABULARY_COMPONENTS);
-                if (reason != null) {
+                // PO decision 2026-12-15 (M-04): a type with no masking of its own does not block the build. At runtime the
+                // advice masks it generically and raises a notification; ResponseTypeMaskingCoverageTest lists it as a work
+                // item. A broken registry entry (a missing proof, a free-text component) still fails here.
+                if (reason != null && !reason.contains(UNMAPPED_REASON)) {
                     problems.add(route + " -> " + reason);
                 }
             }
@@ -491,6 +538,16 @@ class ReplayViewerResponseMaskingArchTest {
         registered.addAll(IDENTITY_FREE_DTOS);
         registered.removeAll(typedLeavesSeen);
         assertEquals(Set.of(), registered, "registered types that no replay_viewer-reachable handler returns any more");
+    }
+
+    @Test
+    void theIdentityFreeAllowlistIsTheListTheAdviceUsesAtRuntime() throws Exception {
+        Set<String> runtime = new TreeSet<>();
+        for (Class<?> type : adviceIdentityFreeBodyTypes()) {
+            runtime.add(type.getSimpleName());
+        }
+        assertEquals(new TreeSet<>(IDENTITY_FREE_DTOS), runtime,
+                "IDENTITY_FREE_DTOS here and IDENTITY_FREE_BODY_TYPES in the advice must list the same types");
     }
 
     @Test
