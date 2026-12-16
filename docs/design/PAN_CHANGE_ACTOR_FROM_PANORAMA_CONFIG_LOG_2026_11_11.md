@@ -395,7 +395,7 @@ fix, in their field 6, the maximum frequency as "at most 4 pages per Panorama pe
 per six hours" and `<ts>` as "the stored cursor". The backfill sends a `<ts>` that is not the stored cursor and reads up to
 40 pages in one job. That is a change of the approved frequency and parameter bound, so it is **not** covered.
 
-**Gate amendment row (PROPOSED, PO approval required; no capability gate file is changed by this document or its build).**
+**Gate amendment row (APPROVED by PO 2026-12-16, `docs/design/PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md` D3; the registry text is NOT yet amended, see that record section 4 — an open contradiction; no capability gate file is changed by this document or its build).**
 
 | # | Field | Proposed amendment of P-2 (`pan_policy_config_log_enqueue`) and P-4 (`pan_policy_log_job_get`) |
 |---|---|---|
@@ -410,9 +410,10 @@ per six hours" and `<ts>` as "the stored cursor". The backfill sends a `<ts>` th
 | 9 | Secret-bearing output risk | unchanged: same redaction, same single-page memory bound (each page is stored and dropped), nothing recorded in a transcript |
 | 10 | Safe telemetry | counts above |
 
-**The backfill is wired and OFF.** It reads nothing unless the operator-set `UI2_POLICY_PAN_CONFIG_LOG_BACKFILL_APPROVED`
+**The backfill is wired and gated.** It reads nothing unless `UI2_POLICY_PAN_CONFIG_LOG_BACKFILL_APPROVED`
 is exactly `true` (property `ui2.policy.pan.config-log.backfill-approved`); without it the job fails fast with
-`CONFIG_LOG_BACKFILL_NOT_APPROVED` and no device call. The setting is not changed by this build. After the Product Owner
-approves the amendment above, an operator sets it and a `security_admin` starts the job once. How far back Panorama still
+`CONFIG_LOG_BACKFILL_NOT_APPROVED` and no device call. The PO approved the amendment on 2026-12-16; the policy deployment
+manifest (`deploy/ui2/57-policy-deployment.yaml`) sets the flag to `true`, and a `security_admin` starts the job once from the
+policy source row (the confirm dialog of the policy screen). How far back Panorama still
 holds entries is measured by that run and reported as a date only (`oldestEntryDate` in the job note: the oldest `receive_time` read, which is Panorama's retention floor only when it is later than the requested start);
 entries it no longer holds stay `UNKNOWN`.

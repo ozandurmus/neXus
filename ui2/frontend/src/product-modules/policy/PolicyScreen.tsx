@@ -1,7 +1,7 @@
 import { JobButton, jobWindowUsable, useJobWindow } from "../../app-shell/JobWindow";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SelectField } from "../../ui-kit/SelectField";
-import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
+import { Box, Button, Tabs, Tab, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
 import { ScreenRoot, EmptyPanel } from "../../ui-kit/ScreenLayout";
 import { ScopeBar } from "../../ui-kit/ScopeBar";
 import { Ts, VendorBadge } from "../../ui-kit/States";
@@ -218,6 +218,27 @@ function SelectionMenu({ canCollect, collectDisabled, exporting, nothingSelected
     </Menu>
   </>;
 }
+/** The one-time Panorama config-log re-read (PO 2026-12-16): shown to a security_admin only, confirmed first, never automatic. */
+function ConfigLogBackfillAction({ name, disabled, onStart }: { name: string; disabled: boolean; onStart: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button size="small" variant="outlined" disabled={disabled} onClick={() => setOpen(true)}
+      sx={{ mt: 0.5, textTransform: "none", textAlign: "left", whiteSpace: "normal" }}>
+      Re-read Panorama change log once (find administrators of older changes)
+    </Button>
+    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Counts are in the job transcript.</Typography>
+    <Dialog open={open} onClose={() => setOpen(false)} aria-labelledby="config-log-backfill-title">
+      <DialogTitle id="config-log-backfill-title">Re-read the Panorama change log once?</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2">{`This runs once for ${name}. It reads the Panorama configuration log again, up to 40 pages of 1000 entries, and fills in the administrator of older rule changes that were stored without one. It is never scheduled, and the server refuses a second run for this source.`}</Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setOpen(false)}>Cancel</Button>
+        <Button variant="contained" onClick={() => { setOpen(false); onStart(); }}>Start once</Button>
+      </DialogActions>
+    </Dialog>
+  </>;
+}
 /** One stored container (Panorama device group / MDS domain) as the summary table shows it; built from the catalog already loaded. */
 export interface ContainerSummary {
   key: string; sourceId: string; sourceName: string; vendor: string; containerId: string; containerName: string;
@@ -383,6 +404,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [bulkQueue, setBulkQueue] = useState<{ source: string; domain: string }[]>([]);
   const [canCollect, setCanCollect] = useState(false);
   const [canCancel, setCanCancel] = useState(false);
+  const [canConfigLogBackfill, setCanConfigLogBackfill] = useState(false);
   const [cancelling, setCancelling] = useState<string[]>([]);
   const [eligibleSources, setEligibleSources] = useState<Set<string>>(new Set());
   const [collecting, setCollecting] = useState(false);
@@ -486,6 +508,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
       setDistinctRules(stored.distinctRules);
       setTargets(stored.devices ?? []);
       setCanCollect(admission.canCollect === true);
+      setCanConfigLogBackfill(admission.canConfigLogBackfill === true);
       setEligibleSources(new Set(admitted.map(source => source.sourceId)));
       setJobs(current => admitted.flatMap(source => {
         const job = source.collection;
@@ -859,6 +882,10 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
               {vendorLabel(source.vendor)} · {nodes.length} containers
             </Typography>
+            {canConfigLogBackfill && policyVendorKind(source.vendor) === "palo_alto" && eligibleSources.has(source.sourceId)
+              && <ConfigLogBackfillAction name={displayName(source.sourceName, "Management server")}
+                disabled={collecting || activeJobs.length > 0 || bulkQueue.length > 0}
+                onStart={() => void collect(source.sourceId, "", "CONFIG_LOG_BACKFILL")} />}
             {job && <Box sx={{ my: 0.5 }}>
               {running ? <Chip role="status" size="small" color="primary" sx={{ maxWidth: "100%", height: "auto", "& .MuiChip-label": { whiteSpace: "normal", py: 0.5 } }} label={job.packagesTotal !== undefined ? runningLabel(job, now) : job.layer ? `Collecting · unit ${bounded(job.layer, job.layers ?? 0)}${job.layers ? `/${job.layers}` : ""}, rules fetched ${job.rulesFetched ?? 0}` : `Collecting · ${progress(job.step, job.total, false)}`} />
                 : <Typography role="status" variant="caption">{sourceStatusLabel(job, now)}
