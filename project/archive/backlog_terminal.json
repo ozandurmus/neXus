@@ -648,6 +648,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_12_15_SECURITY_REVIEW_DECISIONS.md M-04",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s3_insights_tab",
+      "category": "policy",
+      "title": "Policy Insights S3: the Unused queue and All insights start from the installation unused-days setting and label it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md section 4 step S3 and section 6 D3",
+      "note": ""
     }
   ]
 }

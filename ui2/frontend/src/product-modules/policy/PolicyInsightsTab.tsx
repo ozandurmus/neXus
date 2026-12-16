@@ -42,7 +42,7 @@ import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel"
 import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import {
-  ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DEFAULT_UNUSED_DAYS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
+  ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
   OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
   buildProposalWriteRequest, buildRecertificationCleanupCampaignHref, buildRecertificationHistoryHref,
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
@@ -62,6 +62,7 @@ import {
 import { filterInsightsByRule, ruleFilterEmptyWords } from "./policyInsightsDeepLink";
 import { LEDGER_UNAVAILABLE, hasRuleLedger, ledgerDate, ruleLedgerWords, type LedgerTone } from "./ruleLedgerWords";
 import { useRuleLedger } from "./useRuleLedger";
+import { DEFAULT_THRESHOLD_NOTE, useUnusedDays, type UnusedDaysSetting } from "./unusedDaysSetting";
 import { PLANE_ADMIN, useRoleAllows } from "../../app-shell/actionAccess";
 import { SelectField } from "../../ui-kit/SelectField";
 import { StatusPill } from "../../ui-kit/StatusPill";
@@ -76,6 +77,9 @@ export { COVER_ACTION_WORDS, INSTALL_CAVEAT, TYPE_LABEL, TYPE_SUGGESTION, raiseT
 
 /** Policy Insights phases P1, P2 and Part R Lane R-2 (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2–§2.3): Action Queues, rule-key de-duplicated multi-select basket, warn-do-not-refuse options, and client draft proposal store. Read-only, stored evidence only; zero device contact. */
 const n = (value: number) => value.toLocaleString("en-US");
+/** The one empty insight list a render may fall back to (never mutated), so a dependency on it keeps its identity. */
+const NO_INSIGHTS: PolicyInsight[] = [];
+
 export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14"];
 export const INSIGHT_GRADES: readonly InsightGrade[] = ["PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"];
 const reasonClassWords = { LOGS: "traffic logs could decide", COLLECTION: "a new collection could decide", NOT_RESOLVABLE: "nothing in this design can decide" } as const;
@@ -199,7 +203,9 @@ function UnusedThresholdPills({ days, customOpen, onSelectDays, onOpenCustom }: 
   readonly onSelectDays: (next: number) => void;
   readonly onOpenCustom: () => void;
 }) {
-  const isPreset = (UNUSED_DAY_PILLS as readonly number[]).includes(days) && !customOpen;
+  const isPreset = (UNUSED_DAY_PILLS as readonly number[]).includes(days);
+  // A number that is none of the presets (the installation setting, or a typed number) gets its own selected chip.
+  const extra = !isPreset && !customOpen && Number.isInteger(days) && days >= 1;
   return <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" role="group" aria-label="Unused threshold pills">
     {UNUSED_DAY_PILLS.map(preset => {
       const active = days === preset && !customOpen;
@@ -208,10 +214,29 @@ function UnusedThresholdPills({ days, customOpen, onSelectDays, onOpenCustom }: 
         {preset} d
       </Button>;
     })}
-    <Button size="small" variant={!isPreset ? "contained" : "outlined"} aria-pressed={!isPreset}
+    {extra && <Button size="small" variant="contained" aria-pressed data-unused-pill="current" sx={{ minHeight: 32 }}>
+      {days} d
+    </Button>}
+    <Button size="small" variant={!isPreset && !extra ? "contained" : "outlined"} aria-pressed={!isPreset && !extra}
       data-unused-pill="custom" onClick={onOpenCustom} sx={{ minHeight: 32 }}>
       Custom
     </Button>
+  </Stack>;
+}
+
+/** Says where the Unused number comes from, in words, and offers the way back to the installation setting. */
+function UnusedThresholdSource({ days, override, setting, onReset }: {
+  readonly days: number;
+  readonly override: boolean;
+  readonly setting: UnusedDaysSetting;
+  readonly onReset: () => void;
+}) {
+  const text = override
+    ? `This view: ${days} days (${setting.isDefault ? "the installation setting could not be read" : `installation setting: ${setting.days} days`})`
+    : setting.isDefault ? DEFAULT_THRESHOLD_NOTE : `Installation setting: ${setting.days} days`;
+  return <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+    <Typography role="status" variant="caption" data-unused-source sx={{ color: m3.onSurfaceVar }}>{text}</Typography>
+    {override && <Button size="small" onClick={onReset} data-unused-reset>Use the installation setting</Button>}
   </Stack>;
 }
 
@@ -330,8 +355,11 @@ export function PolicyInsightsTab({
   const [allScope, setAllScope] = useState<"" | "objects" | "ne">("");
 
   const [type, setType] = useState(""), [grade, setGrade] = useState("");
-  // PO Q-R1: Unused queue defaults to 180 days, with one-click pills 90 / 180 / 365 / Custom.
-  const [days, setDays] = useState(DEFAULT_UNUSED_DAYS);
+  // PO D3 (2026-12-09): the installation setting (read once by the Policy screen) is the starting number; a pill or a typed number
+  // overrides it for this view only (null = follow the setting). The pills are PO Q-R1: 90 / 180 / 365 / Custom.
+  const setting = useUnusedDays();
+  const [daysOverride, setDays] = useState<number | null>(null);
+  const days = daysOverride ?? setting.days;
   const [customDaysOpen, setCustomDaysOpen] = useState(false);
   const [page, setPage] = useState(0), [revision, setRevision] = useState(0);
 
@@ -394,6 +422,8 @@ export function PolicyInsightsTab({
   const canPropose = mayWrite || mayApprove;
 
   const validDays = Number.isInteger(days) && days >= 1 && days <= 36500;
+  // Nothing is fetched, exported or linked with a guessed number: it waits until the setting read has finished.
+  const daysUsable = validDays && setting.loaded;
 
   // Reset active view & report cache when switching policy packages.
   useEffect(() => {
@@ -429,7 +459,7 @@ export function PolicyInsightsTab({
   useEffect(() => {
     let active = true;
     setData(null); setError(""); setExportError(""); setSelected(null); setPanel(null);
-    if (!policy || !validDays) return;
+    if (!policy || !daysUsable) return;
     getPolicyInsights(policy, page, type, grade, days).then(async result => {
       if (typeof result?.supported !== "boolean") throw new Error("Invalid insights response");
       if (result.supported && (!Array.isArray(result.insights) || !result.counts)) throw new Error("Invalid insights response");
@@ -475,13 +505,13 @@ export function PolicyInsightsTab({
       }
     }).catch(failure => { if (active) setError(policyFailureText(failure, "Insights could not be loaded.")); });
     return () => { active = false; };
-  }, [policy, page, type, grade, days, revision, validDays]);
+  }, [policy, page, type, grade, days, revision, daysUsable]);
 
   // If user jumped to a type/grade filter before page=0 unfiltered loaded for new `days`, fetch the unfiltered base report in background.
   useEffect(() => {
     let active = true;
     const cacheKey = `${policy}:${days}:${revision}`;
-    if (!policy || !validDays || (type === "" && grade === "" && page === 0) || fullReportKeyRef.current === cacheKey) return;
+    if (!policy || !daysUsable || (type === "" && grade === "" && page === 0) || fullReportKeyRef.current === cacheKey) return;
     getPolicyInsights(policy, 0, "", "", days).then(async base => {
       if (!active || !base?.supported || !Array.isArray(base.insights)) return;
       fullReportKeyRef.current = cacheKey;
@@ -511,7 +541,7 @@ export function PolicyInsightsTab({
       }
     }).catch(() => {});
     return () => { active = false; };
-  }, [policy, days, revision, validDays, type, grade, page]);
+  }, [policy, days, revision, daysUsable, type, grade, page]);
 
   useEffect(() => {
     if (policy && masked !== null) {
@@ -598,7 +628,9 @@ export function PolicyInsightsTab({
   }, []);
 
   const baseData = reportPageData ?? data;
-  const fullInsights = allReportInsights.length > 0 ? allReportInsights : (data?.insights ?? []);
+  // A stable empty list: `?? []` here made a new array on every render while the page was reloading (data null, an older
+  // report still shown), and the effects below that depend on `fullInsights` then ran on every render without end.
+  const fullInsights = allReportInsights.length > 0 ? allReportInsights : (data?.insights ?? NO_INSIGHTS);
 
   // Pre-tick proven SAFE I7 moves and I5 merges for the subset preview until the operator edits the subset.
   useEffect(() => {
@@ -1182,6 +1214,13 @@ export function PolicyInsightsTab({
   const selectDaysPreset = (nextDays: number) => {
     setCustomDaysOpen(false);
     setDays(nextDays);
+    setPage(0);
+    setQueuePage(0);
+  };
+
+  const resetToSetting = () => {
+    setCustomDaysOpen(false);
+    setDays(null);
     setPage(0);
     setQueuePage(0);
   };
@@ -2084,6 +2123,7 @@ export function PolicyInsightsTab({
             <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Unused threshold:</Typography>
             <UnusedThresholdPills days={days} customOpen={customDaysOpen}
               onSelectDays={selectDaysPreset} onOpenCustom={() => setCustomDaysOpen(true)} />
+            <UnusedThresholdSource days={days} override={daysOverride !== null} setting={setting} onReset={resetToSetting} />
             {(customDaysOpen || !(UNUSED_DAY_PILLS as readonly number[]).includes(days)) && (
               <TextField size="small" type="number" label="Unused threshold (days)" value={days}
                 error={!validDays} helperText={!validDays ? "Enter 1–36500 whole days" : undefined}
@@ -2121,7 +2161,7 @@ export function PolicyInsightsTab({
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} data-queue-report-toolbar>
             <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Report of this queue:</Typography>
             <PolicyReportButtons scope={activeQueueSlug} label={`Report of the ${activeQueueSlug} queue`}
-              target={validDays ? { kind: "queue", policyId: policy, queue: activeQueueSlug, unusedDays: days } : null} />
+              target={daysUsable ? { kind: "queue", policyId: policy, queue: activeQueueSlug, unusedDays: days } : null} />
           </Stack>
 
           {/* Cross-page "Select all N matching in queue" over full cached report */}
@@ -2267,7 +2307,7 @@ export function PolicyInsightsTab({
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} data-queue-report-toolbar>
             <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Report of every insight:</Typography>
             <PolicyReportButtons scope="all" label="Report of every insight"
-              target={validDays ? { kind: "queue", policyId: policy, queue: "all", unusedDays: days } : null} />
+              target={daysUsable ? { kind: "queue", policyId: policy, queue: "all", unusedDays: days } : null} />
           </Stack>
         </Box>
 
@@ -2284,6 +2324,7 @@ export function PolicyInsightsTab({
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
             <UnusedThresholdPills days={days} customOpen={customDaysOpen}
               onSelectDays={selectDaysPreset} onOpenCustom={() => setCustomDaysOpen(true)} />
+            <UnusedThresholdSource days={days} override={daysOverride !== null} setting={setting} onReset={resetToSetting} />
             <TextField size="small" type="number" label="Unused threshold (days)" value={days} error={!validDays} helperText={!validDays ? "Enter 1–36500 whole days" : undefined}
               onChange={e => { setDays(Number(e.target.value)); setPage(0); setQueuePage(0); }} inputProps={{ min: 1, max: 36500 }} sx={{ width: 185 }} />
           </Stack>
@@ -2293,7 +2334,7 @@ export function PolicyInsightsTab({
               bgcolor: changes.length ? m3.primary : m3.scHigh, color: changes.length ? m3.onPrimary : m3.onSurfaceVar }}>{changes.length}</Box></Button>}
         </Stack>
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1 }}>
-          <Button variant="outlined" size="small" disabled={exporting || !validDays} onClick={() => void exportInsightsCsv()}
+          <Button variant="outlined" size="small" disabled={exporting || !daysUsable} onClick={() => void exportInsightsCsv()}
             title="Every insight that matches the type and grade filter, not only this page. Free text is left out; the file carries the same names this list shows.">
             {exporting ? "Exporting…" : "Export CSV"}</Button>
           {exportError && <Typography role="alert" variant="body2" data-export-error sx={{ color: m3.error }}>{exportError}</Typography>}

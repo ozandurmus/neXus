@@ -69,7 +69,7 @@ it.each(["CP", "PAN"])("keeps the five usage choices enabled for a %s container"
   expect(screen.queryByText(/Hit counters are not read for/)).toBeNull();
   fireEvent.mouseDown(usageSelect());
   expect((await screen.findAllByRole("option")).map(o => o.textContent)).toEqual(
-    ["All usage evidence", "Unused 90 d", "Unused N days", "No hits recorded (0 hits)", "Hit in last 30 d"]);
+    ["All usage evidence", "Unused 180 d", "Unused N days", "No hits recorded (0 hits)", "Hit in last 30 d"]);
 });
 
 it("resets a preset chosen on a Check Point container when an ASA container is opened and sends no hit filter", async () => {
@@ -80,8 +80,8 @@ it("resets a preset chosen on a Check Point container when an ASA container is o
   render(<ThemeProvider theme={m3Theme}><PolicyScreen /></ThemeProvider>);
   await openVendor("CP");
   fireEvent.mouseDown(usageSelect());
-  fireEvent.click(await screen.findByRole("option", { name: "Unused 90 d" }));
-  await waitFor(() => expect(policyUrls(fetch).some(url => url.includes("hitFilter=inactive&days=90"))).toBe(true));
+  fireEvent.click(await screen.findByRole("option", { name: "Unused 180 d" }));
+  await waitFor(() => expect(policyUrls(fetch).some(url => url.includes("hitFilter=inactive&days=180"))).toBe(true));
   fetch.mockClear();
   await openVendor("ASA");
   await waitFor(() => expect(policyUrls(fetch).some(url => url.includes("policy-ASA"))).toBe(true));

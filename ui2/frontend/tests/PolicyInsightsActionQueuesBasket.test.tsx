@@ -5,6 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { resetSharedApiCache } from "../src/auth/apiClient";
 import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
+import { DEFAULT_POLICY_UNUSED_DAYS } from "../src/auth/policyScheduleSettingsApi";
 import {
   DEFAULT_UNUSED_DAYS, UNUSED_DAY_PILLS, basketKey, buildBasketItem, disabledObservation,
   loadBasket, loadSavedProposals, queueNotEvaluable, ruleKeyOf, savedProposalsKey, upsertBasketItems,
@@ -408,6 +409,7 @@ describe("Policy Insights Part R Lane R-2 — Action Queues and Multi-Select Bas
 
   it("defaults Unused threshold to 180 days with 90 / 180 / 365 / Custom pills (PO Q-R1) and shows UNKNOWN when zero hits collected", async () => {
     expect(DEFAULT_UNUSED_DAYS).toBe(180);
+    expect(DEFAULT_UNUSED_DAYS).toBe(DEFAULT_POLICY_UNUSED_DAYS);
     expect(UNUSED_DAY_PILLS).toEqual([90, 180, 365]);
 
     const { fetchMock } = mountTab();

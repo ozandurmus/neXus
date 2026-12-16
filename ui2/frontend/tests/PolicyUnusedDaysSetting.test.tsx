@@ -84,14 +84,14 @@ it("the custom 'Days without hits' field starts from the setting and overrides i
   expect(screen.getByLabelText("Days without hits")).toHaveValue(30);
 });
 
-it("an unreadable setting falls back to 90 and says 'default threshold in use'", async () => {
+it("an unreadable setting falls back to 180 and says 'default threshold in use'", async () => {
   const fetch = mockScreen("fail");
   mountScreen();
   await openPolicy();
   await waitFor(() => expect(urls(fetch)).toContain("/api/v2/policy/schedule-settings"));
   fireEvent.mouseDown(usageSelect());
-  fireEvent.click(await screen.findByRole("option", { name: "Unused 90 d" }));
-  await waitFor(() => expect(urls(fetch).some(url => url.includes("hitFilter=inactive&days=90"))).toBe(true));
+  fireEvent.click(await screen.findByRole("option", { name: "Unused 180 d" }));
+  await waitFor(() => expect(urls(fetch).some(url => url.includes("hitFilter=inactive&days=180"))).toBe(true));
   expect(await screen.findByText(DEFAULT_THRESHOLD_NOTE)).toBeInTheDocument();
   expect(DEFAULT_THRESHOLD_NOTE).toMatch(/^Default threshold in use/);
 });
@@ -103,18 +103,18 @@ const mountTab = (setting: { days: number; loaded: boolean; isDefault: boolean }
   ? <UnusedDaysContext.Provider value={setting}><PolicyHygieneTab policy="p1" openRule={vi.fn()} openObject={vi.fn()} /></UnusedDaysContext.Provider>
   : <PolicyHygieneTab policy="p1" openRule={vi.fn()} openObject={vi.fn()} />}</ThemeProvider>);
 
-it("the Hygiene tab starts from 90 without a setting and from the stored value with one", async () => {
+it("the Hygiene tab starts from 180 without a setting and from the stored value with one", async () => {
   const lone = hygieneFetch();
   const first = mountTab(null);
   await waitFor(() => expect(hygieneUrls(lone).length).toBeGreaterThan(0));
-  expect(screen.getByLabelText("Unused threshold (days)")).toHaveValue(90);
-  expect(hygieneUrls(lone).every(url => url.includes("days=90"))).toBe(true);
+  expect(screen.getByLabelText("Unused threshold (days)")).toHaveValue(180);
+  expect(hygieneUrls(lone).every(url => url.includes("days=180"))).toBe(true);
   first.unmount();
   const stored = hygieneFetch();
-  mountTab({ days: 180, loaded: true, isDefault: false });
+  mountTab({ days: 120, loaded: true, isDefault: false });
   await waitFor(() => expect(hygieneUrls(stored).length).toBeGreaterThan(0));
-  expect(screen.getByLabelText("Unused threshold (days)")).toHaveValue(180);
-  expect(hygieneUrls(stored).every(url => url.includes("days=180"))).toBe(true);
+  expect(screen.getByLabelText("Unused threshold (days)")).toHaveValue(120);
+  expect(hygieneUrls(stored).every(url => url.includes("days=120"))).toBe(true);
   expect(screen.queryByTestId("unused-days-default-note")).toBeNull();
 });
 
