@@ -21,6 +21,7 @@ the gate amendment it approves (section 3) is applied to the registry only when 
 | D4 | The trial setting `UI2_POLICY_PAN_CONFIG_LOG_BACKFILL_APPROVED` is set to `true` in the policy deployment manifest (`deploy/ui2/57-policy-deployment.yaml`). Any other value stays off (fail closed). |
 | D5 | **Check Point counter retention is approved to be measured, once.** Command: `mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties`, run once against one Check Point domain. The measurement reads the management server's global counter-retention property. What it records is fixed by the gate entry of D6, not by this record. A separate lane implements the measurement. |
 | D6 | D5 approves the measurement only. The command needs its own network-device command gate entry (vendor, class, shell/context, timeout, retry, frequency, session reuse, unsupported behaviour, secret-output risk, safe telemetry) before any lane runs or ships it. This record adds no gate row. |
+| D7 | **Amendment (PO 2026-12-16, same day): no UI button.** A one-time read gets no permanent control, so the Policy screen button and dialog are removed; the single run is started by the orchestrator through the worker's own enqueue path under a one-time PO authorization, replacing the endpoint start of D1. The server mode `CONFIG_LOG_BACKFILL`, its `security_admin`-only refusal, the once-per-source rule and the D4 switch stay; migration V399 widens the `policy_collection_request_mode_check` CHECK so the mode can be stored. |
 
 ## 3. Gate amendment approved (P-2 and P-4)
 

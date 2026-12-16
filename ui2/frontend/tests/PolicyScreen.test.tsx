@@ -1194,44 +1194,20 @@ it("states the distinct rules per management server beside the stored counts, an
   expect(screen.getAllByText(/300 access rules/).length).toBeGreaterThan(0);
 });
 
-// The one-time Panorama config-log re-read (PO 2026-12-16): the server flag decides visibility, the confirm dialog guards the call.
-function backfillFetch(vendor: string, canConfigLogBackfill: boolean) {
-  return vi.fn(async (input: string, init?: RequestInit) => {
+// The one-time Panorama config-log re-read has no button (PO 2026-12-16): a one-time run gets no permanent control.
+it("offers no one-time config-log re-read button or dialog, for any source or role", async () => {
+  const answer = (vendor: string) => vi.fn(async (input: string) => {
     const body = input === "/api/v2/policy/sources"
-      ? { sources: [{ sourceId: metadata.sourceId, sourceName: "MGR-BRAVO-01", vendor }], canCollect: true, canCancel: canConfigLogBackfill, canConfigLogBackfill }
-      : (input.startsWith("/api/v2/policy/tree") || input === "/api/v2/policy/devices") ? treeBody(input, vendor)
-      : input === "/session/status" ? { csrf_token: "synthetic-csrf" }
-      : input.endsWith("/collect") ? { jobId: "job-backfill" } : page;
-    return new Response(JSON.stringify(body), { status: init?.method === "POST" ? 202 : 200 });
+      ? { sources: [{ sourceId: metadata.sourceId, sourceName: "MGR-BRAVO-01", vendor }], canCollect: true, canCancel: true, canConfigLogBackfill: true }
+      : (input.startsWith("/api/v2/policy/tree") || input === "/api/v2/policy/devices") ? treeBody(input, vendor) : page;
+    return new Response(JSON.stringify(body), { status: 200 });
   });
-}
-const backfillButtonName = "Re-read Panorama change log once (find administrators of older changes)";
-it("starts the one-time config-log re-read only after the confirm dialog, with its own mode", async () => {
-  const fetch = backfillFetch("PAN", true);
-  vi.stubGlobal("fetch", fetch); mount(); await navigate();
-  await screen.findByRole("region", { name: "Policy rulebase" });
-  await openPicker();
-  fireEvent.click(await screen.findByRole("button", { name: backfillButtonName }));
-  const dialog = await screen.findByRole("dialog", { name: "Re-read the Panorama change log once?" });
-  expect(within(dialog).getByText(/This runs once for/)).toHaveTextContent("up to 40 pages of 1000 entries");
-  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/collect"))).toBe(false);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Re-read the Panorama change log once?" })).toBeNull());
-  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/collect"))).toBe(false);
-  fireEvent.click(await screen.findByRole("button", { name: backfillButtonName }));
-  fireEvent.click(within(await screen.findByRole("dialog", { name: "Re-read the Panorama change log once?" })).getByRole("button", { name: "Start once" }));
-  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/collect"))).toBe(true));
-  const call = fetch.mock.calls.find(([url]) => String(url).endsWith("/collect"));
-  expect(call?.[0]).toBe(`/api/v2/policy/sources/${metadata.sourceId}/collect`);
-  expect(JSON.parse(call?.[1]?.body as string)).toEqual({ domainRef: "", mode: "CONFIG_LOG_BACKFILL" });
-});
-it("hides the one-time config-log re-read from roles the server does not admit and from non-Panorama sources", async () => {
-  const notAdmitted = backfillFetch("PAN", false);
-  vi.stubGlobal("fetch", backfillFetch("PAN", false)); const first = mount(); await openPicker();
+  vi.stubGlobal("fetch", answer("PAN")); const first = mount(); await openPicker();
   await screen.findByRole("group", { name: "Policy source" });
-  expect(screen.queryByRole("button", { name: backfillButtonName })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Re-read Panorama change log/ })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: /Panorama change log/ })).toBeNull();
   first.unmount();
-  vi.stubGlobal("fetch", backfillFetch("CP", true)); mount(); await openPicker();
+  vi.stubGlobal("fetch", answer("CP")); mount(); await openPicker();
   await screen.findByRole("group", { name: "Policy source" });
-  expect(screen.queryByRole("button", { name: backfillButtonName })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Re-read Panorama change log/ })).toBeNull();
 });
