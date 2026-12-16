@@ -1,19 +1,23 @@
-# Policy Insights: counter samples storage contract (phase P3)
+# Policy Insights: counter samples storage contract (phase P3 / step S7)
 
-Status: DRAFT -- DO NOT FREEZE (2026-11-26). Proposal only; not implementation authority.
+## Status
 
-Date: 2026-11-26. Backlog id `policy_insights_p2`. Controlling text: `POLICY_INSIGHTS_DESIGN_2026_11_24.md` (FROZEN)
+**FROZEN — PO APPROVED, 2026-12-16** (`docs/design/PO_DECISION_RECORD_2026_12_16_S7_HITCOUNT_AND_ACCOUNTS.md`, `RATIFIED`, decision D3, incorporating official vendor documentation research `docs/design/POLICY_INSIGHTS_S7_CP_HITCOUNT_VENDOR_RESEARCH_2026_12_16.md`). Implementation authority for Policy Insights step S7 (`policy_insights_p3__s7_sampling_build`, Check Point lane first; closes `policy_insights_p3_counter_samples_contract_review`).
+
+Original draft date: 2026-11-26; frozen: 2026-12-16. Controlling text: `POLICY_INSIGHTS_DESIGN_2026_11_24.md` (`FROZEN`)
 section 3.3 "Counter age and resets", row I10 (section 4), phase P3 (section 9: "Storage contract; one month of
 samples before any claim"), question Q4; `PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md` item Q4 ("Hit-counter
-samples are kept at each collection. This adds no new device command; the storage contract comes with phase P3").
-Shape and tone follow `LIFECYCLE_LICENSE_STORAGE_CONTRACT.md`; acceptance rows follow the `ZM-n` rows of
-`ZONE_MATRIX_CONTRACT.md` section 10.2.
+samples are kept at each collection. This adds no new device command; the storage contract comes with phase P3");
+`POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` (`FROZEN`) row S7 and section 6 D2;
+`PO_DECISION_RECORD_2026_12_16_S7_HITCOUNT_AND_ACCOUNTS.md` (`RATIFIED`) D3. Shape and tone follow
+`LIFECYCLE_LICENSE_STORAGE_CONTRACT.md`; acceptance rows follow the `ZM-n` rows of `ZONE_MATRIX_CONTRACT.md` section 10.2.
 
-This document decides nothing. It names no migration number (a migration lane takes one with
-`reserve-migration.sh` only after the Product Owner freezes a contract), adds no code, route, gate row or device
-command, and authorizes no implementation. Every "proposal" below is a candidate answer for the Product Owner; the
-last section lists the questions. Sizes are **estimates** unless a measured record is cited; no estate measurement of
-sample volume exists yet. Examples are synthetic (`FW-TANGO-04`, `192.0.2.x`).
+The ratified Product Owner answers in **section 9** (Q1–Q12) and the revised **section 3** rules are binding and govern
+every remaining "proposal" phrase in sections 2–8. This contract names no migration number (the S7 implementation lane
+reserves one via `reserve-migration.sh`), adds no device command or gate row, and keeps sampling **off at deploy**
+(`ui2.policy-insights.counter-samples.enabled=false`) until the Product Owner switches it on (Q4). Sizes in section 2
+remain **estimates** until the S7 synthetic scale test (`CS-23`) and the first live sampling month measure them.
+Examples are synthetic (`FW-TANGO-04`, `192.0.2.x`).
 
 ## 1. Purpose and scope
 
@@ -133,57 +137,86 @@ The first row group (Check Point only) is the first lane of section 8. The last 
 with HA pairs; with Palo Alto single-firewall it is 86,500 rows per collection. A rule whose counter could not be
 read adds no row, so these are upper bounds for the stated rule counts.
 
-## 3. Reset detection and window rules
+## 3. Window rules, retention-period total vs monotonic counter semantics, and markers
 
-**Principle (fail closed).** A signal the repository cannot prove still ends a window; it never extends one. Breaking
-a window can only lower a grade. A window is therefore "no reset **observed**", never "no reset occurred": a counter
-that was reset and then grew past its earlier value between two collections is invisible to `hits` alone, which is
-why proposal question 7 adds `first_hit`. The product's wording must say "observed" (the later read model carries
-that caveat, as the design carries `INSTALL_STATE_NOT_VERIFIED`).
+**Principle (fail closed) and vendor-specific counter semantics (revised 2026-12-16, D3).** A signal the repository
+cannot prove still ends a window; it never extends one. Breaking a window can only lower a grade. However, the two
+vendors expose fundamentally different counter quantities, and the read model's wording MUST distinguish them:
+
+- **Check Point (`source = mds`, first lane — retention-period total, NOT a monotonic counter):** Official vendor
+  documentation (`POLICY_INSIGHTS_S7_CP_HITCOUNT_VENDOR_RESEARCH_2026_12_16.md` findings 1.2, 1.4, 3.1, 3.2, 4.1, 4.4,
+  5.3, 5.4) establishes that the management-reported `hits.value` is a **retention-period total** accumulated across
+  supported gateways with Hit Count enabled and kept in the management database for `keep-hit-count-data-up-to`
+  (default `3 months`; options `3 months`, `6 months`, `1 year`, `2 years`), with **no per-gateway breakdown** in
+  `HitsReply`. Consequently, a lower `hits` value, a later `first-date`, or a vanished `last-date` has a **documented
+  non-reset cause** — older matches ageing out of the management retention window — alongside enable/disable plus
+  policy install (findings 4.1, 4.2) and documented vendor defects (findings 3.4, 4.7). For Check Point:
+  - Window and marker presentation MUST describe a **retention-period total observation** (and report window-break
+    counts by closed marker token), **never `"no reset observed"` or `"number of resets"`** (section 5's masked
+    projection exposes marker tokens / `windowBreakCount`, never a Check Point "reset" claim).
+  - **`FIRST_HIT_FORWARD` is NOT a Check Point reset signal** (D3, Q7): `first-date` semantics are `UNKNOWN` in
+    official Check Point documentation (finding 3.5) and `first-date` moves later routinely as older hits age out of
+    the retention window (finding 3.2). The column `first_hit` is still stored and `FIRST_HIT_FORWARD` still closes an
+    active rule's monotone suffix fail-closed at insert (`CS-10`; for a zero-hit rule `first_hit` stays null so
+    `CONTINUES` is uninterrupted), but on Check Point it is classified strictly as a retention-window / date shift,
+    never a reset. Whether active Check Point rules can sustain long uninterrupted suffixes under retention ageing is
+    itself measured in the first sampling month.
+- **Palo Alto (direct firewall counters per target, second lane):** Counters are monotonic between resets; a continuous
+  window is worded **"no reset observed"** (never `"no reset occurred"`), carrying the fixed caveat that a reset
+  followed by traffic growth past the previous count between two collections could go unobserved unless `first_hit`
+  moved later (`FIRST_HIT_FORWARD`, which *is* a Palo Alto reset signal).
 
 **Window.** For one rule key, the window is the longest suffix of its samples such that, for every expected target:
 (W1) a sample exists at every `SAMPLED` collection in the suffix; (W2) no sample after the first carries a marker
-other than `CONTINUES`; (W3) consecutive `evidence_at` values are no more than `MAX_GAP` apart (proposal: 72 hours,
-question 8); (W4) the rule key is present in every collection in the suffix. The window length is the time from the
-first sample of the suffix to the newest. The window of a rule is the shortest of its targets' windows.
+other than `CONTINUES`; (W3) consecutive `evidence_at` values are no more than `MAX_GAP` apart (**72 hours** starting
+setting, configurable; measured and calibrated in the first sampling month, Q8); (W4) the rule key is present in every
+collection in the suffix. The window length is the time from the first sample of the suffix to the newest. The window
+of a rule is the shortest of its targets' windows.
 
 **Markers** (closed set, written at insert):
 
-| Marker | Condition against the previous sample of the same key and target | Window effect | Grade it allows |
+| Marker | Condition against the previous sample of the same key and target | Window effect & vendor meaning | Grade it allows |
 |---|---|---|---|
 | `FIRST_SAMPLE` | No earlier sample of this key and target | Starts a window; length 0 | `INDICATED` |
-| `CONTINUES` | Later `evidence_at`; `hits` not lower; `last_hit` not earlier; `first_hit` not later; none of the rows below | Window continues | `SUPPORTED` possible, see grade rule |
-| `HITS_DECREASED` | `hits` lower than before | Closes the window; a new window starts at this sample | `INDICATED` |
-| `LAST_HIT_BACKWARDS` | `last_hit` earlier than before, or present before and null now | Same as above. Whether this is a reset, an aggregation change or a clock effect is UNKNOWN | `INDICATED` |
-| `FIRST_HIT_FORWARD` | `first_hit` later than before (proposal column) | Same; catches a reset that `hits` hides | `INDICATED` |
+| `CONTINUES` | Later `evidence_at`; `hits` not lower; `last_hit` not earlier; `first_hit` not later; none of the rows below | Window continues (Check Point: consistent retention-period total observation; Palo Alto: no reset observed) | `SUPPORTED` possible on Palo Alto only; Check Point stays `INDICATED` (see grade rule) |
+| `HITS_DECREASED` | `hits` lower than before | Closes the window; a new window starts at this sample. On Check Point, routinely caused by hits ageing out of management retention (not a reset proof) | `INDICATED` |
+| `LAST_HIT_BACKWARDS` | `last_hit` earlier than before, or present before and null now | Closes the window; new window starts here. On Check Point, retention ageing removes a `last-date` older than the retained period; other causes (aggregation/clock/defect) are `UNKNOWN` | `INDICATED` |
+| `FIRST_HIT_FORWARD` | `first_hit` later than before (`first_hit` column, Q7) | Closes the monotone suffix fail-closed. **Palo Alto:** catches a reset hidden by counter regrowth. **Check Point:** **NOT a reset signal** (`first-date` semantics `UNKNOWN` and advances under retention ageing); never worded or counted as a reset | `INDICATED` |
 | `REAPPEARED` | The key was absent from at least one `SAMPLED` collection of the policy since its previous sample | New window. A deleted-and-recreated rule with the same key is indistinguishable from a rule whose counter was merely unreadable once; storage does not tell them apart and both break the window | `INDICATED` |
-| `LAST_HIT_IN_FUTURE` | `last_hit` later than `evidence_at` plus 5 minutes (proposal; clock skew between the device or manager and the product) | Row stored as read; the window is broken at this sample | `INDICATED` |
+| `LAST_HIT_IN_FUTURE` | `last_hit` later than `evidence_at` plus 5 minutes (clock skew between the device or manager and the product) | Row stored as read; the window is broken at this sample | `INDICATED` |
 
 **Cases the design names**
 
 | Case | What the contract stores | Window and grade |
 |---|---|---|
-| Hits decrease | `HITS_DECREASED` | New window starts at the later sample; the lost interval is unobserved. `INDICATED` until the new window reaches the threshold |
-| Last hit goes backwards | `LAST_HIT_BACKWARDS` | As above; cause UNKNOWN |
+| Hits decrease | `HITS_DECREASED` | New window starts at the later sample; the lost interval is unobserved (or aged out of Check Point retention). `INDICATED` until a new Palo Alto window reaches the threshold; Check Point stays `INDICATED` |
+| Last hit goes backwards | `LAST_HIT_BACKWARDS` | As above; on Check Point expected when `last-date` ages past management retention; other causes `UNKNOWN` |
 | Rule key disappears and reappears | Nothing for the absent collections (no row exists for an absent key); `REAPPEARED` on return | New window |
-| Rule key changes across a policy version | Old key stops, new key gets `FIRST_SAMPLE`. The two series are **never linked**: equality is not inferred from similar names or positions (AGENTS.md "Identity law"). A rule with a uuid keeps its key across versions; a name-based key changes when the container, section or name changes | The new key has a new window. Whether an install or a rename resets the vendor counter is UNKNOWN in the repository, so a changed policy version is **not** used as a window break by itself |
-| Target absent in one collection | A target missing for a rule means no row for that rule in that collection (all targets or none per rule, section 6). The collection stays `SAMPLED` if other rules were sampled | W1 fails for that rule: it is a gap. Palo Alto already refuses a partial sum (`PolicyHitCounts.aggregate`: "summed only when every target answered") and the contract keeps that rule |
-| Target set changes (member added or removed) | The new target starts with `FIRST_SAMPLE`; the removed one stops | The rule's window is the shortest over its current targets, so adding a target restarts it |
+| Rule key changes across a policy version | Old key stops, new key gets `FIRST_SAMPLE`. The two series are **never linked**: equality is not inferred from similar names or positions (AGENTS.md "Identity law"). A rule with a uuid keeps its key across versions; a name-based key changes when the container, section or name changes | The new key has a new window. Whether an install or a rename resets the vendor counter is `UNKNOWN` in the repository (Check Point research 3.3), so a changed policy version is **not** used as a window break by itself |
+| Target absent in one collection | A target missing for a rule means no row for that rule in that collection (all targets or none per rule, section 6). The collection stays `SAMPLED` if other rules were sampled | W1 fails for that rule: it is a gap. Palo Alto already refuses a partial sum (`PolicyHitCounts.aggregate`: "summed only when every target answered") and the contract keeps that rule (Q12). Not applicable to Check Point (`HitsReply` has no per-target breakdown, research 4.4) |
+| Target set changes (member added or removed) | The new target starts with `FIRST_SAMPLE`; the removed one stops | The rule's window is the shortest over its current targets, so adding a target restarts it (Palo Alto lane) |
 | HA members | Separate `target_ref` per member and virtual system (Palo Alto lane). Never summed in storage, and no assumption that one member's counter includes the other's | Per-target windows; the displayed sum remains the existing display rule |
-| Check Point cluster members | One management-reported value per rule (`source` `mds`, no per-gateway breakdown, design F8). How management aggregates members and when it resets counters is **UNKNOWN** in the repository (design section 11, "Check Point counter aggregation") | The marker rules above still apply, but the grade stays `INDICATED` for Check Point until a measurement record exists |
+| Check Point cluster members and gateways | One management-reported retention-period total per rule (`source` `mds`; `HitsReply` carries `first-date`, `last-date`, `level`, `percentage`, `value` only — no per-gateway breakdown, research 4.4 `HIGH`), so `target_ref` = SHA-256 of `mds` matches the vendor reply. Disabled and unsupported gateways contribute nothing silently (research 1.4, 4.1 `HIGH`). ClusterXL active/standby per-member vs per-cluster aggregation (2.1), Maestro/VSNext (2.5), and reset on install/edit/reboot/upgrade (3.3) remain **`UNKNOWN`** | Marker rules apply with retention-period total wording (`FIRST_HIT_FORWARD` is not a reset signal), and the sample-window grade stays `INDICATED` for Check Point because G4 is unmet |
 | Counter unreadable, null or overflowed | No row; never a zero | Gap for that rule (W1, W4) |
-| Policy revision changed with the same key | Not recorded as a marker | UNKNOWN whether it resets counters; no window effect |
-| Palo Alto rule modified | Proposal (question 7): store `modifiedAt` as a sample column and break the window when it changes | Conservative; whether a modification resets a counter is UNKNOWN |
+| Policy revision changed with the same key | Not recorded as a marker | `UNKNOWN` whether it resets counters (Check Point research 3.3); no window effect |
+| Palo Alto rule modified | Deferred with the Palo Alto lane (Q2, Q7): whether `modifiedAt` becomes an extra sample column/break is decided when the Palo Alto lane starts | Conservative; whether a modification resets a Palo Alto counter is `UNKNOWN` |
 
-**Grade rule (proposal).** Samples can only produce `INDICATED` or `SUPPORTED`, never `PROVEN` (design 3.1: `PROVEN`
-is set semantics over the policy). `SUPPORTED` for I10 needs all of: (G1) the window of section 3 is at least the
-threshold the hygiene result was computed with (`PolicyInsights` `thresholdDays`); (G2) every expected target is
-inside the window (W1); (G3) the hygiene result has an `unused` finding and no `unknown` finding for the rule (the
-gap rule `PolicyInsights` already applies); (G4) for Check Point, a measurement record establishing the aggregation
-and reset behaviour exists - **today none does, so a Check Point rule never exceeds `INDICATED` from samples**; for
-Palo Alto, the Product Owner accepts the "no reset observed" wording (question 6). Anything else is `INDICATED`.
-The vendor reset semantics of both vendors stay UNKNOWN in this document; this contract does not fill them from
-general knowledge (AGENTS.md "Vendor semantics law").
+**Grade rule (ratified, Q6).** Samples can only produce `INDICATED` or `SUPPORTED`, never `PROVEN` (design 3.1: `PROVEN`
+is set semantics over the policy). From counter samples alone, `SUPPORTED` needs all of: (G1) the window of section 3
+is at least the threshold the hygiene result was computed with (`PolicyInsights` `thresholdDays`); (G2) every expected
+target is inside the window (W1); (G3) the hygiene result has an `unused` finding and no `unknown` finding for the rule
+(the gap rule `PolicyInsights` already applies); (G4) for **Check Point**, both because `hits.value` is a bounded
+management retention-period total and because cluster/member aggregation and reset behaviour remain unmeasured (`UNKNOWN`),
+**G4 is unmet today, so a Check Point sample window stays `INDICATED`**; for **Palo Alto** (second lane), the Product
+Owner ratified `"no reset observed"` with the fixed unobserved-reset caveat (Q6). Anything else is `INDICATED`. The
+vendor reset semantics of both vendors stay `UNKNOWN` where official documentation does not state them (`AGENTS.md`
+"Vendor semantics law").
+
+*Reported cross-document note (not reconciled here):* `POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` (`FROZEN`)
+section 9 item 2 and section 9.2 emit live `I10` as `SUPPORTED` ("as the manager reports it") and retain counter samples
+as observed history/trend evidence; that grade-wording disagreement with earlier `INDICATED` statements is recorded for
+Product Owner adjudication in `PO_DECISION_RECORD_2026_12_16_S7_HITCOUNT_AND_ACCOUNTS.md` section 2 without editing the
+`FROZEN` next-phase design.
 
 ## 4. Retention
 
@@ -234,7 +267,7 @@ general knowledge (AGENTS.md "Vendor semantics law").
   request: only the collection hook writes (proposal, question 3).
 - **aiview** (`role:replay_viewer`) sees the masked projection only. The response is an allowlist by field name
   (design F19): rule identity through the existing policy pseudonyms, then counts and closed vocabularies - window
-  days, number of samples, number of resets, marker names, grade, first and last evidence age. It never receives
+  days, number of samples, window-break count (worded as resets on Palo Alto only, never on Check Point; section 3), marker names, grade, first and last evidence age. It never receives
   `rule_key`, `target_ref`, `policy_id` as stored, or any digest; targets appear as a count. A field the allowlist
   does not name is withheld by default.
 - **Audit capture** names only ids, kinds and hashes: the statement trigger of section 2 records the policy id, the
@@ -334,12 +367,13 @@ Each row says what a test must prove, with synthetic data (rules named `FW-TANGO
 - `CS-22` No code path of this feature issues a device command or reads a device (architecture test): the sampling
   step reads only the in-transaction snapshot and the two tables.
 - `CS-23` Sizing: an integration test on synthetic data at the 16,500-rule scale writes one collection within a
-  stated time budget and the measured row size and index size are recorded in the build record, replacing the
-  estimates of section 2 (measurement attached before the contract is frozen).
+  stated time budget and the measured row size and index size are recorded in the S7 build record, replacing the
+  estimates of section 2 (synthetic measurement recorded by the S7 implementation lane before the PO switches sampling
+  on; live estate volume and cadence measured in the first sampling month per D3).
 
-## 8. Implementation outline for the later lane
+## 8. Implementation outline for the S7 lane (`policy_insights_p3__s7_sampling_build`)
 
-Only after the Product Owner freezes a contract, and one lane, in this order:
+Contract is **FROZEN** (2026-12-16, D3); implement in one Check Point-first lane in this order:
 
 1. **One migration**, number taken with `reserve-migration.sh`: the two tables, checks, indexes, triggers, grants,
    audit trigger and `audit_redaction_policy` rows of section 2. Additive; no existing table changes.
@@ -348,39 +382,43 @@ Only after the Product Owner freezes a contract, and one lane, in this order:
    computation are SQL over `fn_policy_history_rules` so the key cannot drift from the history key.
 3. **Collector hook** (proposal: a trigger on `policy_snapshot` beside `fn_capture_policy_rule_history`, which gives
    same-transaction atomicity and no collector code change; alternative: a repository call in the publisher). Check
-   Point first. No new read, no change to `PolicyHitCounts`, no gate or frequency change.
-4. **Pruner** `PolicyCounterSampleRetention` with its three switches (section 4).
-5. **Read model** for the Insights detail: per rule, the window in days, sample count, markers seen, the targets
-   covered, the evidence age and the section 3 grade, handed to `PolicyInsights.analyze` as `windowDays`. Masked
-   projection for aiview (section 5). **No UI in P3**; the Insights detail screen shows the evidence in a later
-   phase.
+   Point first (Q2). No new read, no change to `PolicyHitCounts`, no gate or frequency change.
+4. **Pruner** `PolicyCounterSampleRetention` with its three switches (section 4; `enabled` defaults to **`false`** at
+   deploy, Q4).
+5. **Read model** for the Insights detail: per rule, the window in days, sample count, closed markers seen
+   (retention-period total wording for Check Point; never `"resets"` or `"no reset observed"` on Check Point, Q6/Q7),
+   the targets covered, the evidence age and the section 3 sample grade. Masked projection for aiview (section 5:
+   `windowBreakCount` / marker tokens rather than `"number of resets"` on Check Point). **No UI in P3**; the Insights
+   detail screen shows the sample evidence in a later phase.
 6. Tests CS-1 to CS-23; governance tests; the architecture test of CS-22; the PostgreSQL integration tests.
 
-**Stays out:** log intake and tuple storage (P4); Palo Alto samples in the first lane unless the Product Owner answers
-question 2 otherwise (the table already carries `target_ref`, so a later Palo Alto lane needs no schema change);
-Palo Alto NAT counters; Cisco ASA and FortiGate; any change to which counters are read or how often; any user
-interface; export of samples.
+**Stays out:** log intake and tuple storage (superseded by the usage ledger, next-phase design D1); Palo Alto samples
+in the first lane (Q2: Palo Alto joins in a separate later lane with no schema change); Palo Alto NAT counters; Cisco
+ASA and FortiGate; any change to which counters are read or how often (the Check Point management retention read of D1
+is a separate gated proposal `CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md`); any user interface;
+export of samples.
 
-**Gate before any claim.** One month of samples on the first lane, with the real cadence, row size and number of
-resets measured and recorded (design P3 gate), before any insight is promoted from `INDICATED` on the strength of a
-sample.
+**Gate before any claim.** One month of samples on the first lane after the Product Owner switches sampling on (Q4),
+with the real cadence, row size, `MAX_GAP` calibration (Q8) and marker distribution measured and recorded (design P3
+gate), before any insight is promoted from `INDICATED` on the strength of a sample.
 
-## 9. Questions for the PO
+## 9. Product Owner decisions (Q1–Q12, ratified 2026-12-16)
 
-Recommendation first in each row. Nothing below is decided until the Product Owner answers; this draft assumes the
-recommendation only to make the text concrete.
+All 12 questions are answered and ratified by `docs/design/PO_DECISION_RECORD_2026_12_16_S7_HITCOUNT_AND_ACCOUNTS.md`
+(`RATIFIED`, 2026-12-16, decision D3), accepting the contract's recommendations as corrected by section 4.2 of
+`docs/design/POLICY_INSIGHTS_S7_CP_HITCOUNT_VENDOR_RESEARCH_2026_12_16.md`.
 
-| # | Question | Recommendation | Alternative and cost |
+| # | Question | Ratified PO decision (2026-12-16) | Notes and research §4.2 effect |
 |---|---|---|---|
-| 1 | How long are samples kept? | **120 days** (section 4): it exceeds the one-month gate and a 90-day unused threshold with margin; the first prune comes after the measuring month | 90 days (the flow precedent): cheaper by a quarter, but a 90-day threshold could then never reach `SUPPORTED`; 180 days: about 1.5 times the storage |
-| 2 | Do Palo Alto samples start together with Check Point? | **No: Check Point first** (Q1 of the design is Check Point first). The table carries `target_ref`, so Palo Alto joins in a small second lane with no schema change | Together: the month clock starts for both, but rows can reach about 126,000 per collection (HA pairs) and the Palo Alto reset semantics are unproven |
-| 3 | Who may read samples? | **`POLICY_READ`, through the Insights detail read model only; aiview masked; no separate route or export** | A new action limited to security and onboarding admins: extra action row and role work, no privacy gain because no sample holds an identity |
-| 4 | Is sampling switched on at deploy or by the Product Owner? | **Off at deploy; the Product Owner switches it on**, which starts the one-month clock deliberately | On at deploy: the month starts at once; a sizing surprise is then discovered in production |
-| 5 | Are rule keys stored as a digest? | **Yes**: SHA-256 of the history key, because a name-based key contains rule text | Store the history key as is: simpler join, but sample columns would carry rule names (CS-3 fails) |
-| 6 | May Palo Alto reach `SUPPORTED` on "no reset observed", with Check Point staying `INDICATED` until a measurement record exists? | **Yes, with the fixed caveat that an unobserved reset is possible** | Both vendors stay `INDICATED` until a measurement per vendor: safer, but the samples then never raise a grade |
-| 7 | Store `first_hit` (both vendors) and `modifiedAt` (Palo Alto lane) as extra sample columns? | **`first_hit` yes; `modifiedAt` decided with question 2.** They are the only signals that expose a reset hidden by growth | Neither: smaller rows, but a reset followed by growth past the old value is invisible |
-| 8 | Window gap limit (`MAX_GAP`)? | **72 hours**, an unmeasured starting value; reset after the measuring month | A multiple of the measured cadence; 24 hours breaks windows on every missed collection |
-| 9 | Foreign key from the collection table to `policy_snapshot`? | **None** (an append-only table must not block deleting a policy; rows expire by retention) | `ON DELETE CASCADE` needs the delete trigger to admit cascades, which weakens the append-only check |
-| 10 | Daily cap of 24 `SAMPLED` collections per policy? | **Yes**, as a storage guard; PO Q4 says "at each collection" and the cap only bites after repeated manual collections | No cap: strictly every collection, with unbounded growth under repeated manual runs |
-| 11 | Thin old samples (for example keep one a day after 30 days) to cut storage? | **No for now**: keep every sample, measure the first month, then decide with real numbers | Thinning from the start: about 4 times less after 30 days, but loses the exact collection times a reset marker uses |
-| 12 | A partial Palo Alto collection (one HA member silent): drop that rule's rows for the collection? | **Yes** (all targets or none per rule), as `PolicyHitCounts.aggregate` already refuses a partial sum | Keep the answered members' rows: more evidence, but per-member windows then diverge and the rule grade needs a rule per member |
+| 1 | How long are samples kept? | **120 days** default (`ui2.policy-insights.counter-samples.retention-days=120`), configurable setting | Check Point keeps hit data 3 months by default (research 3.1), so product samples are the only way to observe a zero-hit window longer than a 3-month management retention. First prune runs on day 121 after the measuring month and D1's retention read (`CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md`), allowing adjustment (e.g. to >= 180 days) before any row is pruned |
+| 2 | Do Palo Alto samples start together with Check Point? | **No: Check Point first** | `target_ref` is already in `policy_counter_sample`, so Palo Alto joins in a small second lane with no schema migration |
+| 3 | Who may read samples? | **`POLICY_READ`, through the Insights detail read model only; aiview masked; no separate route or export** | Closed allowlist projection for `replay_viewer` (`aiview`); never exposes `rule_key`, `target_ref` or raw `policy_id` |
+| 4 | Is sampling switched on at deploy or by the Product Owner? | **Off at deploy (`enabled=false`); the Product Owner switches it on** | Starts the one-month measurement clock deliberately after deploy verification |
+| 5 | Are rule keys stored as a digest? | **Yes**: SHA-256 (`BYTEA`, 32 bytes) of the UTF-8 bytes of `fn_policy_history_rules`'s key | Byte-exact representation-only digest; no case/whitespace/numeric normalization; zero rule text in sample columns (`CS-3`, `CS-4`) |
+| 6 | May Palo Alto reach `SUPPORTED` on "no reset observed", with Check Point staying `INDICATED` until a measurement record exists? | **Yes, with Check Point marker/window wording corrected to retention-period total (never `"no reset observed"`)** | **Corrected by research §4.2:** Check Point stays `INDICATED` not only because cluster/member aggregation is `UNKNOWN` (2.1, 2.5), but also because `hits.value` is a management retention-period total (3.1, 3.2), making `"no reset observed"` the wrong vocabulary for Check Point. Palo Alto (later lane) may reach `SUPPORTED` on `"no reset observed"` with the fixed unobserved-reset caveat |
+| 7 | Store `first_hit` (both vendors) and `modifiedAt` (Palo Alto lane) as extra sample columns? | **Store `first_hit` (`TIMESTAMPTZ`) now; `FIRST_HIT_FORWARD` is NOT a Check Point reset signal; `modifiedAt` deferred with Q2** | **Corrected by research §4.2:** Check Point `first-date` semantics are `UNKNOWN` (3.5) and `first-date` advances as older hits age out of retention (3.2). Storing `first_hit` preserves cheap evidence and exposes Palo Alto resets hidden by regrowth, while on Check Point `FIRST_HIT_FORWARD` is never treated, worded or counted as a reset |
+| 8 | Window gap limit (`MAX_GAP`)? | **72 hours starting setting, measured and calibrated in the first sampling month** | **Informed by research §4.2:** Check Point gateway-to-management hit-count push cadence is `UNKNOWN` in vendor docs (1.7), so 72 hours is a configurable starting value calibrated from the first month's real samples |
+| 9 | Foreign key from the collection table to `policy_snapshot`? | **None** | An append-only table must never block `policy_snapshot` replacement or deletion; orphaned rows expire by retention |
+| 10 | Daily cap of 24 `SAMPLED` collections per policy? | **Yes** (`NOT_SAMPLED`, `reason = 'DAILY_CAP'` from the 25th collection in a UTC day) | **Informed by research §4.2:** with an unknown management update cadence (1.7), sub-hourly repeats may re-read identical management totals; the cap protects storage against repeated manual runs |
+| 11 | Thin old samples (for example keep one a day after 30 days) to cut storage? | **No for now** | Keep every sampled collection during the first month, then revisit only with measured row counts |
+| 12 | A partial Palo Alto collection (one HA member silent): drop that rule's rows for the collection? | **Yes** (all expected targets or none per rule, matching `PolicyHitCounts.aggregate`) | **Not applicable to Check Point** (research 4.4: `HitsReply` carries no per-target breakdown; a non-reporting gateway lowers the management total silently, covered by the D2 caveat) |

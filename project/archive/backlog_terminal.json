@@ -657,6 +657,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md section 4 step S3 and section 6 D3",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p3_counter_samples_contract_review",
+      "category": "policy",
+      "title": "Policy Insights P3 counter-sample storage contract: DRAFT -- DO NOT FREEZE, 12 PO questions open; no migration or code authorized",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md",
+      "note": ""
     }
   ]
 }

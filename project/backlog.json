@@ -214,7 +214,7 @@
       "id": "policy_insights_p2",
       "title": "Policy Insights phase P2: G1 engine, union cover (I3), partial shadow (I4), safe reorder (I5, I7) and reorder-only proposal; Check Point then Palo Alto",
       "status": "in_progress",
-      "target": "I1-I7 engines, proposal route fd923900, Palo Alto engines a9d144ed, I5 merges in proposals b37c1119, proposal panel cd90f522, Check Point time-object join 012c3cd1, Palo Alto differential and scale tests b911aa07, Palo Alto /insights list and detail 94e11e87 (service side; frontend wording open); automated only"
+      "target": ""
     },
     {
       "id": "nspm_wave1_acceptance",
@@ -703,15 +703,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_p3_counter_samples_contract_review",
-      "category": "policy",
-      "title": "Policy Insights P3 counter-sample storage contract: DRAFT -- DO NOT FREEZE, 12 PO questions open; no migration or code authorized",
-      "status": "planned",
-      "priority": "P2",
-      "target": "docs/design/POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md",
-      "note": ""
-    },
-    {
       "id": "policy_change_event_trigger",
       "category": "policy",
       "title": "Policy change event trigger: collect a policy minutes after a policy-installed syslog event (DRAFT design, PO questions open)",
@@ -1069,6 +1060,33 @@
       "status": "planned",
       "priority": "P1",
       "target": "PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md P3",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__s7_sampling_build",
+      "category": "policy",
+      "title": "S7: CP counter-samples storage and sampling (off at deploy)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__cp_retention_read_measurement",
+      "category": "policy",
+      "title": "S7: CP retention read measurement (waiting PO gate)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p3__i10_cp_caveat_ui",
+      "category": "policy",
+      "title": "S7: CP Unused (I10) silent-zero and retention caveats UI",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
       "note": ""
     }
   ]
