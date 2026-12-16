@@ -74,6 +74,11 @@ public final class PanoramaConfigLogReader {
     static final int SEED_ENTRIES = 100;
     /** P-2: entries per forward page, within the 1 to 5000 of the approved text. */
     static final int PAGE_SIZE = 1000;
+    /**
+     * The backfill's page bound per job (PROPOSED in the gate amendment of design section 14; the approved row allows
+     * {@value PolicyCompletenessGates#PAN_LOG_MAX_PAGES} per job window): 40 pages of {@value #PAGE_SIZE} entries.
+     */
+    static final int BACKFILL_MAX_PAGES = 40;
     private static final String DOMAIN_ADMIN = "policy-change-admin-v1";
     private static final String DOMAIN_PATH = "policy-change-path-v1";
     private static final DateTimeFormatter PAN_TIME = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
@@ -172,45 +177,10 @@ public final class PanoramaConfigLogReader {
             fresh.addAll(page);
             if (!page.isEmpty()) newCursor = Optional.of(cursorAt(page));
         } else {
-            String cursorTime = stored.get().lastReceiveTime();
-            TreeSet<String> boundary = new TreeSet<>(SEQNO_ORDER);
-            boundary.addAll(stored.get().boundarySeqnos());
-            for (int pageNo = 1; pageNo <= PolicyCompletenessGates.PAN_LOG_MAX_PAGES; pageNo++) {
-                if (!PolicyCompletenessGates.PAN_TIMESTAMP.matcher(cursorTime).matches()) throw new Unknown("CURSOR_SHAPE_INVALID");
-                Map<String, String> params = new LinkedHashMap<>();
-                params.put("log-type", "config");
-                params.put("nlogs", String.valueOf(PAGE_SIZE));
-                params.put("dir", "forward");
-                params.put("query", "(receive_time geq '" + cursorTime + "')");
-                List<PanLogPage.Entry> raw = fetch(PolicyCompletenessGates.P2_CONFIG_LOG_ENQUEUE, params, target, key, lease, bytes, latency, pages);
-                // "geq <cursor>" never answers an older entry. If it does the query was not honoured (dir=forward and the
-                // query syntax are vendor semantics not yet proven on Panorama): UNKNOWN, cursor unchanged.
-                for (PanLogPage.Entry e : raw) if (e.receiveTime().compareTo(cursorTime) < 0) throw new Unknown("QUERY_NOT_HONORED");
-                String newest = raw.stream().map(PanLogPage.Entry::receiveTime).max(String::compareTo).orElse(cursorTime);
-                final String boundaryTime = cursorTime;
-                final TreeSet<String> seen = boundary;
-                for (PanLogPage.Entry e : raw) if (!(e.receiveTime().equals(boundaryTime) && seen.contains(e.seqno()))) fresh.add(e);
-                TreeSet<String> atNewest = new TreeSet<>(SEQNO_ORDER);
-                for (PanLogPage.Entry e : raw) if (e.receiveTime().equals(newest)) atNewest.add(e.seqno());
-                if (newest.equals(cursorTime)) atNewest.addAll(boundary);
-                boolean full = raw.size() >= PAGE_SIZE;
-                if (full && newest.equals(cursorTime)) {
-                    // More than a page inside one second: paging cannot advance. Step over that second (the loss is not
-                    // measured here; the run is reported BACKLOG so it is visible, never silently complete).
-                    cursorTime = plusOneSecond(cursorTime);
-                    boundary = new TreeSet<>(SEQNO_ORDER);
-                    newCursor = Optional.of(new Cursor(cursorTime, List.of()));
-                    backlog = true;
-                    break;
-                }
-                if (!newest.equals(cursorTime) || !atNewest.equals(boundary)) {
-                    cursorTime = newest;
-                    boundary = atNewest;
-                    newCursor = Optional.of(new Cursor(cursorTime, new ArrayList<>(boundary)));
-                }
-                if (!full) break;
-                if (pageNo == PolicyCompletenessGates.PAN_LOG_MAX_PAGES) backlog = true;
-            }
+            Forward forward = forward(stored.get().lastReceiveTime(), stored.get().boundarySeqnos(), PolicyCompletenessGates.PAN_LOG_MAX_PAGES,
+                    fresh::addAll, target, key, lease, bytes, latency, pages);
+            newCursor = forward.cursor();
+            backlog = forward.backlog();
         }
         fresh.sort(Comparator.comparing(PanLogPage.Entry::receiveTime).thenComparing(PanLogPage.Entry::seqno, SEQNO_ORDER));
         List<Evidence> rows = new ArrayList<>();
@@ -224,6 +194,116 @@ public final class PanoramaConfigLogReader {
         }
         String outcome = backlog ? "BACKLOG" : fresh.isEmpty() ? "NO_NEW_DATA" : "COLLECTED";
         return new Result(outcome, null, pages[0], fresh.size(), storedRows, bytes[0], latency[0], PanConfigLogShapes.of(fresh));
+    }
+
+    /** @param cursor the new cursor when the read moved it; @param backlog more entries remain than the page bound allowed */
+    private record Forward(Optional<Cursor> cursor, boolean backlog) {}
+
+    /**
+     * The forward pages of P-2 from {@code startTime} (the stored cursor, or the backfill start): at most {@code maxPages}
+     * pages of {@value #PAGE_SIZE}, each handed to {@code sink} (without the entries already stored at the boundary second)
+     * as soon as it is read, so a long read never holds more than one page of raw entries.
+     */
+    private Forward forward(String startTime, List<String> startBoundary, int maxPages, java.util.function.Consumer<List<PanLogPage.Entry>> sink,
+            ApiTarget target, String key, BooleanSupplier lease, long[] bytes, long[] latency, int[] pages) throws InterruptedException {
+        String cursorTime = startTime;
+        TreeSet<String> boundary = new TreeSet<>(SEQNO_ORDER);
+        boundary.addAll(startBoundary);
+        Optional<Cursor> newCursor = Optional.empty();
+        boolean backlog = false;
+        for (int pageNo = 1; pageNo <= maxPages; pageNo++) {
+            if (!PolicyCompletenessGates.PAN_TIMESTAMP.matcher(cursorTime).matches()) throw new Unknown("CURSOR_SHAPE_INVALID");
+            Map<String, String> params = new LinkedHashMap<>();
+            params.put("log-type", "config");
+            params.put("nlogs", String.valueOf(PAGE_SIZE));
+            params.put("dir", "forward");
+            params.put("query", "(receive_time geq '" + cursorTime + "')");
+            List<PanLogPage.Entry> raw = fetch(PolicyCompletenessGates.P2_CONFIG_LOG_ENQUEUE, params, target, key, lease, bytes, latency, pages);
+            // "geq <cursor>" never answers an older entry. If it does the query was not honoured (dir=forward and the
+            // query syntax are vendor semantics not yet proven on Panorama): UNKNOWN, cursor unchanged.
+            for (PanLogPage.Entry e : raw) if (e.receiveTime().compareTo(cursorTime) < 0) throw new Unknown("QUERY_NOT_HONORED");
+            String newest = raw.stream().map(PanLogPage.Entry::receiveTime).max(String::compareTo).orElse(cursorTime);
+            final String boundaryTime = cursorTime;
+            final TreeSet<String> seen = boundary;
+            List<PanLogPage.Entry> pageFresh = new ArrayList<>();
+            for (PanLogPage.Entry e : raw) if (!(e.receiveTime().equals(boundaryTime) && seen.contains(e.seqno()))) pageFresh.add(e);
+            sink.accept(pageFresh);
+            TreeSet<String> atNewest = new TreeSet<>(SEQNO_ORDER);
+            for (PanLogPage.Entry e : raw) if (e.receiveTime().equals(newest)) atNewest.add(e.seqno());
+            if (newest.equals(cursorTime)) atNewest.addAll(boundary);
+            boolean full = raw.size() >= PAGE_SIZE;
+            if (full && newest.equals(cursorTime)) {
+                // More than a page inside one second: paging cannot advance. Step over that second (the loss is not
+                // measured here; the run is reported BACKLOG so it is visible, never silently complete).
+                cursorTime = plusOneSecond(cursorTime);
+                boundary = new TreeSet<>(SEQNO_ORDER);
+                newCursor = Optional.of(new Cursor(cursorTime, List.of()));
+                backlog = true;
+                break;
+            }
+            if (!newest.equals(cursorTime) || !atNewest.equals(boundary)) {
+                cursorTime = newest;
+                boundary = atNewest;
+                newCursor = Optional.of(new Cursor(cursorTime, new ArrayList<>(boundary)));
+            }
+            if (!full) break;
+            if (pageNo == maxPages) backlog = true;
+        }
+        return new Forward(newCursor, backlog);
+    }
+
+    /**
+     * The one-time backfill (PO 2026-12-16; design section 14): the config log read again from {@code sinceDeviceTime}, with the
+     * same P-2/P-4 query shape, session, redaction and page size as {@link #read}, so the entries stored before the rule
+     * reference could be derived (the path of an edit names a field of the rule) are completed in place. Never automatic: a
+     * security administrator starts it as its own policy job, and it reads nothing unless the setting
+     * {@value PolicyCompletenessSettings#PAN_CONFIG_LOG_BACKFILL_ENV} approves it (it stays off until the Product Owner approves
+     * the gate amendment). It stores through {@link PolicyChangeEvidenceRepository#saveBackfill} and never moves the cursor.
+     *
+     * @param sinceDeviceTime {@code yyyy/MM/dd HH:mm:ss}, device-local, the first second to read
+     * @return OFF when the backfill is not approved for this source; otherwise like {@link #read}, {@code stored} counting the
+     *         rows inserted or completed
+     */
+    public Result backfill(String sourceId, String jobId, Instant jobStart, ApiTarget target, char[] key, BooleanSupplier lease,
+            String sinceDeviceTime) {
+        if (!settings.panConfigLogTargets(sourceId)) return Result.off();
+        if (!settings.panConfigLogBackfillApproved()) return new Result("OFF", "BACKFILL_NOT_APPROVED", 0, 0, 0, 0, 0, PanConfigLogShapes.Counts.NONE);
+        if (!windows.isOpen(jobStart)) return Result.unknown("OUTSIDE_JOB_WINDOW", 0, 0, 0);
+        if (!PolicyCompletenessGates.panConfigLogEnabled(gates)) return Result.unknown("POLICY_GATE_UNAVAILABLE", 0, 0, 0);
+        if (sinceDeviceTime == null || !PolicyCompletenessGates.PAN_TIMESTAMP.matcher(sinceDeviceTime).matches())
+            return Result.unknown("CURSOR_SHAPE_INVALID", 0, 0, 0);
+        long[] bytes = {0};
+        long[] latency = {0};
+        int[] pages = {0};
+        int[] counted = {0, 0, 0};
+        String[] oldest = {null};
+        try {
+            Forward forward = forward(sinceDeviceTime, List.of(), BACKFILL_MAX_PAGES, page -> {
+                List<Evidence> rows = new ArrayList<>();
+                for (PanLogPage.Entry entry : page) rows.add(evidenceOf(sourceId, entry));
+                counted[2] += (int) rows.stream().filter(r -> r.ruleRefHmac() != null).count();
+                try {
+                    counted[1] += evidence.saveBackfill(sourceId, jobId, rows);
+                } catch (RuntimeException notStored) {
+                    com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(notStored);
+                    throw new Unknown("EVIDENCE_NOT_STORED");
+                }
+                counted[0] += page.size();
+                for (PanLogPage.Entry entry : page) if (oldest[0] == null || entry.receiveTime().compareTo(oldest[0]) < 0) oldest[0] = entry.receiveTime();
+            }, target, new String(key), lease, bytes, latency, pages);
+            Result result = new Result(forward.backlog() ? "BACKLOG" : counted[0] == 0 ? "NO_NEW_DATA" : "COLLECTED", null, pages[0], counted[0],
+                    counted[1], bytes[0], latency[0], PanConfigLogShapes.Counts.NONE);
+            JobTranscriptScope.add("job", "note", "PAN_CONFIG_LOG_BACKFILL " + result.note() + " withRuleRef=" + counted[2]
+                    + (oldest[0] == null ? "" : " oldestEntryDate=" + oldest[0].substring(0, 10)));
+            return result;
+        } catch (Unknown unknown) {
+            Result result = Result.unknown(unknown.code, pages[0], bytes[0], latency[0]);
+            JobTranscriptScope.add("job", "note", "PAN_CONFIG_LOG_BACKFILL " + result.note());
+            return result;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return Result.unknown("INTERRUPTED", pages[0], bytes[0], latency[0]);
+        }
     }
 
     /** One page: enqueue (P-3 or P-2), bounded poll to FIN (P-4), parse. */

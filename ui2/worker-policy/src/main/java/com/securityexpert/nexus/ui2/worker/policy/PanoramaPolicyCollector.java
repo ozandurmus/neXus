@@ -329,6 +329,63 @@ public final class PanoramaPolicyCollector {
         }
     }
 
+    /**
+     * The one-time config-log backfill (PO 2026-12-16): the same session as a policy read (own API key, serial calls), but no
+     * policy is collected. It re-reads the config log from the first unresolved history row (minus the join's edit lookback)
+     * through {@link com.securityexpert.nexus.ui2.worker.diagnostic.PanoramaConfigLogReader#backfill}, then re-evaluates the
+     * history rows whose link is {@code UNKNOWN / NO_ENTRY}. Nothing is read unless the setting names this Panorama and approves
+     * the backfill.
+     *
+     * @return empty on success, otherwise a fixed failure code (never a name)
+     */
+    public String backfillConfigLog(DiscoveryRun run, PolicyCollectionRepository.Request scope, BooleanSupplier lease) {
+        PolicyCollectionTrace.step("PANORAMA_TARGET", scope.sourceId());
+        if (!"palo_alto".equals(run.vendor()) || run.managementAddress() == null || run.managementAddress().isBlank())
+            throw PolicyCollectionTrace.failure("PANORAMA_TARGET_NOT_FOUND");
+        if (configLog == null || actorResolver == null || !completeness.panConfigLogTargets(scope.sourceId())) return "CONFIG_LOG_BACKFILL_NOT_ENABLED";
+        if (!completeness.panConfigLogBackfillApproved()) return "CONFIG_LOG_BACKFILL_NOT_APPROVED";
+        var start = actorResolver.backfillStart(scope.sourceId());
+        if (start.isEmpty()) {
+            com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", "PAN_CONFIG_LOG_BACKFILL outcome=NOTHING_TO_RESOLVE");
+            return "";
+        }
+        PanPolicyGates.requireAll(gates);
+        com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
+        if (!lease.getAsBoolean()) throw PolicyCollectionTrace.failure("LEASE_LOST");
+        PolicyCollectionTrace.step("credential resolution", scope.sourceId());
+        com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMaterial credential;
+        try { credential = credentials.resolve(run.credentialReferenceId()); }
+        catch (RuntimeException unavailable) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable); throw PolicyCollectionTrace.failure("CREDENTIAL_UNRESOLVABLE"); }
+        if (credential == null) throw PolicyCollectionTrace.failure("CREDENTIAL_UNUSABLE");
+        if (credential.username() == null || credential.username().isBlank() || credential.password() == null) {
+            if (credential.password() != null) Arrays.fill(credential.password(), '\0');
+            throw PolicyCollectionTrace.failure("CREDENTIAL_UNUSABLE");
+        }
+        char[] key = null;
+        var timer = Executors.newSingleThreadScheduledExecutor();
+        PolicyCollectionTrace.timeout(TIMEOUT);
+        long deadline = clock.getAsLong() + jobTimeout.toNanos();
+        long[] bytes = {0};
+        ApiTarget target = new ApiTarget(scope.sourceId(), run.managementAddress());
+        try {
+            Element auth = read(target, PanoramaApiRoutes.keyGeneration(credential.username(), credential.password()), timer, deadline, bytes);
+            String token = PolicyXml.firstRelativeText(auth, "result/key").orElseThrow(() -> PolicyCollectionTrace.failure("AUTHENTICATION_FAILURE"));
+            if (token.isBlank()) throw PolicyCollectionTrace.failure("AUTHENTICATION_FAILURE");
+            key = token.toCharArray();
+            var read = configLog.backfill(scope.sourceId(), scope.jobId(), windows.now(), target, key, lease, start.get().logFrom());
+            if (!"COLLECTED".equals(read.outcome()) && !"NO_NEW_DATA".equals(read.outcome()))
+                return "CONFIG_LOG_BACKFILL_" + (read.reason() == null ? read.outcome() : read.reason());
+            var result = actorResolver.backfill(scope.sourceId(), scope.jobId(), java.time.Instant.now(), start.get().rowsFrom());
+            com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", result.note());
+            return "";
+        } finally {
+            timer.shutdownNow();
+            if (key != null) Arrays.fill(key, '\0');
+            Arrays.fill(credential.password(), '\0');
+        }
+    }
+
     /** The group names from the top group down to {@code name} (the chain without Shared), or null when it is too deep or cyclic. */
     private static List<String> lineage(Map<String, String> parents, String name) {
         List<String> chain = new ArrayList<>();

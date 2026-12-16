@@ -71,16 +71,38 @@ public class PolicyChangeActorRepository {
      * still pending a Submitted commit's outcome; newest first, so rows deferred for missing evidence cannot starve newer ones.
      */
     public List<Pending> pending(String sourceId, Instant since, int limit) {
+        return pending(sourceId, since, limit, false, Long.MAX_VALUE);
+    }
+
+    /**
+     * As {@link #pending(String, Instant, int)}; with {@code reevaluate} the rows whose link is {@code UNKNOWN / NO_ENTRY} are
+     * returned too (the one-time backfill, after the config log was read again), and only rows with a revision id below
+     * {@code beforeRevisionId} so a caller can page through them without meeting a row that stays UNKNOWN twice. A
+     * {@code MATCHED} or {@code AMBIGUOUS} link is never returned (apart from the pending-outcome kind).
+     */
+    public List<Pending> pending(String sourceId, Instant since, int limit, boolean reevaluate, long beforeRevisionId) {
         return tx.inTransaction(db -> db.fetch("select h.revision_id, h.policy_id, h.rule_key, h.change_type, h.collected_at, "
             + "s.metadata->>'containerId' as container, case when h.change_type = 'removed' then h.changes::text end as removed_changes "
             + "from policy_rule_history h join policy_snapshot s on s.policy_id = h.policy_id "
             + "left join policy_change_actor_link l on l.revision_id = h.revision_id "
-            + "where s.metadata->>'sourceId' = {0} and (l.revision_id is null or (l.state = 'MATCHED' and l.candidate_names->>0 like 'submitted by %, outcome pending')) "
-            + "and not h.initial_capture and h.collected_at >= {1}::timestamptz order by h.revision_id desc limit {2}",
-            sourceId, since.toString(), limit)
+            + "where s.metadata->>'sourceId' = {0} and (l.revision_id is null or (l.state = 'MATCHED' and l.candidate_names->>0 like 'submitted by %, outcome pending') "
+            + "or ({4} and l.state = 'UNKNOWN' and l.reason = 'NO_ENTRY')) "
+            + "and not h.initial_capture and h.collected_at >= {1}::timestamptz and h.revision_id < {3} order by h.revision_id desc limit {2}",
+            sourceId, since.toString(), limit, beforeRevisionId, reevaluate)
             .map(r -> new Pending(r.get("revision_id", Long.class), r.get("policy_id", String.class), r.get("rule_key", String.class),
                 r.get("change_type", String.class), r.get("collected_at", java.time.OffsetDateTime.class).toInstant(),
                 r.get("container", String.class), r.get("removed_changes", String.class))));
+    }
+
+    /**
+     * Collection time of the oldest non-initial history row of the source that has no final answer: no link, or an
+     * {@code UNKNOWN / NO_ENTRY} link. Where the one-time backfill starts reading the config log again.
+     */
+    public Optional<Instant> firstUnresolved(String sourceId) {
+        return tx.inTransaction(db -> db.fetch("select min(h.collected_at) as t from policy_rule_history h "
+            + "join policy_snapshot s on s.policy_id = h.policy_id left join policy_change_actor_link l on l.revision_id = h.revision_id "
+            + "where s.metadata->>'sourceId' = {0} and not h.initial_capture and (l.revision_id is null or (l.state = 'UNKNOWN' and l.reason = 'NO_ENTRY'))",
+            sourceId).stream().findFirst().map(r -> r.get("t", java.time.OffsetDateTime.class)).map(java.time.OffsetDateTime::toInstant));
     }
 
     /** Rule identities for rule keys in the policy's current snapshot (added and modified rules are there; removed ones are not). */
@@ -157,7 +179,10 @@ public class PolicyChangeActorRepository {
         return links(List.of(revisionId)).getOrDefault(revisionId, new Link(revisionId, UNKNOWN, "NOT_LINKED", List.of())).names();
     }
 
-    /** Stores the results; a history row with a final link keeps its link, while a pending-outcome link is updated once the outcome arrives. */
+    /**
+     * Stores the results; a history row with a final MATCHED or AMBIGUOUS link keeps its link, while a pending-outcome link is
+     * updated once the outcome arrives and an {@code UNKNOWN / NO_ENTRY} link may be re-evaluated (the backfill, after the log was read again).
+     */
     public int saveLinks(String jobId, List<Link> links) {
         return tx.inTransaction(db -> {
             int stored = 0;
@@ -166,7 +191,8 @@ public class PolicyChangeActorRepository {
                     + "values ({0},{1},{2},{3},{4}::jsonb,{5}) on conflict (revision_id) do update set "
                     + "state = excluded.state, reason = excluded.reason, admin_count = excluded.admin_count, "
                     + "candidate_names = excluded.candidate_names, resolved_job_id = excluded.resolved_job_id, resolved_at = now() "
-                    + "where policy_change_actor_link.state = 'MATCHED' and policy_change_actor_link.candidate_names->>0 like 'submitted by %, outcome pending'",
+                    + "where (policy_change_actor_link.state = 'MATCHED' and policy_change_actor_link.candidate_names->>0 like 'submitted by %, outcome pending') "
+                    + "or (policy_change_actor_link.state = 'UNKNOWN' and policy_change_actor_link.reason = 'NO_ENTRY')",
                     l.revisionId(), l.state(), l.reason(), l.names().size(), json(l.names()), jobId);
             return stored;
         });

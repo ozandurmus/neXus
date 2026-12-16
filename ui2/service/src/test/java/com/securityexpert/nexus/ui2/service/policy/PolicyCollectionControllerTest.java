@@ -70,4 +70,14 @@ class PolicyCollectionControllerTest {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("INVALID_COLLECTION_MODE"));
         verifyNoInteractions(collections);
     }
+    @Test void theOneTimeConfigLogBackfillIsNeverStartableByAReplayViewer() throws Exception {
+        var collections = mock(PolicyCollectionService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new PolicyCollectionController(collections, mock(RbacEvaluator.class))).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v2/policy/sources/source-1/collect")
+            .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"mode\":\"CONFIG_LOG_BACKFILL\"}")
+            .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor")
+            .requestAttr(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").value("CONFIG_LOG_BACKFILL_SECURITY_ADMIN_ONLY"));
+        verifyNoInteractions(collections);
+    }
 }

@@ -142,6 +142,19 @@ public final class PolicyCollectionJobExecutor {
         var observations = new PolicyObservations();
         java.time.Instant jobStart = completeness == null ? java.time.Instant.now() : completeness.now();
         java.util.function.BooleanSupplier lease = () -> leases.heartbeat(jobId, epoch, Duration.ofMinutes(10));
+        if (request.get().mode() == PolicyCollectionRepository.Mode.CONFIG_LOG_BACKFILL) {
+            // The one-time config-log backfill (PO 2026-12-16): not a collection, no snapshot, no revision rows.
+            try {
+                String reason = !"palo_alto".equals(run.get().vendor()) ? "CONFIG_LOG_BACKFILL_NOT_PALO_ALTO"
+                    : panorama.backfillConfigLog(run.get(), request.get().withLease(epoch), lease);
+                return finish(jobId, epoch, attempt, null, reason, !reason.isEmpty());
+            } catch (Exception incomplete) {
+                com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(incomplete);
+                String reason = PolicyCollectionTrace.reason(incomplete);
+                if (reason.endsWith(": LEASE_LOST")) return new JobOutcome.ZombieStopped();
+                return finish(jobId, epoch, attempt, null, reason, true);
+            }
+        }
         PolicySnapshotRepository.Stored[] latest = {null};
         // Rule-complete snapshots that dropped sharply against the stored one wait for the run's change evidence.
         Map<String, Held> held = new LinkedHashMap<>();

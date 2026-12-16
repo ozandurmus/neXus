@@ -331,4 +331,107 @@ class PanoramaConfigLogReaderTest {
         assertNull(PanoramaConfigLogReader.containerRef(SOURCE, ""));
         assertNull(PanoramaConfigLogReader.containerRef(SOURCE, "/device-group/entry[@name='<redacted>']"));
     }
+
+    // ---- root cause of 2026-12-16: a config-log edit names a FIELD of the rule, never the rule entry itself -----------------
+
+    private static final String DG_PATH = "/config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name='Synthetic DG']";
+
+    @Test void everyPanoramaRulePathShapeGivesTheRuleReferenceAndTheAdministratorTheHistorySideComputes() {
+        record Case(String path, String section, String scope) {}
+        List<Case> cases = List.of(
+                new Case(DG_PATH + "/pre-rulebase/security/rules/entry[@name='Rule 1']/source", "Pre rules", "Synthetic DG"),
+                new Case(DG_PATH + "/post-rulebase/security/rules/entry[@name='Rule 1']/action", "Post rules", "Synthetic DG"),
+                new Case(DG_PATH + "/pre-rulebase/nat/rules/entry[@name='Rule 1']/destination-translation", "Pre NAT rules", "Synthetic DG"),
+                new Case(DG_PATH + "/post-rulebase/nat/rules/entry[@name='Rule 1']", "Post NAT rules", "Synthetic DG"),
+                new Case("/config/shared/pre-rulebase/security/rules/entry[@name='Rule 1']/service/member[1]", "Pre rules", "Shared"),
+                new Case("/config/shared/post-rulebase/nat/rules/entry[@name=\"Rule 1\"]/description", "Post NAT rules", "Shared"));
+        List<String> entries = new ArrayList<>();
+        for (int i = 0; i < cases.size(); i++) entries.add(entry(ts(10 + i), String.valueOf(100 + i), "synthetic-admin", cases.get(i).path(), "edit"));
+        var rows = storedFor(entries, key());
+        for (int i = 0; i < cases.size(); i++) {
+            Evidence row = rows.get(i);
+            var expected = PanRuleRef.hmac(key(), PanRuleRef.fromSnapshot(cases.get(i).scope(), cases.get(i).section(), "Rule 1").orElseThrow());
+            assertEquals(expected, row.ruleRefHmac(), cases.get(i).section() + " " + cases.get(i).scope());
+            assertEquals("synthetic-admin", row.adminName());
+        }
+    }
+
+    // ---- the one-time backfill -----------------------------------------------------------------------------------------
+
+    private static final String SINCE = "2026/10/15 00:00:00";
+
+    private static PolicyCompletenessSettings approved() {
+        return new PolicyCompletenessSettings(Optional.of(SOURCE), Optional.empty(), Optional.empty(), true);
+    }
+
+    private PanoramaConfigLogReader.Result backfill(PanoramaConfigLogReader reader) {
+        return reader.backfill(SOURCE, "job-9", OPEN, target, "synthetic-key".toCharArray(), () -> true, SINCE);
+    }
+
+    @Test void theBackfillReadsNothingUnlessTheSettingApprovesItAndNamesThisSource() {
+        assertEquals("BACKFILL_NOT_APPROVED", backfill(reader(trial(), signed, OPEN, key())).reason());
+        assertEquals("OFF", backfill(reader(new PolicyCompletenessSettings(Optional.of("another-manager"), Optional.empty(), Optional.empty(), true),
+                signed, OPEN, key())).outcome());
+        assertEquals("OUTSIDE_JOB_WINDOW", reader(approved(), signed, CLOSED, key())
+                .backfill(SOURCE, "job-9", CLOSED, target, new char[0], () -> true, SINCE).reason());
+        assertEquals("CURSOR_SHAPE_INVALID", reader(approved(), signed, OPEN, key())
+                .backfill(SOURCE, "job-9", OPEN, target, new char[0], () -> true, "yesterday").reason());
+        verifyNoInteractions(transport, evidence);
+    }
+
+    @Test void theBackfillUsesTheApprovedQueryShapeCompletesStoredRowsAndNeverMovesTheCursor() {
+        answers.add(ENQUEUED);
+        answers.add(fin(List.of(
+                entry(ts(2), "12", "synthetic-admin", DG_PATH + "/pre-rulebase/security/rules/entry[@name='rule-alpha']/source", "edit"),
+                entry(ts(1), "11", "synthetic-admin", DG_PATH + "/pre-rulebase/security/rules/entry[@name='rule-alpha']", "commit"))));
+        when(evidence.saveBackfill(any(), any(), any())).thenReturn(2);
+        var result = backfill(reader(approved(), signed, OPEN, key()));
+        assertEquals("COLLECTED", result.outcome());
+        assertEquals(2, result.entries());
+        assertEquals(2, result.stored());
+        Map<String, String> query = sent.get(0);
+        assertEquals("forward", query.get("dir"));
+        assertEquals("1000", query.get("nlogs"), "the same page size as the incremental read");
+        assertEquals("(receive_time geq '" + SINCE + "')", query.get("query"));
+        @SuppressWarnings("unchecked") ArgumentCaptor<List<Evidence>> rows = ArgumentCaptor.forClass(List.class);
+        verify(evidence).saveBackfill(eq(SOURCE), eq("job-9"), rows.capture());
+        assertEquals("synthetic-admin", rows.getValue().get(0).adminName());
+        assertNotNull(rows.getValue().get(0).ruleRefHmac());
+        assertNull(rows.getValue().get(1).adminName(), "a commit never carries a name");
+        verify(evidence, never()).save(any(), any(), any(), any());
+        verify(evidence, never()).cursor(any());
+        verifyNoInteractions(policies);
+    }
+
+    @Test void theBackfillPagesWithinItsBoundAndSavesEachPageAsItIsRead() {
+        AtomicInteger page = new AtomicInteger();
+        doAnswer(call -> {
+            XmlApiSpec spec = call.getArgument(1);
+            sent.add(spec.formParams());
+            if (!"get".equals(spec.formParams().get("action"))) return new XmlApiResult.Completed(200, ENQUEUED);
+            int p = page.getAndIncrement();
+            List<String> entries = new ArrayList<>();
+            int n = p < 2 ? PanoramaConfigLogReader.PAGE_SIZE : 5;
+            for (int i = 0; i < n; i++) {
+                int at = 1 + p * PanoramaConfigLogReader.PAGE_SIZE + i;
+                entries.add(entry(ts(at), String.valueOf(at), "a", DG_PATH + "/pre-rulebase/security/rules/entry[@name='r']/source", "edit"));
+            }
+            return new XmlApiResult.Completed(200, fin(entries));
+        }).when(transport).xmlApiCall(any(), any(), any());
+        when(evidence.saveBackfill(any(), any(), any())).thenAnswer(call -> ((List<?>) call.getArgument(2)).size());
+        var result = backfill(reader(approved(), signed, OPEN, key()));
+        assertEquals("COLLECTED", result.outcome());
+        assertEquals(3, result.pages());
+        assertEquals(2 * PanoramaConfigLogReader.PAGE_SIZE + 5, result.stored());
+        verify(evidence, times(3)).saveBackfill(eq(SOURCE), eq("job-9"), any());
+        assertEquals("(receive_time geq '" + ts(PanoramaConfigLogReader.PAGE_SIZE) + "')", sent.stream()
+                .filter(m -> m.containsKey("query")).skip(1).findFirst().orElseThrow().get("query"), "the next page starts at the newest second read");
+    }
+
+    @Test void aBackfillQueryTheDeviceDidNotHonourStoresNothingMore() {
+        answers.add(ENQUEUED);
+        answers.add(fin(List.of(entry("2026/10/14 23:59:59", "2", "a", DG_PATH, "edit"))));
+        assertEquals("QUERY_NOT_HONORED", backfill(reader(approved(), signed, OPEN, key())).reason());
+        verify(evidence, never()).saveBackfill(any(), any(), any());
+    }
 }

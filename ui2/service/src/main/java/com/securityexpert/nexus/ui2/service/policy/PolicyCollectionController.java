@@ -39,6 +39,10 @@ public final class PolicyCollectionController {
         try {
             var mode = body.mode() == null ? com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository.Mode.CHANGED_ONLY
                 : com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository.Mode.valueOf(body.mode());
+            if (mode == com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository.Mode.CONFIG_LOG_BACKFILL
+                    && (PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)
+                        || rbac.evaluateAny(actor(request), Set.of(RoleToken.SECURITY_ADMIN), Instant.now()).outcome() != AuthzOutcome.PERMITTED))
+                return ResponseEntity.status(403).cacheControl(CacheControl.noStore()).body(Map.of("error", "CONFIG_LOG_BACKFILL_SECURITY_ADMIN_ONLY"));
             return collections.collect(id, body.domainRef() == null ? "" : body.domainRef(), actor(request), mode).<ResponseEntity<?>>map(job ->
                 ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(Map.of("jobId", job)))
                 .orElseGet(() -> ResponseEntity.status(409).cacheControl(CacheControl.noStore()).body(Map.of("error", "POLICY_SOURCE_BUSY_OR_INELIGIBLE")));
