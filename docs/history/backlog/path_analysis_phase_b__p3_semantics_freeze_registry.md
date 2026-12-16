@@ -3,3 +3,5 @@
 status: planned · target: PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md P3
 
 Done when: T1 vendor-semantics document FROZEN; topology-source registry merged with TS-1/TS-2 architecture tests green. Depends on P0 (P2 for ordering only).
+
+2026-12-16 P3 part 1 (DOCS): T1 vendor-semantics DRAFT written from official documentation only, no device or API contact: docs/design/TOPOLOGY_SOURCES_T1_VENDOR_SEMANTICS_DRAFT_2026_12_16.md (DRAFT - DO NOT FREEZE). Covers every field of TS reads F0-F7, N0-N11, A0-A15 with source, version range, path edge cases and grade; reports 6 official-source contradictions (CT-1..CT-6) and 7 proposed corrections to the TS design (R-1..R-7, e.g. EPG pcEnfPref default unenforced = intra-EPG isolation; disabled F5 VS winning precedence rejects; APIC 600 s session vs 15 min run ceiling). Next: PO answers Q-1..Q-8 and forwards the section 6 account request (F5 Auditor, Citrix read-only command policy, APIC read-all read privilege); T1 freezes after the T3 measurement answers M-F2, M-F3, M-C4, M-A3, M-A4.
