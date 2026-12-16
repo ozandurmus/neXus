@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-16T07:24:40Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-16T09:11:59Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -40,9 +40,12 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-16T07:24:40Z
 - P1/planned policy_collection_gaps__asa_fgt_schedule_build
 - P1/planned policy_collection_gaps__pre12_counts
 - P1/planned policy_collection_gaps__pre12_widen_po
+- P1/planned policy_insights_p3__cp_retention_read_measurement
+- P1/planned policy_insights_p3__i10_cp_caveat_ui
 - P1/planned policy_insights_p3__s4_count_storage_build
 - P1/planned policy_insights_p3__s5_fleet_insights_overview
 - P1/planned policy_insights_p3__s6_package_trend
+- P1/planned policy_insights_p3__s7_sampling_build
 - P1/planned recertification_council
 - P1/planned recertification_council__convene
 - P1/planned rule_recertification_campaigns__bank_q6_q16
@@ -86,7 +89,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-16T07:24:40Z
 - P2/planned path_analysis_phase_b
 - P2/planned platform_backup_step1_host_roll
 - P2/planned policy_gaps_engine_attribution_harness_run
-- P2/planned policy_insights_p3_counter_samples_contract_review
 - P2/planned policy_install_p2_p4
 - P2/planned product_rename_identity
 - P2/planned reports_r2

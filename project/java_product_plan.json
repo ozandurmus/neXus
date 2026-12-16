@@ -836,7 +836,10 @@
     "security_review_1215__aiview_masking_catch": "java_debt",
     "path_analysis_phase_b__p1_tufin_oracle_access": "java_feature",
     "path_analysis_phase_b__p2_baseline_measurement": "java_feature",
-    "path_analysis_phase_b__p3_semantics_freeze_registry": "java_feature"
+    "path_analysis_phase_b__p3_semantics_freeze_registry": "java_feature",
+    "policy_insights_p3__s7_sampling_build": "java_feature",
+    "policy_insights_p3__cp_retention_read_measurement": "java_feature",
+    "policy_insights_p3__i10_cp_caveat_ui": "java_feature"
   },
   "converted_lessons": [
     {
