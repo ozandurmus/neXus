@@ -169,6 +169,12 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("actor_reason", "ChangeEvent closed attribution-reason vocabulary"),
             Map.entry("actor_state", "ChangeEvent closed attribution-state vocabulary"),
             Map.entry("actorName", "PolicyPrivacy tokenises it through maskPolicyName"),
+            // Policy Change Investigation (reviewed 2026-12-16): its body is self-projected by the closed
+            // PolicyChangeInvestigationPrivacy table and passed through by the advice; administrator values are shown to aiview
+            // by PO decision PCI-Q2 (PO_DECISION_RECORD_2026_12_16_POLICY_CHANGE_INVESTIGATION.md), never ambiguous candidates
+            Map.entry("actorPicker", "PolicyChangeInvestigationPrivacy: attributed administrator values shown to aiview by PO decision PCI-Q2, plus a count"),
+            Map.entry("actors", "PolicyChangeInvestigationPrivacy: the exact selected administrator values, shown to aiview by PO decision PCI-Q2"),
+            Map.entry("selectedActors", "PolicyChangeInvestigationPrivacy: a count of the selected administrator values"),
             Map.entry("actor_fingerprint", "audit log and notification text only (security_admin)"),
             Map.entry("asa_show_failover_this_host", "diagnostic catalogue title, not data"),
             Map.entry("changedBy", "security_admin screens only"),

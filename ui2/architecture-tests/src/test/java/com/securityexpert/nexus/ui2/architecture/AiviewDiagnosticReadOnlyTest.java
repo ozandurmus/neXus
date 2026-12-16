@@ -97,7 +97,10 @@ class AiviewDiagnosticReadOnlyTest {
                 ActionRegistry.JOB_LOG_READ, ActionRegistry.NOTIFICATIONS_READ, ActionRegistry.SCHEDULED_JOBS_READ,
                 ActionRegistry.SYSTEM_STATUS_READ,
                 // ... and the two the matrix gives aiview: the global search (all modules, masked) and the masked target summary
-                ActionRegistry.GLOBAL_SEARCH_READ, ActionRegistry.TARGET_SUMMARY_READ)), held);
+                ActionRegistry.GLOBAL_SEARCH_READ, ActionRegistry.TARGET_SUMMARY_READ,
+                // Policy Change Investigation run route, masked (PO_DECISION_RECORD_2026_12_16_POLICY_CHANGE_INVESTIGATION.md
+                // PCI-Q1); never its CSV export, never the actor candidates
+                ActionRegistry.POLICY_CHANGE_INVESTIGATION_READ)), held);
         // the sibling writes stay closed to the replay viewer
         for (String closed : new String[]{ActionRegistry.DISCOVERY_RUN_IMPORT, ActionRegistry.DISCOVERY_ACKNOWLEDGE,
                 ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ, ActionRegistry.DEVICE_REGISTER, ActionRegistry.DEVICE_DELETE,
@@ -109,7 +112,9 @@ class AiviewDiagnosticReadOnlyTest {
                 ActionRegistry.SUPPORT_BUNDLE_DELETE, ActionRegistry.SUPPORT_BUNDLE_CLEANUP_WORKDIR, ActionRegistry.SUPPORT_BUNDLE_UPLOAD,
                 ActionRegistry.ZONE_MATRIX_REFERENCE_CONFIRM,
                 // Policy Insights Part R lane R-4: saving and approving a proposal are non-device writes the replay viewer never holds
-                ActionRegistry.POLICY_PROPOSAL_WRITE, ActionRegistry.POLICY_PROPOSAL_APPROVE}) {
+                ActionRegistry.POLICY_PROPOSAL_WRITE, ActionRegistry.POLICY_PROPOSAL_APPROVE,
+                // Policy Change Investigation (PCI-Q1): no export and no candidate names for aiview
+                ActionRegistry.POLICY_CHANGE_INVESTIGATION_EXPORT, ActionRegistry.POLICY_CHANGE_INVESTIGATION_ACTOR_CANDIDATES}) {
             assertFalse(all.get(closed).requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER), closed);
         }
         assertFalse(all.get(ActionRegistry.REPORT_RAW_VIEW).requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));

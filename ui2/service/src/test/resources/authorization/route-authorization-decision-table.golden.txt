@@ -1,4 +1,4 @@
-# route authorization decision table; kinds=19 routes=819 rows=15561
+# route authorization decision table; kinds=19 routes=825 rows=15675
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -2793,6 +2793,63 @@ machine-replay-viewer | GET /api/v2/path-analysis/validate/synthetic-ref | PERMI
 viewer-no-csrf | GET /api/v2/path-analysis/validate/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"path_analysis_validate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[path_analysis_validate:DENIED]
 viewer-no-origin | GET /api/v2/path-analysis/validate/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"path_analysis_validate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[path_analysis_validate:DENIED]
 must-change | GET /api/v2/path-analysis/validate/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/policy/change-investigation | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/policy/change-investigation | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/policy/change-investigation | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/policy/change-investigation | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_read:DENIED]
+role-viewer | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_read:DENIED]
+role-operator | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_read:DENIED]
+role-onboarding_admin | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_read:DENIED]
+role-backup_admin | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_read:DENIED]
+role-compliance_admin | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_read:DENIED]
+role-security_admin | GET /api/v2/policy/change-investigation | PERMIT actor=match session=match replay-viewer=- | authz=[policy_change_investigation_read:PERMITTED]
+role-operation_admin | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_read:DENIED]
+role-replay_viewer | GET /api/v2/policy/change-investigation | PERMIT actor=match session=match replay-viewer=true | authz=[policy_change_investigation_read:PERMITTED]
+role-policy_engineer | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_read:DENIED]
+root | GET /api/v2/policy/change-investigation | PERMIT actor=match session=match replay-viewer=- | authz=[policy_change_investigation_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/policy/change-investigation | PERMIT actor=match session=match replay-viewer=true | authz=[policy_change_investigation_read:PERMITTED]
+viewer-no-csrf | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_read:DENIED]
+viewer-no-origin | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_read:DENIED]
+must-change | GET /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/policy/change-investigation.csv | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/policy/change-investigation.csv | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/policy/change-investigation.csv | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/policy/change-investigation.csv | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_export:DENIED]
+role-viewer | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+role-operator | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_export:DENIED]
+role-onboarding_admin | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+role-backup_admin | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_export:DENIED]
+role-compliance_admin | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+role-security_admin | GET /api/v2/policy/change-investigation.csv | PERMIT actor=match session=match replay-viewer=- | authz=[policy_change_investigation_export:PERMITTED]
+role-operation_admin | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_export:DENIED]
+role-replay_viewer | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+role-policy_engineer | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+root | GET /api/v2/policy/change-investigation.csv | PERMIT actor=match session=match replay-viewer=- | authz=[policy_change_investigation_export:PERMITTED]
+machine-replay-viewer | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+viewer-no-csrf | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+viewer-no-origin | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_export","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_export:DENIED]
+must-change | GET /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-viewer | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-operator | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-onboarding_admin | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-backup_admin | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-compliance_admin | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-security_admin | GET /api/v2/policy/change-investigation/actor-candidates | PERMIT actor=match session=match replay-viewer=- | authz=[policy_change_investigation_actor_candidates:PERMITTED]
+role-operation_admin | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"policy"} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-replay_viewer | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+role-policy_engineer | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+root | GET /api/v2/policy/change-investigation/actor-candidates | PERMIT actor=match session=match replay-viewer=- | authz=[policy_change_investigation_actor_candidates:PERMITTED]
+machine-replay-viewer | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+viewer-no-csrf | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+viewer-no-origin | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"policy_change_investigation_actor_candidates","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[policy_change_investigation_actor_candidates:DENIED]
+must-change | GET /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /api/v2/policy/changes | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/policy/changes | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/policy/changes | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -7961,6 +8018,63 @@ machine-replay-viewer | HEAD /api/v2/path-analysis/validate/synthetic-ref | REFU
 viewer-no-csrf | HEAD /api/v2/path-analysis/validate/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /api/v2/path-analysis/validate/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /api/v2/path-analysis/validate/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/policy/change-investigation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/policy/change-investigation.csv | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/policy/change-investigation/actor-candidates | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /api/v2/policy/changes | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/policy/changes | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/policy/changes | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}

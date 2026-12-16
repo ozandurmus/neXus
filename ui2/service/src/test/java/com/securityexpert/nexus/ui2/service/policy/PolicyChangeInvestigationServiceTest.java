@@ -1,0 +1,280 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.Link;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeInvestigationAccessRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.ChainRevision;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.InvestigationRead;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.InvestigationRow;
+import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The slice 1 read model end to end over synthetic stored rows (contract sections 5, 6, 7, 8, 11 and 13): grades, the actor
+ * picker and the coverage line beside an actor filter, unchanged context, the removed rule, the coverage panel, the masked
+ * projection (administrator names shown per PCI-Q2, addresses and identities masked), the CSV formula guard and the access row.
+ */
+class PolicyChangeInvestigationServiceTest {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final PolicyChangeRepository history = mock(PolicyChangeRepository.class);
+    private final PolicyChangeActorRepository actors = mock(PolicyChangeActorRepository.class);
+    private final PolicyChangeInvestigationAccessRepository access = mock(PolicyChangeInvestigationAccessRepository.class);
+    private final TopologyNamePseudonymizer names = new TopologyNamePseudonymizer(new byte[32]);
+    private final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker(new byte[32]);
+    private PolicyChangeInvestigationService service;
+
+    private static String cell(String... idNamePairs) {
+        StringBuilder refs = new StringBuilder();
+        for (int i = 0; i < idNamePairs.length; i += 2) {
+            refs.append(refs.length() == 0 ? "" : ",").append("{\"id\":\"").append(idNamePairs[i]).append("\",\"name\":\"").append(idNamePairs[i + 1]).append("\"}");
+        }
+        return "{\"negated\":false,\"refs\":[" + refs + "]}";
+    }
+
+    private static final String SVC = cell("11111111-0000-4000-8000-000000000001", "svc_syn_a");
+    private static final String SRC_A = cell("11111111-0000-4000-8000-0000000000aa", "NET-SYN-10");
+    private static final String SRC_AB = cell("11111111-0000-4000-8000-0000000000aa", "NET-SYN-10", "11111111-0000-4000-8000-0000000000bb", "NET-SYN-11");
+    private static final String LITERAL = cell("198.51.100.7", "198.51.100.7");
+
+    private static String full(String source, String side) {
+        String other = side.equals("after") ? "before" : "after";
+        return "[{\"field\":\"action\",\"" + side + "\":\"Accept\",\"" + other + "\":null},"
+            + "{\"field\":\"comment\",\"" + side + "\":\"comment text of rule\",\"" + other + "\":null},"
+            + "{\"field\":\"name\",\"" + side + "\":\"=RULE-SYN-1\",\"" + other + "\":null},"
+            + "{\"field\":\"number\",\"" + side + "\":4,\"" + other + "\":null},"
+            + "{\"field\":\"section\",\"" + side + "\":\"SECTION-SYN-A\",\"" + other + "\":null},"
+            + "{\"field\":\"service\",\"" + side + "\":" + SVC + ",\"" + other + "\":null},"
+            + "{\"field\":\"source\",\"" + side + "\":" + source + ",\"" + other + "\":null}]";
+    }
+
+    private static InvestigationRow row(long revision, String policy, String type, String collected, String vendorTime, String changedBy,
+            String changes, String previousBatch) {
+        return new InvestigationRow(revision, policy, "rule-" + revision, "uuid:11111111-0000-4000-8000-00000000" + (1000 + revision), false, type, false,
+            collected, vendorTime, vendorTime, changedBy, changes, previousBatch, null);
+    }
+
+    @BeforeEach
+    void setUp() {
+        service = new PolicyChangeInvestigationService(history, actors, access, JSON, names, ips, new byte[32]);
+        Map<String, PolicyChangeRepository.Coverage> coverage = new LinkedHashMap<>();
+        coverage.put("p-cp", new PolicyChangeRepository.Coverage("p-cp", "{\"vendor\":\"CP\",\"name\":\"POLICY-A\",\"sourceId\":\"src-1\","
+            + "\"sourceName\":\"MGMT-SYN-01\",\"containerId\":\"dom-1\",\"containerName\":\"DOMAIN-SYN-A\",\"targets\":[{\"deviceId\":\"dev-1\",\"name\":\"edge-syn-host-01\"}]}",
+            "2026-06-01T20:00:00Z", false, List.of("VENDOR_NAME_NOT_UNIQUE"), "2026-05-01T00:00:00Z", "2026-06-01T12:00:00Z", 1));
+        coverage.put("p-pan", new PolicyChangeRepository.Coverage("p-pan", "{\"vendor\":\"PAN\",\"name\":\"POLICY-B\",\"sourceId\":\"src-2\","
+            + "\"sourceName\":\"PANORAMA-SYN-01\",\"containerId\":\"dg-1\",\"containerName\":\"DG-SYN-B\",\"targets\":[]}",
+            "2026-06-01T20:00:00Z", false, List.of(), "2026-05-01T00:00:00Z", "2026-06-01T15:00:00Z", 0));
+        when(history.coverage(any(), any(), any())).thenReturn(coverage);
+        var cp = List.of(
+            row(10, "p-cp", "modified", "2026-06-01T11:00:00Z", "2026-06-01T10:00:00Z", "ADMIN-X",
+                "[{\"field\":\"source\",\"before\":" + SRC_A + ",\"after\":" + SRC_AB + "}]", "2026-06-01T06:00:00Z"),
+            row(11, "p-cp", "removed", "2026-06-01T12:00:00Z", null, null, full(SRC_A, "before"), "2026-06-01T11:00:00Z"),
+            row(12, "p-cp", "modified", "2026-06-03T00:00:00Z", "2026-06-02T23:00:00Z", "ADMIN-Z",
+                "[{\"field\":\"action\",\"before\":\"Accept\",\"after\":\"Drop\"}]", "2026-06-02T12:00:00Z"));
+        when(history.investigationRows(eq("p-cp"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(cp, 3, 7));
+        var pan = List.of(
+            row(20, "p-pan", "modified", "2026-06-01T15:00:00Z", null, null, "[{\"field\":\"action\",\"before\":\"allow\",\"after\":\"deny\"}]", "2026-06-01T09:00:00Z"),
+            row(21, "p-pan", "modified", "2026-06-01T15:00:00Z", null, null, "[{\"field\":\"action\",\"before\":\"deny\",\"after\":\"allow\"}]", "2026-06-01T09:00:00Z"),
+            row(22, "p-pan", "modified", "2026-06-01T15:00:00Z", null, null, "[{\"field\":\"source\",\"before\":" + SRC_A + ",\"after\":" + LITERAL + "}]",
+                "2026-06-01T09:00:00Z"),
+            row(23, "p-pan", "added", "2026-06-01T15:00:00Z", null, null, full(SRC_A, "after"), "2026-06-01T09:00:00Z"));
+        when(history.investigationRows(eq("p-pan"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(pan, 4, 0));
+        when(actors.links(any())).thenReturn(Map.of(
+            20L, new Link(20, PolicyChangeActorRepository.AMBIGUOUS, null, List.of("ADMIN-X", "ADMIN-Y")),
+            21L, new Link(21, PolicyChangeActorRepository.AMBIGUOUS, null, List.of("ADMIN-X", "ADMIN-Y")),
+            22L, new Link(22, PolicyChangeActorRepository.MATCHED, null, List.of("ADMIN-X"))));
+        String key10 = cp.get(0).ruleKey();
+        when(history.ruleChains(eq("p-cp"), any())).thenReturn(Map.of(key10, List.of(
+            new ChainRevision(5, "added", false, full(SRC_A, "after")),
+            new ChainRevision(10, "modified", false, "[{\"field\":\"source\",\"before\":" + SRC_A + ",\"after\":" + SRC_AB + "}]"))));
+        Map<String, String> baseline = new HashMap<>();
+        baseline.put(key10, "{\"action\":\"Accept\",\"comment\":\"comment text of rule\",\"name\":\"=RULE-SYN-1\",\"number\":4,\"section\":\"SECTION-SYN-A\","
+            + "\"service\":" + SVC + ",\"source\":" + SRC_AB + "}");
+        when(history.baselineFields(eq("p-cp"), any())).thenReturn(baseline);
+        when(history.ruleChains(eq("p-pan"), any())).thenReturn(Map.of());
+        when(history.baselineFields(eq("p-pan"), any())).thenReturn(Map.of());
+    }
+
+    private PolicyChangeInvestigation.Request request(List<String> selected) {
+        return PolicyChangeInvestigation.parse("2026-06-01T00:00", "2026-06-02T00:00", "UTC", List.of("p-cp", "p-pan", "p-asa"), selected,
+            null, null, null, null, null, false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> rowOf(Map<String, Object> body, String revision) {
+        return ((List<Map<String, Object>>) body.get("rows")).stream().filter(r -> revision.equals(r.get("revisionId"))).findFirst().orElse(null);
+    }
+
+    @Test void gradesTimesAndTheRemovedRule() {
+        var result = service.run(request(List.of()));
+        Map<String, Object> body = result.body();
+        assertEquals(6, result.rows().size(), "row 12 lies outside the range by stamp and by window");
+        assertNull(rowOf(body, "12"));
+        var r10 = rowOf(body, "10");
+        assertEquals("LAST_MODIFIER_ONLY", r10.get("grade"));
+        assertEquals("ADMIN-X", r10.get("actor"));
+        assertEquals("VENDOR_STAMP", r10.get("timeBasis"));
+        assertEquals("REPLAYED", r10.get("contextStatus"));
+        @SuppressWarnings("unchecked") var cells = (List<Map<String, Object>>) r10.get("cells");
+        var service10 = cells.stream().filter(c -> "service".equals(c.get("cell"))).findFirst().orElseThrow();
+        assertEquals("UNCHANGED", service10.get("fieldStatus"));
+        assertEquals("REPLAYED", service10.get("contextStatus"));
+        var source10 = cells.stream().filter(c -> "source".equals(c.get("cell"))).findFirst().orElseThrow();
+        assertEquals("CHANGED", source10.get("fieldStatus"));
+        assertEquals("=RULE-SYN-1", r10.get("ruleName"));
+        assertEquals("FROM_REPLAY", r10.get("positionBasis"));
+
+        var r11 = rowOf(body, "11");
+        assertEquals("NOT_ATTRIBUTABLE", r11.get("grade"));
+        assertEquals("REMOVED_RULE_NO_VENDOR_STAMP", r11.get("actorReason"));
+        assertEquals("TIME_UNCERTAIN", r11.get("timeStatus"));
+        assertEquals("RULE_ABSENT", r11.get("afterState"));
+        @SuppressWarnings("unchecked") var cells11 = (List<Map<String, Object>>) r11.get("cells");
+        assertFalse(cells11.isEmpty());
+        assertTrue(cells11.stream().allMatch(c -> c.get("after") == null && c.get("before") != null), "a removed rule is never a complete before/after");
+        @SuppressWarnings("unchecked") var window = (Map<String, Object>) r11.get("eventWindow");
+        assertEquals("2026-06-01T11:00:00Z", window.get("after"));
+        assertEquals("LOWER_BOUND_CONSERVATIVE", r11.get("lowerBoundBasis"));
+
+        assertEquals("AUDIT_AMBIGUOUS", rowOf(body, "20").get("grade"));
+        assertEquals(2, rowOf(body, "20").get("ambiguousCount"));
+        assertNull(rowOf(body, "20").get("actor"));
+        assertEquals("AUDIT_MATCHED", rowOf(body, "22").get("grade"));
+        assertEquals("UNKNOWN", rowOf(body, "23").get("grade"));
+        assertEquals("NO_LINK_RECORDED", rowOf(body, "23").get("actorReason"));
+        assertEquals("UNAVAILABLE", rowOf(body, "21").get("contextStatus"), "no chain for the Panorama rule: nothing replayed");
+        assertEquals("RULE_ABSENT", rowOf(body, "23").get("beforeState"));
+        assertFalse(body.toString().contains("ADMIN-Y"), "ambiguous candidate names never reach a run response");
+    }
+
+    @Test void anActorFilterListsExactMatchesAndPrintsTheCoverageLine() {
+        var result = service.run(request(List.of("ADMIN-X")));
+        Map<String, Object> body = result.body();
+        assertEquals(List.of("10", "22"), result.rows().stream().map(r -> (String) r.get("revisionId")).sorted().toList());
+        @SuppressWarnings("unchecked") var line = (Map<String, Object>) body.get("coverageLine");
+        assertEquals(4L, line.get("notAttributedInScope"));
+        assertEquals(Map.of("AUDIT_AMBIGUOUS", 2L, "NOT_ATTRIBUTABLE", 1L, "UNKNOWN", 1L), line.get("byGrade"));
+        assertEquals(Map.of("NO_LINK_RECORDED", 1L), line.get("unknownByReason"));
+        @SuppressWarnings("unchecked") var picker = (Map<String, Object>) body.get("actorPicker");
+        assertEquals(List.of("ADMIN-X"), picker.get("values"), "ambiguous candidates are never picker values");
+        assertTrue(service.run(request(List.of("admin-x"))).rows().isEmpty(), "exact, case-sensitive equality");
+        assertNull(service.run(request(List.of())).body().get("coverageLine"));
+    }
+
+    @Test void theCoveragePanelNeverSaysNoChanges() {
+        var body = service.run(request(List.of())).body();
+        @SuppressWarnings("unchecked") var coverage = (Map<String, Object>) body.get("coverage");
+        assertEquals("NOT_PROVEN", coverage.get("completeness"));
+        @SuppressWarnings("unchecked") var policies = (List<Map<String, Object>>) coverage.get("policies");
+        assertEquals("HISTORY_NOT_CAPTURED", policies.get(0).get("historyCapture"), "a NAT UNKNOWN part blocks history capture today");
+        assertEquals("COLLECTION_INCOMPLETE", policies.get(0).get("collection"));
+        assertEquals("NOT_PROVEN", policies.get(0).get("skipsAndAmbiguousKeys"));
+        assertEquals("UNSUPPORTED", policies.get(2).get("status"), "a policy outside history is UNSUPPORTED, never 'no changes'");
+        @SuppressWarnings("unchecked") var counts = (Map<String, Object>) coverage.get("counts");
+        assertEquals(7L, counts.get("initialCapturesHidden"));
+
+        when(history.investigationRows(any(), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(List.of(), 0, 0));
+        @SuppressWarnings("unchecked") var empty = (Map<String, Object>) service.run(request(List.of())).body().get("coverage");
+        assertEquals("NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN", empty.get("statement"));
+    }
+
+    @Test void theMaskedProjectionShowsAdministratorNamesAndMasksEverythingElse() throws Exception {
+        var result = service.run(request(List.of()));
+        String raw = JSON.writeValueAsString(service.respond(result, false).body());
+        assertTrue(raw.contains("POLICY-A") && raw.contains("edge-syn-host-01") && raw.contains("198.51.100.7") && raw.contains("comment text of rule"));
+        var masked = service.respond(result, true);
+        assertTrue(masked.masked());
+        String text = JSON.writeValueAsString(masked.body());
+        for (String planted : List.of("POLICY-A", "POLICY-B", "edge-syn-host-01", "MGMT-SYN-01", "PANORAMA-SYN-01", "DOMAIN-SYN-A", "DG-SYN-B",
+                "NET-SYN-10", "NET-SYN-11", "svc_syn_a", "198.51.100.7", "comment text of rule", "RULE-SYN-1", "SECTION-SYN-A")) {
+            assertFalse(text.contains(planted), "planted raw value survives in the masked projection");
+        }
+        assertTrue(text.contains("\"actor\":\"ADMIN-X\""), "PCI-Q2: administrator names are shown to aiview");
+        assertTrue(text.contains("\"projection\":\"MASKED\""));
+        assertTrue(text.contains("UNRESOLVED_AT_CAPTURE"), "a synthesized Panorama address literal is unresolved at capture");
+        // one pseudonym per object: the unchanged service object reads the same before and after
+        @SuppressWarnings("unchecked") var rows = (List<Map<String, Object>>) masked.body().get("rows");
+        var r10 = rows.stream().filter(r -> "10".equals(r.get("revisionId"))).findFirst().orElseThrow();
+        @SuppressWarnings("unchecked") var svc = ((List<Map<String, Object>>) r10.get("cells")).stream().filter(c -> "service".equals(c.get("cell"))).findFirst().orElseThrow();
+        assertEquals(svc.get("before"), svc.get("after"));
+        assertEquals("Withheld in AIView", rows.stream().filter(r -> "11".equals(r.get("revisionId"))).findFirst().orElseThrow().get("comment"));
+    }
+
+    @Test void unregisteredKeysAreWithheldAndClosedWordsNeverBecomePseudonyms() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("unregistered", "edge-syn-host-01");
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("grade", "SOMETHING_ELSE");
+        row.put("timeStatus", "LATER");
+        row.put("debugNote", "192.0.2.44");
+        Map<String, Object> ref = Map.of("id", "2001:db8::1", "name", "host.example.invalid");
+        Map<String, Object> before = Map.of("negated", false, "refs", List.of(ref));
+        row.put("cells", List.of(Map.of("cell", "source", "before", before, "extra", "x")));
+        body.put("rows", List.of(row));
+        var masked = PolicyChangeInvestigationPrivacy.mask(body, names, ips);
+        assertFalse(masked.containsKey("unregistered"));
+        @SuppressWarnings("unchecked") var out = ((List<Map<String, Object>>) masked.get("rows")).get(0);
+        assertFalse(out.containsKey("debugNote"));
+        assertEquals("UNKNOWN", out.get("grade"));
+        assertEquals("UNKNOWN", out.get("timeStatus"));
+        String text = masked.toString();
+        assertFalse(text.contains("2001:db8::1") || text.contains("host.example.invalid") || text.contains("192.0.2.44"));
+        assertFalse(text.contains("extra"));
+        assertTrue(PolicyChangeInvestigationPrivacy.rowKeys().containsAll(Set.of("actor", "grade", "cells", "eventWindow", "comment")));
+        assertTrue(PolicyChangeInvestigationPrivacy.topLevelKeys().containsAll(Set.of("rows", "coverage", "coverageLine", "actorPicker")));
+    }
+
+    @Test void theCsvIsRawAndFormulaGuarded() throws Exception {
+        var result = service.run(request(List.of()));
+        var out = new ByteArrayOutputStream();
+        service.csv(result, out);
+        String csv = out.toString(StandardCharsets.UTF_8);
+        assertTrue(csv.startsWith("Revision,Policy id,Policy,"));
+        assertTrue(csv.contains("\"'=RULE-SYN-1\""), "a cell starting with = is guarded");
+        assertFalse(csv.contains(",\"=RULE-SYN-1\""));
+        assertTrue(csv.contains("POLICY-A"), "security_admin export carries the raw projection");
+    }
+
+    @Test void theAccessRowIsSanitizedAndAFailureRefusesTheCall() throws Exception {
+        var result = service.run(request(List.of("ADMIN-X", "ADMIN-Z")));
+        service.recordRun("actor-fingerprint-synthetic", PolicyChangeInvestigationService.RUN, true, result);
+        verify(access).record(argThat(a -> a.kind().equals("RUN") && a.masked() && a.actorSelectionCount() == 2
+            && a.actorSelectionHmac().matches("[0-9a-f]{64}") && a.rowCount() == result.rows().size()
+            && a.policyIds().equals(List.of("p-cp", "p-pan", "p-asa")) && a.filtersJson().equals("{\"includeInitial\":false}")));
+        assertEquals(service.selectionHmac(List.of("ADMIN-Z", "ADMIN-X")), service.selectionHmac(List.of("ADMIN-X", "ADMIN-Z")));
+        assertNotEquals(service.selectionHmac(List.of("ADMIN-X")), service.selectionHmac(List.of("admin-x")));
+        doThrow(new IllegalStateException("insert failed")).when(access).record(any());
+        assertThrows(PolicyChangeInvestigationService.AccessAuditUnavailable.class,
+            () -> service.recordRun("actor-fingerprint-synthetic", PolicyChangeInvestigationService.EXPORT_CSV, false, result));
+        assertThrows(PolicyChangeInvestigationService.AccessAuditUnavailable.class, () -> service.recordCandidates("actor-fingerprint-synthetic", 20));
+    }
+
+    @Test void chainsBeyondTheBudgetAreListedNotEvaluated() {
+        List<InvestigationRow> many = new ArrayList<>();
+        for (int i = 0; i < PolicyChangeInvestigation.MAX_CHAINS + 3; i++) {
+            many.add(new InvestigationRow(100_000 + i, "p-cp", "rule-" + i, "uuid:budget-" + i, false, "modified", false, "2026-06-01T11:00:00Z",
+                null, null, null, "[{\"field\":\"action\",\"before\":\"Accept\",\"after\":\"Drop\"}]", "2026-06-01T06:00:00Z", null));
+        }
+        when(history.investigationRows(eq("p-cp"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(many, many.size(), 0));
+        when(history.ruleChains(eq("p-cp"), any())).thenReturn(Map.of());
+        when(history.baselineFields(eq("p-cp"), any())).thenReturn(Map.of());
+        var body = service.run(request(List.of())).body();
+        @SuppressWarnings("unchecked") var rows = (List<Map<String, Object>>) body.get("rows");
+        // 3 Check Point chains past the 2,000 budget, then the 3 modified Panorama rows of the next policy
+        assertEquals(6, rows.stream().filter(r -> "NOT_EVALUATED_BUDGET".equals(r.get("contextStatus"))).count());
+        assertEquals(many.size() + 4, rows.size(), "rows beyond the budget still list");
+        @SuppressWarnings("unchecked") var coverage = (Map<String, Object>) body.get("coverage");
+        @SuppressWarnings("unchecked") var counts = (Map<String, Object>) coverage.get("counts");
+        assertEquals(6L, counts.get("budgetLimitedRows"));
+    }
+}

@@ -53,3 +53,39 @@ several source facts; the contract records which side the code supports. Three q
 - No change to the existing Policy Changes tab routes (`/api/v2/policy/changes`, `.csv`, `/actor-candidates`) or
   their `policy_read` role set; whether they narrow too is open question **PCI-Q2**.
 - No raw vendor response retention; no browser-supplied query, command or path.
+
+## Decisions, second round (PO 2026-12-16, PCI-Q1..PCI-Q8; appended, nothing above is rewritten)
+
+The contract's open questions (section 15) were put to the PO in the same chat. Answers quoted verbatim in Turkish.
+
+| ID | Question (short) | PO answer (verbatim) | Decision |
+|---|---|---|---|
+| **PCI-Q1** | May `replay_viewer` (aiview) open the investigation, masked? | "Evet, sadece maskeli" | **Yes, run route only, masked.** `replay_viewer` gets `GET /api/v2/policy/change-investigation` with the masked projection; never the CSV and never the actor candidates. The AIView-law constraint recorded above is resolved by this answer: inspections and the real-environment sign-off of this feature run under `aiview`. |
+| **PCI-Q2** | Narrow the existing Policy Changes routes too? | "İsim görmekte sorun yok ipler maskeli olarak aiview da açılabilir. Security admin herşeyi açık görür." | **No narrowing.** Administrator names are **not masked** in this feature, for `aiview` too; addresses (IPs) and the other device identities stay masked for `aiview`; `security_admin` sees everything unmasked. The existing Policy Changes list, CSV and candidates routes stay exactly as they are (`policy_read`, aiview refused on candidates in the controller). |
+| **PCI-Q3** | Actor pseudonym namespace (`OBJ-*` or `USR-*`)? | (settled by the PCI-Q2 answer) | **No actor pseudonym in this feature.** Because administrator names are shown to `aiview`, the investigation's masked projection carries the administrator value as stored; neither namespace applies. Aligning the other screens' actor masking is not part of this decision. |
+| **PCI-Q4** | Slice 2: trigger skips only on real gaps? | "Evet, dondur ve geliştir" | Yes, as recommended: the history trigger skips only on real gaps (the `gap()` / `ruleComplete()` rule); advisory failures and the NAT UNKNOWN part no longer block access-rule history. |
+| **PCI-Q5** | Object definitions: cap and retention | "Evet, dondur ve geliştir" | 200 objects per revision (`CAP_REACHED` beyond); retention as `policy_rule_history`; revisit after the growth measurement. |
+| **PCI-Q6** | Run budget | "Evet, dondur ve geliştir" | Max span 31 days, max 20 policies, max 2,000 replay chains per run; the CSV uses the same caps. |
+| **PCI-Q7** | Observed-window fallback horizon | "Evet, dondur ve geliştir" | 24 h, shown on the row. |
+| **PCI-Q8** | Shared-rule duplicates | "Evet, dondur ve geliştir" | Count per policy, with a visible shared flag and a "count once" toggle. |
+
+The PO also said, for the whole question set: "Evet, dondur ve geliştir" -- freeze and implement. The contract
+`POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md` is therefore `FROZEN -- PO APPROVED 2026-12-16` with these answers
+applied (sections 4.2, 5.3, 7, 8, 15).
+
+### Scope note: administrator names and the AGENTS.md sensitive-identity law
+
+AGENTS.md "Sensitive identity reporting law" lists usernames/principals among values not to reproduce
+unnecessarily. That law governs what agents and people write into **chat, project docs, Git metadata, shareable
+screenshots and support reports**. It does not decide what the product displays to a signed-in role; that is a
+product-display decision the PO owns. The PO made it knowingly here: the investigation shows administrator names to
+`security_admin` and to `aiview`, while addresses and device identities stay masked for `aiview`. The law still binds
+every engineering artifact of this feature: tests use synthetic names only (`ADMIN-X` style), and validation reports
+give counts and grades, never names.
+
+### What the second round authorizes
+
+- Freezing the contract with the answers above, and implementing slice 1 (s1a access table + actions + audit, s1b
+  read model + routes) now; s1c (screen) and slice 2 follow in their own lanes under the same frozen contract.
+- Still not authorized: any device command, gate row, frequency or command context; raw vendor response retention;
+  any browser-supplied query, command or path; any change of the existing Policy Changes routes.
