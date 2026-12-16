@@ -84,7 +84,7 @@ class PolicyCollectionControllerTest {
         verifyNoInteractions(collections);
     }
 
-    @Test void sourcesOfferTheOneTimeBackfillOnlyToANonReplaySecurityAdmin() throws Exception {
+    @Test void sourcesNeverAdvertiseTheOneTimeBackfillAndOfferCancelOnlyToANonReplaySecurityAdmin() throws Exception {
         var collections = mock(PolicyCollectionService.class);
         var rbac = mock(RbacEvaluator.class);
         var permitted = new RbacEvaluator.Decision(AuthzOutcome.PERMITTED, Optional.empty(), Optional.empty(), Optional.empty());
@@ -97,14 +97,15 @@ class PolicyCollectionControllerTest {
             .setControllerAdvice(new PrivacyMaskingResponseBodyAdvice(new SubnetPreservingIpMasker(new byte[32]),
                 new TopologyNamePseudonymizer(new byte[32]))).build();
         mvc.perform(get("/api/v2/policy/sources").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor"))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").value(true))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").doesNotExist())
             .andExpect(jsonPath("$.canCancel").value(true));
         mvc.perform(get("/api/v2/policy/sources").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor")
                 .requestAttr(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").value(false))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").doesNotExist())
             .andExpect(jsonPath("$.canCancel").value(false));
         when(rbac.evaluateAny(anyString(), eq(Set.of(RoleToken.SECURITY_ADMIN)), any())).thenReturn(denied);
         mvc.perform(get("/api/v2/policy/sources").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor"))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").value(false));
+            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").doesNotExist())
+            .andExpect(jsonPath("$.canCancel").value(false));
     }
 }
