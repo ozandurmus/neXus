@@ -11,8 +11,37 @@ final class PolicyCollectionTrace implements AutoCloseable {
             long readTimeoutSeconds, long lastActivity, int domainsDone, int domainsTotal) {}
     /** One domain's changed-only outcome in this run: decision vocabulary from CpDomainReuse, package counts only. */
     record DomainDecision(String decision, int packagesReused, int packagesRead) {}
+    /** Closed byte-size buckets for persisted page-rejection telemetry; never raw output text or exact byte lengths. */
+    static final java.util.Set<String> SIZE_BUCKETS = java.util.Set.of(
+        "NONE", "0B", "1B_256B", "257B_4K", "4K_64K", "64K_256K", "256K_1M", "GT_1M");
+    static final int MAX_REJECT_KINDS = 32;
+    static String sizeBucket(long bytes) {
+        if (bytes < 0) return "NONE";
+        if (bytes == 0) return "0B";
+        if (bytes <= 256) return "1B_256B";
+        if (bytes <= 4_096) return "257B_4K";
+        if (bytes <= 65_536) return "4K_64K";
+        if (bytes <= 262_144) return "64K_256K";
+        if (bytes <= 1_048_576) return "256K_1M";
+        return "GT_1M";
+    }
+    static String sanitizeCheck(String check) {
+        return check != null && check.matches("[A-Z][A-Z0-9_]{0,39}") ? check : "SCHEMA_OR_MAPPING";
+    }
+    static String sanitizeExit(int exitCode) {
+        return exitCode < 0 ? "NEG" : exitCode > 255 ? "GT255" : Integer.toString(exitCode);
+    }
+    /** Sanitized Check Point rulebase page-rejection key persisted per job in job_step_attempt. */
+    record RulebaseReject(String check, String exitToken, boolean jsonEof, String sizeBucket) {
+        RulebaseReject {
+            check = sanitizeCheck(check);
+            exitToken = exitToken != null && exitToken.matches("(?:[0-9]{1,3}|NEG|GT255)") ? exitToken : "UNKNOWN";
+            sizeBucket = SIZE_BUCKETS.contains(sizeBucket) ? sizeBucket : "NONE";
+        }
+    }
     private static final class Counters {
         final java.util.Map<String, DomainDecision> decisions = new java.util.LinkedHashMap<>();
+        final java.util.Map<RulebaseReject, Integer> rejects = new java.util.LinkedHashMap<>();
         final java.util.concurrent.atomic.AtomicLong bytes = new java.util.concurrent.atomic.AtomicLong();
         final java.util.Map<String, Integer> rules = new java.util.HashMap<>();
         final java.util.Set<String> completed = new java.util.HashSet<>();
@@ -25,6 +54,7 @@ final class PolicyCollectionTrace implements AutoCloseable {
     private final BiConsumer<Integer, Integer> progress;
     private final java.util.function.Consumer<Measurement> measured;
     private String step = "preflight", target;
+    private int lastCompletedBytes = -1;
     private final java.util.concurrent.atomic.AtomicInteger count;
     private int total;
     PolicyCollectionTrace(String target, BiConsumer<Integer, Integer> progress) {
@@ -139,11 +169,30 @@ final class PolicyCollectionTrace implements AutoCloseable {
     java.util.Map<String, DomainDecision> decisions() {
         synchronized (counters) { return new java.util.LinkedHashMap<>(counters.decisions); }
     }
+    /** Rulebase page rejections recorded so far across all worker threads, bounded to MAX_REJECT_KINDS keys. */
+    static void rulebaseReject(String check, int exitCode, boolean jsonEof, long bytes) {
+        var trace = ACTIVE.get();
+        if (trace == null) return;
+        var key = new RulebaseReject(sanitizeCheck(check), sanitizeExit(exitCode), jsonEof, sizeBucket(bytes));
+        synchronized (trace.counters) {
+            if (trace.counters.rejects.containsKey(key) || trace.counters.rejects.size() < MAX_REJECT_KINDS)
+                trace.counters.rejects.merge(key, 1, Integer::sum);
+            else trace.counters.rejects.merge(new RulebaseReject("OVERFLOW", "0", false, "NONE"), 1, Integer::sum);
+        }
+    }
+    java.util.Map<RulebaseReject, Integer> rejects() {
+        synchronized (counters) { return new java.util.LinkedHashMap<>(counters.rejects); }
+    }
+    static int lastCompletedBytes() {
+        var trace = ACTIVE.get();
+        return trace == null ? -1 : trace.lastCompletedBytes;
+    }
     /** Response bytes of every completed read in this run (all worker threads). */
     long responseBytes() { return counters.bytes.get(); }
     static void result(long started, long bytes, String outcome) {
         var trace = ACTIVE.get();
         if (trace != null) {
+            trace.lastCompletedBytes = outcome.equals("Completed") && bytes >= 0 ? (int) Math.min(Integer.MAX_VALUE, bytes) : -1;
             if (bytes > 0) trace.counters.bytes.addAndGet(bytes);
             trace.measured.accept(new Measurement(bytes, outcome));
             if (outcome.equals("Completed")) synchronized (trace.counters) {
@@ -152,9 +201,15 @@ final class PolicyCollectionTrace implements AutoCloseable {
         }
         JobTranscriptScope.add("job", "response", "bytes=" + (bytes < 0 ? "UNKNOWN" : bytes) + " durationMs=" + (System.nanoTime() - started) / 1_000_000 + " outcome=" + outcome);
     }
-    static Failure failure(String reason) {
+    static String formatFailure(String stepOverride, String targetOverride, String annotation, String reason) {
         var trace = ACTIVE.get();
-        String message = (trace == null ? "policy" : trace.step + " target=" + trace.target) + ": " + reason;
+        String extra = annotation == null || annotation.isEmpty() ? "" : " " + annotation;
+        if (stepOverride != null)
+            return stepOverride + extra + (targetOverride == null || targetOverride.isEmpty() ? "" : " target=" + targetOverride) + ": " + reason;
+        return (trace == null ? "policy" + extra : trace.step + extra + " target=" + trace.target) + ": " + reason;
+    }
+    static Failure failure(String reason) {
+        String message = formatFailure(null, null, null, reason);
         JobTranscriptScope.add("job", "note", message);
         return new Failure(message);
     }
