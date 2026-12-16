@@ -42,7 +42,7 @@ import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel"
 import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import {
-  ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
+  ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, CP_ZERO_HIT_CAVEAT, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
   OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
   buildProposalWriteRequest, buildRecertificationCleanupCampaignHref, buildRecertificationHistoryHref,
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
@@ -2156,6 +2156,9 @@ export function PolicyInsightsTab({
               onChange={next => { setReviewFilter(next); setQueuePage(0); }}
             />
           </Stack>
+
+          {activeQueueSlug === "unused" && (baseData?.vendor ?? data.vendor) === "CP" &&
+            <Typography variant="caption" data-unused-cp-caveat sx={{ display: "block", mt: 1, color: m3.onSurfaceVar }}>{CP_ZERO_HIT_CAVEAT}</Typography>}
 
           {/* One-click POL-01 report of this queue as the stored snapshot has it (Lane R-6): PDF, CSV and Excel. */}
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} data-queue-report-toolbar>
