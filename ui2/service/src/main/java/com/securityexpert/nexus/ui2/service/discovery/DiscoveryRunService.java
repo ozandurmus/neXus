@@ -331,7 +331,7 @@ public final class DiscoveryRunService {
                 discoveryRunRepository.markImportOutcome(candidate.candidateId(), "new", actorFingerprint,
                         ActionRegistry.DISCOVERY_RUN_IMPORT);
                 yield new CandidateImportResult(candidate.candidateId(), "new", Optional.of(admitted.deviceId()),
-                        Optional.of(admitted.jobId()), Optional.empty());
+                        Optional.ofNullable(admitted.jobId()), Optional.empty());
             }
             case DeviceAddSingleService.Outcome.ValidationFailed failed -> new CandidateImportResult(
                     candidate.candidateId(), "refused", Optional.empty(), Optional.empty(),
