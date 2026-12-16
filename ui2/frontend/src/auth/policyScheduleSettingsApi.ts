@@ -11,8 +11,8 @@ import { call } from "./apiClient";
 
 /** The horizon the product used while it was a constant, and the stored setting's default. */
 export const DEFAULT_EXPIRING_HORIZON_DAYS = 14;
-/** The unused threshold the product used while it was a constant (the NSPM wave 1 hygiene value), and the stored setting's default. */
-export const DEFAULT_POLICY_UNUSED_DAYS = 90;
+/** The stored setting's default (PO D3, 2026-12-09: 180 days) and the number the screens use when the setting cannot be read. */
+export const DEFAULT_POLICY_UNUSED_DAYS = 180;
 /** The snapshot freshness thresholds the product used while they were constants, and the stored settings' defaults. */
 export const DEFAULT_SNAPSHOT_STALE_HOURS = 24;
 export const DEFAULT_SNAPSHOT_OLD_DAYS = 7;
@@ -27,12 +27,12 @@ export interface PolicyScheduleSettingsView {
   default_days: number;
   min_days: number;
   max_days: number;
-  /** After how many days without a hit a rule counts as unused (1 to 3650, default 90). */
+  /** After how many days without a hit a rule counts as unused (1 to 3650, default 180). */
   unused_days: number;
   unused_default_days: number;
   unused_min_days: number;
   unused_max_days: number;
-  /** True when the server could not read the stored value and shows the built-in default (never a stored 90). */
+  /** True when the server could not read the stored value and shows the built-in default (never a stored value). */
   unused_days_is_default?: boolean;
   /** True when the server could not read the stored freshness values and shows the built-in defaults (never a stored 24 / 7). */
   snapshot_freshness_is_default?: boolean;

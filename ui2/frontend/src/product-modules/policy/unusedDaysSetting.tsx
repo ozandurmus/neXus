@@ -2,8 +2,8 @@
  * The "unused for N days" threshold of the Policy screens (Administration > Policy schedules, `unused_days`; CLI
  * `policy-schedule-settings` / `policy-schedule-settings-set unused_days=N|default`). The Policy screen reads it once per
  * mount ({@link useUnusedDaysSetting}) and hands it down through {@link UnusedDaysContext}; every place that used to print or
- * send the constant 90 starts from it. A per-screen field keeps working as an override of the number it starts from.
- * When the setting cannot be read the screens use 90 and say so ({@link DEFAULT_THRESHOLD_NOTE}).
+ * send the constant starts from it. A per-screen field keeps working as an override of the number it starts from.
+ * When the setting cannot be read the screens use the 180-day fallback and say so ({@link DEFAULT_THRESHOLD_NOTE}).
  */
 import { createContext, useContext } from "react";
 import { DEFAULT_POLICY_UNUSED_DAYS } from "../../auth/policyScheduleSettingsApi";

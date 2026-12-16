@@ -24,7 +24,7 @@ import { actorLabel } from "../../ui-kit/presenters";
 import { readPreference, writePreference } from "../../ui-kit/preference";
 import { toCsv } from "../../ui-kit/csv";
 import { actionWord } from "./PolicyRuleViewer";
-import { horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
+import { DEFAULT_POLICY_UNUSED_DAYS, horizonDaysWords } from "../../auth/policyScheduleSettingsApi";
 import { asOfWord, dateWord } from "./scheduleStateWords";
 import { ruleLabel, ruleLabelParts } from "./ruleLabel";
 import { i13WindowLines } from "./policyInsightWindow";
@@ -601,8 +601,11 @@ export function changeListCsv(items: readonly ChangeItem[]): string {
 // Zero device contact and zero CLI/XML commands.
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** PO decision Q-R1 (2026-12-07): Unused queue defaults to 180 days with one-click pills 90 / 180 / 365 / Custom. */
-export const DEFAULT_UNUSED_DAYS = 180;
+/**
+ * The fallback when the installation unused-days setting cannot be read (the one literal lives in `policyScheduleSettingsApi`).
+ * PO D3 (2026-12-09): the setting is the starting number of the Unused queue; PO Q-R1 (2026-12-07) keeps the one-click pills 90 / 180 / 365 / Custom.
+ */
+export const DEFAULT_UNUSED_DAYS = DEFAULT_POLICY_UNUSED_DAYS;
 export const UNUSED_DAY_PILLS = [90, 180, 365] as const;
 
 export type ActionQueueSlug = "expired" | "disabled" | "shadowed" | "unused" | "broad" | "reorder";

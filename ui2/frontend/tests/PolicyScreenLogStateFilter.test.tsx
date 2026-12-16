@@ -121,7 +121,7 @@ describe("the rule table's Seen in logs select", () => {
     const fetch = await mountVendor("CP");
     await choose(screen.getByRole("combobox", { name: "Usage filter" }), "No hits recorded (0 hits)");
     await choose(logSelect(), "Cannot be judged (coverage)");
-    await waitFor(() => expect(lastPolicyUrl(fetch)).toBe("/api/v2/policy/policies/policy-CP?page=0&q=&hitFilter=never&days=90&logState=NOT_EVALUABLE"));
+    await waitFor(() => expect(lastPolicyUrl(fetch)).toBe("/api/v2/policy/policies/policy-CP?page=0&q=&hitFilter=never&days=180&logState=NOT_EVALUABLE"));
     fireEvent.change(screen.getByLabelText("Rule query"), { target: { value: "action='allow'" } });
     await waitFor(() => expect(lastPolicyUrl(fetch)).toContain("q=action%3D'allow'"));
     expect(lastPolicyUrl(fetch)).toContain("hitFilter=never");

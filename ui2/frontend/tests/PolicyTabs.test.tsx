@@ -49,8 +49,8 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
   expect(screen.getByRole("link", { name: "Search in this policy" })).toHaveAttribute("href", "/m/policy/trace?mode=lookup&policy_id=policy-1");
   fireEvent.mouseDown(screen.getByLabelText("Usage filter")); fireEvent.click(await screen.findByRole("option", { name: "No hits recorded (0 hits)" }));
   await waitFor(() => expect(request.mock.calls.some(([url]) => url.includes("hitFilter=never"))).toBe(true));
-  fireEvent.mouseDown(screen.getByLabelText("Usage filter")); fireEvent.click(await screen.findByRole("option", { name: "Unused 90 d" }));
-  await waitFor(() => expect(request.mock.calls.some(([url]) => url.includes("hitFilter=inactive&days=90"))).toBe(true));
+  fireEvent.mouseDown(screen.getByLabelText("Usage filter")); fireEvent.click(await screen.findByRole("option", { name: "Unused 180 d" }));
+  await waitFor(() => expect(request.mock.calls.some(([url]) => url.includes("hitFilter=inactive&days=180"))).toBe(true));
   fireEvent.mouseDown(screen.getByLabelText("Usage filter")); fireEvent.click(await screen.findByRole("option", { name: "Unused N days" }));
   fireEvent.change(screen.getByLabelText("Days without hits"), { target: { value: "30" } });
   fireEvent.change(screen.getByLabelText("Rule query"), { target: { value: "action='Accept'" } });

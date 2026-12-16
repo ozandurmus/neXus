@@ -10,7 +10,7 @@ const hygiene: PolicyHygieneAssessment = { shadowStatus: "CONFLICT", shadowReaso
   permissiveness: { level: "Medium", score: 2, reasons: ["Any destination"] }, timeStatus: "always", expiring: false,
   counterWindow: "Counter window unknown; first hit is not a counter start.", hitSource: "mds", hitsCollectedAt: "2026-10-09T12:00:00Z" };
 const page: PolicyHygienePage = { rows: [{ ruleId: "r2", number: 2, name: "RULE-BRAVO-02", sectionId: "s1", findings: hygiene.findings, hygiene }],
-  counts: { shadowed: 0, conflict: 1, disabled: 0, unused: 0, expired: 0, broad: 0, unknown: 0 }, total: 1, page: 0, pageSize: 200, budgetReached: false, days: 90 };
+  counts: { shadowed: 0, conflict: 1, disabled: 0, unused: 0, expired: 0, broad: 0, unknown: 0 }, total: 1, page: 0, pageSize: 200, budgetReached: false, days: 180 };
 const cell = { refs: ["a1"], negated: false };
 const detail: PolicyRuleDetail = { metadata: { id: "p1", name: "POL-ALPHA-01", sourceId: "src1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", collectedAt: "2026-10-09T12:00:00Z", artefactRef: "a1", targets: [] },
   section: { id: "s1", name: "Pre rules", source: "Shared", parentRuleId: null, rules: [], total: 2 }, objects: [{ id: "a1", name: "ADDR-ALPHA-01", type: "address", status: "RESOLVED" }],
@@ -24,7 +24,7 @@ it("loads counts, filters and threshold, links rules and compares covering vs sh
   mount(<PolicyHygieneTab openObject={vi.fn()} policy="p1" openRule={openRule} />);
   expect(screen.getByText("Loading hygiene…")).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "2 · RULE-BRAVO-02" }));
-  expect(openRule).toHaveBeenCalledWith("r2", 90);
+  expect(openRule).toHaveBeenCalledWith("r2", 180);
   expect(screen.getByText("conflict: 1")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Compare rules"));
   expect(await screen.findByText("Covering rule")).toBeInTheDocument(); expect(screen.getByText("Shadowed rule")).toBeInTheDocument();
@@ -157,10 +157,10 @@ it("names each blocked rule's blocker and lists the biggest blockers policy-wide
   const coverage = await screen.findByRole("region", { name: "Analysis coverage" });
   expect(within(coverage).getByText(/^7 earlier rules keep other rules from being proven\. Biggest blockers:/)).toBeInTheDocument();
   fireEvent.click(within(coverage).getByRole("button", { name: "rule #12 blocks 340 rules," }));
-  expect(openRule).toHaveBeenLastCalledWith("r12", 90);
+  expect(openRule).toHaveBeenLastCalledWith("r12", 180);
   expect(within(coverage).getByRole("button", { name: "rule #3 blocks 1 rule" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Blocked by rule #12" }));
-  expect(openRule).toHaveBeenLastCalledWith("r12", 90);
+  expect(openRule).toHaveBeenLastCalledWith("r12", 180);
 });
 it("reads the bulkhead's 503 POLICY_BUSY as a wait, not as a failed read", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ error: "POLICY_BUSY" }), { status: 503, headers: { "Retry-After": "5" } })).mockImplementation(async () => response(page)));
@@ -180,7 +180,7 @@ it("handles failed reads and retries and requests masked CSV with active filters
   fireEvent.click(screen.getByText("Retry hygiene")); await screen.findByText("conflict: 1");
   fireEvent.click(screen.getByText("Export hygiene CSV"));
   await waitFor(() => expect(click).toHaveBeenCalled());
-  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("hygiene.csv?findingClass=&severity=&days=90"), { credentials: "include" });
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("hygiene.csv?findingClass=&severity=&days=180"), { credentials: "include" });
 });
 it("fills rule metrics with conflict link, violations and inline scoring explanation", () => {
   const openRule = vi.fn(); mount(<RuleMetrics rule={detail.rule} openRuleId={openRule} />);
