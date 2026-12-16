@@ -7,3 +7,4 @@ status: in_progress · target: ACI decision 2026-11-14
 2026-11-14: design and PO decisions on main; not built.
 
 APIC exact-literal gate proposal drafted (DRAFT), awaiting PO approval
+F5 exact-literal gate proposal drafted (DRAFT), awaiting PO approval
