@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.worker.diagnostic;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Base64;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -28,9 +29,22 @@ class PanRuleRefTest {
         assertNotEquals(PanRuleRef.hmac(KEY, shared), PanRuleRef.hmac(KEY, PanRuleRef.fromSnapshot("DG-EXAMPLE", "Post NAT rules", "Rule-EXAMPLE").orElseThrow()));
     }
 
-    @Test void aDeeperPathStillNamesNoRuleUnlessItEndsAtTheRuleEntry() {
-        // The config log may name a field of the rule; that is UNKNOWN in the design, so only the rule entry itself is a reference.
-        assertTrue(PanRuleRef.fromPath(DG + "/pre-rulebase/security/rules/entry[@name='R']/source").isEmpty());
+    /** Root cause of 2026-12-16: a config-log edit names a FIELD of the rule; every such entry was refused as "no rule". */
+    @Test void aFieldPathBelowTheRuleEntryNamesThatRule() {
+        var rule = PanRuleRef.fromSnapshot("DG-EXAMPLE", "Pre rules", "R").orElseThrow();
+        for (String field : List.of("/source", "/source/member[1]", "/action", "/target/devices/entry[@name='FW-TANGO-04']", "/description"))
+            assertEquals(rule, PanRuleRef.fromPath(DG + "/pre-rulebase/security/rules/entry[@name='R']" + field).orElseThrow(), field);
+        assertEquals(PanRuleRef.fromSnapshot("DG-EXAMPLE", "Post NAT rules", "R").orElseThrow(),
+                PanRuleRef.fromPath(DG + "/post-rulebase/nat/rules/entry[@name='R']/destination-translation/translated-address").orElseThrow());
+        assertEquals(PanRuleRef.fromSnapshot("Shared", "Post rules", "R").orElseThrow(),
+                PanRuleRef.fromPath("/config/shared/post-rulebase/security/rules/entry[@name='R']/service").orElseThrow());
+        assertEquals(PanRuleRef.fromSnapshot("DG-EXAMPLE", "Pre rules", "Name with spaces and 'quote'").orElseThrow(),
+                PanRuleRef.fromPath(DG + "/pre-rulebase/security/rules/entry[@name=\"Name with spaces and 'quote'\"]/application").orElseThrow());
+    }
+
+    @Test void aDeeperPathStillNamesNoRuleWhenTheRuleEntryIsNotComplete() {
+        assertTrue(PanRuleRef.fromPath(DG + "/pre-rulebase/security/rules/entry[@name='R").isEmpty(), "cut at 512 bytes inside the name");
+        assertTrue(PanRuleRef.fromPath(DG + "/pre-rulebase/security/rules/entry[@name='R']source").isEmpty(), "no step boundary");
         assertTrue(PanRuleRef.fromPath(DG + "/pre-rulebase/security/rules").isEmpty());
         assertTrue(PanRuleRef.fromPath(DG + "/address/entry[@name='obj']").isEmpty());
         assertTrue(PanRuleRef.fromPath("").isEmpty());

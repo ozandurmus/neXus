@@ -147,4 +147,32 @@ class PolicyCompletenessRepositoriesTest {
         assertEquals(1, repository.deletePendingOutcomeLinks(List.of(7L)));
         assertTrue(sql.get(2).startsWith("delete from policy_change_actor_link"));
     }
+
+    @Test void theBackfillCompletesAStoredEntryOnlyWhereItHasNoRuleReferenceAndNeverTouchesTheCursor() {
+        var repository = new PolicyChangeEvidenceRepository(boundary(q -> new MockResult[] { new MockResult(1) }));
+        var row = new PolicyChangeEvidenceRepository.Evidence("palo_alto", PolicyChangeEvidenceRepository.PAN_CONFIG_LOG, "dg-ref", "11",
+            "2026-11-12 10:00:00", "DEVICE_LOCAL", "a".repeat(64), "edit", "Succeeded", "b".repeat(64), 0, null, null, null, null, false,
+            "admin-a", "c".repeat(64));
+        assertEquals(1, repository.saveBackfill("mgr-1", "job-9", List.of(row)));
+        assertEquals(1, sql.size());
+        String statement = sql.get(0);
+        assertTrue(statement.contains("on conflict (source_id, evidence_kind, entry_ref, (coalesce(container_ref, ''))) do update set"));
+        assertTrue(statement.contains("rule_ref_hmac = excluded.rule_ref_hmac, admin_name = excluded.admin_name"));
+        assertTrue(statement.contains("where policy_change_evidence.rule_ref_hmac is null and excluded.rule_ref_hmac is not null"));
+        assertFalse(statement.contains("policy_change_cursor"), "the incremental cursor stays where the normal reader left it");
+    }
+
+    @Test void theActorBackfillReadsUnknownNoEntryRowsButNeverAMatchedOrAmbiguousOne() {
+        var repository = new PolicyChangeActorRepository(boundary(q -> none("revision_id", "policy_id", "rule_key", "change_type", "collected_at", "container", "removed_changes")));
+        repository.pending("mgr-1", Instant.parse("2026-11-12T00:00:00Z"), 10, true, 500L);
+        String query = sql.get(0);
+        assertTrue(query.contains("l.state = 'UNKNOWN' and l.reason = 'NO_ENTRY'"));
+        assertTrue(query.contains("h.revision_id < ?"));
+        assertFalse(query.contains("'AMBIGUOUS'"));
+        sql.clear();
+        repository.saveLinks("job-1", List.of(new PolicyChangeActorRepository.Link(1, "MATCHED", null, List.of("admin-a"))));
+        String save = sql.get(0);
+        assertTrue(save.contains("policy_change_actor_link.state = 'UNKNOWN' and policy_change_actor_link.reason = 'NO_ENTRY'"));
+        assertTrue(save.contains("outcome pending"));
+    }
 }

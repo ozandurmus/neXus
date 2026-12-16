@@ -351,3 +351,68 @@ form, and a count cannot tell an object edit from a field of a rule or another f
 telemetry (`RULE_PATH`, `SHARED_RULE_PATH`, `RULE_FIELD_PATH`, `OTHER_OBJECT`, `UNMATCHED`) and commit-shape telemetry
 (result per `commit` / `commit-all`, and whether a Submitted commit has a later Succeeded or Failed one by the same administrator in
 the same read). The commit anchor of section 4.2 is not changed until that telemetry has been read.
+
+## 14. Root cause of the all-UNKNOWN actor and the one-time backfill (2026-12-16)
+
+PO 2026-12-16: the administrator of every Palo Alto rule change still shows `UNKNOWN`. Counts only, from the live evidence
+that day: 7648 `PAN_CONFIG_LOG` rows, 6104 successful change-class entries, every one with `path_hmac`, **none** with
+`rule_ref_hmac` or `admin_name`; so `PolicyChangeActorRepository.edits()` returned nothing and all 1985 links were
+`UNKNOWN / NO_ENTRY`.
+
+**Root cause.** Section 4.3 states that a path deeper than the rule still resolves to the rule entry, and the 2026-11-13
+measurement (§13) saw that no path matched the rule-entry form. `PanRuleRef.fromPath` nevertheless matched the rule entry
+*exactly* (the path had to end at `entry[@name='<rule>']`). A Panorama config-log entry for an edit names the changed
+*field* of the rule (`.../rules/entry[@name='<rule>']/source`, `/action`, `/target/...`), so the reference was empty for
+every such entry, `keepName` (which needs the reference) dropped the administrator name, and the join had no candidate.
+The telemetry kind `RULE_FIELD_PATH` existed but was only counted, never resolved. The fix resolves any path that names a
+complete rule entry of a `pre-rulebase`/`post-rulebase` security or NAT rulebase (device group or Shared) and continues at
+a step boundary below it; a path cut inside the rule name, or that names no rule entry, still gives no reference.
+The reference is the same canonical string and the same keyed hash as before, so the history side did not change.
+Unresolved by this fix, stated plainly: a `delete` of one *member* of a rule field (path below the rule entry) is not a
+candidate for a *modified* history row (section 4.2 step 3 lists `edit`, `set`, `move`, `rename` for it); that table is
+unchanged and needs its own decision if such rows stay UNKNOWN.
+
+**Backfill (PO 2026-12-16: "eski loglar cihazda duruyordur tekrar analiz et").** Entries stored before the fix keep no
+rule reference, so the normal incremental read (cursor forward) never revisits them. The backfill reads the config log again
+with the same literals and completes the stored rows:
+
+| Aspect | Value |
+|---|---|
+| Start | `JobType` policy job in mode `CONFIG_LOG_BACKFILL`, `POST /api/v2/policy/sources/{id}/collect` with `{"mode":"CONFIG_LOG_BACKFILL"}`; `security_admin` only (403 otherwise, never aiview); never automatic, never scheduled, never queued by a discovery |
+| Once | refused when a job of that mode for the source is active or `COMPLETED`; a `FAILED`/`REJECTED`/`CANCELLED` one (including "not approved") does not use it up |
+| Exclusion | the per-source admission already refuses a job while another job of the source is active, so it never runs next to a normal collection of the same source |
+| Source | the one trial source only (`UI2_POLICY_PAN_CONFIG_LOG_TRIAL_SOURCE`), one Panorama |
+| Commands | P-2 and P-4 only (P-3 is never used: the cursor exists), text byte-identical, same session (the policy job's own API key), same redaction (`PanLogRedactor`), same `nlogs=1000`, same 30 s timeout, no retry, same 2 s / 30-poll bound per page |
+| Time filter | `(receive_time geq '<ts>')` with `<ts>` = collection time of the first history row with no final answer, minus the join's 30-day edit lookback (device time); then paged by the newest second read, as the incremental read does |
+| Page bound | 40 pages of 1000 per job (the approved text allows 4 per job window) |
+| Storage | `saveBackfill`: insert, or complete in place on `(source, kind, entry_ref, container)` and only where `rule_ref_hmac` is null; cursor untouched; idempotent |
+| Join | `PolicyChangeActorResolver.backfill`: rows since the start whose link is absent, pending an outcome, or `UNKNOWN / NO_ENTRY` are evaluated again; `MATCHED` / `AMBIGUOUS` links stay; an entry Panorama no longer holds leaves the row `UNKNOWN / NO_ENTRY` |
+| Window | runs inside a policy job, so the `JobWindowPolicy` refusal (`OUTSIDE_JOB_WINDOW`) applies as for every config-log read |
+| Telemetry | counts only: `PAN_CONFIG_LOG_BACKFILL outcome= entries= resultBytes= enqueueToFinMs= pages= withRuleRef=` and the `PAN_ACTOR_LINK` counts |
+
+**Gate check.** The approved entries (V163, rows P-2/P-3/P-4, PO 2026-10-18; standing use per the 2026-11-12 record D1)
+fix, in their field 6, the maximum frequency as "at most 4 pages per Panorama per job window; automatic runs at most once
+per six hours" and `<ts>` as "the stored cursor". The backfill sends a `<ts>` that is not the stored cursor and reads up to
+40 pages in one job. That is a change of the approved frequency and parameter bound, so it is **not** covered.
+
+**Gate amendment row (PROPOSED, PO approval required; no capability gate file is changed by this document or its build).**
+
+| # | Field | Proposed amendment of P-2 (`pan_policy_config_log_enqueue`) and P-4 (`pan_policy_log_job_get`) |
+|---|---|---|
+| 1 | Why | read the config log again once, so entries stored before the 2026-12-16 fix get their rule reference and administrator name |
+| 2 | Class | CLASS_0 read, unchanged |
+| 3 | Vendor / platform / shell / context | `palo_alto` / `panorama` / `not_applicable` / `PAN_XML_API`, unchanged |
+| 4 | Timeout | 30 s per call, unchanged |
+| 5 | Retry | none, unchanged |
+| 6 | Max frequency | **once per source, ever**, started by a `security_admin` (not automatic); at most 40 pages of `nlogs=1000` in that job; `<ts>` matches `^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$` and is the device-local time of the first unresolved history row minus 30 days (not the stored cursor); P-4 every 2 s, at most 30 polls per page |
+| 7 | Session reuse | the policy job's own Panorama API key, serial, unchanged |
+| 8 | Unsupported behavior | as P-2: an older entry than `<ts>` is `QUERY_NOT_HONORED`; any API error, unfinished job or unreadable page fails the job, rows already stored stay (idempotent), the job may be started again |
+| 9 | Secret-bearing output risk | unchanged: same redaction, same single-page memory bound (each page is stored and dropped), nothing recorded in a transcript |
+| 10 | Safe telemetry | counts above |
+
+**The backfill is wired and OFF.** It reads nothing unless the operator-set `UI2_POLICY_PAN_CONFIG_LOG_BACKFILL_APPROVED`
+is exactly `true` (property `ui2.policy.pan.config-log.backfill-approved`); without it the job fails fast with
+`CONFIG_LOG_BACKFILL_NOT_APPROVED` and no device call. The setting is not changed by this build. After the Product Owner
+approves the amendment above, an operator sets it and a `security_admin` starts the job once. How far back Panorama still
+holds entries is measured by that run and reported as a date only (`oldestEntryDate` in the job note: the oldest `receive_time` read, which is Panorama's retention floor only when it is later than the requested start);
+entries it no longer holds stay `UNKNOWN`.

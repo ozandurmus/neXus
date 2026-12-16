@@ -124,6 +124,33 @@ class PolicyChangeActorLinkSchemaTest {
         }
     }
 
+    /** The one-time backfill (2026-12-16): completes a stored entry in place once, never overwrites a reference, runs on real PostgreSQL. */
+    @Test void theBackfillCompletesAStoredEntryInPlaceOnceAndTheReevaluationQueriesRun() throws Exception {
+        String when = "timestamp '2026-11-12 10:00:00', 'DEVICE_LOCAL', '" + HEX + "'";
+        run(HEAD + "('bf-1', 'pan-bf', 'palo_alto', 'PAN_CONFIG_LOG', null, 'j1', '501', " + when + ", 'edit', 'Succeeded', null, null, null)");
+        run(HEAD + "('bf-2', 'pan-bf', 'palo_alto', 'PAN_CONFIG_LOG', null, 'j1', '502', " + when + ", 'edit', 'Succeeded', null, 'first-admin', '" + HEX + "')");
+        var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+        var evidence = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeEvidenceRepository(tx);
+        String ref = "b".repeat(64);
+        java.util.function.BiFunction<String, String, com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeEvidenceRepository.Evidence> row =
+            (entry, name) -> new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeEvidenceRepository.Evidence("palo_alto",
+                "PAN_CONFIG_LOG", null, entry, "2026-11-12 10:00:00", "DEVICE_LOCAL", HEX, "edit", "Succeeded", null, 0, null, null, null,
+                null, false, name, ref);
+        assertEquals(1, evidence.saveBackfill("pan-bf", "job-bf", java.util.List.of(row.apply("501", "synthetic-admin"), row.apply("502", "other-admin"))),
+            "the stored entry without a reference is completed; the one that has a reference is left alone");
+        assertEquals(0, evidence.saveBackfill("pan-bf", "job-bf", java.util.List.of(row.apply("501", "synthetic-admin"))), "idempotent");
+        try (var db = fixture.migrateConnection()) {
+            assertEquals("synthetic-admin", scalar(db, "select admin_name from policy_change_evidence where entry_ref = '501' and source_id = 'pan-bf'"));
+            assertEquals(ref, scalar(db, "select rule_ref_hmac from policy_change_evidence where entry_ref = '501' and source_id = 'pan-bf'"));
+            assertEquals("first-admin", scalar(db, "select admin_name from policy_change_evidence where entry_ref = '502' and source_id = 'pan-bf'"));
+            assertEquals("2", scalar(db, "select count(*) from policy_change_evidence where source_id = 'pan-bf'"), "no duplicate row");
+        }
+        var actors = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository(tx);
+        assertTrue(actors.pending("pan-bf", java.time.Instant.parse("2026-11-01T00:00:00Z"), 10, true, Long.MAX_VALUE).isEmpty());
+        assertTrue(actors.firstUnresolved("pan-bf").isEmpty());
+        assertEquals(0, actors.saveLinks("job-bf", java.util.List.of()));
+    }
+
     private static String scalar(Connection db, String sql) throws SQLException {
         try (var statement = db.createStatement(); var result = statement.executeQuery(sql)) {
             assertTrue(result.next());

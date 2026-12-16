@@ -10,7 +10,11 @@ public class PolicyCollectionRepository {
     public record Source(String sourceId, String runId, String vendor) {
         public Source(String sourceId, String runId) { this(sourceId, runId, "check_point"); }
     }
-    public enum Mode { CHANGED_ONLY, FULL }
+    /**
+     * {@code CONFIG_LOG_BACKFILL} is not a collection: the one-time re-read of a Panorama's config log (PO 2026-12-16), started
+     * only by a security administrator, never automatic, at most once per source (a failed or rejected job does not use it up).
+     */
+    public enum Mode { CHANGED_ONLY, FULL, CONFIG_LOG_BACKFILL }
     /** Actor of the 00/06/12/18 discovery refresh; its policy jobs are the scheduled automatic runs. */
     public static final String SCHEDULED_REFRESH_ACTOR = "system:discovery-refresh";
     /**
@@ -149,6 +153,10 @@ public class PolicyCollectionRepository {
     /** The job and its request row, under the caller's per-source advisory lock; empty when a Palo Alto domain is inside its allowance. */
     private Optional<String> insertJob(org.jooq.DSLContext db, Source source, String domainRef, boolean automatic, String actor, Mode mode) {
         if ("palo_alto".equals(source.vendor()) && !scopedTo(db).beginDomain(source.sourceId(), "", automatic && mode == Mode.CHANGED_ONLY))
+            return Optional.empty();
+        if (mode == Mode.CONFIG_LOG_BACKFILL && (automatic || !"palo_alto".equals(source.vendor()) || !domainRef.isEmpty()
+                || !db.fetch("select 1 from policy_collection_request p join jobs j on j.job_id = p.job_id where p.source_id = {0} "
+                    + "and p.mode = 'CONFIG_LOG_BACKFILL' and j.state not in ('FAILED','REJECTED','CANCELLED') limit 1", source.sourceId()).isEmpty()))
             return Optional.empty();
         String capability = "palo_alto".equals(source.vendor()) ? "pan_policy_collect" : "cp_policy_collect";
         String id = UUID.randomUUID().toString();

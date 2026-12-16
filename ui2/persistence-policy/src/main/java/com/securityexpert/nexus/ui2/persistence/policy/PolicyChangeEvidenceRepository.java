@@ -84,6 +84,32 @@ public class PolicyChangeEvidenceRepository {
         });
     }
 
+    /**
+     * The one-time backfill (PO 2026-12-16): the same entries read again with the rule reference and administrator name the
+     * first build could not derive. A new entry is inserted; an entry already stored is completed in place, matched on
+     * {@code entry_ref} and container like the normal save, and only where it has no rule reference yet. Nothing else of a
+     * stored row changes and the cursor is not touched. Idempotent. Returns the rows inserted or completed.
+     */
+    public int saveBackfill(String sourceId, String jobId, List<Evidence> rows) {
+        return tx.inTransaction(db -> {
+            int changed = 0;
+            for (Evidence e : rows) {
+                changed += db.execute("insert into policy_change_evidence(evidence_id, source_id, vendor, evidence_kind, container_ref, job_id, "
+                    + "entry_ref, change_time, time_basis, admin_ref, command_class, result_class, path_hmac, redaction_count, added_count, "
+                    + "modified_count, deleted_count, object_changes, object_changes_truncated, admin_name, rule_ref_hmac) "
+                    + "values ({0},{1},{2},{3},{4},{5},{6},{7}::timestamp,{8},{9},{10},{11},{12},{13},{14},{15},{16},{17}::jsonb,{18},{19},{20}) "
+                    + "on conflict (source_id, evidence_kind, entry_ref, (coalesce(container_ref, ''))) do update set "
+                    + "rule_ref_hmac = excluded.rule_ref_hmac, admin_name = excluded.admin_name "
+                    + "where policy_change_evidence.rule_ref_hmac is null and excluded.rule_ref_hmac is not null",
+                    UUID.randomUUID().toString(), sourceId, e.vendor(), e.evidenceKind(), e.containerRef(), jobId, e.entryRef(),
+                    e.changeTime(), e.timeBasis(), e.adminRef(), e.commandClass(), e.resultClass(), e.pathHmac(), e.redactionCount(),
+                    e.addedCount(), e.modifiedCount(), e.deletedCount(), e.objectChangesJson(), e.objectChangesTruncated(),
+                    e.adminName(), e.ruleRefHmac());
+            }
+            return changed;
+        });
+    }
+
     private static String jsonArray(List<String> values) {
         try { return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(values); }
         catch (com.fasterxml.jackson.core.JsonProcessingException impossible) { return "[]"; }

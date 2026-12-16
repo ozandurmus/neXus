@@ -304,4 +304,58 @@ class PolicyChangeActorResolverTest {
         verify(repository).saveLinks(eq("job-2"), links.capture());
         assertEquals(List.of("admin-a"), links.getValue().get(0).names());
     }
+
+    // ---- root cause of 2026-12-16 and the one-time backfill ------------------------------------------------------------
+
+    @Test void aConfigLogPathBelowTheRuleEntryGivesTheReferenceTheHistorySideJoinsOn() {
+        String field = "/config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name='DG-EXAMPLE']"
+                + "/pre-rulebase/security/rules/entry[@name='Rule-EXAMPLE']/source/member[2]";
+        String fromLog = PanRuleRef.hmac(KEY, PanRuleRef.fromPath(field).orElseThrow());
+        assertEquals(REF, fromLog, "the reader's reference for a field edit is the history row's reference");
+        when(repository.edits("src", "2026-11-11 17:00:00", "2026-11-12 11:50:00")).thenReturn(List.of(edit("e1", fromLog, "ref-a", "admin-a", "edit")));
+        Link link = only("modified");
+        assertEquals("MATCHED", link.state());
+        assertEquals(List.of("admin-a"), link.names());
+    }
+
+    @Test void theBackfillLooksAgainAtRowsLinkedUnknownNoEntryAndKeepsNothingElse() {
+        when(repository.pending(eq("src"), any(), anyInt(), eq(true), eq(Long.MAX_VALUE))).thenReturn(List.of(row("modified")));
+        when(repository.edits("src", "2026-11-11 17:00:00", "2026-11-12 11:50:00")).thenReturn(List.of(edit("e1", REF, "ref-a", "admin-a", "edit")));
+        var result = resolver.backfill("src", "job-2", NOW, Instant.parse("2026-11-12T00:00:00Z"));
+        assertEquals(1, result.examined());
+        assertEquals(1, result.matched());
+        @SuppressWarnings("unchecked") ArgumentCaptor<List<Link>> links = ArgumentCaptor.forClass(List.class);
+        verify(repository).saveLinks(eq("job-2"), links.capture());
+        assertEquals("MATCHED", links.getValue().get(0).state());
+        // A second look is never asked for: the next page starts below the lowest revision already seen (here the batch was short).
+        verify(repository, times(1)).pending(eq("src"), any(), anyInt(), eq(true), anyLong());
+        verify(repository, never()).pending(eq("src"), any(), anyInt());
+    }
+
+    @Test void anEntryPanoramaNoLongerHoldsLeavesTheRowUnknownNoEntry() {
+        when(repository.pending(eq("src"), any(), anyInt(), eq(true), eq(Long.MAX_VALUE))).thenReturn(List.of(row("modified")));
+        when(repository.edits("src", "2026-11-11 17:00:00", "2026-11-12 11:50:00")).thenReturn(List.of());
+        var result = resolver.backfill("src", "job-2", NOW, Instant.parse("2026-11-12T00:00:00Z"));
+        assertEquals(1, result.unknown());
+        assertEquals(Map.of("NO_ENTRY", 1), result.reasons());
+    }
+
+    @Test void theBackfillPagesByRevisionIdAndStopsOnAShortPage() {
+        List<Pending> full = new java.util.ArrayList<>();
+        for (int i = 0; i < PolicyChangeActorResolver.BATCH; i++) full.add(new Pending(10_000 - i, "p1", "uuid:r1", "modified", COLLECTED, "c1", null));
+        when(repository.pending(eq("src"), any(), anyInt(), eq(true), eq(Long.MAX_VALUE))).thenReturn(full);
+        when(repository.pending(eq("src"), any(), anyInt(), eq(true), eq(10_000L - PolicyChangeActorResolver.BATCH + 1))).thenReturn(List.of());
+        var result = resolver.backfill("src", "job-2", NOW, Instant.parse("2026-11-12T00:00:00Z"));
+        assertEquals(PolicyChangeActorResolver.BATCH, result.examined());
+        verify(repository, times(2)).pending(eq("src"), any(), anyInt(), eq(true), anyLong());
+    }
+
+    @Test void theBackfillStartsTheLogReadAtTheEditLookbackBeforeTheFirstUnresolvedRow() {
+        when(repository.firstUnresolved("src")).thenReturn(Optional.of(Instant.parse("2026-11-12T09:00:00Z"))); // 12:00 device
+        var start = resolver.backfillStart("src").orElseThrow();
+        assertEquals(Instant.parse("2026-11-12T09:00:00Z"), start.rowsFrom());
+        assertEquals("2026/10/13 12:00:00", start.logFrom());
+        when(repository.firstUnresolved("src")).thenReturn(Optional.empty());
+        assertTrue(resolver.backfillStart("src").isEmpty());
+    }
 }

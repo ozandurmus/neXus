@@ -50,6 +50,7 @@ public final class PolicyChangeActorResolver {
     /** History rows older than this are no longer resolved; they stay UNKNOWN as before. */
     static final Duration PENDING_AGE = Duration.ofDays(14);
     static final int BATCH = 2000;
+    private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
     private static final DateTimeFormatter SQL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Comparator<String> SEQNO_ORDER = (a, b) -> {
@@ -100,40 +101,85 @@ public final class PolicyChangeActorResolver {
         this.repository = repository; this.fingerprint = fingerprint;
     }
 
+    /** The per-run caches and tallies; one instance per resolve or backfill run. */
+    private static final class Run {
+        final Map<String, Map<String, RuleIdentity>> identities = new HashMap<>();
+        final Map<String, Optional<Instant>> previous = new HashMap<>();
+        final Map<String, List<String>> commitCache = new HashMap<>();
+        final Map<String, Optional<String>> beforeCache = new HashMap<>();
+        final Map<String, List<Edit>> editCache = new HashMap<>();
+        @SuppressWarnings("unchecked") final List<CommitJob>[] resolvedCommits = new List[] {null};
+        final Map<String, Integer> reasons = new LinkedHashMap<>();
+        int examined, matched, ambiguous, unknown, deferred;
+    }
+
     /** Resolves the pending history rows of one source. Idempotent: a final linked row is never looked at again. */
     public Result resolve(String sourceId, String jobId, Instant now) {
-        List<Pending> pending = repository.pending(sourceId, now.minus(PENDING_AGE), BATCH);
-        Map<String, Map<String, RuleIdentity>> identities = new HashMap<>();
-        Map<String, Optional<Instant>> previous = new HashMap<>();
-        Map<String, List<String>> commitCache = new HashMap<>();
-        Map<String, Optional<String>> beforeCache = new HashMap<>();
-        Map<String, List<Edit>> editCache = new HashMap<>();
-        @SuppressWarnings("unchecked") List<CommitJob>[] resolvedCommits = new List[] {null};
+        Run run = new Run();
+        resolveBatch(sourceId, jobId, repository.pending(sourceId, now.minus(PENDING_AGE), BATCH), run);
+        return finish(sourceId, now, run);
+    }
+
+    /**
+     * The one-time backfill's join (PO 2026-12-16): after the config log was read again, every non-initial history row collected
+     * since {@code since} whose link is absent, pending an outcome, or {@code UNKNOWN / NO_ENTRY} is looked at again. A
+     * {@code MATCHED} or {@code AMBIGUOUS} link stays as it is; an entry Panorama no longer holds leaves the row {@code UNKNOWN}.
+     * Rows are read in pages of {@value #BATCH}, newest first, each at most once.
+     */
+    public Result backfill(String sourceId, String jobId, Instant now, Instant since) {
+        Run run = new Run();
+        long before = Long.MAX_VALUE;
+        while (true) {
+            List<Pending> batch = repository.pending(sourceId, since, BATCH, true, before);
+            if (batch.isEmpty()) break;
+            resolveBatch(sourceId, jobId, batch, run);
+            before = batch.stream().mapToLong(Pending::revisionId).min().orElseThrow();
+            if (batch.size() < BATCH) break;
+        }
+        return finish(sourceId, now, run);
+    }
+
+    /**
+     * @param rowsFrom collection time of the first history row still without a final answer
+     * @param logFrom device-local {@code yyyy/MM/dd HH:mm:ss}: where the config log is read again from, {@value #LOOKBACK_DAYS}
+     *        days before {@code rowsFrom} because a row's edit may precede its commit by up to the join's lookback
+     */
+    public record BackfillStart(Instant rowsFrom, String logFrom) {}
+
+    /** Where the one-time backfill starts for this source, or empty when no history row is waiting. */
+    public Optional<BackfillStart> backfillStart(String sourceId) {
+        return repository.firstUnresolved(sourceId).map(first -> new BackfillStart(first,
+                LocalDateTime.ofInstant(first, DEVICE_ZONE).minusDays(LOOKBACK_DAYS).format(LOG_TIME)));
+    }
+
+    private Result finish(String sourceId, Instant now, Run run) {
+        int cleared = repository.clearExpiredNames(sourceId, LocalDateTime.ofInstant(now, DEVICE_ZONE).minusDays(LOOKBACK_DAYS).format(SQL_TIME));
+        return new Result(run.examined, run.matched, run.ambiguous, run.unknown, run.deferred, run.reasons, cleared);
+    }
+
+    private void resolveBatch(String sourceId, String jobId, List<Pending> pending, Run run) {
         Map<String, List<String>> keysByPolicy = new LinkedHashMap<>();
         for (Pending row : pending)
             if (!"removed".equals(row.changeType())) keysByPolicy.computeIfAbsent(row.policyId(), p -> new ArrayList<>()).add(row.ruleKey());
-        keysByPolicy.forEach((policy, keys) -> identities.put(policy, new HashMap<>(repository.identities(policy, keys))));
+        keysByPolicy.forEach((policy, keys) -> run.identities.put(policy, new HashMap<>(repository.identities(policy, keys))));
         List<Link> links = new ArrayList<>();
         List<Long> deferredIds = new ArrayList<>();
-        Map<String, Integer> reasons = new LinkedHashMap<>();
-        int matched = 0, ambiguous = 0, unknown = 0, deferred = 0;
         for (Pending row : pending) {
-            Link link = link(sourceId, row, identities, previous, resolvedCommits, commitCache, beforeCache, editCache);
+            Link link = link(sourceId, row, run.identities, run.previous, run.resolvedCommits, run.commitCache, run.beforeCache, run.editCache);
             switch (link.state()) {
-                case PolicyChangeActorRepository.MATCHED -> { matched++; links.add(link); }
-                case PolicyChangeActorRepository.AMBIGUOUS -> { ambiguous++; links.add(link); }
+                case PolicyChangeActorRepository.MATCHED -> { run.matched++; links.add(link); }
+                case PolicyChangeActorRepository.AMBIGUOUS -> { run.ambiguous++; links.add(link); }
                 default -> {
-                    reasons.merge(link.reason(), 1, Integer::sum);
-                    if (EVIDENCE_GAP_REASONS.contains(link.reason())) { deferred++; deferredIds.add(row.revisionId()); }
-                    else { unknown++; links.add(link); }
+                    run.reasons.merge(link.reason(), 1, Integer::sum);
+                    if (EVIDENCE_GAP_REASONS.contains(link.reason())) { run.deferred++; deferredIds.add(row.revisionId()); }
+                    else { run.unknown++; links.add(link); }
                 }
             }
         }
+        run.examined += pending.size();
         repository.saveLinks(jobId, links);
-        if (!deferredIds.isEmpty() && resolvedCommits[0] != null && !resolvedCommits[0].isEmpty())
+        if (!deferredIds.isEmpty() && run.resolvedCommits[0] != null && !run.resolvedCommits[0].isEmpty())
             repository.deletePendingOutcomeLinks(deferredIds);
-        int cleared = repository.clearExpiredNames(sourceId, LocalDateTime.ofInstant(now, DEVICE_ZONE).minusDays(LOOKBACK_DAYS).format(SQL_TIME));
-        return new Result(pending.size(), matched, ambiguous, unknown, deferred, reasons, cleared);
     }
 
     private Link link(String sourceId, Pending row, Map<String, Map<String, RuleIdentity>> identities,
