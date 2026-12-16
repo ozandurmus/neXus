@@ -7,8 +7,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
+import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.service.policy.PolicyCollectionService;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 import com.securityexpert.nexus.ui2.service.security.*;
@@ -79,5 +82,29 @@ class PolicyCollectionControllerTest {
             .requestAttr(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true))
             .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").value("CONFIG_LOG_BACKFILL_SECURITY_ADMIN_ONLY"));
         verifyNoInteractions(collections);
+    }
+
+    @Test void sourcesOfferTheOneTimeBackfillOnlyToANonReplaySecurityAdmin() throws Exception {
+        var collections = mock(PolicyCollectionService.class);
+        var rbac = mock(RbacEvaluator.class);
+        var permitted = new RbacEvaluator.Decision(AuthzOutcome.PERMITTED, Optional.empty(), Optional.empty(), Optional.empty());
+        var denied = new RbacEvaluator.Decision(AuthzOutcome.DENIED, Optional.empty(), Optional.empty(), Optional.empty());
+        // The later, more specific stub wins for the security_admin role set; every other check is refused.
+        when(rbac.evaluateAny(anyString(), anySet(), any())).thenReturn(denied);
+        when(rbac.evaluateAny(anyString(), eq(Set.of(RoleToken.SECURITY_ADMIN)), any())).thenReturn(permitted);
+        // The policy body is a PolicyResponse wrapper; the privacy advice unwraps it, as in production.
+        var mvc = MockMvcBuilders.standaloneSetup(new PolicyCollectionController(collections, rbac))
+            .setControllerAdvice(new PrivacyMaskingResponseBodyAdvice(new SubnetPreservingIpMasker(new byte[32]),
+                new TopologyNamePseudonymizer(new byte[32]))).build();
+        mvc.perform(get("/api/v2/policy/sources").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").value(true))
+            .andExpect(jsonPath("$.canCancel").value(true));
+        mvc.perform(get("/api/v2/policy/sources").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor")
+                .requestAttr(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").value(false))
+            .andExpect(jsonPath("$.canCancel").value(false));
+        when(rbac.evaluateAny(anyString(), eq(Set.of(RoleToken.SECURITY_ADMIN)), any())).thenReturn(denied);
+        mvc.perform(get("/api/v2/policy/sources").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.canConfigLogBackfill").value(false));
     }
 }

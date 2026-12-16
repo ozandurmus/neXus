@@ -778,9 +778,10 @@ export const getPolicyInstallations = (source: string, domain: string, page = 0,
 
 export type PolicyCollectionSource = { sourceId: string; sourceName: string; vendor: string; collection?: PolicyCollectionStatus };
 
-export const listPolicySources = () => call<{ sources: PolicyCollectionSource[]; canCollect: boolean; canCancel?: boolean }>("/api/v2/policy/sources", "GET");
+export const listPolicySources = () => call<{ sources: PolicyCollectionSource[]; canCollect: boolean; canCancel?: boolean; canConfigLogBackfill?: boolean }>("/api/v2/policy/sources", "GET");
 
-export type PolicyCollectionMode = "CHANGED_ONLY" | "FULL";
+/** CONFIG_LOG_BACKFILL is the one-time Panorama config-log re-read; the server refuses it to anyone but a security_admin. */
+export type PolicyCollectionMode = "CHANGED_ONLY" | "FULL" | "CONFIG_LOG_BACKFILL";
 
 export const collectPolicies = (sourceId: string, domainRef = "", mode: PolicyCollectionMode = "CHANGED_ONLY") => call<{ jobId: string }>(
   `/api/v2/policy/sources/${encodeURIComponent(sourceId)}/collect`, "POST", { domainRef, mode });

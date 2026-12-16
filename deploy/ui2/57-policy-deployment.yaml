@@ -162,6 +162,10 @@ spec:
         # D1; PO 2026-11-17 "Evet, ac"): the one Panorama policy source, by its opaque source id.
         - name: UI2_POLICY_PAN_CONFIG_LOG_TRIAL_SOURCE
           value: "a7dc1fa9-ac3e-4b20-a4b5-83753c4317c2"
+        # PO 2026-12-16 ("Onaylıyorum"): the one-time config-log backfill may read, on the trial Panorama only, started once
+        # by a security_admin (PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md). Exactly "true".
+        - name: UI2_POLICY_PAN_CONFIG_LOG_BACKFILL_APPROVED
+          value: "true"
         - name: JAVA_TOOL_OPTIONS
           value: -Dui2.db.pool.maximum-pool-size=6
         securityContext:
