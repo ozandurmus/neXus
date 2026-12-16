@@ -954,7 +954,7 @@ export function rewriteToCanonicalUrl(
 export const lookupInPolicyHref = (policyId: string) =>
   `/m/policy/trace?mode=lookup&policy_id=${encodeURIComponent(policyId)}`;
 
-export type ChangesView = "feed" | "policy" | "install";
+export type ChangesView = "feed" | "policy" | "install" | "investigation";
 export const changesHref = (view: ChangesView) => `/m/policy/changes?view=${view}`;
 /** Changes and install > Policy rule revisions, starting scoped to one policy (the old Policy screen Changes tab). */
 export const policyRevisionsHref = (policyId: string) =>

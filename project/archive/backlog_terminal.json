@@ -666,6 +666,15 @@
       "priority": "P2",
       "target": "docs/design/POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md",
       "note": ""
+    },
+    {
+      "id": "policy_change_investigation__s1c_screen",
+      "category": "policy",
+      "title": "Policy Change Investigation s1c: Investigation view in Changes (screen)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md",
+      "note": ""
     }
   ]
 }

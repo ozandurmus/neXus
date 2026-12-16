@@ -980,6 +980,96 @@ export async function downloadPolicyChanges(filters: PolicyChangeFilters) {
   return response.blob();
 }
 
+// ---- Policy Change Investigation (contract POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16, sections 3, 7, 11, 12, 18) ----
+/** The typed run request: only these parameters are ever sent (no command, path or SQL from the browser). `start`/`end` are local date-times in `zone`, optionally with an explicit offset. */
+export interface PolicyInvestigationRequest {
+  start: string; end: string; zone: string; policies: readonly string[]; actors: readonly string[];
+  vendor?: string; changeType?: string; grade?: string; field?: string; timeStatus?: string; includeInitial?: boolean;
+}
+/** A reference of a cell: the name recorded at capture, with how the name was resolved (slice 1: NAME_AT_CAPTURE or UNRESOLVED_AT_CAPTURE only). */
+export interface InvestigationRef { id?: string | null; name?: string | null; resolution?: string | null }
+/** `{negated, refs[]}`, a list, a scalar, or null. */
+export type InvestigationCellValue = { negated?: boolean; refs?: InvestigationRef[] } | readonly unknown[] | string | number | boolean | null;
+export interface InvestigationCell {
+  cell: string; before: InvestigationCellValue | undefined; after: InvestigationCellValue | undefined;
+  fieldStatus: "CHANGED" | "UNCHANGED" | "UNAVAILABLE" | string;
+  contextStatus?: string | null; beforeAlt?: InvestigationCellValue | undefined; afterAlt?: InvestigationCellValue | undefined;
+}
+export interface InvestigationTarget { deviceId?: string | null; label?: string | null; enrolled?: boolean | "UNKNOWN" | null }
+export interface InvestigationRow {
+  revisionId: string; policyId: string; policyName?: string | null; sourceId?: string | null; sourceName?: string | null; containerId?: string | null; containerName?: string | null;
+  vendor?: string | null; targets?: InvestigationTarget[]; ruleKey?: string | null; identityFallback?: boolean; ruleId?: string | null; ruleName?: string | null;
+  position?: number | null; positionBasis?: string | null; moved?: string | null; sectionName?: string | null; container?: string | null; layerName?: string | null;
+  layerId?: string | null; layerIdStatus?: string | null;
+  changeType: string; initialCapture?: boolean; indirectDiff?: boolean; netOfEdits?: boolean; beforeState?: string | null; afterState?: string | null;
+  changedAt?: string | null; changedAtLocal?: string | null; vendorDate?: string | null; timeBasis?: string | null; timeStatus?: string | null;
+  eventWindow?: { after?: string | null; afterLocal?: string | null; notAfter?: string | null; notAfterLocal?: string | null } | null;
+  observedAt?: string | null; observedAtLocal?: string | null; lowerBoundBasis?: string | null; fallbackHorizonHours?: number | null; observedAfterRangeEnd?: boolean;
+  actor?: string | null; grade?: string | null; actorReason?: string | null; ambiguousCount?: number | null;
+  changedFields?: string[]; contextStatus?: string | null; cells?: InvestigationCell[]; comment?: string | null;
+  configurationStatus?: string | null; installationStatus?: string | null; installationAtChange?: string | null; enforcementStatus?: string | null;
+  sharedRule?: { shared?: boolean; policies?: number } | null;
+}
+export interface InvestigationCoveragePolicy {
+  policyId: string; policyName?: string | null; vendor?: string | null; status: "READ" | "UNSUPPORTED" | string;
+  historyStart?: string | null; historyStartLocal?: string | null; beforeHistoryStart?: string | null; lastSnapshotAt?: string | null; lastSnapshotAtLocal?: string | null;
+  snapshotRuleComplete?: boolean | null; failureReasons?: string[]; historyCapture?: string | null; historyNotCapturedSince?: string | null;
+  incompleteRunsInRange?: number | null; collection?: string | null; skipsAndAmbiguousKeys?: string | null; vendorLimits?: string[];
+}
+export interface InvestigationHypothesis {
+  kind: "SPLIT" | "MERGE" | "NOT_EVALUABLE" | string; confidence: "HIGH" | "MEDIUM" | null; policyId?: string | null; batchObservedAt?: string | null;
+  fromRevisionIds?: (string | number)[]; toRevisionIds?: (string | number)[];
+  cells?: { cell: string; state: "EXACT" | "REFS_RETAINED" | "REFS_DROPPED" | "REFS_INTRODUCED" | string }[];
+  competingHypotheses?: number; nameDerivedIdentity?: boolean; reason?: string | null;
+}
+export interface InvestigationHypotheses {
+  status: "EVALUATED" | "NOT_EVALUATED_BUDGET" | string; label: string; items: InvestigationHypothesis[];
+  counts?: { candidateRows?: number; hypotheses?: number; notEvaluable?: number };
+}
+export interface PolicyInvestigationResponse {
+  contract?: string; projection: "RAW" | "MASKED" | string;
+  range: { start: string; end: string; startLocal?: string; endLocal?: string; zone: string; halfOpen?: boolean };
+  selection?: { policies?: string[]; actors?: string[]; filters?: Record<string, unknown> };
+  summary: { rows: number; rowsCountOnce: number; byChangeType?: Record<string, number>; byGrade?: Record<string, number>; byTimeStatus?: Record<string, number> };
+  rows: InvestigationRow[]; rowsNotListed?: number;
+  actorPicker?: { values: string[]; more?: number };
+  coverageLine?: { selectedActors: number; notAttributedInScope: number; byGrade?: Record<string, number>; unknownByReason?: Record<string, number> };
+  coverage: { completeness: string; statement: string; policies: InvestigationCoveragePolicy[]; counts?: Record<string, number>; budget?: Record<string, number> };
+  /** Present only when the server evaluated related changes (contract section 12); absence is not an error. */
+  hypotheses?: InvestigationHypotheses;
+}
+
+/** The query string of the run and of its CSV twin: `policy` and `actor` repeat, the closed filters are sent only when set. */
+export function policyInvestigationQuery(request: PolicyInvestigationRequest): URLSearchParams {
+  const params = new URLSearchParams();
+  params.set("start", request.start); params.set("end", request.end); params.set("zone", request.zone);
+  for (const policy of request.policies) params.append("policy", policy);
+  for (const actor of request.actors) params.append("actor", actor);
+  for (const key of ["vendor", "changeType", "grade", "field", "timeStatus"] as const) {
+    const value = request[key];
+    if (value) params.set(key, value);
+  }
+  if (request.includeInitial) params.set("includeInitial", "true");
+  return params;
+}
+
+export const getPolicyChangeInvestigation = (request: PolicyInvestigationRequest) =>
+  call<PolicyInvestigationResponse>(`/api/v2/policy/change-investigation?${policyInvestigationQuery(request)}`, "GET");
+
+/** The CSV twin (security_admin only); a refusal keeps its status and closed error word, as the JSON routes do. */
+export async function downloadPolicyChangeInvestigation(request: PolicyInvestigationRequest): Promise<Blob> {
+  const response = await fetch(`/api/v2/policy/change-investigation.csv?${policyInvestigationQuery(request)}`, { credentials: "include" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw { status: response.status, body } satisfies ApiError;
+  }
+  return response.blob();
+}
+
+/** The candidate administrators of one AMBIGUOUS investigation row; security_admin only (403 WITHHELD_IN_AIVIEW otherwise). */
+export const getPolicyInvestigationActorCandidates = (revision: string) =>
+  call<{ revision: string; candidates: string[] }>(`/api/v2/policy/change-investigation/actor-candidates?revision=${encodeURIComponent(revision)}`, "GET");
+
 // ---- Change feed (Operations > Change feed; mockup 2026-10-17 screen 3, PO 2026-10-20) -------------------------
 export type ChangeKind = "USER" | "NEXUS_JOB" | "DEVICE_EVENT";
 

@@ -97,7 +97,7 @@ describe("Changes and install (C3, module step 8b): one entry for the timeline, 
     render(themed(<ChangesScreen />));
     expect(screen.getByRole("heading", { name: "Changes" })).toBeInTheDocument();
     const tabs = screen.getByRole("tablist", { name: "Changes views" });
-    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Timeline", "Policy rule revisions", "Policy installation status"]);
+    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Timeline", "Policy rule revisions", "Policy installation status", "Policy change investigation"]);
     await waitFor(() => expect(calls.some(c => c.includes("/api/v2/changes/feed"))).toBe(true));
     expect(calls.some(c => c.includes("/api/v2/policy/changes"))).toBe(false);
     fireEvent.click(within(tabs).getByRole("tab", { name: "Policy rule revisions" }));
@@ -162,6 +162,7 @@ describe("Changes and install (C3, module step 8b): one entry for the timeline, 
   it("opens the policy view from ?view=policy and hands a device filter to the timeline", () => {
     expect(changesViewFromUrl("policy")).toBe("policy");
     expect(changesViewFromUrl("install")).toBe("install");
+    expect(changesViewFromUrl("investigation")).toBe("investigation");
     expect(changesViewFromUrl("bogus")).toBe("feed");
     expect(changesViewFromUrl("feed")).toBe("feed");
     expect(changesViewFromUrl(null)).toBe("feed");
