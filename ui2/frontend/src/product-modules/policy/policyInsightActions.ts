@@ -607,6 +607,8 @@ export function changeListCsv(items: readonly ChangeItem[]): string {
  */
 export const DEFAULT_UNUSED_DAYS = DEFAULT_POLICY_UNUSED_DAYS;
 export const UNUSED_DAY_PILLS = [90, 180, 365] as const;
+/** PO 2026-12-16 (D2): the one-line Check Point caveat on the Unused queue; Check Point only, no new read. */
+export const CP_ZERO_HIT_CAVEAT = "Check Point counts hits only on gateways with Hit Count enabled; a zero can also come from a disabled or unsupported gateway. Hit data older than the management retention period (default 3 months, not read yet) is not reported.";
 
 export type ActionQueueSlug = "expired" | "disabled" | "shadowed" | "unused" | "broad" | "reorder";
 export type InsightsViewSlug = "all" | ActionQueueSlug | "proposals";
