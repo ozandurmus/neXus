@@ -47,6 +47,9 @@ class PolicyOpsCliParityTest {
         table.put("GET /api/v2/policy/changes", new String[] {"policy-changes"});
         table.put("GET /api/v2/policy/changes/actor-candidates", new String[] {"policy-change-actors", "42"});
         table.put("GET /api/v2/policy/changes.csv", new String[] {"policy-changes-csv"});
+        table.put("GET /api/v2/policy/change-investigation", new String[] {"policy-investigation", "2026-03-01T00:00", "2026-03-08T00:00", "Europe/Berlin", POLICY});
+        table.put("GET /api/v2/policy/change-investigation.csv", new String[] {"policy-investigation-csv", "2026-03-01T00:00", "2026-03-08T00:00", "UTC", POLICY});
+        table.put("GET /api/v2/policy/change-investigation/actor-candidates", new String[] {"policy-investigation-actors", "42"});
         table.put("GET /api/v2/policy/sources", new String[] {"policy-sources"});
         table.put("GET /api/v2/policy/collections/{id}", new String[] {"policy-collection", JOB});
         table.put("POST /api/v2/policy/sources/{id}/collect", new String[] {"policy-collect", SOURCE});
@@ -109,7 +112,7 @@ class PolicyOpsCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(8, routes.size(), "a controller's mapping count changed; extend PolicyOpsCli and this table: " + routes);
+        assertEquals(11, routes.size(), "a controller's mapping count changed; extend PolicyOpsCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no command in this test's mapping table");
@@ -136,6 +139,11 @@ class PolicyOpsCliParityTest {
             assertEquals(all, one(cli, seen, "policy-changes-csv", "2026-11-01", "2026-11-25", POLICY, "FW-TANGO-04", "ADM-1", "MODIFIED", "action", "a b", "C1", "50", "true").query());
             assertEquals("actor=a%26b%3Dc&limit=10", one(cli, seen, "policy-changes", "-", "-", "-", "-", "a&b=c", "-", "-", "-", "-", "10").query());
             assertEquals("revision=42", one(cli, seen, "policy-change-actors", "42").query());
+            assertEquals("start=2026-03-01T00%3A00&end=2026-03-08T00%3A00&zone=Europe%2FBerlin&policy=" + POLICY + "&actor=ADMIN-X%2C+ops",
+                    one(cli, seen, "policy-investigation", "2026-03-01T00:00", "2026-03-08T00:00", "Europe/Berlin", POLICY, "ADMIN-X, ops").query());
+            assertEquals("start=2026-03-01T00%3A00&end=2026-03-08T00%3A00&zone=UTC&policy=" + POLICY + "&grade=UNKNOWN",
+                    one(cli, seen, "policy-investigation-csv", "2026-03-01T00:00", "2026-03-08T00:00", "UTC", POLICY, "-", "-", "-", "UNKNOWN").query());
+            assertEquals("revision=7", one(cli, seen, "policy-investigation-actors", "7").query());
             assertNull(one(cli, seen, "policy-sources").query());
             assertNull(one(cli, seen, "policy-collection", JOB).query());
             assertNull(one(cli, seen, "policy-install-status").query());
@@ -170,6 +178,9 @@ class PolicyOpsCliParityTest {
                 new String[] {"policy-change-actors", "-"},
                 new String[] {"policy-change-actors", "abc"},
                 new String[] {"policy-change-actors", "1", "2"},
+                new String[] {"policy-investigation", "2026-03-01T00:00", "2026-03-08T00:00", "UTC"},
+                new String[] {"policy-investigation-csv"},
+                new String[] {"policy-investigation-actors", "abc"},
                 new String[] {"policy-changes-csv", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"},
                 new String[] {"policy-sources", "extra"},
                 new String[] {"policy-collection"},
@@ -235,7 +246,7 @@ class PolicyOpsCliParityTest {
         }
         String usage = stdout.toString(StandardCharsets.UTF_8);
         List<String> names = PolicyOpsCli.names();
-        assertEquals(7, names.size());
+        assertEquals(10, names.size());
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name");
         List<String> routedByTheTable = new ArrayList<>();
         for (String[] line : commands().values()) routedByTheTable.add(line[0]);

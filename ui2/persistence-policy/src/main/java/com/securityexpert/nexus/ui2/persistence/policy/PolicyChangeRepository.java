@@ -290,6 +290,156 @@ public final class PolicyChangeRepository {
         }
         return where;
     }
+    // ---------------------------------------------------------------- Policy Change Investigation (contract 2026-12-16, FROZEN)
+
+    /**
+     * One history row of the investigation read (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md sections 6 and 7).
+     * {@code vendorTime} is set only when {@code fn_policy_change_time(changed_on)} parses a zoned instant (V145);
+     * {@code previousBatchAt} is the {@code collected_at} of the previous history batch of the same policy (the conservative
+     * lower bound L of section 6.3; null = none recorded); {@code previousVendorTime} is the newest parseable vendor stamp of an
+     * earlier revision of the same {@code (policy_id, rule_key)} (section 6.2 b). {@code initialCapture} includes the Palo
+     * Alto NAT/default first appearances ({@link #FIRST_APPEARANCES}). Identifiers are returned exactly as stored.
+     */
+    public record InvestigationRow(long revision, String policy, String ruleId, String ruleKey, boolean identityFallback,
+            String changeType, boolean initialCapture, String collectedAt, String changedOn, String vendorTime, String changedBy,
+            String changes, String previousBatchAt, String previousVendorTime) {}
+
+    /**
+     * The candidate rows of one policy: {@code total} counts the candidates the filter keeps, also beyond {@code limit};
+     * {@code initialCaptures} counts the initial captures (and Palo Alto first appearances) among all candidates.
+     */
+    public record InvestigationRead(List<InvestigationRow> rows, long total, long initialCaptures) {}
+
+    /**
+     * The candidate rows of one policy for a half-open range {@code [start, end)} (section 6.2): every row whose stored
+     * time ({@code coalesce(vendor instant, collected_at)}) lies in the range, plus every row collected in
+     * {@code (start, upper]}, where {@code upper} is the later of the first batch at or after {@code end} and
+     * {@code end + horizon} (a row collected later can only have a lower bound at or after {@code end}, or none and lie past
+     * the fallback horizon). Placement and grading are the caller's; this read only bounds the set. Initial captures are
+     * read only when {@code includeInitial}; {@code total} counts the candidates before the limit.
+     */
+    public InvestigationRead investigationRows(String policyId, Instant start, Instant end, Instant horizonEnd, boolean includeInitial, int limit) {
+        String marked = "with inrange as materialized (select h.revision_id from policy_rule_history h where h.policy_id = {0} "
+            + "and " + TIME + " >= {1}::timestamptz and " + TIME + " < {2}::timestamptz "
+            + "union select h.revision_id from policy_rule_history h where h.policy_id = {0} and h.collected_at > {1}::timestamptz "
+            + "and h.collected_at <= greatest({3}::timestamptz, coalesce((select min(f.collected_at) from policy_rule_history f "
+            + "where f.policy_id = {0} and f.collected_at >= {2}::timestamptz), {3}::timestamptz))), "
+            + "cand as materialized (select h.revision_id, h.policy_id, h.collected_at, " + CANDIDATE_KIND + " as kind "
+            + "from inrange i join policy_rule_history h on h.revision_id = i.revision_id join policy_snapshot s on s.policy_id = h.policy_id "
+            + "where not h.initial_capture), " + FIRST_APPEARANCES + ", "
+            + "marked as materialized (select h.revision_id, (h.initial_capture or fr.revision_id is not null) as initial "
+            + "from inrange i join policy_rule_history h on h.revision_id = i.revision_id left join first_rev fr on fr.revision_id = h.revision_id) ";
+        String rowsSql = marked + "select h.revision_id, h.policy_id, h.rule_id, h.rule_key, h.identity_fallback, h.change_type, m.initial, "
+            + "to_char(h.collected_at" + UTC_ISO + " as collected_at, h.changed_on, "
+            + "to_char(fn_policy_change_time(h.changed_on)" + UTC_ISO + " as vendor_time, h.changed_by, h.changes::text as changes, "
+            + "to_char((select max(p.collected_at) from policy_rule_history p where p.policy_id = h.policy_id and p.collected_at < h.collected_at)"
+            + UTC_ISO + " as previous_batch, "
+            + "to_char((select fn_policy_change_time(p.changed_on) from policy_rule_history p where p.policy_id = h.policy_id "
+            + "and p.rule_key = h.rule_key and p.revision_id < h.revision_id and fn_policy_change_time(p.changed_on) is not null "
+            + "order by p.revision_id desc limit 1)" + UTC_ISO + " as previous_vendor_time "
+            + "from marked m join policy_rule_history h on h.revision_id = m.revision_id where {4}::boolean or not m.initial "
+            + "order by h.revision_id limit {5}::int";
+        String countSql = marked + "select count(*) filter (where {4}::boolean or not m.initial)::bigint as total, "
+            + "count(*) filter (where m.initial)::bigint as initial from marked m";
+        return transactions.inTransaction(db -> {
+            List<InvestigationRow> rows = new ArrayList<>();
+            for (var r : db.fetch(rowsSql, policyId, start.toString(), end.toString(), horizonEnd.toString(), includeInitial, limit)) {
+                rows.add(new InvestigationRow(r.get("revision_id", Long.class), r.get("policy_id", String.class), r.get("rule_id", String.class),
+                    r.get("rule_key", String.class), Boolean.TRUE.equals(r.get("identity_fallback", Boolean.class)), r.get("change_type", String.class),
+                    Boolean.TRUE.equals(r.get("initial", Boolean.class)), r.get("collected_at", String.class), r.get("changed_on", String.class),
+                    r.get("vendor_time", String.class), r.get("changed_by", String.class), r.get("changes", String.class),
+                    r.get("previous_batch", String.class), r.get("previous_vendor_time", String.class)));
+            }
+            var counts = db.fetchOne(countSql, policyId, start.toString(), end.toString(), horizonEnd.toString(), includeInitial);
+            return new InvestigationRead(rows, counts.get("total", Long.class), counts.get("initial", Long.class));
+        });
+    }
+
+    /** One revision of a rule chain, oldest first (section 7.1 replay). */
+    public record ChainRevision(long revision, String changeType, boolean initialCapture, String changes) {}
+
+    /**
+     * Every revision of the given rule keys of one policy, oldest first, keyed by rule key (section 7.1): one read over the
+     * {@code (policy_id, rule_key, revision_id)} index. Keys are matched by exact equality; a key with no revision is absent.
+     */
+    public Map<String, List<ChainRevision>> ruleChains(String policyId, Collection<String> ruleKeys) {
+        if (ruleKeys.isEmpty()) return Map.of();
+        String json = jsonArray(ruleKeys);
+        return transactions.inTransaction(db -> {
+            Map<String, List<ChainRevision>> out = new LinkedHashMap<>();
+            for (var r : db.fetch("select h.rule_key, h.revision_id, h.change_type, h.initial_capture, h.changes::text as changes "
+                    + "from policy_rule_history h where h.policy_id = {0} and h.rule_key in (select jsonb_array_elements_text({1}::jsonb)) "
+                    + "order by h.rule_key, h.revision_id", policyId, json)) {
+                out.computeIfAbsent(r.get("rule_key", String.class), k -> new ArrayList<>()).add(new ChainRevision(r.get("revision_id", Long.class),
+                    r.get("change_type", String.class), Boolean.TRUE.equals(r.get("initial_capture", Boolean.class)), r.get("changes", String.class)));
+            }
+            return out;
+        });
+    }
+
+    /**
+     * The comparison baseline's fields of the given rule keys of one policy, as the history trigger diffs them
+     * ({@code fn_policy_history_fields} over {@code policy_rule_history_baseline}, never {@code policy_snapshot}; section 7.1).
+     * A key present more than once in the baseline maps to null (the trigger never guesses a unique identity for it); a key
+     * absent from the baseline is absent from the map.
+     */
+    public Map<String, String> baselineFields(String policyId, Collection<String> ruleKeys) {
+        if (ruleKeys.isEmpty()) return Map.of();
+        String json = jsonArray(ruleKeys);
+        return transactions.inTransaction(db -> {
+            Map<String, String> out = new LinkedHashMap<>();
+            for (var r : db.fetch("with r as materialized (select x.rule_key, count(*) as n, min(x.rule::text) as rule "
+                    + "from policy_rule_history_baseline b cross join lateral fn_policy_history_rules(b.snapshot) as x(rule_key, rule) "
+                    + "where b.policy_id = {0} and x.rule_key in (select jsonb_array_elements_text({1}::jsonb)) group by x.rule_key) "
+                    + "select r.rule_key, case when r.n = 1 then fn_policy_history_fields(r.rule::jsonb, "
+                    + "(select b.snapshot->'objects' from policy_rule_history_baseline b where b.policy_id = {0}))::text end as fields from r",
+                    policyId, json)) {
+                out.put(r.get("rule_key", String.class), r.get("fields", String.class));
+            }
+            return out;
+        });
+    }
+
+    /**
+     * Coverage facts of one policy (section 11): its snapshot metadata and collection time, whether the stored snapshot misses
+     * rules ({@link PolicySnapshotRepository#gap}), its failure reason codes, the first and last history batch, and how many
+     * collection runs of its container in {@code [start, end)} were incomplete or UNKNOWN ({@code policy_revision}). Null when
+     * the policy has no stored snapshot.
+     */
+    public record Coverage(String policyId, String metadata, String snapshotAt, boolean gapped, List<String> failureReasons,
+            String historyStart, String lastBatchAt, long incompleteRuns) {}
+
+    public Map<String, Coverage> coverage(Collection<String> policyIds, Instant start, Instant end) {
+        if (policyIds.isEmpty()) return Map.of();
+        String json = jsonArray(policyIds);
+        return transactions.inTransaction(db -> {
+            Map<String, Coverage> out = new LinkedHashMap<>();
+            for (var r : db.fetch("select s.policy_id, s.metadata::text as metadata, to_char(s.collected_at" + UTC_ISO + " as snapshot_at, "
+                    + PolicySnapshotRepository.gap("s.snapshot") + " as gapped, "
+                    + "(select coalesce(jsonb_agg(distinct f->>'reason') filter (where f->>'reason' is not null), '[]'::jsonb) "
+                    + "from jsonb_array_elements(coalesce(s.snapshot->'failures', '[]'::jsonb)) f)::text as reasons, "
+                    + "to_char((select min(h.collected_at) from policy_rule_history h where h.policy_id = s.policy_id)" + UTC_ISO + " as history_start, "
+                    + "to_char((select max(h.collected_at) from policy_rule_history h where h.policy_id = s.policy_id)" + UTC_ISO + " as last_batch, "
+                    + "(select count(*) from policy_revision v where v.source_id = s.metadata->>'sourceId' and v.container_ref = s.metadata->>'containerId' "
+                    + "and v.observed_at >= {1}::timestamptz and v.observed_at < {2}::timestamptz and (not v.complete or v.change_state = 'UNKNOWN'))::bigint as incomplete "
+                    + "from policy_snapshot s where s.policy_id in (select jsonb_array_elements_text({0}::jsonb))", json, start.toString(), end.toString())) {
+                List<String> reasons;
+                try { reasons = new com.fasterxml.jackson.databind.ObjectMapper().readValue(r.get("reasons", String.class),
+                        new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {}); }
+                catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { reasons = List.of("UNREADABLE"); }
+                out.put(r.get("policy_id", String.class), new Coverage(r.get("policy_id", String.class), r.get("metadata", String.class),
+                    r.get("snapshot_at", String.class), Boolean.TRUE.equals(r.get("gapped", Boolean.class)), reasons,
+                    r.get("history_start", String.class), r.get("last_batch", String.class), r.get("incomplete", Long.class)));
+            }
+            return out;
+        });
+    }
+
+    private static String jsonArray(Collection<String> values) {
+        try { return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(new ArrayList<>(new LinkedHashSet<>(values))); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException impossible) { throw new IllegalStateException(impossible); }
+    }
+
     private static Integer number(String value) {
         if (value == null || value.equals("null")) return null;
         try { return Integer.valueOf(value); } catch (NumberFormatException invalid) { return null; }

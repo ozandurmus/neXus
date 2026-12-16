@@ -77,6 +77,8 @@ class AuditCoverageCompletenessTest {
                     "trg_audit_notification_routes_row")),
             Map.entry("zone_matrix_revision", Set.of("tr_audit_zone_matrix_revision")),               // V216
             Map.entry("zone_matrix_access_log", Set.of("tr_audit_zone_matrix_access_log")),           // V216
+            // V395 Policy Change Investigation (PCI-2): one append-only row per run, export and candidate read, sanitized metadata only
+            Map.entry("policy_change_investigation_access_log", Set.of("tr_audit_policy_change_investigation_access_log")),
             // V283: operator reclassification of a template in a DRAFT catalog version (insert-only record)
             Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")),
             // event trigger claim column and settings: the kill-switch rows, changed only through the audited security_admin path

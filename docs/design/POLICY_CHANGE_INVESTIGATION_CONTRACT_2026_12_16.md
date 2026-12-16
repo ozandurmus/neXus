@@ -1,9 +1,10 @@
 # Policy Change Investigation — contract, slice 1 (retained data) and slice 2 (schema)
 
-Status: `DRAFT -- DO NOT FREEZE` (2026-12-16). The Product Owner freezes this document; until then it is not
-implementation authority (AGENTS.md, Contract-status law).
+Status: `FROZEN -- PO APPROVED 2026-12-16` (PO answers to PCI-Q1..PCI-Q8 applied; "Evet, dondur ve geliştir").
+Implementation corrections found while freezing are listed in section 17; none changes a PO decision.
 
-Decisions: `docs/design/PO_DECISION_RECORD_2026_12_16_POLICY_CHANGE_INVESTIGATION.md` (RATIFIED: PCI-1, PCI-2, PCI-3).
+Decisions: `docs/design/PO_DECISION_RECORD_2026_12_16_POLICY_CHANGE_INVESTIGATION.md` (RATIFIED: PCI-1, PCI-2, PCI-3;
+second round PCI-Q1..PCI-Q8).
 Inputs (unaltered external consultation output): `POLICY_CHANGE_INVESTIGATION_BRIEF_2026_12_16.md`,
 `POLICY_CHANGE_INVESTIGATION_CARBON_REVIEW_BRIEF_2026_12_16.md`, `POLICY_CHANGE_INVESTIGATION_DESIGN_FABLE_2026_12_16.md`,
 `POLICY_CHANGE_INVESTIGATION_REVIEW_CARBON_2026_12_16.md`.
@@ -75,15 +76,15 @@ A run is one typed `GET` (and a CSV twin) with these parameters only:
 |---|---|
 | `start`, `end` | Local date-time without offset (`YYYY-MM-DDTHH:MM`) or with an explicit offset. Interpreted in `zone`. |
 | `zone` | IANA region id, validated by `ZoneId.of` against the server's tzdata. Fixed offsets (`+03:00`) and abbreviations are rejected. `UTC` is allowed. |
-| `policy` | 1..N opaque policy ids (cap: PCI-Q6). Chosen in a picker (section 3.2), never matched by label. |
-| `actors` | 0..M exact actor values from the actor picker (section 5.3). Exact, case-sensitive equality. |
+| `policy` | 1..20 opaque policy ids (PCI-Q6), repeated parameter. Chosen in a picker (section 3.2), never matched by label. |
+| `actor` | 0..50 exact actor values from the actor picker (section 5.3), repeated parameter. Exact, case-sensitive equality. |
 | `vendor`, `changeType`, `grade`, `field`, `timeStatus` | Closed enums; any other value is `400 INVALID_INVESTIGATION_FILTERS`. |
 | `includeInitial` | Default `false`. |
 
 ### 3.1 Interval rules
 
 - The interval is half-open: `[start, end)`. Both bounds are converted once to instants. `start < end` is required.
-  The maximum span is set by PCI-Q6 (recommended 31 days).
+  The maximum span is 31 days (PCI-Q6).
 - **DST gap** (a local time that does not exist in `zone`): rejected with `400 LOCAL_TIME_NOT_IN_ZONE`; never
   shifted silently.
 - **DST overlap** (a local time that occurs twice): rejected with `400 LOCAL_TIME_AMBIGUOUS` unless the parameter
@@ -105,23 +106,35 @@ installation).
 
 ### 4.1 Actions
 
-| Action id | Route (all `GET`) | Roles | Console-submittable |
+| Action id | Route (all `GET`) | Roles | Job-registry submittable |
 |---|---|---|---|
-| `policy_change_investigation_read` | `/api/v2/policy/change-investigation` | `security_admin` (+ `replay_viewer` masked-only **iff** PCI-Q1 = yes) | false |
-| `policy_change_investigation_export` | `/api/v2/policy/change-investigation.csv` | `security_admin` | false |
-| `policy_change_investigation_actor_candidates` | `/api/v2/policy/change-investigation/actor-candidates?revision=` | `security_admin`; `replay_viewer` always `403 WITHHELD_IN_AIVIEW` | false |
+| `policy_change_investigation_read` | `/api/v2/policy/change-investigation` | `security_admin` (raw); `replay_viewer` (masked; PCI-Q1 = yes) | no |
+| `policy_change_investigation_export` | `/api/v2/policy/change-investigation.csv` | `security_admin`; a session that is `replay_viewer` is refused `403 WITHHELD_IN_AIVIEW` in the controller too | no |
+| `policy_change_investigation_actor_candidates` | `/api/v2/policy/change-investigation/actor-candidates?revision=` | `security_admin`; `replay_viewer` always `403 WITHHELD_IN_AIVIEW` | no |
+
+Every other role (`policy_engineer`, `compliance_admin`, `viewer`, `onboarding_admin`, and roles without the policy
+module) is refused by `GateChain`. The `ActionDescriptor.consoleSubmittable` flag of all three is `true`: it is the
+gate's admissibility flag, and `false` would make `GateChain` E3 refuse every call (section 17, item 1). None of the
+three is a job type; the operator console's job registry does not know them.
 
 - All three are registered in `ActionRegistry` and mapped in `PolicyRoutes`. None reuses `policy_read`.
 - The actor picker values come from the run response, not from a separate route (section 5.3).
-- The existing Policy Changes routes are unchanged by this contract (PCI-Q2).
+- The existing Policy Changes routes (`/api/v2/policy/changes`, `.csv`, `/actor-candidates`) are unchanged by this
+  contract: PCI-Q2 was answered "no narrowing".
 
-### 4.2 AIView (open question PCI-Q1, not resolved here)
+### 4.2 AIView (PCI-Q1 and PCI-Q2, answered 2026-12-16)
 
-AGENTS.md requires every inspection and sign-off to run under `aiview` with the masked projection; PCI-1 says
-"security_admin only". This contract defines the complete masked projection (section 8) so that either answer is a
-role-set change, not a redesign. **Until the PO answers, the role set is `security_admin` only and `replay_viewer`
-gets `403`.** If PCI-Q1 is answered yes, `replay_viewer` gets the run route masked, never the CSV and never
-candidates.
+PCI-Q1 = yes ("Evet, sadece maskeli"): `replay_viewer` gets the run route with the masked projection (section 8),
+never the CSV and never the candidates. Inspections and the real-environment sign-off of this feature therefore run
+under `aiview`, as AGENTS.md requires.
+
+PCI-Q2 ("İsim görmekte sorun yok ipler maskeli olarak aiview da açılabilir. Security admin herşeyi açık görür."):
+administrator names are **not** masked in this feature, for `aiview` too; addresses and every other device identity
+stay masked for `aiview`; `security_admin` sees everything raw. This settles PCI-Q3: no actor pseudonym is used here.
+
+The AGENTS.md "Sensitive identity reporting law" governs chat, docs, Git metadata, shareable screenshots and support
+reports, not what the product displays to a signed-in role. The PO made this product-display decision knowingly
+(decision record, second round, scope note). Engineering artifacts of this feature still carry synthetic names only.
 
 ### 4.3 Access audit
 
@@ -178,8 +191,8 @@ reason). Without this line, an absent row reads as completeness.
 - Free text narrows the picker list; it never filters rows directly. Several values are never merged. The same
   person seen as a Check Point modifier and as a Panorama admin is two values. The report prints the exact selected
   set.
-- For `replay_viewer` (if PCI-Q1 = yes), values are projected to pseudonyms **before** the list is built and
-  filtered. The text filter runs on pseudonyms, so a raw-substring or cardinality probe cannot unmask anyone.
+- For `replay_viewer` the picker values are the administrator values as stored (PCI-Q2: names are not masked in
+  this feature). Ambiguous candidate names stay out of every picker and every masked response.
 
 ## 6. Time basis
 
@@ -213,7 +226,7 @@ a 00:05 collection keeps its 23:40 stamp and its grade (Carbon 1.3.1). Fable's b
   `LOWER_BOUND_CONSERVATIVE`. A baseline write without diffs leaves no history row, so the true lower bound can only
   be later. The window is therefore never too narrow, only possibly too wide. If there is no previous batch, `L` is
   `UNKNOWN`, and the row is included only when `collected_at ∈ (start, end + H]`, with the fallback horizon `H`
-  shown on the row (PCI-Q7, recommended 24 h).
+  shown on the row (PCI-Q7: `H` = 24 h).
 - **Slice 2:** `L` is the exact previous baseline time from the capture ledger (10.1), marked `LOWER_BOUND_EXACT`.
 - A row whose `collected_at ≥ end` but whose window overlaps the range shows "observed after the range end; the
   change may lie inside the range".
@@ -240,7 +253,7 @@ raw values. "Opaque" means passed unchanged in both projections, as `PolicyPriva
 | `position`, `positionBasis`, `moved` | Number as last recorded or replayed (`RECORDED_AT_REVISION`, `FROM_REPLAY`, `UNKNOWN`); `moved` = `SECTION_CHANGED`, `ORDER_CHANGED`, `NONE`, `UNKNOWN` from evidenced `container`, `section`, `parentRuleId` and `number` diffs | as is |
 | `changeType`, `initialCapture`, `indirectDiff`, `netOfEdits` | Closed values and booleans | as is |
 | `changedAt`, `timeBasis`, `timeStatus`, `eventWindow`, `observedAt`, `lowerBoundBasis` | Section 6 | as is |
-| `actor`, `grade`, `actorReason`, `ambiguousCount` | Section 5 | `actor` → `maskPolicyName("last-modifier", …)` (`OBJ-*`, matching the Policy Changes tab; PCI-Q3) |
+| `actor`, `grade`, `actorReason`, `ambiguousCount` | Section 5 | `actor` shown as stored (PCI-Q2/PCI-Q3: administrator names are not masked in this feature); `grade`, `actorReason` closed words; `ambiguousCount` a number. Candidate names never appear in any row |
 | `cells[]` | One entry per field: `source`, `destination`, `service`, `application`, `fromZones`, `toZones` (Palo Alto `extras.from`/`to`), `action`, `enabled`, `installOn` / `targetSelectors`, `time`/`schedule`, NAT `translated-*` | see 8 |
 | per cell | `before`, `after` (each `{negated, refs[]}` or a scalar), `fieldStatus` (`CHANGED`, `UNCHANGED`, `UNAVAILABLE`), `contextStatus` (7.1) | see 8 |
 | per ref | `id`, `nameAtCapture`, `resolution` (`NAME_AT_CAPTURE`, `DEFINITION_NOW`, `GONE_NOW`, `UNRESOLVED_AT_CAPTURE`; slice 2 adds `DEFINITION_AT_CHANGE`), `definition` (type, protocol/port, values) only when that resolution evidences it | see 8 |
@@ -248,7 +261,7 @@ raw values. "Opaque" means passed unchanged in both projections, as `PolicyPriva
 | `configurationStatus` | `MANAGEMENT_CONFIGURED_AT_COLLECTION` (published management package / committed Panorama config) | as is |
 | `installation[]` | Per target gateway and virtual context: P1 monitoring state **now**, `atChange: UNKNOWN`, and the disclosure "matched by package display name and install time, not package UID or rule revision" | target label masked as above; state as is |
 | `enforcementStatus` | Always `NOT_EVALUATED` | as is |
-| `sharedRule` | `{shared: true, policies: N}` when the same `rule_key` changed in N policies in the same batch (Check Point shared layer, Panorama `Shared` or ancestor device group) | as is |
+| `sharedRule` | `{shared: true, policies: N}` when the same `rule_key` changed in N policies in the same batch (Check Point shared layer, Panorama `Shared` or ancestor device group). Counted per policy; the summary also carries the "count once" total for the screen's toggle (PCI-Q8) | as is |
 
 Display rules (Estate/standard UI): `UNKNOWN` and `UNAVAILABLE` never render as OK or as an empty cell. Every count
 names what it counts. Capped lists print "+N more". Every age is the age of the evidence (`observedAt`), not of the
@@ -274,8 +287,8 @@ at the break.
   - `UNAVAILABLE`: the chain is broken.
   - `NOT_EVALUATED_BUDGET`: the replay budget was exceeded.
 - **Reads:** one per `(policy_id, rule_key)` over the existing `policy_changes_rule_revision` index (`V145:16-17`).
-- **Budget:** `PCI-Q6` sets the policy and rule-chain caps (recommended 20 policies, 2,000 chains per run), sized to
-  the 20 s client timeout. Rows beyond the budget still list, with `NOT_EVALUATED_BUDGET`. Nothing is truncated
+- **Budget:** PCI-Q6 sets the caps: 20 policies and 2,000 rule chains per run (31 days maximum span), sized to the
+  20 s client timeout; the CSV uses the same caps. Rows beyond the budget still list, with `NOT_EVALUATED_BUDGET`. Nothing is truncated
   silently.
 - **Layer filter on a modified row** uses the replayed `layerName`. A row with no replayed layer is listed under
   "layer UNKNOWN", never dropped.
@@ -305,14 +318,21 @@ at the break.
   - IPv4 prefixes and ranges: subnet-preserving masked (`SubnetPreservingIpMasker`).
   - IPv6, FQDN, URL, EDL and anything else: "Withheld in AIView".
 - `comment` is always withheld. Ambiguous candidate names are never in any masked response.
+- **Administrator values** (`actor`, the actor picker values, the selected actor set echoed back) pass unmasked in
+  the masked projection (PCI-Q2). They are the only free-text identity values that do; a pending-outcome actor keeps
+  its fixed wording around the stored name.
+- The response is a self-projected type (`PolicyChangeInvestigationResponse`, `masked` flag). The privacy response
+  advice passes it through and refuses an unmasked body for `aiview`, as for `CutoverResponse`; the generic advice
+  masking never runs over it, so it cannot re-mask names the PO decided to show.
 - The CSV export reuses the existing formula guard (`PolicyChangesService.csvCell`) and is `security_admin` only,
-  so it carries the raw projection. If PCI-Q1 later admits an aiview export, it uses the masked projector and
-  `MASKED_HEADER`.
+  so it carries the raw projection. PCI-Q1 admits no aiview export.
 
 ## 9. Access table (PCI-2) — DDL sketch
 
-The migration number comes from `reserve-migration.sh` at implementation; it is not picked here. Pattern:
-`zone_matrix_access_log` (`V216:108-133`, `V228`) plus the module-role grants of `V363`.
+Implemented as `V395__policy_change_investigation_access_log.sql` (number from `reserve-migration.sh`, 2026-12-16).
+Pattern: `zone_matrix_access_log` (`V216:108-133`, `V228`); the `ui2_service` grant is in the migration itself and the
+table has its row in `ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv` (rule of V363
+for tables created after it).
 
 ```sql
 CREATE TABLE policy_change_investigation_access_log (
@@ -348,8 +368,9 @@ CREATE TABLE policy_change_investigation_access_log (
   small set of administrators can be brute-forced (`UI2_0_B1_02A` section 2).
 - `filters` holds closed enum values only. No label, name, address or free text is stored.
 - `policy_ids` are the opaque ids already passed unmasked by `PolicyPrivacy.OPAQUE`.
-- Implementation touches `AuditPresentationAllowlist.java` and `AuditCoverageCompletenessTest`. An `*Allowlist.java`
-  is a guarded path, so the implementing branch is held for release review by rule. This is expected, not a defect.
+- The audit trigger is the named trigger `tr_audit_policy_change_investigation_access_log` (as
+  `tr_audit_zone_matrix_access_log`), registered in `AuditCoverageCompletenessTest.AUDITED_BY_NAMED_TRIGGER`.
+  `AuditPresentationAllowlist` classifies only `trg_audit_*` tables, so it needs **no** entry (section 17, item 2).
 
 ## 10. Slice 2 — schema sketches (PCI-3)
 
@@ -387,9 +408,9 @@ CREATE INDEX policy_capture_ledger_policy_time ON policy_capture_ledger (policy_
   rows (`previous_baseline_at` equal to the prior row's `collected_at`) spanning the range, with zero ambiguous keys
   and no `SKIPPED_FAILURES`. Otherwise it is `INCOMPLETE` with the reason. Ranges before the ledger existed are
   `NOT_PROVEN`.
-- **PCI-Q4:** should the trigger skip only on real gaps (the `gap()` / `ruleComplete()` rule) instead of on any
-  failure? Today a Check Point package whose NAT part is `UNKNOWN` updates its snapshot but never records access-rule
-  history (Carbon 1.1.1).
+- **PCI-Q4 (answered yes, 2026-12-16):** the trigger skips only on real gaps (the `gap()` / `ruleComplete()` rule)
+  instead of on any failure. Today a Check Point package whose NAT part is `UNKNOWN` updates its snapshot but never
+  records access-rule history (Carbon 1.1.1); slice 2 changes that.
 
 ### 10.2 Removed-rule last modifier
 
@@ -419,7 +440,7 @@ CREATE TABLE policy_rule_history_object (
 
 - **What is stored:** only objects referenced by cells that **changed** in that revision. They come from the same
   `before_objects` / `after_objects` maps the trigger already reads. Group members are stored as one level of opaque
-  ids (`NOT_EXPANDED` beyond). There is a per-revision cap (PCI-Q5; recommended 200, then `CAP_REACHED`). If the
+  ids (`NOT_EXPANDED` beyond). There is a per-revision cap of 200 objects (PCI-Q5), then `CAP_REACHED`. If the
   snapshot document does not carry an object's definition (Check Point inventory-only objects), the row is
   `UNRESOLVED`. There is no service-side lookup at capture time.
 - **Privacy review:**
@@ -430,8 +451,8 @@ CREATE TABLE policy_rule_history_object (
     member ids, never comments or names.
   - The masked projection is section 8: IPv4 subnet-preserving; IPv6, FQDN and URL withheld; names via the typed
     namespace.
-  - Retention follows `policy_rule_history` (no pruning; cascade with the snapshot). PCI-Q5 asks whether the PO
-    wants a bound.
+  - Retention follows `policy_rule_history` (no pruning; cascade with the snapshot), PCI-Q5; revisited after the
+    growth measurement.
   - Storage growth is unknown. One PO-attended measurement of rows per day on the live estate (counts only) is
     taken before the cap is frozen.
 - `DEFINITION_AT_CHANGE` replaces `DEFINITION_NOW` for revisions that have rows. Older revisions keep slice 1
@@ -542,21 +563,21 @@ source and its zone source.
 - **F3:** the trigger's advisory-failure behaviour (PCI-Q4).
 
 **Validation gates.** Automated tests prove the logic on synthetic fixtures only. Real-environment evidence is a
-separate gate: one PO-attended run on a known change day, reporting counts and grades only (no names). Its persona
-depends on PCI-Q1. No status beyond `AUTOMATED_VALIDATED` without it.
+separate gate: one PO-attended run on a known change day under `aiview` (PCI-Q1), reporting counts and grades only
+(no names in the report, although the screen shows them). No status beyond `AUTOMATED_VALIDATED` without it.
 
 ## 15. Open PO questions (with recommendations)
 
-| ID | Question | Recommendation |
-|---|---|---|
-| **PCI-Q1** | AIView law vs PCI-1: may `replay_viewer` open the investigation (masked) so inspections and sign-off can run under aiview? | **Yes, run route only, masked**: no CSV and no candidates for aiview. Otherwise the AGENTS.md sign-off rule cannot be met for this feature. |
-| **PCI-Q2** | The existing Policy Changes list and CSV show raw last-modifier names to `policy_engineer`, `compliance_admin` and `viewer` (`policy_read`), and its candidates route is `policy_read`. Narrow these too? | Narrow `/api/v2/policy/changes/actor-candidates` to `security_admin` (same data as the new candidates action). Leave the list unchanged and record that it still shows last-modifier values to `policy_read` roles; decide that separately. |
-| **PCI-Q3** | Actor pseudonym namespace: `OBJ-*` (Policy Changes tab) or `USR-*` (change feed)? | Keep the Policy Changes namespace now so the two policy screens agree; align all screens in a separate item. |
-| **PCI-Q4** | Slice 2: should the history trigger skip only on real gaps (advisory failures and the NAT UNKNOWN part no longer block access-rule history)? | **Yes.** |
-| **PCI-Q5** | Object definitions: cap per revision and retention | 200 objects per revision; same retention as history; revisit after the growth measurement. |
-| **PCI-Q6** | Run budget: max span, policies, replay chains | 31 days, 20 policies, 2,000 chains; CSV uses the same caps. |
-| **PCI-Q7** | Observed-window fallback horizon when no previous batch exists (slice 1) | 24 h, shown on the row. |
-| **PCI-Q8** | Shared-rule duplicates (one edit, N policies): count per policy or once? | Count per policy, with a visible shared flag and a "count once" toggle. |
+| ID | Question | Recommendation | PO answer 2026-12-16 |
+|---|---|---|---|
+| **PCI-Q1** | AIView law vs PCI-1: may `replay_viewer` open the investigation (masked) so inspections and sign-off can run under aiview? | **Yes, run route only, masked**: no CSV and no candidates for aiview. Otherwise the AGENTS.md sign-off rule cannot be met for this feature. | "Evet, sadece maskeli" -- **yes**, as recommended |
+| **PCI-Q2** | The existing Policy Changes list and CSV show raw last-modifier names to `policy_engineer`, `compliance_admin` and `viewer` (`policy_read`), and its candidates route is `policy_read`. Narrow these too? | Narrow `/api/v2/policy/changes/actor-candidates` to `security_admin` (same data as the new candidates action). Leave the list unchanged and record that it still shows last-modifier values to `policy_read` roles; decide that separately. | "İsim görmekte sorun yok ipler maskeli olarak aiview da açılabilir. Security admin herşeyi açık görür." -- **no narrowing** of any existing route; administrator names unmasked (aiview too), addresses masked for aiview, `security_admin` raw |
+| **PCI-Q3** | Actor pseudonym namespace: `OBJ-*` (Policy Changes tab) or `USR-*` (change feed)? | Keep the Policy Changes namespace now so the two policy screens agree; align all screens in a separate item. | Settled by PCI-Q2: **no actor pseudonym** in this feature |
+| **PCI-Q4** | Slice 2: should the history trigger skip only on real gaps (advisory failures and the NAT UNKNOWN part no longer block access-rule history)? | **Yes.** | "Evet, dondur ve geliştir" -- yes |
+| **PCI-Q5** | Object definitions: cap per revision and retention | 200 objects per revision; same retention as history; revisit after the growth measurement. | accepted as recommended |
+| **PCI-Q6** | Run budget: max span, policies, replay chains | 31 days, 20 policies, 2,000 chains; CSV uses the same caps. | accepted as recommended |
+| **PCI-Q7** | Observed-window fallback horizon when no previous batch exists (slice 1) | 24 h, shown on the row. | accepted as recommended |
+| **PCI-Q8** | Shared-rule duplicates (one edit, N policies): count per policy or once? | Count per policy, with a visible shared flag and a "count once" toggle. | accepted as recommended |
 
 ## 16. Project state
 
@@ -571,3 +592,73 @@ Queue items for this work, to be added with `tools/delivery/project_queue.py add
 rather than break the governance gate. The items above are ready to add once the PO or orchestrator frees
 active-set room (deferring or closing items) or raises the budget. Each new id also needs a
 `project/java_product_plan.json` `backlog_classifications` entry (`java_feature`).
+
+## 17. Freeze record: implementation corrections and slice 1 bounds (2026-12-16)
+
+Found while implementing slice 1 (s1a + s1b) against the frozen text. None changes a PO decision; each either corrects a
+statement the code disproves or fixes a bound the text left to implementation.
+
+1. **`consoleSubmittable`.** Section 4.1 first listed the three actions as "console-submittable: false". In
+   `ActionDescriptor` that flag is the gate's admissibility flag: `false` makes `GateChain` E3 refuse every call with
+   `recovery_write_not_console_submittable` (`GateChain.java:211`). The actions register with `true`, like every gated
+   read route. None of them is a job type.
+2. **No allowlist change.** The audit trigger is the named trigger `tr_audit_policy_change_investigation_access_log`
+   (as `tr_audit_zone_matrix_access_log`). `AuditPresentationAllowlist` and its live-schema test cover `trg_audit_*`
+   tables only, so no `*Allowlist.java` file changes and the branch is not held for that reason.
+3. **Migration.** `V395__policy_change_investigation_access_log.sql` (reserved 2026-12-16). Beyond the section 9 sketch it
+   adds two stricter CHECKs: a candidate read and a CSV export are always `projection_mode = 'RAW'`.
+4. **Object evidence in slice 1.** References carry `NAME_AT_CAPTURE` or `UNRESOLVED_AT_CAPTURE` only (the trigger's
+   "Unresolved object" name, or a Panorama synthesized address literal). No definition is shown, so `DEFINITION_NOW` and
+   `GONE_NOW` are not emitted before slice 2; section 7.2 allows definitions "only when" evidenced.
+5. **Installation context.** `installation[]` (P1 monitoring state now) is not read by the slice 1 backend: every row
+   carries `installationStatus: NOT_EVALUATED` and `installationAtChange: UNKNOWN`. Reading the P1 state belongs to the
+   s1c lane or a follow-up; it is never shown as OK. `targets[].enrolled` is `UNKNOWN` in slice 1 for the same reason.
+6. **Run bounds** (in addition to PCI-Q6): at most 5,000 listed rows (`rowsNotListed` counts the rest), 20,000 candidate
+   rows read per run (`coverage.counts.candidatesNotRead` counts the rest), 200 actor-picker values (`more` counts the
+   rest), 50 selected actor values. `policy` and `actor` are repeated query parameters read exactly as given (a comma
+   inside a value never splits it).
+7. **Replay details.** Forward and backward are compared on the cells and the rule context (name, section, container,
+   parent rule); the position number is left out because renumber-only changes are not recorded (`V150`). A chain with
+   a forward start but no backward anchor is `UNAVAILABLE` (the chain is broken), never "replayed".
+8. **Shared rule.** "Same batch" is exact `collected_at` equality. Check Point policies of one management are written
+   with their own collection times, so shared-layer duplicates of Check Point may not group in slice 1; Panorama rows of
+   one device-group batch do. Recorded as a slice 1 limit; the "count once" total uses the same key.
+9. **Refusal codes** of the run and CSV routes (`400`): `INVALID_INVESTIGATION_FILTERS`, `LOCAL_TIME_NOT_IN_ZONE`,
+   `LOCAL_TIME_AMBIGUOUS`, `RANGE_EXCEEDS_BUDGET`, `POLICY_SCOPE_EXCEEDS_BUDGET`; `403 WITHHELD_IN_AIVIEW` for aiview on
+   the CSV and the candidates; `503 ACCESS_AUDIT_UNAVAILABLE` when the access row cannot be written.
+10. **CLI parity.** `policy-investigation`, `policy-investigation-csv` and `policy-investigation-actors` send exactly
+    these routes (`PolicyOpsCli`, `PolicyOpsCliParityTest`).
+11. **Observed outside this contract.** `PolicyChangesService.putAttribution` (existing Policy Changes tab) compares the
+    snapshot vendor with `check_point`, while stored snapshot metadata carries `CP`/`PAN`; its
+    `REMOVED_RULE_NO_VENDOR_STAMP` branch therefore never fires today. The investigation maps `CP`/`PAN` itself and is
+    not affected. Left unchanged here (existing routes are out of scope); listed as a follow-up.
+
+## 18. Slice 1 payload of `GET /api/v2/policy/change-investigation` (for the s1c screen)
+
+Request: `start`, `end` (local `YYYY-MM-DDTHH:MM[:SS]` or with an explicit offset), `zone` (IANA region id or `UTC`),
+`policy` (repeated, 1..20 opaque ids), `actor` (repeated, 0..50 exact values), optional `vendor`
+(`check_point`/`palo_alto`), `changeType`, `grade`, `field`, `timeStatus` (closed words), `includeInitial` (default
+`false`). The CSV twin takes the same parameters.
+
+Response (raw for `security_admin`; the same keys through `PolicyChangeInvestigationPrivacy` for `aiview`, header
+`X-Nexus-Masked: true`):
+
+| Key | Content |
+|---|---|
+| `contract`, `projection` | contract id; `RAW` or `MASKED` |
+| `range` | `start`, `end` (UTC instants), `startLocal`, `endLocal` (offset date-times in `zone`), `zone`, `halfOpen: true` |
+| `selection` | `policies[]`, `actors[]` (exact values as selected), `filters{}` (closed words) |
+| `summary` | `rows`, `rowsCountOnce` (PCI-Q8 toggle), `byChangeType{}`, `byGrade{}`, `byTimeStatus{}` -- each count names what it counts |
+| `rows[]` | one per rule revision: `revisionId`, `policyId`, `policyName`, `sourceId`, `sourceName`, `containerId`, `containerName`, `vendor`, `targets[{deviceId,label,enrolled}]`, `ruleKey`, `identityFallback`, `ruleId`, `ruleName`, `position`, `positionBasis`, `moved`, `sectionName`, `container`, `layerName`, `layerId` (null), `layerIdStatus`, `changeType`, `initialCapture`, `indirectDiff`, `netOfEdits`, `beforeState`, `afterState`, `changedAt`, `changedAtLocal`, `vendorDate`, `timeBasis`, `timeStatus`, `eventWindow{after,afterLocal,notAfter,notAfterLocal}`, `observedAt`, `observedAtLocal`, `lowerBoundBasis`, `fallbackHorizonHours`, `observedAfterRangeEnd`, `actor`, `grade`, `actorReason`, `ambiguousCount`, `changedFields[]`, `contextStatus`, `cells[{cell,before,after,fieldStatus,contextStatus,beforeAlt,afterAlt}]`, `comment`, `configurationStatus`, `installationStatus`, `installationAtChange`, `enforcementStatus`, `sharedRule{shared,policies}` |
+| `rowsNotListed` | rows beyond the 5,000 listed ("+N more") |
+| `actorPicker` | `values[]` (attributed actors in scope; never ambiguous candidates), `more` |
+| `coverageLine` | only with an actor filter: `selectedActors`, `notAttributedInScope`, `byGrade{}`, `unknownByReason{}` (section 5.2) |
+| `coverage` | `completeness: NOT_PROVEN`, `statement` (never "no changes"), `policies[]` (per policy: `status` `READ`/`UNSUPPORTED`, `historyStart`, `beforeHistoryStart`, `lastSnapshotAt`, `snapshotRuleComplete`, `failureReasons[]`, `historyCapture`, `historyNotCapturedSince`, `incompleteRunsInRange`, `collection`, `skipsAndAmbiguousKeys: NOT_PROVEN`, `vendorLimits[]`), `counts{}` (initial captures hidden, candidates not read, name-fallback rows, indirect diffs, budget-limited rows, shared-rule duplicates), `budget{}` |
+
+Cell values: `source`, `destination`, `service`, `application`, `time`, `schedule`, `installOn` are
+`{negated, refs[{id,name,resolution}]}` or a list of references; `action` a closed word; `enabled` a boolean;
+`fromZones`/`toZones` zone names; `targetSelectors` firewall serials (aiview: serial tokens); `translated*` reference
+lists. Masked: ids that are UUIDs pass, address literals are subnet-masked, other ids and every name are pseudonyms,
+`comment` reads "Withheld in AIView", administrator values pass (PCI-Q2).
+
+Candidates route: `{revision, candidates[]}`, `security_admin` only.

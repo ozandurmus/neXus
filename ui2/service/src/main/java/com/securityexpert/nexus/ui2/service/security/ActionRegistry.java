@@ -51,6 +51,16 @@ public final class ActionRegistry {
     public static final String POLICY_COLLECT = "policy_collect";
     public static final String POLICY_READ = "policy_read";
     /**
+     * Policy Change Investigation (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 4, FROZEN 2026-12-16; PO PCI-1,
+     * PCI-Q1): the run route; security_admin raw, replay_viewer (aiview) masked. Never rides on {@link #POLICY_READ}; every
+     * admitted call writes one policy_change_investigation_access_log row (V395) before the first byte.
+     */
+    public static final String POLICY_CHANGE_INVESTIGATION_READ = "policy_change_investigation_read";
+    /** Section 4: the CSV twin of the run; security_admin only (raw projection), never aiview. */
+    public static final String POLICY_CHANGE_INVESTIGATION_EXPORT = "policy_change_investigation_export";
+    /** Section 4: the candidate administrators of one AMBIGUOUS change; security_admin only, aiview always refused. */
+    public static final String POLICY_CHANGE_INVESTIGATION_ACTOR_CANDIDATES = "policy_change_investigation_actor_candidates";
+    /**
      * Policy Insights Part R (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.7, PO 2026-12-07): save, edit, submit, withdraw
      * and clone a durable change proposal; security_admin and onboarding_admin, never aiview, never the break-glass root identity. A
      * proposal is a ledgered record, never a device command.
@@ -545,6 +555,11 @@ public final class ActionRegistry {
         register(explicit(POLICY_COLLECT, POLICY_COLLECT_ROLES));
         // Section 4.4 matrix: compliance_admin and viewer read policy read-only.
         register(explicit(POLICY_READ, POLICY_READ_ROLES));
+        // Policy Change Investigation (PO PCI-1 and PCI-Q1, 2026-12-16): security_admin only, plus aiview on the masked run route.
+        register(new ActionDescriptor(POLICY_CHANGE_INVESTIGATION_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
+                java.util.Set.of(RoleToken.REPLAY_VIEWER)));
+        register(new ActionDescriptor(POLICY_CHANGE_INVESTIGATION_EXPORT, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(POLICY_CHANGE_INVESTIGATION_ACTOR_CANDIDATES, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(POLICY_PROPOSAL_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.ONBOARDING_ADMIN)));
         register(new ActionDescriptor(POLICY_PROPOSAL_APPROVE, true, Optional.of(RoleToken.SECURITY_ADMIN)));

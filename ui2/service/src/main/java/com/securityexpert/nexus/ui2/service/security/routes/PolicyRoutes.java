@@ -139,6 +139,11 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/changes", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes/actor-candidates", ActionRegistry.POLICY_READ),
+            // Policy Change Investigation (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 4.1, FROZEN): own actions,
+            // never policy_read; the controller refuses aiview on the CSV and the candidates again and writes the access row.
+            Map.entry("GET /api/v2/policy/change-investigation", ActionRegistry.POLICY_CHANGE_INVESTIGATION_READ),
+            Map.entry("GET /api/v2/policy/change-investigation.csv", ActionRegistry.POLICY_CHANGE_INVESTIGATION_EXPORT),
+            Map.entry("GET /api/v2/policy/change-investigation/actor-candidates", ActionRegistry.POLICY_CHANGE_INVESTIGATION_ACTOR_CANDIDATES),
             // Operations > Change feed: gated like Policy > Changes; the stored-log sources also need system_log_read (checked in the controller).
             Map.entry("GET /api/v2/changes/feed", ActionRegistry.POLICY_READ),
             // The stale-read window of the coverage block: read like the feed, written by security_admin only.

@@ -206,6 +206,16 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return cutover.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.policy.PolicyChangeInvestigationResponse investigation) {
+            // Policy Change Investigation (contract 2026-12-16 section 8, PO PCI-Q2): the service projects itself through its
+            // closed PolicyChangeInvestigationPrivacy table (administrator names shown, addresses and device identities masked);
+            // the body passes through, is never re-masked here, and an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!investigation.masked()) throw new IllegalStateException("policy change investigation projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return investigation.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.policy.PolicyResponse policy) {
             if (!Boolean.TRUE.equals(isReplayViewer)) return policy.body();
             if (response != null) response.getHeaders().set(MASKED_HEADER, "true");

@@ -1,0 +1,347 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.*;
+import java.util.function.BiFunction;
+import java.util.regex.Pattern;
+
+/**
+ * The closed aiview projection of the Policy Change Investigation (POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 8,
+ * FROZEN -- PO APPROVED 2026-12-16). Every key of the response is registered here with its rule; an unregistered key is
+ * withheld (dropped). It never falls through {@link PolicyPrivacy}'s default branch, which passes unknown booleans and numbers
+ * and mints pseudonyms for unknown strings; closed words that do not match their vocabulary read UNKNOWN and never reach a
+ * pseudonymizer.
+ *
+ * <p>Per the PO (PCI-Q2, 2026-12-16) administrator values pass unmasked; addresses are subnet-preserving masked, everything else
+ * that names an object, rule, policy, container or device is a pseudonym, and the rule comment is withheld. One pseudonym per
+ * object id per response: an id is a pseudonym of the id itself, a name a pseudonym of the name text.</p>
+ */
+public final class PolicyChangeInvestigationPrivacy {
+    private PolicyChangeInvestigationPrivacy() {}
+
+    public static final String WITHHELD = "Withheld in AIView";
+    private static final Pattern UUID_LIKE = Pattern.compile("[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}");
+    private static final Pattern IPV4_LIKE = Pattern.compile("[0-9]{1,3}(?:\\.[0-9]{1,3}){3}(?:/[0-9]{1,2})?(?:-[0-9]{1,3}(?:\\.[0-9]{1,3}){3})?");
+    private static final Pattern CODE_WORD = Pattern.compile("[A-Z][A-Z0-9_]{0,79}");
+    private static final Pattern DATE_ONLY = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+
+    /** A key rule: the raw value and its enclosing object (for a sibling id or the cell name) give the projected value. */
+    private interface Rule extends BiFunction<Object, Map<?, ?>, Object> {}
+
+    /** Projects the whole response body for aiview. */
+    public static Map<String, Object> mask(Map<String, Object> body, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
+        Projector projector = new Projector(names, ips);
+        return projector.object(body, projector.top());
+    }
+
+    /** The top-level keys this projector knows (for the "unregistered key withheld" test and the s1c payload documentation). */
+    public static Set<String> topLevelKeys() { return new Projector(null, null).top().keySet(); }
+
+    /** The row keys this projector knows. */
+    public static Set<String> rowKeys() { return new Projector(null, null).row().keySet(); }
+
+    private static final class Projector {
+        private final TopologyNamePseudonymizer names;
+        private final SubnetPreservingIpMasker ips;
+        Projector(TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) { this.names = names; this.ips = ips; }
+
+        // ---------------------------------------------------------------- object tables
+
+        Map<String, Rule> top() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("contract", closed(Set.of("POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16")));
+            t.put("projection", closed(Set.of("MASKED", "RAW")));
+            t.put("range", nested(this::range));
+            t.put("selection", nested(this::selection));
+            t.put("summary", nested(this::summary));
+            t.put("rows", list(nested(this::row)));
+            t.put("rowsNotListed", number());
+            t.put("actorPicker", nested(this::picker));
+            t.put("coverageLine", nested(this::coverageLine));
+            t.put("coverage", nested(this::coverage));
+            return t;
+        }
+
+        Map<String, Rule> range() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("start", instant()); t.put("startLocal", offsetTime()); t.put("end", instant()); t.put("endLocal", offsetTime());
+            t.put("zone", (v, m) -> v instanceof String z && ZoneId.getAvailableZoneIds().contains(z) ? z : "UNKNOWN");
+            t.put("halfOpen", bool());
+            return t;
+        }
+
+        Map<String, Rule> selection() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("policies", list(opaque()));
+            t.put("actors", list(actor()));
+            t.put("filters", nested(this::filters));
+            return t;
+        }
+
+        Map<String, Rule> filters() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("vendor", closed(PolicyChangeInvestigation.VENDORS));
+            t.put("changeType", closed(PolicyChangeInvestigation.CHANGE_TYPES));
+            t.put("grade", closed(new HashSet<>(PolicyChangeInvestigation.GRADES)));
+            t.put("field", closed(PolicyChangesService.FIELDS));
+            t.put("timeStatus", closed(new HashSet<>(PolicyChangeInvestigation.TIME_STATUSES)));
+            t.put("includeInitial", bool());
+            return t;
+        }
+
+        Map<String, Rule> summary() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("rows", number()); t.put("rowsCountOnce", number());
+            t.put("byChangeType", counts(PolicyChangeInvestigation.CHANGE_TYPES));
+            t.put("byGrade", counts(new HashSet<>(PolicyChangeInvestigation.GRADES)));
+            t.put("byTimeStatus", counts(new HashSet<>(PolicyChangeInvestigation.TIME_STATUSES)));
+            return t;
+        }
+
+        Map<String, Rule> picker() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("values", list(actor()));
+            t.put("more", number());
+            return t;
+        }
+
+        Map<String, Rule> coverageLine() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("selectedActors", number()); t.put("notAttributedInScope", number());
+            t.put("byGrade", counts(new HashSet<>(PolicyChangeInvestigation.GRADES)));
+            t.put("unknownByReason", counts(PolicyChangesService.ACTOR_REASONS));
+            return t;
+        }
+
+        Map<String, Rule> coverage() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("completeness", closed(Set.of("NOT_PROVEN")));
+            t.put("statement", closed(Set.of("NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN", "RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN")));
+            t.put("policies", list(nested(this::policyCoverage)));
+            t.put("counts", counts(Set.of("initialCapturesHidden", "candidatesNotRead", "nameFallbackRows", "indirectDiffs",
+                "budgetLimitedRows", "sharedRuleDuplicates")));
+            t.put("budget", nested(this::budget));
+            return t;
+        }
+
+        Map<String, Rule> budget() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            for (String k : List.of("maxSpanDays", "maxPolicies", "maxChains", "chainsEvaluated", "fallbackHorizonHours")) t.put(k, number());
+            return t;
+        }
+
+        Map<String, Rule> policyCoverage() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("policyId", opaque());
+            t.put("policyName", policyName());
+            t.put("vendor", closed(PolicyChangeInvestigation.VENDORS));
+            t.put("status", closed(Set.of("READ", "UNSUPPORTED")));
+            t.put("historyStart", instant()); t.put("historyStartLocal", offsetTime());
+            t.put("beforeHistoryStart", closed(Set.of("NOT_RECORDED")));
+            t.put("lastSnapshotAt", instant()); t.put("lastSnapshotAtLocal", offsetTime());
+            t.put("snapshotRuleComplete", bool());
+            t.put("failureReasons", list((v, m) -> v instanceof String s && CODE_WORD.matcher(s).matches() ? s : "UNKNOWN"));
+            t.put("historyCapture", closed(Set.of("CAPTURING", "HISTORY_NOT_CAPTURED")));
+            t.put("historyNotCapturedSince", instant());
+            t.put("incompleteRunsInRange", number());
+            t.put("collection", closed(Set.of("COLLECTION_INCOMPLETE", "NO_INCOMPLETE_RUN_RECORDED")));
+            t.put("skipsAndAmbiguousKeys", closed(Set.of("NOT_PROVEN")));
+            t.put("vendorLimits", list(closed(Set.of("CP_NAT_NO_TIME_OR_ACTOR", "CP_LAST_MODIFIER_NOT_AUTHORSHIP",
+                "OBJECT_CONTENT_CHANGES_NOT_DETECTED", "PAN_ACTOR_UNKNOWN_UNTIL_CONFIG_LOG_FIX"))));
+            return t;
+        }
+
+        Map<String, Rule> row() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("revisionId", (v, m) -> v instanceof String s && s.matches("[0-9]{1,19}") ? s : null);
+            t.put("policyId", opaque()); t.put("sourceId", opaque()); t.put("containerId", opaque()); t.put("ruleId", opaque());
+            t.put("layerId", opaque());
+            t.put("policyName", policyName());
+            t.put("sourceName", (v, m) -> v instanceof String s ? names.maskDeviceName(s, null, m.get("sourceId") instanceof String id ? id : null) : null);
+            t.put("containerName", (v, m) -> v instanceof String s ? names.maskDomainName(s) : null);
+            t.put("vendor", closed(PolicyChangeInvestigation.VENDORS));
+            t.put("targets", list(nested(this::target)));
+            t.put("ruleKey", (v, m) -> v instanceof String s ? (s.matches("uuid:[0-9A-Za-z-]{1,64}") ? s : names.maskPolicyName("rule-key", s)) : null);
+            t.put("identityFallback", bool());
+            t.put("ruleName", (v, m) -> v instanceof String s ? (s.isEmpty() || "UNKNOWN".equals(s) ? s : names.maskPolicyName("rule", s)) : null);
+            t.put("position", number());
+            t.put("positionBasis", closed(Set.of("RECORDED_AT_REVISION", "FROM_REPLAY", "UNKNOWN")));
+            t.put("moved", closed(Set.of("SECTION_CHANGED", "ORDER_CHANGED", "NONE", "UNKNOWN")));
+            t.put("sectionName", (v, m) -> v instanceof String s ? PolicyPrivacy.mask(s, "sectionName", names, ips) : null);
+            t.put("container", (v, m) -> v instanceof String s ? PolicyPrivacy.mask(s, "source", names, ips) : null);
+            t.put("layerName", (v, m) -> v instanceof String s ? names.maskPolicyName("layer-name", s) : null);
+            t.put("layerIdStatus", closed(Set.of("LAYER_ID_NOT_RECORDED")));
+            t.put("changeType", closed(PolicyChangeInvestigation.CHANGE_TYPES));
+            t.put("initialCapture", bool()); t.put("indirectDiff", bool()); t.put("netOfEdits", bool());
+            t.put("beforeState", closed(Set.of("PRESENT", "RULE_ABSENT", "NOT_CAPTURED")));
+            t.put("afterState", closed(Set.of("PRESENT", "RULE_ABSENT")));
+            t.put("changedAt", instant()); t.put("changedAtLocal", offsetTime());
+            t.put("vendorDate", (v, m) -> v instanceof String s && DATE_ONLY.matcher(s).matches() ? s : null);
+            t.put("timeBasis", closed(Set.of(PolicyChangeInvestigation.VENDOR_STAMP, PolicyChangeInvestigation.OBSERVED_AT_COLLECTION)));
+            t.put("timeStatus", closed(new HashSet<>(PolicyChangeInvestigation.TIME_STATUSES)));
+            t.put("eventWindow", nested(this::window));
+            t.put("observedAt", instant()); t.put("observedAtLocal", offsetTime());
+            t.put("lowerBoundBasis", closed(Set.of(PolicyChangeInvestigation.LOWER_BOUND_CONSERVATIVE, PolicyChangeInvestigation.LOWER_BOUND_UNKNOWN)));
+            t.put("fallbackHorizonHours", number());
+            t.put("observedAfterRangeEnd", bool());
+            // PCI-Q2 (PO 2026-12-16): administrator names are shown to aiview; candidate names never appear on a row.
+            t.put("actor", actor());
+            t.put("grade", closed(new HashSet<>(PolicyChangeInvestigation.GRADES)));
+            t.put("actorReason", (v, m) -> v == null ? null : v instanceof String s && PolicyChangesService.ACTOR_REASONS.contains(s) ? s : "UNCLASSIFIED");
+            t.put("ambiguousCount", number());
+            t.put("changedFields", list(closed(PolicyChangesService.FIELDS)));
+            t.put("contextStatus", closed(PolicyChangeInvestigation.CONTEXT_STATUSES));
+            t.put("cells", list(nested(this::cell)));
+            t.put("comment", (v, m) -> v == null ? null : WITHHELD);
+            t.put("configurationStatus", closed(Set.of("MANAGEMENT_CONFIGURED_AT_COLLECTION")));
+            t.put("installationStatus", closed(Set.of("NOT_EVALUATED")));
+            t.put("installationAtChange", closed(Set.of("UNKNOWN")));
+            t.put("enforcementStatus", closed(Set.of("NOT_EVALUATED")));
+            t.put("sharedRule", nested(this::shared));
+            return t;
+        }
+
+        Map<String, Rule> window() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("after", instant()); t.put("afterLocal", offsetTime()); t.put("notAfter", instant()); t.put("notAfterLocal", offsetTime());
+            return t;
+        }
+
+        Map<String, Rule> target() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("deviceId", opaque());
+            t.put("label", (v, m) -> v instanceof String s ? names.maskDeviceName(s, null, m.get("deviceId") instanceof String id ? id : null) : null);
+            t.put("enrolled", closed(Set.of("UNKNOWN", "true", "false")));
+            return t;
+        }
+
+        Map<String, Rule> shared() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("shared", bool()); t.put("policies", number());
+            return t;
+        }
+
+        Map<String, Rule> cell() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("cell", closed(PolicyChangeInvestigation.CELLS.keySet()));
+            Rule value = (v, m) -> cellValue(String.valueOf(m.get("cell")), v);
+            t.put("before", value); t.put("after", value); t.put("beforeAlt", value); t.put("afterAlt", value);
+            t.put("fieldStatus", closed(PolicyChangeInvestigation.FIELD_STATUSES));
+            t.put("contextStatus", closed(PolicyChangeInvestigation.CONTEXT_STATUSES));
+            return t;
+        }
+
+        // ---------------------------------------------------------------- cell values (section 8)
+
+        Object cellValue(String cell, Object v) {
+            if (v == null) return null;
+            switch (cell) {
+                case "action": return v instanceof String s ? PolicyPrivacy.mask(s, "action", names, ips) : "UNKNOWN";
+                case "enabled": return v instanceof Boolean ? v : null;
+                case "fromZones": case "toZones":
+                    return v instanceof List<?> zones ? zones.stream().map(z -> z instanceof String s
+                        ? PolicyPrivacy.mask(s, "fromZones".equals(cell) ? "from" : "to", names, ips) : WITHHELD).toList() : WITHHELD;
+                case "targetSelectors":
+                    return v instanceof List<?> serials ? serials.stream().map(z -> z instanceof String s ? names.maskSerial(s) : WITHHELD).toList() : WITHHELD;
+                default: return refs(v);
+            }
+        }
+
+        /** {negated, refs[]} or a list of references; each reference {id, name, resolution} or a bare id. */
+        Object refs(Object v) {
+            if (v instanceof Map<?, ?> map && map.containsKey("refs")) {
+                Map<String, Object> out = new LinkedHashMap<>();
+                if (map.get("negated") instanceof Boolean b) out.put("negated", b);
+                out.put("refs", map.get("refs") instanceof List<?> list ? list.stream().map(this::ref).toList() : List.of());
+                return out;
+            }
+            if (v instanceof List<?> list) return list.stream().map(this::ref).toList();
+            return WITHHELD;
+        }
+
+        Object ref(Object item) {
+            if (item instanceof String id) return id(id);
+            if (!(item instanceof Map<?, ?> map)) return WITHHELD;
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("id", map.get("id") instanceof String id ? id(id) : null);
+            Object name = map.get("name");
+            out.put("name", name instanceof String s ? refName(s) : null);
+            if (map.containsKey("resolution"))
+                out.put("resolution", map.get("resolution") instanceof String r && Set.of("NAME_AT_CAPTURE", "UNRESOLVED_AT_CAPTURE").contains(r) ? r : "UNKNOWN");
+            return out;
+        }
+
+        /** An object id: a UUID passes (opaque); an address literal (Panorama synthesized) is subnet-masked; anything else a pseudonym of the id. */
+        String id(String id) {
+            if (UUID_LIKE.matcher(id).matches() || "any".equals(id) || "Any".equals(id)) return id;
+            if (IPV4_LIKE.matcher(id).matches()) return ips.maskText(id);
+            return names.maskPolicyName("member", id);
+        }
+
+        String refName(String name) {
+            if (PolicyChangeInvestigation.UNRESOLVED_OBJECT.equals(name) || "Any".equals(name) || "any".equals(name)) return name;
+            return names.maskPolicyName("name", name);
+        }
+
+        // ---------------------------------------------------------------- primitive rules
+
+        Map<String, Object> object(Map<?, ?> raw, Map<String, Rule> rules) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (var e : raw.entrySet()) {
+                Rule rule = rules.get(String.valueOf(e.getKey()));
+                if (rule == null) continue; // unregistered: withheld
+                out.put(String.valueOf(e.getKey()), rule.apply(e.getValue(), raw));
+            }
+            return out;
+        }
+
+        Rule nested(java.util.function.Supplier<Map<String, Rule>> table) {
+            return (v, m) -> v instanceof Map<?, ?> map ? object(map, table.get()) : null;
+        }
+
+        static Rule list(Rule item) {
+            return (v, m) -> v instanceof List<?> list ? list.stream().map(x -> item.apply(x, m)).toList() : List.of();
+        }
+
+        static Rule closed(Set<String> words) {
+            return (v, m) -> v == null ? null : v instanceof String s && words.contains(s) ? s : "UNKNOWN";
+        }
+
+        static Rule counts(Set<String> words) {
+            return (v, m) -> {
+                Map<String, Object> out = new TreeMap<>();
+                if (v instanceof Map<?, ?> map) map.forEach((k, n) -> {
+                    if (!(n instanceof Number count)) return;
+                    String key = words.contains(String.valueOf(k)) ? String.valueOf(k) : "UNKNOWN";
+                    out.merge(key, count.longValue(), (a, b) -> ((Number) a).longValue() + ((Number) b).longValue());
+                });
+                return out;
+            };
+        }
+
+        static Rule opaque() { return (v, m) -> v instanceof String s ? s : null; }
+        static Rule actor() { return (v, m) -> v instanceof String s ? s : null; }
+        static Rule bool() { return (v, m) -> v instanceof Boolean ? v : null; }
+        static Rule number() { return (v, m) -> v instanceof Number ? v : null; }
+
+        static Rule instant() {
+            return (v, m) -> {
+                if (!(v instanceof String s)) return null;
+                try { return Instant.parse(s).toString(); } catch (RuntimeException invalid) { return null; }
+            };
+        }
+
+        static Rule offsetTime() {
+            return (v, m) -> {
+                if (!(v instanceof String s)) return null;
+                try { return OffsetDateTime.parse(s).toString(); } catch (RuntimeException invalid) { return null; }
+            };
+        }
+
+        Rule policyName() { return (v, m) -> v instanceof String s ? names.maskPolicyName("policy", s) : null; }
+    }
+}
