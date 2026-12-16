@@ -13,6 +13,16 @@ literal, and one measurement run is made against the approved target. "Approval 
 next." Only after the measurement record is committed may the row be proposed for the live inventory read set
 (a gate-registry change in a later build, with its own PO approval).
 
+**Build status (2026-12-16, after the PO's "Devam edelim" to the build).** The 16 literals are in the gate registry as
+`MEASUREMENT_ONLY` rows `nxos_measure_n1` .. `nxos_measure_n16` (migration V396, fixture `gate_registry_fixture.yaml`).
+`GateResolver` resolves that state `UNKNOWN`, so no collection, diagnostic read or capability step can issue them; only the
+security_admin-started `nexus_command_measurement` job can, each row only while the server setting
+`UI2_NEXUS_MEASURE_ALLOWED` names it (empty by default: nothing runs). The section 3 projection is the only stored output
+(`system_log_measurement`, vendor `cisco_nxos`). This is still not the per-command execution approval of the 2026-09-26
+amendment: no row has been run. Open: the measurement job needs an `ENROLLED` device and FROZEN EC-J1
+(`PO_DECISION_RECORD_2026_09_14B_...`) admits only the enrollment confirm against `DRAFT`; a Nexus is registered `DRAFT` with
+no confirm (onboarding draft B-1 / O-2), so the PO decides how the first measurement target is admitted.
+
 Authority: `PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md` (RATIFIED) Q3; AGENTS.md "Network action
 taxonomy", "Vendor semantics law", "Raw-evidence law", "Identity law"; shape of `DEVICE_FIRST_CONTACT_COMMAND_GATE_ENTRIES.md`
 and `CP_INVENTORY_COMMAND_GATE_ENTRIES.md`. Source ids (T-n, S-n) refer to the Sources list of the onboarding draft.

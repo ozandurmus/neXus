@@ -304,6 +304,11 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.supportbundle.FgtSupportBundle.CAPABILITY, "fortinet",
                         "fortigate", TransportKind.SSH_EXEC),
                 com.securityexpert.nexus.ui2.jobs.systemlog.CpSpikeLayoutReview.capability(gateRegistryPort),
+                // Cisco Nexus command measurement (PO 2026-12-16, V396): placeholder steps like the support bundles; the worker resolves
+                // each enabled MEASUREMENT_ONLY row against the live registry, and refuses before any session when none is enabled.
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
                 checkPointInventoryCapability(gateRegistryPort),
                 paloAltoInventoryCapability(gateRegistryPort),
                 checkPointConfigurationCapability(gateRegistryPort),

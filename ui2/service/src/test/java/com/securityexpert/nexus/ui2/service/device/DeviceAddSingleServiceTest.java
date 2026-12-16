@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.device;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -240,6 +241,36 @@ class DeviceAddSingleServiceTest {
         assertTrue(outcome instanceof DeviceAddSingleService.Outcome.Admitted, "expected Admitted, got " + outcome);
         assertEquals(1, devices.registered.size());
         assertEquals("pan_xml_api", devices.registered.get(0).transportKind());
+    }
+
+    @Test
+    void ciscoNexusIsRegisteredDraftOverSshWithNoConfirmJob() {
+        // PO 2026-12-16: vendor token cisco_nxos, read-only, ssh_password credential by reference. No Nexus confirm exists yet
+        // (onboarding draft B-1/O-2), so the device stays DRAFT and no job is admitted (EC-J1).
+        FakeDeviceRepository devices = new FakeDeviceRepository();
+        DeviceRegistrationService registrationService =
+                new DeviceRegistrationService(devices, new FakeCredentialReferenceRepository());
+        InMemoryJobAdmissionRepository jobs = new InMemoryJobAdmissionRepository();
+        JobAdmissionService jobAdmissionService = new JobAdmissionService(confirmCapabilityRegistry(), readPortOver(devices), jobs);
+        DeviceAddSingleService service =
+                new DeviceAddSingleService(new DirectTransactionBoundary(), registrationService, jobAdmissionService, devices);
+
+        DeviceAddSingleService.Outcome outcome = service.addSingle(ACTOR, "gateway", "192.0.2.15", "cisco_nxos", CREDENTIAL_REF);
+
+        DeviceAddSingleService.Outcome.Admitted admitted = assertInstanceOf(DeviceAddSingleService.Outcome.Admitted.class, outcome);
+        assertEquals(null, admitted.jobId(), "no confirm job for Nexus yet");
+        assertEquals(1, devices.registered.size());
+        assertEquals("ssh_exec", devices.registered.get(0).transportKind());
+        assertEquals("cisco_nxos", devices.registered.get(0).vendorHint());
+        assertEquals(CREDENTIAL_REF, devices.registered.get(0).credentialReferenceId());
+        assertTrue(jobs.jobsByIdempotencyKey.isEmpty(), "nothing admitted against the DRAFT device");
+        assertEquals(DeviceAddSingleService.REASON_CONFIRM_NOT_AVAILABLE,
+                assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                        service.retryConfirm(admitted.deviceId(), ACTOR)).reasonCode());
+        assertEquals(DeviceRegistrationService.REASON_VENDOR_HINT_INVALID,
+                assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                        service.addSingle(ACTOR, "management_server", "192.0.2.16", "cisco_nxos", CREDENTIAL_REF)).reasonCode(),
+                "a Nexus is a routing switch: role gateway only");
     }
 
     @Test

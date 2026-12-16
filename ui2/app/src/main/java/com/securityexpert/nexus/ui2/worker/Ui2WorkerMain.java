@@ -482,6 +482,12 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 hostnameFingerprint, platformFactsRepository);
+        // Cisco Nexus read-only command measurement (PO 2026-12-16, V396): the MEASUREMENT_ONLY rows on one trusted SSH session,
+        // each only while UI2_NEXUS_MEASURE_ALLOWED names it (empty by default: nothing runs); the projection only is stored.
+        var nexusCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
+                com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
         // Path analysis stage A6: the approved vendor matchers for one computed hop (V188), trusted SSH or the PAN API key.
         var pathValidationExecutor = new com.securityexpert.nexus.ui2.worker.pathvalidation.PathValidationJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, deviceInventoryRepository, platformFactsRepository,
@@ -570,6 +576,7 @@ public final class Ui2WorkerMain {
                     .withFgtSupportBundle(fgtSupportBundleExecutor)
                     .withSupportBundleAdmission(supportBundleStore)
                     .withCpSpikeLayoutReview(cpSpikeLayoutReviewExecutor)
+                    .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)
                     .withPathValidation(pathValidationExecutor)
                     .withStaticRoutePreview(staticRoutePreviewExecutor)

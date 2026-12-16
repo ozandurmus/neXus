@@ -64,7 +64,15 @@ public final class DeviceAddSingleService {
             // FORTINET_CONTRACT.md: a FortiGate over SSH; a FortiManager (management server) over its JSON-RPC API.
             "fortinet", new VendorMapping("ssh_exec", ConfirmCapabilityIds.DEVICE_CONFIRM_FORTIGATE),
             // VENDOR_BACKUP_CONTRACTS §2: Pulse Secure / Ivanti over its admin web session (role appliance).
-            "pulse_secure", new VendorMapping("https", ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS));
+            "pulse_secure", new VendorMapping("https", ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS),
+            // Cisco Nexus (NX-OS) read-only, over the existing SSH transport with an ssh_password credential by reference
+            // (PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md Q3; NEXUS_READONLY_ONBOARDING_DRAFT_2026_12_16.md).
+            // No confirm capability exists yet (onboarding draft B-1 / O-2: its first-contact gate entry is not approved), so
+            // the device is registered DRAFT with no job; EC-J1 keeps every other job off a DRAFT device.
+            "cisco_nxos", new VendorMapping("ssh_exec", null));
+
+    /** Cisco NX-OS: role gateway only (a routing switch), no confirm capability yet. */
+    static final String NXOS = "cisco_nxos";
 
     private static final VendorMapping FORTIMANAGER = new VendorMapping("https", ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS);
 
@@ -72,6 +80,9 @@ public final class DeviceAddSingleService {
     private static VendorMapping mappingFor(String vendor, String role) {
         if ("fortinet".equals(vendor) && "management_server".equals(role)) {
             return FORTIMANAGER;
+        }
+        if (NXOS.equals(vendor) && !"gateway".equals(role)) {
+            return null;
         }
         return vendor == null ? null : VENDOR_MAPPINGS.get(vendor);
     }
@@ -104,6 +115,9 @@ public final class DeviceAddSingleService {
     private final DeviceRepository deviceRepository;
     /** V64: a device's second secret (Radware's export passphrase), set in the same transaction as the device. */
     private com.securityexpert.nexus.ui2.persistence.device.DeviceSecretReferenceRepository secrets;
+
+    /** A vendor registered without an enrollment confirm (Cisco NX-OS today): there is no confirm to retry. */
+    static final String REASON_CONFIRM_NOT_AVAILABLE = "confirm_not_available_for_vendor";
 
     /** Radware only: the backup is refused without the export passphrase, so the device is refused without it too. */
     static final String REASON_EXPORT_PASSPHRASE_REQUIRED = "export_passphrase_required";
@@ -152,6 +166,9 @@ public final class DeviceAddSingleService {
         VendorMapping mapping = mappingFor(device.vendorHint(), device.role());
         if (mapping == null) {
             return new Outcome.ValidationFailed(DeviceRegistrationService.REASON_VENDOR_HINT_INVALID);
+        }
+        if (mapping.capabilityId() == null) {
+            return new Outcome.ValidationFailed(REASON_CONFIRM_NOT_AVAILABLE);
         }
         String idempotencyKey = deviceId + ":confirm:" + UUID.randomUUID();
         AdmissionResult admission = jobAdmissionService.submit(mapping.capabilityId(), deviceId, idempotencyKey,
@@ -273,6 +290,10 @@ public final class DeviceAddSingleService {
                     exportPassphraseReferenceId.get(), actorFingerprint, actionId);
         }
 
+        if (mapping.capabilityId() == null) {
+            // Registered DRAFT, no confirm job: the vendor has no enrollment confirm yet (Cisco NX-OS, see VENDOR_MAPPINGS).
+            return new Outcome.Admitted(registered.deviceId(), null);
+        }
         AdmissionResult admission = jobAdmissionService.submit(mapping.capabilityId(), registered.deviceId(),
                 registered.deviceId(), actorFingerprint, actionId);
         String jobId = switch (admission) {

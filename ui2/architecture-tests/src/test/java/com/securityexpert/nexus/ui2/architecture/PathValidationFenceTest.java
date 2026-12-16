@@ -142,11 +142,20 @@ class PathValidationFenceTest {
         assertEquals(v297.replace("'static_route_preview') THEN 'diagnostics'",
                 "'static_route_preview','cp_support_bundle','pan_support_bundle','asa_support_bundle','fgt_support_bundle') THEN 'diagnostics'"),
                 v363);
+        // V396 (Cisco Nexus command measurement, PO 2026-12-16) is V363's mapping plus one diagnostics capability and nothing else.
+        String nexus;
+        try (var found = Files.list(migrations)) {
+            nexus = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__nexus_command_measurement.sql")).findFirst().orElseThrow();
+        }
+        assertEquals(v363.replace("'fgt_support_bundle') THEN 'diagnostics'",
+                "'fgt_support_bundle','nexus_command_measurement') THEN 'diagnostics'"),
+                caseBody(Files.readString(migrations.resolve(nexus))));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
-                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh),
+                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

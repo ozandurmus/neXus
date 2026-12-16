@@ -34,6 +34,14 @@ public final class DiagnosticController {
         this.rbac = rbac;
     }
 
+    /** Cisco Nexus command measurement (PO 2026-12-16); absent in a context without it, then the typed intent is refused. */
+    private NexusMeasurementService nexusMeasurement;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNexusMeasurement(NexusMeasurementService nexusMeasurement) {
+        this.nexusMeasurement = nexusMeasurement;
+    }
+
     @GetMapping("/api/v2/diagnostics/targets")
     public ResponseEntity<?> targets(HttpServletRequest request) {
         requireReadAccess(request);
@@ -79,6 +87,9 @@ public final class DiagnosticController {
 
     @PostMapping("/api/v2/diagnostics")
     public ResponseEntity<?> run(@RequestBody Map<String, Object> request, HttpServletRequest servletRequest) {
+        if (request.containsKey("job_type")) {
+            return nexusMeasurement(request, servletRequest);
+        }
         if (Set.of("device_id","gate_id","parameter","request_id").containsAll(request.keySet())
                 && request.get("device_id") instanceof String deviceId
                 && request.get("gate_id") instanceof String gateId
@@ -116,6 +127,30 @@ public final class DiagnosticController {
         requireReadAccess(request);
         return service.output(jobId,(String)request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE),isMasked(request)).<ResponseEntity<?>>map(body -> ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(body))
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("code", "NOT_FOUND")));
+    }
+
+    /**
+     * Typed intent {@code {"job_type": "nexus_command_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}: one
+     * Cisco Nexus command measurement (PO 2026-12-16, NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md). Started by a security_admin
+     * only: the route admits security_admin and the aiview persona, and the aiview persona is refused here. No command, row or
+     * literal is accepted from the client; the server setting decides which rows run.
+     */
+    private ResponseEntity<?> nexusMeasurement(Map<String, Object> request, HttpServletRequest servletRequest) {
+        if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
+                || !(request.get("job_type") instanceof String jobType)
+                || !com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY.equals(jobType)
+                || !(request.get("device_id") instanceof String deviceId)
+                || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
+            return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
+        }
+        if (isMasked(servletRequest) || !isAdministrator(servletRequest)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "NEXUS_MEASUREMENT_NOT_PERMITTED"));
+        }
+        if (nexusMeasurement == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "NEXUS_MEASUREMENT_UNAVAILABLE"));
+        }
+        String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        return admitted(nexusMeasurement.submit(deviceId, (String) request.get("request_id"), actor));
     }
 
     private static ResponseEntity<?> admitted(AdmissionResult result) {
