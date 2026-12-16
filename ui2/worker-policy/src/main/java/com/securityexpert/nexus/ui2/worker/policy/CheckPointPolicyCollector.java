@@ -664,7 +664,10 @@ public final class CheckPointPolicyCollector {
             PolicyCollectionTrace.layer(fetched.size(), fetched.size() + pending.size(), rules[0]);
             List<JsonNode> layer;
             try {
-                if (fetched.size() > MAX_PAGES) throw failure();
+                if (fetched.size() > MAX_PAGES) {
+                    rejectedRulebase(-1, 0, false, null, "LAYER_CAP", domainType, true);
+                    throw annotateRulebaseReject("LAYER_CAP", 0, false, -1);
+                }
                 final int previousRules = rules[0];
                 boolean hits = PolicyHitGates.enabled(gates, true);
                 IntConsumer progress = count -> {
@@ -684,7 +687,17 @@ public final class CheckPointPolicyCollector {
                 for (JsonNode page : layer)
                     for (JsonNode object : page.path("objects-dictionary")) dictionary.put(required(object, "uid"), object);
                 Map<String, JsonNode> inline = new LinkedHashMap<>();
-                for (JsonNode page : layer) inline(page.path("rulebase"), inline, 0);
+                try {
+                    for (JsonNode page : layer) inline(page.path("rulebase"), inline, 0);
+                } catch (RuntimeException invalidInline) {
+                    com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(invalidInline);
+                    String inlineCheck = rejectingCheck(invalidInline);
+                    boolean invalidOrIncomplete = invalidInline.getMessage() != null
+                        && invalidInline.getMessage().endsWith(": INVALID_OR_INCOMPLETE_RESPONSE");
+                    rejectedRulebase(-1, 0, false, null, inlineCheck, domainType, invalidOrIncomplete);
+                    if (invalidOrIncomplete) throw annotateRulebaseReject(inlineCheck, 0, false, -1);
+                    throw invalidInline;
+                }
                 for (String child : inline.keySet()) if (!fetched.contains("uid:" + child) && !pending.containsKey("uid:" + child)) {
                     JsonNode object = inlineReference(inline.get(child), dictionary);
                     pending.put(layerKey(object), object);
@@ -721,7 +734,7 @@ public final class CheckPointPolicyCollector {
     }
 
     static void inline(JsonNode rules, Map<String, JsonNode> ids, int depth) {
-        if (depth > 32) throw failure();
+        if (depth > 32 || !rules.isArray()) throw pageRejected("RULEBASE_NESTING");
         for (JsonNode rule : rules) {
             if (rule.has("inline-layer")) {
                 JsonNode reference = rule.path("inline-layer");
@@ -732,8 +745,12 @@ public final class CheckPointPolicyCollector {
     }
 
     static String inlineUid(JsonNode reference) {
-        if (reference.isObject()) return required(reference, "uid");
-        if (!reference.isTextual() || reference.textValue().isBlank()) throw failure();
+        if (reference.isObject()) {
+            JsonNode uid = reference.path("uid");
+            if (!uid.isTextual() || uid.textValue().isBlank()) throw pageRejected("INLINE_LAYER_UID");
+            return uid.textValue();
+        }
+        if (!reference.isTextual() || reference.textValue().isBlank()) throw pageRejected("INLINE_LAYER_UID");
         return reference.textValue();
     }
 
@@ -780,12 +797,20 @@ public final class CheckPointPolicyCollector {
                         page = read(session, command.apply(offset).replace(" limit 100 offset ", " limit 50 offset "), gate, deadline, lease, total, domainType);
                     }
                 }
+                int pageBytes = PolicyCollectionTrace.lastCompletedBytes();
                 try { total = pageTotal(page, offset, total, gate, layerUid); }
-                catch (RuntimeException invalid) { rejectedRulebase(page, rejectingCheck(invalid), domainType); throw invalid; }
+                catch (RuntimeException invalid) {
+                    String check = rejectingCheck(invalid);
+                    boolean invalidOrIncomplete = invalid.getMessage() != null
+                        && invalid.getMessage().endsWith(": INVALID_OR_INCOMPLETE_RESPONSE");
+                    rejectedRulebase(pageBytes, 0, false, page, check, domainType, invalidOrIncomplete);
+                    if (invalidOrIncomplete) throw annotateRulebaseReject(check, 0, false, pageBytes);
+                    throw invalid;
+                }
                 Set<String> ids = ruleUids(page.path("rulebase"));
                 if (!Collections.disjoint(seenRules, ids)) {
-                    rejectedRulebase(page, "DUPLICATE_RULE_UID", domainType);
-                    throw pageRejected("DUPLICATE_RULE_UID");
+                    rejectedRulebase(pageBytes, 0, false, page, "DUPLICATE_RULE_UID", domainType, true);
+                    throw annotateRulebaseReject("DUPLICATE_RULE_UID", 0, false, pageBytes);
                 }
                 seenRules.addAll(ids);
                 if (total == 0) { pages.add(page); return pages; }
@@ -795,7 +820,8 @@ public final class CheckPointPolicyCollector {
                 progress.accept(rules);
                 if (offset == total) return pages;
             }
-            throw failure();
+            rejectedRulebase(-1, 0, false, null, "PAGE_CAP", domainType, true);
+            throw annotateRulebaseReject("PAGE_CAP", 0, false, -1);
         } catch (RuntimeException incomplete) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(incomplete);
             PageFailure failed = new PageFailure(PolicyCollectionTrace.reason(incomplete), offset,
@@ -814,9 +840,12 @@ public final class CheckPointPolicyCollector {
         // An empty access or NAT rulebase may omit the dictionary (empty access layers do on the live MDS).
         if (!page.path("objects-dictionary").isArray() && !(empty && !page.has("objects-dictionary")))
             throw pageRejected("PAGE_SCHEMA");
-        if ((gate == 1 || gate == 3) && layerUid != null && !layerUid.equals(required(page, "uid")))
+        if ((gate == 1 || gate == 3) && layerUid != null
+                && (!page.path("uid").isTextual() || page.path("uid").textValue().isBlank() || !layerUid.equals(page.path("uid").textValue())))
             throw pageRejected("LAYER_UID");
-        for (JsonNode object : page.path("objects-dictionary")) required(object, "uid");
+        for (JsonNode object : page.path("objects-dictionary"))
+            if (!object.path("uid").isTextual() || object.path("uid").textValue().isBlank())
+                throw pageRejected("DICTIONARY_OBJECT_UID");
         int total = page.path("total").intValue();
         if (total < 0 || (expectedTotal != -1 && expectedTotal != total)) throw pageRejected("TOTAL_CHANGED");
         if (total == 0) {
@@ -851,12 +880,39 @@ public final class CheckPointPolicyCollector {
         }
     }
     static PolicyCollectionTrace.Failure pageRejected(String check) { return new PageRejected(check); }
+    static PolicyCollectionTrace.Failure annotateRulebaseReject(String check, int exitCode, boolean endedMidJson, long bytes) {
+        return annotateRulebaseReject(null, null, check, exitCode, endedMidJson, bytes);
+    }
+    static PolicyCollectionTrace.Failure annotateRulebaseReject(String stepOverride, String targetOverride,
+            String check, int exitCode, boolean endedMidJson, long bytes) {
+        String safeCheck = PolicyCollectionTrace.sanitizeCheck(check);
+        String annotation = "check=" + safeCheck
+            + " exit=" + PolicyCollectionTrace.sanitizeExit(exitCode)
+            + " eof=" + endedMidJson
+            + " size=" + PolicyCollectionTrace.sizeBucket(bytes);
+        String message = PolicyCollectionTrace.formatFailure(stepOverride, targetOverride, annotation, "INVALID_OR_INCOMPLETE_RESPONSE");
+        com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", message);
+        return new PageRejected(safeCheck, message);
+    }
     static String rejectingCheck(RuntimeException error) {
-        return error instanceof PageRejected rejected ? rejected.check : error instanceof NameNotUnique ? VENDOR_NAME_NOT_UNIQUE : "SCHEMA_OR_MAPPING";
+        if (error instanceof PageRejected rejected) return rejected.check;
+        if (error instanceof NameNotUnique) return VENDOR_NAME_NOT_UNIQUE;
+        if (error instanceof PolicyCollectionTrace.Failure failure && failure.getMessage() != null && failure.getMessage().contains(": ")) {
+            String code = failure.getMessage().substring(failure.getMessage().lastIndexOf(": ") + 2);
+            if (!"INVALID_OR_INCOMPLETE_RESPONSE".equals(code) && code.matches("[A-Z][A-Z0-9_]{0,39}")) return code;
+        }
+        return "SCHEMA_OR_MAPPING";
     }
     private static final class PageRejected extends PolicyCollectionTrace.Failure {
         final String check;
-        PageRejected(String check) { super(PolicyCollectionTrace.failure("INVALID_OR_INCOMPLETE_RESPONSE").getMessage()); this.check = check; }
+        PageRejected(String check) {
+            super(PolicyCollectionTrace.formatFailure(null, null, null, "INVALID_OR_INCOMPLETE_RESPONSE"));
+            this.check = PolicyCollectionTrace.sanitizeCheck(check);
+        }
+        PageRejected(String check, String message) {
+            super(message);
+            this.check = PolicyCollectionTrace.sanitizeCheck(check);
+        }
     }
     private static final class PageFailure extends PolicyCollectionTrace.Failure {
         final int offset;
@@ -891,17 +947,30 @@ public final class CheckPointPolicyCollector {
         return read(session, command, gate, deadline, lease, expectedTotal, "ABSENT");
     }
 
-    JsonNode read(TransportSession session, String command, int gate, long deadline, BooleanSupplier lease, int expectedTotal, String domainType) {
-        // The NAT read by package UID is gate 2 in every behaviour except its own gate row and step name.
-        boolean natByUid = gate == CpPolicyGates.NAT_BY_UID;
-        if (natByUid) gate = 2;
+    static String stepLabel(String command, int rawGate, String domainType) {
+        boolean natByUid = rawGate == CpPolicyGates.NAT_BY_UID;
+        int gate = natByUid ? 2 : rawGate;
         boolean uidAccess = command.contains(" -f json show-access-rulebase uid ");
-        String step = natByUid ? CpPolicyGates.NAT_BY_UID_COMMAND : uidAccess ? CpPolicyGates.accessUidCommand(gate == 3) : gate == 3 ? PolicyHitGates.CP_COMMAND : gate < 0 ? MgmtCliCommands.domainList() : com.securityexpert.nexus.ui2.jobs.policy.CpPolicyGates.COMMANDS.get(gate);
-        String target = ref("cp-policy-read", command.replaceAll(" limit [0-9]+ offset ", " limit PAGE offset "));
+        String step = natByUid ? CpPolicyGates.NAT_BY_UID_COMMAND : uidAccess ? CpPolicyGates.accessUidCommand(gate == 3)
+            : gate == 3 ? PolicyHitGates.CP_COMMAND : gate < 0 ? MgmtCliCommands.domainList()
+            : com.securityexpert.nexus.ui2.jobs.policy.CpPolicyGates.COMMANDS.get(gate);
         var offset = java.util.regex.Pattern.compile(" offset '([0-9]+)' ").matcher(command);
         var limit = java.util.regex.Pattern.compile(" limit ([0-9]+) ").matcher(command);
         String page = offset.find() ? " offset=" + offset.group(1) + (limit.find() ? " limit=" + limit.group(1) : "") : "";
-        PolicyCollectionTrace.step(step + page + ((gate == 1 || gate == 3) ? " layerDomainType=" + domainType : ""), target);
+        return step + page + ((gate == 1 || gate == 3) ? " layerDomainType=" + domainType : "");
+    }
+
+    static String stepTarget(String command) {
+        return ref("cp-policy-read", command.replaceAll(" limit [0-9]+ offset ", " limit PAGE offset "));
+    }
+
+    JsonNode read(TransportSession session, String command, int gate, long deadline, BooleanSupplier lease, int expectedTotal, String domainType) {
+        // The NAT read by package UID is gate 2 in every behaviour except its own gate row and step name.
+        int rawGate = gate;
+        boolean natByUid = gate == CpPolicyGates.NAT_BY_UID;
+        if (natByUid) gate = 2;
+        boolean uidAccess = command.contains(" -f json show-access-rulebase uid ");
+        PolicyCollectionTrace.step(stepLabel(command, rawGate, domainType), stepTarget(command));
         checkActive(deadline, lease);
         try {
             if (natByUid) CpPolicyGates.requireNatByUid(gates);
@@ -950,29 +1019,43 @@ public final class CheckPointPolicyCollector {
                 // stored gap (not only the transcript) shows which one it was. Access reads keep their retry contract.
                 if (gate == 2 || gate >= CpPolicyGates.OBJECT_BASE && gate < CpPolicyGates.LAST_PUBLISHED_SESSION)
                     throw PolicyCollectionTrace.failure("API_RESPONSE_ERROR");
-                throw failure();
+                throw pageRejected("API_ERROR");
             }
             if (completed.exitStatus() != 0) throw PolicyCollectionTrace.failure("EXIT_" + completed.exitStatus());
-            if (root == null || !root.isObject()) throw failure();
+            if (root == null || !root.isObject()) throw pageRejected("NON_OBJECT_ROOT");
             if (gate <= 0 || gate == CpPolicyGates.PACKAGES_50) validatePreflight(root, gate < 0 ? "objects" : "packages");
             if (gate >= 1 && gate <= 3) {
                 var pageOffset = java.util.regex.Pattern.compile(" offset '([0-9]+)' ").matcher(command);
-                if (!pageOffset.find()) throw failure();
+                if (!pageOffset.find()) throw pageRejected("PAGE_OFFSET");
                 pageTotal(root, Integer.parseInt(pageOffset.group(1)), expectedTotal, gate);
             }
             return root;
         } catch (PolicyCollectionTrace.Failure invalid) {
-            if (gate >= 1 && gate <= 3) rejectedRulebase(completed.output(), completed.exitStatus(), false, root, rejectingCheck(invalid), domainType);
-            else invalidPreflight(completed.output(), completed.exitStatus(), false, root, rejectingCheck(invalid));
-            if (completed.exitStatus() != 0 && invalid.getMessage().endsWith(": INVALID_OR_INCOMPLETE_RESPONSE"))
+            int bytes = completed.output().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            String check = rejectingCheck(invalid);
+            boolean invalidOrIncomplete = invalid.getMessage() != null
+                && invalid.getMessage().endsWith(": INVALID_OR_INCOMPLETE_RESPONSE");
+            if (gate >= 1 && gate <= 3) {
+                rejectedRulebase(completed.output(), bytes, completed.exitStatus(), false, root, check, domainType, invalidOrIncomplete);
+            } else {
+                if (invalid instanceof PageRejected)
+                    com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", invalid.getMessage());
+                invalidPreflight(completed.output(), completed.exitStatus(), false, root, check);
+            }
+            if (completed.exitStatus() != 0 && invalidOrIncomplete)
                 throw PolicyCollectionTrace.failure("EXIT_" + completed.exitStatus());
+            if (gate >= 1 && gate <= 3 && invalidOrIncomplete)
+                throw annotateRulebaseReject(check, completed.exitStatus(), false, bytes);
             throw invalid;
         } catch (java.io.IOException invalid) {
-            if (gate >= 1 && gate <= 3) rejectedRulebase(completed.output(), completed.exitStatus(),
-                invalid instanceof com.fasterxml.jackson.core.io.JsonEOFException, root, "JSON_PARSE", domainType);
+            boolean endedMidJson = invalid instanceof com.fasterxml.jackson.core.io.JsonEOFException;
+            int bytes = completed.output().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if (gate >= 1 && gate <= 3) rejectedRulebase(completed.output(), bytes, completed.exitStatus(),
+                endedMidJson, root, "JSON_PARSE", domainType, true);
             else invalidPreflight(completed.output(), completed.exitStatus(),
-                invalid instanceof com.fasterxml.jackson.core.io.JsonEOFException, root, "JSON_PARSE");
+                endedMidJson, root, "JSON_PARSE");
             if (completed.exitStatus() != 0) throw PolicyCollectionTrace.failure("EXIT_" + completed.exitStatus());
+            if (gate >= 1 && gate <= 3) throw annotateRulebaseReject("JSON_PARSE", completed.exitStatus(), endedMidJson, bytes);
             throw failure();
         }
     }
@@ -983,7 +1066,8 @@ public final class CheckPointPolicyCollector {
         body = body.stripLeading();
         while (!body.startsWith("{") && !body.startsWith("[")) {
             int newline = body.indexOf('\n');
-            if (newline < 0 || body.substring(0, newline).contains("{") || body.substring(0, newline).contains("[")) throw failure();
+            if (newline < 0 || body.substring(0, newline).contains("{") || body.substring(0, newline).contains("["))
+                throw pageRejected("NON_JSON_BODY");
             body = body.substring(newline + 1).stripLeading();
         }
         return body;
@@ -1124,20 +1208,30 @@ public final class CheckPointPolicyCollector {
     }
 
     static void rejectedRulebase(JsonNode root, String check, String domainType) {
-        rejectedRulebase("", 0, false, root, check, domainType);
+        rejectedRulebase(-1, 0, false, root, check, domainType, true);
+    }
+
+    static void rejectedRulebase(int bytes, int exitCode, boolean endedMidJson, JsonNode root, String check, String domainType,
+            boolean recordReject) {
+        rejectedRulebase("", bytes, exitCode, endedMidJson, root, check, domainType, recordReject);
     }
 
     private static String apiDiagnostic(JsonNode root) {
         return root != null && root.has("code") ? " apiCode=" + safeApiCode(root.path("code")) : "";
     }
 
-    private static void rejectedRulebase(String output, int exitCode, boolean endedMidJson, JsonNode root, String check, String domainType) {
+    private static void rejectedRulebase(String outputForPrefix, int bytes, int exitCode, boolean endedMidJson, JsonNode root,
+            String check, String domainType, boolean recordReject) {
+        String safeCheck = PolicyCollectionTrace.sanitizeCheck(check);
+        String sizeBucket = PolicyCollectionTrace.sizeBucket(bytes);
+        if (recordReject) PolicyCollectionTrace.rulebaseReject(safeCheck, exitCode, endedMidJson, bytes);
         int[] counts = new int[2];
         if (root != null) structureCounts(root.path("rulebase"), counts, 0);
-        String note = "invalid rulebase bytes=" + output.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-            + " endedMidJson=" + endedMidJson + " exitCode=" + exitCode + " " + preflightStructure(output, root)
+        String note = "invalid rulebase bytes=" + (bytes < 0 ? 0 : bytes)
+            + " sizeBucket=" + sizeBucket
+            + " endedMidJson=" + endedMidJson + " exitCode=" + exitCode + " " + preflightStructure(outputForPrefix, root)
             + apiDiagnostic(root) + " layerDomainType=" + domainType
-            + " sections=" + counts[0] + " rules=" + counts[1] + " check=" + check;
+            + " sections=" + counts[0] + " rules=" + counts[1] + " check=" + safeCheck;
         com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note", note);
         System.getLogger(CheckPointPolicyCollector.class.getName()).log(System.Logger.Level.WARNING, note);
     }

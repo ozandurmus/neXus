@@ -139,8 +139,19 @@ final class CpPolicyParallelCollection {
                                 failed(work, invalid);
                             } else {
                                 safety.streak = 0;
-                                if (work.gate >= 1 && work.gate <= 3)
-                                    rejectedRulebase(result.page, rejectingCheck(invalid), work.layer.domainType);
+                                boolean rulebaseGate = (work.gate >= 1 && work.gate <= 3) || work.gate == CpPolicyGates.NAT_BY_UID;
+                                if (rulebaseGate) {
+                                    String check = rejectingCheck(invalid);
+                                    boolean invalidOrIncomplete = invalid.getMessage() != null
+                                        && invalid.getMessage().endsWith(": INVALID_OR_INCOMPLETE_RESPONSE");
+                                    int bytes = Set.of("PAGE_CAP", "LAYER_CAP", "INLINE_LAYER_UID").contains(check) ? -1 : result.bytes;
+                                    rejectedRulebase(bytes, 0, false, bytes < 0 ? null : result.page, check, work.layer.domainType,
+                                        invalidOrIncomplete);
+                                    if (invalidOrIncomplete)
+                                        invalid = annotateRulebaseReject(
+                                            stepLabel(work.command, work.gate, work.layer.domainType),
+                                            stepTarget(work.command), check, 0, false, bytes);
+                                }
                                 if (totalChanged(invalid)) restartOrFail(work.layer, invalid, work.offset);
                                 else if (retryPage(work, invalid))
                                     pending.addFirst(work.retry());
@@ -205,7 +216,9 @@ final class CpPolicyParallelCollection {
                     throw PolicyCollectionTrace.failure(connected.getClass().getSimpleName());
                 session.set(authenticated.session()); sessions.add(authenticated.session());
             }
-            return new Result(work, collector.read(session.get(), work.command, work.gate, deadline, lease, work.layer == null ? -1 : work.layer.total, work.layer == null ? "ABSENT" : work.layer.domainType), null, clock.getAsLong() - started);
+            JsonNode page = collector.read(session.get(), work.command, work.gate, deadline, lease,
+                work.layer == null ? -1 : work.layer.total, work.layer == null ? "ABSENT" : work.layer.domainType);
+            return new Result(work, page, null, clock.getAsLong() - started, PolicyCollectionTrace.lastCompletedBytes());
         } catch (RuntimeException error) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(error);
             try {
@@ -216,7 +229,7 @@ final class CpPolicyParallelCollection {
                 error = closing;
             }
             if (closeFailed.get()) error = PolicyCollectionTrace.failure("SESSION_CLEANUP_FAILED");
-            return new Result(work, null, error, clock.getAsLong() - started);
+            return new Result(work, null, error, clock.getAsLong() - started, -1);
         }
     }
 
@@ -320,7 +333,7 @@ final class CpPolicyParallelCollection {
     private void addLayer(Policy policy, JsonNode reference) {
         String uid = layerUid(reference), name = required(reference, "name"), key = layerKey(reference);
         if (policy.layers.containsKey(key)) return;
-        if (policy.layers.size() >= MAX_PAGES) throw failure();
+        if (policy.layers.size() >= MAX_PAGES) throw pageRejected("LAYER_CAP");
         boolean hits = com.securityexpert.nexus.ui2.jobs.policy.PolicyHitGates.enabled(collector.gates(), true);
         Layer layer = new Layer(policy, uid, name, ref("cp-layer", policy.domain, uid == null ? key : uid), hits ? 3 : 1,
             offset -> MgmtCliCommands.showAccessRulebase(policy.domain, uid, name, offset) + (hits ? " show-hits true" : ""));
@@ -329,7 +342,7 @@ final class CpPolicyParallelCollection {
     }
 
     private void enqueue(Layer layer, int offset, int end) {
-        if (++layer.issued > MAX_PAGES) throw failure();
+        if (++layer.issued > MAX_PAGES) throw pageRejected("PAGE_CAP");
         pending.add(new Work(layer.command.apply(offset), layer.gate, layer, offset, end, 0,
             page -> page(layer, offset, end, page)));
     }
@@ -357,13 +370,11 @@ final class CpPolicyParallelCollection {
             next = total == 0 ? 0 : entry.getValue().path("to").intValue();
         }
         if (next != total) return;
-        layer.done = true;
-        if (layer.gate == CpPolicyGates.NAT_BY_UID) reads.record(NatUidReads.READ);
         Policy policy = layer.policy;
         if (layer.gate == 1 || layer.gate == 3) {
             Map<String, JsonNode> dictionary = new HashMap<>();
             // Use ordered pages so dictionary collision semantics equal the serial collector.
-            for (Layer sibling : policy.layers.values()) if (sibling.done && sibling.failure == null)
+            for (Layer sibling : policy.layers.values()) if (sibling == layer || (sibling.done && sibling.failure == null))
                 for (JsonNode p : sibling.pages.values()) for (JsonNode object : p.path("objects-dictionary")) dictionary.put(required(object, "uid"), object);
             Map<String, JsonNode> children = new LinkedHashMap<>();
             for (JsonNode p : layer.pages.values()) inline(p.path("rulebase"), children, 0);
@@ -371,6 +382,8 @@ final class CpPolicyParallelCollection {
                 addLayer(policy, inlineReference(children.get(child), dictionary));
             }
         }
+        layer.done = true;
+        if (layer.gate == CpPolicyGates.NAT_BY_UID) reads.record(NatUidReads.READ);
         checkpoint(policy, layer);
     }
 
@@ -537,7 +550,7 @@ final class CpPolicyParallelCollection {
         }
         Work retry() { return new Work(command, gate, layer, offset, end, 1, accept, failed, inventory, generation); }
     }
-    private record Result(Work work, JsonNode page, RuntimeException error, long elapsed) {}
+    private record Result(Work work, JsonNode page, RuntimeException error, long elapsed, int bytes) {}
     private static final class Policy {
         final Metadata metadata;
         final String domain;

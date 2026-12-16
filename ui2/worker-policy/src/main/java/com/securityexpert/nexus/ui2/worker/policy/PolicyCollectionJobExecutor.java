@@ -243,12 +243,14 @@ public final class PolicyCollectionJobExecutor {
     }
 
     static final int RUN_RECORD_STEP = -10_000;
+    static final int REJECT_RECORD_STEP = -20_000;
 
     /**
      * Durable per-run record for judging the changed-only trial, as ledgered step rows (no schema change):
      * POLICY_RUN_<mode>_<origin>_<domainsReused>_<domainsRead>_<packagesReused>_<packagesRead>_<seconds> with the run's
-     * total response bytes in output_bytes, and one POLICY_DOMAIN_<domainRef>_<decision>_<packagesReused>_<packagesRead>
-     * row per domain. Only opaque references, fixed words and counts.
+     * total response bytes in output_bytes, one POLICY_DOMAIN_<domainRef>_<decision>_<packagesReused>_<packagesRead>
+     * row per domain, and one POLICY_CP_REJECT_<check>_EXIT_<exit>_EOF_<TRUE|FALSE>_SIZE_<bucket>_COUNT_<n> row per
+     * sanitized rulebase rejection tuple observed during the run. Only opaque references, fixed words and counts.
      */
     private void recordRun(String jobId, long epoch, PolicyCollectionRepository.Request request, String vendor, long started) {
         if (!"check_point".equals(vendor)) return;
@@ -263,6 +265,15 @@ public final class PolicyCollectionJobExecutor {
             String domain = entry.getKey().matches("[A-Za-z0-9-]{1,64}") ? entry.getKey() : "UNKNOWN";
             step(jobId, epoch, index--, "POLICY_DOMAIN_" + domain + "_" + decision.decision() + "_" + decision.packagesReused()
                 + "_" + decision.packagesRead(), null);
+        }
+        int rejectIndex = REJECT_RECORD_STEP;
+        for (var entry : trace.rejects().entrySet()) {
+            var reject = entry.getKey();
+            step(jobId, epoch, rejectIndex--, "POLICY_CP_REJECT_" + reject.check()
+                + "_EXIT_" + reject.exitToken()
+                + "_EOF_" + (reject.jsonEof() ? "TRUE" : "FALSE")
+                + "_SIZE_" + reject.sizeBucket()
+                + "_COUNT_" + entry.getValue(), null);
         }
         String origin = request.scheduled() ? "SCHEDULED" : request.automatic() ? "AUTOMATIC" : "MANUAL";
         long seconds = (System.nanoTime() - started) / 1_000_000_000L;
