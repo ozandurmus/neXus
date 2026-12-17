@@ -315,6 +315,12 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // F5 BIG-IP command measurement (PO 2026-12-17, V408): placeholder steps like the Nexus measurement; the worker resolves
+                // each enabled MEASUREMENT_ONLY row against the live registry, and refuses before any contact when none is enabled or
+                // no bank-CA channel exists (2026-11-14 Q4; none in this build).
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.HTTPS),
                 checkPointInventoryCapability(gateRegistryPort),
                 paloAltoInventoryCapability(gateRegistryPort),
                 checkPointConfigurationCapability(gateRegistryPort),

@@ -69,10 +69,17 @@ public final class DeviceAddSingleService {
             // (PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md Q3; NEXUS_READONLY_ONBOARDING_DRAFT_2026_12_16.md).
             // No confirm capability exists yet (onboarding draft B-1 / O-2: its first-contact gate entry is not approved), so
             // the device is registered DRAFT with no job; EC-J1 keeps every other job off a DRAFT device.
-            "cisco_nxos", new VendorMapping("ssh_exec", null));
+            "cisco_nxos", new VendorMapping("ssh_exec", null),
+            // F5 BIG-IP read-only over iControl REST (HTTPS) with an api_password credential by reference (PO 2026-12-17;
+            // F5_BIGIP_COMMAND_GATE_PROPOSAL_2026_12_16.md section 2). No confirm capability exists, so the unit is registered
+            // DRAFT with no job, exactly like cisco_nxos; EC-J1 keeps every other job off a DRAFT device.
+            "f5_bigip", new VendorMapping("https", null));
 
     /** Cisco NX-OS: role gateway only (a routing switch), no confirm capability yet. */
     static final String NXOS = "cisco_nxos";
+
+    /** F5 BIG-IP: role gateway only (a load balancer in the data path), no confirm capability yet. */
+    static final String F5_BIGIP = "f5_bigip";
 
     private static final VendorMapping FORTIMANAGER = new VendorMapping("https", ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS);
 
@@ -81,7 +88,7 @@ public final class DeviceAddSingleService {
         if ("fortinet".equals(vendor) && "management_server".equals(role)) {
             return FORTIMANAGER;
         }
-        if (NXOS.equals(vendor) && !"gateway".equals(role)) {
+        if ((NXOS.equals(vendor) || F5_BIGIP.equals(vendor)) && !"gateway".equals(role)) {
             return null;
         }
         return vendor == null ? null : VENDOR_MAPPINGS.get(vendor);
@@ -116,7 +123,7 @@ public final class DeviceAddSingleService {
     /** V64: a device's second secret (Radware's export passphrase), set in the same transaction as the device. */
     private com.securityexpert.nexus.ui2.persistence.device.DeviceSecretReferenceRepository secrets;
 
-    /** A vendor registered without an enrollment confirm (Cisco NX-OS today): there is no confirm to retry. */
+    /** A vendor registered without an enrollment confirm (Cisco NX-OS, F5 BIG-IP today): there is no confirm to retry. */
     static final String REASON_CONFIRM_NOT_AVAILABLE = "confirm_not_available_for_vendor";
 
     /** Radware only: the backup is refused without the export passphrase, so the device is refused without it too. */
@@ -333,7 +340,7 @@ public final class DeviceAddSingleService {
         }
 
         if (mapping.capabilityId() == null) {
-            // Registered DRAFT, no confirm job: the vendor has no enrollment confirm yet (Cisco NX-OS, see VENDOR_MAPPINGS).
+            // Registered DRAFT, no confirm job: the vendor has no enrollment confirm yet (Cisco NX-OS, F5 BIG-IP, see VENDOR_MAPPINGS).
             return new Outcome.Admitted(registered.deviceId(), null);
         }
         AdmissionResult admission = jobAdmissionService.submit(mapping.capabilityId(), registered.deviceId(),

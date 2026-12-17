@@ -50,6 +50,14 @@ public final class DiagnosticController {
         this.cpRetentionMeasurement = cpRetentionMeasurement;
     }
 
+    /** F5 BIG-IP command measurement (PO 2026-12-17); absent in a context without it, then the typed intent is refused. */
+    private F5MeasurementService f5Measurement;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setF5Measurement(F5MeasurementService f5Measurement) {
+        this.f5Measurement = f5Measurement;
+    }
+
     @GetMapping("/api/v2/diagnostics/targets")
     public ResponseEntity<?> targets(HttpServletRequest request) {
         requireReadAccess(request);
@@ -98,6 +106,9 @@ public final class DiagnosticController {
         if (request.containsKey("job_type")) {
             if (com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY.equals(request.get("job_type"))) {
                 return cpRetentionMeasurement(request, servletRequest);
+            }
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY.equals(request.get("job_type"))) {
+                return f5Measurement(request, servletRequest);
             }
             return nexusMeasurement(request, servletRequest);
         }
@@ -184,6 +195,28 @@ public final class DiagnosticController {
         }
         String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         return admitted(cpRetentionMeasurement.submit(deviceId, (String) request.get("request_id"), actor));
+    }
+
+    /**
+     * Typed intent {@code {"job_type": "f5_bigip_command_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}: one
+     * F5 BIG-IP request measurement (PO 2026-12-17, F5_BIGIP_COMMAND_GATE_PROPOSAL_2026_12_16.md). Started by a security_admin
+     * only: the route admits security_admin and the aiview persona, and the aiview persona is refused here. No request, row,
+     * path or literal is accepted from the client; the server setting decides which rows run.
+     */
+    private ResponseEntity<?> f5Measurement(Map<String, Object> request, HttpServletRequest servletRequest) {
+        if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
+                || !(request.get("device_id") instanceof String deviceId)
+                || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
+            return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
+        }
+        if (isMasked(servletRequest) || !isAdministrator(servletRequest)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "F5_MEASUREMENT_NOT_PERMITTED"));
+        }
+        if (f5Measurement == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "F5_MEASUREMENT_UNAVAILABLE"));
+        }
+        String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        return admitted(f5Measurement.submit(deviceId, (String) request.get("request_id"), actor));
     }
 
     private static ResponseEntity<?> admitted(AdmissionResult result) {
