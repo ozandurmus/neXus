@@ -249,7 +249,7 @@ public final class WorkerClaimLoop {
         this.fgtSupportBundleExecutor=executor; return this;
     }
     private com.securityexpert.nexus.ui2.worker.diagnostic.CpHitCountRetentionMeasurementJobExecutor cpHitCountRetentionExecutor;
-    /** The one-time Check Point hit-count retention measurement (PO 2026-12-16, V400): off until the server setting names a domain. */
+    /** The one-time Check Point hit-count retention measurement (PO 2026-12-16, V404): off until the server setting names a domain. */
     public WorkerClaimLoop withCpHitCountRetentionMeasurement(com.securityexpert.nexus.ui2.worker.diagnostic.CpHitCountRetentionMeasurementJobExecutor executor) {
         this.cpHitCountRetentionExecutor=executor; return this;
     }

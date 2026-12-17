@@ -19,7 +19,7 @@ import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
  * docs/design/CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 2-3; AGENTS.md PO Amendment 2026-09-26).
  *
  * <p>The only command is {@value #TEMPLATE} with {@code <DOMAIN>} replaced by ONE domain id: the id the server setting
- * {@value #DOMAIN_SETTING} names. The gate row {@value #GATE_ID} (migration V400) is {@link SignOffState#MEASUREMENT_ONLY}:
+ * {@value #DOMAIN_SETTING} names. The gate row {@value #GATE_ID} (migration V404) is {@link SignOffState#MEASUREMENT_ONLY}:
  * {@code GateResolver} resolves it UNKNOWN for every caller, so no policy collection or other job can issue it;
  * {@link #gate} is the only resolver that accepts it, and only for the row's own id, literal, key, class and timeout.
  * Empty or unset setting (the default) means nothing runs and nothing is contacted.</p>
@@ -35,12 +35,12 @@ public final class CpHitCountRetentionMeasurement {
     public static final String SHELL_CONTEXT = "expert";
     public static final String TRANSPORT_KIND = "SSH_EXEC";
     public static final String GATE_ID = "cp_policy_global_properties_hit_count";
-    /** The {@code system_log_measurement.source} of the one stored projection (V400). */
+    /** The {@code system_log_measurement.source} of the one stored projection (V404). */
     public static final String SOURCE = GATE_ID;
     public static final int TIMEOUT_S = 30;
     public static final String RETRY_RULE = "none";
     public static final String DOMAIN_PLACEHOLDER = "<DOMAIN>";
-    /** The canonical literal, byte-identical to the gate proposal section 2 and to the V400 row. */
+    /** The canonical literal, byte-identical to the gate proposal section 2 and to the V404 row. */
     public static final String TEMPLATE = "mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties";
     /** Upper bound on the answer held in memory; over it the transport stops and the outcome is TRANSPORT_ERROR. */
     public static final int MAX_BYTES = 16 * 1024 * 1024;
