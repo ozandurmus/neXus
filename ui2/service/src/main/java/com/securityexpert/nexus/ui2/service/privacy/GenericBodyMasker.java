@@ -19,7 +19,9 @@ import com.securityexpert.nexus.ui2.sanitizer.core.SerialRule;
  * runs its ordinary key-aware masking over that tree (addresses, names, serials by field name), and this class then walks
  * the result once more ({@link #maskShapes}) for the value shapes the ordinary pass does not know on an unknown field:
  * <ul>
- *   <li>a hostname or FQDN anywhere in a string becomes the device pseudonym of {@link TopologyNamePseudonymizer};</li>
+ *   <li>a hostname or FQDN anywhere in a string keeps the pseudonym of a device, cluster or domain the product holds, and
+ *       any other becomes a keyed {@code UNKNOWN-HOST-} token ({@link TopologyNamePseudonymizer#maskFreeTextHost}); it
+ *       never claims a registry name (PO decision 2026-12-17);</li>
  *   <li>a value under a serial-like field name ({@link SerialRule#isSerialKey}), and a whole value shaped like a device
  *       serial, becomes the inventory's {@code SN-} token ({@link TopologyNamePseudonymizer#maskSerial});</li>
  *   <li>a map key shaped like an address or a hostname is masked the same way.</li>
@@ -127,7 +129,7 @@ final class GenericBodyMasker {
         return maskHostnames(text);
     }
 
-    /** Every FQDN token of a text becomes a device pseudonym; the rest of the text is kept. */
+    /** Every FQDN token of a text is masked ({@link TopologyNamePseudonymizer#maskFreeTextHost}); the rest is kept. */
     String maskHostnames(String text) {
         Matcher matcher = FQDN.matcher(text);
         if (!matcher.find()) {
@@ -136,7 +138,7 @@ final class GenericBodyMasker {
         StringBuilder out = new StringBuilder();
         do {
             String token = matcher.group();
-            String pseudonym = looksLikeHost(token) ? pseudonymizer.maskDeviceName(token, null) : token;
+            String pseudonym = looksLikeHost(token) ? pseudonymizer.maskFreeTextHost(token) : token;
             matcher.appendReplacement(out, Matcher.quoteReplacement(pseudonym == null ? "" : pseudonym));
         } while (matcher.find());
         matcher.appendTail(out);

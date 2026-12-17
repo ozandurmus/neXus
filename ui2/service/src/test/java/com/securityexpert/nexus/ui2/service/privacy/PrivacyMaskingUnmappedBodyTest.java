@@ -110,7 +110,9 @@ class PrivacyMaskingUnmappedBodyTest {
         assertThat(result).isInstanceOf(Map.class);
         Map<String, Object> tree = (Map<String, Object>) result;
         assertThat(tree.toString()).doesNotContain(RAW_IP, RAW_HOST, RAW_SERIAL);
-        assertThat(tree.get("host")).isEqualTo(names.maskDeviceName(RAW_HOST, null));
+        // PO decision 2026-12-17 (B): a hostname the product does not hold gets a keyed token, never a registry name.
+        assertThat(tree.get("host")).isEqualTo(names.maskFreeTextHost(RAW_HOST));
+        assertThat((String) tree.get("host")).startsWith(TopologyNamePseudonymizer.UNKNOWN_HOST_PREFIX);
         assertThat(tree.get("serial")).isEqualTo(names.maskSerial(RAW_SERIAL));
         assertThat(tree.get("ip")).isNotEqualTo(RAW_IP);
         assertThat(tree.get("count")).isEqualTo(7);

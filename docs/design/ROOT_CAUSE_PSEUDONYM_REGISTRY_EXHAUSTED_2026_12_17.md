@@ -70,3 +70,8 @@ Owner decision because they touch the masking law (identity of a hostname inside
   offered = held = 315 the growth source is in item 4.
 - A count of rows per kind and prefix in a long-lived registry (counts only, no values) would show how close
   production is to 315; that read goes through the product path, not an ad hoc query.
+
+## Decision
+
+The Product Owner chose B and A together on 2026-12-17:
+[PO_DECISION_RECORD_2026_12_17_PSEUDONYM_CAPACITY.md](PO_DECISION_RECORD_2026_12_17_PSEUDONYM_CAPACITY.md).
