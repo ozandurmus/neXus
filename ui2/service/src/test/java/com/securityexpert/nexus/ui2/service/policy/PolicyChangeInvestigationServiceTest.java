@@ -491,4 +491,124 @@ class PolicyChangeInvestigationServiceTest {
         assertEquals(true, ((List<Map<String, Object>>) maskedRow.get("targets")).get(0).get("enrolled"));
         assertNotNull(masked.get("installationAsOf"));
     }
+
+    // ---------------------------------------------------------------- slice 2 part 3: object definitions at change (section 10.3)
+
+    private static final String AA = "11111111-0000-4000-8000-0000000000aa", BB = "11111111-0000-4000-8000-0000000000bb";
+
+    private static PolicyChangeRepository.ObjectRow stored(long revision, String side, String id, String type, String definition, String resolution) {
+        return new PolicyChangeRepository.ObjectRow(revision, side, id, type, definition, resolution);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> cellOf(Map<String, Object> row, String cell) {
+        return ((List<Map<String, Object>>) row.get("cells")).stream().filter(c -> cell.equals(c.get("cell"))).findFirst().orElseThrow();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> refsOf(Map<String, Object> cell, String side) {
+        return (List<Map<String, Object>>) ((Map<String, Object>) cell.get(side)).get("refs");
+    }
+
+    @Test void aRevisionWithObjectRowsResolvesTheRefsOfItsChangedCellsFromThemAndAnOlderRevisionKeepsSliceOneWording() {
+        when(history.objects(any())).thenReturn(Map.of(10L, List.of(
+            stored(10, "before", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\"]}", "RESOLVED"),
+            stored(10, "after", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\"],\"ignored\":[\"x\"]}", "RESOLVED"),
+            stored(10, "after", BB, "address-group", "{\"members\":[\"m1\",\"m2\"]}", "RESOLVED"))));
+        var body = service.run(request(List.of())).body();
+        var r10 = rowOf(body, "10");
+        var source = cellOf(r10, "source");
+        var before = refsOf(source, "before").get(0);
+        assertEquals("DEFINITION_AT_CHANGE", before.get("resolution"));
+        assertEquals("RECORDED", before.get("definitionStatus"));
+        assertEquals(Map.of("type", "address", "values", List.of("ip-netmask: 192.0.2.0/24")), before.get("definition"), "the type and the closed keys only");
+        var after = refsOf(source, "after");
+        assertEquals("DEFINITION_AT_CHANGE", after.get(0).get("resolution"));
+        assertEquals(Map.of("type", "address-group", "members", List.of("m1", "m2")), after.get(1).get("definition"));
+        assertEquals("NAME_AT_CAPTURE", refsOf(cellOf(r10, "service"), "after").get(0).get("resolution"), "an unchanged cell is not resolved from the rows");
+        assertFalse(refsOf(cellOf(r10, "service"), "after").get(0).containsKey("definition"));
+        @SuppressWarnings("unchecked") var coverage = (Map<String, Object>) r10.get("objectCoverage");
+        assertEquals("RECORDED", coverage.get("status"));
+        assertNull(coverage.get("reason"));
+        assertEquals(3L, coverage.get("objectsStored")); assertEquals(0L, coverage.get("objectsNotStored"));
+        // the removed row 11 has no object rows: slice 1 exactly, no new key on its refs or its row
+        var r11 = rowOf(body, "11");
+        assertFalse(r11.containsKey("objectCoverage"));
+        for (var ref : refsOf(cellOf(r11, "source"), "before")) {
+            assertEquals("NAME_AT_CAPTURE", ref.get("resolution"));
+            assertFalse(ref.containsKey("definitionStatus") || ref.containsKey("definition"), ref.toString());
+        }
+    }
+
+    @Test void anUnresolvedRowKeepsTheSliceOneWordAndSaysItsDefinitionIsNotAvailable() {
+        when(history.objects(any())).thenReturn(Map.of(10L, List.of(
+            stored(10, "before", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\"]}", "RESOLVED"),
+            stored(10, "after", AA, null, "{}", "UNRESOLVED"),
+            stored(10, "after", BB, null, "{}", "UNRESOLVED"))));
+        var r10 = rowOf(service.run(request(List.of())).body(), "10");
+        var after = refsOf(cellOf(r10, "source"), "after");
+        for (var ref : after) {
+            assertEquals("NAME_AT_CAPTURE", ref.get("resolution"), "the slice 1 word stays");
+            assertEquals("UNRESOLVED", ref.get("definitionStatus"));
+            assertFalse(ref.containsKey("definition"));
+        }
+        assertEquals("RECORDED", ((Map<?, ?>) r10.get("objectCoverage")).get("status"), "UNRESOLVED rows are stored rows: the coverage is not incomplete");
+    }
+
+    @Test void aCapReachedRevisionSaysSoInTheRowAndInTheCoverageWithTheCountOfObjectsNotStoredAndIsNeverComplete() {
+        when(history.objects(any())).thenReturn(Map.of(10L, List.of(
+            stored(10, "before", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\"]}", "RESOLVED"),
+            stored(10, "after", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\"]}", "RESOLVED"),
+            stored(10, "after", BB, null, "{}", "CAP_REACHED"),
+            stored(10, "after", "11111111-0000-4000-8000-0000000000cc", null, "{}", "CAP_REACHED"))));
+        var body = service.run(request(List.of())).body();
+        var r10 = rowOf(body, "10");
+        @SuppressWarnings("unchecked") var coverage = (Map<String, Object>) r10.get("objectCoverage");
+        assertEquals("INCOMPLETE", coverage.get("status"));
+        assertEquals("OBJECT_CAP_REACHED", coverage.get("reason"));
+        assertEquals(2L, coverage.get("objectsStored")); assertEquals(2L, coverage.get("objectsNotStored"));
+        var bb = refsOf(cellOf(r10, "source"), "after").get(1);
+        assertEquals("CAP_REACHED", bb.get("definitionStatus"));
+        assertEquals("NAME_AT_CAPTURE", bb.get("resolution"));
+        assertFalse(bb.containsKey("definition"));
+        @SuppressWarnings("unchecked") var counts = (Map<String, Object>) ((Map<String, Object>) body.get("coverage")).get("counts");
+        assertEquals(1L, counts.get("objectCapReachedRows"));
+        assertEquals(2L, counts.get("objectsNotStored"));
+        // the aiview projection carries both words and the counts
+        @SuppressWarnings("unchecked") var masked = (Map<String, Object>) ((Map<String, Object>) service.respond(service.run(request(List.of())), true).body().get("coverage")).get("counts");
+        assertEquals(1L, masked.get("objectCapReachedRows"));
+        assertEquals(2L, masked.get("objectsNotStored"));
+    }
+
+    @Test void aPanoramaSynthesizedLiteralNeverGetsADefinitionEvenWhenARowResolvedIt() {
+        when(history.objects(any())).thenReturn(Map.of(22L, List.of(
+            stored(22, "before", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\"]}", "RESOLVED"),
+            stored(22, "after", "198.51.100.7", "address", "{}", "RESOLVED"))));
+        var r22 = rowOf(service.run(request(List.of())).body(), "22");
+        var literal = refsOf(cellOf(r22, "source"), "after").get(0);
+        assertEquals("UNRESOLVED_AT_CAPTURE", literal.get("resolution"), "section 7.2: a synthesized address literal stays unresolved");
+        assertEquals("UNRESOLVED", literal.get("definitionStatus"));
+        assertFalse(literal.containsKey("definition"));
+        assertEquals("DEFINITION_AT_CHANGE", refsOf(cellOf(r22, "source"), "before").get(0).get("resolution"), "a named object of the same revision is resolved");
+    }
+
+    @Test void theMaskedProjectionMasksTheDefinitionAndNeverShowsTheStoredAddressOrAComment() throws Exception {
+        when(history.objects(any())).thenReturn(Map.of(10L, List.of(
+            stored(10, "before", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\",\"fqdn: host-syn.example.test\"]}", "RESOLVED"),
+            stored(10, "after", AA, "address", "{\"values\":[\"ip-netmask: 192.0.2.0/24\"]}", "RESOLVED"),
+            stored(10, "after", BB, "service", "{\"protocol\":[\"tcp\"],\"ports\":[\"protocol/tcp/port: 443\"]}", "RESOLVED"))));
+        var result = service.run(request(List.of()));
+        String raw = JSON.writeValueAsString(service.respond(result, false).body());
+        assertTrue(raw.contains("ip-netmask: 192.0.2.0/24") && raw.contains("host-syn.example.test"), "security_admin sees the stored values");
+        var masked = service.respond(result, true);
+        String text = JSON.writeValueAsString(masked.body());
+        for (String planted : List.of("192.0.2.0/24", "192.0.2.0", "host-syn.example.test", "NET-SYN-10", "NET-SYN-11")) assertFalse(text.contains(planted), planted);
+        assertTrue(text.contains("DEFINITION_AT_CHANGE") && text.contains("Withheld in AIView") && text.contains("protocol/tcp/port: 443"));
+        @SuppressWarnings("unchecked") var rows = (List<Map<String, Object>>) masked.body().get("rows");
+        var source = cellOf(rows.stream().filter(r -> "10".equals(r.get("revisionId"))).findFirst().orElseThrow(), "source");
+        String addressName = (String) refsOf(source, "before").get(0).get("name");
+        assertTrue(addressName.startsWith("ADDR-"), "the typed namespace: " + addressName);
+        assertEquals(addressName, refsOf(source, "after").get(0).get("name"), "one pseudonym per object id");
+        assertTrue(((String) refsOf(source, "after").get(1).get("name")).startsWith("SVC-"));
+    }
 }

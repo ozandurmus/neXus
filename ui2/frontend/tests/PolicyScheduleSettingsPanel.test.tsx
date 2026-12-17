@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { POLICY_FRESHNESS_EXPLANATION, POLICY_SCHEDULE_EXPLANATION, POLICY_UNUSED_EXPLANATION, PolicyScheduleSettingsPanel, refreshToleranceWords } from "../src/app-shell/admin/settings/PolicyScheduleSettingsPanel";
+import { POLICY_FRESHNESS_EXPLANATION, POLICY_HISTORY_OBJECT_CAP_EXPLANATION, POLICY_SCHEDULE_EXPLANATION, POLICY_UNUSED_EXPLANATION, PolicyScheduleSettingsPanel, refreshToleranceWords } from "../src/app-shell/admin/settings/PolicyScheduleSettingsPanel";
 import type { PolicyScheduleSettingsView } from "../src/auth/policyScheduleSettingsApi";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
@@ -14,6 +14,8 @@ const stored: PolicyScheduleSettingsView = { expiring_horizon_days: 14, default_
   snapshot_stale_hours: 24, snapshot_stale_default_hours: 24, snapshot_stale_min_hours: 1, snapshot_stale_max_hours: 168,
   snapshot_old_days: 7, snapshot_old_default_days: 7, snapshot_old_min_days: 1, snapshot_old_max_days: 90,
   updated_at: "2026-12-01T09:00:00Z", can_write: true };
+
+const withCap: PolicyScheduleSettingsView = { ...stored, history_object_cap: 200, history_object_cap_default: 200, history_object_cap_min: 1, history_object_cap_max: 2000 };
 
 describe("PolicyScheduleSettingsPanel", () => {
   beforeEach(() => {
@@ -269,5 +271,65 @@ describe("PolicyScheduleSettingsPanel", () => {
       expect(refreshToleranceWords(12)).toBe("12 hours tolerates 1 missed refresh before a snapshot is called stale.");
       expect(refreshToleranceWords(24)).toBe("24 hours tolerates 3 missed refreshes before a snapshot is called stale.");
     });
+  });
+});
+
+describe("PolicyScheduleSettingsPanel history object cap (V407)", () => {
+  beforeEach(() => {
+    api.get.mockReset().mockResolvedValue(withCap);
+    api.save.mockReset().mockImplementation(async (change: Record<string, number>) => ({ ...withCap, ...change, updated_at: "2026-12-01T10:00:00Z" }));
+  });
+
+  it("shows the stored cap with its explanation, default and range", async () => {
+    render(<PolicyScheduleSettingsPanel />);
+    expect(await screen.findByTestId("policy-history-cap-current")).toHaveTextContent("History objects stored per change: 200 objects (the default)");
+    expect(screen.getByTestId("policy-history-cap-explanation")).toHaveTextContent(POLICY_HISTORY_OBJECT_CAP_EXPLANATION);
+    expect(POLICY_HISTORY_OBJECT_CAP_EXPLANATION).toMatch(/stored rows are never rewritten/);
+    expect(screen.getByLabelText("History objects stored per change")).toHaveValue(200);
+    expect(screen.getByText("1 to 2000")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use the default 200 objects" })).toBeDisabled();
+  });
+
+  it("shows the shipped default when the server does not carry the cap yet", async () => {
+    api.get.mockResolvedValue(stored);
+    render(<PolicyScheduleSettingsPanel />);
+    expect(await screen.findByTestId("policy-history-cap-current")).toHaveTextContent("200 objects (the default)");
+    expect(screen.getByLabelText("History objects stored per change")).toHaveValue(200);
+  });
+
+  it("saves only the cap when only it was typed, and shows the answer", async () => {
+    render(<PolicyScheduleSettingsPanel />);
+    fireEvent.change(await screen.findByLabelText("History objects stored per change"), { target: { value: "500" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith({ history_object_cap: 500 }));
+    expect(await screen.findByTestId("policy-history-cap-current")).toHaveTextContent("History objects stored per change: 500 objects (the default is 200 objects)");
+    expect(screen.getByText(/Policy history stores up to 500 objects per change, from the next capture on\./)).toBeInTheDocument();
+    expect(screen.getByTestId("policy-schedule-current")).toHaveTextContent("14 days (the default)");
+  });
+
+  it.each(["0", "2001", "abc", "", "2.5", "-3"])("never sends the cap %j: the field explains the range and Save stays off", async (text) => {
+    render(<PolicyScheduleSettingsPanel />);
+    fireEvent.change(await screen.findByLabelText("History objects stored per change"), { target: { value: text } });
+    expect(screen.getByText("Enter a whole number of objects from 1 to 2000.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it("returns to the default cap with one click and says a lowered cap applies from the next capture", async () => {
+    api.get.mockResolvedValue({ ...withCap, history_object_cap: 20 });
+    render(<PolicyScheduleSettingsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Use the default 200 objects" }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith({ history_object_cap: 200 }));
+    expect(await screen.findByTestId("policy-history-cap-current")).toHaveTextContent("200 objects (the default)");
+    expect(screen.getByText(/from the next capture on/)).toBeInTheDocument();
+  });
+
+  it("shows the cap as text to a reader and offers no field", async () => {
+    api.get.mockResolvedValue({ ...withCap, can_write: false, history_object_cap: 40 });
+    render(<PolicyScheduleSettingsPanel />);
+    expect(await screen.findByTestId("policy-history-cap-current")).toHaveTextContent("40 objects (the default is 200 objects)");
+    expect(screen.queryByLabelText("History objects stored per change")).toBeNull();
+    expect(screen.getByText(/Read-only: changing this setting needs the Security Admin role/)).toBeInTheDocument();
   });
 });

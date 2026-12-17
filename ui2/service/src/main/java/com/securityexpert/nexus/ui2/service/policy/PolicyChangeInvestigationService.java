@@ -198,6 +198,8 @@ public class PolicyChangeInvestigationService {
             .thenComparing(r -> Long.parseLong((String) r.get("revisionId")), Comparator.reverseOrder()));
         long notListed = Math.max(0, listed.size() - MAX_LISTED_ROWS);
         if (listed.size() > MAX_LISTED_ROWS) listed = new ArrayList<>(listed.subList(0, MAX_LISTED_ROWS));
+        // Slice 2 part 3 (section 10.3): the changed cells' references resolved from the object rows stored with each revision.
+        applyObjectDefinitions(listed, flagged);
         // Slice 3 (section 12): the hypothesis panel reads the listed rows (including the private replayed parent rule), then the
         // private keys leave the rows; rows, summary, grades and the CSV are the same with or without it.
         Map<String, Object> hypotheses = PolicyChangeInvestigationHypotheses.evaluate(listed);
@@ -387,6 +389,78 @@ public class PolicyChangeInvestigationService {
             return out;
         }
         return value;
+    }
+
+    /**
+     * Section 10.3: for each listed revision that has object rows (V407), every reference of a CHANGED cell is resolved from them.
+     * A RESOLVED row gives {@code resolution} {@code DEFINITION_AT_CHANGE} and the stored {@code definition} (the closed keys and the
+     * object type); an UNRESOLVED row keeps the slice 1 word and says {@code definitionStatus} UNRESOLVED; a CAP_REACHED marker says
+     * CAP_REACHED. A Panorama reference that slice 1 already calls UNRESOLVED_AT_CAPTURE (a synthesized address literal, section 7.2)
+     * never gets a definition. The row's {@code objectCoverage} counts what was stored and what the cap left out. A revision without
+     * object rows (captured before V407) is left exactly as slice 1 built it.
+     */
+    @SuppressWarnings("unchecked")
+    private void applyObjectDefinitions(List<Map<String, Object>> listed, Map<String, Long> flagged) {
+        if (listed.isEmpty()) return;
+        Map<Long, List<PolicyChangeRepository.ObjectRow>> stored = history.objects(listed.stream().map(r -> Long.parseLong((String) r.get("revisionId"))).toList());
+        if (stored == null || stored.isEmpty()) return;
+        for (Map<String, Object> row : listed) {
+            List<PolicyChangeRepository.ObjectRow> objects = stored.get(Long.parseLong((String) row.get("revisionId")));
+            if (objects == null || objects.isEmpty()) continue;
+            Map<String, Map<String, PolicyChangeRepository.ObjectRow>> bySide = new HashMap<>();
+            long notStored = 0, kept = 0;
+            for (var o : objects) {
+                bySide.computeIfAbsent(o.side(), k -> new HashMap<>()).put(o.objectId(), o);
+                if (DEFINITION_CAP_REACHED.equals(o.resolution())) notStored++; else kept++;
+            }
+            boolean pan = PALO_ALTO.equals(row.get("vendor"));
+            for (Map<String, Object> cell : (List<Map<String, Object>>) row.get("cells")) {
+                if (!CHANGED.equals(cell.get("fieldStatus"))) continue;
+                for (String side : List.of("before", "after")) annotate(cell.get(side), bySide.getOrDefault(side, Map.of()), pan);
+            }
+            Map<String, Object> coverage = new LinkedHashMap<>();
+            coverage.put("status", notStored > 0 ? OBJECTS_INCOMPLETE : OBJECTS_RECORDED);
+            coverage.put("reason", notStored > 0 ? OBJECT_CAP_REACHED : null);
+            coverage.put("objectsStored", kept);
+            coverage.put("objectsNotStored", notStored);
+            row.put("objectCoverage", coverage);
+            if (notStored > 0) {
+                // present in the coverage counts only when the cap cut a revision of this run (a zero line would be noise on every run)
+                flagged.merge("objectCapReachedRows", 1L, Long::sum);
+                flagged.merge("objectsNotStored", notStored, Long::sum);
+            }
+        }
+    }
+
+    /** One side of a changed cell: {@code {negated, refs[]}} or a list of references, each annotated in place. */
+    @SuppressWarnings("unchecked")
+    private void annotate(Object side, Map<String, PolicyChangeRepository.ObjectRow> objects, boolean pan) {
+        List<?> refs = side instanceof Map<?, ?> map && map.get("refs") instanceof List<?> l ? l : side instanceof List<?> l ? l : List.of();
+        for (Object item : refs) {
+            if (!(item instanceof Map<?, ?> raw) || !(raw.get("id") instanceof String id)) continue;
+            Map<String, Object> ref = (Map<String, Object>) raw;
+            var object = objects.get(id);
+            if (object == null) continue;
+            boolean unresolvedAtCapture = "UNRESOLVED_AT_CAPTURE".equals(ref.get("resolution"));
+            if (DEFINITION_CAP_REACHED.equals(object.resolution())) {
+                ref.put("definitionStatus", DEFINITION_CAP_REACHED);
+            } else if ("RESOLVED".equals(object.resolution()) && !unresolvedAtCapture) {
+                ref.put("resolution", DEFINITION_AT_CHANGE);
+                ref.put("definitionStatus", DEFINITION_RECORDED);
+                ref.put("definition", definition(object));
+            } else {
+                ref.put("definitionStatus", DEFINITION_UNRESOLVED);
+            }
+        }
+    }
+
+    /** The stored definition: the object type and the closed keys, nothing else (a stored key outside the set is never copied). */
+    private Map<String, Object> definition(PolicyChangeRepository.ObjectRow object) {
+        Map<String, Object> stored = json(object.definition());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("type", object.objectType());
+        for (String key : DEFINITION_KEYS) if (stored.containsKey(key)) out.put(key, stored.get(key));
+        return out;
     }
 
     /** Section 7 {@code sharedRule}: the same rule key changed the same way in N policies of one batch. Counted per policy (PCI-Q8). */

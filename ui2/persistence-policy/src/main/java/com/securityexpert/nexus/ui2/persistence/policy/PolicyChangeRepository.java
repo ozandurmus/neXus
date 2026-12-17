@@ -397,6 +397,41 @@ public final class PolicyChangeRepository {
         });
     }
 
+    /**
+     * One stored object row of a revision (V407, contract section 10.3): the definition of an object referenced by a changed cell, as
+     * the snapshot document carried it at the change. {@code definition} is the closed-key JSON text ({@code {}} unless RESOLVED);
+     * {@code resolution} is RESOLVED, UNRESOLVED, NOT_EXPANDED or CAP_REACHED; {@code objectType} is a closed type word or null.
+     */
+    public record ObjectRow(long revision, String side, String objectId, String objectType, String definition, String resolution) {}
+
+    /** Revisions read per statement by {@link #objects}. */
+    public static final int OBJECT_READ_BATCH = 500;
+
+    /**
+     * The object rows of the given revisions (V407), by revision id, ordered by side and object id; a revision with no row is absent
+     * (it was captured before V407, or nothing it changed referenced an object). One read per {@link #OBJECT_READ_BATCH} revisions
+     * over the table's primary key.
+     */
+    public Map<Long, List<ObjectRow>> objects(Collection<Long> revisions) {
+        if (revisions.isEmpty()) return Map.of();
+        List<Long> ids = new ArrayList<>(new LinkedHashSet<>(revisions));
+        return transactions.inTransaction(db -> {
+            Map<Long, List<ObjectRow>> out = new LinkedHashMap<>();
+            for (int from = 0; from < ids.size(); from += OBJECT_READ_BATCH) {
+                String json = jsonArray(ids.subList(from, Math.min(ids.size(), from + OBJECT_READ_BATCH)).stream().map(String::valueOf).toList());
+                for (var r : db.fetch("select o.revision_id, o.side, o.object_id, o.object_type, o.definition::text as definition, o.resolution "
+                        + "from policy_rule_history_object o where o.revision_id in (select (jsonb_array_elements_text({0}::jsonb))::bigint) "
+                        + "order by o.revision_id, o.side, o.object_id", json)) {
+                    long revision = r.get("revision_id", Long.class);
+                    out.computeIfAbsent(revision, k -> new ArrayList<>()).add(new ObjectRow(revision, r.get("side", String.class),
+                        r.get("object_id", String.class), r.get("object_type", String.class), r.get("definition", String.class),
+                        r.get("resolution", String.class)));
+                }
+            }
+            return out;
+        });
+    }
+
     /** One revision of a rule chain, oldest first (section 7.1 replay). */
     public record ChainRevision(long revision, String changeType, boolean initialCapture, String changes) {}
 

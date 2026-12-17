@@ -28,6 +28,40 @@ public final class PolicyChangeInvestigationPrivacy {
     private static final Pattern IPV4_LIKE = Pattern.compile("[0-9]{1,3}(?:\\.[0-9]{1,3}){3}(?:/[0-9]{1,2})?(?:-[0-9]{1,3}(?:\\.[0-9]{1,3}){3})?");
     private static final Pattern CODE_WORD = Pattern.compile("[A-Z][A-Z0-9_]{0,79}");
     private static final Pattern DATE_ONLY = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+    /** Section 8: a protocol word, and a port entry, in the closed shapes of {@code PolicyPrivacy} (the port pattern is the one it uses for {@code values}). */
+    private static final Pattern PROTOCOL_WORD = Pattern.compile("tcp|udp|icmp|icmp6|sctp|other|dce-rpc|rpc|ip|[0-9]{1,3}");
+    private static final Pattern PORT_ENTRY = Pattern.compile("(?:port|source-port|icmp-type|icmp-code|protocol/(?:tcp|udp)/(?:port|source-port)): [0-9,<>*:/ -]+");
+    /** An IPv4 address, prefix or range entry of a definition: the key is a closed word, the value digits, dots, a slash, a dash and spaces only. */
+    private static final Pattern IPV4_ENTRY = Pattern.compile("(ipv4-address|ipv4-address-first|ipv4-address-last|subnet4|subnet-mask|ip-netmask|ip-range"
+        + "|ip-address-first|ip-address-last|gateway-ipv4): ([0-9./ -]+)");
+    private static final Pattern MASK_LENGTH = Pattern.compile("mask-length[46]: [0-9]{1,3}");
+    /**
+     * The closed object type words a definition may carry (section 10.3, from the collectors' mappers). The family decides the pseudonym namespace
+     * of the object's name (section 8): address, service, application or one of the group namespaces; a known type of another family uses the
+     * {@code name} namespace. A word outside the set is UNKNOWN: the name uses the {@code name} namespace and no definition is shown.
+     */
+    static final Set<String> ADDRESS_TYPES = Set.of("address", "host", "network", "address-range", "region", "external-list", "gateway", "any",
+        "dynamic-object", "dns-domain", "updatable-object", "access-role", "security-zone");
+    static final Set<String> GROUP_TYPES = Set.of("group", "address-group", "service-group", "application-group", "time-group", "dynamic-user-group",
+        "profile-group");
+    static final Set<String> SERVICE_TYPES = Set.of("service");
+    static final Set<String> APPLICATION_TYPES = Set.of("application", "application-filter", "application-defaults");
+    static final Set<String> OTHER_TYPES = Set.of("time", "schedule", "action", "track");
+    public static final Set<String> OBJECT_TYPES;
+    static {
+        Set<String> all = new HashSet<>();
+        all.addAll(ADDRESS_TYPES); all.addAll(GROUP_TYPES); all.addAll(SERVICE_TYPES); all.addAll(APPLICATION_TYPES); all.addAll(OTHER_TYPES);
+        OBJECT_TYPES = Collections.unmodifiableSet(all);
+    }
+    /** The pseudonym namespace of an object name of this type (section 8); {@code name} when the type is unknown or of no typed family. */
+    static String namespace(String type) {
+        if (type == null) return "name";
+        if (ADDRESS_TYPES.contains(type)) return "address";
+        if (GROUP_TYPES.contains(type)) return Set.of("group", "address-group", "service-group", "application-group", "time-group").contains(type) ? type : "group";
+        if (SERVICE_TYPES.contains(type)) return "service";
+        if (APPLICATION_TYPES.contains(type)) return "application";
+        return "name";
+    }
 
     /** A key rule: the raw value and its enclosing object (for a sibling id or the cell name) give the projected value. */
     private interface Rule extends BiFunction<Object, Map<?, ?>, Object> {}
@@ -35,6 +69,7 @@ public final class PolicyChangeInvestigationPrivacy {
     /** Projects the whole response body for aiview. */
     public static Map<String, Object> mask(Map<String, Object> body, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         Projector projector = new Projector(names, ips);
+        projector.learnTypes(body);
         return projector.object(body, projector.top());
     }
 
@@ -47,6 +82,21 @@ public final class PolicyChangeInvestigationPrivacy {
     private static final class Projector {
         private final TopologyNamePseudonymizer names;
         private final SubnetPreservingIpMasker ips;
+        /** One pseudonym per object id per response: the first name an id was masked under is the one every later occurrence of it gets. */
+        private final Map<String, String> pseudonymById = new HashMap<>();
+        /** The closed type a stored definition gave an object id anywhere in the response: its name is masked in that namespace at every occurrence. */
+        private final Map<String, String> typeById = new HashMap<>();
+
+        /** Reads every reference of the raw body once, before anything is projected, so the first occurrence of an id does not decide its namespace. */
+        void learnTypes(Object node) {
+            if (node instanceof Map<?, ?> map) {
+                if (map.get("id") instanceof String id && map.get("definition") instanceof Map<?, ?> d
+                        && d.get("type") instanceof String type && OBJECT_TYPES.contains(type)) typeById.putIfAbsent(id, type);
+                for (Object child : map.values()) learnTypes(child);
+            } else if (node instanceof List<?> list) {
+                for (Object child : list) learnTypes(child);
+            }
+        }
         Projector(TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) { this.names = names; this.ips = ips; }
 
         // ---------------------------------------------------------------- object tables
@@ -161,7 +211,7 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("statement", closed(PolicyChangeInvestigation.STATEMENTS));
             t.put("policies", list(nested(this::policyCoverage)));
             t.put("counts", counts(Set.of("initialCapturesHidden", "candidatesNotRead", "nameFallbackRows", "indirectDiffs",
-                "budgetLimitedRows", "sharedRuleDuplicates")));
+                "budgetLimitedRows", "sharedRuleDuplicates", "objectCapReachedRows", "objectsNotStored")));
             t.put("budget", nested(this::budget));
             return t;
         }
@@ -258,6 +308,7 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("actorReason", (v, m) -> v == null ? null : v instanceof String s && PolicyChangesService.ACTOR_REASONS.contains(s) ? s : "UNCLASSIFIED");
             t.put("ambiguousCount", number());
             t.put("changedFields", list(closed(PolicyChangesService.FIELDS)));
+            t.put("objectCoverage", nested(this::objectCoverage));
             t.put("contextStatus", closed(PolicyChangeInvestigation.CONTEXT_STATUSES));
             t.put("cells", list(nested(this::cell)));
             t.put("comment", (v, m) -> v == null ? null : WITHHELD);
@@ -297,6 +348,15 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("atChange", closed(Set.of("UNKNOWN")));
             t.put("basis", closed(PolicyChangeInvestigationInstallation.BASES));
             t.put("disclosure", closed(Set.of(PolicyChangeInvestigationInstallation.DISCLOSURE)));
+            return t;
+        }
+
+        /** Slice 2 part 3: whether every object a changed cell referenced was stored, the closed reason when the cap cut the list, and two counts. */
+        Map<String, Rule> objectCoverage() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("status", closed(Set.of(PolicyChangeInvestigation.OBJECTS_RECORDED, PolicyChangeInvestigation.OBJECTS_INCOMPLETE)));
+            t.put("reason", closed(Set.of(PolicyChangeInvestigation.OBJECT_CAP_REACHED)));
+            t.put("objectsStored", number()); t.put("objectsNotStored", number());
             return t;
         }
 
@@ -348,12 +408,44 @@ public final class PolicyChangeInvestigationPrivacy {
             if (item instanceof String id) return id(id);
             if (!(item instanceof Map<?, ?> map)) return WITHHELD;
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("id", map.get("id") instanceof String id ? id(id) : null);
+            String rawId = map.get("id") instanceof String id ? id : null;
+            out.put("id", rawId == null ? null : id(rawId));
             Object name = map.get("name");
-            out.put("name", name instanceof String s ? refName(s) : null);
+            // Section 8: the typed namespace only when the stored definition names a type of the closed set.
+            Map<?, ?> definition = map.get("definition") instanceof Map<?, ?> d ? d : null;
+            String type = definition != null && definition.get("type") instanceof String t && OBJECT_TYPES.contains(t) ? t : null;
+            String nameType = type != null ? type : rawId == null ? null : typeById.get(rawId);
+            out.put("name", name instanceof String s ? refName(s, rawId, nameType) : null);
             if (map.containsKey("resolution"))
-                out.put("resolution", map.get("resolution") instanceof String r && Set.of("NAME_AT_CAPTURE", "UNRESOLVED_AT_CAPTURE").contains(r) ? r : "UNKNOWN");
+                out.put("resolution", map.get("resolution") instanceof String r && Set.of("NAME_AT_CAPTURE", "UNRESOLVED_AT_CAPTURE",
+                    PolicyChangeInvestigation.DEFINITION_AT_CHANGE).contains(r) ? r : "UNKNOWN");
+            if (map.containsKey("definitionStatus"))
+                out.put("definitionStatus", map.get("definitionStatus") instanceof String r && PolicyChangeInvestigation.DEFINITION_STATUSES.contains(r) ? r : "UNKNOWN");
+            if (definition != null) out.put("definition", type == null ? WITHHELD : object(definition, definitionTable()));
             return out;
+        }
+
+        /** The registered keys of a stored definition (section 10.3); a key outside the table is withheld. */
+        Map<String, Rule> definitionTable() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("type", closed(OBJECT_TYPES));
+            t.put("values", list((v, m) -> definitionValue(v)));
+            t.put("members", list((v, m) -> v instanceof String s ? id(s) : null));
+            t.put("protocol", list((v, m) -> v instanceof String s && PROTOCOL_WORD.matcher(s).matches() ? s : WITHHELD));
+            t.put("ports", list((v, m) -> v instanceof String s && PORT_ENTRY.matcher(s).matches() ? s : WITHHELD));
+            t.put("negated", bool());
+            return t;
+        }
+
+        /**
+         * One {@code key: value} entry of a definition for aiview: an IPv4 address, prefix or range is subnet-preserving masked and a
+         * prefix length passes; IPv6, FQDN, URL, an external list's type and anything else is "Withheld in AIView".
+         */
+        Object definitionValue(Object v) {
+            if (!(v instanceof String entry)) return WITHHELD;
+            var ipv4 = IPV4_ENTRY.matcher(entry);
+            if (ipv4.matches()) return ipv4.group(1) + ": " + ips.maskText(ipv4.group(2));
+            return MASK_LENGTH.matcher(entry).matches() ? entry : WITHHELD;
         }
 
         /** An object id: a UUID passes (opaque); an address literal (Panorama synthesized) is subnet-masked; anything else a pseudonym of the id. */
@@ -363,9 +455,10 @@ public final class PolicyChangeInvestigationPrivacy {
             return names.maskPolicyName("member", id);
         }
 
-        String refName(String name) {
+        String refName(String name, String objectId, String type) {
             if (PolicyChangeInvestigation.UNRESOLVED_OBJECT.equals(name) || "Any".equals(name) || "any".equals(name)) return name;
-            return names.maskPolicyName("name", name);
+            if (objectId == null) return names.maskPolicyName(namespace(type), name);
+            return pseudonymById.computeIfAbsent(objectId, k -> names.maskPolicyName(namespace(type), name));
         }
 
         // ---------------------------------------------------------------- primitive rules

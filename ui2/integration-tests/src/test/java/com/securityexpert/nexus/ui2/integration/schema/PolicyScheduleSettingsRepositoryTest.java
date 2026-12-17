@@ -288,6 +288,90 @@ class PolicyScheduleSettingsRepositoryTest {
     }
 
     @Test
+    void theHistoryObjectCapIsSeededAtTwoHundredRangedOneToTwoThousandAndWrittenAuditedWithTheColumnNamed() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_history_object_cap_setting")) {
+            fixture.runFlyway();
+            var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertEquals(200, repository.read().historyObjectCap(), "the default is the 200 of PCI-Q5, so nothing changes until an operator edits it");
+            assertEquals(7, repository.read().snapshotOldDays());
+            for (int cap : new int[] {1, 500, 2000}) {
+                var written = repository.write("actor-synthetic", null, null, null, null, cap);
+                assertEquals(cap, written.historyObjectCap());
+                assertEquals(7, written.snapshotOldDays(), "a one-key write keeps the other values");
+                assertEquals(180, written.unusedDays());
+            }
+            var all = repository.write("actor-synthetic", 30, 120, 8, 3, 750);
+            assertEquals(750, all.historyObjectCap());
+            assertEquals(3, all.snapshotOldDays());
+            assertEquals(750, repository.write("actor-synthetic", 31, null, null, null).historyObjectCap(), "the four-value write keeps the cap");
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, null, null, 0));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, null, null, 2001));
+            assertThrows(IllegalArgumentException.class, () -> repository.write("actor-synthetic", null, null, null, null, null));
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                for (String bad : new String[] {
+                        "update policy_schedule_settings set history_object_cap = 0",
+                        "update policy_schedule_settings set history_object_cap = 2001",
+                        "update policy_schedule_settings set history_object_cap = null"}) {
+                    assertThrows(SQLException.class, () -> st.execute(bad), bad);
+                }
+                try (ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'policy_schedule_settings' "
+                        + "and actor_fingerprint = 'actor-synthetic' and action_id = 'policy_schedule_settings_write'")) {
+                    rs.next();
+                    assertEquals(5, rs.getInt(1), "one audit row per write");
+                }
+                try (ResultSet rs = st.executeQuery("select before_state::text, after_state::text from audit_log where table_name = 'policy_schedule_settings' "
+                        + "and actor_fingerprint = 'actor-synthetic' order by audit_id desc limit 1 offset 1")) {
+                    assertTrue(rs.next());
+                    String audited = rs.getString(1) + " " + rs.getString(2);
+                    assertTrue(audited.contains("history_object_cap"), audited);
+                    assertTrue(audited.contains("500") && audited.contains("750") || audited.contains("2000") && audited.contains("750"), audited);
+                }
+            }
+            assertEquals(750, repository.read().historyObjectCap(), "a refused change leaves the stored value");
+            assertTrue(com.securityexpert.nexus.ui2.service.audit.AuditPresentationAllowlist.isPresentInFull("policy_schedule_settings", "history_object_cap"));
+        }
+    }
+
+    @Test
+    void theHistoryObjectCapRidesTheServiceValidationAndANewValueIsAuditedOnce() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_history_object_cap_service")) {
+            fixture.runFlyway();
+            var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            var service = new PolicyScheduleSettingsService(repository, Clock.fixed(Instant.parse("2026-12-01T12:00:00Z"), ZoneOffset.UTC));
+            assertEquals(200, service.view(true).get("history_object_cap"));
+            assertTrue(service.update("actor-synthetic", Map.of("history_object_cap", 50)).isOk());
+            assertEquals(50, repository.read().historyObjectCap());
+            assertTrue(service.update("actor-synthetic", Map.of("history_object_cap", 50)).isOk(), "the same value is a no-op");
+            assertEquals(400, service.update("actor-synthetic", Map.of("history_object_cap", 2001)).refusal().status());
+            assertEquals(400, service.update("actor-synthetic", Map.of("history_object_cap", 0)).refusal().status());
+            assertEquals(50, repository.read().historyObjectCap(), "the refused bodies stored nothing");
+            try (var db = fixture.migrateConnection()) {
+                assertEquals(1, auditRows(db, "policy_schedule_settings_write"), "one write, audited once");
+            }
+        }
+    }
+
+    @Test
+    void theHistoryObjectCapMigrationRunsAgainOnADatabaseThatHoldsAChangedValueAndKeepsIt() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_history_object_cap_rerun")) {
+            fixture.runFlyway();
+            var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            repository.write("actor-synthetic", null, null, null, null, 300);
+            String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V407__policy_history_object_definitions.sql"));
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute(script);
+                st.execute(script);
+                db.rollback();
+                st.execute(script);
+                db.commit();
+            }
+            assertEquals(300, repository.read().historyObjectCap(), "ADD COLUMN IF NOT EXISTS keeps the operator's value");
+            assertEquals("actor-synthetic", repository.read().updatedBy());
+        }
+    }
+
+    @Test
     void theServiceReadsAndWritesTheStoredValueAndTheSameValueIsNotAuditedTwice() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_schedule_settings_service")) {
             fixture.runFlyway();

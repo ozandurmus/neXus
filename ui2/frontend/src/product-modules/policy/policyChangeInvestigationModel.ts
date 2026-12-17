@@ -1,4 +1,4 @@
-import type { InvestigationCell, InvestigationCellValue, InvestigationRow, PolicyInvestigationRequest, PolicyMetadata, PolicyTarget } from "../../auth/adminApi";
+import type { InvestigationCell, InvestigationCellValue, InvestigationDefinition, InvestigationObjectCoverage, InvestigationRef, InvestigationRow, PolicyInvestigationRequest, PolicyMetadata, PolicyTarget } from "../../auth/adminApi";
 import type { DiffLine } from "../../ui-kit/ruleDiffModel";
 
 /**
@@ -183,7 +183,7 @@ export function zonedStamp(text: string | null | undefined): string {
 
 // ------------------------------------------------------------------ cells
 
-const isRefsValue = (value: unknown): value is { negated?: boolean; refs: { id?: string | null; name?: string | null; resolution?: string | null }[] } =>
+const isRefsValue = (value: unknown): value is { negated?: boolean; refs: InvestigationRef[] } =>
   typeof value === "object" && value !== null && !Array.isArray(value) && Array.isArray((value as { refs?: unknown }).refs);
 
 /** One cell value as words: reference names (with the recorded resolution), a list, a scalar; absent is UNKNOWN, never blank. */
@@ -203,15 +203,76 @@ export function cellText(value: InvestigationCellValue | undefined, cap = 6): st
   return String(value);
 }
 
+/** The definition keys of a reference are shown beside the diff (`definitionLinesOfCells`), never inside its JSON. */
+const withoutDefinitions = (key: string, value: unknown) => (key === "definition" || key === "definitionStatus" ? undefined : value);
+
 /** The changed cells of a row as the diff lines `RuleDiff` reads (`- field: <JSON>` / `+ field: <JSON>`); a side that is absent has no line. */
 export function diffLinesOfCells(cells: readonly InvestigationCell[] | undefined): DiffLine[] {
   const lines: DiffLine[] = [];
   for (const cell of cells ?? []) {
     if (cell.fieldStatus !== "CHANGED") continue;
-    if (cell.before !== null && cell.before !== undefined) lines.push({ op: "-", text: `${cell.cell}: ${JSON.stringify(cell.before)}` });
-    if (cell.after !== null && cell.after !== undefined) lines.push({ op: "+", text: `${cell.cell}: ${JSON.stringify(cell.after)}` });
+    if (cell.before !== null && cell.before !== undefined) lines.push({ op: "-", text: `${cell.cell}: ${JSON.stringify(cell.before, withoutDefinitions)}` });
+    if (cell.after !== null && cell.after !== undefined) lines.push({ op: "+", text: `${cell.cell}: ${JSON.stringify(cell.after, withoutDefinitions)}` });
   }
   return lines;
+}
+
+// ------------------------------------------------------------------ object definitions at change (section 10.3)
+
+const REF_LIST_LIMIT = 8;
+const listWords = (items: readonly string[], limit = REF_LIST_LIMIT) =>
+  `${items.slice(0, limit).join(", ")}${items.length > limit ? ` +${items.length - limit} more` : ""}`;
+
+/** A stored definition as words: type, protocol and ports, values, and the member count; a withheld definition is printed as it came. */
+export function definitionText(definition: InvestigationDefinition | string | null | undefined): string {
+  if (definition === null || definition === undefined) return "UNKNOWN";
+  if (typeof definition === "string") return definition;
+  const parts: string[] = [];
+  if (definition.type) parts.push(`type ${definition.type}`);
+  if (definition.protocol?.length) parts.push(`protocol ${listWords(definition.protocol)}`);
+  if (definition.ports?.length) parts.push(`ports ${listWords(definition.ports)}`);
+  if (definition.values?.length) parts.push(`values ${listWords(definition.values)}`);
+  if (definition.members?.length) parts.push(`${definition.members.length} ${definition.members.length === 1 ? "member" : "members"}: ${listWords(definition.members)}`);
+  if (definition.negated) parts.push("negated");
+  return parts.length === 0 ? "no values recorded" : parts.join(" · ");
+}
+
+export interface RefDefinitionLine { cell: string; side: "before" | "after"; name: string; status: string; text: string }
+
+/**
+ * What each reference of a changed cell says about its definition at the change, in words, never blank and never OK: the stored definition
+ * (`DEFINITION_AT_CHANGE`), "not available" (the snapshot did not carry it) or "not stored" (the per-change object cap was reached). A
+ * reference of a revision without object rows has no line at all (its slice 1 wording stands).
+ */
+export function definitionLinesOfCells(cells: readonly InvestigationCell[] | undefined): RefDefinitionLine[] {
+  const lines: RefDefinitionLine[] = [];
+  for (const cell of cells ?? []) {
+    if (cell.fieldStatus !== "CHANGED") continue;
+    for (const side of ["before", "after"] as const) {
+      const value = cell[side];
+      const refs = isRefsValue(value) ? value.refs : Array.isArray(value) ? value.filter((item): item is InvestigationRef => typeof item === "object" && item !== null) : [];
+      for (const ref of refs) {
+        if (!ref.definitionStatus) continue;
+        const name = ref.name ?? ref.id ?? "UNKNOWN";
+        const text = ref.definitionStatus === "RECORDED" && ref.resolution === "DEFINITION_AT_CHANGE" ? `definition at change: ${definitionText(ref.definition)}`
+          : ref.definitionStatus === "CAP_REACHED" ? "definition at change: not stored (the object cap of this change was reached)"
+          : "definition at change: not available (the stored snapshot did not carry it)";
+        lines.push({ cell: cell.cell, side, name, status: ref.definitionStatus, text });
+      }
+    }
+  }
+  return lines;
+}
+
+/** The row's object coverage as one sentence; absent for a revision captured before object rows were stored. */
+export function objectCoverageText(coverage: InvestigationObjectCoverage | null | undefined): string | null {
+  if (!coverage) return null;
+  const stored = coverage.objectsStored ?? 0;
+  if (coverage.status === "INCOMPLETE") {
+    const left = coverage.objectsNotStored ?? 0;
+    return `Object definitions are incomplete: ${stored} stored, ${left} ${left === 1 ? "object" : "objects"} not stored because the per-change object cap was reached.`;
+  }
+  return coverage.status === "RECORDED" ? `Object definitions stored for the referenced objects: ${stored}.` : `Object definitions: ${coverage.status}.`;
 }
 export const unchangedCells = (row: InvestigationRow) => (row.cells ?? []).filter(cell => cell.fieldStatus !== "CHANGED");
 
@@ -237,6 +298,8 @@ export const COUNT_WORDS: Readonly<Record<string, string>> = {
   indirectDiffs: "indirect diffs (only object display names changed)",
   budgetLimitedRows: "rows whose unchanged context was NOT EVALUATED (replay budget)",
   sharedRuleDuplicates: "shared-rule duplicates (the same rule changed in several policies of one batch)",
+  objectCapReachedRows: "rows whose object definitions are incomplete (the per-change object cap was reached)",
+  objectsNotStored: "objects whose definition at the change was not stored (the per-change object cap was reached)",
 };
 export const countWord = (key: string) => COUNT_WORDS[key] ?? key;
 

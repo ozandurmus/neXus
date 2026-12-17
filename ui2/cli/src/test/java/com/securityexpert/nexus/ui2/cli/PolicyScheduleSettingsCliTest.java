@@ -125,6 +125,43 @@ class PolicyScheduleSettingsCliTest {
     }
 
     @Test
+    @DisplayName("history_object_cap is sent alone and with the older keys; default sends the 200 the service declares; five keys are the most")
+    void theHistoryObjectCapKeyIsSentAsTyped(@TempDir Path home) throws Exception {
+        withServer(home, (cli, seen) -> {
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "history_object_cap=50"}));
+            assertEquals(new Seen("PUT " + ROUTE, "{\"history_object_cap\":50}"), seen.get(0));
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "history_object_cap=default"}));
+            assertEquals("{\"history_object_cap\":200}", seen.get(0).body(), "default sends the 200 the service declares");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_stale_hours=8", "snapshot_old_days=3",
+                    "expiring_horizon_days=30", "unused_days=120", "history_object_cap=2000"}));
+            assertEquals("{\"snapshot_stale_hours\":8,\"snapshot_old_days\":3,\"expiring_horizon_days\":30,\"unused_days\":120,\"history_object_cap\":2000}",
+                    seen.get(0).body(), "all five keys in one call, in the order typed");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "history_object_cap=2001"}));
+            assertEquals("{\"history_object_cap\":2001}", seen.get(0).body(), "the service refuses it in its own words");
+            seen.clear();
+            assertEquals(0, cli.run(new String[] {"policy-schedule-settings-set", "history_object_cap=abc"}));
+            assertEquals("{\"history_object_cap\":\"abc\"}", seen.get(0).body());
+            seen.clear();
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "history_object_cap=3", "history_object_cap=4"}));
+            assertEquals(2, cli.run(new String[] {"policy-schedule-settings-set", "snapshot_stale_hours=8", "snapshot_old_days=3",
+                    "expiring_horizon_days=30", "unused_days=120", "history_object_cap=2000", "extra=1"}));
+            assertTrue(seen.isEmpty(), seen.toString());
+        });
+    }
+
+    @Test
+    @DisplayName("the usage lines name the history object cap, its default and its range")
+    void theUsageLinesNameTheHistoryObjectCap() throws Exception {
+        String source = Files.readString(Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli", "NexusSessionCli.java"), StandardCharsets.UTF_8);
+        assertTrue(source.contains("snapshot_old_days=N|default history_object_cap=N|default"));
+        assertTrue(source.contains("how many object definitions the policy history keeps per change (1 to 2000, default 200)"));
+        assertEquals(200, NexusSessionCli.POLICY_HISTORY_OBJECT_CAP_DEFAULT, "the CLI default word is the installation default of the service");
+    }
+
+    @Test
     @DisplayName("the usage lines name all four keys, their defaults and ranges")
     void theUsageLinesNameTheSnapshotKeys() throws Exception {
         String source = Files.readString(Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli", "NexusSessionCli.java"), StandardCharsets.UTF_8);

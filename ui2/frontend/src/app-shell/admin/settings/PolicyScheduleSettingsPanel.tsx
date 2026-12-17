@@ -12,8 +12,10 @@ import { Timestamp } from "../../../ui-kit/Timestamp";
 import type { ApiError } from "../../../auth/apiClient";
 import {
   COLLECTION_SCHEDULE_WORDS,
+  DEFAULT_HISTORY_OBJECT_CAP,
   DEFAULT_SNAPSHOT_OLD_DAYS,
   DEFAULT_SNAPSHOT_STALE_HOURS,
+  HISTORY_OBJECT_CAP_RANGE,
   SNAPSHOT_OLD_DAYS_RANGE,
   SNAPSHOT_STALE_HOURS_RANGE,
   freshnessOrderHolds,
@@ -31,6 +33,20 @@ export const POLICY_UNUSED_EXPLANATION =
 
 export const POLICY_FRESHNESS_EXPLANATION =
   "A stored policy snapshot older than the stale threshold is shown as stale, and older than the old threshold as old, by the chips and lists of every Policy screen (header, container list, hygiene fleet count, lookup, insights, rule usage, duplicate sets). The old threshold must be longer than the stale one.";
+
+export const POLICY_HISTORY_OBJECT_CAP_EXPLANATION =
+  "For each change recorded in a policy's history, up to this many objects are stored with their definition as it was at the change (the objects the changed cells reference, and one level of group members). Objects beyond it are listed as not stored. A new value applies to changes captured after it; stored rows are never rewritten.";
+
+/** The history object cap of an answer; an answer from a server that does not carry it shows the shipped default. */
+function capOf(view: PolicyScheduleSettingsView) {
+  return {
+    value: view.history_object_cap ?? DEFAULT_HISTORY_OBJECT_CAP,
+    fallback: view.history_object_cap_default ?? DEFAULT_HISTORY_OBJECT_CAP,
+    min: view.history_object_cap_min ?? HISTORY_OBJECT_CAP_RANGE.min,
+    max: view.history_object_cap_max ?? HISTORY_OBJECT_CAP_RANGE.max,
+  };
+}
+const objectsWords = (n: number) => `${n} ${n === 1 ? "object" : "objects"}`;
 
 /** "12 hours", "1 hour". */
 const hoursWords = (hours: number) => `${hours} ${hours === 1 ? "hour" : "hours"}`;
@@ -87,7 +103,7 @@ function parsed(text: string, min: number, max: number): number | null {
 export function PolicyScheduleSettingsPanel() {
   const [view, setView] = useState<PolicyScheduleSettingsView | null>(null);
   const [text, setText] = useState(""), [unusedText, setUnusedText] = useState("");
-  const [staleText, setStaleText] = useState(""), [oldText, setOldText] = useState("");
+  const [staleText, setStaleText] = useState(""), [oldText, setOldText] = useState(""), [capText, setCapText] = useState("");
   const [restricted, setRestricted] = useState(false);
   const [loadError, setLoadError] = useState<{ message: string; code: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -97,7 +113,7 @@ export function PolicyScheduleSettingsPanel() {
   const load = useCallback(() => {
     setLoadError(null);
     getPolicyScheduleSettings().then((s) => { setView(s); setText(String(s.expiring_horizon_days)); setUnusedText(String(s.unused_days));
-      const f = freshnessOf(s); setStaleText(String(f.staleHours)); setOldText(String(f.oldDays));
+      const f = freshnessOf(s); setStaleText(String(f.staleHours)); setOldText(String(f.oldDays)); setCapText(String(capOf(s).value));
     }).catch((e) => {
       if (isRestricted(e)) { setRestricted(true); return; }
       setLoadError(problemsOf(e));
@@ -128,8 +144,11 @@ export function PolicyScheduleSettingsPanel() {
   const orderBroken = staleHours !== null && oldDays !== null && !freshnessOrderHolds(staleHours, oldDays);
   const orderMessage = orderBroken
     ? `Old after ${horizonDaysWords(oldDays)} is ${hoursWords(oldDays * 24)}, which is not longer than stale after ${hoursWords(staleHours)}. Choose a longer old threshold or a shorter stale one.` : null;
-  const canSave = days !== null && unusedDays !== null && staleHours !== null && oldDays !== null && !orderBroken
-    && (horizonChanged || unusedChanged || staleChanged || oldChanged);
+  const cap = capOf(view);
+  const capValue = parsed(capText, cap.min, cap.max);
+  const capChanged = capValue !== null && capValue !== cap.value;
+  const canSave = days !== null && unusedDays !== null && staleHours !== null && oldDays !== null && capValue !== null && !orderBroken
+    && (horizonChanged || unusedChanged || staleChanged || oldChanged || capChanged);
   const persist = async (change: PolicyScheduleSettingsChange) => {
     setBusy(true);
     setNotice(null);
@@ -142,11 +161,14 @@ export function PolicyScheduleSettingsPanel() {
       const nextFresh = freshnessOf(next);
       setStaleText(String(nextFresh.staleHours));
       setOldText(String(nextFresh.oldDays));
+      setCapText(String(capOf(next).value));
       const saved = [
         ...(change.expiring_horizon_days !== undefined ? [`Schedules ending within ${horizonDaysWords(next.expiring_horizon_days)} are shown as expiring.`] : []),
         ...(change.unused_days !== undefined ? [`Rules with no hit for ${horizonDaysWords(next.unused_days)} are shown as unused.`] : []),
         ...(change.snapshot_stale_hours !== undefined || change.snapshot_old_days !== undefined
           ? [`Snapshots older than ${hoursWords(nextFresh.staleHours)} are shown as stale and older than ${horizonDaysWords(nextFresh.oldDays)} as old.`] : []),
+        ...(change.history_object_cap !== undefined
+          ? [`Policy history stores up to ${objectsWords(capOf(next).value)} per change, from the next capture on.`] : []),
       ];
       setNotice(`Saved. ${saved.join(" ")} Screens pick the new value up within a minute.`);
     } catch (e) {
@@ -188,6 +210,13 @@ export function PolicyScheduleSettingsPanel() {
           {fresh.staleHours === fresh.staleDefault ? " (the default)" : ` (the default is ${hoursWords(fresh.staleDefault)})`}
           {" · "}old after: <strong>{horizonDaysWords(fresh.oldDays)}</strong>
           {fresh.oldDays === fresh.oldDefault ? " (the default)" : ` (the default is ${horizonDaysWords(fresh.oldDefault)})`}
+        </Typography>
+        <Box>
+          <Typography variant="body2" color="text.secondary" data-testid="policy-history-cap-explanation">{POLICY_HISTORY_OBJECT_CAP_EXPLANATION}</Typography>
+        </Box>
+        <Typography variant="body1" data-testid="policy-history-cap-current">
+          History objects stored per change: <strong>{objectsWords(cap.value)}</strong>
+          {cap.value === cap.fallback ? " (the default)" : ` (the default is ${objectsWords(cap.fallback)})`}
         </Typography>
         <Typography variant="caption" color="text.secondary" data-testid="policy-schedule-last-changed">
           {view.updated_at ? <>Last changed <Timestamp at={view.updated_at} /></> : "Never changed: the default applies."}
@@ -242,13 +271,26 @@ export function PolicyScheduleSettingsPanel() {
               Use the default {horizonDaysWords(fresh.oldDefault)}
             </M3Button>
           </Stack>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "flex-start" }}>
+            <TextField label="History objects stored per change" type="number" size="small" value={capText}
+              onChange={(e) => { setCapText(e.target.value); setNotice(null); setSaveError(null); }}
+              inputProps={{ min: cap.min, max: cap.max, step: 1 }}
+              error={capValue === null}
+              helperText={capValue === null ? `Enter a whole number of objects from ${cap.min} to ${cap.max}.` : `${cap.min} to ${cap.max}`}
+              sx={{ width: { sm: 240 } }} />
+            <M3Button emphasis="outlined" disabled={busy || cap.value === cap.fallback}
+              onClick={() => void persist({ history_object_cap: cap.fallback })}>
+              Use the default {objectsWords(cap.fallback)}
+            </M3Button>
+          </Stack>
           <Box>
             <M3Button emphasis="filled" disabled={busy || !canSave}
               onClick={() => {
-                if (days === null || unusedDays === null || staleHours === null || oldDays === null) return;
+                if (days === null || unusedDays === null || staleHours === null || oldDays === null || capValue === null) return;
                 void persist({
                   ...(horizonChanged ? { expiring_horizon_days: days } : {}), ...(unusedChanged ? { unused_days: unusedDays } : {}),
                   ...(staleChanged ? { snapshot_stale_hours: staleHours } : {}), ...(oldChanged ? { snapshot_old_days: oldDays } : {}),
+                  ...(capChanged ? { history_object_cap: capValue } : {}),
                 });
               }}>
               {busy ? "Saving…" : "Save"}
