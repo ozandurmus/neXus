@@ -117,6 +117,7 @@
   "/api/v2/pan-failover/units",
   "/api/v2/pan-failover/units/synthetic-ref",
   "/api/v2/path-analysis/validate/synthetic-ref",
+  "/api/v2/policy/change-investigation",
   "/api/v2/policy/changes",
   "/api/v2/policy/changes.csv",
   "/api/v2/policy/changes/actor-candidates",

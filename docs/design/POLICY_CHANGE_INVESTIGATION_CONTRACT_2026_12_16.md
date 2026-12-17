@@ -521,6 +521,8 @@ A separate panel. It never merges rows, changes counts or grades an actor.
 - **Label, always shown:** "Possible split/merge: a reference-level hypothesis. Not attribution. Not a traffic delta:
   rule order, overlapping rules and object contents are not evaluated."
 
+*Status: slice 3 delivered: API; the screen renders it in lane G2563; automated tests only, not real-environment validated (section 17 item 12).*
+
 ## 13. Synthetic examples (acceptance cases)
 
 | Case | Expected |
@@ -550,6 +552,8 @@ tests use a DST-observing zone (`Europe/Berlin`); `Europe/Istanbul` has no DST u
 | **1c** screen | Investigation tab beside Policy Changes; scope picker, range + zone, actor picker, rows, coverage panel; standard view for actions (`standard=1`) | `ui2/frontend/src/product-modules/policy/` | vitest: zone/DST input errors shown, UNKNOWN never OK, "+N more", coverage line beside actor filter, tab hidden for non-`security_admin`; `--tsc` |
 | **2** schema | 10.1–10.4 (one or more migrations, reserved numbers) + read model switches to ledger/exact bounds/`DEFINITION_AT_CHANGE` | migrations; `ui2/service`; `ui2/persistence-policy` | `ui2/integration-tests`: `PolicyRuleHistorySchemaTest` extended (ledger row per invocation incl. skip; ambiguous counts; `before_changed_*` on removed and modified; context columns always set; first post-migration capture writes zero rows), `PolicyRuleHistoryObjectSchemaTest` (changed cells only; cap; closed keys), privacy test on the masked projection of definitions |
 | **3** hypothesis view | Section 12 | `ui2/service`, `ui2/frontend` | split/merge HIGH/MEDIUM; non-discriminating ids; competing hypotheses; `any`/negated/fallback `NOT_EVALUABLE`; budget |
+
+**Slice 3 status (2026-12-16):** slice 3 delivered: API; the screen renders it in lane G2563; automated tests only, not real-environment validated. Interpretation choices: section 17 item 12.
 
 Later and out of this contract: a Reports template (needs a `report_run.template_id` migration widening `V353:21`
 and an R1/R2 amendment); Check Point `show-changes` measurement; Palo Alto config-log rollout beyond the trial
@@ -632,6 +636,15 @@ statement the code disproves or fixes a bound the text left to implementation.
     snapshot vendor with `check_point`, while stored snapshot metadata carries `CP`/`PAN`; its
     `REMOVED_RULE_NO_VENDOR_STAMP` branch therefore never fires today. The investigation maps `CP`/`PAN` itself and is
     not affected. Left unchanged here (existing routes are out of scope); listed as a follow-up.
+12. **Slice 3 interpretation (2026-12-16).** Where section 12 is silent: a split needs at least two pieces (the added rules plus a
+    narrowed rule's remaining part) and a merge at least two contributors (the removed or narrowed rules plus a widened rule's
+    former part), so a 1:1 replacement is never a hypothesis. The union test of a modified rule includes its other side
+    (`R.after` for a narrowed split source, `A.before` for a widened merge target). The subset rule must hold on every cell and a
+    part or contributor joins a hypothesis only if at least one matched id is discriminating (at most 3 rules of the policy's
+    batch carry it, on either side, in that cell). `REFS_RETAINED` is reserved in the vocabulary: a split's inexact cell reads
+    `REFS_DROPPED`, a merge's `REFS_INTRODUCED`. A `NOT_EVALUABLE` item is listed for a connected set of rules in which at least one
+    rule is blocked and the rules share a discriminating non-`any` id across a possible split or merge. The `hypotheses.counts`
+    object carries one additive number beside the shared shape, `rowsNotEvaluated` (rows of batches over the 200-row budget).
 
 ## 18. Slice 1 payload of `GET /api/v2/policy/change-investigation` (for the s1c screen)
 

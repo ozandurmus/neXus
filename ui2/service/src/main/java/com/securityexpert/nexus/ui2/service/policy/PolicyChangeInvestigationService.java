@@ -31,7 +31,7 @@ import org.springframework.stereotype.Service;
  *
  * <p>Payload of the run route (documented for the s1c screen, contract section 18): {@code range}, {@code projection},
  * {@code selection}, {@code summary}, {@code rows}, {@code rowsNotListed}, {@code actorPicker}, {@code coverageLine} (only with an
- * actor filter) and {@code coverage}.</p>
+ * actor filter), {@code coverage} and {@code hypotheses} (slice 3, contract section 12).</p>
  */
 @Service
 public class PolicyChangeInvestigationService {
@@ -185,7 +185,10 @@ public class PolicyChangeInvestigationService {
             .thenComparing(r -> Long.parseLong((String) r.get("revisionId")), Comparator.reverseOrder()));
         long notListed = Math.max(0, listed.size() - MAX_LISTED_ROWS);
         if (listed.size() > MAX_LISTED_ROWS) listed = new ArrayList<>(listed.subList(0, MAX_LISTED_ROWS));
-        for (Map<String, Object> r : built) { r.remove("_placedAt"); r.remove("_shareKey"); }
+        // Slice 3 (section 12): the hypothesis panel reads the listed rows (including the private replayed parent rule), then the
+        // private keys leave the rows; rows, summary, grades and the CSV are the same with or without it.
+        Map<String, Object> hypotheses = PolicyChangeInvestigationHypotheses.evaluate(listed);
+        for (Map<String, Object> r : built) { r.remove("_placedAt"); r.remove("_shareKey"); r.remove("_parentRuleId"); }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("contract", "POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16");
@@ -197,6 +200,7 @@ public class PolicyChangeInvestigationService {
         body.put("actorPicker", picker);
         if (!selected.isEmpty()) body.put("coverageLine", coverageLine(scoped, selected));
         body.put("coverage", coveragePanel(request, coverage, policyFacts, flagged, chainsUsed, listed.isEmpty()));
+        body.put("hypotheses", hypotheses);
         return new Result(request, body, listed);
     }
 
@@ -322,6 +326,7 @@ public class PolicyChangeInvestigationService {
         boolean sectionMoved = "modified".equals(type) && (diff.containsKey("container") || diff.containsKey("section") || diff.containsKey("parentRuleId"));
         out.put("moved", sectionMoved ? "SECTION_CHANGED" : "modified".equals(type) && diff.containsKey("number") ? "ORDER_CHANGED" : "NONE");
         out.put("sectionName", text(label.get("section")));
+        out.put("_parentRuleId", text(label.get("parentRuleId")));
         out.put("container", text(label.get("container")));
         Object layer = value(label, "extras.layer-name");
         out.put("layerName", layer instanceof List<?> l && !l.isEmpty() ? text(l.get(0)) : null);
