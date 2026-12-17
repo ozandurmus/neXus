@@ -18,7 +18,7 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /**
  * The one Check Point hit-count retention measurement row (PO 2026-12-16; docs/design/CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md
- * section 2): the fixture and the V400 migration carry exactly the proposal's literal as a MEASUREMENT_ONLY class 0 read with no retry,
+ * section 2): the fixture and the V404 migration carry exactly the proposal's literal as a MEASUREMENT_ONLY class 0 read with no retry,
  * and the general resolver never resolves it, so no collection or capability step can issue it.
  */
 class CpHitCountRetentionGateTest {
@@ -72,7 +72,7 @@ class CpHitCountRetentionGateTest {
         GateRow row = row();
         String tuple = "('" + GATE_ID + "', 'check_point', 'cp_multi_domain_server', 'expert', 'SSH_EXEC',\n     '"
                 + row.canonicalCommandKey().replace("'", "''") + "', 'read', 'MEASUREMENT_ONLY', 30, 'none',";
-        assertTrue(sql.contains(tuple), "the V400 row equals the fixture row");
+        assertTrue(sql.contains(tuple), "the V404 row equals the fixture row");
         assertEquals(1, sql.split("'MEASUREMENT_ONLY', ", -1).length - 1, "exactly one row inserted");
         assertTrue(sql.contains("'cp_spike_layout_review', '" + GATE_ID + "'"), "the measurement source is accepted");
     }

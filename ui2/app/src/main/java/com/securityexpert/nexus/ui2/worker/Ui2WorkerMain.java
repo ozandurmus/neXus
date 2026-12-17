@@ -488,7 +488,7 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
-        // One-time Check Point hit-count retention measurement (PO 2026-12-16, V400): one MEASUREMENT_ONLY command on one domain, only
+        // One-time Check Point hit-count retention measurement (PO 2026-12-16, V404): one MEASUREMENT_ONLY command on one domain, only
         // while UI2_CP_RETENTION_MEASURE_DOMAIN_ID names it (empty by default: nothing runs); the projection only is stored.
         var cpHitCountRetentionExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CpHitCountRetentionMeasurementJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,

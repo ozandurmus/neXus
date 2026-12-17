@@ -7262,7 +7262,7 @@ gates:
     safe_telemetry_fields: ["outcome", "elapsedMs", "sizeBucket", "lineCount", "pagerPrompts", "jsonKeyNames", "tableRowCounts", "secretPresence", "identity"]
     source_document_pointer: "docs/design/NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md row N16 (DRAFT, PO 2026-12-16 'Devam edelim' to build; execution needs the per-row PO measurement approval)"
 
-  # Check Point hit-count retention: ONE PO-approved measurement (PO 2026-12-16 poll answer B, migration V400). MEASUREMENT_ONLY:
+  # Check Point hit-count retention: ONE PO-approved measurement (PO 2026-12-16 poll answer B, migration V404). MEASUREMENT_ONLY:
   # GateResolver resolves it UNKNOWN for every caller; only the cp_hitcount_retention_measurement job resolves it, and only while
   # UI2_CP_RETENTION_MEASURE_DOMAIN_ID names the one domain. It is not part of any collection and not a routine sign-off.
   - gate_id: "cp_policy_global_properties_hit_count"

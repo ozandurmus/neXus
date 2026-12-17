@@ -1,5 +1,5 @@
--- barrier-release: V400 replaces ui2_job_module (V396's mapping plus cp_hitcount_retention_measurement in the diagnostics branch) and widens the system_log_measurement vendor/source CHECK by one Check Point source; no other mapping, column or application SQL changes, so an older image keeps working on this schema.
--- V400 -- Check Point hit-count retention: ONE PO-approved measurement (PO 2026-12-16 poll answer B, "Onayliyorum";
+-- barrier-release: V404 replaces ui2_job_module (V396's mapping plus cp_hitcount_retention_measurement in the diagnostics branch) and widens the system_log_measurement vendor/source CHECK by one Check Point source; no other mapping, column or application SQL changes, so an older image keeps working on this schema.
+-- V404 -- Check Point hit-count retention: ONE PO-approved measurement (PO 2026-12-16 poll answer B, "Onayliyorum";
 -- docs/design/PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md D5/D6;
 -- docs/design/CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 2-3). This is NOT a sign-off of the command for
 -- routine policy collection (proposal section 1, step 3, stays a separate PO-approved migration): the row is MEASUREMENT_ONLY.

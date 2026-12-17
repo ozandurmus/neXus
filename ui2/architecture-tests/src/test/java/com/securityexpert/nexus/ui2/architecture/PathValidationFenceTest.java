@@ -152,7 +152,7 @@ class PathValidationFenceTest {
         assertEquals(v363.replace("'fgt_support_bundle') THEN 'diagnostics'",
                 "'fgt_support_bundle','nexus_command_measurement') THEN 'diagnostics'"),
                 nexusBody);
-        // V400 (Check Point hit-count retention measurement, PO 2026-12-16) is V396's mapping plus one diagnostics capability and nothing else.
+        // V404 (Check Point hit-count retention measurement, PO 2026-12-16) is V396's mapping plus one diagnostics capability and nothing else.
         String retention;
         try (var found = Files.list(migrations)) {
             retention = found.map(p -> p.getFileName().toString())
