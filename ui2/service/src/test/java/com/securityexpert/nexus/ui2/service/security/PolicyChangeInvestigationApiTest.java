@@ -67,8 +67,8 @@ class PolicyChangeInvestigationApiTest {
         var result = new PolicyChangeInvestigationService.Result(PolicyChangeInvestigation.parse("2026-06-01T00:00", "2026-06-02T00:00", "UTC",
             List.of("p-cp"), List.of(), null, null, null, null, null, false), Map.of(), List.of());
         when(service.run(any())).thenReturn(result);
-        when(service.respond(any(), eq(false))).thenReturn(new PolicyChangeInvestigationResponse(Map.of("projection", "RAW", "actor", "ADMIN-X"), false));
-        when(service.respond(any(), eq(true))).thenReturn(new PolicyChangeInvestigationResponse(Map.of("projection", "MASKED", "actor", "ADMIN-X"), true));
+        when(service.respond(any(), eq(false))).thenReturn(new PolicyChangeInvestigationResponse(Map.of("projection", "RAW", "actor", "ADMIN-X", "hypotheses", Map.of("status", "EVALUATED")), false));
+        when(service.respond(any(), eq(true))).thenReturn(new PolicyChangeInvestigationResponse(Map.of("projection", "MASKED", "actor", "ADMIN-X", "hypotheses", Map.of("status", "EVALUATED")), true));
         when(service.actorCandidates(anyLong())).thenReturn(List.of("ADMIN-X", "ADMIN-Y"));
         doAnswer(call -> { ((java.io.OutputStream) call.getArgument(1)).write("Revision,Actor\r\n1,ADMIN-X".getBytes(java.nio.charset.StandardCharsets.UTF_8)); return null; })
             .when(service).csv(any(), any());
@@ -91,6 +91,7 @@ class PolicyChangeInvestigationApiTest {
         String body = mvc.perform(get(RUN + QUERY).servletPath(RUN).cookie(admin)).andExpect(status().isOk())
             .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse().getContentAsString();
         assertTrue(body.contains("\"projection\":\"RAW\""));
+        assertTrue(body.contains("\"hypotheses\":{\"status\":\"EVALUATED\"}"), "the hypotheses key is part of the run response");
         verify(service).respond(any(), eq(false));
         var csv = mvc.perform(get(CSV + QUERY).servletPath(CSV).cookie(admin)).andReturn();
         csv.getAsyncResult(5000);
@@ -105,6 +106,7 @@ class PolicyChangeInvestigationApiTest {
         var masked = mvc.perform(get(RUN + QUERY).servletPath(RUN).cookie(aiview)).andExpect(status().isOk()).andReturn().getResponse();
         assertEquals("true", masked.getHeader(PrivacyMaskingResponseBodyAdvice.MASKED_HEADER));
         assertTrue(masked.getContentAsString().contains("\"projection\":\"MASKED\""));
+        assertTrue(masked.getContentAsString().contains("\"hypotheses\":{\"status\":\"EVALUATED\"}"), "the hypotheses key reaches aiview");
         assertTrue(masked.getContentAsString().contains("\"actor\":\"ADMIN-X\""), "the advice does not re-mask the self-projected body");
         verify(service).respond(any(), eq(true));
         mvc.perform(get(CSV + QUERY).servletPath(CSV).cookie(aiview)).andExpect(status().isForbidden());

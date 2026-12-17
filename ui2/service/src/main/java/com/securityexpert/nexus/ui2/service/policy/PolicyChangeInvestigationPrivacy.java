@@ -63,6 +63,42 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("actorPicker", nested(this::picker));
             t.put("coverageLine", nested(this::coverageLine));
             t.put("coverage", nested(this::coverage));
+            t.put("hypotheses", nested(this::hypotheses));
+            return t;
+        }
+
+        /**
+         * Slice 3 (section 12): enums, numbers, opaque revision and policy ids and instants only. The fixed label is product text.
+         * No rule, object or policy name is in this key (the screen reads names from the already masked rows).
+         */
+        Map<String, Rule> hypotheses() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("status", closed(PolicyChangeInvestigationHypotheses.STATUSES));
+            t.put("label", (v, m) -> PolicyChangeInvestigationHypotheses.LABEL.equals(v) ? v : null);
+            t.put("items", list(nested(this::hypothesis)));
+            t.put("counts", counts(Set.of("candidateRows", "hypotheses", "notEvaluable", "rowsNotEvaluated")));
+            return t;
+        }
+
+        Map<String, Rule> hypothesis() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("kind", closed(PolicyChangeInvestigationHypotheses.KINDS));
+            t.put("confidence", closed(PolicyChangeInvestigationHypotheses.CONFIDENCES));
+            t.put("policyId", opaque());
+            t.put("batchObservedAt", instant());
+            t.put("fromRevisionIds", list((v, m) -> v instanceof String s && s.matches("[0-9]{1,19}") ? s : null));
+            t.put("toRevisionIds", list((v, m) -> v instanceof String s && s.matches("[0-9]{1,19}") ? s : null));
+            t.put("cells", list(nested(this::hypothesisCell)));
+            t.put("competingHypotheses", number());
+            t.put("nameDerivedIdentity", bool());
+            t.put("reason", closed(PolicyChangeInvestigationHypotheses.REASONS));
+            return t;
+        }
+
+        Map<String, Rule> hypothesisCell() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("cell", closed(new HashSet<>(PolicyChangeInvestigationHypotheses.REF_CELLS)));
+            t.put("state", closed(PolicyChangeInvestigationHypotheses.CELL_STATES));
             return t;
         }
 

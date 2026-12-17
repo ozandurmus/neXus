@@ -188,6 +188,69 @@ class PolicyChangeInvestigationServiceTest {
         assertEquals("NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN", empty.get("statement"));
     }
 
+    private static String splitFull(String service, String side) {
+        String other = side.equals("after") ? "before" : "after";
+        return "[{\"field\":\"action\",\"" + side + "\":\"Accept\",\"" + other + "\":null},"
+            + "{\"field\":\"name\",\"" + side + "\":\"=RULE-SYN-1\",\"" + other + "\":null},"
+            + "{\"field\":\"section\",\"" + side + "\":\"SECTION-SYN-A\",\"" + other + "\":null},"
+            + "{\"field\":\"service\",\"" + side + "\":" + service + ",\"" + other + "\":null},"
+            + "{\"field\":\"source\",\"" + side + "\":" + SRC_A + ",\"" + other + "\":null}]";
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test void theRunCarriesTheHypothesesOfASplitAndLeavesRowsSummaryAndGradesAlone() throws Exception {
+        String s1 = cell("11111111-0000-4000-8000-000000000001", "svc_syn_a");
+        String s2 = cell("11111111-0000-4000-8000-000000000002", "svc_syn_b");
+        String s3 = cell("11111111-0000-4000-8000-000000000003", "svc_syn_c");
+        String s123 = cell("11111111-0000-4000-8000-000000000001", "svc_syn_a", "11111111-0000-4000-8000-000000000002", "svc_syn_b",
+            "11111111-0000-4000-8000-000000000003", "svc_syn_c");
+        String collected = "2026-06-01T11:00:00Z", stamp = "2026-06-01T10:00:00Z";
+        var rows = List.of(
+            row(30, "p-cp", "modified", collected, stamp, "ADMIN-X", "[{\"field\":\"service\",\"before\":" + s123 + ",\"after\":" + s1 + "}]", "2026-06-01T06:00:00Z"),
+            row(31, "p-cp", "added", collected, stamp, "ADMIN-X", splitFull(s2, "after"), "2026-06-01T06:00:00Z"),
+            row(32, "p-cp", "added", collected, stamp, "ADMIN-X", splitFull(s3, "after"), "2026-06-01T06:00:00Z"));
+        when(history.investigationRows(eq("p-cp"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(rows, 3, 0));
+        String key = rows.get(0).ruleKey();
+        when(history.ruleChains(eq("p-cp"), any())).thenReturn(Map.of(key, List.of(
+            new ChainRevision(5, "added", false, splitFull(s123, "after")),
+            new ChainRevision(30, "modified", false, "[{\"field\":\"service\",\"before\":" + s123 + ",\"after\":" + s1 + "}]"))));
+        Map<String, String> baseline = new HashMap<>();
+        baseline.put(key, "{\"action\":\"Accept\",\"name\":\"=RULE-SYN-1\",\"section\":\"SECTION-SYN-A\",\"service\":" + s1 + ",\"source\":" + SRC_A + "}");
+        when(history.baselineFields(eq("p-cp"), any())).thenReturn(baseline);
+
+        var result = service.run(request(List.of()));
+        Map<String, Object> body = result.body();
+        var hypotheses = (Map<String, Object>) body.get("hypotheses");
+        assertNotNull(hypotheses, "the run response carries the hypotheses key beside coverage");
+        assertEquals("EVALUATED", hypotheses.get("status"));
+        var items = ((List<Map<String, Object>>) hypotheses.get("items")).stream().filter(i -> "p-cp".equals(i.get("policyId"))).toList();
+        assertEquals(1, items.size());
+        assertEquals("SPLIT", items.get(0).get("kind"));
+        assertEquals("HIGH", items.get(0).get("confidence"));
+        assertEquals(List.of("30"), items.get(0).get("fromRevisionIds"));
+        assertEquals(List.of("31", "32"), items.get(0).get("toRevisionIds"));
+        assertEquals(false, items.get(0).get("nameDerivedIdentity"));
+
+        // The panel never merges rows or changes counts or grades: rows are the plain rows, with no private key left behind.
+        assertEquals(result.rows().size(), ((Number) ((Map<String, Object>) body.get("summary")).get("rows")).intValue());
+        assertEquals(((Number) ((Map<String, Object>) hypotheses.get("counts")).get("candidateRows")).intValue(), result.rows().size());
+        for (var r : result.rows()) {
+            assertTrue(r.keySet().stream().noneMatch(k -> k.startsWith("_")), "no private key stays on a row");
+            assertFalse(r.containsKey("hypotheses"));
+        }
+        for (String revision : List.of("30", "31", "32")) assertEquals("LAST_MODIFIER_ONLY", rowOf(body, revision).get("grade"), "each row is graded on its own");
+        var csvOut = new ByteArrayOutputStream();
+        service.csv(result, csvOut);
+        assertFalse(csvOut.toString(StandardCharsets.UTF_8).contains("hypotheses"), "the CSV is unchanged");
+
+        // aiview: the same key through the closed projection; no rule or object name inside it.
+        var masked = service.respond(result, true).body();
+        String text = JSON.writeValueAsString(masked.get("hypotheses"));
+        assertTrue(text.contains("SPLIT") && text.contains(PolicyChangeInvestigationHypotheses.LABEL));
+        for (String planted : List.of("RULE-SYN-1", "svc_syn_a", "svc_syn_b", "svc_syn_c", "NET-SYN-10", "SECTION-SYN-A", "POLICY-A")) assertFalse(text.contains(planted));
+        assertNotNull(service.respond(result, false).body().get("hypotheses"));
+    }
+
     @Test void theMaskedProjectionShowsAdministratorNamesAndMasksEverythingElse() throws Exception {
         var result = service.run(request(List.of()));
         String raw = JSON.writeValueAsString(service.respond(result, false).body());
