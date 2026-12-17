@@ -84,13 +84,14 @@ public final class PolicyChangesService {
      */
     private static void putAttribution(Map<String, Object> out, Row row, Map<String, Object> metadata) {
         boolean named = row.actor() != null && !row.actor().isBlank();
+        // The stored snapshot metadata carries the short vendor token (CP, PAN, ASA, FGT), never the long vendor word.
         String vendor = String.valueOf(metadata.get("vendor"));
         String state; String reason = null;
         if (named) state = row.actorState() != null ? row.actorState() : "VENDOR_STAMPED";
         else if (row.actorState() != null && !row.actorState().isEmpty()) {
             state = "UNKNOWN"; reason = row.actorReason() == null ? null : (ACTOR_REASONS.contains(row.actorReason()) ? row.actorReason() : "UNCLASSIFIED");
-        } else if ("cisco_asa".equals(vendor) || "fortinet".equals(vendor)) { state = "UNSUPPORTED"; reason = "VENDOR_RECORDS_NO_RULE_AUTHOR"; }
-        else if ("removed".equals(row.changeType()) && "check_point".equals(vendor)) { state = "UNKNOWN"; reason = "REMOVED_RULE_NO_VENDOR_STAMP"; }
+        } else if ("ASA".equals(vendor) || "FGT".equals(vendor)) { state = "UNSUPPORTED"; reason = "VENDOR_RECORDS_NO_RULE_AUTHOR"; }
+        else if ("removed".equals(row.changeType()) && "CP".equals(vendor)) { state = "UNKNOWN"; reason = "REMOVED_RULE_NO_VENDOR_STAMP"; }
         else { state = "UNKNOWN"; reason = "NO_LINK_RECORDED"; }
         if ("UNKNOWN".equals(state) && reason == null) reason = "UNCLASSIFIED";
         out.put("actorName", named && !"AMBIGUOUS".equals(state) ? row.actor() : null);

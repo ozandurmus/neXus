@@ -110,6 +110,52 @@ class PolicyChangesServiceTest {
         assertTrue(csv.startsWith("Time,Observed at collection,")); assertTrue(csv.contains("Actor state,Actor reason,Time basis"));
         assertTrue(csv.contains("\"UNKNOWN\",\"NO_LINK_RECORDED\",\"OBSERVED_AT_COLLECTION\""));
     }
+    /** A row whose stored snapshot metadata carries the given vendor token (CP, PAN, ASA, FGT are what the writers store). */
+    Row vendorRow(long id, String vendor, String changeType, String actor) {
+        Row base = row(id, actor, actor == null);
+        return new Row(id, "p1", "r" + id, "uuid:opaque-00" + id, changeType, base.time(), actor == null, actor, base.changes(),
+            "{\"name\":\"Synthetic policy\",\"vendor\":\"" + vendor + "\",\"targets\":[]}", "Synthetic rule", 7, false);
+    }
+    @Test void theStoredVendorTokensGiveTheirRealAttributionReason() {
+        var removedCp = service.project(vendorRow(10, "CP", "removed", null), false);
+        assertEquals("UNKNOWN", removedCp.get("attributionState")); assertEquals("REMOVED_RULE_NO_VENDOR_STAMP", removedCp.get("actorReason"));
+        var modifiedCp = service.project(vendorRow(11, "CP", "modified", null), false);
+        assertEquals("UNKNOWN", modifiedCp.get("attributionState")); assertEquals("NO_LINK_RECORDED", modifiedCp.get("actorReason"));
+        for (String token : List.of("ASA", "FGT")) {
+            var unsupported = service.project(vendorRow(12, token, "modified", null), false);
+            assertEquals("UNSUPPORTED", unsupported.get("attributionState")); assertEquals("VENDOR_RECORDS_NO_RULE_AUTHOR", unsupported.get("actorReason"));
+            assertNull(unsupported.get("actorName"));
+        }
+        var removedPan = service.project(vendorRow(13, "PAN", "removed", null), false);
+        assertEquals("UNKNOWN", removedPan.get("attributionState")); assertEquals("NO_LINK_RECORDED", removedPan.get("actorReason"));
+        var modifiedPan = service.project(vendorRow(14, "PAN", "modified", null), false);
+        assertEquals("NO_LINK_RECORDED", modifiedPan.get("actorReason"));
+    }
+    @Test void aNamedActorAndAStoredActorStateWinOverTheVendorToken() {
+        var named = service.project(vendorRow(15, "CP", "removed", "USR-ALPHA-01"), false);
+        assertEquals("VENDOR_STAMPED", named.get("attributionState")); assertEquals("USR-ALPHA-01", named.get("actorName")); assertNull(named.get("actorReason"));
+        var namedAsa = service.project(vendorRow(16, "ASA", "modified", "USR-ALPHA-01"), false);
+        assertEquals("VENDOR_STAMPED", namedAsa.get("attributionState")); assertNull(namedAsa.get("actorReason"));
+        var stored = service.project(vendorRow(17, "CP", "removed", null).withAttribution("UNKNOWN", "READER_BACKLOG"), false);
+        assertEquals("UNKNOWN", stored.get("attributionState")); assertEquals("READER_BACKLOG", stored.get("actorReason"));
+        var storedFgt = service.project(vendorRow(18, "FGT", "modified", null).withAttribution("UNKNOWN", "READER_BACKLOG"), false);
+        assertEquals("READER_BACKLOG", storedFgt.get("actorReason"));
+    }
+    @Test void theLongVendorWordsAreNotStoredSoTheyGiveNoVendorReason() {
+        assertEquals("NO_LINK_RECORDED", service.project(vendorRow(19, "check_point", "removed", null), false).get("actorReason"));
+        assertEquals("NO_LINK_RECORDED", service.project(vendorRow(20, "cisco_asa", "modified", null), false).get("actorReason"));
+        assertEquals("NO_LINK_RECORDED", service.project(vendorRow(21, "fortinet", "modified", null), false).get("actorReason"));
+    }
+    @Test void csvCarriesTheVendorTokenReasonsOfTheRows() throws Exception {
+        stub(List.of(vendorRow(3, "ASA", "modified", null), vendorRow(2, "CP", "removed", null), vendorRow(1, "FGT", "modified", null)));
+        var output = new ByteArrayOutputStream();
+        service.csv(new PolicyChangesService.Request("2026-09-09T00:00:00Z", "2026-10-10T00:00:00Z", "p1", "d1", "", "", "", "", "", 1), false, output);
+        String csv = output.toString(java.nio.charset.StandardCharsets.UTF_8);
+        // Each synthetic row carries two field diffs, and the CSV writes one line per diff.
+        assertEquals(4, csv.split("\"UNSUPPORTED\",\"VENDOR_RECORDS_NO_RULE_AUTHOR\"", -1).length - 1);
+        assertEquals(2, csv.split("\"UNKNOWN\",\"REMOVED_RULE_NO_VENDOR_STAMP\"", -1).length - 1);
+        assertFalse(csv.contains("NO_LINK_RECORDED"));
+    }
     Row initialRow(long id) {
         Row base = row(id, "Synthetic actor", true);
         return new Row(id, "p1", "r" + id, "uuid:opaque-00" + id, "added", base.time(), true, "Synthetic actor", base.changes(), base.metadata(),

@@ -643,6 +643,8 @@ statement the code disproves or fixes a bound the text left to implementation.
     snapshot vendor with `check_point`, while stored snapshot metadata carries `CP`/`PAN`; its
     `REMOVED_RULE_NO_VENDOR_STAMP` branch therefore never fires today. The investigation maps `CP`/`PAN` itself and is
     not affected. Left unchanged here (existing routes are out of scope); listed as a follow-up.
+    **Fixed 2026-12-17** (`policy_change_investigation__f4_vendor_token_attribution`): `putAttribution` now compares the stored
+    tokens `CP`, `ASA`, `FGT` (the long vendor words are never written to snapshot metadata).
 12. **Slice 3 interpretation (2026-12-16).** Where section 12 is silent: a split needs at least two pieces (the added rules plus a
     narrowed rule's remaining part) and a merge at least two contributors (the removed or narrowed rules plus a widened rule's
     former part), so a 1:1 replacement is never a hypothesis. The union test of a modified rule includes its other side
