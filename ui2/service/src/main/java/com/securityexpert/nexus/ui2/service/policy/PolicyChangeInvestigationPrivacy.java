@@ -219,7 +219,9 @@ public final class PolicyChangeInvestigationPrivacy {
             Map<String, Rule> t = new LinkedHashMap<>();
             t.put("revisionId", (v, m) -> v instanceof String s && s.matches("[0-9]{1,19}") ? s : null);
             t.put("policyId", opaque()); t.put("sourceId", opaque()); t.put("containerId", opaque()); t.put("ruleId", opaque());
+            // Opaque: the recorded section reference (V405), passed unchanged in both projections.
             t.put("layerId", opaque());
+            t.put("parentRuleId", opaque());
             t.put("policyName", policyName());
             t.put("sourceName", (v, m) -> v instanceof String s ? names.maskDeviceName(s, null, m.get("sourceId") instanceof String id ? id : null) : null);
             t.put("containerName", (v, m) -> v instanceof String s ? names.maskDomainName(s) : null);
@@ -234,7 +236,8 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("sectionName", (v, m) -> v instanceof String s ? PolicyPrivacy.mask(s, "sectionName", names, ips) : null);
             t.put("container", (v, m) -> v instanceof String s ? PolicyPrivacy.mask(s, "source", names, ips) : null);
             t.put("layerName", (v, m) -> v instanceof String s ? names.maskPolicyName("layer-name", s) : null);
-            t.put("layerIdStatus", closed(Set.of("LAYER_ID_NOT_RECORDED")));
+            t.put("layerIdStatus", closed(Set.of("LAYER_ID_NOT_RECORDED", PolicyChangeInvestigation.RECORDED)));
+            t.put("contextSource", closed(PolicyChangeInvestigation.CONTEXT_SOURCES));
             t.put("changeType", closed(PolicyChangeInvestigation.CHANGE_TYPES));
             t.put("initialCapture", bool()); t.put("indirectDiff", bool()); t.put("netOfEdits", bool());
             t.put("beforeState", closed(Set.of("PRESENT", "RULE_ABSENT", "NOT_CAPTURED")));

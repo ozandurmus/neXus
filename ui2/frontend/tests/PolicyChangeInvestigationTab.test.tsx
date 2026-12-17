@@ -4,7 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyChangeInvestigationTab } from "../src/product-modules/policy/PolicyChangeInvestigationTab";
 import { ChangesScreen } from "../src/product-modules/policy/ChangesScreen";
-import { browserZone, defaultRange, statementWords, validOffsets, zonedStamp } from "../src/product-modules/policy/policyChangeInvestigationModel";
+import { FILTER_CHOICES, browserZone, defaultRange, gradeWord, statementWords, validOffsets, zonedStamp } from "../src/product-modules/policy/policyChangeInvestigationModel";
 import type { InvestigationRow, PolicyInvestigationResponse, PolicyMetadata, PolicyTarget } from "../src/auth/adminApi";
 
 // Synthetic data only: FW-TANGO-04, POLICY-A, ADMIN-X, 192.0.2.x. Dates are fixed strings; the one clock read is the faked Date.
@@ -247,6 +247,30 @@ describe("what a run says", () => {
     expect(screen.getByText(/Time not proven/)).toBeInTheDocument();
     expect(screen.getByText("No actor shown")).toBeInTheDocument();
     expect(screen.queryByText(/^Changed at/)).toBeNull();
+  });
+
+  it("words the last modifier before a removal as that and never as who removed the rule", async () => {
+    stub(() => json(payload({ rows: [row({ changeType: "removed", afterState: "RULE_ABSENT", grade: "LAST_MODIFIER_BEFORE_REMOVAL", actor: "ADMIN-X", actorReason: null,
+      timeBasis: "OBSERVED_AT_COLLECTION", timeStatus: "TIME_UNCERTAIN", changedAt: null, changedAtLocal: null, lowerBoundBasis: "LOWER_BOUND_EXACT", cells: [],
+      layerId: "layer-ref-1", layerIdStatus: "RECORDED", contextStatus: "RECORDED",
+      eventWindow: { after: "2026-10-09T09:00:00Z", afterLocal: "2026-10-09T11:00+02:00", notAfter: "2026-10-09T10:00:00Z", notAfterLocal: "2026-10-09T12:00+02:00" } })],
+      summary: { rows: 1, rowsCountOnce: 1, byChangeType: { removed: 1 }, byGrade: { LAST_MODIFIER_BEFORE_REMOVAL: 1 }, byTimeStatus: { TIME_UNCERTAIN: 1 } } })));
+    mount(); await runIt();
+    expect(await screen.findByText("Names who last touched the rule before it disappeared, not who removed it.")).toBeInTheDocument();
+    expect(screen.getAllByText("Last modifier before removal").length).toBeGreaterThan(0);
+    expect(document.querySelector("[data-actor]")?.textContent).toBe("ADMIN-X");
+    expect(screen.getByText(/Observed window: after 2026-10-09 11:00 \+02:00/)).toBeInTheDocument();
+    expect(screen.queryByText(/removed by/i)).toBeNull();
+    expect(screen.queryByText(/^Changed at/)).toBeNull();
+  });
+
+  it("offers the last-modifier-before-removal grade in the grade filter and knows its words", () => {
+    expect(FILTER_CHOICES.grade).toContain("LAST_MODIFIER_BEFORE_REMOVAL");
+    expect(gradeWord("LAST_MODIFIER_BEFORE_REMOVAL")).toEqual({ label: "Last modifier before removal",
+      sentence: "Names who last touched the rule before it disappeared, not who removed it." });
+    mount();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Grade" }));
+    expect(screen.getByRole("option", { name: "Last modifier before removal" })).toBeInTheDocument();
   });
 
   it("prints +N more for the rows not listed and for the actor picker", async () => {

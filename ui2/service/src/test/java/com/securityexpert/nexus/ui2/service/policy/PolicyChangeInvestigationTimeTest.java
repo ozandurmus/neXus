@@ -197,4 +197,38 @@ class PolicyChangeInvestigationTimeTest {
         Instant start = Instant.parse("2026-06-01T00:00:00Z"), end = Instant.parse("2026-06-02T00:00:00Z");
         assertEquals(STALE_VENDOR_STAMP, place(Instant.parse("2026-06-01T08:00:00Z"), null, Instant.parse("2026-06-01T10:00:00Z"), null, null, true, start, end).timeStatus());
     }
+
+    @Test void theRecordedBeforeStampMakesTheStaleTestExactOnAModifiedRow() {
+        // Section 6.2 (b) with section 10.2: the previous stamp is the rule's own before-stamp, not a lookup of an earlier revision.
+        Instant start = Instant.parse("2026-06-01T00:00:00Z"), end = Instant.parse("2026-06-02T00:00:00Z");
+        Instant collected = Instant.parse("2026-06-01T10:00:00Z"), batch = Instant.parse("2026-06-01T04:00:00Z");
+        Instant stamp = Instant.parse("2026-06-01T08:00:00Z");
+        assertEquals(STALE_VENDOR_STAMP, place(stamp, null, collected, batch, stamp, false, start, end).timeStatus(), "an unchanged stamp is stale");
+        assertEquals(STALE_VENDOR_STAMP, place(stamp, null, collected, batch, stamp.plusSeconds(60), false, start, end).timeStatus(), "an older stamp is stale");
+        Placement fresh = place(stamp, null, collected, batch, stamp.minusSeconds(60), false, start, end);
+        assertEquals(OK, fresh.timeStatus(), "a stamp later than the rule's own before-stamp describes this change");
+        assertEquals(VENDOR_STAMP, fresh.timeBasis());
+    }
+
+    @Test void aModifierOlderThanAnotherRulesBatchIsNotStaleAgainstTheRecordedBeforeStamp() {
+        // The 23:40 example: the draft was edited at 23:40, another rule's batch was collected at 00:05, this rule's publication was
+        // collected at 01:00. Its recorded before-stamp (yesterday 20:00) is older than the 23:40 stamp, so the stamp keeps its grade.
+        Instant start = Instant.parse("2026-06-01T00:00:00Z"), end = Instant.parse("2026-06-02T00:00:00Z");
+        Placement p = place(Instant.parse("2026-06-01T23:40:00Z"), null, Instant.parse("2026-06-02T01:00:00Z"),
+            Instant.parse("2026-06-02T00:05:00Z"), null, Instant.parse("2026-05-31T20:00:00Z"), false, start, end);
+        assertEquals(OK, p.timeStatus());
+        assertEquals(VENDOR_STAMP, p.timeBasis());
+        assertTrue(p.included());
+    }
+
+    @Test void aRemovedRuleIsPlacedByItsObservedWindowNeverByItsLastStamp() {
+        // The before-stamp of a removed row is not passed to the placement at all: no vendor time, observed window (L, collected_at].
+        Instant start = Instant.parse("2026-06-01T00:00:00Z"), end = Instant.parse("2026-06-02T00:00:00Z");
+        Placement p = place(null, null, Instant.parse("2026-06-01T12:00:00Z"), Instant.parse("2026-06-01T11:00:00Z"), null, false, start, end);
+        assertEquals(OBSERVED_AT_COLLECTION, p.timeBasis());
+        assertEquals(TIME_UNCERTAIN, p.timeStatus());
+        assertNull(p.changedAt());
+        assertEquals(Instant.parse("2026-06-01T11:00:00Z"), p.windowAfter());
+        assertEquals(Instant.parse("2026-06-01T12:00:00Z"), p.windowNotAfter());
+    }
 }

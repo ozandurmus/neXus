@@ -30,12 +30,15 @@ public final class PolicyChangeInvestigation {
     public static final String AUDIT_SUBMITTED_PENDING = "AUDIT_SUBMITTED_PENDING";
     public static final String AUDIT_AMBIGUOUS = "AUDIT_AMBIGUOUS";
     public static final String LAST_MODIFIER_ONLY = "LAST_MODIFIER_ONLY";
+    /** Slice 2 part 2 (section 10.2): a removed Check Point rule whose recorded before-stamp names a last modifier; never "who removed it". */
+    public static final String LAST_MODIFIER_BEFORE_REMOVAL = "LAST_MODIFIER_BEFORE_REMOVAL";
     public static final String NOT_ATTRIBUTABLE = "NOT_ATTRIBUTABLE";
     public static final String UNKNOWN = "UNKNOWN";
     public static final List<String> GRADES = List.of(AUDIT_MATCHED, AUDIT_SUBMITTED_PENDING, AUDIT_AMBIGUOUS, LAST_MODIFIER_ONLY,
-        NOT_ATTRIBUTABLE, UNKNOWN);
+        LAST_MODIFIER_BEFORE_REMOVAL, NOT_ATTRIBUTABLE, UNKNOWN);
     /** Grades whose actor is a picker value (section 5.3); AUDIT_AMBIGUOUS candidate names never are. */
-    public static final Set<String> ATTRIBUTED_GRADES = Set.of(AUDIT_MATCHED, AUDIT_SUBMITTED_PENDING, LAST_MODIFIER_ONLY);
+    public static final Set<String> ATTRIBUTED_GRADES = Set.of(AUDIT_MATCHED, AUDIT_SUBMITTED_PENDING, LAST_MODIFIER_ONLY,
+        LAST_MODIFIER_BEFORE_REMOVAL);
 
     public static final String OK = "OK";
     public static final String TIME_UNCERTAIN = "TIME_UNCERTAIN";
@@ -55,7 +58,12 @@ public final class PolicyChangeInvestigation {
     public static final String INCONSISTENT = "INCONSISTENT";
     public static final String UNAVAILABLE = "UNAVAILABLE";
     public static final String NOT_EVALUATED_BUDGET = "NOT_EVALUATED_BUDGET";
-    public static final Set<String> CONTEXT_STATUSES = Set.of(REPLAYED, FROM_BASELINE, INCONSISTENT, UNAVAILABLE, NOT_EVALUATED_BUDGET);
+    /** Slice 2 part 2 (section 10.4): the row's context was recorded at capture, not replayed. */
+    public static final String RECORDED = "RECORDED";
+    public static final Set<String> CONTEXT_STATUSES = Set.of(REPLAYED, FROM_BASELINE, INCONSISTENT, UNAVAILABLE, NOT_EVALUATED_BUDGET, RECORDED);
+    /** Where a row's layer, container, section and parent rule came from: the capture columns, replay, or nowhere. */
+    public static final String CONTEXT_REPLAY = "REPLAY", CONTEXT_NONE = "NONE";
+    public static final Set<String> CONTEXT_SOURCES = Set.of(RECORDED, CONTEXT_REPLAY, CONTEXT_NONE);
 
     public static final String CHANGED = "CHANGED";
     public static final String UNCHANGED = "UNCHANGED";
@@ -389,6 +397,17 @@ public final class PolicyChangeInvestigation {
      * carry no modifier and read UNKNOWN. Any other vendor is unsupported (UNKNOWN, VENDOR_RECORDS_NO_RULE_AUTHOR).
      */
     public static Grade grade(String vendor, String changeType, String changedBy, String timeStatus, PolicyChangeActorRepository.Link link) {
+        return grade(vendor, changeType, changedBy, null, timeStatus, link);
+    }
+
+    /**
+     * Section 5.1 with section 10.2 (slice 2 part 2): a removed Check Point rule whose history row recorded the last modifier it
+     * carried before it disappeared ({@code beforeChangedBy}, exactly as the vendor gave it) is {@code LAST_MODIFIER_BEFORE_REMOVAL},
+     * naming that modifier; without one the slice 1 grade {@code NOT_ATTRIBUTABLE} / {@code REMOVED_RULE_NO_VENDOR_STAMP} stays. The
+     * grade says nothing about the removal time or about who removed the rule. Palo Alto rows never take it.
+     */
+    public static Grade grade(String vendor, String changeType, String changedBy, String beforeChangedBy, String timeStatus,
+            PolicyChangeActorRepository.Link link) {
         if (PALO_ALTO.equals(vendor)) {
             if (link == null) return new Grade(UNKNOWN, null, "NO_LINK_RECORDED", 0);
             if (PolicyChangeActorRepository.MATCHED.equals(link.state()) && !link.names().isEmpty() && !link.names().get(0).isBlank()) {
@@ -401,7 +420,10 @@ public final class PolicyChangeInvestigation {
             return new Grade(UNKNOWN, null, reason(link.reason()), 0);
         }
         if (CHECK_POINT.equals(vendor)) {
-            if ("removed".equals(changeType)) return new Grade(NOT_ATTRIBUTABLE, null, "REMOVED_RULE_NO_VENDOR_STAMP", 0);
+            if ("removed".equals(changeType)) {
+                if (beforeChangedBy != null && !beforeChangedBy.isBlank()) return new Grade(LAST_MODIFIER_BEFORE_REMOVAL, beforeChangedBy, null, 0);
+                return new Grade(NOT_ATTRIBUTABLE, null, "REMOVED_RULE_NO_VENDOR_STAMP", 0);
+            }
             if (changedBy != null && !changedBy.isBlank()) {
                 if (STALE_VENDOR_STAMP.equals(timeStatus)) return new Grade(NOT_ATTRIBUTABLE, null, "VENDOR_STAMP_PREDATES_WINDOW", 0);
                 return new Grade(LAST_MODIFIER_ONLY, changedBy, null, 0);

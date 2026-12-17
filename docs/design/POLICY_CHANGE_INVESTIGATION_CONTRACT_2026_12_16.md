@@ -159,6 +159,8 @@ keep their meaning.
 | `NOT_ATTRIBUTABLE` | Check Point access rule with `STALE_VENDOR_STAMP` (reason `VENDOR_STAMP_PREDATES_WINDOW`), or Check Point removed rule (reason `REMOVED_RULE_NO_VENDOR_STAMP`) | "A modifier value exists but does not describe this change" / "Rule removed; remover not recorded" | no (slice 2: see 10.2) |
 | `UNKNOWN` | Everything else, always with an `actorReason` from the closed list | reason text | no |
 
+*Status (2026-12-17): slice 2 part 2 delivered (V405; a removed Check Point rule whose row recorded a last modifier is `LAST_MODIFIER_BEFORE_REMOVAL`, an attributed grade shown with the fixed wording "Last modifier before removal; not who removed it"), automated tests only, not real-environment validated.*
+
 Fixed rules:
 
 - **Palo Alto until G2550 lands.** Panorama config-log entries currently never carry `rule_ref_hmac` or
@@ -426,6 +428,8 @@ the section 6.2(b) stale-stamp test exact, without a lookup.
   window: `before_changed_on` is not the removal time.
 - Columns are stored as the vendor gave them, with no normalization. Masked like `actor`.
 
+*Status (2026-12-17): slice 2 part 2 delivered (V405: `before_changed_on` / `before_changed_by` on removed and modified rows; the 6.2(b) stale test uses the recorded before-stamp when it parses as an instant), automated tests only, not real-environment validated.*
+
 ### 10.3 Object definitions at change time (with privacy review)
 
 ```sql
@@ -472,6 +476,8 @@ CREATE TABLE policy_rule_history_object (
   capture writes zero rows for an unchanged policy.
 - Existing rows stay `NULL` (= "not recorded"). The layer filter then uses `layer_ref` when present and replay
   otherwise (7.1).
+
+*Status (2026-12-17): slice 2 part 2 delivered (V405: the five columns on every history row, written outside `fn_policy_history_fields`; rows return `layerId` from `layer_ref` with `layerIdStatus` `RECORDED`, and the row context from the recorded columns with `contextSource` `RECORDED`; `layer_ref` is the stored document's section reference `sections[].id`, NULL when the document carries none; the request has no layer filter yet), automated tests only, not real-environment validated.*
 
 ## 11. Coverage panel
 

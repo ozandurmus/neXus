@@ -55,6 +55,7 @@ public final class JooqEstateNameRepository {
      * fingerprint or a device reference. Included:</p>
      * <ul>
      * <li>{@code policy_rule_history.changed_by} - the policy change author (the original source).</li>
+     * <li>{@code policy_rule_history.before_changed_by} - the last modifier the rule carried before a removal or change (V405).</li>
      * <li>{@code local_credentials.local_identity_name} - the local login name.</li>
      * <li>{@code failover_approval.initiated_by}, {@code approved_by}, {@code revoked_by} - the requester, the approver and
      * the revoker of a failover request (V101, V137).</li>
@@ -128,6 +129,7 @@ public final class JooqEstateNameRepository {
      */
     private static final String[][] FLAT = {
         {"USER", "select distinct changed_by as v from policy_rule_history where changed_by is not null"},
+        {"USER", "select distinct before_changed_by as v from policy_rule_history where before_changed_by is not null"},
         {"USER", "select distinct local_identity_name as v from local_credentials where local_identity_name is not null"},
         {"USER", "select distinct initiated_by as v from failover_approval where initiated_by is not null"},
         {"USER", "select distinct approved_by as v from failover_approval where approved_by is not null"},

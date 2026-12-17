@@ -305,13 +305,36 @@ public final class PolicyChangeRepository {
      */
     public record InvestigationRow(long revision, String policy, String ruleId, String ruleKey, boolean identityFallback,
             String changeType, boolean initialCapture, String collectedAt, String changedOn, String vendorTime, String changedBy,
-            String changes, String previousBatchAt, String previousVendorTime, String exactLowerBound) {
+            String changes, String previousBatchAt, String previousVendorTime, String exactLowerBound, Recorded recorded) {
+        /** A row without recorded columns (slice 2 part 1 shape). */
+        public InvestigationRow(long revision, String policy, String ruleId, String ruleKey, boolean identityFallback,
+                String changeType, boolean initialCapture, String collectedAt, String changedOn, String vendorTime, String changedBy,
+                String changes, String previousBatchAt, String previousVendorTime, String exactLowerBound) {
+            this(revision, policy, ruleId, ruleKey, identityFallback, changeType, initialCapture, collectedAt, changedOn, vendorTime,
+                changedBy, changes, previousBatchAt, previousVendorTime, exactLowerBound, Recorded.NONE);
+        }
         /** A row without a ledger bound (slice 1 shape). */
         public InvestigationRow(long revision, String policy, String ruleId, String ruleKey, boolean identityFallback,
                 String changeType, boolean initialCapture, String collectedAt, String changedOn, String vendorTime, String changedBy,
                 String changes, String previousBatchAt, String previousVendorTime) {
             this(revision, policy, ruleId, ruleKey, identityFallback, changeType, initialCapture, collectedAt, changedOn, vendorTime,
-                changedBy, changes, previousBatchAt, previousVendorTime, null);
+                changedBy, changes, previousBatchAt, previousVendorTime, null, Recorded.NONE);
+        }
+        public InvestigationRow { recorded = recorded == null ? Recorded.NONE : recorded; }
+    }
+
+    /**
+     * The columns V405 adds to a history row (contract sections 10.2 and 10.4), exactly as stored, each null = "not recorded".
+     * {@code beforeChangedOn}/{@code beforeChangedBy} are the rule's last-modified/last-modifier stamps before the change (removed and
+     * modified rows only; {@code beforeVendorTime} is the former parsed as a zoned instant by {@code fn_policy_change_time}, null when it
+     * does not parse); the remaining fields are the rule's context at capture ({@code layerRef} is opaque).
+     */
+    public record Recorded(String beforeChangedOn, String beforeVendorTime, String beforeChangedBy, String layerRef, String container,
+            String sectionName, String parentRuleId, String layerName) {
+        public static final Recorded NONE = new Recorded(null, null, null, null, null, null, null, null);
+        /** True when the capture recorded any context column (a row written before V405 has none). */
+        public boolean hasContext() {
+            return layerRef != null || container != null || sectionName != null || parentRuleId != null || layerName != null;
         }
     }
 
@@ -350,7 +373,9 @@ public final class PolicyChangeRepository {
             + "order by p.revision_id desc limit 1)" + UTC_ISO + " as previous_vendor_time, "
             + "to_char((select case when bool_or(l.previous_baseline_at is null) then null else min(l.previous_baseline_at) end "
             + "from policy_capture_ledger l where l.policy_id = h.policy_id and l.collected_at = h.collected_at and l.outcome = 'DIFFED')"
-            + UTC_ISO + " as exact_lower_bound "
+            + UTC_ISO + " as exact_lower_bound, "
+            + "h.before_changed_on, to_char(fn_policy_change_time(h.before_changed_on)" + UTC_ISO + " as before_vendor_time, "
+            + "h.before_changed_by, h.layer_ref, h.container, h.section_name, h.parent_rule_id, h.layer_name "
             + "from marked m join policy_rule_history h on h.revision_id = m.revision_id where {4}::boolean or not m.initial "
             + "order by h.revision_id limit {5}::int";
         String countSql = marked + "select count(*) filter (where {4}::boolean or not m.initial)::bigint as total, "
@@ -362,7 +387,10 @@ public final class PolicyChangeRepository {
                     r.get("rule_key", String.class), Boolean.TRUE.equals(r.get("identity_fallback", Boolean.class)), r.get("change_type", String.class),
                     Boolean.TRUE.equals(r.get("initial", Boolean.class)), r.get("collected_at", String.class), r.get("changed_on", String.class),
                     r.get("vendor_time", String.class), r.get("changed_by", String.class), r.get("changes", String.class),
-                    r.get("previous_batch", String.class), r.get("previous_vendor_time", String.class), r.get("exact_lower_bound", String.class)));
+                    r.get("previous_batch", String.class), r.get("previous_vendor_time", String.class), r.get("exact_lower_bound", String.class),
+                    new Recorded(r.get("before_changed_on", String.class), r.get("before_vendor_time", String.class), r.get("before_changed_by", String.class), r.get("layer_ref", String.class),
+                        r.get("container", String.class), r.get("section_name", String.class), r.get("parent_rule_id", String.class),
+                        r.get("layer_name", String.class))));
             }
             var counts = db.fetchOne(countSql, policyId, start.toString(), end.toString(), horizonEnd.toString(), includeInitial);
             return new InvestigationRead(rows, counts.get("total", Long.class), counts.get("initial", Long.class));

@@ -93,7 +93,7 @@ export function requestOf(draft: InvestigationDraft): PolicyInvestigationRequest
 export const FILTER_CHOICES = {
   vendor: ["check_point", "palo_alto"],
   changeType: ["added", "modified", "removed"],
-  grade: ["AUDIT_MATCHED", "AUDIT_SUBMITTED_PENDING", "AUDIT_AMBIGUOUS", "LAST_MODIFIER_ONLY", "NOT_ATTRIBUTABLE", "UNKNOWN"],
+  grade: ["AUDIT_MATCHED", "AUDIT_SUBMITTED_PENDING", "AUDIT_AMBIGUOUS", "LAST_MODIFIER_ONLY", "LAST_MODIFIER_BEFORE_REMOVAL", "NOT_ATTRIBUTABLE", "UNKNOWN"],
   field: ["name", "number", "enabled", "source", "destination", "service", "application", "action", "log", "comment", "extras", "container", "section", "parentRuleId"],
   timeStatus: ["OK", "TIME_UNCERTAIN", "TIME_INCONSISTENT", "STALE_VENDOR_STAMP", "VENDOR_DATE_ONLY"],
 } as const;
@@ -128,6 +128,7 @@ export const GRADE_WORDS: Readonly<Record<string, { label: string; sentence: str
   AUDIT_SUBMITTED_PENDING: { label: "Submitted, outcome pending", sentence: "Submitted; commit outcome not yet seen." },
   AUDIT_AMBIGUOUS: { label: "Ambiguous", sentence: "Several administrators before the commit; the names are not listed here." },
   LAST_MODIFIER_ONLY: { label: "Last modifier only", sentence: "Last modifier at collection, not proof of authorship." },
+  LAST_MODIFIER_BEFORE_REMOVAL: { label: "Last modifier before removal", sentence: "Names who last touched the rule before it disappeared, not who removed it." },
   NOT_ATTRIBUTABLE: { label: "Not attributable", sentence: "A modifier value may exist but it does not describe this change, or the remover is not recorded." },
   UNKNOWN: { label: "Unknown", sentence: "No attribution is evidenced." },
 };
@@ -148,6 +149,7 @@ export const CONTEXT_WORDS: Readonly<Record<string, string>> = {
   INCONSISTENT: "Forward and backward replay disagree; both are shown.",
   UNAVAILABLE: "Unchanged cells are UNAVAILABLE: the history chain is broken.",
   NOT_EVALUATED_BUDGET: "Unchanged cells NOT EVALUATED: the replay budget of this run was used up.",
+  RECORDED: "Layer, section and container were recorded when the change was captured.",
 };
 export const contextWord = (status: string | null | undefined) => (status ? CONTEXT_WORDS[status] ?? `Context ${status}` : "Unchanged cells: UNKNOWN");
 

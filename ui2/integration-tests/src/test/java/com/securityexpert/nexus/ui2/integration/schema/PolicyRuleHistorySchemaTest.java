@@ -384,6 +384,127 @@ class PolicyRuleHistorySchemaTest {
         }
     }
 
+    // ---------------------------------------------------------------- V405: last modifier and rule context (contract 10.2 and 10.4)
+
+    private static final String CONTEXT_MIGRATION = "V405__policy_history_last_modifier_and_context.sql";
+
+    private static String ctxRule(String id, int position, String service, String modified, String modifier) {
+        return "{\"id\":\"" + id + "\",\"uuid\":\"" + id + "\",\"name\":\"OBJ-RULE-" + id + "\",\"number\":" + position + ",\"enabled\":true,"
+            + "\"source\":{\"refs\":[],\"negated\":false},\"destination\":{\"refs\":[],\"negated\":false},"
+            + "\"service\":{\"refs\":[\"" + service + "\"],\"negated\":false},\"application\":{\"refs\":[],\"negated\":false},"
+            + "\"action\":\"Accept\",\"log\":\"Log\",\"comment\":\"\","
+            + "\"extras\":{\"layer-name\":[\"Network\"],\"last-modified\":[\"" + modified + "\"],\"last-modifier\":[\"" + modifier + "\"]}}";
+    }
+
+    private static String ctxSection(String ref, String rules) {
+        return "{\"id\":\"" + ref + "\",\"source\":\"CP access layer\",\"name\":\"Network\",\"parentRuleId\":\"parent-syn-1\",\"rules\":[" + rules + "]}";
+    }
+
+    /** change_type|before_changed_on|before_changed_by|changed_on|changed_by|layer_ref|container|section_name|parent_rule_id|layer_name of one row. */
+    private static String contextRow(Connection db, String where) throws Exception {
+        return scalar(db, "select concat_ws('|', change_type, coalesce(before_changed_on, '-'), coalesce(before_changed_by, '-'), coalesce(changed_on, '-'), "
+            + "coalesce(changed_by, '-'), coalesce(layer_ref, '-'), coalesce(container, '-'), coalesce(section_name, '-'), coalesce(parent_rule_id, '-'), "
+            + "coalesce(layer_name, '-')) from policy_rule_history where " + where);
+    }
+
+    @Test void v404RecordsTheLastModifierBeforeTheChangeAndTheRuleContextOnEveryHistoryRow() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_history_modifier_context")) {
+            fixture.runFlyway();
+            try (var db = fixture.appConnection()) {
+                // Stamps are kept exactly as the vendor gave them: an offset without a colon, a value with surrounding blanks.
+                String r1v1 = ctxRule("r1", 1, "s1", "2026-10-01T08:00:00+0300", " ADMIN-A ");
+                String r2v1 = ctxRule("r2", 2, "s1", "2026-10-01T09:00:00Z", "ADMIN-B");
+                saveDoc(db, "policy-1", 1, ctxSection("sec-ref-1", r1v1 + "," + r2v1), "");
+                assertEquals(2, count(db));
+                // an added row: no before side, the context from the rule
+                assertEquals("added|-|-|2026-10-01T08:00:00+0300| ADMIN-A |sec-ref-1|CP access layer|Network|parent-syn-1|Network",
+                    contextRow(db, "rule_key='uuid:r1' and change_type='added'"));
+                assertEquals("added|-|-|2026-10-01T09:00:00Z|ADMIN-B|sec-ref-1|CP access layer|Network|parent-syn-1|Network",
+                    contextRow(db, "rule_key='uuid:r2' and change_type='added'"));
+
+                // r1 modified (service, stamp), r2 removed; the section reference changed in the same document
+                String r1v2 = ctxRule("r1", 1, "s2", "2026-10-02T01:30:00Z", "ADMIN-C");
+                saveDoc(db, "policy-1", 2, ctxSection("sec-ref-2", r1v2), "");
+                assertEquals(4, count(db));
+                assertEquals("modified|2026-10-01T08:00:00+0300| ADMIN-A |2026-10-02T01:30:00Z|ADMIN-C|sec-ref-2|CP access layer|Network|parent-syn-1|Network",
+                    contextRow(db, "rule_key='uuid:r1' and change_type='modified'"), "the before-stamp of a modified row, the context from the after side");
+                assertEquals("removed|2026-10-01T09:00:00Z|ADMIN-B|-|-|sec-ref-1|CP access layer|Network|parent-syn-1|Network",
+                    contextRow(db, "rule_key='uuid:r2' and change_type='removed'"), "the last modifier before removal, the context from the before side");
+
+                // The context is outside the diffed rule document: a changed section reference alone is no change.
+                saveDoc(db, "policy-1", 3, ctxSection("sec-ref-3", r1v2), "");
+                assertEquals(4, count(db), "context never makes a modified row");
+                assertEquals("0", scalar(db, "select count(*) from policy_rule_history where changes::text like '%sec-ref%'"), "the section reference is never part of a stored diff");
+
+                // A rule added later records its context too.
+                saveDoc(db, "policy-1", 4, ctxSection("sec-ref-3", r1v2 + "," + ctxRule("r3", 2, "s1", "2026-10-03T00:00:00Z", "ADMIN-D")), "");
+                assertEquals("added|-|-|2026-10-03T00:00:00Z|ADMIN-D|sec-ref-3|CP access layer|Network|parent-syn-1|Network",
+                    contextRow(db, "rule_key='uuid:r3'"));
+                assertEquals("0", scalar(db, "select count(*) from policy_rule_history where change_type = 'added' and (before_changed_on is not null or before_changed_by is not null)"));
+                // V403's ledger behaviour is unchanged: one row per invocation, DIFFED against the previous baseline, rows written counted.
+                assertEquals(java.util.List.of("FIRST_CAPTURE|-|2|-", "DIFFED|01|2|-", "DIFFED|02|0|-", "DIFFED|03|1|-"), ledger(db, "policy-1"));
+            }
+        }
+    }
+
+    @Test void v404ARuleWithoutAStampOrASectionReferenceRecordsNullsNotGuesses() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_history_modifier_context_nulls")) {
+            fixture.runFlyway();
+            try (var db = fixture.appConnection()) {
+                save(db, 1, rule("r1", 1, "s1", true), false); // no section id, no stamps, no layer name
+                save(db, 2, "", false);
+                assertEquals("removed|-|-|-|-|-|Shared|Pre rules|-|-", contextRow(db, "rule_key='uuid:r1' and change_type='removed'"));
+                assertEquals("added|-|-|-|-|-|Shared|Pre rules|-|-", contextRow(db, "rule_key='uuid:r1' and change_type='added'"));
+            }
+        }
+    }
+
+    @Test void v404TheFirstCaptureAfterTheMigrationOfAnUnchangedPolicyWritesZeroRowsAndOlderRowsStayNull() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_history_modifier_context_upgrade")) {
+            org.flywaydb.core.Flyway.configure().dataSource(fixture.migrateDataSource())
+                    .locations("filesystem:" + Ui2PostgresFixture.migrationDirectory()).target("403").load().migrate();
+            String r1 = ctxRule("r1", 1, "s1", "2026-10-01T08:00:00Z", "ADMIN-A");
+            String r2 = ctxRule("r2", 2, "s1", "2026-10-01T09:00:00Z", "ADMIN-B");
+            try (var db = fixture.migrateConnection()) {
+                // before V405: V403's trigger, no context columns exist
+                saveDoc(db, "policy-1", 1, ctxSection("sec-ref-1", r1 + "," + r2), "");
+                saveDoc(db, "policy-1", 2, ctxSection("sec-ref-1", r1), "");
+                assertEquals("3", scalar(db, "select count(*) from policy_rule_history"));
+            }
+            fixture.runFlyway();
+            try (var db = fixture.appConnection()) {
+                assertEquals("3", scalar(db, "select count(*) from policy_rule_history where before_changed_on is null and before_changed_by is null "
+                    + "and layer_ref is null and container is null and section_name is null and parent_rule_id is null and layer_name is null"),
+                    "rows written before V405 stay NULL = not recorded");
+                // the first capture after the migration of an unchanged policy writes zero history rows
+                saveDoc(db, "policy-1", 3, ctxSection("sec-ref-1", r1), "");
+                assertEquals("3", scalar(db, "select count(*) from policy_rule_history"), "no spurious modified row from the new context columns");
+                assertEquals("0", scalar(db, "select count(*) from policy_rule_history where collected_at = '" + at(3) + "'"));
+                assertEquals(java.util.List.of("FIRST_CAPTURE|-|2|-", "DIFFED|01|1|-", "DIFFED|02|0|-"), ledger(db, "policy-1"), "V403's ledger behaviour is unchanged");
+                // the next real change is recorded in full, the before-stamp read from the baseline written before V405
+                String r1v2 = ctxRule("r1", 1, "s2", "2026-10-04T00:00:00Z", "ADMIN-C");
+                saveDoc(db, "policy-1", 4, ctxSection("sec-ref-1", r1v2), "");
+                assertEquals("modified|2026-10-01T08:00:00Z|ADMIN-A|2026-10-04T00:00:00Z|ADMIN-C|sec-ref-1|CP access layer|Network|parent-syn-1|Network",
+                    contextRow(db, "collected_at = '" + at(4) + "'"));
+            }
+            // repeatable: the file twice inside one rolled-back transaction changes nothing, the V261 and V132 setup is kept
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var statement = db.createStatement()) {
+                    statement.execute(migration(CONTEXT_MIGRATION));
+                    statement.execute(migration(CONTEXT_MIGRATION));
+                } finally {
+                    db.rollback();
+                    db.setAutoCommit(true);
+                }
+                assertEquals("yes", scalar(db, "select case when prosecdef then 'yes' else 'no' end from pg_proc where proname = 'fn_capture_policy_rule_history'"));
+                String config = scalar(db, "select array_to_string(proconfig, ';') from pg_proc where proname = 'fn_capture_policy_rule_history'");
+                assertTrue(config.contains("search_path=pg_catalog, public") && config.contains("work_mem=4MB") && config.contains("hash_mem_multiplier=1"),
+                    "V261 SECURITY DEFINER setup and the V132 work_mem bounds are kept: " + config);
+            }
+        }
+    }
+
     private String migration(String name) throws Exception {
         try (var resource = getClass().getResourceAsStream("/db/migration/" + name)) {
             assertNotNull(resource);

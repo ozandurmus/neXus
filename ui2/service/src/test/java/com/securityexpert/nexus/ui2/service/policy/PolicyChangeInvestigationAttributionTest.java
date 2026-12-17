@@ -27,6 +27,34 @@ class PolicyChangeInvestigationAttributionTest {
         assertEquals(new Grade(UNKNOWN, null, "NO_LINK_RECORDED", 0), grade(CHECK_POINT, "modified", "  ", TIME_UNCERTAIN, null));
     }
 
+    @Test void aRemovedCheckPointRuleWithARecordedLastModifierIsGradedAsThatAndNeverAsTheRemover() {
+        assertEquals(new Grade(LAST_MODIFIER_BEFORE_REMOVAL, "ADMIN-X", null, 0),
+            grade(CHECK_POINT, "removed", null, "ADMIN-X", TIME_UNCERTAIN, null));
+        // The modifier is shown exactly as stored: no trimming, no case folding.
+        assertEquals("Admin X ", grade(CHECK_POINT, "removed", null, "Admin X ", TIME_UNCERTAIN, null).actor());
+        // Without a recorded modifier the slice 1 grade stays, whatever the row's own changed_by holds.
+        assertEquals(new Grade(NOT_ATTRIBUTABLE, null, "REMOVED_RULE_NO_VENDOR_STAMP", 0), grade(CHECK_POINT, "removed", null, null, TIME_UNCERTAIN, null));
+        assertEquals(new Grade(NOT_ATTRIBUTABLE, null, "REMOVED_RULE_NO_VENDOR_STAMP", 0), grade(CHECK_POINT, "removed", "ADMIN-Y", "  ", TIME_UNCERTAIN, null));
+        // The new grade is a closed grade word whose actor is a picker value (the contract's "Actor shown" column).
+        assertTrue(GRADES.contains(LAST_MODIFIER_BEFORE_REMOVAL));
+        assertTrue(ATTRIBUTED_GRADES.contains(LAST_MODIFIER_BEFORE_REMOVAL));
+        // A modified or added row never takes it: its before-stamp only feeds the stale-stamp test.
+        assertEquals(new Grade(LAST_MODIFIER_ONLY, "ADMIN-Y", null, 0), grade(CHECK_POINT, "modified", "ADMIN-Y", "ADMIN-X", OK, null));
+        assertEquals(new Grade(UNKNOWN, null, "NO_LINK_RECORDED", 0), grade(CHECK_POINT, "modified", null, "ADMIN-X", TIME_UNCERTAIN, null));
+    }
+
+    @Test void aPaloAltoRemovedRowNeverTakesTheLastModifierGrade() {
+        assertEquals(new Grade(UNKNOWN, null, "NO_LINK_RECORDED", 0), grade(PALO_ALTO, "removed", null, "ADMIN-X", TIME_UNCERTAIN, null));
+        assertEquals(new Grade(UNKNOWN, null, "VENDOR_RECORDS_NO_RULE_AUTHOR", 0), grade(null, "removed", null, "ADMIN-X", TIME_UNCERTAIN, null));
+    }
+
+    @Test void theLastModifierGradeCarriesNoTimeAtAll() {
+        // A grade is {grade, actor, reason, count}: there is no field in which a removal time could travel.
+        assertEquals(4, Grade.class.getRecordComponents().length);
+        assertEquals(List.of("grade", "actor", "actorReason", "ambiguousCount"),
+            java.util.Arrays.stream(Grade.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList());
+    }
+
     @Test void paloAltoRowsAreUnknownWithoutASyntheticLink() {
         // Until G2550 lands no stored link names anybody; a row is never graded from a guess.
         assertEquals(new Grade(UNKNOWN, null, "NO_LINK_RECORDED", 0), grade(PALO_ALTO, "modified", null, TIME_UNCERTAIN, null));

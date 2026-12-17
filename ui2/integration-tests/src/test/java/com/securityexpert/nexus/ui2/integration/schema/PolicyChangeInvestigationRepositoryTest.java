@@ -198,4 +198,53 @@ class PolicyChangeInvestigationRepositoryTest {
             assertEquals("DIFFED", repository.coverage(List.of("p4"), START, END).get("p4").snapshotCaptureOutcome());
         }
     }
+
+    // ---------------------------------------------------------------- slice 2 part 2: last modifier and context (V405, sections 10.2 and 10.4)
+
+    private static String stamped(String uuid, String service, String modified, String modifier) {
+        return rule(uuid, service, true).replace("\"extras\":{}", "\"extras\":{\"layer-name\":[\"LAYER-SYN-1\"],\"last-modified\":[\"" + modified
+            + "\"],\"last-modifier\":[\"" + modifier + "\"]}");
+    }
+
+    @Test void theRecordedBeforeStampAndTheRuleContextAreReadWithTheRow() throws Exception {
+        try (Connection db = fixture.appConnection()) {
+            String section = "{\"id\":\"sec-ref-9\",\"source\":\"CP access layer\",\"name\":\"Network\",\"parentRuleId\":\"parent-syn-9\",\"rules\":[";
+            try (var upsert = db.prepareStatement("insert into policy_snapshot values ('p5', ?::timestamptz, "
+                    + "'{\"vendor\":\"CP\",\"name\":\"POLICY-E\",\"targets\":[]}'::jsonb, ?::jsonb) "
+                    + "on conflict (policy_id) do update set collected_at = excluded.collected_at, snapshot = excluded.snapshot "
+                    + "where policy_snapshot.collected_at < excluded.collected_at")) {
+                upsert.setString(1, "2026-06-01T08:00:00Z");
+                upsert.setString(2, "{\"sections\":[" + section + stamped("u-w", "s1", "2026-06-01T07:30:00+02:00", "ADMIN-W") + ","
+                    + stamped("u-v", "s1", "2026-05-30", "ADMIN-V") + "]}],\"objects\":{},\"failures\":[]}");
+                upsert.executeUpdate();
+                upsert.setString(1, "2026-06-01T10:00:00Z");
+                upsert.setString(2, "{\"sections\":[" + section + stamped("u-w", "s2", "2026-06-01T09:30:00Z", "ADMIN-Z") + "]}],\"objects\":{},\"failures\":[]}");
+                upsert.executeUpdate();
+            }
+            var read = repository(db).investigationRows("p5", START, END, HORIZON, false, 100);
+            assertEquals(2, read.rows().size());
+            InvestigationRow modified = read.rows().stream().filter(r -> "modified".equals(r.changeType())).findFirst().orElseThrow();
+            InvestigationRow removed = read.rows().stream().filter(r -> "removed".equals(r.changeType())).findFirst().orElseThrow();
+            var m = modified.recorded();
+            assertEquals("2026-06-01T07:30:00+02:00", m.beforeChangedOn(), "the stamp as the vendor gave it");
+            assertEquals("2026-06-01T05:30:00Z", Instant.parse(m.beforeVendorTime()).toString(), "parsed as a zoned instant for the exact stale test");
+            assertEquals("ADMIN-W", m.beforeChangedBy());
+            assertEquals("ADMIN-Z", modified.changedBy(), "the after-side modifier is still the row's changed_by");
+            assertEquals("sec-ref-9", m.layerRef());
+            assertEquals("CP access layer", m.container());
+            assertEquals("Network", m.sectionName());
+            assertEquals("parent-syn-9", m.parentRuleId());
+            assertEquals("LAYER-SYN-1", m.layerName());
+            assertTrue(m.hasContext());
+            var r = removed.recorded();
+            assertEquals("2026-05-30", r.beforeChangedOn());
+            assertNull(r.beforeVendorTime(), "a zone-less date is text, never an instant");
+            assertEquals("ADMIN-V", r.beforeChangedBy());
+            assertNull(removed.changedBy(), "a removed row has no after side");
+            assertEquals("sec-ref-9", r.layerRef(), "the context of a removed rule comes from its before side");
+            // rows written before V405 (p1, inserted directly) carry nothing: not recorded, never guessed
+            assertTrue(repository(db).investigationRows("p1", START, END, HORIZON, false, 100).rows().stream()
+                .allMatch(row -> row.recorded().equals(PolicyChangeRepository.Recorded.NONE) && !row.recorded().hasContext()));
+        }
+    }
 }
