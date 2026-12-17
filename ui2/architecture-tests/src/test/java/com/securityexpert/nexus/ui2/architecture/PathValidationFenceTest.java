@@ -148,14 +148,24 @@ class PathValidationFenceTest {
             nexus = found.map(p -> p.getFileName().toString())
                     .filter(n -> n.endsWith("__nexus_command_measurement.sql")).findFirst().orElseThrow();
         }
+        String nexusBody = caseBody(Files.readString(migrations.resolve(nexus)));
         assertEquals(v363.replace("'fgt_support_bundle') THEN 'diagnostics'",
                 "'fgt_support_bundle','nexus_command_measurement') THEN 'diagnostics'"),
-                caseBody(Files.readString(migrations.resolve(nexus))));
+                nexusBody);
+        // V400 (Check Point hit-count retention measurement, PO 2026-12-16) is V396's mapping plus one diagnostics capability and nothing else.
+        String retention;
+        try (var found = Files.list(migrations)) {
+            retention = found.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith("__cp_hitcount_retention_measurement.sql")).findFirst().orElseThrow();
+        }
+        assertEquals(nexusBody.replace("'nexus_command_measurement') THEN 'diagnostics'",
+                "'nexus_command_measurement','cp_hitcount_retention_measurement') THEN 'diagnostics'"),
+                caseBody(Files.readString(migrations.resolve(retention))));
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
-                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus),
+                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql", refresh, nexus, retention),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

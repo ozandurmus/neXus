@@ -246,4 +246,24 @@ class InteractiveShellSessionReadTest {
         org.junit.jupiter.api.Assertions.assertEquals("[Expert@cp-invented:0]#",
                 InteractiveShellSession.singlePrompt("[Expert@cp-invented:0]#"));
     }
+
+    @Test
+    void completesAndStripsPromptWhenPanOsRepaintsPromptTwiceOnFinalLine() {
+        String panPrompt = "admin@fw-invented(primary-active)>";
+        String body = "config {\n  deviceconfig {\n    system {\n      hostname FW-TANGO-04;\n    }\n  }\n}";
+        ScriptedInput in = new ScriptedInput(true,
+                "show config running\n" + body + "\n" + panPrompt + " " + panPrompt + "\r");
+        OutputStream out = new OutputStream() {
+            @Override public void write(int value) {
+                if (value == '\n') in.advance();
+            }
+        };
+
+        assertTimeout(TestTimeouts.scaled(Duration.ofSeconds(2)), () -> {
+            InteractiveShellSession.Result result = new InteractiveShellSession(in, out, panPrompt)
+                    .runForResult("show config running", 1000);
+            assertEquals(InteractiveShellSession.Result.Kind.OUTPUT, result.kind());
+            assertEquals(body, result.text());
+        });
+    }
 }

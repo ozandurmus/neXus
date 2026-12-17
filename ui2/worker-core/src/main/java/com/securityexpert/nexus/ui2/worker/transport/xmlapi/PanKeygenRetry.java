@@ -2,9 +2,26 @@ package com.securityexpert.nexus.ui2.worker.transport.xmlapi;
 
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateExpiredException;
+import java.security.cert.CertificateNotYetValidException;
 import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.net.ssl.SSLException;
 
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiResult;
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiSpec;
@@ -53,11 +70,125 @@ public final class PanKeygenRetry {
         }
     }
 
+    private static final List<String> IO_CAUSE_TOKENS = List.of(
+            "TLS_CERT_EXPIRED", "TLS_CERT_NOT_YET_VALID", "TLS_HANDSHAKE",
+            "CONNECT_TIMEOUT", "READ_TIMEOUT", "CONNECT_REFUSED",
+            "DNS_UNRESOLVED", "NO_ROUTE", "CONNECTION_RESET", "IO_ERROR");
+    private static final Pattern XML_ERROR_CODE = Pattern.compile("code\\s*=\\s*['\"]([0-9]{1,4})['\"]");
+    private static final Pattern KEYGEN_REASON_TOKEN = Pattern.compile(
+            "^pan keygen ([A-Z_]+)(?: \\[([A-Z_]+)\\])?:");
+
     private PanKeygenRetry() {
     }
 
     public static boolean isKeygen(XmlApiSpec spec) {
         return spec != null && "keygen".equalsIgnoreCase(spec.type());
+    }
+
+    /**
+     * Maps a transport {@link IOException} to a fixed-token, secret-free, hostname-free failure string.
+     * Timeout causes preserve {@code "timed out"} so retry classification stays unchanged.
+     */
+    public static String ioFailureReason(IOException error) {
+        String token = ioCauseTokenOf(error);
+        if ("CONNECT_TIMEOUT".equals(token)) {
+            return "xml api call did not complete: connect timed out (CONNECT_TIMEOUT)";
+        }
+        if ("READ_TIMEOUT".equals(token)) {
+            return "xml api call did not complete: request timed out (READ_TIMEOUT)";
+        }
+        return "xml api call did not complete: " + token;
+    }
+
+    static String ioCauseTokenOf(Throwable error) {
+        boolean ssl = false;
+        boolean connectTimeout = false;
+        boolean readTimeout = false;
+        boolean connectRefused = false;
+        boolean dnsUnresolved = false;
+        boolean noRoute = false;
+        boolean socketReset = false;
+        for (Throwable cur = error; cur != null; cur = cur.getCause()) {
+            if (cur instanceof CertificateExpiredException) return "TLS_CERT_EXPIRED";
+            if (cur instanceof CertificateNotYetValidException) return "TLS_CERT_NOT_YET_VALID";
+            if (cur instanceof CertificateException || cur instanceof SSLException) ssl = true;
+            if (cur instanceof HttpConnectTimeoutException) connectTimeout = true;
+            else if (cur instanceof HttpTimeoutException || cur instanceof SocketTimeoutException) readTimeout = true;
+            else if (cur instanceof ConnectException) connectRefused = true;
+            else if (cur instanceof UnknownHostException) dnsUnresolved = true;
+            else if (cur instanceof NoRouteToHostException) noRoute = true;
+            else if (cur instanceof SocketException) socketReset = true;
+        }
+        if (ssl) return "TLS_HANDSHAKE";
+        if (connectTimeout) return "CONNECT_TIMEOUT";
+        if (readTimeout) return "READ_TIMEOUT";
+        if (connectRefused) return "CONNECT_REFUSED";
+        if (dnsUnresolved) return "DNS_UNRESOLVED";
+        if (noRoute) return "NO_ROUTE";
+        if (socketReset) return "CONNECTION_RESET";
+        return "IO_ERROR";
+    }
+
+    static Optional<String> ioCauseToken(XmlApiResult result) {
+        if (!(result instanceof XmlApiResult.Failed f) || f.reason() == null) return Optional.empty();
+        String reason = f.reason();
+        for (String token : IO_CAUSE_TOKENS) {
+            if (reason.contains(token)) return Optional.of(token);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Secret-free, device-text-free failure summary for keygen callers (Inventory, Configuration, Confirm).
+     * Keeps {@link XmlApiResult.Failed#reason()} verbatim and extracts only HTTP status and numeric PAN error codes
+     * from {@link XmlApiResult.Completed} responses (never raw XML message text, hostnames, or keys).
+     */
+    public static String describeKeygenFailure(XmlApiResult result) {
+        if (result instanceof XmlApiResult.Failed failed) {
+            return "palo alto key generation failed: " + failed.reason();
+        }
+        if (result instanceof XmlApiResult.Completed completed) {
+            Optional<String> code = xmlErrorCode(completed.body());
+            if (completed.httpStatus() != 200) {
+                return "palo alto key generation failed: HTTP " + completed.httpStatus()
+                        + code.map(c -> " code " + c).orElse("");
+            }
+            if (code.isPresent()) {
+                return "palo alto key generation failed: code " + code.get();
+            }
+        }
+        return "palo alto key generation did not return a usable key";
+    }
+
+    /** Fixed-token classification for sanitized logs (no device text, hostnames, IPs, usernames, or keys). */
+    public static String safeLogCode(XmlApiResult result) {
+        if (result instanceof XmlApiResult.Failed failed) {
+            String reason = failed.reason() == null ? "" : failed.reason();
+            Matcher m = KEYGEN_REASON_TOKEN.matcher(reason);
+            if (m.find()) {
+                return m.group(2) != null ? m.group(1) + "_" + m.group(2) : m.group(1);
+            }
+            Optional<String> token = ioCauseToken(failed);
+            if (token.isPresent()) return token.get();
+            if (reason.contains("plain http://")) return "PLAIN_HTTP_REFUSED";
+            if (reason.contains("trust rule")) return "TRUST_UNRESOLVED";
+            if (reason.contains("interrupted")) return "INTERRUPTED";
+            return "TRANSPORT_FAILED";
+        }
+        if (result instanceof XmlApiResult.Completed completed) {
+            Optional<String> code = xmlErrorCode(completed.body());
+            if (completed.httpStatus() != 200) {
+                return "HTTP_" + completed.httpStatus() + code.map(c -> "_CODE_" + c).orElse("");
+            }
+            return code.map(c -> "PAN_ERROR_CODE_" + c).orElse("NO_KEY");
+        }
+        return "NO_KEY";
+    }
+
+    private static Optional<String> xmlErrorCode(String body) {
+        if (body == null || body.isBlank()) return Optional.empty();
+        Matcher m = XML_ERROR_CODE.matcher(body);
+        return m.find() ? Optional.of(m.group(1)) : Optional.empty();
     }
 
     /** Runs {@code attempt} up to the policy limit; {@code sleeper} receives each wait in milliseconds. */
@@ -66,6 +197,7 @@ public final class PanKeygenRetry {
         long waited = 0;
         long backoff = policy.initialBackoff().toMillis();
         Reason last = null;
+        String lastCause = null;
         XmlApiResult result;
         int n = 0;
         while (n < policy.maxAttempts()) {
@@ -74,6 +206,7 @@ public final class PanKeygenRetry {
             last = classify(result);
             if (last == null) return result;
             if (result instanceof XmlApiResult.Failed f && !retryableFailure(f)) return result;
+            lastCause = ioCauseToken(result).orElse(null);
             if (n == policy.maxAttempts()) break;
             long wait = Math.min(backoff, policy.maxTotalWait().toMillis() - waited);
             if (wait < 0 || (backoff > 0 && wait == 0)) break;
@@ -81,8 +214,9 @@ public final class PanKeygenRetry {
             waited += wait;
             backoff = backoff * 2;
         }
-        return new XmlApiResult.Failed("pan keygen " + last + ": no usable key after "
-                + n + " attempt(s)");
+        return new XmlApiResult.Failed("pan keygen " + last
+                + (lastCause == null ? "" : " [" + lastCause + "]")
+                + ": no usable key after " + n + " attempt(s)");
     }
 
     /** Null when the response carries a key or is a device rejection that must be returned as is. */

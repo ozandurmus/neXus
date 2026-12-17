@@ -161,10 +161,8 @@ public final class ConfirmCapabilityExecutor {
                 READ_TIMEOUT);
         Optional<String> apiKey = xmlOutput(keyResult).flatMap(ConfirmCapabilityExecutor::extractApiKey);
         if (apiKey.isEmpty()) {
-            String failureReason = keyResult instanceof XmlApiResult.Failed failed
-                    ? "palo alto key generation failed: " + failed.reason()
-                    : "palo alto key generation did not return a usable key";
-            return new ConfirmResult.ConnectFailed(failureReason);
+            return new ConfirmResult.ConnectFailed(
+                    com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.describeKeygenFailure(keyResult));
         }
         Map<String, String> headers = Map.of("X-PAN-KEY", apiKey.get());
 

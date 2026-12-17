@@ -309,6 +309,12 @@ public class DeviceCompositionConfiguration {
                 confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.VENDOR,
                         com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
+                // One-time Check Point hit-count retention measurement (PO 2026-12-16, V400): placeholder steps like the Nexus measurement;
+                // the worker resolves the MEASUREMENT_ONLY row against the live registry and refuses before any session when the
+                // domain setting is empty.
+                confirmCapability(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.VENDOR,
+                        com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.PLATFORM_ROLE_SCOPE, TransportKind.SSH_EXEC),
                 checkPointInventoryCapability(gateRegistryPort),
                 paloAltoInventoryCapability(gateRegistryPort),
                 checkPointConfigurationCapability(gateRegistryPort),

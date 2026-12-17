@@ -559,6 +559,22 @@ class PanSystemLogCollectJobExecutorTest {
         verify(h.transport, times(1)).xmlApiCall(any(), any(), any());
     }
 
+    @Test
+    void transportKeygenFailureStillProducesAuthUnavailableWithNoDeviceText(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway", "palo_alto");
+        doReturn(new XmlApiResult.Failed("pan keygen TRANSPORT_ERROR [TLS_CERT_EXPIRED]: no usable key after 3 attempt(s)"))
+                .when(h.transport).xmlApiCall(any(), any(), any());
+        h.run();
+        assertEquals("FAILED", h.finalState);
+        assertEquals("partial:AUTH_UNAVAILABLE", h.finalReason);
+        assertEquals("UNKNOWN", h.write("pan_system").run().outcome());
+        assertEquals("AUTH_UNAVAILABLE", h.detail("pan_system").get("reason"));
+        assertEquals("UNKNOWN", h.write("pan_config").run().outcome());
+        assertEquals("AUTH_UNAVAILABLE", h.detail("pan_config").get("reason"));
+        verify(h.transport, times(1)).xmlApiCall(any(), any(), any());
+        h.assertNoDeviceTextInRecords();
+    }
+
     // ---------------------------------------------------------------- storage
 
     @Test
