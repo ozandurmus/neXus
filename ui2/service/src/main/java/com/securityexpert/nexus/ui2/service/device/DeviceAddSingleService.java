@@ -83,6 +83,16 @@ public final class DeviceAddSingleService {
 
     private static final VendorMapping FORTIMANAGER = new VendorMapping("https", ConfirmCapabilityIds.DEVICE_CONFIRM_HTTPS);
 
+    /**
+     * Cisco ACI APIC read-only over its REST API (HTTPS) with an api_password credential by reference (PO 2026-12-17;
+     * ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md section 1): role management_server only (a fabric controller, not in the data
+     * path). No confirm capability exists, so the controller is registered DRAFT with no job, exactly like cisco_nxos; EC-J1 keeps
+     * every other job off a DRAFT device. Kept outside VENDOR_MAPPINGS on purpose: that map is a ten-entry Map.of.
+     */
+    static final String APIC = "cisco_apic";
+
+    private static final VendorMapping APIC_MAPPING = new VendorMapping("https", null);
+
     /** The vendor's mapping, by role where the role changes the protocol (a FortiManager is not a FortiGate). */
     private static VendorMapping mappingFor(String vendor, String role) {
         if ("fortinet".equals(vendor) && "management_server".equals(role)) {
@@ -90,6 +100,9 @@ public final class DeviceAddSingleService {
         }
         if ((NXOS.equals(vendor) || F5_BIGIP.equals(vendor)) && !"gateway".equals(role)) {
             return null;
+        }
+        if (APIC.equals(vendor)) {
+            return "management_server".equals(role) ? APIC_MAPPING : null;
         }
         return vendor == null ? null : VENDOR_MAPPINGS.get(vendor);
     }
@@ -123,7 +136,7 @@ public final class DeviceAddSingleService {
     /** V64: a device's second secret (Radware's export passphrase), set in the same transaction as the device. */
     private com.securityexpert.nexus.ui2.persistence.device.DeviceSecretReferenceRepository secrets;
 
-    /** A vendor registered without an enrollment confirm (Cisco NX-OS, F5 BIG-IP today): there is no confirm to retry. */
+    /** A vendor registered without an enrollment confirm (Cisco NX-OS, F5 BIG-IP, Cisco APIC today): there is no confirm to retry. */
     static final String REASON_CONFIRM_NOT_AVAILABLE = "confirm_not_available_for_vendor";
 
     /** Radware only: the backup is refused without the export passphrase, so the device is refused without it too. */
@@ -340,7 +353,7 @@ public final class DeviceAddSingleService {
         }
 
         if (mapping.capabilityId() == null) {
-            // Registered DRAFT, no confirm job: the vendor has no enrollment confirm yet (Cisco NX-OS, F5 BIG-IP, see VENDOR_MAPPINGS).
+            // Registered DRAFT, no confirm job: the vendor has no enrollment confirm yet (Cisco NX-OS, F5 BIG-IP, Cisco APIC, see VENDOR_MAPPINGS).
             return new Outcome.Admitted(registered.deviceId(), null);
         }
         AdmissionResult admission = jobAdmissionService.submit(mapping.capabilityId(), registered.deviceId(),

@@ -9,6 +9,27 @@ section 6 places before the T3 measurement. It approves no request, gate row, fr
 use; no request has been sent to any APIC, device or host; nothing was measured. It does not touch the capability gate
 registry, `ui2/`, migrations or any `*Allowlist.java`. Movement: `DOCS`. Written 2026-12-16.
 
+**Build status (2026-12-17, PO order network -> load balancer -> APIC; the orchestrator started this step).** The 18
+request literals A0a, A0c, A0b and A1-A15 are in the gate registry as `MEASUREMENT_ONLY` rows `apic_measure_a0a`,
+`apic_measure_a0c`, `apic_measure_a0b`, `apic_measure_a1` .. `apic_measure_a15` (migration V410, fixture
+`gate_registry_fixture.yaml`), byte-identical to section 2 (the table's escaped pipe written as the pipe), class 0 read, 30 s,
+retry none. `GateResolver` resolves that state `UNKNOWN`, so no collection, diagnostic read or capability step can issue them;
+only the security_admin-started `apic_command_measurement` job (typed intent on `POST /api/v2/diagnostics`, no UI) can, each
+row only while the server setting `UI2_APIC_MEASURE_ALLOWED` names it (empty by default: nothing runs; any row named without
+A0a refuses the whole setting; A0c runs only when named, AQ-3 option a; without it the run ends 60 s before the login
+answer's `refreshTimeoutSeconds`, option b). Vendor token `cisco_apic` is registered `DRAFT` over `https` as role
+`management_server` through add-single / add-batch with no confirm job, like `cisco_nxos`. The section 3 projection is the
+only stored output (`system_log_measurement`, vendor `cisco_apic`). No request has been sent: the worker has no APIC REST
+channel, because the existing HTTPS device client trusts by endpoint pinning and 2026-11-14 Q4 requires bank-CA chain
+validation (TS step T2, section 6 item 2), so every job is refused `APIC_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE` before contact.
+This is still not the per-command execution approval of the 2026-09-26 amendment. Open, reported and not reconciled: (1) the
+bank-CA channel (its own build and review); (2) as for Nexus and F5, how a `DRAFT` unit is admitted to the measurement job
+under FROZEN EC-J1; (3) the section 1 secret-output guard matches `key` anywhere in a property name, so a model property
+whose name contains `key` (not verified in this repository) would stop the run at the first read that carries it; (4) the
+A15 count answer shape is UNVERIFIED: if APIC wraps the count in a class the literal does not name, A15 is
+`UNEXPECTED_CONTENT` and, being first in the issue order, stops the run (the projection names that class so the PO can
+decide).
+
 An APIC REST read is a network-device read exactly like a CLI read: every gate column of the Nexus proposal
 (`NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md`, whose shape this document copies) applies.
 

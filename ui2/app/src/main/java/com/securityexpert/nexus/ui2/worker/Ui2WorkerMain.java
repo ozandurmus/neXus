@@ -503,6 +503,14 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.Settings.fromEnvironment());
+        // Cisco ACI APIC read-only request measurement (PO 2026-12-17, V410): the MEASUREMENT_ONLY rows, each only while
+        // UI2_APIC_MEASURE_ALLOWED names it (empty by default: nothing runs). No channel exists yet: 2026-11-14 Q4 requires the bank-CA
+        // chain validation, which this build does not have, so the job is refused before any contact.
+        var apicCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.ApicCommandMeasurementJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                com.securityexpert.nexus.ui2.worker.diagnostic.ApicRestChannel.NOT_AVAILABLE, gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
+                com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.Settings.fromEnvironment());
         // Path analysis stage A6: the approved vendor matchers for one computed hop (V188), trusted SSH or the PAN API key.
         var pathValidationExecutor = new com.securityexpert.nexus.ui2.worker.pathvalidation.PathValidationJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, deviceInventoryRepository, platformFactsRepository,
@@ -594,6 +602,7 @@ public final class Ui2WorkerMain {
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
                     .withF5CommandMeasurement(f5CommandMeasurementExecutor)
                     .withCpHitCountRetentionMeasurement(cpHitCountRetentionExecutor)
+                    .withApicCommandMeasurement(apicCommandMeasurementExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)
                     .withPathValidation(pathValidationExecutor)
                     .withStaticRoutePreview(staticRoutePreviewExecutor)
