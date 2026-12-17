@@ -5,7 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyChangeInvestigationTab } from "../src/product-modules/policy/PolicyChangeInvestigationTab";
 import { ChangesScreen } from "../src/product-modules/policy/ChangesScreen";
 import { FILTER_CHOICES, browserZone, defaultRange, gradeWord, statementWords, validOffsets, zonedStamp } from "../src/product-modules/policy/policyChangeInvestigationModel";
-import type { InvestigationRow, PolicyInvestigationResponse, PolicyMetadata, PolicyTarget } from "../src/auth/adminApi";
+import type { InvestigationDefinition, InvestigationRow, PolicyInvestigationResponse, PolicyMetadata, PolicyTarget } from "../src/auth/adminApi";
 
 // Synthetic data only: FW-TANGO-04, POLICY-A, ADMIN-X, 192.0.2.x. Dates are fixed strings; the one clock read is the faked Date.
 const NOW = "2026-10-09T12:00:00Z";
@@ -328,6 +328,81 @@ describe("what a run says", () => {
     expect(openRule).toHaveBeenCalledWith("pol-a", "r1");
     fireEvent.click(screen.getByRole("button", { name: "POLICY-A" }));
     expect(openPolicy).toHaveBeenCalledWith("pol-a");
+  });
+});
+
+describe("object definitions at the change", () => {
+  const recorded = (id: string, name: string, definition: InvestigationDefinition | string) => ({ id, name, resolution: "DEFINITION_AT_CHANGE", definitionStatus: "RECORDED", definition });
+  const withDefinitions = (over: Partial<InvestigationRow> = {}) => row({
+    cells: [
+      { cell: "source", before: { negated: false, refs: [recorded("id-a", "NET-SYN-A", { type: "address", values: ["ip-netmask: 192.0.2.0/24"] })] },
+        after: { negated: false, refs: [
+          recorded("id-b", "GRP-SYN-B", { type: "address-group", members: ["m-1", "m-2"] }),
+          recorded("id-c", "SVC-SYN-C", { type: "service", protocol: ["tcp"], ports: ["protocol/tcp/port: 443"] }),
+        ] }, fieldStatus: "CHANGED" },
+    ],
+    objectCoverage: { status: "RECORDED", reason: null, objectsStored: 3, objectsNotStored: 0 },
+    ...over,
+  });
+
+  it("shows the stored definition of a reference under its name with the label definition at change, beside the diff and not inside it", async () => {
+    stub(() => json(payload({ rows: [withDefinitions()] })));
+    mount(); await runIt();
+    const list = await screen.findByRole("list", { name: "Object definitions at change" });
+    expect(within(list).getByText(/Source \(before\) NET-SYN-A: definition at change: type address · values ip-netmask: 192\.0\.2\.0\/24/)).toBeInTheDocument();
+    expect(within(list).getByText(/Source \(after\) GRP-SYN-B: definition at change: type address-group · 2 members: m-1, m-2/)).toBeInTheDocument();
+    expect(within(list).getByText(/Source \(after\) SVC-SYN-C: definition at change: type service · protocol tcp · ports protocol\/tcp\/port: 443/)).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-definition-status="RECORDED"]')).toHaveLength(3);
+    expect(screen.getByText("Object definitions stored for the referenced objects: 3.")).toBeInTheDocument();
+    // the diff line carries the names, not the definition keys
+    expect(document.body.textContent).not.toMatch(/"definitionStatus"|"definition"/);
+  });
+
+  it("words a reference the cap left out and one the snapshot did not carry, never blank and never OK, and says the revision is incomplete", async () => {
+    stub(() => json(payload({ rows: [row({
+      cells: [{ cell: "source", before: null, after: { negated: false, refs: [
+        { id: "id-d", name: "NET-SYN-D", resolution: "NAME_AT_CAPTURE", definitionStatus: "CAP_REACHED" },
+        { id: "id-e", name: "NET-SYN-E", resolution: "UNRESOLVED_AT_CAPTURE", definitionStatus: "UNRESOLVED" },
+        { id: "id-f", name: "NET-SYN-F", resolution: "NAME_AT_CAPTURE", definitionStatus: "UNRESOLVED" },
+      ] }, fieldStatus: "CHANGED" }],
+      objectCoverage: { status: "INCOMPLETE", reason: "OBJECT_CAP_REACHED", objectsStored: 1, objectsNotStored: 2 },
+    })] })));
+    mount(); await runIt();
+    const list = await screen.findByRole("list", { name: "Object definitions at change" });
+    expect(within(list).getByText(/NET-SYN-D: definition at change: not stored \(the object cap of this change was reached\)/)).toBeInTheDocument();
+    expect(within(list).getByText(/NET-SYN-E: definition at change: not available \(the stored snapshot did not carry it\)/)).toBeInTheDocument();
+    expect(within(list).getByText(/NET-SYN-F: definition at change: not available/)).toBeInTheDocument();
+    expect(document.querySelector('[data-definition-status="CAP_REACHED"]')).not.toBeNull();
+    expect(document.querySelector('[data-definition-status="UNRESOLVED"]')).not.toBeNull();
+    const coverage = screen.getByText(/Object definitions are incomplete: 1 stored, 2 objects not stored because the per-change object cap was reached\./);
+    expect(coverage).toHaveAttribute("data-object-coverage", "INCOMPLETE");
+    expect(screen.queryByText(/^OK$/)).toBeNull();
+    expect(screen.queryByText(/Object definitions are complete/)).toBeNull();
+    expect(list.textContent).not.toMatch(/\bOK\b/);
+  });
+
+  it("prints what the aiview projection withheld as it came and shows no list for a revision captured before the rows existed", async () => {
+    stub(() => json(payload({ rows: [
+      withDefinitions({ revisionId: "301", cells: [{ cell: "source", before: null, after: { negated: false, refs: [
+        recorded("id-g", "ADDR-SYN-G", { type: "address", values: ["ip-netmask: 198.51.100.0/24", "Withheld in AIView"], protocol: ["Withheld in AIView"] }),
+        recorded("id-h", "OBJ-SYN-H", "Withheld in AIView"),
+      ] }, fieldStatus: "CHANGED" }] }),
+      row({ revisionId: "302" }),
+    ] })));
+    mount(); await runIt();
+    await screen.findByRole("list", { name: "Object definitions at change" });
+    expect(screen.getByText(/ADDR-SYN-G: definition at change: type address · protocol Withheld in AIView · values ip-netmask: 198\.51\.100\.0\/24, Withheld in AIView/)).toBeInTheDocument();
+    expect(screen.getByText(/OBJ-SYN-H: definition at change: Withheld in AIView/)).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-revision="302"] [aria-label="Object definitions at change"]')).toHaveLength(0);
+    expect(document.querySelector('[data-revision="302"] [data-object-coverage]')).toBeNull();
+  });
+
+  it("counts the incomplete revisions and the objects not stored in the coverage panel, with what each count counts", async () => {
+    const base = payload({ rows: [withDefinitions()] });
+    stub(() => json({ ...base, coverage: { ...base.coverage, counts: { ...base.coverage.counts, objectCapReachedRows: 1, objectsNotStored: 6 } } }));
+    mount(); await runIt();
+    expect(await screen.findByText(/1 rows whose object definitions are incomplete \(the per-change object cap was reached\)/)).toBeInTheDocument();
+    expect(screen.getByText(/6 objects whose definition at the change was not stored \(the per-change object cap was reached\)/)).toBeInTheDocument();
   });
 });
 

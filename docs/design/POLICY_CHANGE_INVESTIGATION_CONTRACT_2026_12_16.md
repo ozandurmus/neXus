@@ -304,6 +304,8 @@ at the break.
 - On Panorama, object ids are name-derived (`PanoramaPolicyMapper.java:403`), and a deleted IP-named object becomes
   a synthesized literal (`:415-420`). Such refs get `UNRESOLVED_AT_CAPTURE` with no definition.
 
+*Status (2026-12-17): slice 2 part 3 delivered (a revision that has object rows gives each ref of a changed cell `resolution` `DEFINITION_AT_CHANGE` with the stored `definition` (type, `values`, `members`, `protocol`, `ports`) and `definitionStatus` `RECORDED`, `UNRESOLVED` or `CAP_REACHED`; the row carries `objectCoverage` with the reason `OBJECT_CAP_REACHED` and the count not stored; `DEFINITION_NOW` and `GONE_NOW` are not emitted), automated tests only, not real-environment validated.*
+
 ## 8. Masking (field level)
 
 - The investigation response is built by its **own closed projector**, `PolicyChangeInvestigationPrivacy`. It does
@@ -465,6 +467,8 @@ CREATE TABLE policy_rule_history_object (
 - `DEFINITION_AT_CHANGE` replaces `DEFINITION_NOW` for revisions that have rows. Older revisions keep slice 1
   behaviour.
 
+*Status (2026-12-17): slice 2 part 3 delivered (V407: `policy_rule_history_object` as sketched; `fn_policy_history_write_objects` writes the rows outside `fn_policy_history_fields`; the cap is the operator setting `policy_schedule_settings.history_object_cap`, default 200, 1 to 2000, read by the trigger at each capture; the rows of a policy's first capture get no object rows; `CAP_REACHED` markers are bounded at 2000 per revision), automated tests only, not real-environment validated.*
+
 ### 10.4 Layer id and context in capture
 
 `policy_rule_history` gains context columns that are **always** filled, not only when changed: `layer_ref TEXT`
@@ -561,6 +565,8 @@ tests use a DST-observing zone (`Europe/Berlin`); `Europe/Istanbul` has no DST u
 | **1c** screen | Investigation tab beside Policy Changes; scope picker, range + zone, actor picker, rows, coverage panel; standard view for actions (`standard=1`) | `ui2/frontend/src/product-modules/policy/` | vitest: zone/DST input errors shown, UNKNOWN never OK, "+N more", coverage line beside actor filter, tab hidden for non-`security_admin`; `--tsc` |
 | **2** schema | 10.1–10.4 (one or more migrations, reserved numbers) + read model switches to ledger/exact bounds/`DEFINITION_AT_CHANGE` | migrations; `ui2/service`; `ui2/persistence-policy` | `ui2/integration-tests`: `PolicyRuleHistorySchemaTest` extended (ledger row per invocation incl. skip; ambiguous counts; `before_changed_*` on removed and modified; context columns always set; first post-migration capture writes zero rows), `PolicyRuleHistoryObjectSchemaTest` (changed cells only; cap; closed keys), privacy test on the masked projection of definitions |
 | **3** hypothesis view | Section 12 | `ui2/service`, `ui2/frontend` | split/merge HIGH/MEDIUM; non-discriminating ids; competing hypotheses; `any`/negated/fallback `NOT_EVALUABLE`; budget |
+
+**Slice 2 part 3 status (2026-12-17):** delivered (section 10.3: V407, the history object cap setting with screen and CLI, the read model and masking of definitions, the one rendering of them), automated tests only, not real-environment validated.
 
 **Slice 3 status (2026-12-16):** slice 3 delivered: API; the screen renders it in lane G2563; automated tests only, not real-environment validated. Interpretation choices: section 17 item 12.
 

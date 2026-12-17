@@ -84,6 +84,23 @@ public final class PolicyChangeInvestigation {
     /** Text the history trigger writes for a reference its objects map did not resolve (V120 fn_policy_history_fields). */
     public static final String UNRESOLVED_OBJECT = "Unresolved object";
 
+    // ------------------------------------------------------------------ object definitions at change (section 10.3, slice 2 part 3)
+
+    /** A reference of a changed cell resolved from the object row the trigger stored with the revision (V407). */
+    public static final String DEFINITION_AT_CHANGE = "DEFINITION_AT_CHANGE";
+    /** The closed reason of a revision whose changed cells referenced more objects than the cap: the rest are counted, never stored. */
+    public static final String OBJECT_CAP_REACHED = "OBJECT_CAP_REACHED";
+    /** {@code objectCoverage.status} of a row that has object rows: every referenced object stored, or the cap cut the list. */
+    public static final String OBJECTS_RECORDED = "RECORDED";
+    public static final String OBJECTS_INCOMPLETE = "INCOMPLETE";
+    /** {@code definitionStatus} of a reference in a revision that has object rows. */
+    public static final String DEFINITION_RECORDED = "RECORDED";
+    public static final String DEFINITION_UNRESOLVED = "UNRESOLVED";
+    public static final String DEFINITION_CAP_REACHED = "CAP_REACHED";
+    public static final Set<String> DEFINITION_STATUSES = Set.of(DEFINITION_RECORDED, DEFINITION_UNRESOLVED, DEFINITION_CAP_REACHED);
+    /** The closed keys of a stored definition (the V407 CHECK) as the read model returns them; the object's type comes beside them. */
+    public static final List<String> DEFINITION_KEYS = List.of("values", "members", "protocol", "ports", "negated");
+
     // ------------------------------------------------------------------ request (section 3)
 
     /** A refused request: {@code code} is the closed error word of the 400 answer. */

@@ -986,8 +986,21 @@ export interface PolicyInvestigationRequest {
   start: string; end: string; zone: string; policies: readonly string[]; actors: readonly string[];
   vendor?: string; changeType?: string; grade?: string; field?: string; timeStatus?: string; includeInitial?: boolean;
 }
-/** A reference of a cell: the name recorded at capture, with how the name was resolved (slice 1: NAME_AT_CAPTURE or UNRESOLVED_AT_CAPTURE only). */
-export interface InvestigationRef { id?: string | null; name?: string | null; resolution?: string | null }
+/**
+ * The definition of an object at the change (contract section 10.3): the object type and the closed keys only. In the masked projection an
+ * entry the view may not show is the word "Withheld in AIView", and a definition of an object of unknown type is that word as a whole.
+ */
+export interface InvestigationDefinition { type?: string | null; values?: string[]; members?: string[]; protocol?: string[]; ports?: string[]; negated?: boolean }
+/**
+ * A reference of a cell: the name recorded at capture, with how it was resolved: NAME_AT_CAPTURE or UNRESOLVED_AT_CAPTURE, and, for a
+ * revision that has object rows, DEFINITION_AT_CHANGE with the stored `definition`. `definitionStatus` is present only on such a revision:
+ * RECORDED, UNRESOLVED (the snapshot did not carry the definition) or CAP_REACHED (the per-change object cap left it out).
+ */
+export interface InvestigationRef {
+  id?: string | null; name?: string | null; resolution?: string | null; definitionStatus?: string | null; definition?: InvestigationDefinition | string | null;
+}
+/** Whether every object a changed cell referenced was stored for this revision; present only on a revision that has object rows. */
+export interface InvestigationObjectCoverage { status: "RECORDED" | "INCOMPLETE" | string; reason?: string | null; objectsStored?: number; objectsNotStored?: number }
 /** `{negated, refs[]}`, a list, a scalar, or null. */
 export type InvestigationCellValue = { negated?: boolean; refs?: InvestigationRef[] } | readonly unknown[] | string | number | boolean | null;
 export interface InvestigationCell {
@@ -1011,7 +1024,7 @@ export interface InvestigationRow {
   eventWindow?: { after?: string | null; afterLocal?: string | null; notAfter?: string | null; notAfterLocal?: string | null } | null;
   observedAt?: string | null; observedAtLocal?: string | null; lowerBoundBasis?: string | null; fallbackHorizonHours?: number | null; observedAfterRangeEnd?: boolean;
   actor?: string | null; grade?: string | null; actorReason?: string | null; ambiguousCount?: number | null;
-  changedFields?: string[]; contextStatus?: string | null; cells?: InvestigationCell[]; comment?: string | null;
+  changedFields?: string[]; contextStatus?: string | null; cells?: InvestigationCell[]; comment?: string | null; objectCoverage?: InvestigationObjectCoverage | null;
   configurationStatus?: string | null; installationStatus?: string | null; installationAtChange?: string | null; enforcementStatus?: string | null;
   installation?: InvestigationInstallation[];
   sharedRule?: { shared?: boolean; policies?: number } | null;

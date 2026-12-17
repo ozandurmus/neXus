@@ -21,10 +21,12 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRep
  * The policy schedule and hygiene settings (V360, V364 and the snapshot freshness migration): how many days ahead a schedule
  * end counts as "expiring" (1 to 90, default 14), after how many days without a hit a rule counts as "unused" (1 to 3650,
  * default 180), after how many hours a stored policy snapshot counts as "stale" (1 to 168, default 24) and after how many days
- * as "old" (1 to 90, default 7). The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
+ * as "old" (1 to 90, default 7). The fifth, {@code history_object_cap} (1 to 2000, default 200, V407), is how many object rows the policy
+ * history trigger stores per change (contract 2026-12-16 section 10.3); the trigger reads it itself at capture time, so this service
+ * only validates and stores it. The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
  * {@link #snapshotFreshness()}: the stored values cached for 60 seconds against the injected clock, the defaults on any read
  * failure, so a policy read never fails because of these settings. The write side validates the whole body (any subset of the
- * four keys, at least one, and the cross rule that "old" lies after "stale") before anything is stored; the same values are a
+ * five keys, at least one, and the cross rule that "old" lies after "stale") before anything is stored; the same values are a
  * no-op (no write, no audit row). "Expired" (the end has passed, including the 26 hour margin for an unknown time zone) never depends on the horizon.
  */
 @Service
@@ -33,7 +35,7 @@ public class PolicyScheduleSettingsService {
     /** The closed code of the cross rule: the "old" threshold in hours must be greater than the "stale" threshold. */
     public static final String FRESHNESS_ORDER = "POLICY_SCHEDULE_SETTINGS_FRESHNESS_ORDER";
     public static final String KEY = "expiring_horizon_days", UNUSED_KEY = "unused_days";
-    public static final String STALE_KEY = "snapshot_stale_hours", OLD_KEY = "snapshot_old_days";
+    public static final String STALE_KEY = "snapshot_stale_hours", OLD_KEY = "snapshot_old_days", CAP_KEY = "history_object_cap";
     static final Duration CACHE = Duration.ofSeconds(60);
     static final String RANGE_WORDS = "a whole number of days from "
             + PolicyScheduleSettingsRepository.MIN_EXPIRING_HORIZON_DAYS + " to " + PolicyScheduleSettingsRepository.MAX_EXPIRING_HORIZON_DAYS;
@@ -41,6 +43,8 @@ public class PolicyScheduleSettingsService {
             + PolicyScheduleSettingsRepository.MIN_SNAPSHOT_STALE_HOURS + " to " + PolicyScheduleSettingsRepository.MAX_SNAPSHOT_STALE_HOURS;
     static final String OLD_RANGE_WORDS = "a whole number of days from "
             + PolicyScheduleSettingsRepository.MIN_SNAPSHOT_OLD_DAYS + " to " + PolicyScheduleSettingsRepository.MAX_SNAPSHOT_OLD_DAYS;
+    static final String CAP_RANGE_WORDS = "a whole number of objects from "
+            + PolicyScheduleSettingsRepository.MIN_HISTORY_OBJECT_CAP + " to " + PolicyScheduleSettingsRepository.MAX_HISTORY_OBJECT_CAP;
     static final String UNUSED_RANGE_WORDS = "a whole number of days from "
             + PolicyScheduleSettingsRepository.MIN_UNUSED_DAYS + " to " + PolicyScheduleSettingsRepository.MAX_UNUSED_DAYS;
 
@@ -59,6 +63,11 @@ public class PolicyScheduleSettingsService {
     interface Store {
         Settings read();
         Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays);
+        /** With the V407 history object cap; a store that does not know the cap ignores it. */
+        default Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays,
+                Integer historyObjectCap) {
+            return write(actorFingerprint, expiringHorizonDays, unusedDays, snapshotStaleHours, snapshotOldDays);
+        }
     }
 
     private final Store store;
@@ -77,6 +86,9 @@ public class PolicyScheduleSettingsService {
             @Override public Settings read() { return repository.read(); }
             @Override public Settings write(String actor, Integer expiring, Integer unused, Integer stale, Integer old) {
                 return repository.write(actor, expiring, unused, stale, old);
+            }
+            @Override public Settings write(String actor, Integer expiring, Integer unused, Integer stale, Integer old, Integer cap) {
+                return repository.write(actor, expiring, unused, stale, old, cap);
             }
         }, clock);
     }
@@ -163,6 +175,10 @@ public class PolicyScheduleSettingsService {
         body.put("snapshot_old_default_days", PolicyScheduleSettingsRepository.DEFAULT_SNAPSHOT_OLD_DAYS);
         body.put("snapshot_old_min_days", PolicyScheduleSettingsRepository.MIN_SNAPSHOT_OLD_DAYS);
         body.put("snapshot_old_max_days", PolicyScheduleSettingsRepository.MAX_SNAPSHOT_OLD_DAYS);
+        body.put(CAP_KEY, capInRange(stored.historyObjectCap()) ? stored.historyObjectCap() : PolicyScheduleSettingsRepository.DEFAULT_HISTORY_OBJECT_CAP);
+        body.put("history_object_cap_default", PolicyScheduleSettingsRepository.DEFAULT_HISTORY_OBJECT_CAP);
+        body.put("history_object_cap_min", PolicyScheduleSettingsRepository.MIN_HISTORY_OBJECT_CAP);
+        body.put("history_object_cap_max", PolicyScheduleSettingsRepository.MAX_HISTORY_OBJECT_CAP);
         body.put("updated_at", stored.updatedAt() == null ? null : stored.updatedAt().toString());
         body.put("can_write", canWrite);
         return body;
@@ -175,16 +191,17 @@ public class PolicyScheduleSettingsService {
         if (body == null || body.isEmpty()) {
             return refused(400, INVALID, "The body names no setting; send any of {\"" + KEY + "\": N} (" + RANGE_WORDS + "), {\"" + UNUSED_KEY + "\": N} ("
                     + UNUSED_RANGE_WORDS + "), {\"" + STALE_KEY + "\": N} (" + STALE_RANGE_WORDS + ") and {\"" + OLD_KEY + "\": N} ("
-                    + OLD_RANGE_WORDS + ").", List.of(KEY + ", " + UNUSED_KEY + ", " + STALE_KEY + " or " + OLD_KEY + ": at least one is required"));
+                    + OLD_RANGE_WORDS + ") and {\"" + CAP_KEY + "\": N} (" + CAP_RANGE_WORDS + ").",
+                    List.of(KEY + ", " + UNUSED_KEY + ", " + STALE_KEY + ", " + OLD_KEY + " or " + CAP_KEY + ": at least one is required"));
         }
         for (String key : body.keySet()) {
-            if (!Set.of(KEY, UNUSED_KEY, STALE_KEY, OLD_KEY).contains(key)) {
+            if (!Set.of(KEY, UNUSED_KEY, STALE_KEY, OLD_KEY, CAP_KEY).contains(key)) {
                 return refused(400, INVALID, "Nothing was changed: " + key + " is not a policy schedule setting.", List.of(key + ": not a policy schedule setting"));
             }
         }
         // The whole body is validated before anything is stored: one bad key refuses both.
         List<String> problems = new java.util.ArrayList<>();
-        Integer horizon = null, unused = null, stale = null, old = null;
+        Integer horizon = null, unused = null, stale = null, old = null, cap = null;
         if (body.containsKey(KEY)) {
             horizon = whole(body.get(KEY));
             if (horizon == null || !inRange(horizon)) { problems.add(KEY + ": must be " + RANGE_WORDS); horizon = null; }
@@ -200,6 +217,10 @@ public class PolicyScheduleSettingsService {
         if (body.containsKey(OLD_KEY)) {
             old = whole(body.get(OLD_KEY));
             if (old == null || !oldInRange(old)) { problems.add(OLD_KEY + ": must be " + OLD_RANGE_WORDS); old = null; }
+        }
+        if (body.containsKey(CAP_KEY)) {
+            cap = whole(body.get(CAP_KEY));
+            if (cap == null || !capInRange(cap)) { problems.add(CAP_KEY + ": must be " + CAP_RANGE_WORDS); cap = null; }
         }
         if (!problems.isEmpty()) {
             return refused(400, INVALID, "Nothing was changed: " + String.join("; ", problems) + ".", problems);
@@ -222,10 +243,11 @@ public class PolicyScheduleSettingsService {
                 && (horizon == null || current.expiringHorizonDays() == horizon)
                 && (unused == null || current.unusedDays() == unused)
                 && (stale == null || current.snapshotStaleHours() == stale)
-                && (old == null || current.snapshotOldDays() == old)) {
+                && (old == null || current.snapshotOldDays() == old)
+                && (cap == null || current.historyObjectCap() == cap)) {
             return new Result(view(current, true), null);
         }
-        Settings stored = store.write(actorFingerprint, horizon, unused, stale, old);
+        Settings stored = store.write(actorFingerprint, horizon, unused, stale, old, cap);
         cached = null;
         return new Result(view(stored, true), null);
     }
@@ -256,6 +278,10 @@ public class PolicyScheduleSettingsService {
 
     private static boolean staleInRange(int hours) {
         return hours >= PolicyScheduleSettingsRepository.MIN_SNAPSHOT_STALE_HOURS && hours <= PolicyScheduleSettingsRepository.MAX_SNAPSHOT_STALE_HOURS;
+    }
+
+    private static boolean capInRange(int objects) {
+        return objects >= PolicyScheduleSettingsRepository.MIN_HISTORY_OBJECT_CAP && objects <= PolicyScheduleSettingsRepository.MAX_HISTORY_OBJECT_CAP;
     }
 
     private static boolean oldInRange(int days) {

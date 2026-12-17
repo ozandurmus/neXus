@@ -729,6 +729,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_change_investigation__s2c_object_definitions",
+      "category": "policy",
+      "title": "Policy Change Investigation slice 2 part 3: object definitions at change time (V407, cap setting, read model, masking, rendering)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md",
+      "note": ""
     }
   ]
 }

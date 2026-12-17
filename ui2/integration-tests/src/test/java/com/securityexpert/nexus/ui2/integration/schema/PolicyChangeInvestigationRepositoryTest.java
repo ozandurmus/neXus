@@ -75,6 +75,34 @@ class PolicyChangeInvestigationRepositoryTest {
         return new PolicyChangeRepository(new JooqTransactionBoundary(DSL.using(db, SQLDialect.POSTGRES)));
     }
 
+    @Test void theObjectRowsOfRevisionsAreReadInOrderInBatchesAndARevisionWithoutRowsIsAbsent() throws Exception {
+        long first, second;
+        try (Connection admin = fixture.migrateConnection(); var sql = admin.createStatement()) {
+            try (var ids = sql.executeQuery("select revision_id from policy_rule_history where policy_id = 'p1' order by revision_id limit 2")) {
+                ids.next(); first = ids.getLong(1); ids.next(); second = ids.getLong(1);
+            }
+            sql.execute("insert into policy_rule_history_object(revision_id, side, object_id, object_type, definition, resolution) values "
+                + "(" + first + ", 'before', 'obj-2', 'address', '{\"values\":[\"ip-netmask: 192.0.2.0/24\"]}', 'RESOLVED'), "
+                + "(" + first + ", 'after', 'obj-1', null, '{}', 'UNRESOLVED'), "
+                + "(" + first + ", 'after', 'obj-0', null, '{}', 'CAP_REACHED')");
+        }
+        List<Long> asked = new java.util.ArrayList<>(List.of(first, second));
+        for (long extra = 900_000_000L; extra < 900_000_000L + 1200; extra++) asked.add(extra);   // more than one read batch of revisions with no row
+        try (Connection db = fixture.appConnection()) {
+            var read = repository(db).objects(asked);
+            assertEquals(java.util.Set.of(first), read.keySet(), "a revision without object rows is absent");
+            var rows = read.get(first);
+            assertEquals(List.of("after|obj-0|CAP_REACHED", "after|obj-1|UNRESOLVED", "before|obj-2|RESOLVED"),
+                rows.stream().map(r -> r.side() + "|" + r.objectId() + "|" + r.resolution()).toList(), "ordered by side and object id");
+            assertNull(rows.get(0).objectType());
+            assertEquals("{}", rows.get(1).definition());
+            assertEquals("address", rows.get(2).objectType());
+            assertTrue(rows.get(2).definition().contains("ip-netmask: 192.0.2.0/24"));
+            assertEquals(first, rows.get(2).revision());
+            assertTrue(repository(db).objects(List.of()).isEmpty());
+        }
+    }
+
     @Test void theCandidateWindowIsHalfOpenWithTheFirstBatchAfterTheEnd() throws Exception {
         try (Connection db = fixture.appConnection()) {
             var read = repository(db).investigationRows("p1", START, END, HORIZON, false, 100);

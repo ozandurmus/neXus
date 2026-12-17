@@ -2,7 +2,7 @@
  * Policy schedule settings client (Administration > Policy schedules; `GET/PUT /api/v2/policy/schedule-settings`; CLI
  * `policy-schedule-settings` / `policy-schedule-settings-set`): how many days ahead a schedule end counts as "expiring",
  * after how many days without a hit a rule counts as "unused", and after how many hours / days a stored policy snapshot counts as
- * "stale" / "old". Kept out of adminApi.ts on purpose; the screens that print the
+ * "stale" / "old", and how many object definitions the policy history stores per change. Kept out of adminApi.ts on purpose; the screens that print the
  * expiring number read it from the answer they were given ({@link expiringHorizonDays}), never from a constant of their own,
  * and the Policy screen reads the unused threshold and the snapshot freshness thresholds once, in one request, through the
  * policy schedule settings read hook.
@@ -19,6 +19,9 @@ export const DEFAULT_SNAPSHOT_OLD_DAYS = 7;
 /** Engineering ranges the service enforces (hours 1 to 168, days 1 to 90). */
 export const SNAPSHOT_STALE_HOURS_RANGE = { min: 1, max: 168 } as const;
 export const SNAPSHOT_OLD_DAYS_RANGE = { min: 1, max: 90 } as const;
+/** The history object cap (V407): objects stored per change before the rest are marked as not stored; default 200, range 1 to 2000. */
+export const DEFAULT_HISTORY_OBJECT_CAP = 200;
+export const HISTORY_OBJECT_CAP_RANGE = { min: 1, max: 2000 } as const;
 /** The collection schedule the two thresholds are chosen against (Administration caption). */
 export const COLLECTION_SCHEDULE_WORDS = "Policies are refreshed every 6 hours (00, 06, 12 and 18 GMT+3) and collected in full daily at 00:00 GMT+3.";
 
@@ -46,6 +49,11 @@ export interface PolicyScheduleSettingsView {
   snapshot_old_default_days: number;
   snapshot_old_min_days: number;
   snapshot_old_max_days: number;
+  /** How many object definitions the policy history stores per change (1 to 2000, default 200); the rest are marked as not stored. Absent from an older server. */
+  history_object_cap?: number;
+  history_object_cap_default?: number;
+  history_object_cap_min?: number;
+  history_object_cap_max?: number;
   updated_at: string | null;
   /** The caller's own write permission, decided by the server. */
   can_write: boolean;
@@ -55,8 +63,10 @@ export const POLICY_SCHEDULE_SETTINGS_PATH = "/api/v2/policy/schedule-settings";
 
 export const getPolicyScheduleSettings = () => call<PolicyScheduleSettingsView>(POLICY_SCHEDULE_SETTINGS_PATH, "GET");
 
-/** Any subset of the four keys; a key that is absent is left as it is. */
-export interface PolicyScheduleSettingsChange { expiring_horizon_days?: number; unused_days?: number; snapshot_stale_hours?: number; snapshot_old_days?: number }
+/** Any subset of the five keys; a key that is absent is left as it is. */
+export interface PolicyScheduleSettingsChange {
+  expiring_horizon_days?: number; unused_days?: number; snapshot_stale_hours?: number; snapshot_old_days?: number; history_object_cap?: number;
+}
 
 /** The cross rule of the two freshness thresholds: old (days x 24) is greater than stale (hours). */
 export const freshnessOrderHolds = (staleHours: number, oldDays: number) => oldDays * 24 > staleHours;

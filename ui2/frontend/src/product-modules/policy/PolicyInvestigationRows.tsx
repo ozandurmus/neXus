@@ -7,7 +7,7 @@ import { relativeAge } from "../../ui-kit/time";
 import { reasonWording } from "./changeProvenance";
 import { ruleLabel } from "./ruleLabel";
 import {
-  BOUND_WORDS, MOVED_WORDS, cellLabel, cellText, contextWord, diffLinesOfCells, evaluationWord, gradeWord, timeStatusWord, unchangedCells, zonedStamp,
+  BOUND_WORDS, MOVED_WORDS, cellLabel, cellText, contextWord, definitionLinesOfCells, diffLinesOfCells, evaluationWord, gradeWord, objectCoverageText, timeStatusWord, unchangedCells, zonedStamp,
 } from "./policyChangeInvestigationModel";
 
 const columns = ["Time", "Policy · targets", "Rule", "Change", "Actor", "Before / after", "Status"];
@@ -62,12 +62,21 @@ function ActorCell({ row, canSeeCandidates }: { row: InvestigationRow; canSeeCan
 function CellsCell({ row }: { row: InvestigationRow }) {
   const lines = diffLinesOfCells(row.cells);
   const rest = unchangedCells(row);
+  const definitions = definitionLinesOfCells(row.cells);
+  const objectCoverage = objectCoverageText(row.objectCoverage);
   return <Box>
     {row.beforeState === "NOT_CAPTURED" && <Typography variant="caption" display="block">Before: not captured (initial capture)</Typography>}
     {row.afterState === "RULE_ABSENT" && <Typography variant="caption" display="block">After: rule absent</Typography>}
     {row.changeType === "added" && row.beforeState === "RULE_ABSENT" && <Typography variant="caption" display="block">Before: rule absent</Typography>}
     {lines.length > 0 ? <RuleDiff lines={lines} readable /> : <Typography variant="body2">No changed cell is recorded for this revision.</Typography>}
     {row.netOfEdits && <Typography variant="caption" display="block">Net of all edits since the previous baseline.</Typography>}
+    {definitions.length > 0 && <Box component="ul" aria-label="Object definitions at change" sx={{ m: 0, mt: 0.5, pl: 2 }}>
+      {definitions.map((line, index) => <li key={`${line.cell}:${line.side}:${index}`}>
+        <Typography variant="caption" component="span" data-definition-status={line.status}>
+          {cellLabel(line.cell)} ({line.side}) {line.name}: {line.text}</Typography>
+      </li>)}
+    </Box>}
+    {objectCoverage && <Typography variant="caption" display="block" data-object-coverage={row.objectCoverage?.status ?? "UNKNOWN"}>{objectCoverage}</Typography>}
     {rest.length > 0 && <Box component="ul" aria-label="Unchanged cells" sx={{ m: 0, mt: 0.5, pl: 2 }}>
       {rest.map(cell => <li key={cell.cell}>
         <Typography variant="caption" component="span" data-cell-status={cell.fieldStatus}>
