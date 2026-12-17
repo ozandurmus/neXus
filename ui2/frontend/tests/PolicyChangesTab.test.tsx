@@ -170,6 +170,22 @@ it("shows a resolved administrator, and an AMBIGUOUS change offers its candidate
   expect(await screen.findByText("Candidates: admin-b, admin-c")).toBeInTheDocument();
   expect(calls.filter(url => url.includes("/actor-candidates?revision=2"))).toHaveLength(1);
 });
+it("a removed Check Point rule and an ASA or FortiGate row state their real reason, never OK and never an empty cell (f4)", async () => {
+  const base = page.rows[0];
+  const reasons: PolicyChangesPage = { ...page, rows: [
+    { ...base, revision: "4", ruleId: "r4", number: 4, name: "RULE-DELTA-04", changeType: "removed", changedBy: "UNKNOWN (observed by collection)",
+      attributionState: "UNKNOWN", actorReason: "REMOVED_RULE_NO_VENDOR_STAMP", actorName: null },
+    { ...base, revision: "3", ruleId: "r3", number: 3, name: "RULE-ECHO-05", changedBy: "UNKNOWN (observed by collection)",
+      attributionState: "UNSUPPORTED", actorReason: "VENDOR_RECORDS_NO_RULE_AUTHOR", actorName: null },
+  ] };
+  vi.stubGlobal("fetch", vi.fn(async () => response(reasons)));
+  mount();
+  expect(await screen.findByText("The vendor stamps the modifier on the rule; a removed rule carries none.")).toBeInTheDocument();
+  expect(screen.getByText("This platform's configuration carries no per-rule author.")).toBeInTheDocument();
+  const states = Array.from(document.querySelectorAll("[data-actor-state]")).map(node => node.getAttribute("data-actor-state"));
+  expect(states).toEqual(["UNKNOWN", "UNSUPPORTED"]);
+  expect(Array.from(document.querySelectorAll("[data-actor-badge]")).map(node => node.textContent)).toEqual(["UNKNOWN", "UNSUPPORTED"]);
+});
 it("says the candidates are withheld when the masked persona is refused", async () => {
   const base = page.rows[0];
   const ambiguous: PolicyChangesPage = { ...page, rows: [{ ...base, revision: "2", changedBy: "AMBIGUOUS (2 administrators before the commit)", actorState: "AMBIGUOUS", actorCandidates: 2 }] };
