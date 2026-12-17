@@ -52,6 +52,8 @@ public class PolicyChangeInvestigationService {
     private final TopologyNamePseudonymizer names;
     private final SubnetPreservingIpMasker ips;
     private final byte[] hmacKey;
+    /** Reads the P1 installation state and the enrolment of the run's targets (s1d); absent in a service built without it. */
+    private volatile PolicyChangeInvestigationInstallation installation;
 
     @org.springframework.beans.factory.annotation.Autowired
     public PolicyChangeInvestigationService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names,
@@ -66,6 +68,9 @@ public class PolicyChangeInvestigationService {
         this.history = history; this.actors = actors; this.access = access; this.mapper = mapper; this.names = names; this.ips = ips;
         this.hmacKey = hmacKey.clone();
     }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setInstallation(PolicyChangeInvestigationInstallation installation) { this.installation = installation; }
 
     /** The built run: the raw body and how many rows it lists (the access row's {@code row_count}). */
     public record Result(Request request, Map<String, Object> body, List<Map<String, Object>> rows) {}
@@ -201,6 +206,7 @@ public class PolicyChangeInvestigationService {
         if (!selected.isEmpty()) body.put("coverageLine", coverageLine(scoped, selected));
         body.put("coverage", coveragePanel(request, coverage, policyFacts, flagged, chainsUsed, listed.isEmpty()));
         body.put("hypotheses", hypotheses);
+        if (installation != null) body.put("installationAsOf", installation.applyNow(listed, policyFacts).toString());
         return new Result(request, body, listed);
     }
 

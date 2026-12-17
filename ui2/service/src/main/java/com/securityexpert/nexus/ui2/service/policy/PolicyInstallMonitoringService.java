@@ -146,6 +146,8 @@ public final class PolicyInstallMonitoringService {
     private final ObjectMapper mapper;
     private final TopologyNamePseudonymizer names;
     private final Supplier<StoredEvidence> evidenceSupplier;
+    /** The evidence of the given packages only (a database read scoped to them); the test constructor ignores the scope. */
+    private final java.util.function.Function<Set<String>, StoredEvidence> scopedEvidence;
     private volatile DevicePolicyInstallRepository installRepository;
     private volatile DeviceRepository devices;
     private volatile PolicyFirewallNames firewalls;
@@ -162,6 +164,7 @@ public final class PolicyInstallMonitoringService {
         this.installRepository = new JooqDevicePolicyInstallRepository(transactions);
         this.names = Objects.requireNonNull(names, "names");
         this.evidenceSupplier = this::loadFromDatabase;
+        this.scopedEvidence = this::load;
     }
 
     /** Package-private / test constructor with an explicit evidence supplier. */
@@ -172,6 +175,7 @@ public final class PolicyInstallMonitoringService {
         this.installRepository = DevicePolicyInstallRepository.NONE;
         this.names = Objects.requireNonNull(names, "names");
         this.evidenceSupplier = Objects.requireNonNull(evidenceSupplier, "evidenceSupplier");
+        this.scopedEvidence = packages -> evidenceSupplier.get();
     }
 
     @Autowired(required = false)
@@ -401,6 +405,21 @@ public final class PolicyInstallMonitoringService {
         response.put("contract_ref", CONTRACT_REF);
         response.put("rows", paged);
         return Collections.unmodifiableMap(response);
+    }
+
+    /**
+     * Read-only, additive: the derived rows (the very rows {@link #status} builds, raw and unmasked, so {@code device_id} and
+     * {@code context} are the stored ones) of the given policy packages only, for a caller that needs the state of a few
+     * packages now (the Policy Change Investigation). One evidence read per call, scoped to those packages: no per-row or
+     * per-device read, and no Cisco ASA or FortiGate read. A package that is not stored simply has no row.
+     */
+    public List<Map<String, Object>> rowsForPackages(Set<String> packageIds) {
+        StoredEvidence all = scopedEvidence.apply(Set.copyOf(packageIds));
+        List<PolicySnapshot.Metadata> snapshots = (all.snapshots() == null ? List.<PolicySnapshot.Metadata>of() : all.snapshots()).stream()
+                .filter(m -> packageIds.contains(m.id())).toList();
+        StoredEvidence narrowed = new StoredEvidence(snapshots, all.cpDomainGateways(), all.packageLastChangeAt(), all.deviceInstalls(),
+                List.of(), List.of());
+        return buildRows(narrowed, false);
     }
 
     private static boolean matchesSearch(Map<String, Object> row, String needle) {
@@ -787,10 +806,18 @@ public final class PolicyInstallMonitoringService {
     }
 
     private StoredEvidence loadFromDatabase() {
+        return load(null);
+    }
+
+    /** {@code onlyPackages == null}: everything the P1 screen shows; otherwise the Check Point / Palo Alto packages named only. */
+    private StoredEvidence load(Set<String> onlyPackages) {
         List<PolicySnapshot.Metadata> snapshots = new ArrayList<>();
         for (String json : snapshotRepository.catalog()) {
             try {
-                snapshots.add(mapper.readValue(json, PolicySnapshot.Metadata.class));
+                PolicySnapshot.Metadata parsed = mapper.readValue(json, PolicySnapshot.Metadata.class);
+                if (onlyPackages == null || onlyPackages.contains(parsed.id())) {
+                    snapshots.add(parsed);
+                }
             } catch (IOException ignored) {
             }
         }
@@ -842,7 +869,7 @@ public final class PolicyInstallMonitoringService {
                 }
             });
 
-            List<AsaInput> asaGateways = dsl.fetch("""
+            List<AsaInput> asaGateways = onlyPackages != null ? List.of() : dsl.fetch("""
                     select d.device_id::text as device_id,
                            coalesce(nullif(d.observed_hostname, ''), d.device_id::text) as hostname,
                            b.created_at as backup_created_at,
@@ -871,7 +898,7 @@ public final class PolicyInstallMonitoringService {
                     toInstant(r.get("latest_changed_at"))
             ));
 
-            List<FortiGateInput> fortinetDevices = dsl.fetch("""
+            List<FortiGateInput> fortinetDevices = onlyPackages != null ? List.of() : dsl.fetch("""
                     select d.device_id::text as device_id,
                            coalesce(nullif(d.observed_hostname, ''), d.device_id::text) as hostname,
                            d.role,

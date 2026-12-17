@@ -996,6 +996,11 @@ export interface InvestigationCell {
   contextStatus?: string | null; beforeAlt?: InvestigationCellValue | undefined; afterAlt?: InvestigationCellValue | undefined;
 }
 export interface InvestigationTarget { deviceId?: string | null; label?: string | null; enrolled?: boolean | "UNKNOWN" | null }
+/** One target gateway and virtual context: the P1 monitoring state now (`atChange` is always UNKNOWN) and the disclosure sentence. */
+export interface InvestigationInstallation {
+  deviceId?: string | null; label?: string | null; context?: string | null; enrolled?: boolean | "UNKNOWN" | null;
+  state?: string | null; atChange?: string | null; basis?: string | null; disclosure?: string | null;
+}
 export interface InvestigationRow {
   revisionId: string; policyId: string; policyName?: string | null; sourceId?: string | null; sourceName?: string | null; containerId?: string | null; containerName?: string | null;
   vendor?: string | null; targets?: InvestigationTarget[]; ruleKey?: string | null; identityFallback?: boolean; ruleId?: string | null; ruleName?: string | null;
@@ -1008,6 +1013,7 @@ export interface InvestigationRow {
   actor?: string | null; grade?: string | null; actorReason?: string | null; ambiguousCount?: number | null;
   changedFields?: string[]; contextStatus?: string | null; cells?: InvestigationCell[]; comment?: string | null;
   configurationStatus?: string | null; installationStatus?: string | null; installationAtChange?: string | null; enforcementStatus?: string | null;
+  installation?: InvestigationInstallation[];
   sharedRule?: { shared?: boolean; policies?: number } | null;
 }
 export interface InvestigationCoveragePolicy {
@@ -1037,6 +1043,8 @@ export interface PolicyInvestigationResponse {
   coverage: { completeness: string; statement: string; policies: InvestigationCoveragePolicy[]; counts?: Record<string, number>; budget?: Record<string, number> };
   /** Present only when the server evaluated related changes (contract section 12); absence is not an error. */
   hypotheses?: InvestigationHypotheses;
+  /** When the installation state of the rows was read (the evaluation time of the run), not when the changes happened. */
+  installationAsOf?: string | null;
 }
 
 /** The query string of the run and of its CSV twin: `policy` and `actor` repeat, the closed filters are sent only when set. */
