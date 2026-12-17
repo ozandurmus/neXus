@@ -12,4 +12,13 @@ public final class PseudonymRegistryExhaustedException extends IllegalStateExcep
     public PseudonymRegistryExhaustedException(String kind) {
         super(CODE + ": no free pseudonym candidate for kind " + kind);
     }
+
+    /**
+     * Same refusal with two counts that tell an empty or short list (offered 0..few) from a full one (offered equals
+     * held by other raw keys, as for a prefix whose whole name space is in use). Numbers only: no raw key, no candidate.
+     */
+    public PseudonymRegistryExhaustedException(String kind, int offered, int heldByOthers) {
+        super(CODE + ": no free pseudonym candidate for kind " + kind
+                + " (candidates offered " + offered + ", held by other raw keys " + heldByOthers + ")");
+    }
 }

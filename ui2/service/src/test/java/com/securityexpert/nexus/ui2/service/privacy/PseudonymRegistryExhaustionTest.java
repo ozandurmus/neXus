@@ -46,4 +46,20 @@ class PseudonymRegistryExhaustionTest {
                 () -> registry.claim(KIND, "rawkey-one", List.of()));
         assertTrue(refused.getMessage().startsWith(PseudonymRegistryExhaustedException.CODE));
     }
+
+    @Test
+    void theRefusalNamesTheCountsThatTellAFullNameSpaceFromAShortList() {
+        PseudonymRegistry registry = PseudonymRegistry.inMemory();
+        List<String> space = List.of("FW-ALPHA-01", "FW-BRAVO-02", "FW-CHARLIE-03");
+        for (int i = 0; i < space.size(); i++) registry.claim(KIND, "rawkey-" + i, space);
+
+        var full = assertThrows(PseudonymRegistryExhaustedException.class, () -> registry.claim(KIND, "rawkey-late", space));
+        assertTrue(full.getMessage().contains("candidates offered 3, held by other raw keys 3"));
+        var empty = assertThrows(PseudonymRegistryExhaustedException.class, () -> registry.claim(KIND, "rawkey-empty", List.of()));
+        assertTrue(empty.getMessage().contains("candidates offered 0"));
+        for (var refused : List.of(full, empty)) {
+            assertFalse(refused.getMessage().contains("rawkey"));
+            assertFalse(refused.getMessage().contains("FW-"));
+        }
+    }
 }
