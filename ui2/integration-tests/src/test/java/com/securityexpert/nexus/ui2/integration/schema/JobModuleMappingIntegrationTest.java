@@ -74,6 +74,7 @@ class JobModuleMappingIntegrationTest {
                     PathValidation.CAPABILITY, StaticRoutePreview.CAPABILITY, CpSupportBundle.CAPABILITY, PanSupportBundle.CAPABILITY,
                     AsaSupportBundle.CAPABILITY, FgtSupportBundle.CAPABILITY,
                     com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
+                    com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY,
                     com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
                     com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY),
             "configuration", List.of(ConfigurationCapabilityIds.CP_CONFIGURATION_COLLECT, ConfigurationCapabilityIds.PAN_CONFIGURATION_COLLECT,

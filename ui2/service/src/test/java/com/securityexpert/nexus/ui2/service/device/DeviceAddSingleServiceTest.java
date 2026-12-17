@@ -107,7 +107,7 @@ class DeviceAddSingleServiceTest {
         @Override
         public String registerDraft(DeviceDraft draft, String actorFingerprint, String actionId) {
             registered.add(draft);
-            byId.put(draft.deviceId(), new DeviceRecord(draft.deviceId(), "gateway", draft.vendorHint(),
+            byId.put(draft.deviceId(), new DeviceRecord(draft.deviceId(), draft.role(), draft.vendorHint(),
                     draft.registrationSource(), Instant.now(), draft.isTestTarget(), DeviceEnrollmentState.DRAFT,
                     false, draft.credentialReferenceId()));
             return draft.deviceId();
@@ -302,6 +302,40 @@ class DeviceAddSingleServiceTest {
                     assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
                             service.addSingle(ACTOR, role, "198.51.100.26", "f5_bigip", CREDENTIAL_REF)).reasonCode(),
                     "an F5 unit is a data-path load balancer: role gateway only");
+        }
+    }
+
+    @Test
+    void ciscoApicIsRegisteredDraftOverHttpsAsAManagementServerWithNoConfirmJob() {
+        // PO 2026-12-17: vendor token cisco_apic, read-only over the APIC REST API, api_password credential by reference. No APIC
+        // confirm exists, so the controller stays DRAFT and no job is admitted (EC-J1), exactly like cisco_nxos; nothing is contacted.
+        FakeDeviceRepository devices = new FakeDeviceRepository();
+        DeviceRegistrationService registrationService =
+                new DeviceRegistrationService(devices, new FakeCredentialReferenceRepository());
+        InMemoryJobAdmissionRepository jobs = new InMemoryJobAdmissionRepository();
+        JobAdmissionService jobAdmissionService = new JobAdmissionService(confirmCapabilityRegistry(), readPortOver(devices), jobs);
+        DeviceAddSingleService service =
+                new DeviceAddSingleService(new DirectTransactionBoundary(), registrationService, jobAdmissionService, devices);
+
+        DeviceAddSingleService.Outcome outcome =
+                service.addSingle(ACTOR, "management_server", "198.51.100.40", "cisco_apic", CREDENTIAL_REF);
+
+        DeviceAddSingleService.Outcome.Admitted admitted = assertInstanceOf(DeviceAddSingleService.Outcome.Admitted.class, outcome);
+        assertEquals(null, admitted.jobId(), "no confirm job for APIC yet");
+        assertEquals(1, devices.registered.size());
+        assertEquals("https", devices.registered.get(0).transportKind());
+        assertEquals("cisco_apic", devices.registered.get(0).vendorHint());
+        assertEquals("management_server", devices.registered.get(0).role());
+        assertEquals(CREDENTIAL_REF, devices.registered.get(0).credentialReferenceId());
+        assertTrue(jobs.jobsByIdempotencyKey.isEmpty(), "nothing admitted against the DRAFT device");
+        assertEquals(DeviceAddSingleService.REASON_CONFIRM_NOT_AVAILABLE,
+                assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                        service.retryConfirm(admitted.deviceId(), ACTOR)).reasonCode());
+        for (String role : new String[] {"gateway", "appliance"}) {
+            assertEquals(DeviceRegistrationService.REASON_VENDOR_HINT_INVALID,
+                    assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                            service.addSingle(ACTOR, role, "198.51.100.41", "cisco_apic", CREDENTIAL_REF)).reasonCode(),
+                    "an APIC is a fabric controller: role management_server only");
         }
     }
 

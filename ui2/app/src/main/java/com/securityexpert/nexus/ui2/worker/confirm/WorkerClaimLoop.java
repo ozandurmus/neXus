@@ -60,6 +60,7 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.supportbundle.FgtSupportBundle.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.systemlog.CpSpikeLayoutReview.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY,
@@ -266,6 +267,12 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor executor) {
         this.nexusCommandMeasurementExecutor=executor; return this;
     }
+    private com.securityexpert.nexus.ui2.worker.diagnostic.ApicCommandMeasurementJobExecutor apicCommandMeasurementExecutor;
+    /** Cisco ACI APIC read-only request measurement (PO 2026-12-17, V410): every row off until the server setting names it. */
+    public WorkerClaimLoop withApicCommandMeasurement(
+            com.securityexpert.nexus.ui2.worker.diagnostic.ApicCommandMeasurementJobExecutor executor) {
+        this.apicCommandMeasurementExecutor=executor; return this;
+    }
     private com.securityexpert.nexus.ui2.worker.diagnostic.CpSpikeLayoutReviewJobExecutor cpSpikeLayoutReviewExecutor;
     /** The one-off Spike Detective layout review (contract section 8.3; PO approval 2026-10-19). */
     private com.securityexpert.nexus.ui2.worker.backup.CredentialCanaryJobExecutor credentialCanaryExecutor;
@@ -445,6 +452,7 @@ public final class WorkerClaimLoop {
             || capability.equals(com.securityexpert.nexus.ui2.jobs.supportbundle.FgtSupportBundle.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.systemlog.CpSpikeLayoutReview.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.CAPABILITY)
+            || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY)
@@ -831,6 +839,16 @@ public final class WorkerClaimLoop {
                 } else {
                     nexusCommandMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
                         hostOf(endpoint.addressRef()),portOf(endpoint.addressRef()),device.credentialReferenceId());
+                }
+                return true;
+            }
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY.equals(job.capabilityId())) {
+                if (apicCommandMeasurementExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(),claimed.leaseEpoch(),com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                        com.securityexpert.nexus.ui2.jobs.JobState.REJECTED,"system:worker","apic_measurement_claim_check","EXECUTOR_UNAVAILABLE");
+                } else {
+                    apicCommandMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
+                        hostOf(endpoint.addressRef()),httpsPortOf(endpoint.addressRef()),device.credentialReferenceId());
                 }
                 return true;
             }
