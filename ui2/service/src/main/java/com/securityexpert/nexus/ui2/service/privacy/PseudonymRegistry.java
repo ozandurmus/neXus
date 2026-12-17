@@ -27,7 +27,7 @@ public interface PseudonymRegistry {
                     return candidate;
                 }
             }
-            throw new PseudonymRegistryExhaustedException(kind);
+            throw new PseudonymRegistryExhaustedException(kind, candidates.size(), candidates.size());
         }
         };
     }

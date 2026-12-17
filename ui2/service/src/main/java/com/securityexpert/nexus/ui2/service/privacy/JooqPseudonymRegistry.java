@@ -47,7 +47,7 @@ public final class JooqPseudonymRegistry implements PseudonymRegistry {
      * instability). {@code held} false means the candidates are exhausted: nothing is stored and {@code claim} throws
      * {@link PseudonymRegistryExhaustedException} (it never returns a candidate another raw key holds).
      */
-    private record Outcome(String pseudonym, boolean held, List<String> takenByOthers) {}
+    private record Outcome(String pseudonym, boolean held, List<String> takenByOthers, int skippedAsTaken) {}
 
     @Override
     public String claim(String kind, String rawKey, List<String> candidates) {
@@ -60,28 +60,35 @@ public final class JooqPseudonymRegistry implements PseudonymRegistry {
         Outcome outcome = transactionBoundary.inTransaction(dsl -> {
             var existing = dsl.fetchOptional("select pseudonym from pseudonym_registry where kind = {0} and raw_key = {1}", kind, rawKey);
             if (existing.isPresent()) {
-                return new Outcome(existing.get().get(0, String.class), true, List.of());
+                return new Outcome(existing.get().get(0, String.class), true, List.of(), 0);
             }
             List<String> takenByOthers = new java.util.ArrayList<>();
+            int skippedAsTaken = 0;
             for (String candidate : candidates) {
                 String candidateKey = kind + "|" + candidate;
-                if (taken.contains(candidateKey)) continue;
+                if (taken.contains(candidateKey)) {
+                    skippedAsTaken++;
+                    continue;
+                }
                 int inserted = dsl.execute("insert into pseudonym_registry(kind, raw_key, pseudonym) values ({0}, {1}, {2}) "
                         + "on conflict do nothing", kind, rawKey, candidate);
                 if (inserted == 1) {
-                    return new Outcome(candidate, true, takenByOthers);
+                    return new Outcome(candidate, true, takenByOthers, skippedAsTaken);
                 }
                 var raced = dsl.fetchOptional("select pseudonym from pseudonym_registry where kind = {0} and raw_key = {1}", kind, rawKey);
                 if (raced.isPresent()) {
                     // The conflict was on the raw key (another instance claimed it first): the candidate may still be free.
-                    return new Outcome(raced.get().get(0, String.class), true, takenByOthers);
+                    return new Outcome(raced.get().get(0, String.class), true, takenByOthers, skippedAsTaken);
                 }
                 takenByOthers.add(candidate);
             }
-            return new Outcome(null, false, takenByOthers);
+            return new Outcome(null, false, takenByOthers, skippedAsTaken);
         });
         for (String candidate : outcome.takenByOthers()) taken.add(kind + "|" + candidate);
-        if (!outcome.held()) throw new PseudonymRegistryExhaustedException(kind);
+        if (!outcome.held()) {
+            throw new PseudonymRegistryExhaustedException(kind, candidates.size(),
+                    outcome.skippedAsTaken() + outcome.takenByOthers().size());
+        }
         taken.add(kind + "|" + outcome.pseudonym());
         byRaw.put(rawCacheKey, outcome.pseudonym());
         return outcome.pseudonym();
