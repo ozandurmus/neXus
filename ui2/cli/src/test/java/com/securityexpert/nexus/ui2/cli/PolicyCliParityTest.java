@@ -51,6 +51,7 @@ class PolicyCliParityTest {
         table.put("GET /policies/{id}/insights.csv", new String[] {"policy-insights-csv", POLICY});
         table.put("GET /policies/{id}/insight", new String[] {"policy-insight", POLICY, INSIGHT});
         table.put("GET /policies/{id}/insight-counts", new String[] {"policy-insight-counts", POLICY});
+        table.put("GET /insight-fleet", new String[] {"policy-insight-fleet"});
         table.put("GET /policies/{id}/proposal", new String[] {"policy-proposal", POLICY});
         table.put("POST /policies/{id}/proposals/preview", new String[] {"policy-proposal-preview", POLICY});
         table.put("GET /policies/{id}/rules", new String[] {"policy-rule", POLICY, "RULE-1"});
@@ -157,7 +158,7 @@ class PolicyCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(26, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
+        assertEquals(27, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no PolicyCli command in this test's mapping table");
@@ -213,6 +214,9 @@ class PolicyCliParityTest {
             assertEquals("grade=G", one(cli, seen, "policy-insights-csv", POLICY, "-", "G").query());
             assertEquals("insightId=" + INSIGHT, one(cli, seen, "policy-insight", POLICY, INSIGHT).query());
             assertEquals("insightId=" + INSIGHT + "&days=14", one(cli, seen, "policy-insight", POLICY, INSIGHT, "14").query());
+            assertNull(one(cli, seen, "policy-insight-fleet").query());
+            assertEquals("queue=shadowed&page=2&pageSize=200", one(cli, seen, "policy-insight-fleet", "shadowed", "2", "200").query());
+            assertEquals("pageSize=25", one(cli, seen, "policy-insight-fleet", "-", "-", "25").query());
             assertNull(one(cli, seen, "policy-proposal", POLICY).query());
             assertEquals("days=30", one(cli, seen, "policy-proposal", POLICY, "30").query());
             assertNull(one(cli, seen, "policy-proposal", POLICY, "-").query());

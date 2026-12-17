@@ -1009,15 +1009,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_p3__s5_fleet_insights_overview",
-      "category": "engineering",
-      "title": "Policy Insights S5: after S4: queue counts per package, sorted, deep link into the package tab",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "path_analysis_phase_b__p1_tufin_oracle_access",
       "category": "UI 2.0 (Java product line)",
       "title": "Path P1: Tufin oracle access (security review, exact-request gate)",

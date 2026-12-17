@@ -98,6 +98,28 @@ public final class PolicyController {
         return reader.read(id, cursor, limit).<ResponseEntity<?>>map(PolicyController::ok).orElseGet(() -> error(HttpStatus.NOT_FOUND));
     }
 
+    /** The stored insight counts of the whole fleet (Policy Insights S5); absent only where a test builds the controller without it (the route is then 503). */
+    private volatile PolicyInsightFleetReader insightFleet;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setInsightFleetReader(PolicyInsightFleetReader reader) { this.insightFleet = reader; }
+
+    /**
+     * Policy Insights S5 (count storage contract section 10 "S5 -- fleet overview", FROZEN 2026-12-17): one row per Check Point and Palo Alto
+     * package from the stored counts, ranked by the count of {@code queue} (a card queue; default the first), {@code pageSize} rows (1 to
+     * 200, default 50; a larger value reads as 200) from {@code page} (from 0). Stored rows only: no analysis runs, no snapshot document is read.
+     */
+    @GetMapping("/api/v2/policy/insight-fleet")
+    public ResponseEntity<?> insightFleet(@RequestParam(defaultValue = "") String queue, @RequestParam(name = "page", required = false) Integer requestedPage,
+            @RequestParam(name = "pageSize", required = false) Integer requestedPageSize) {
+        var reader = insightFleet;
+        if (reader == null) return error(HttpStatus.SERVICE_UNAVAILABLE);
+        int page = requestedPage == null ? 0 : requestedPage;
+        int pageSize = requestedPageSize == null ? PolicyInsightFleetReader.DEFAULT_PAGE_SIZE : requestedPageSize;
+        if (!queue.isEmpty() && !PolicyInsightCounts.QUEUES.contains(queue) || page < 0 || page > 100_000 || pageSize < 1) return error(HttpStatus.BAD_REQUEST);
+        return ok(reader.read(queue, page, pageSize));
+    }
+
     /** Policy Insights: the insight list as a CSV file for the same filters (no paging); the same validation, 400 and 404 as the list. */
     @GetMapping("/api/v2/policy/policies/{id}/insights.csv")
     public ResponseEntity<?> insightsCsv(@PathVariable String id, @RequestParam(defaultValue = "") String type,

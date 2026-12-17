@@ -203,6 +203,54 @@ public final class PolicyInsightCountRepository {
             row.get("definition_version", Short.class), facts);
     }
 
+    // ------------------------------------------------------------------------------------------------------------------ S5 fleet reads
+
+    /**
+     * One stored CP or PAN package for the fleet overview (contract section 10, S5 step 1): the opaque refs, the current collection time
+     * and the display names from {@code policy_snapshot.metadata}. Names are raw here; the read projects them through the privacy layer.
+     */
+    public record FleetPackage(String policyId, Instant collectedAt, String vendor, String sourceId, String containerId,
+            String packageName, String containerName, String sourceName) {}
+
+    /** Stored packages of a vendor the counts do not cover, counted per vendor word (null vendor reads "UNKNOWN"). */
+    public record NotCovered(String vendor, long packages) {}
+
+    /**
+     * S5 step 1: every stored CP and PAN package, from {@code policy_snapshot} {@code policy_id}, {@code collected_at} and the
+     * {@code metadata} column only (never the snapshot document), in policy id order. One statement.
+     */
+    public List<FleetPackage> fleetPackages() {
+        return transactions.inTransaction(db -> db.fetch("select policy_id, collected_at, metadata->>'vendor' as vendor, metadata->>'sourceId' as source_id, "
+                + "metadata->>'containerId' as container_id, metadata->>'name' as package_name, metadata->>'containerName' as container_name, "
+                + "metadata->>'sourceName' as source_name from policy_snapshot where metadata->>'vendor' in ('CP', 'PAN') order by policy_id")
+            .map(row -> new FleetPackage(row.get("policy_id", String.class), instant(row.get("collected_at", OffsetDateTime.class)),
+                row.get("vendor", String.class), row.get("source_id", String.class), row.get("container_id", String.class),
+                row.get("package_name", String.class), row.get("container_name", String.class), row.get("source_name", String.class))));
+    }
+
+    /** The stored packages of other vendors, per vendor word: listed as not covered, never as zeros (contract section 10, S5 step 1). One statement. */
+    public List<NotCovered> fleetNotCovered() {
+        return transactions.inTransaction(db -> db.fetch("select coalesce(metadata->>'vendor', 'UNKNOWN') as vendor, count(*) as n from policy_snapshot "
+                + "where coalesce(metadata->>'vendor', '') not in ('CP', 'PAN') group by 1 order by 1")
+            .map(row -> new NotCovered(row.get("vendor", String.class), row.get("n", Long.class))));
+    }
+
+    /**
+     * S5 steps 2 and 3: the newest header per package under the given thresholds and definition version ({@code countedOnly}: the newest
+     * COUNTED one), by collection time then header id, as {@code DISTINCT ON (policy_id)}. One statement each; keyed by policy id.
+     */
+    public Map<String, Header> fleetNewest(int definitionVersion, int unusedDays, int expiringHorizonDays, boolean countedOnly) {
+        return transactions.inTransaction(db -> {
+            Map<String, Header> out = new LinkedHashMap<>();
+            db.fetch(HEADER_COLUMNS.replace("select count_collection_id", "select distinct on (policy_id) count_collection_id")
+                    + " where definition_version = {0} and unused_days = {1} and expiring_horizon_days = {2} and ({3} = false or count_state = 'COUNTED') "
+                    + "order by policy_id, snapshot_collected_at desc, count_collection_id desc",
+                    (short) definitionVersion, unusedDays, expiringHorizonDays, countedOnly)
+                .forEach(row -> { var h = toHeader(row); out.put(h.policyId(), h); });
+            return out;
+        });
+    }
+
     /** How many headers of the package exist under other definition versions (a trend never joins them silently). */
     public long headersOfOtherVersions(String policyId, int definitionVersion) {
         return transactions.inTransaction(db -> db.fetch("select count(*) as n from policy_insight_count_collection where policy_id = {0} "

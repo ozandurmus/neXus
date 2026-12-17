@@ -5,6 +5,7 @@ import { getPolicyHygieneSummary, type PolicyHygieneSummary } from "../../auth/a
 import { PolicyHaPairsList } from "./PolicyHaPairsList";
 import { PolicyLocalGatewayList } from "./PolicyLocalGatewayList";
 import { PolicyHygieneSummaryTable, fleetColumnTotal, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
+import { HYGIENE_TABLE_ANCHOR, PolicyInsightFleetOverview } from "./PolicyInsightFleetOverview";
 import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "./policyHygieneFleetCsv";
 import { downloadText } from "../../ui-kit/csv";
 import { missingGatewayReasons, missingGateways } from "../../modules/policy/gatewayCoverage";
@@ -91,6 +92,7 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
             reason="The fleet hygiene summary is computed in the background from the stored snapshots and has not produced a result yet."
             sentence="not evaluated yet" />}
       </KpiRow>
+      <PolicyInsightFleetOverview now={now} />
       {haPairsDivergent > 0 && (
         <Typography variant="body2" role="status" sx={{ color: m3.warningInk, fontWeight: 600, maxWidth: 820 }}>
           {plural(haPairsDivergent, "HA pair context")} flagged HA_POLICY_DIVERGENT: member policies differ, so both members are counted separately and never merged.
@@ -110,10 +112,14 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
           <Typography variant="caption" sx={{ color: "text.secondary" }}>One row per container, counts of rules per class as shown; containers still being analysed are marked, not zero.</Typography>
         </Box>
       )}
-      {summary && <PolicyHygieneSummaryTable summary={summary} open={open} policyIdOf={(containerId, sourceId) => {
-        const ids = rows.find(row => row.containerId === containerId && row.sourceId === sourceId)?.policyIds ?? [];
-        return ids.length === 1 ? ids[0] : null;
-      }} />}
+      {summary && (
+        <Box id={HYGIENE_TABLE_ANCHOR}>
+          <PolicyHygieneSummaryTable summary={summary} open={open} policyIdOf={(containerId, sourceId) => {
+            const ids = rows.find(row => row.containerId === containerId && row.sourceId === sourceId)?.policyIds ?? [];
+            return ids.length === 1 ? ids[0] : null;
+          }} />
+        </Box>
+      )}
     </Box>
   );
 }
