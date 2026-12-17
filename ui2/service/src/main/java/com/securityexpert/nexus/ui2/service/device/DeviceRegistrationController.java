@@ -52,6 +52,16 @@ public final class DeviceRegistrationController {
             @JsonProperty("export_passphrase_credential_reference_id") String exportPassphraseCredentialReferenceId) {
     }
 
+    /** One item of {@code POST /devices/add-batch}: add-single's fields (no export passphrase) plus a declared name (V401). */
+    public record AddBatchItem(
+            @JsonProperty("address") String address,
+            @JsonProperty("role") String role,
+            @JsonProperty("vendor") String vendor,
+            @JsonProperty("credential_reference_id") String credentialReferenceId,
+            @JsonProperty("declared_name") String declaredName,
+            @JsonProperty("declared_name_source") String declaredNameSource) {
+    }
+
     public record DeleteRequest(@JsonProperty("backup_disposition") BackupDisposition backupDisposition) {
     }
 
@@ -109,6 +119,34 @@ public final class DeviceRegistrationController {
     }
 
     private com.securityexpert.nexus.ui2.service.overview.OverviewService overviewService;
+
+    /** V401: declared names (presentation only), merged into the list and detail; never an identity. */
+    private com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository declaredNameRepository =
+            com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository.NONE;
+    private DeviceAddBatchService deviceAddBatchService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDeclaredNames(com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository repository,
+            DeviceAddBatchService batchService) {
+        this.declaredNameRepository = repository;
+        this.deviceAddBatchService = batchService;
+    }
+
+    /**
+     * The declared name of a device (V401), shown by the registry only while the device has no observed hostname: {@code
+     * declared_name} and {@code declared_name_source} are always present as keys (null when none is declared or when the device
+     * reports its own hostname), and {@code name_basis} says which name the row carries -- {@code observed}, {@code declared} or
+     * {@code null} (neither). Presentation only: an observed hostname always wins, and nothing joins on the declared name. The aiview
+     * projection masks {@code declared_name} like a hostname.
+     */
+    static void putDeclaredName(Map<String, Object> body, Optional<String> observedHostname,
+            Optional<com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository.DeclaredName> declared) {
+        boolean observed = observedHostname.filter(h -> !h.isBlank()).isPresent();
+        boolean showDeclared = !observed && declared.isPresent();
+        body.put("declared_name", showDeclared ? declared.get().name() : null);
+        body.put("declared_name_source", showDeclared ? declared.get().source() : null);
+        body.put("name_basis", observed ? "observed" : showDeclared ? "declared" : null);
+    }
 
     /** V77: the onboarding flow (docs/design/DEVICE_ONBOARDING_FLOW_CONTRACT.md). */
     private com.securityexpert.nexus.ui2.persistence.device.DeviceOnboardingRepository onboardingRepository =
@@ -232,6 +270,52 @@ public final class DeviceRegistrationController {
         };
     }
 
+    /**
+     * PO 2026-12-16: many devices in one call, each with a declared name (V401), security_admin only (route gate {@code
+     * device_register_batch}). At most {@link DeviceAddBatchService#MAX_ITEMS} items; each item takes the add-single path in its own
+     * transaction and gets its own outcome (codes only), so a duplicate or invalid item is refused alone. 200 with the per-item
+     * outcomes whenever the batch ran (even if every item was refused); 422 when the batch itself is empty or too large.
+     */
+    @PostMapping("/devices/add-batch")
+    public ResponseEntity<Map<String, Object>> addBatch(@RequestBody(required = false) List<AddBatchItem> request,
+            HttpServletRequest servletRequest) {
+        if (deviceAddBatchService == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "NOT_FOUND"));
+        }
+        List<DeviceAddBatchService.Item> items = request == null ? List.of() : request.stream()
+                .map(item -> item == null ? null : new DeviceAddBatchService.Item(item.role(), item.address(), item.vendor(),
+                        item.credentialReferenceId(), item.declaredName(), item.declaredNameSource()))
+                .toList();
+        return switch (deviceAddBatchService.addBatch(actingUser(servletRequest), items)) {
+            case DeviceAddBatchService.Outcome.BatchRefused refused -> {
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("error", "VALIDATION_FAILED");
+                body.put("reason_code", refused.reasonCode());
+                body.put("max_items", DeviceAddBatchService.MAX_ITEMS);
+                yield ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(body);
+            }
+            case DeviceAddBatchService.Outcome.Completed completed -> {
+                List<Map<String, Object>> outcomes = completed.items().stream().map(item -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("index", item.index());
+                    row.put("status", item.status());
+                    row.put("device_id", item.deviceId());
+                    row.put("job_id", item.jobId());
+                    row.put("enrollment_state", item.deviceId() == null ? null : "DRAFT");
+                    row.put("error", item.error());
+                    row.put("code", item.code());
+                    return row;
+                }).toList();
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("requested", completed.items().size());
+                body.put("registered", completed.registered());
+                body.put("refused", completed.refused());
+                body.put("items", outcomes);
+                yield ResponseEntity.ok(body);
+            }
+        };
+    }
+
     @PostMapping("/devices/{deviceId}/delete")
     public ResponseEntity<Map<String, Object>> deleteDevice(@PathVariable String deviceId,
             @RequestBody(required = false) DeleteRequest request,
@@ -299,6 +383,7 @@ public final class DeviceRegistrationController {
         Optional<DevicePlatformFacts> platformFacts = platformFactsRepository.find(deviceId);
         Map<String, Object> body = toDetailBody(found.device(), found.facts(), found.job(),
                 platformFacts.flatMap(DevicePlatformFacts::platformFamily));
+        putDeclaredName(body, found.facts().observedHostname(), declaredNameRepository.find(deviceId));
         putPlatformFacts(body, platformFacts);
         applyPanSystemInfoRetirement(body, found.device().vendorHint(), found.device().role());
         putPolicyInstall(body, policyInstallRepository.find(deviceId));
@@ -313,6 +398,8 @@ public final class DeviceRegistrationController {
         Map<String, DevicePlatformFacts> platformFacts = platformFactsRepository.findAll();
         Map<String, com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall> policies = policyInstallRepository.findAll();
         Map<String, com.securityexpert.nexus.ui2.persistence.device.DeviceIdentityCheck> identityChecks = identityCheckRepository.findAll();
+        Map<String, com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository.DeclaredName> declaredNames =
+                declaredNameRepository.findAll();
         Map<String, java.time.Instant> inventoryAt = overviewService == null ? Map.of() : overviewService.latestInventoryAll();
         Map<String, com.securityexpert.nexus.ui2.persistence.device.DeviceOnboarding> openFlows = new java.util.HashMap<>();
         onboardingRepository.findOpen().forEach(flow -> openFlows.put(flow.deviceId(), flow));
@@ -327,6 +414,7 @@ public final class DeviceRegistrationController {
                     body.put("inventory_collected_at", inv == null ? null : inv.toString());
                     body.put("identity_check", identityCheckBody(summary.deviceId(), identityChecks));
                     body.put("onboarding", toOnboardingBody(openFlows.get(summary.deviceId())));
+                    putDeclaredName(body, summary.observedHostname(), Optional.ofNullable(declaredNames.get(summary.deviceId())));
                     return body;
                 })
                 .toList();

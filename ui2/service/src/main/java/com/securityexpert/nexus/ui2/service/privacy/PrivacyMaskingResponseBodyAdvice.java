@@ -667,9 +667,10 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 }
                 case "cluster_member_ref" ->
                     result.put(key, maskKind(value, clusterRef, topologyPseudonymizer::maskClusterName));
-                case "hostname", "subject_cn", "issuer_cn", "device", "point_label", "capture_name",
+                // V401: a device's declared name (presentation only) is masked exactly like its hostname, with the row's device ID.
+                case "hostname", "declared_name", "subject_cn", "issuer_cn", "device", "point_label", "capture_name",
                         "target_label", "member_label" -> {
-                    if (value instanceof String s && "hostname".equals(key) && rowDeviceId != null) {
+                    if (value instanceof String s && ("hostname".equals(key) || "declared_name".equals(key)) && rowDeviceId != null) {
                         // A name equal to the row's own management address is a display fallback, not a hostname.
                         String ownAddress = map.get("management_ip") instanceof String a ? a
                                 : map.get("address") instanceof String a2 ? a2 : null;

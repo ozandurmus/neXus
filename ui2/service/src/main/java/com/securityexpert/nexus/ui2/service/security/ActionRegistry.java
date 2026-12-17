@@ -23,6 +23,12 @@ public final class ActionRegistry {
     public static final String RECOVERY_WRITE_EXAMPLE = "recovery_write_example";
     /** B1-4b contract §4: manual device registration, {@code role:onboarding_admin} only (C3 §4.1). */
     public static final String DEVICE_REGISTER = "device_register";
+    /**
+     * PO 2026-12-16: {@code POST /devices/add-batch} -- many devices in one call, each through the add-single path with a declared
+     * name (V401). The route gate: {@code role:security_admin} only (the brief: operator-run batch enrolment, no UI); each device
+     * is still audited under {@link #DEVICE_REGISTER} exactly like add-single, whose own grant is unchanged.
+     */
+    public static final String DEVICE_REGISTER_BATCH = "device_register_batch";
     /** NXS-LOCAL-0327: destructive device removal, {@code role:onboarding_admin} only. */
     public static final String DEVICE_DELETE = "device_delete";
     /**
@@ -585,6 +591,7 @@ public final class ActionRegistry {
         // never granted by "admin" adjacency (test 3, C3 §4.1 separation
         // of duties).
         register(new ActionDescriptor(DEVICE_REGISTER, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
+        register(new ActionDescriptor(DEVICE_REGISTER_BATCH, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(DEVICE_DELETE, true, Optional.of(RoleToken.ONBOARDING_ADMIN)));
         // Module structure step 2 (contract section 4.4 row 1, Option N2): the open device_read is split into explicit
         // role-mapped actions; operation_admin and operator read inventory and compliance without any write.

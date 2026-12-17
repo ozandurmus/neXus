@@ -201,11 +201,13 @@ public final class JooqDeviceRepository
             dsl.execute("insert into devices(device_id, role, vendor_hint, registration_source, created_at, "
                     + "is_test_target, enrollment_state, disabled, credential_reference_id, "
                     + "cluster_member_ref, virtual_system_ref, discovery_match_key, "
-                    + "identity_mismatch_state, peer_follow_outcome) "
-                    + "values ({0}, {1}, {2}, {3}, {4}, {5}, 'DRAFT', false, {6}, {7}, {8}, {9}, 'NONE', 'NONE')",
+                    + "identity_mismatch_state, peer_follow_outcome, declared_name, declared_name_source) "
+                    + "values ({0}, {1}, {2}, {3}, {4}, {5}, 'DRAFT', false, {6}, {7}, {8}, {9}, 'NONE', 'NONE', {10}, {11})",
                     draft.deviceId(), draft.role(), draft.vendorHint(), draft.registrationSource(), now, draft.isTestTarget(),
                     draft.credentialReferenceId(), draft.clusterMemberRef().orElse(null),
-                    draft.virtualSystemRef().orElse(null), draft.discoveryMatchKey().orElse(null));
+                    draft.virtualSystemRef().orElse(null), draft.discoveryMatchKey().orElse(null),
+                    // V401: presentation only, never an identity; written with the row so both commit or neither does.
+                    draft.declaredName().orElse(null), draft.declaredNameSource().orElse(null));
             dsl.execute("insert into endpoints(endpoint_id, device_id, transport_kind, address_ref, created_at) "
                     + "values ({0}, {1}, {2}, {3}, {4})",
                     draft.endpointId(), draft.deviceId(), draft.transportKind(), draft.addressRef(), now);

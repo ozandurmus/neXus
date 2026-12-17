@@ -1065,6 +1065,8 @@ class AuditRedactionPolicyTest {
             "event_intake_counter_setting.reason", 2, "event_intake_counter_setting.updated_by", 2,
             // V380: the silent-source notice setting (the reason and the actor are redacted; the number of days is audited in full).
             "event_trigger_silence_setting.reason", 2, "event_trigger_silence_setting.updated_by", 2,
+            // V401: a device's declared name and its source (presentation only), redacted like observed_hostname.
+            "devices.declared_name", 2, "devices.declared_name_source", 2,
             // V297: the FortiGate failover execution switch reason and actor.
             "failover_vendor_execution_switch.reason", 2, "failover_vendor_execution_switch.updated_by", 2,
             // V161: keyed content identities are redacted like the anchors.

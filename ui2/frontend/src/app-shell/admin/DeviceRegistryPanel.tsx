@@ -56,8 +56,17 @@ export function registryMatches(d: DeviceSummary, filter: RegistryFilter, search
   if (filter === "DRAFT" && d.enrollment_state !== "DRAFT") return false;
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
-  return [d.hostname ?? "", d.vendor_hint, vendorLabel(d.vendor_hint), d.enrollment_state, enrollmentStateLabel(d.enrollment_state), d.model ?? ""]
+  return [d.hostname ?? "", registryDeclaredName(d) ?? "", d.vendor_hint, vendorLabel(d.vendor_hint), d.enrollment_state, enrollmentStateLabel(d.enrollment_state), d.model ?? ""]
     .some((text) => text.toLowerCase().includes(needle));
+}
+
+/**
+ * The declared name (V401) a row shows in place of a hostname: only while the device reports no hostname of its own. Presentation
+ * only -- never an identity, never a key.
+ */
+export function registryDeclaredName(d: DeviceSummary): string | null {
+  if (d.hostname?.trim()) return null;
+  return d.declared_name?.trim() || null;
 }
 
 const PAGE_SIZES = [25, 50, 100] as const;
@@ -65,7 +74,7 @@ const PAGE_SIZES = [25, 50, 100] as const;
 /** The registry's sortable columns, each by the value its cell shows; a missing hostname or collection time sorts last. */
 const REGISTRY_SORT: ReadonlyArray<SortColumn<DeviceSummary>> = [
   { key: "vendor", value: (d) => vendorLabel(d.vendor_hint) },
-  { key: "hostname", value: (d) => d.hostname?.trim() || null },
+  { key: "hostname", value: (d) => d.hostname?.trim() || registryDeclaredName(d) },
   { key: "state", value: (d) => onboardingChip(d.onboarding)?.label ?? enrollmentStateLabel(d.enrollment_state) },
   { key: "collected", value: (d) => d.inventory_collected_at, kind: "time" },
 ];
@@ -78,6 +87,19 @@ function HostnameCell({ device }: { readonly device: DeviceSummary }) {
       <Typography variant="body2" title={hostname} sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 500 }}>
         {hostname}
       </Typography>
+    );
+  }
+  const declared = registryDeclaredName(device);
+  if (declared) {
+    const source = device.declared_name_source?.trim();
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}
+        title={`Declared at registration${source ? ` (${source})` : ""}; the device has not reported a hostname yet`}>
+        <Typography variant="body2" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 500 }}>
+          {declared}
+        </Typography>
+        <StatusChip tone="neutral" label={source ? `declared · ${source}` : "declared"} dense />
+      </Box>
     );
   }
   const reason = missingHostnameReason(device.enrollment_state, Boolean(device.inventory_collected_at || device.latest_job_state));

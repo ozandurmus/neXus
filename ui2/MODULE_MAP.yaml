@@ -198,6 +198,7 @@ modules:
       - "/"
       # Module structure step 2: the Administration > Device registry routes under /devices (longer than devices' "/devices").
       - "/devices/add-single"
+      - "/devices/add-batch"
       - "/devices/*/delete"
       - "/devices/*/credential"
       - "/devices/*/secrets"

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within, waitFor } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { DeviceManagementPane, registryMatches } from "../src/app-shell/admin/DeviceRegistryPanel";
+import { DeviceManagementPane, registryDeclaredName, registryMatches } from "../src/app-shell/admin/DeviceRegistryPanel";
 import type { DeviceSummary } from "../src/auth/adminApi";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { bodyRowsOf, getByAria, getSortButton } from "./fastQueries";
@@ -199,5 +199,20 @@ describe("column headers order the whole filtered registry, not the page (Produc
     render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={session(["Devices", "Admin"])}><DeviceManagementPane /></SessionContext.Provider></ThemeProvider>);
     await screen.findByText("FW-ALPHA-001");
     expect(screen.getAllByRole("checkbox").length).toBe(1 + FLEET.length);
+  });
+
+  it("shows a declared name (V401) only while the device reports no hostname, labelled as declared with its source", async () => {
+    const nexus = device(7, { vendor_hint: "cisco_nxos", enrollment_state: "DRAFT", hostname: null, inventory_collected_at: null,
+      declared_name: "SW-TANGO-07", declared_name_source: "tufin", name_basis: "declared" });
+    const observedWins = device(8, { declared_name: "SW-IGNORED-08", declared_name_source: "tufin" });
+    mount([nexus, observedWins, device(9, { enrollment_state: "DRAFT", hostname: null, inventory_collected_at: null })]);
+    await screen.findByText("SW-TANGO-07");
+    expect(within(table()).getByText("declared · tufin")).toBeInTheDocument();
+    expect(within(table()).queryByText("SW-IGNORED-08")).toBeNull();
+    expect(within(table()).getByText("FW-ALPHA-008")).toBeInTheDocument();
+    // a device with neither name still says UNKNOWN hostname, never a declared label
+    expect(within(table()).getAllByText("UNKNOWN hostname")).toHaveLength(1);
+    expect(registryDeclaredName(observedWins)).toBeNull();
+    expect(registryMatches(nexus, "ALL", "tango-07")).toBe(true);
   });
 });

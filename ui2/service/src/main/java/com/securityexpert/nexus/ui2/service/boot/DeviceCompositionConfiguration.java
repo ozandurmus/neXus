@@ -638,6 +638,20 @@ public class DeviceCompositionConfiguration {
                 deviceRepository).withSecrets(deviceSecretReferenceRepository).withOnboarding(deviceOnboardingRepository);
     }
 
+    /** V401: a device's declared name, read for the registry list and detail (presentation only, never an identity). */
+    @Bean
+    public com.securityexpert.nexus.ui2.persistence.device.DeviceDeclaredNameRepository deviceDeclaredNameRepository(
+            TransactionBoundary transactionBoundary) {
+        return new com.securityexpert.nexus.ui2.persistence.device.JooqDeviceDeclaredNameRepository(transactionBoundary);
+    }
+
+    /** PO 2026-12-16: POST /devices/add-batch, each item through the add-single path. */
+    @Bean
+    public com.securityexpert.nexus.ui2.service.device.DeviceAddBatchService deviceAddBatchService(
+            DeviceAddSingleService deviceAddSingleService) {
+        return new com.securityexpert.nexus.ui2.service.device.DeviceAddBatchService(deviceAddSingleService);
+    }
+
     /** V77: the device onboarding flow (docs/design/DEVICE_ONBOARDING_FLOW_CONTRACT.md). */
     @Bean
     public com.securityexpert.nexus.ui2.persistence.device.DeviceOnboardingRepository deviceOnboardingRepository(
