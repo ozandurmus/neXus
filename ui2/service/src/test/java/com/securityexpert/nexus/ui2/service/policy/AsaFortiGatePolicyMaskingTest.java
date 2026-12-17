@@ -276,7 +276,12 @@ class AsaFortiGatePolicyMaskingTest {
         when(local.asaSnapshots()).thenReturn(List.of(asaA, asaB));
         when(local.fgtSnapshots()).thenReturn(List.of(fgtA, fgtB));
         // The catalog's distinctRules is counted off the request path; the pass runs inline here so two reads of one body agree.
-        service = new PolicyQueryService(emptyPolicyDatabase(), mapper, names, local, ips, Clock.systemUTC(), Runnable::run);
+        // One request instant for the whole test: hygiene (and rule detail) name it as schedulesAsOf, truncated to the second,
+        // so with a running clock two reads of one body straddling a second boundary differ in that field alone (seen as the
+        // recurring hygieneJsonAndCsvAreMaskedAndKeepTheirEvidence "not deterministic" failure on a loaded pod). The instant
+        // is today's, so every age and schedule state is evaluated exactly as with the system clock.
+        service = new PolicyQueryService(emptyPolicyDatabase(), mapper, names, local, ips,
+            Clock.fixed(Instant.now(), ZoneOffset.UTC), Runnable::run);
     }
 
     /** No stored policy, inventory or revision; the address search function matches literal host values. */

@@ -2,6 +2,8 @@ package com.securityexpert.nexus.ui2.service.policy;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.ChainRevision;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.LedgerEntry;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.LedgerRead;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,6 +47,8 @@ public final class PolicyChangeInvestigation {
     public static final String OBSERVED_AT_COLLECTION = "OBSERVED_AT_COLLECTION";
     public static final String LOWER_BOUND_CONSERVATIVE = "LOWER_BOUND_CONSERVATIVE";
     public static final String LOWER_BOUND_UNKNOWN = "UNKNOWN";
+    /** Slice 2 (section 6.3): the capture ledger's exact previous-baseline time (V403). */
+    public static final String LOWER_BOUND_EXACT = "LOWER_BOUND_EXACT";
 
     public static final String REPLAYED = "REPLAYED";
     public static final String FROM_BASELINE = "FROM_BASELINE";
@@ -191,6 +195,18 @@ public final class PolicyChangeInvestigation {
      */
     public static Placement place(Instant vendorTime, String changedOn, Instant collectedAt, Instant previousBatch,
             Instant previousVendorTime, boolean indirectDiff, Instant start, Instant end) {
+        return place(vendorTime, changedOn, collectedAt, previousBatch, null, previousVendorTime, indirectDiff, start, end);
+    }
+
+    /**
+     * Section 6.3, slice 2: when the capture ledger gives the exact time of the baseline the row was diffed against
+     * ({@code exactLowerBound}), the observed window is {@code (exactLowerBound, collected_at]}, marked {@code LOWER_BOUND_EXACT}.
+     * It is used only when it is earlier than {@code collected_at} and not earlier than the previous history batch (a history batch
+     * always wrote a baseline, so an earlier value contradicts the stored history); otherwise slice 1 applies unchanged
+     * ({@code LOWER_BOUND_CONSERVATIVE}, or {@code UNKNOWN} with the 24 h fallback horizon).
+     */
+    public static Placement place(Instant vendorTime, String changedOn, Instant collectedAt, Instant previousBatch, Instant exactLowerBound,
+            Instant previousVendorTime, boolean indirectDiff, Instant start, Instant end) {
         String status;
         if (vendorTime != null) {
             if (vendorTime.isAfter(collectedAt)) status = TIME_INCONSISTENT;
@@ -203,12 +219,131 @@ public final class PolicyChangeInvestigation {
             boolean in = !vendorTime.isBefore(start) && vendorTime.isBefore(end);
             return new Placement(VENDOR_STAMP, OK, vendorTime, null, vendorTime, vendorTime, null, false, false, in);
         }
+        boolean exact = exactLowerBound != null && exactLowerBound.isBefore(collectedAt)
+            && (previousBatch == null || !exactLowerBound.isBefore(previousBatch));
+        Instant lower = exact ? exactLowerBound : previousBatch;
         boolean included;
-        boolean fallback = previousBatch == null;
+        boolean fallback = lower == null;
         if (fallback) included = collectedAt.isAfter(start) && !collectedAt.isAfter(end.plus(FALLBACK_HORIZON));
-        else included = collectedAt.isAfter(start) && previousBatch.isBefore(end);
-        return new Placement(OBSERVED_AT_COLLECTION, status, vendorTime, vendorDate, previousBatch, collectedAt,
-            fallback ? LOWER_BOUND_UNKNOWN : LOWER_BOUND_CONSERVATIVE, fallback, !collectedAt.isBefore(end), included);
+        else included = collectedAt.isAfter(start) && lower.isBefore(end);
+        return new Placement(OBSERVED_AT_COLLECTION, status, vendorTime, vendorDate, lower, collectedAt,
+            exact ? LOWER_BOUND_EXACT : fallback ? LOWER_BOUND_UNKNOWN : LOWER_BOUND_CONSERVATIVE, fallback, !collectedAt.isBefore(end), included);
+    }
+
+    // ------------------------------------------------------------------ completeness from the capture ledger (section 10.1, slice 2)
+
+    public static final String COMPLETE = "COMPLETE";
+    public static final String INCOMPLETE = "INCOMPLETE";
+    public static final String NOT_PROVEN = "NOT_PROVEN";
+    /** Per-policy completeness words; {@code UNSUPPORTED} is the policy status of a target history does not cover. */
+    public static final Set<String> COMPLETENESS = Set.of(COMPLETE, INCOMPLETE, NOT_PROVEN, "UNSUPPORTED");
+    /** Why a range is not {@code COMPLETE}: closed words. */
+    public static final String LEDGER_NOT_STARTED = "LEDGER_NOT_STARTED";
+    public static final String RANGE_BEFORE_LEDGER = "RANGE_BEFORE_LEDGER";
+    public static final String LEDGER_READ_LIMIT = "LEDGER_READ_LIMIT";
+    public static final String NO_CAPTURE_AT_OR_AFTER_RANGE_END = "NO_CAPTURE_AT_OR_AFTER_RANGE_END";
+    public static final String SKIPPED_CAPTURE = "SKIPPED_CAPTURE";
+    public static final String FIRST_CAPTURE_IN_RANGE = "FIRST_CAPTURE_IN_RANGE";
+    public static final String CHAIN_BROKEN = "CHAIN_BROKEN";
+    public static final String BASELINE_TIME_UNKNOWN = "BASELINE_TIME_UNKNOWN";
+    public static final String AMBIGUOUS_KEYS = "AMBIGUOUS_KEYS";
+    public static final String NAT_PART_NOT_COMPARED = "NAT_PART_NOT_COMPARED";
+    public static final Set<String> COMPLETENESS_REASONS = Set.of(LEDGER_NOT_STARTED, RANGE_BEFORE_LEDGER, LEDGER_READ_LIMIT,
+        NO_CAPTURE_AT_OR_AFTER_RANGE_END, SKIPPED_CAPTURE, FIRST_CAPTURE_IN_RANGE, CHAIN_BROKEN, BASELINE_TIME_UNKNOWN, AMBIGUOUS_KEYS,
+        NAT_PART_NOT_COMPARED);
+    /** Ledger outcomes (V403 CHECK). */
+    public static final String DIFFED = "DIFFED", FIRST_CAPTURE = "FIRST_CAPTURE", SKIPPED_FAILURES = "SKIPPED_FAILURES";
+    /** Ambiguous uuid keys listed per policy; the rest is a count ("+N more"). */
+    public static final int MAX_LISTED_UUID_KEYS = 50;
+
+    /**
+     * The completeness of one policy's range and the ledger facts behind it. {@code skipsAndAmbiguousKeys} is null when the ledger
+     * says nothing about the range (the caller prints {@code NOT_PROVEN}).
+     */
+    public record LedgerCoverage(String completeness, List<String> reasons, Map<String, Object> skipsAndAmbiguousKeys) {}
+
+    /**
+     * Section 10.1: a policy's range {@code [start, end)} is {@code COMPLETE} only when the ledger holds an unbroken chain of
+     * {@code DIFFED} captures spanning it: the first capture after {@code start} was diffed against a baseline collected at or before
+     * {@code start}, each later capture against the previous capture's collection, the chain reaches a capture at or after {@code end},
+     * no capture in it was skipped, and none had an ambiguous key or left the NAT part out of the comparison. A range that begins
+     * before the policy's first ledger row, or whose ledger read hit its limit, is {@code NOT_PROVEN}; any other miss is
+     * {@code INCOMPLETE} with its reasons. Pure: the range and the rows are parameters, no clock is read.
+     */
+    public static LedgerCoverage ledgerCoverage(LedgerRead ledger, Instant start, Instant end) {
+        if (ledger == null || ledger.ledgerStart() == null) return new LedgerCoverage(NOT_PROVEN, List.of(LEDGER_NOT_STARTED), null);
+        Instant ledgerStart = Instant.parse(ledger.ledgerStart());
+        List<LedgerEntry> entries = ledger.entries();
+        Set<String> reasons = new TreeSet<>();
+        long skipped = 0, withAmbiguous = 0;
+        int ambiguousMax = 0;
+        Map<String, Long> skipReasons = new TreeMap<>();
+        TreeSet<String> uuidKeys = new TreeSet<>();
+        Instant lastBaseline = null;
+        boolean firstBaselineWrite = true;
+        for (LedgerEntry e : entries) {
+            Instant collected = Instant.parse(e.collectedAt());
+            int ambiguous = Math.max(e.ambiguousKeysBefore(), e.ambiguousKeysAfter());
+            if (ambiguous > 0) { withAmbiguous++; ambiguousMax = Math.max(ambiguousMax, ambiguous); reasons.add(AMBIGUOUS_KEYS); }
+            for (String key : e.ambiguousUuidKeys()) if (key.startsWith("uuid:")) uuidKeys.add(key);
+            if (e.failureReasons().contains(NAT_PART_NOT_COMPARED)) reasons.add(NAT_PART_NOT_COMPARED);
+            if (SKIPPED_FAILURES.equals(e.outcome())) {
+                skipped++;
+                reasons.add(SKIPPED_CAPTURE);
+                for (String code : e.failureReasons()) skipReasons.merge(code, 1L, Long::sum);
+                continue; // a skip writes no baseline: the chain continues from the last baseline write
+            }
+            if (DIFFED.equals(e.outcome())) {
+                Instant previous = e.previousBaselineAt() == null ? null : Instant.parse(e.previousBaselineAt());
+                if (previous == null) reasons.add(BASELINE_TIME_UNKNOWN);
+                else if (firstBaselineWrite ? previous.isAfter(start) : !previous.equals(lastBaseline)) reasons.add(CHAIN_BROKEN);
+            } else reasons.add(FIRST_CAPTURE_IN_RANGE);
+            lastBaseline = collected;
+            firstBaselineWrite = false;
+        }
+        if (entries.isEmpty() || Instant.parse(entries.get(entries.size() - 1).collectedAt()).isBefore(end))
+            reasons.add(NO_CAPTURE_AT_OR_AFTER_RANGE_END);
+        Map<String, Object> facts = null;
+        if (end.isAfter(ledgerStart)) {
+            facts = new LinkedHashMap<>();
+            facts.put("coveredFrom", (start.isBefore(ledgerStart) ? ledgerStart : start).toString());
+            facts.put("captures", (long) entries.size());
+            facts.put("skippedCaptures", skipped);
+            facts.put("skipReasons", skipReasons);
+            facts.put("capturesWithAmbiguousKeys", withAmbiguous);
+            facts.put("ambiguousKeysMax", (long) ambiguousMax);
+            facts.put("ambiguousUuidKeys", uuidKeys.stream().limit(MAX_LISTED_UUID_KEYS).toList());
+            facts.put("ambiguousUuidKeysMore", (long) Math.max(0, uuidKeys.size() - MAX_LISTED_UUID_KEYS));
+            facts.put("ledgerReadLimited", ledger.truncated());
+        }
+        if (ledger.truncated()) return new LedgerCoverage(NOT_PROVEN, List.of(LEDGER_READ_LIMIT), facts);
+        if (start.isBefore(ledgerStart)) return new LedgerCoverage(NOT_PROVEN, List.of(RANGE_BEFORE_LEDGER), facts);
+        return reasons.isEmpty() ? new LedgerCoverage(COMPLETE, List.of(), facts) : new LedgerCoverage(INCOMPLETE, List.copyOf(reasons), facts);
+    }
+
+    /** The weakest of the per-policy words: INCOMPLETE, then NOT_PROVEN (UNSUPPORTED counts as NOT_PROVEN), then COMPLETE. */
+    public static String weakest(Collection<String> words) {
+        if (words.isEmpty()) return NOT_PROVEN;
+        if (words.contains(INCOMPLETE)) return INCOMPLETE;
+        return words.stream().allMatch(COMPLETE::equals) ? COMPLETE : NOT_PROVEN;
+    }
+
+    /** The coverage statement (section 11): "No changes (complete)" only for a COMPLETE range with rule-complete snapshots. */
+    public static final String NO_CHANGES_COMPLETE = "NO_CHANGES_COMPLETE";
+    public static final String NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN = "NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN";
+    public static final String RECORDED_CHANGES_COMPLETE = "RECORDED_CHANGES_COMPLETE";
+    public static final String RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN = "RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN";
+    public static final Set<String> STATEMENTS = Set.of(NO_CHANGES_COMPLETE, NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN,
+        RECORDED_CHANGES_COMPLETE, RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN);
+
+    /**
+     * {@code listedNothing}: no row is listed; {@code nothingInScope}: no row of the range was read at all (before the filters,
+     * nothing left unread by a budget). "No changes" is claimed only with both, a COMPLETE range and every snapshot rule-complete.
+     */
+    public static String statement(String completeness, boolean snapshotsRuleComplete, boolean listedNothing, boolean nothingInScope) {
+        boolean complete = COMPLETE.equals(completeness) && snapshotsRuleComplete;
+        if (listedNothing) return complete && nothingInScope ? NO_CHANGES_COMPLETE : NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN;
+        return complete ? RECORDED_CHANGES_COMPLETE : RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN;
     }
 
     /**

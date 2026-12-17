@@ -179,6 +179,8 @@ class PolicyRuleHistorySchemaTest {
                     assertNotNull(resource);
                     statement.execute(new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
                     statement.execute(migration("V150__policy_history_initial_capture_and_renumbering.sql"));
+                    // V403 supersedes V150's function (ledger, gap-only skip); the file is repeatable.
+                    statement.execute(migration(LEDGER_MIGRATION));
                 }
             }
             String partial = body.replace("\"failures\":[]", "\"failures\":[{}]");
@@ -207,6 +209,180 @@ class PolicyRuleHistorySchemaTest {
         }
     }
 
+
+    // ---------------------------------------------------------------- V403: capture ledger and gap-only capture (contract 10.1)
+
+    private static final String LEDGER_MIGRATION = "V403__policy_capture_ledger.sql";
+
+    private void saveDoc(Connection db, String policy, int hour, String sections, String failures) throws Exception {
+        String snapshot = "{\"sections\":[" + sections + "],\"objects\":{\"s1\":{\"name\":\"OBJ-SERVICE-01\"},\"s2\":{\"name\":\"OBJ-SERVICE-02\"}},"
+            + "\"failures\":[" + failures + "]}";
+        try (var statement = db.prepareStatement("insert into policy_snapshot values (?, ?::timestamptz, '{}'::jsonb, ?::jsonb) "
+                + "on conflict (policy_id) do update set collected_at=excluded.collected_at, snapshot=excluded.snapshot "
+                + "where policy_snapshot.collected_at < excluded.collected_at")) {
+            statement.setString(1, policy); statement.setString(2, at(hour)); statement.setString(3, snapshot); statement.executeUpdate();
+        }
+    }
+
+    private static String at(int hour) {
+        return "2026-10-02T" + String.format("%02d", hour) + ":00:00Z";
+    }
+
+    private static String scalar(Connection db, String sql) throws Exception {
+        try (var statement = db.createStatement(); var rows = statement.executeQuery(sql)) {
+            return rows.next() ? rows.getString(1) : null;
+        }
+    }
+
+    /** outcome|previous_baseline_at (UTC hour or -)|rows_written|reasons of each ledger row of one policy, oldest first. */
+    private static java.util.List<String> ledger(Connection db, String policy) throws Exception {
+        var out = new java.util.ArrayList<String>();
+        try (var statement = db.prepareStatement("select outcome || '|' || coalesce(to_char(previous_baseline_at at time zone 'UTC', 'HH24'), '-') "
+                + "|| '|' || rows_written || '|' || coalesce(array_to_string(failure_reasons, ','), '-') from policy_capture_ledger "
+                + "where policy_id = ? order by capture_id")) {
+            statement.setString(1, policy);
+            try (var rows = statement.executeQuery()) { while (rows.next()) out.add(rows.getString(1)); }
+        }
+        return out;
+    }
+
+    private static String cpSection(String source, String name, String rules) {
+        return "{\"source\":\"" + source + "\",\"name\":\"" + name + "\",\"rules\":[" + rules + "]}";
+    }
+
+    @Test void v403WritesOneLedgerRowPerInvocationIncludingTheSkipAndTheBaselineTime() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_capture_ledger")) {
+            fixture.runFlyway();
+            try (var db = fixture.appConnection()) {
+                save(db, 1, rule("r1", 1, "s1", true), false);
+                assertEquals("1", scalar(db, "select count(*) from policy_capture_ledger"));
+                assertEquals("01", scalar(db, "select to_char(collected_at at time zone 'UTC', 'HH24') from policy_rule_history_baseline "
+                    + "where policy_id='policy-1'"), "the baseline time is written with the baseline");
+                save(db, 2, "", true); // a failure without a reason is a real gap: skipped and ledgered
+                save(db, 3, rule("r1", 2, "s2", false) + "," + rule("r2", 1, "s1", true), false);
+                save(db, 4, rule("r1", 2, "s2", false) + "," + rule("r2", 1, "s1", true), false); // unchanged
+                save(db, 3, rule("r1", 1, "s1", true), false); // older: refused by the upsert, so no invocation
+                assertEquals(java.util.List.of("FIRST_CAPTURE|-|1|-", "SKIPPED_FAILURES|-|0|UNCLASSIFIED", "DIFFED|01|2|-", "DIFFED|03|0|-"),
+                    ledger(db, "policy-1"), "the diffed capture names the baseline it was compared with; the skip left it in place");
+                assertEquals("04", scalar(db, "select to_char(collected_at at time zone 'UTC', 'HH24') from policy_rule_history_baseline"));
+                assertEquals("0", scalar(db, "select count(*) from policy_rule_history where collected_at = '" + at(2) + "'"));
+                // the chain: each DIFFED row's previous baseline is the prior baseline-writing row's collection time
+                assertEquals("0", scalar(db, "select count(*) from (select outcome, previous_baseline_at, lag(collected_at) over (order by capture_id) "
+                    + "as prior from policy_capture_ledger where outcome <> 'SKIPPED_FAILURES') c where outcome = 'DIFFED' and previous_baseline_at <> prior"));
+                // the application role reads the ledger but cannot write it; the trigger writes it as the schema owner
+                try (var statement = db.createStatement()) {
+                    assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate(
+                        "insert into policy_capture_ledger(policy_id, collected_at, outcome, rows_written) values ('x', now(), 'DIFFED', 0)"));
+                }
+            }
+        }
+    }
+
+    @Test void v403CountsAmbiguousKeysAndStoresOnlyUuidKeys() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_capture_ledger_ambiguous")) {
+            fixture.runFlyway();
+            try (var db = fixture.appConnection()) {
+                String fallback = rule("f", 3, "s1", true).replace("\"uuid\":\"f\"", "\"uuid\":\"\"");
+                String rules = rule("r1", 1, "s1", true) + "," + rule("r1", 2, "s1", true) + "," + fallback + "," + fallback + "," + rule("r3", 4, "s1", true);
+                save(db, 1, rules, false);
+                assertEquals("FIRST_CAPTURE|0|2|{uuid:r1}", scalar(db, "select outcome || '|' || ambiguous_keys_before || '|' || ambiguous_keys_after "
+                    + "|| '|' || ambiguous_uuid_keys::text from policy_capture_ledger"));
+                assertEquals("1", scalar(db, "select count(*) from policy_rule_history"), "only the unique key is recorded");
+                save(db, 2, rules.replace("\"number\":4,\"enabled\":true", "\"number\":4,\"enabled\":false"), false);
+                assertEquals("DIFFED|2|2|1|{uuid:r1}", scalar(db, "select outcome || '|' || ambiguous_keys_before || '|' || ambiguous_keys_after "
+                    + "|| '|' || rows_written || '|' || ambiguous_uuid_keys::text from policy_capture_ledger order by capture_id desc limit 1"));
+                assertEquals("0", scalar(db, "select count(*) from policy_capture_ledger, unnest(ambiguous_uuid_keys) k where k not like 'uuid:%'"),
+                    "a name: key carries a rule name and is never stored");
+                assertFalse(scalar(db, "select string_agg(coalesce(ambiguous_uuid_keys::text, ''), ' ') from policy_capture_ledger").contains("OBJ-RULE-01"));
+            }
+        }
+    }
+
+    @Test void v403AdvisoryFailuresNoLongerBlockAccessRuleHistoryButARuleGapStillSkips() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_capture_ledger_gap")) {
+            fixture.runFlyway();
+            String natUnknown = "{\"layerRef\":\"l-nat\",\"reason\":\"VENDOR_NAME_NOT_UNIQUE\",\"layerName\":\"NAT\",\"offset\":0}";
+            String nat = cpSection("CP NAT rulebase", "NAT", rule("n1", 1, "s1", true));
+            try (var db = fixture.appConnection()) {
+                saveDoc(db, "policy-cp", 1, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)) + "," + nat, "");
+                // NAT VENDOR_NAME_NOT_UNIQUE (an explicit UNKNOWN part): the access rule change is recorded now, the missing NAT
+                // rules are not recorded as removed
+                saveDoc(db, "policy-cp", 2, cpSection("CP access layer", "Network", rule("r1", 1, "s1", false)), natUnknown);
+                assertEquals("1", scalar(db, "select count(*) from policy_rule_history where collected_at = '" + at(2) + "'"));
+                assertEquals("uuid:r1|modified", scalar(db, "select rule_key || '|' || change_type from policy_rule_history where collected_at = '" + at(2) + "'"));
+                // NAT readable again: not recorded as added, because the baseline did not have it
+                saveDoc(db, "policy-cp", 3, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)) + "," + nat, "");
+                assertEquals("uuid:r1", scalar(db, "select string_agg(rule_key, ',') from policy_rule_history where collected_at = '" + at(3) + "'"));
+                // both documents have NAT: a NAT change is recorded again
+                saveDoc(db, "policy-cp", 4, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)) + ","
+                    + cpSection("CP NAT rulebase", "NAT", rule("n1", 1, "s2", true)), "");
+                assertEquals("uuid:n1", scalar(db, "select string_agg(rule_key, ',') from policy_rule_history where collected_at = '" + at(4) + "'"));
+                // advisory: hit counters unavailable
+                saveDoc(db, "policy-cp", 5, cpSection("CP access layer", "Network", rule("r1", 1, "s2", true)) + ","
+                    + cpSection("CP NAT rulebase", "NAT", rule("n1", 1, "s2", true)), "{\"layerRef\":\"l-1\",\"reason\":\"POLICY_HITS_UNAVAILABLE\"}");
+                assertEquals("1", scalar(db, "select count(*) from policy_rule_history where collected_at = '" + at(5) + "'"));
+                // a rule-list gap (a layer still being collected) skips, as before, and is ledgered with its reason codes;
+                // free text in a reason is never stored
+                saveDoc(db, "policy-cp", 6, cpSection("CP access layer", "Network", rule("r1", 1, "s1", false)),
+                    "{\"layerRef\":\"l-1\",\"reason\":\"COLLECTION_PENDING\",\"layerName\":\"Network\"},"
+                    + "{\"layerRef\":\"l-2\",\"reason\":\"timeout talking to 192.0.2.10\"}");
+                assertEquals("0", scalar(db, "select count(*) from policy_rule_history where collected_at = '" + at(6) + "'"));
+                assertEquals(java.util.List.of("FIRST_CAPTURE|-|2|-", "DIFFED|01|1|NAT_PART_NOT_COMPARED,VENDOR_NAME_NOT_UNIQUE",
+                        "DIFFED|02|1|NAT_PART_NOT_COMPARED", "DIFFED|03|1|-", "DIFFED|04|1|POLICY_HITS_UNAVAILABLE",
+                        "SKIPPED_FAILURES|-|0|COLLECTION_PENDING,UNCLASSIFIED"),
+                    ledger(db, "policy-cp"));
+                assertFalse(scalar(db, "select string_agg(array_to_string(failure_reasons, ','), ' ') from policy_capture_ledger").contains("192.0.2.10"));
+                assertEquals("05", scalar(db, "select to_char(collected_at at time zone 'UTC', 'HH24') from policy_rule_history_baseline where policy_id='policy-cp'"),
+                    "the skipped snapshot is not the baseline");
+            }
+        }
+    }
+
+    @Test void v403BackfillsTheBaselineTimeOnlyFromAnEqualDocumentAndTheFirstCaptureAfterItRecordsNothing() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_capture_ledger_upgrade")) {
+            org.flywaydb.core.Flyway.configure().dataSource(fixture.migrateDataSource())
+                    .locations("filesystem:" + Ui2PostgresFixture.migrationDirectory()).target("395").load().migrate();
+            try (var db = fixture.migrateConnection()) {
+                // before V403: the V150 trigger. Policy A's baseline is its snapshot; policy B's last snapshot had a failure
+                // (skipped), so its baseline is an older document.
+                saveDoc(db, "policy-a", 1, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)), "");
+                saveDoc(db, "policy-b", 1, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)), "");
+                saveDoc(db, "policy-b", 2, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)),
+                    "{\"layerRef\":\"l-1\",\"reason\":\"POLICY_HITS_UNAVAILABLE\"}");
+                assertEquals("2", scalar(db, "select count(*) from policy_rule_history"));
+            }
+            fixture.runFlyway();
+            try (var db = fixture.appConnection()) {
+                assertEquals("01", scalar(db, "select to_char(collected_at at time zone 'UTC', 'HH24') from policy_rule_history_baseline where policy_id='policy-a'"));
+                assertNull(scalar(db, "select collected_at from policy_rule_history_baseline where policy_id='policy-b'"),
+                    "documents differ: UNKNOWN, never the closest snapshot");
+                assertEquals("0", scalar(db, "select count(*) from policy_capture_ledger"), "the migration writes no ledger row");
+                // the first capture after the migration of an unchanged policy writes zero history rows
+                saveDoc(db, "policy-a", 3, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)), "");
+                saveDoc(db, "policy-b", 3, cpSection("CP access layer", "Network", rule("r1", 1, "s1", true)), "");
+                assertEquals("2", scalar(db, "select count(*) from policy_rule_history"));
+                assertEquals(java.util.List.of("DIFFED|01|0|-"), ledger(db, "policy-a"), "exact previous baseline time");
+                assertEquals(java.util.List.of("DIFFED|-|0|-"), ledger(db, "policy-b"), "previous baseline time UNKNOWN");
+                assertEquals("03", scalar(db, "select to_char(collected_at at time zone 'UTC', 'HH24') from policy_rule_history_baseline where policy_id='policy-b'"));
+            }
+            // repeatable: the file twice inside one rolled-back transaction changes nothing
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var statement = db.createStatement()) {
+                    statement.execute(migration(LEDGER_MIGRATION));
+                    statement.execute(migration(LEDGER_MIGRATION));
+                    assertEquals("2", scalar(db, "select count(*) from policy_capture_ledger"));
+                } finally {
+                    db.rollback();
+                    db.setAutoCommit(true);
+                }
+                assertEquals("yes", scalar(db, "select case when prosecdef then 'yes' else 'no' end from pg_proc where proname = 'fn_capture_policy_rule_history'"));
+                String config = scalar(db, "select array_to_string(proconfig, ';') from pg_proc where proname = 'fn_capture_policy_rule_history'");
+                assertTrue(config.contains("search_path=pg_catalog, public") && config.contains("work_mem=4MB") && config.contains("hash_mem_multiplier=1"),
+                    "V261 SECURITY DEFINER setup and the V132 work_mem bounds are kept: " + config);
+            }
+        }
+    }
 
     private String migration(String name) throws Exception {
         try (var resource = getClass().getResourceAsStream("/db/migration/" + name)) {

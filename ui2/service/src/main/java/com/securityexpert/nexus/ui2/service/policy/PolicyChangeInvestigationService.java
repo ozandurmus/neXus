@@ -126,6 +126,7 @@ public class PolicyChangeInvestigationService {
     public Result run(Request request) {
         Instant horizonEnd = request.end().plus(FALLBACK_HORIZON);
         Map<String, PolicyChangeRepository.Coverage> coverage = history.coverage(request.policies(), request.start(), request.end());
+        Map<String, PolicyChangeRepository.LedgerRead> ledgers = history.ledger(request.policies(), request.start(), request.end());
         List<Map<String, Object>> built = new ArrayList<>();
         Map<String, Long> flagged = new TreeMap<>(Map.of("initialCapturesHidden", 0L, "candidatesNotRead", 0L, "nameFallbackRows", 0L,
             "indirectDiffs", 0L, "budgetLimitedRows", 0L, "sharedRuleDuplicates", 0L));
@@ -150,7 +151,8 @@ public class PolicyChangeInvestigationService {
                 List<Map<String, Object>> changes = changes(row.changes());
                 boolean indirect = indirectDiff(row.changeType(), changes);
                 Placement placement = place(instant(row.vendorTime()), row.changedOn(), Instant.parse(row.collectedAt()),
-                    instant(row.previousBatchAt()), instant(row.previousVendorTime()), indirect, request.start(), request.end());
+                    instant(row.previousBatchAt()), instant(row.exactLowerBound()), instant(row.previousVendorTime()), indirect,
+                    request.start(), request.end());
                 if (!placement.included()) continue;
                 Grade grade = PolicyChangeInvestigation.grade(vendor, row.changeType(), row.changedBy(), placement.timeStatus(), links.get(row.revision()));
                 Map<String, Object> out = rowView(row, metadata, vendor, changes, indirect, placement, grade, request);
@@ -204,7 +206,8 @@ public class PolicyChangeInvestigationService {
         body.put("rowsNotListed", notListed);
         body.put("actorPicker", picker);
         if (!selected.isEmpty()) body.put("coverageLine", coverageLine(scoped, selected));
-        body.put("coverage", coveragePanel(request, coverage, policyFacts, flagged, chainsUsed, listed.isEmpty()));
+        boolean nothingInScope = built.isEmpty() && flagged.get("candidatesNotRead") == 0L;
+        body.put("coverage", coveragePanel(request, coverage, ledgers, policyFacts, flagged, chainsUsed, listed.isEmpty(), nothingInScope));
         body.put("hypotheses", hypotheses);
         if (installation != null) body.put("installationAsOf", installation.applyNow(listed, policyFacts).toString());
         return new Result(request, body, listed);
@@ -454,10 +457,17 @@ public class PolicyChangeInvestigationService {
         return out;
     }
 
-    /** Section 11, slice 1: never "no changes"; per policy the evidence of what history can and cannot show. */
+    /**
+     * Section 11: per policy the evidence of what history can and cannot show. Slice 2 part 1 adds the capture ledger (section
+     * 10.1): each policy's range is COMPLETE, INCOMPLETE (with closed reasons) or NOT_PROVEN (before the ledger), the top-level word
+     * is the weakest policy's, and "No changes (complete)" is stated only for a COMPLETE range whose snapshots are rule-complete.
+     */
     private Map<String, Object> coveragePanel(Request request, Map<String, PolicyChangeRepository.Coverage> coverage,
-            Map<String, Map<String, Object>> policyFacts, Map<String, Long> flagged, int chainsUsed, boolean empty) {
+            Map<String, PolicyChangeRepository.LedgerRead> ledgers, Map<String, Map<String, Object>> policyFacts, Map<String, Long> flagged,
+            int chainsUsed, boolean empty, boolean nothingInScope) {
         List<Map<String, Object>> policies = new ArrayList<>();
+        List<String> words = new ArrayList<>();
+        boolean snapshotsRuleComplete = true;
         for (String policyId : request.policies()) {
             var facts = coverage.get(policyId);
             Map<String, Object> metadata = policyFacts.getOrDefault(policyId, Map.of());
@@ -468,6 +478,8 @@ public class PolicyChangeInvestigationService {
             p.put("vendor", vendor);
             if (facts == null || vendor == null) {
                 p.put("status", "UNSUPPORTED");
+                p.put("completeness", "UNSUPPORTED");
+                words.add("UNSUPPORTED");
                 policies.add(p);
                 continue;
             }
@@ -479,11 +491,20 @@ public class PolicyChangeInvestigationService {
             p.put("lastSnapshotAtLocal", local(instant(facts.snapshotAt()), request.zone()));
             p.put("snapshotRuleComplete", !facts.gapped());
             p.put("failureReasons", facts.failureReasons());
-            p.put("historyCapture", facts.failureReasons().isEmpty() ? "CAPTURING" : "HISTORY_NOT_CAPTURED");
-            p.put("historyNotCapturedSince", facts.failureReasons().isEmpty() ? null : facts.lastBatchAt());
+            // The ledger row of the stored snapshot's write says whether it was captured (PCI-Q4: only a real gap skips); a write
+            // older than the ledger keeps the slice 1 rule (any failure blocked capture then).
+            boolean notCaptured = facts.snapshotCaptureOutcome() != null ? SKIPPED_FAILURES.equals(facts.snapshotCaptureOutcome())
+                : !facts.failureReasons().isEmpty();
+            p.put("historyCapture", notCaptured ? "HISTORY_NOT_CAPTURED" : "CAPTURING");
+            p.put("historyNotCapturedSince", notCaptured ? facts.lastBatchAt() : null);
             p.put("incompleteRunsInRange", facts.incompleteRuns());
             p.put("collection", facts.incompleteRuns() > 0 ? "COLLECTION_INCOMPLETE" : "NO_INCOMPLETE_RUN_RECORDED");
-            p.put("skipsAndAmbiguousKeys", "NOT_PROVEN");
+            LedgerCoverage ledger = ledgerCoverage(ledgers.get(policyId), request.start(), request.end());
+            p.put("completeness", ledger.completeness());
+            p.put("completenessReasons", ledger.reasons());
+            p.put("skipsAndAmbiguousKeys", ledger.skipsAndAmbiguousKeys() == null ? NOT_PROVEN : ledger.skipsAndAmbiguousKeys());
+            words.add(ledger.completeness());
+            snapshotsRuleComplete &= !facts.gapped();
             p.put("vendorLimits", CHECK_POINT.equals(vendor)
                 ? List.of("CP_NAT_NO_TIME_OR_ACTOR", "CP_LAST_MODIFIER_NOT_AUTHORSHIP", "OBJECT_CONTENT_CHANGES_NOT_DETECTED")
                 : List.of("PAN_ACTOR_UNKNOWN_UNTIL_CONFIG_LOG_FIX", "OBJECT_CONTENT_CHANGES_NOT_DETECTED"));
@@ -496,8 +517,9 @@ public class PolicyChangeInvestigationService {
         budget.put("chainsEvaluated", chainsUsed);
         budget.put("fallbackHorizonHours", FALLBACK_HORIZON.toHours());
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("completeness", "NOT_PROVEN");
-        out.put("statement", empty ? "NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN" : "RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN");
+        String completeness = weakest(words);
+        out.put("completeness", completeness);
+        out.put("statement", statement(completeness, snapshotsRuleComplete, empty, nothingInScope));
         out.put("policies", policies);
         out.put("counts", flagged);
         out.put("budget", budget);

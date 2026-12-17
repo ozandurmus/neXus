@@ -148,6 +148,7 @@ class AuditCoverageCompletenessTest {
             Map.entry("policy_collection_domain", "V116: collection attempt timestamps"),
             Map.entry("policy_rule_history", "V120: parsed rule revisions recorded by snapshot publishers"),
             Map.entry("policy_rule_history_baseline", "V120: parsed rule revisions recorded by snapshot publishers"),
+            Map.entry("policy_capture_ledger", "V403: one row per history capture written by the snapshot trigger (outcome, times, counts); the jobs row is audited"),
             Map.entry("cp_policy_object_inventory", "V124: collected policy object inventory"),
             Map.entry("cp_policy_domain_run", "V125: per-run collected domain snapshots"),
             Map.entry("policy_revision", "V163: per-collection revision record written by the policy job; the jobs row is audited"),

@@ -156,8 +156,9 @@ public final class PolicyChangeInvestigationPrivacy {
 
         Map<String, Rule> coverage() {
             Map<String, Rule> t = new LinkedHashMap<>();
-            t.put("completeness", closed(Set.of("NOT_PROVEN")));
-            t.put("statement", closed(Set.of("NO_RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN", "RECORDED_CHANGES_COMPLETENESS_NOT_PROVEN")));
+            t.put("completeness", closed(Set.of(PolicyChangeInvestigation.COMPLETE, PolicyChangeInvestigation.INCOMPLETE,
+                PolicyChangeInvestigation.NOT_PROVEN)));
+            t.put("statement", closed(PolicyChangeInvestigation.STATEMENTS));
             t.put("policies", list(nested(this::policyCoverage)));
             t.put("counts", counts(Set.of("initialCapturesHidden", "candidatesNotRead", "nameFallbackRows", "indirectDiffs",
                 "budgetLimitedRows", "sharedRuleDuplicates")));
@@ -186,10 +187,32 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("historyNotCapturedSince", instant());
             t.put("incompleteRunsInRange", number());
             t.put("collection", closed(Set.of("COLLECTION_INCOMPLETE", "NO_INCOMPLETE_RUN_RECORDED")));
-            t.put("skipsAndAmbiguousKeys", closed(Set.of("NOT_PROVEN")));
+            // Slice 2 part 1 (section 10.1): the capture ledger's facts for the range, or NOT_PROVEN before the ledger.
+            t.put("completeness", closed(PolicyChangeInvestigation.COMPLETENESS));
+            t.put("completenessReasons", list(closed(PolicyChangeInvestigation.COMPLETENESS_REASONS)));
+            Rule ledgerFacts = nested(this::ledgerFacts);
+            Rule notProven = closed(Set.of(PolicyChangeInvestigation.NOT_PROVEN));
+            t.put("skipsAndAmbiguousKeys", (v, m) -> v instanceof Map<?, ?> ? ledgerFacts.apply(v, m) : notProven.apply(v, m));
             t.put("vendorLimits", list(closed(Set.of("CP_NAT_NO_TIME_OR_ACTOR", "CP_LAST_MODIFIER_NOT_AUTHORSHIP",
                 "OBJECT_CONTENT_CHANGES_NOT_DETECTED", "PAN_ACTOR_UNKNOWN_UNTIL_CONFIG_LOG_FIX"))));
             return t;
+        }
+
+        /** The capture ledger facts of one policy's range: counts, closed reason codes and opaque uuid rule keys. */
+        Map<String, Rule> ledgerFacts() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("coveredFrom", instant());
+            for (String k : List.of("captures", "skippedCaptures", "capturesWithAmbiguousKeys", "ambiguousKeysMax", "ambiguousUuidKeysMore"))
+                t.put(k, number());
+            t.put("skipReasons", codeCounts());
+            t.put("ambiguousUuidKeys", list(ruleKey()));
+            t.put("ledgerReadLimited", bool());
+            return t;
+        }
+
+        /** A rule key: a {@code uuid:} key is an opaque id and passes; any other key names a rule and becomes a pseudonym. */
+        Rule ruleKey() {
+            return (v, m) -> v instanceof String s ? (s.matches("uuid:[0-9A-Za-z-]{1,64}") ? s : names.maskPolicyName("rule-key", s)) : null;
         }
 
         Map<String, Rule> row() {
@@ -202,7 +225,7 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("containerName", (v, m) -> v instanceof String s ? names.maskDomainName(s) : null);
             t.put("vendor", closed(PolicyChangeInvestigation.VENDORS));
             t.put("targets", list(nested(this::target)));
-            t.put("ruleKey", (v, m) -> v instanceof String s ? (s.matches("uuid:[0-9A-Za-z-]{1,64}") ? s : names.maskPolicyName("rule-key", s)) : null);
+            t.put("ruleKey", ruleKey());
             t.put("identityFallback", bool());
             t.put("ruleName", (v, m) -> v instanceof String s ? (s.isEmpty() || "UNKNOWN".equals(s) ? s : names.maskPolicyName("rule", s)) : null);
             t.put("position", number());
@@ -222,7 +245,8 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("timeStatus", closed(new HashSet<>(PolicyChangeInvestigation.TIME_STATUSES)));
             t.put("eventWindow", nested(this::window));
             t.put("observedAt", instant()); t.put("observedAtLocal", offsetTime());
-            t.put("lowerBoundBasis", closed(Set.of(PolicyChangeInvestigation.LOWER_BOUND_CONSERVATIVE, PolicyChangeInvestigation.LOWER_BOUND_UNKNOWN)));
+            t.put("lowerBoundBasis", closed(Set.of(PolicyChangeInvestigation.LOWER_BOUND_EXACT, PolicyChangeInvestigation.LOWER_BOUND_CONSERVATIVE,
+                PolicyChangeInvestigation.LOWER_BOUND_UNKNOWN)));
             t.put("fallbackHorizonHours", number());
             t.put("observedAfterRangeEnd", bool());
             // PCI-Q2 (PO 2026-12-16): administrator names are shown to aiview; candidate names never appear on a row.
@@ -371,6 +395,19 @@ public final class PolicyChangeInvestigationPrivacy {
                 if (v instanceof Map<?, ?> map) map.forEach((k, n) -> {
                     if (!(n instanceof Number count)) return;
                     String key = words.contains(String.valueOf(k)) ? String.valueOf(k) : "UNKNOWN";
+                    out.merge(key, count.longValue(), (a, b) -> ((Number) a).longValue() + ((Number) b).longValue());
+                });
+                return out;
+            };
+        }
+
+        /** Counts keyed by a reason code: a closed code word passes, anything else is counted under UNKNOWN. */
+        static Rule codeCounts() {
+            return (v, m) -> {
+                Map<String, Object> out = new TreeMap<>();
+                if (v instanceof Map<?, ?> map) map.forEach((k, n) -> {
+                    if (!(n instanceof Number count)) return;
+                    String key = CODE_WORD.matcher(String.valueOf(k)).matches() ? String.valueOf(k) : "UNKNOWN";
                     out.merge(key, count.longValue(), (a, b) -> ((Number) a).longValue() + ((Number) b).longValue());
                 });
                 return out;

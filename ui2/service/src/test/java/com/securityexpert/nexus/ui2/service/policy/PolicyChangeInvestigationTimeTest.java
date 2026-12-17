@@ -138,6 +138,53 @@ class PolicyChangeInvestigationTimeTest {
         assertFalse(place(null, null, end.plus(FALLBACK_HORIZON).plusSeconds(1), null, null, false, start, end).included());
     }
 
+    @Test void theLedgerGivesTheExactLowerBoundAndANullFallsBackToSliceOne() {
+        Instant start = Instant.parse("2026-06-01T00:00:00Z"), end = Instant.parse("2026-06-02T00:00:00Z");
+        Instant collected = Instant.parse("2026-06-01T10:00:00Z");
+        Instant previousBatch = Instant.parse("2026-05-31T10:00:00Z"), baseline = Instant.parse("2026-06-01T04:00:00Z");
+        // Slice 2 (section 6.3): the exact previous-baseline time narrows the window to (baseline, collected]
+        Placement exact = place(null, null, collected, previousBatch, baseline, null, false, start, end);
+        assertEquals(LOWER_BOUND_EXACT, exact.lowerBoundBasis());
+        assertEquals(baseline, exact.windowAfter());
+        assertEquals(collected, exact.windowNotAfter());
+        assertFalse(exact.fallbackHorizonApplied());
+        assertTrue(exact.included());
+        // No ledger bound: slice 1 unchanged (conservative previous batch, or UNKNOWN with the 24 h horizon)
+        Placement conservative = place(null, null, collected, previousBatch, null, null, false, start, end);
+        assertEquals(LOWER_BOUND_CONSERVATIVE, conservative.lowerBoundBasis());
+        assertEquals(previousBatch, conservative.windowAfter());
+        Placement unknown = place(null, null, collected, null, null, null, false, start, end);
+        assertEquals(LOWER_BOUND_UNKNOWN, unknown.lowerBoundBasis());
+        assertTrue(unknown.fallbackHorizonApplied());
+        // A bound that contradicts the stored history (not before the collection, or before the previous batch) is not used
+        assertEquals(LOWER_BOUND_CONSERVATIVE, place(null, null, collected, previousBatch, collected, null, false, start, end).lowerBoundBasis());
+        assertEquals(LOWER_BOUND_CONSERVATIVE, place(null, null, collected, previousBatch, previousBatch.minusSeconds(1), null, false, start, end)
+            .lowerBoundBasis());
+        // A trusted vendor stamp is still placed by the stamp, never by the ledger
+        Placement stamped = place(Instant.parse("2026-06-01T09:00:00Z"), null, collected, previousBatch, baseline, null, false, start, end);
+        assertEquals(VENDOR_STAMP, stamped.timeBasis());
+        assertNull(stamped.lowerBoundBasis());
+    }
+
+    @Test void aRowCollectedAtOrAfterTheEndIsPlacedByTheExactWindow() {
+        Instant start = Instant.parse("2026-06-01T00:00:00Z"), end = Instant.parse("2026-06-02T00:00:00Z");
+        Instant collected = Instant.parse("2026-06-02T03:00:00Z");
+        // baseline before the end: the change may lie inside the range
+        Placement inside = place(null, null, collected, Instant.parse("2026-06-01T08:00:00Z"), Instant.parse("2026-06-01T23:00:00Z"), null, false, start, end);
+        assertTrue(inside.included());
+        assertTrue(inside.observedAfterRangeEnd());
+        assertEquals(LOWER_BOUND_EXACT, inside.lowerBoundBasis());
+        // the exact bound at the end excludes a row the conservative bound would have kept
+        Instant atEnd = end;
+        assertTrue(place(null, null, collected, Instant.parse("2026-06-01T08:00:00Z"), null, null, false, start, end).included());
+        assertFalse(place(null, null, collected, Instant.parse("2026-06-01T08:00:00Z"), atEnd, null, false, start, end).included(),
+            "L at end: the change happened after the range");
+        // exactly at the end with an earlier baseline: observed at the end, still overlapping
+        Placement atTheEnd = place(null, null, end, null, Instant.parse("2026-06-01T20:00:00Z"), null, false, start, end);
+        assertTrue(atTheEnd.included());
+        assertTrue(atTheEnd.observedAfterRangeEnd());
+    }
+
     @Test void anObjectRenameIsAnIndirectDiffAndItsStampIsStale() {
         Map<String, Object> before = Map.of("negated", false, "refs", List.of(Map.of("id", "obj-1", "name", "NET-SYN-10")));
         Map<String, Object> after = Map.of("negated", false, "refs", List.of(Map.of("id", "obj-1", "name", "NET-SYN-11")));

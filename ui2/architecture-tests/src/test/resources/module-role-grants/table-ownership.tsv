@@ -73,3 +73,4 @@ event_intake_listener_setting	platform-shared	OWNED	service
 event_intake_source	platform-shared	OWNED	service	
 policy_scheduled_run_hold	policy	OWNED	service,policy,worker_general	V377: written by the worker code that queues the scheduled policy job, read by the service
 policy_change_investigation_access_log	policy	OWNED	service	V395: written and read only by the investigation routes in the service; granted by its own migration (after the V363 refresh)
+policy_capture_ledger	policy	OWNED	service	V403: written only by the SECURITY DEFINER history trigger, read by the investigation read model in the service; granted by its own migration (after the V363 refresh)
