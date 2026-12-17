@@ -80,7 +80,8 @@ public final class PanoramaConfigLogReader {
      */
     static final int BACKFILL_MAX_PAGES = 40;
     private static final String DOMAIN_ADMIN = "policy-change-admin-v1";
-    private static final String DOMAIN_PATH = "policy-change-path-v1";
+    /** Domain of {@code path_hmac}; {@link PolicyChangeActorResolver} recomputes it for a rule's own entry path. */
+    static final String DOMAIN_PATH = "policy-change-path-v1";
     private static final DateTimeFormatter PAN_TIME = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
     private static final DateTimeFormatter SQL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final Pattern COMMAND_CLASS = Pattern.compile("[a-z][a-z0-9_-]{0,31}");
@@ -373,7 +374,10 @@ public final class PanoramaConfigLogReader {
         // Rule reference and administrator name (design section 6, PO D2 2026-11-12). The reference needs the product key; the
         // name is kept only for a successful configuration-change command that names a rule, never for a commit, a failed
         // command or an entry whose path names no rule. A name that is not shaped as expected stays NULL (UNKNOWN).
-        String ruleRef = fingerprint == null ? null : PanRuleRef.fromPath(path).map(parts -> PanRuleRef.hmac(fingerprint, parts)).orElse(null);
+        // The XPath form of the path is in full-path; path holds the CLI form (design section 15, root cause of 2026-12-17:
+        // only path was read, and only in the XPath form, so no entry ever gave a reference). path_hmac stays the hash of path.
+        String ruleRef = fingerprint == null ? null : PanRuleRef.fromEntry(fullPath(fields), path)
+                .map(parts -> PanRuleRef.hmac(fingerprint, parts)).orElse(null);
         boolean keepName = ruleRef != null && commandClass != null && CHANGE_COMMANDS.contains(commandClass) && "Succeeded".equals(resultClass);
         String adminName = keepName && ADMIN_NAME.matcher(admin).matches() && !admin.contains(PanLogRedactor.REDACTED) ? admin : null;
         return new Evidence("palo_alto", PolicyChangeEvidenceRepository.PAN_CONFIG_LOG, containerRef(sourceId, path), entry.seqno(),
@@ -387,6 +391,11 @@ public final class PanoramaConfigLogReader {
         if (!m.find()) return null;
         String name = m.group(1) != null ? m.group(1) : m.group(2);
         return name.contains(PanLogRedactor.REDACTED) ? null : PolicySnapshot.ref(sourceId, "device-group", name);
+    }
+
+    /** The XPath form of the entry's path ({@code full-path}); empty when the entry carries none. */
+    static String fullPath(Map<String, String> fields) {
+        return strip(fields.get("full-path"));
     }
 
     private static String commitJobRef(Map<String, String> fields) {

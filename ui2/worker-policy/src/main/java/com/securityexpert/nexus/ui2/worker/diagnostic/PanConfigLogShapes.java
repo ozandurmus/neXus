@@ -50,7 +50,7 @@ final class PanConfigLogShapes {
             Map<String, String> fields = PanLogRedactor.redact("pan_config", entry.fields()).fields();
             String command = strip(fields.get("cmd")).toLowerCase(java.util.Locale.ROOT);
             String result = strip(fields.get("result"));
-            if (PanoramaConfigLogReader.CHANGE_COMMANDS.contains(command)) paths.merge(PanRuleRef.shape(strip(fields.get("path"))), 1, Integer::sum);
+            if (PanoramaConfigLogReader.CHANGE_COMMANDS.contains(command)) paths.merge(PanRuleRef.shape(PanoramaConfigLogReader.fullPath(fields), strip(fields.get("path"))), 1, Integer::sum);
             if (COMMIT_COMMANDS.contains(command)) {
                 String resultWord = RESULT_CLASS.matcher(result).matches() ? result : "other";
                 commits.merge(command + "/" + resultWord, 1, Integer::sum);

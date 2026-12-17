@@ -166,13 +166,48 @@ class PolicyCompletenessRepositoriesTest {
         var repository = new PolicyChangeActorRepository(boundary(q -> none("revision_id", "policy_id", "rule_key", "change_type", "collected_at", "container", "removed_changes")));
         repository.pending("mgr-1", Instant.parse("2026-11-12T00:00:00Z"), 10, true, 500L);
         String query = sql.get(0);
-        assertTrue(query.contains("l.state = 'UNKNOWN' and l.reason = 'NO_ENTRY'"));
+        assertTrue(query.contains("l.state = 'UNKNOWN' and l.reason in ('NO_ENTRY', 'ADMIN_NAME_UNAVAILABLE')"));
         assertTrue(query.contains("h.revision_id < ?"));
         assertFalse(query.contains("'AMBIGUOUS'"));
         sql.clear();
         repository.saveLinks("job-1", List.of(new PolicyChangeActorRepository.Link(1, "MATCHED", null, List.of("admin-a"))));
         String save = sql.get(0);
-        assertTrue(save.contains("policy_change_actor_link.state = 'UNKNOWN' and policy_change_actor_link.reason = 'NO_ENTRY'"));
+        assertTrue(save.contains("policy_change_actor_link.state = 'UNKNOWN' and policy_change_actor_link.reason in ('NO_ENTRY', 'ADMIN_NAME_UNAVAILABLE')"));
         assertTrue(save.contains("outcome pending"));
+    }
+
+    /** Design section 15: the join sees entries stored before their rule reference could be derived, named or not. */
+    @Test void theJoinReadsEntriesByPathHashAndNamesByAdministratorReference() {
+        var repository = new PolicyChangeActorRepository(boundary(q -> q.startsWith("select evidence_id")
+            ? one(new String[] {"evidence_id", "rule_ref_hmac", "admin_ref", "admin_name", "command_class", "path_hmac", "t"},
+                new String[] {"e1", null, "a".repeat(64), null, "edit", "b".repeat(64), "2026-11-12 10:00:00"})
+            : q.startsWith("select distinct on (admin_ref)")
+                ? one(new String[] {"admin_ref", "admin_name"}, new String[] {"a".repeat(64), "admin-a"})
+                : new MockResult[] { new MockResult(2) }));
+        var edits = repository.edits("mgr-1", "2026-11-11 00:00:00", "2026-11-12 12:00:00");
+        assertEquals(1, edits.size());
+        assertNull(edits.get(0).ruleRefHmac());
+        assertNull(edits.get(0).adminName());
+        assertEquals("b".repeat(64), edits.get(0).pathHmac());
+        assertTrue(sql.get(0).contains("(rule_ref_hmac is not null or path_hmac is not null)"));
+        assertFalse(sql.get(0).contains("admin_name is not null"), "an unnamed candidate must stay visible to the join");
+        assertTrue(sql.get(0).contains("command_class in ('add', 'clone', 'delete', 'edit', 'move', 'rename', 'set')"));
+        assertEquals(java.util.Map.of("a".repeat(64), "admin-a"), repository.adminNames("mgr-1"));
+        assertTrue(sql.get(1).contains("admin_name is not null"));
+        assertFalse(sql.get(1).contains("{"), "no template brace reaches the statement");
+        assertEquals(2, repository.touchLinks("job-3", List.of(1L, 2L)));
+        assertTrue(sql.get(2).startsWith("update policy_change_actor_link set resolved_at = now()"));
+        assertTrue(sql.get(2).contains("state = 'UNKNOWN' and reason in ('NO_ENTRY', 'ADMIN_NAME_UNAVAILABLE')"));
+    }
+
+    @Test void relinkCandidatesAreReEvaluableUnknownLinksOlderThanTheNewestNamedEntryOnly() {
+        var repository = new PolicyChangeActorRepository(boundary(q -> none("revision_id", "policy_id", "rule_key", "change_type", "collected_at", "container", "removed_changes")));
+        assertTrue(repository.relinkCandidates("mgr-1", 10).isEmpty());
+        String query = sql.get(0);
+        assertTrue(query.contains("l.state = 'UNKNOWN' and l.reason in ('NO_ENTRY', 'ADMIN_NAME_UNAVAILABLE')"));
+        assertTrue(query.contains("l.resolved_at < (select max(e.observed_at) from policy_change_evidence e"));
+        assertTrue(query.contains("e.admin_name is not null"));
+        assertTrue(query.contains("not h.initial_capture"));
+        assertFalse(query.contains("'MATCHED'") || query.contains("'AMBIGUOUS'"));
     }
 }

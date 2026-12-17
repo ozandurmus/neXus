@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
 
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -9,6 +10,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +44,14 @@ import com.securityexpert.nexus.ui2.platform.HostnameFingerprint;
  * earlier commit, longer than {@value #LOOKBACK_DAYS} days, no previous collection, a rule that cannot be referenced):
  * UNKNOWN with a fixed reason code. Every UNKNOWN of the design's section 8 (path form, commit {@code cmd}, device clock) can
  * only produce an UNKNOWN here, because the evidence rows it reads exist only when those shapes matched.</p>
+ *
+ * <p><b>Stored evidence answers again (design section 15).</b> Entries stored before the rule reference could be derived carry
+ * only the keyed hash of their path and of their administrator. An entry is still a candidate when its path hash equals the
+ * hash of one of the rule's own entry path texts ({@link PanRuleRef#entryPaths}; equal keyed hashes mean the same text), and
+ * its administrator is named when any stored entry with the same keyed administrator reference carries the name. A candidate
+ * whose administrator cannot be named makes the row {@code UNKNOWN / ADMIN_NAME_UNAVAILABLE}, never a match for another
+ * administrator. Each run re-evaluates the {@code UNKNOWN} links such evidence can answer ({@link #RELINK_MAX_PAGES} pages at
+ * most), from stored rows only.</p>
  */
 public final class PolicyChangeActorResolver {
     /** The device clock is read in the product's display zone, as the change feed does (PanConfigEvents.ORDERING_ZONE). */
@@ -50,6 +61,8 @@ public final class PolicyChangeActorResolver {
     /** History rows older than this are no longer resolved; they stay UNKNOWN as before. */
     static final Duration PENDING_AGE = Duration.ofDays(14);
     static final int BATCH = 2000;
+    /** Pages of {@value #BATCH} re-evaluable UNKNOWN links one run looks at again (stored rows only; the rest wait for the next run). */
+    static final int RELINK_MAX_PAGES = 4;
     private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
     private static final DateTimeFormatter SQL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -87,10 +100,15 @@ public final class PolicyChangeActorResolver {
     static final Set<String> EVIDENCE_GAP_REASONS = Set.of("NO_COMMIT_SEEN", "WINDOW_NOT_COVERED", "PREVIOUS_COLLECTION_UNKNOWN");
 
     /** Counts only (safe telemetry); reasons are fixed codes. {@code deferred} rows were left pending, {@code reasons} counts both kinds. */
-    public record Result(int examined, int matched, int ambiguous, int unknown, int deferred, Map<String, Integer> reasons, int namesCleared) {
+    public record Result(int examined, int matched, int ambiguous, int unknown, int deferred, Map<String, Integer> reasons, int namesCleared,
+            int relinkExamined) {
+        public Result(int examined, int matched, int ambiguous, int unknown, int deferred, Map<String, Integer> reasons, int namesCleared) {
+            this(examined, matched, ambiguous, unknown, deferred, reasons, namesCleared, 0);
+        }
         public String note() {
             return "PAN_ACTOR_LINK examined=" + examined + " matched=" + matched + " ambiguous=" + ambiguous + " unknown=" + unknown
-                    + " deferred=" + deferred + (reasons.isEmpty() ? "" : " reasons=" + reasons);
+                    + " deferred=" + deferred + (reasons.isEmpty() ? "" : " reasons=" + reasons)
+                    + (relinkExamined == 0 ? "" : " relinkExamined=" + relinkExamined);
         }
     }
 
@@ -110,14 +128,36 @@ public final class PolicyChangeActorResolver {
         final Map<String, List<Edit>> editCache = new HashMap<>();
         @SuppressWarnings("unchecked") final List<CommitJob>[] resolvedCommits = new List[] {null};
         final Map<String, Integer> reasons = new LinkedHashMap<>();
-        int examined, matched, ambiguous, unknown, deferred;
+        /** Stored administrator names by keyed reference; read once, when a candidate entry carries no name of its own. */
+        Map<String, String> names;
+        int examined, matched, ambiguous, unknown, deferred, relinkExamined;
     }
 
     /** Resolves the pending history rows of one source. Idempotent: a final linked row is never looked at again. */
     public Result resolve(String sourceId, String jobId, Instant now) {
         Run run = new Run();
-        resolveBatch(sourceId, jobId, repository.pending(sourceId, now.minus(PENDING_AGE), BATCH), run);
+        resolveBatch(sourceId, jobId, repository.pending(sourceId, now.minus(PENDING_AGE), BATCH), run, false);
+        relink(sourceId, jobId, run);
         return finish(sourceId, now, run);
+    }
+
+    /**
+     * Design section 15: the UNKNOWN links ({@code NO_ENTRY}, {@code ADMIN_NAME_UNAVAILABLE}) written before the newest stored
+     * entry that carries an administrator name are evaluated again against the stored evidence; no device is read. A link that
+     * still finds no answer keeps it and is marked as looked at, so it waits for the next named entry.
+     */
+    private void relink(String sourceId, String jobId, Run run) {
+        if (fingerprint == null) return;
+        Set<Long> seen = new HashSet<>();
+        for (int page = 0; page < RELINK_MAX_PAGES; page++) {
+            List<Pending> batch = repository.relinkCandidates(sourceId, BATCH);
+            if (batch == null || batch.isEmpty()) break;
+            List<Pending> fresh = batch.stream().filter(row -> seen.add(row.revisionId())).toList();
+            if (fresh.isEmpty()) break;
+            run.relinkExamined += fresh.size();
+            resolveBatch(sourceId, jobId, fresh, run, true);
+            if (batch.size() < BATCH) break;
+        }
     }
 
     /**
@@ -132,7 +172,7 @@ public final class PolicyChangeActorResolver {
         while (true) {
             List<Pending> batch = repository.pending(sourceId, since, BATCH, true, before);
             if (batch.isEmpty()) break;
-            resolveBatch(sourceId, jobId, batch, run);
+            resolveBatch(sourceId, jobId, batch, run, false);
             before = batch.stream().mapToLong(Pending::revisionId).min().orElseThrow();
             if (batch.size() < BATCH) break;
         }
@@ -154,10 +194,11 @@ public final class PolicyChangeActorResolver {
 
     private Result finish(String sourceId, Instant now, Run run) {
         int cleared = repository.clearExpiredNames(sourceId, LocalDateTime.ofInstant(now, DEVICE_ZONE).minusDays(LOOKBACK_DAYS).format(SQL_TIME));
-        return new Result(run.examined, run.matched, run.ambiguous, run.unknown, run.deferred, run.reasons, cleared);
+        return new Result(run.examined, run.matched, run.ambiguous, run.unknown, run.deferred, run.reasons, cleared, run.relinkExamined);
     }
 
-    private void resolveBatch(String sourceId, String jobId, List<Pending> pending, Run run) {
+    /** @param relink the rows already carry a re-evaluable UNKNOWN link: an evidence gap keeps that link (it is only touched) */
+    private void resolveBatch(String sourceId, String jobId, List<Pending> pending, Run run, boolean relink) {
         Map<String, List<String>> keysByPolicy = new LinkedHashMap<>();
         for (Pending row : pending)
             if (!"removed".equals(row.changeType())) keysByPolicy.computeIfAbsent(row.policyId(), p -> new ArrayList<>()).add(row.ruleKey());
@@ -165,7 +206,7 @@ public final class PolicyChangeActorResolver {
         List<Link> links = new ArrayList<>();
         List<Long> deferredIds = new ArrayList<>();
         for (Pending row : pending) {
-            Link link = link(sourceId, row, run.identities, run.previous, run.resolvedCommits, run.commitCache, run.beforeCache, run.editCache);
+            Link link = link(sourceId, row, run);
             switch (link.state()) {
                 case PolicyChangeActorRepository.MATCHED -> { run.matched++; links.add(link); }
                 case PolicyChangeActorRepository.AMBIGUOUS -> { run.ambiguous++; links.add(link); }
@@ -178,14 +219,18 @@ public final class PolicyChangeActorResolver {
         }
         run.examined += pending.size();
         repository.saveLinks(jobId, links);
-        if (!deferredIds.isEmpty() && run.resolvedCommits[0] != null && !run.resolvedCommits[0].isEmpty())
+        if (relink) { if (!deferredIds.isEmpty()) repository.touchLinks(jobId, deferredIds); }
+        else if (!deferredIds.isEmpty() && run.resolvedCommits[0] != null && !run.resolvedCommits[0].isEmpty())
             repository.deletePendingOutcomeLinks(deferredIds);
     }
 
-    private Link link(String sourceId, Pending row, Map<String, Map<String, RuleIdentity>> identities,
-            Map<String, Optional<Instant>> previous, List<CommitJob>[] resolvedCommits, Map<String, List<String>> commitCache,
-            Map<String, Optional<String>> beforeCache, Map<String, List<Edit>> editCache) {
-        Optional<String> ref = ruleRef(row, identities);
+    private Link link(String sourceId, Pending row, Run run) {
+        Map<String, Optional<Instant>> previous = run.previous;
+        List<CommitJob>[] resolvedCommits = run.resolvedCommits;
+        Map<String, List<String>> commitCache = run.commitCache;
+        Map<String, Optional<String>> beforeCache = run.beforeCache;
+        Map<String, List<Edit>> editCache = run.editCache;
+        Optional<RuleKeys> ref = ruleKeys(row, run.identities);
         if (ref.isEmpty()) return unknown(row, "RULE_REF_UNAVAILABLE");
         if (!COMPATIBLE.containsKey(row.changeType())) return unknown(row, "CHANGE_TYPE_UNKNOWN");
         if (row.containerRef() == null) return unknown(row, "PREVIOUS_COLLECTION_UNKNOWN");
@@ -227,15 +272,19 @@ public final class PolicyChangeActorResolver {
         List<Edit> edits = editCache.computeIfAbsent(windowStart + "|" + windowEnd, k -> repository.edits(sourceId, windowStart, windowEnd));
         Set<String> compatible = COMPATIBLE.get(row.changeType());
         Map<String, String> byAdmin = new LinkedHashMap<>();
+        Set<String> unnamed = new LinkedHashSet<>();
         String latestEditTime = windowStart;
         for (Edit e : edits) {
-            if (ref.get().equals(e.ruleRefHmac()) && compatible.contains(e.commandClass())
-                    && e.adminName() != null && !e.adminName().isBlank()) {
-                byAdmin.putIfAbsent(e.adminRef(), e.adminName());
-                if (e.time() != null && e.time().compareTo(latestEditTime) > 0) latestEditTime = e.time();
-            }
+            if (!ref.get().names(e) || !compatible.contains(e.commandClass())) continue;
+            String name = e.adminName() != null && !e.adminName().isBlank() ? e.adminName() : storedName(sourceId, e.adminRef(), run);
+            if (name == null) { unnamed.add(String.valueOf(e.adminRef())); continue; }
+            byAdmin.putIfAbsent(e.adminRef(), name);
+            if (e.time() != null && e.time().compareTo(latestEditTime) > 0) latestEditTime = e.time();
         }
-        if (byAdmin.isEmpty()) return unknown(row, "NO_ENTRY");
+        unnamed.removeAll(byAdmin.keySet());
+        if (byAdmin.isEmpty() && unnamed.isEmpty()) return unknown(row, PolicyChangeActorRepository.NO_ENTRY);
+        // A candidate whose administrator cannot be named: neither a match for the others nor an AMBIGUOUS list without it.
+        if (!unnamed.isEmpty()) return unknown(row, PolicyChangeActorRepository.ADMIN_NAME_UNAVAILABLE);
         // Two administrators whose names collide (same text, different keyed reference) are still two administrators: the
         // count is the number of references and every name is listed.
         if (byAdmin.size() > 1) return new Link(row.revisionId(), PolicyChangeActorRepository.AMBIGUOUS, null, new ArrayList<>(byAdmin.values()));
@@ -296,12 +345,46 @@ public final class PolicyChangeActorResolver {
         return a.adminRef() != null && !a.adminRef().isEmpty() && !"UNKNOWN".equals(a.adminRef()) && a.adminRef().equals(b.adminRef());
     }
 
-    private Optional<String> ruleRef(Pending row, Map<String, Map<String, RuleIdentity>> identities) {
+    /**
+     * The rule a history row names, as the evidence can carry it: the keyed rule reference, and the keyed hashes of the rule's
+     * own entry path texts (for an entry stored before the reference could be derived; design section 15).
+     */
+    private record RuleKeys(String ruleRef, Set<String> pathRefs) {
+        /** An entry with a rule reference is compared by it; one without (stored before the fix) by its path hash. */
+        boolean names(Edit e) {
+            if (e.ruleRefHmac() != null) return ruleRef.equals(e.ruleRefHmac());
+            return e.pathHmac() != null && pathRefs.contains(e.pathHmac());
+        }
+    }
+
+    private Optional<RuleKeys> ruleKeys(Pending row, Map<String, Map<String, RuleIdentity>> identities) {
         if (fingerprint == null) return Optional.empty();
         RuleIdentity identity = identities.getOrDefault(row.policyId(), Map.of()).get(row.ruleKey());
         if (identity == null && "removed".equals(row.changeType())) identity = fromRemovedChanges(row.removedChangesJson());
         if (identity == null) return Optional.empty();
-        return PanRuleRef.fromSnapshot(identity.scope(), identity.section(), identity.name()).map(parts -> PanRuleRef.hmac(fingerprint, parts));
+        return PanRuleRef.fromSnapshot(identity.scope(), identity.section(), identity.name())
+                .map(parts -> new RuleKeys(PanRuleRef.hmac(fingerprint, parts), pathRefs(parts)));
+    }
+
+    /** The keyed path hashes ({@code path_hmac}) the reader would have stored for the rule's own entry path texts. */
+    private Set<String> pathRefs(PanRuleRef.Parts parts) {
+        Set<String> out = new HashSet<>();
+        for (String text : PanRuleRef.entryPaths(parts)) {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            out.add(fingerprint.ofContent(PanoramaConfigLogReader.DOMAIN_PATH, bytes, 0, bytes.length));
+        }
+        return out;
+    }
+
+    /** The name stored for a keyed administrator reference on any entry of the source, or null; read once per run. */
+    private String storedName(String sourceId, String adminRef, Run run) {
+        if (adminRef == null) return null;
+        if (run.names == null) {
+            Map<String, String> stored = repository.adminNames(sourceId);
+            run.names = stored == null ? Map.of() : stored;
+        }
+        String name = run.names.get(adminRef);
+        return name == null || name.isBlank() ? null : name;
     }
 
     /** A removed rule is gone from the current snapshot; its scope, section and name are the {@code before} values of its diff. */
