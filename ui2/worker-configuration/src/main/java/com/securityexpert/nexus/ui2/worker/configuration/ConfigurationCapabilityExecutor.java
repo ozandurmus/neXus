@@ -366,7 +366,8 @@ public final class ConfigurationCapabilityExecutor {
                 IDENTITY_TIMEOUT);
         Optional<String> apiKey = xmlOutput(keyResult).flatMap(ConfigurationCapabilityExecutor::extractApiKey);
         if (apiKey.isEmpty()) {
-            return new ConfigurationResult.ConnectFailed("palo alto key generation did not return a usable key");
+            return new ConfigurationResult.ConnectFailed(
+                    com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.describeKeygenFailure(keyResult));
         }
         Map<String, String> headers = Map.of("X-PAN-KEY", apiKey.get());
 

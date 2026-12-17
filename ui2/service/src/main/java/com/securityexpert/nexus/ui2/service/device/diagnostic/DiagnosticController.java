@@ -42,6 +42,14 @@ public final class DiagnosticController {
         this.nexusMeasurement = nexusMeasurement;
     }
 
+    /** One-time Check Point hit-count retention measurement (PO 2026-12-16); absent in a context without it, then the typed intent is refused. */
+    private CpHitCountRetentionMeasurementService cpRetentionMeasurement;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCpRetentionMeasurement(CpHitCountRetentionMeasurementService cpRetentionMeasurement) {
+        this.cpRetentionMeasurement = cpRetentionMeasurement;
+    }
+
     @GetMapping("/api/v2/diagnostics/targets")
     public ResponseEntity<?> targets(HttpServletRequest request) {
         requireReadAccess(request);
@@ -88,6 +96,9 @@ public final class DiagnosticController {
     @PostMapping("/api/v2/diagnostics")
     public ResponseEntity<?> run(@RequestBody Map<String, Object> request, HttpServletRequest servletRequest) {
         if (request.containsKey("job_type")) {
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY.equals(request.get("job_type"))) {
+                return cpRetentionMeasurement(request, servletRequest);
+            }
             return nexusMeasurement(request, servletRequest);
         }
         if (Set.of("device_id","gate_id","parameter","request_id").containsAll(request.keySet())
@@ -151,6 +162,28 @@ public final class DiagnosticController {
         }
         String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         return admitted(nexusMeasurement.submit(deviceId, (String) request.get("request_id"), actor));
+    }
+
+    /**
+     * Typed intent {@code {"job_type": "cp_hitcount_retention_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}:
+     * the one Check Point hit-count retention measurement (PO 2026-12-16). Started by a security_admin only: the route admits
+     * security_admin and the aiview persona, and the aiview persona is refused here. No command, domain or literal is accepted from
+     * the client; the one domain is the id the worker's server setting names.
+     */
+    private ResponseEntity<?> cpRetentionMeasurement(Map<String, Object> request, HttpServletRequest servletRequest) {
+        if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
+                || !(request.get("device_id") instanceof String deviceId)
+                || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
+            return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
+        }
+        if (isMasked(servletRequest) || !isAdministrator(servletRequest)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "CP_RETENTION_MEASUREMENT_NOT_PERMITTED"));
+        }
+        if (cpRetentionMeasurement == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "CP_RETENTION_MEASUREMENT_UNAVAILABLE"));
+        }
+        String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        return admitted(cpRetentionMeasurement.submit(deviceId, (String) request.get("request_id"), actor));
     }
 
     private static ResponseEntity<?> admitted(AdmissionResult result) {

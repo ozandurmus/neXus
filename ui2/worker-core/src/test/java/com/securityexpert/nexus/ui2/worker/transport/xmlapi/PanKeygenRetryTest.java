@@ -104,4 +104,67 @@ class PanKeygenRetryTest {
         XmlApiResult f = run(new ArrayList<>(), new AtomicInteger(), n -> new XmlApiResult.Completed(200, "garbage " + key));
         assertFalse(((XmlApiResult.Failed) f).reason().contains(key));
     }
+
+    @Test void ioFailureReasonClassifiesTlsCertExpiryAndTimeoutsWithoutLeakingRawText() {
+        var expired = new javax.net.ssl.SSLHandshakeException("PKIX path validation failed for 192.0.2.10");
+        expired.initCause(new java.security.cert.CertificateExpiredException("NotAfter: Tue Jan 01 00:00:00 UTC 2025"));
+        String expiredReason = PanKeygenRetry.ioFailureReason(expired);
+        assertEquals("xml api call did not complete: TLS_CERT_EXPIRED", expiredReason);
+        assertFalse(expiredReason.contains("192.0.2.10"));
+
+        var notYetValid = new javax.net.ssl.SSLHandshakeException("not yet valid");
+        notYetValid.initCause(new java.security.cert.CertificateNotYetValidException("NotBefore: 2030"));
+        assertEquals("xml api call did not complete: TLS_CERT_NOT_YET_VALID", PanKeygenRetry.ioFailureReason(notYetValid));
+
+        assertEquals("xml api call did not complete: TLS_HANDSHAKE",
+                PanKeygenRetry.ioFailureReason(new javax.net.ssl.SSLHandshakeException("handshake_failure")));
+        assertEquals("xml api call did not complete: connect timed out (CONNECT_TIMEOUT)",
+                PanKeygenRetry.ioFailureReason(new java.net.http.HttpConnectTimeoutException("HTTP connect timed out")));
+        assertEquals("xml api call did not complete: request timed out (READ_TIMEOUT)",
+                PanKeygenRetry.ioFailureReason(new java.net.http.HttpTimeoutException("request timed out")));
+        assertEquals("xml api call did not complete: CONNECT_REFUSED",
+                PanKeygenRetry.ioFailureReason(new java.net.ConnectException("Connection refused")));
+        assertEquals("xml api call did not complete: DNS_UNRESOLVED",
+                PanKeygenRetry.ioFailureReason(new java.net.UnknownHostException("fw-tango-04.example.invalid")));
+        assertEquals("xml api call did not complete: NO_ROUTE",
+                PanKeygenRetry.ioFailureReason(new java.net.NoRouteToHostException("No route to host")));
+        assertEquals("xml api call did not complete: CONNECTION_RESET",
+                PanKeygenRetry.ioFailureReason(new java.net.SocketException("Connection reset")));
+    }
+
+    @Test void exhaustedRetryPreservesSafeIoCauseTokenWithoutChangingRetryCount() {
+        var expired = new javax.net.ssl.SSLHandshakeException("cert expired");
+        expired.initCause(new java.security.cert.CertificateExpiredException("expired"));
+        AtomicInteger calls = new AtomicInteger();
+        XmlApiResult r = run(new ArrayList<>(), calls,
+                n -> new XmlApiResult.Failed(PanKeygenRetry.ioFailureReason(expired)));
+        assertEquals(3, calls.get());
+        String reason = ((XmlApiResult.Failed) r).reason();
+        assertEquals("pan keygen TRANSPORT_ERROR [TLS_CERT_EXPIRED]: no usable key after 3 attempt(s)", reason);
+        assertEquals("TRANSPORT_ERROR_TLS_CERT_EXPIRED", PanKeygenRetry.safeLogCode(r));
+
+        calls.set(0);
+        XmlApiResult timeout = run(new ArrayList<>(), calls,
+                n -> new XmlApiResult.Failed(PanKeygenRetry.ioFailureReason(
+                        new java.net.http.HttpConnectTimeoutException("connect timed out"))));
+        assertEquals(3, calls.get());
+        assertEquals("pan keygen TIMEOUT [CONNECT_TIMEOUT]: no usable key after 3 attempt(s)",
+                ((XmlApiResult.Failed) timeout).reason());
+        assertEquals("TIMEOUT_CONNECT_TIMEOUT", PanKeygenRetry.safeLogCode(timeout));
+    }
+
+    @Test void describeKeygenFailurePreservesFailedReasonAndSafeHttpOrXmlCodesOnly() {
+        assertEquals("palo alto key generation failed: pan keygen TIMEOUT [READ_TIMEOUT]: no usable key after 3 attempt(s)",
+                PanKeygenRetry.describeKeygenFailure(new XmlApiResult.Failed(
+                        "pan keygen TIMEOUT [READ_TIMEOUT]: no usable key after 3 attempt(s)")));
+        String rejected = PanKeygenRetry.describeKeygenFailure(new XmlApiResult.Completed(403,
+                "<response status=\"error\" code=\"403\"><msg>Invalid credentials for synthetic-admin</msg></response>"));
+        assertEquals("palo alto key generation failed: HTTP 403 code 403", rejected);
+        assertFalse(rejected.contains("synthetic-admin"));
+        assertEquals("palo alto key generation failed: code 19",
+                PanKeygenRetry.describeKeygenFailure(new XmlApiResult.Completed(200,
+                        "<response status=\"error\" code=\"19\"><msg>bad request</msg></response>")));
+        assertEquals("palo alto key generation did not return a usable key",
+                PanKeygenRetry.describeKeygenFailure(new XmlApiResult.Completed(200, "<response status=\"success\"/>")));
+    }
 }

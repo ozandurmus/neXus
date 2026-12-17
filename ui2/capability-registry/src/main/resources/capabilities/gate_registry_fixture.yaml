@@ -7261,3 +7261,23 @@ gates:
     secret_output_risk: "none expected; in-memory projection only (no value stored), raw output discarded"
     safe_telemetry_fields: ["outcome", "elapsedMs", "sizeBucket", "lineCount", "pagerPrompts", "jsonKeyNames", "tableRowCounts", "secretPresence", "identity"]
     source_document_pointer: "docs/design/NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md row N16 (DRAFT, PO 2026-12-16 'Devam edelim' to build; execution needs the per-row PO measurement approval)"
+
+  # Check Point hit-count retention: ONE PO-approved measurement (PO 2026-12-16 poll answer B, migration V400). MEASUREMENT_ONLY:
+  # GateResolver resolves it UNKNOWN for every caller; only the cp_hitcount_retention_measurement job resolves it, and only while
+  # UI2_CP_RETENTION_MEASURE_DOMAIN_ID names the one domain. It is not part of any collection and not a routine sign-off.
+  - gate_id: "cp_policy_global_properties_hit_count"
+    vendor: "check_point"
+    platform_role_scope: "cp_multi_domain_server"
+    shell_context: "expert"
+    transport_kind: "SSH_EXEC"
+    canonical_command_key: "mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties"
+    action_class: "read"
+    sign_off_state: "MEASUREMENT_ONLY"
+    timeout_s: 30
+    retry_rule: "none"
+    max_frequency: "measurement only: exactly one PO-approved diagnostic measurement on one domain, issued solely by the cp_hitcount_retention_measurement job (security_admin), only while the server setting UI2_CP_RETENTION_MEASURE_DOMAIN_ID names that domain (empty by default); never part of policy collection"
+    session_reuse_rule: "existing policy SSH session transport and management credential; one session, one command, serial"
+    unsupported_behavior_ref: "UNKNOWN; pre-R81.20 unknown command, authorization refusal, non-JSON output, missing hit-count object or an unrecognised keep-hit-count-data-up-to value is recorded as a closed outcome; no retry"
+    secret_output_risk: "global properties object; response held in memory only and discarded; parse only hit-count.enable-hit-count and hit-count.keep-hit-count-data-up-to; only a closed-token projection is stored"
+    safe_telemetry_fields: ["outcome", "elapsedMs", "sizeBucket", "hasHitCountObject", "hitCountFieldNames", "enableHitCount", "retentionBucket", "topLevelKeyCount", "sensitiveKeyNamePresentOutsideHitCount"]
+    source_document_pointer: "docs/design/CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 2-3; PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md D5/D6 (PO 2026-12-16 poll answer B)"

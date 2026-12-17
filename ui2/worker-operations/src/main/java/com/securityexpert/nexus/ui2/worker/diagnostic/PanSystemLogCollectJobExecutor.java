@@ -67,6 +67,7 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolve
 public final class PanSystemLogCollectJobExecutor {
     @FunctionalInterface public interface Pause { void sleep(Duration duration) throws InterruptedException; }
 
+    private static final System.Logger LOG = System.getLogger(PanSystemLogCollectJobExecutor.class.getName());
     static final String ACTOR = "system:worker";
     static final Duration POLL_INTERVAL = Duration.ofSeconds(PanSystemLogCollect.POLL_INTERVAL_SECONDS);
     static final int MAX_POLLS = PanSystemLogCollect.MAX_POLLS;
@@ -184,7 +185,7 @@ public final class PanSystemLogCollectJobExecutor {
         Run run = new Run(jobId, epoch, deviceId, new ApiTarget(endpoint.get().endpointId(), endpoint.get().addressRef()));
         try {
             if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Abort(JobState.OUTCOME_UNKNOWN, "PRIOR_ATTEMPT_NOT_REPLAYED");
-            Optional<String> key = apiKey(run.target, device.get().credentialReferenceId());
+            Optional<String> key = apiKey(deviceId, run.target, device.get().credentialReferenceId());
             var settings = repository.settings();
             int retentionDays = settings.rawRetentionDays();
             run.guard = VolumeGuard.of(settings);
@@ -529,7 +530,7 @@ public final class PanSystemLogCollectJobExecutor {
     }
 
     /** The existing PAN authentication path (as inventory and failover use it); the key lives in memory only. */
-    private Optional<String> apiKey(ApiTarget target, String credentialRef) {
+    private Optional<String> apiKey(String deviceId, ApiTarget target, String credentialRef) {
         try {
             var credential = credentials.resolve(credentialRef);
             var result = transport.xmlApiCall(target, new XmlApiSpec("POST", "keygen", "", "",
@@ -537,10 +538,16 @@ public final class PanSystemLogCollectJobExecutor {
                     Duration.ofSeconds(PanSystemLogCollect.TIMEOUT_S));
             String body = result instanceof XmlApiResult.Completed c && c.httpStatus() == 200 ? c.body() : "";
             var match = KEY.matcher(body == null ? "" : body);
-            return PanLogMeasurementSummary.success(body) && match.find() ? Optional.of(match.group(1)) : Optional.empty();
+            if (PanLogMeasurementSummary.success(body) && match.find()) {
+                return Optional.of(match.group(1));
+            }
+            LOG.log(System.Logger.Level.WARNING, "[PAN_SYSLOG_AUTH] device={0} cause={1}",
+                    deviceId, com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.safeLogCode(result));
+            return Optional.empty();
         } catch (RuntimeException unavailable) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
             if (unavailable instanceof com.securityexpert.nexus.ui2.worker.JobCancellationScope.Cancelled cancelled) throw cancelled;
+            LOG.log(System.Logger.Level.WARNING, "[PAN_SYSLOG_AUTH] device={0} cause=CREDENTIAL_UNRESOLVABLE", deviceId);
             return Optional.empty();
         }
     }

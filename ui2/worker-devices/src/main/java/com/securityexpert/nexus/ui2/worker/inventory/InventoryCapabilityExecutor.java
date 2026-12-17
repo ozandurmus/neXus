@@ -637,10 +637,8 @@ public final class InventoryCapabilityExecutor {
                 READ_TIMEOUT);
         Optional<String> apiKey = xmlOutput(keyResult).flatMap(InventoryCapabilityExecutor::extractApiKey);
         if (apiKey.isEmpty()) {
-            String failureReason = keyResult instanceof XmlApiResult.Failed failed
-                    ? "palo alto key generation failed: " + failed.reason()
-                    : "palo alto key generation did not return a usable key";
-            return new InventoryResult.ConnectFailed(failureReason);
+            return new InventoryResult.ConnectFailed(
+                    com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanKeygenRetry.describeKeygenFailure(keyResult));
         }
         Map<String, String> headers = Map.of("X-PAN-KEY", apiKey.get());
 

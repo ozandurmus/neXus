@@ -150,7 +150,7 @@ public final class PanXmlApiTransport implements DeviceTransport {
         } catch (IOException e) {
             System.getLogger(PanXmlApiTransport.class.getName())
                     .log(System.Logger.Level.WARNING, "xml api call IOException: " + e.getMessage(), e);
-            return new XmlApiResult.Failed("xml api call did not complete: " + e.getMessage());
+            return new XmlApiResult.Failed(PanKeygenRetry.ioFailureReason(e));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new XmlApiResult.Failed("xml api call was interrupted");

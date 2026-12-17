@@ -116,9 +116,25 @@ public final class PanSetConfigReader {
                 measure(COMMANDS.get(i), setup);
                 if (!(setup instanceof ExecResult.Completed)) {
                     // A CLI setting answers with an empty line and the prompt; the interactive shell reports
-                    // that as ChannelFailed("empty output") rather than Completed -- only a timeout means trouble.
+                    // that as ChannelFailed("empty output") rather than Completed. Any other failure (timeout,
+                    // CLI error, closed channel that resets session settings, or unsent command) must fail closed
+                    // rather than running 'show config running' with pager still on.
                     if (setup instanceof ExecResult.TimedOut) {
                         return new Outcome.Unavailable("cli setup timed out at step " + (i + 1));
+                    }
+                    if (setup instanceof ExecResult.ChannelFailed failed) {
+                        if (!"empty output".equals(failed.reason())) {
+                            String why = failed.reason() != null && !failed.reason().isBlank()
+                                    ? failed.reason() : "ChannelFailed";
+                            com.securityexpert.nexus.ui2.worker.backup.BackupTranscript.note(
+                                    "PAN CLI setup failed at step " + (i + 1) + ": " + why);
+                            return new Outcome.Unavailable("cli setup failed at step " + (i + 1) + ": " + why);
+                        }
+                    } else {
+                        String why = setup.getClass().getSimpleName();
+                        com.securityexpert.nexus.ui2.worker.backup.BackupTranscript.note(
+                                "PAN CLI setup failed at step " + (i + 1) + ": " + why);
+                        return new Outcome.Unavailable("cli setup failed at step " + (i + 1) + ": " + why);
                     }
                 }
             }
@@ -126,14 +142,24 @@ public final class PanSetConfigReader {
             long started = System.nanoTime();
             ExecResult show = transport.execInteractive(session, new ExecSpec(COMMANDS.get(COMMANDS.size() - 1)), showTimeout);
             long durationMs = Duration.ofNanos(System.nanoTime() - started).toMillis();
+            boolean streamingTimedOut = show instanceof ExecResult.TimedOut timedOut && timedOut.streaming();
             // TimedOut/ChannelFailed carry no output; count bytes returned to this reader, never infer partial bytes.
             int returnedBytes = show instanceof ExecResult.Completed c && c.output() != null
                     ? c.output().getBytes(StandardCharsets.UTF_8).length : 0;
             System.getLogger(PanSetConfigReader.class.getName()).log(System.Logger.Level.INFO,
-                    "[PAN] running-config read: outcome={0} returned_bytes={1} duration_ms={2} timeout_ms={3}",
-                    show.getClass().getSimpleName(), returnedBytes, durationMs, showTimeout.toMillis());
+                    "[PAN] running-config read: outcome={0} streaming={1} returned_bytes={2} duration_ms={3} timeout_ms={4}",
+                    show.getClass().getSimpleName(), streamingTimedOut, returnedBytes, durationMs, showTimeout.toMillis());
             measure(COMMANDS.get(COMMANDS.size() - 1), show);
             if (!(show instanceof ExecResult.Completed completed)) {
+                if (show instanceof ExecResult.TimedOut timedOut) {
+                    String timeoutLabel = showTimeout.toMillis() % 1000 == 0
+                            ? showTimeout.toSeconds() + "s" : showTimeout.toMillis() + "ms";
+                    com.securityexpert.nexus.ui2.worker.backup.BackupTranscript.note(
+                            "PAN running-config read timed out: streaming=" + timedOut.streaming()
+                                    + " durationMs=" + durationMs + " timeoutMs=" + showTimeout.toMillis());
+                    return new Outcome.Unavailable("show config running: TimedOut ("
+                            + (timedOut.streaming() ? "streaming" : "idle") + ", timeout=" + timeoutLabel + ")");
+                }
                 return new Outcome.Unavailable("show config running: " + show.getClass().getSimpleName());
             }
             String text = completed.output() == null ? "" : completed.output().strip();

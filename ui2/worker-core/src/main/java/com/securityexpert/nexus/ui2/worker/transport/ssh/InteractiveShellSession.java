@@ -216,7 +216,7 @@ final class InteractiveShellSession implements AutoCloseable {
                 if (!echoSeen && raw.length() < 64 * 1024 && stripTerminalControl(raw.toString()).contains(normalized)) {
                     echoSeen = true;
                 }
-                if (prompt != null && (lastLine(current).equals(prompt) || isPromptVariant(lastLine(current)))
+                if (matchesPrompt(lastLine(current))
                         && (echoSeen || System.currentTimeMillis() - started >= ECHO_GRACE_MS)) {
                     completed = true;
                     break;
@@ -224,7 +224,7 @@ final class InteractiveShellSession implements AutoCloseable {
             } else if (sawData && prompt != null && !echoSeen && System.currentTimeMillis() - started >= ECHO_GRACE_MS) {
                 // No echo and nothing new: the prompt already in the buffer ends the command after the grace period.
                 String current = strippedTail(raw);
-                if (lastLine(current).equals(prompt) || isPromptVariant(lastLine(current))) {
+                if (matchesPrompt(lastLine(current))) {
                     completed = true;
                     break;
                 }
@@ -275,8 +275,10 @@ final class InteractiveShellSession implements AutoCloseable {
         if (!lines.isEmpty() && isEcho(lines.get(0).strip(), normalized)) {
             lines.remove(0);
         }
-        if (prompt != null && !lines.isEmpty() && (lines.get(lines.size() - 1).strip().equals(prompt)
-                || isPromptVariant(lines.get(lines.size() - 1).strip()))) {
+        while (!lines.isEmpty() && lines.get(lines.size() - 1).isBlank()) {
+            lines.remove(lines.size() - 1);
+        }
+        if (!lines.isEmpty() && matchesPrompt(lines.get(lines.size() - 1).strip())) {
             lines.remove(lines.size() - 1);
         }
         String stdout = String.join("\n", lines).strip();
@@ -511,7 +513,7 @@ final class InteractiveShellSession implements AutoCloseable {
                     }
                 }
                 String last = tail.strip();
-                if (prompt != null && (last.equals(prompt) || isPromptVariant(last))
+                if (matchesPrompt(last)
                         && (echoDone || System.currentTimeMillis() - started >= ECHO_GRACE_MS)) {
                     String all = head.toString();
                     boolean refusal = lines <= 24 && bytes <= STREAM_CLI_ERROR_WINDOW && looksLikeStreamRefusal(all);
@@ -798,6 +800,14 @@ final class InteractiveShellSession implements AutoCloseable {
         String t = text.stripTrailing();
         int nl = t.lastIndexOf('\n');
         return (nl < 0 ? t : t.substring(nl + 1)).strip();
+    }
+
+    boolean matchesPrompt(String line) {
+        if (prompt == null || line == null || line.isEmpty()) {
+            return false;
+        }
+        String candidate = singlePrompt(line);
+        return candidate.equals(prompt) || isPromptVariant(candidate);
     }
 
     /**

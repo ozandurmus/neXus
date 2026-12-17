@@ -49,6 +49,7 @@ class PaloAltoBackupExecutorTest {
 
         boolean sshReachable = true;
         final List<String> shellCommands = new ArrayList<>();
+        ExecResult showConfigResult;
         String setFormatText = "set deviceconfig system hostname fw\nset deviceconfig system dns-setting servers primary 192.0.2.53\n"
                 + "set network interface ethernet ethernet1/1 layer3 ip 192.0.2.1/24\nset vsys vsys1 zone trust\n"
                 + "set rulebase security rules allow-out from trust\nset mgt-config users admin permissions role-based superuser yes\n";
@@ -61,8 +62,10 @@ class PaloAltoBackupExecutorTest {
         }
         @Override public ExecResult execInteractive(TransportSession s, ExecSpec e, Duration d) {
             shellCommands.add(e.command());
-            return "show config running".equals(e.command()) ? new ExecResult.Completed(setFormatText, 0)
-                    : new ExecResult.ChannelFailed("empty output");
+            if ("show config running".equals(e.command())) {
+                return showConfigResult != null ? showConfigResult : new ExecResult.Completed(setFormatText, 0);
+            }
+            return new ExecResult.ChannelFailed("empty output");
         }
         @Override public ExecResult exec(TransportSession s, ExecSpec e, Duration d) { throw new UnsupportedOperationException(); }
         @Override public FetchResult fetch(TransportSession s, FetchSpec f, Duration d) { throw new UnsupportedOperationException(); }
@@ -190,5 +193,36 @@ class PaloAltoBackupExecutorTest {
 
         assertFalse(result.success());
         assertTrue(result.errorMessage().contains("set-lines"), result.errorMessage());
+    }
+
+    @Test
+    void panoramaStoresPartialBackupWithStreamingAndIdleTimeoutDiagnosticsWhileFirewallFailsClosed() throws IOException {
+        for (boolean streaming : List.of(true, false)) {
+            FakeTransport transport = new FakeTransport();
+            transport.showConfigResult = new ExecResult.TimedOut(streaming);
+            MemoryStore store = new MemoryStore();
+
+            var panoramaResult = executor(transport, store)
+                    .executePanoramaBackup(new ApiTarget("ep-pano-1", "https://fw"), "cred-ref-1", "dev-pano-1", "job-pano-1", "");
+
+            assertTrue(panoramaResult.success(), "Panorama keeps device-state + running-config.xml as partial");
+            assertTrue(store.finished);
+            assertEquals("running-config.set (show config running: TimedOut ("
+                    + (streaming ? "streaming" : "idle") + ", timeout=300s))", panoramaResult.missing());
+            List<com.securityexpert.nexus.ui2.persistence.artefact.BackupArtefactEntryRepository.Entry> members =
+                    com.securityexpert.nexus.ui2.persistence.artefact.content.TarEntryLister.list(
+                            new ByteArrayInputStream(store.sink.toByteArray()));
+            assertEquals(List.of(PaloAltoBackupExecutor.BUNDLE_DEVICE_STATE, PaloAltoBackupExecutor.BUNDLE_RUNNING_CONFIG_XML),
+                    members.stream().map(m -> m.path()).toList());
+
+            MemoryStore fwStore = new MemoryStore();
+            var firewallResult = executor(transport, fwStore)
+                    .executeBackup(new ApiTarget("ep-fw-1", "https://fw"), "cred-ref-1", "dev-fw-1", "job-fw-1", "");
+
+            assertFalse(firewallResult.success(), "firewall fails closed on running-config timeout");
+            assertFalse(fwStore.finished);
+            assertEquals("pan_set_config_unavailable: show config running: TimedOut ("
+                    + (streaming ? "streaming" : "idle") + ", timeout=300s)", firewallResult.errorMessage());
+        }
     }
 }

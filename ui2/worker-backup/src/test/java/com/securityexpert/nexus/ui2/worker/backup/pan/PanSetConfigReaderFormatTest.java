@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.backup.pan;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -70,5 +71,59 @@ class PanSetConfigReaderFormatTest {
         verify(transport).disconnect(session);
         assertThrows(IllegalArgumentException.class, () -> new PanSetConfigReader(transport, Duration.ZERO));
         assertThrows(IllegalArgumentException.class, () -> new PanSetConfigReader(transport, Duration.ofDays(30)));
+    }
+
+    @Test
+    void setupNonEmptyChannelFailureStopsBeforeShowConfigRunning() {
+        for (String failureReason : java.util.List.of("channel closed", "cli error", "command not sent")) {
+            DeviceTransport transport = mock(DeviceTransport.class);
+            TransportSession session = () -> "session-1";
+            when(transport.connect(any(), any(), any())).thenReturn(new ConnectResult.Authenticated(session));
+            when(transport.execInteractive(eq(session), eq(new ExecSpec("set cli scripting-mode on")), any()))
+                    .thenReturn(new ExecResult.ChannelFailed("empty output"));
+            when(transport.execInteractive(eq(session), eq(new ExecSpec("set cli pager off")), any()))
+                    .thenReturn(new ExecResult.ChannelFailed(failureReason));
+
+            PanSetConfigReader.Outcome outcome = new PanSetConfigReader(transport, Duration.ofSeconds(300))
+                    .read(new ConnectionTarget("endpoint-1", "192.0.2.10", 22), "credential-1", "test-trust");
+
+            PanSetConfigReader.Outcome.Unavailable unavailable =
+                    assertInstanceOf(PanSetConfigReader.Outcome.Unavailable.class, outcome);
+            assertEquals("cli setup failed at step 2: " + failureReason, unavailable.reason());
+            verify(transport, never()).execInteractive(eq(session), eq(new ExecSpec("set cli config-output-format set")), any());
+            verify(transport, never()).execInteractive(eq(session), eq(new ExecSpec("show config running")), any());
+            verify(transport).disconnect(session);
+        }
+    }
+
+    @Test
+    void showConfigRunningTimeoutDistinguishesStreamingFromIdleAndRecordsTranscript() throws Exception {
+        for (boolean streaming : java.util.List.of(true, false)) {
+            DeviceTransport transport = mock(DeviceTransport.class);
+            TransportSession session = () -> "session-1";
+            when(transport.connect(any(), any(), any())).thenReturn(new ConnectResult.Authenticated(session));
+            when(transport.execInteractive(eq(session), any(), eq(Duration.ofSeconds(20))))
+                    .thenReturn(new ExecResult.ChannelFailed("empty output"));
+            when(transport.execInteractive(eq(session), eq(new ExecSpec("show config running")), eq(Duration.ofSeconds(300))))
+                    .thenReturn(new ExecResult.TimedOut(streaming));
+
+            var transcript = new com.securityexpert.nexus.ui2.worker.transcript.JobTranscript();
+            PanSetConfigReader.Outcome outcome;
+            try (var ignored = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.open(transcript)) {
+                outcome = new PanSetConfigReader(transport, Duration.ofSeconds(300))
+                        .read(new ConnectionTarget("endpoint-1", "192.0.2.10", 22), "credential-1", "test-trust");
+            }
+            var buffer = new java.io.ByteArrayOutputStream();
+            transcript.writeTo(buffer);
+            String recorded = buffer.toString(java.nio.charset.StandardCharsets.UTF_8);
+
+            PanSetConfigReader.Outcome.Unavailable unavailable =
+                    assertInstanceOf(PanSetConfigReader.Outcome.Unavailable.class, outcome);
+            assertEquals("show config running: TimedOut (" + (streaming ? "streaming" : "idle") + ", timeout=300s)",
+                    unavailable.reason());
+            assertTrue(recorded.contains("PAN running-config read timed out: streaming=" + streaming), recorded);
+            assertTrue(recorded.contains("timeoutMs=300000"), recorded);
+            verify(transport).disconnect(session);
+        }
     }
 }
