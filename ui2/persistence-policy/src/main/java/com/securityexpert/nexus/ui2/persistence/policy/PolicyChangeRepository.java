@@ -299,10 +299,21 @@ public final class PolicyChangeRepository {
      * lower bound L of section 6.3; null = none recorded); {@code previousVendorTime} is the newest parseable vendor stamp of an
      * earlier revision of the same {@code (policy_id, rule_key)} (section 6.2 b). {@code initialCapture} includes the Palo
      * Alto NAT/default first appearances ({@link #FIRST_APPEARANCES}). Identifiers are returned exactly as stored.
+     * {@code exactLowerBound} (slice 2, section 10.1) is the capture ledger's {@code previous_baseline_at} of the capture that wrote
+     * the row: set only when every DIFFED ledger row of that {@code (policy_id, collected_at)} carries one (the earliest is taken);
+     * null when the capture predates the ledger (V403) or its baseline time is UNKNOWN.
      */
     public record InvestigationRow(long revision, String policy, String ruleId, String ruleKey, boolean identityFallback,
             String changeType, boolean initialCapture, String collectedAt, String changedOn, String vendorTime, String changedBy,
-            String changes, String previousBatchAt, String previousVendorTime) {}
+            String changes, String previousBatchAt, String previousVendorTime, String exactLowerBound) {
+        /** A row without a ledger bound (slice 1 shape). */
+        public InvestigationRow(long revision, String policy, String ruleId, String ruleKey, boolean identityFallback,
+                String changeType, boolean initialCapture, String collectedAt, String changedOn, String vendorTime, String changedBy,
+                String changes, String previousBatchAt, String previousVendorTime) {
+            this(revision, policy, ruleId, ruleKey, identityFallback, changeType, initialCapture, collectedAt, changedOn, vendorTime,
+                changedBy, changes, previousBatchAt, previousVendorTime, null);
+        }
+    }
 
     /**
      * The candidate rows of one policy: {@code total} counts the candidates the filter keeps, also beyond {@code limit};
@@ -336,7 +347,10 @@ public final class PolicyChangeRepository {
             + UTC_ISO + " as previous_batch, "
             + "to_char((select fn_policy_change_time(p.changed_on) from policy_rule_history p where p.policy_id = h.policy_id "
             + "and p.rule_key = h.rule_key and p.revision_id < h.revision_id and fn_policy_change_time(p.changed_on) is not null "
-            + "order by p.revision_id desc limit 1)" + UTC_ISO + " as previous_vendor_time "
+            + "order by p.revision_id desc limit 1)" + UTC_ISO + " as previous_vendor_time, "
+            + "to_char((select case when bool_or(l.previous_baseline_at is null) then null else min(l.previous_baseline_at) end "
+            + "from policy_capture_ledger l where l.policy_id = h.policy_id and l.collected_at = h.collected_at and l.outcome = 'DIFFED')"
+            + UTC_ISO + " as exact_lower_bound "
             + "from marked m join policy_rule_history h on h.revision_id = m.revision_id where {4}::boolean or not m.initial "
             + "order by h.revision_id limit {5}::int";
         String countSql = marked + "select count(*) filter (where {4}::boolean or not m.initial)::bigint as total, "
@@ -348,7 +362,7 @@ public final class PolicyChangeRepository {
                     r.get("rule_key", String.class), Boolean.TRUE.equals(r.get("identity_fallback", Boolean.class)), r.get("change_type", String.class),
                     Boolean.TRUE.equals(r.get("initial", Boolean.class)), r.get("collected_at", String.class), r.get("changed_on", String.class),
                     r.get("vendor_time", String.class), r.get("changed_by", String.class), r.get("changes", String.class),
-                    r.get("previous_batch", String.class), r.get("previous_vendor_time", String.class)));
+                    r.get("previous_batch", String.class), r.get("previous_vendor_time", String.class), r.get("exact_lower_bound", String.class)));
             }
             var counts = db.fetchOne(countSql, policyId, start.toString(), end.toString(), horizonEnd.toString(), includeInitial);
             return new InvestigationRead(rows, counts.get("total", Long.class), counts.get("initial", Long.class));
@@ -403,11 +417,18 @@ public final class PolicyChangeRepository {
     /**
      * Coverage facts of one policy (section 11): its snapshot metadata and collection time, whether the stored snapshot misses
      * rules ({@link PolicySnapshotRepository#gap}), its failure reason codes, the first and last history batch, and how many
-     * collection runs of its container in {@code [start, end)} were incomplete or UNKNOWN ({@code policy_revision}). Null when
-     * the policy has no stored snapshot.
+     * collection runs of its container in {@code [start, end)} were incomplete or UNKNOWN ({@code policy_revision}), and the outcome
+     * of the capture ledger row (V403) of the stored snapshot's write (null when that write predates the ledger). Null when the policy
+     * has no stored snapshot.
      */
     public record Coverage(String policyId, String metadata, String snapshotAt, boolean gapped, List<String> failureReasons,
-            String historyStart, String lastBatchAt, long incompleteRuns) {}
+            String historyStart, String lastBatchAt, long incompleteRuns, String snapshotCaptureOutcome) {
+        /** Coverage without a ledger row for the stored snapshot (slice 1 shape). */
+        public Coverage(String policyId, String metadata, String snapshotAt, boolean gapped, List<String> failureReasons,
+                String historyStart, String lastBatchAt, long incompleteRuns) {
+            this(policyId, metadata, snapshotAt, gapped, failureReasons, historyStart, lastBatchAt, incompleteRuns, null);
+        }
+    }
 
     public Map<String, Coverage> coverage(Collection<String> policyIds, Instant start, Instant end) {
         if (policyIds.isEmpty()) return Map.of();
@@ -421,7 +442,9 @@ public final class PolicyChangeRepository {
                     + "to_char((select min(h.collected_at) from policy_rule_history h where h.policy_id = s.policy_id)" + UTC_ISO + " as history_start, "
                     + "to_char((select max(h.collected_at) from policy_rule_history h where h.policy_id = s.policy_id)" + UTC_ISO + " as last_batch, "
                     + "(select count(*) from policy_revision v where v.source_id = s.metadata->>'sourceId' and v.container_ref = s.metadata->>'containerId' "
-                    + "and v.observed_at >= {1}::timestamptz and v.observed_at < {2}::timestamptz and (not v.complete or v.change_state = 'UNKNOWN'))::bigint as incomplete "
+                    + "and v.observed_at >= {1}::timestamptz and v.observed_at < {2}::timestamptz and (not v.complete or v.change_state = 'UNKNOWN'))::bigint as incomplete, "
+                    + "(select l.outcome from policy_capture_ledger l where l.policy_id = s.policy_id and l.collected_at = s.collected_at "
+                    + "order by l.capture_id desc limit 1) as snapshot_capture "
                     + "from policy_snapshot s where s.policy_id in (select jsonb_array_elements_text({0}::jsonb))", json, start.toString(), end.toString())) {
                 List<String> reasons;
                 try { reasons = new com.fasterxml.jackson.databind.ObjectMapper().readValue(r.get("reasons", String.class),
@@ -429,10 +452,72 @@ public final class PolicyChangeRepository {
                 catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { reasons = List.of("UNREADABLE"); }
                 out.put(r.get("policy_id", String.class), new Coverage(r.get("policy_id", String.class), r.get("metadata", String.class),
                     r.get("snapshot_at", String.class), Boolean.TRUE.equals(r.get("gapped", Boolean.class)), reasons,
-                    r.get("history_start", String.class), r.get("last_batch", String.class), r.get("incomplete", Long.class)));
+                    r.get("history_start", String.class), r.get("last_batch", String.class), r.get("incomplete", Long.class),
+                    r.get("snapshot_capture", String.class)));
             }
             return out;
         });
+    }
+
+    /**
+     * One capture ledger row (V403, contract section 10.1). {@code failureReasons} are closed reason codes; {@code ambiguousUuidKeys}
+     * holds only {@code uuid:} keys (name keys are counted, never stored). Instants are UTC ISO-8601 text.
+     */
+    public record LedgerEntry(long captureId, String collectedAt, String previousBaselineAt, String outcome, List<String> failureReasons,
+            int rowsWritten, int ambiguousKeysBefore, int ambiguousKeysAfter, List<String> ambiguousUuidKeys) {}
+
+    /**
+     * The ledger of one policy for a range: {@code ledgerStart}/{@code ledgerStartOutcome} are the policy's first ledger row ever
+     * (null when the ledger has none); {@code entries} are the rows collected in {@code (start, first capture at or after end]},
+     * oldest first, at most {@code limit}; {@code truncated} says more rows exist in that span.
+     */
+    public record LedgerRead(String ledgerStart, String ledgerStartOutcome, List<LedgerEntry> entries, boolean truncated) {}
+
+    /** Maximum ledger rows read per policy and run. */
+    public static final int MAX_LEDGER_ROWS = 5000;
+
+    /**
+     * The capture ledger rows that span {@code [start, end)} for each policy (section 10.1 completeness statement): every row
+     * collected after {@code start} up to and including the first capture at or after {@code end} (all rows of that instant).
+     */
+    public Map<String, LedgerRead> ledger(Collection<String> policyIds, Instant start, Instant end) {
+        if (policyIds.isEmpty()) return Map.of();
+        return transactions.inTransaction(db -> {
+            Map<String, LedgerRead> out = new LinkedHashMap<>();
+            for (String policyId : new LinkedHashSet<>(policyIds)) {
+                var first = db.fetch("select to_char(l.collected_at" + UTC_ISO + " as collected_at, l.outcome from policy_capture_ledger l "
+                    + "where l.policy_id = {0} order by l.collected_at, l.capture_id limit 1", policyId).stream().findFirst();
+                List<LedgerEntry> entries = new ArrayList<>();
+                boolean truncated = false;
+                if (first.isPresent()) {
+                    var rows = db.fetch("select l.capture_id, to_char(l.collected_at" + UTC_ISO + " as collected_at, "
+                        + "to_char(l.previous_baseline_at" + UTC_ISO + " as previous_baseline_at, l.outcome, "
+                        + "array_to_json(coalesce(l.failure_reasons, array[]::text[]))::text as reasons, l.rows_written, "
+                        + "l.ambiguous_keys_before, l.ambiguous_keys_after, "
+                        + "array_to_json(coalesce(l.ambiguous_uuid_keys, array[]::text[]))::text as uuid_keys "
+                        + "from policy_capture_ledger l where l.policy_id = {0} and l.collected_at > {1}::timestamptz "
+                        + "and ((select min(n.collected_at) from policy_capture_ledger n where n.policy_id = {0} and n.collected_at >= {2}::timestamptz) is null "
+                        + "or l.collected_at <= (select min(n.collected_at) from policy_capture_ledger n where n.policy_id = {0} and n.collected_at >= {2}::timestamptz)) "
+                        + "order by l.collected_at, l.capture_id limit {3}::int", policyId, start.toString(), end.toString(), MAX_LEDGER_ROWS + 1);
+                    for (var r : rows) {
+                        if (entries.size() == MAX_LEDGER_ROWS) { truncated = true; break; }
+                        entries.add(new LedgerEntry(r.get("capture_id", Long.class), r.get("collected_at", String.class),
+                            r.get("previous_baseline_at", String.class), r.get("outcome", String.class), strings(r.get("reasons", String.class)),
+                            r.get("rows_written", Integer.class), r.get("ambiguous_keys_before", Integer.class),
+                            r.get("ambiguous_keys_after", Integer.class), strings(r.get("uuid_keys", String.class))));
+                    }
+                }
+                out.put(policyId, new LedgerRead(first.map(r -> r.get("collected_at", String.class)).orElse(null),
+                    first.map(r -> r.get("outcome", String.class)).orElse(null), List.copyOf(entries), truncated));
+            }
+            return out;
+        });
+    }
+
+    private static List<String> strings(String json) {
+        try { return json == null ? List.of() : new com.fasterxml.jackson.databind.ObjectMapper().readValue(json,
+                new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {}); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { return List.of("UNREADABLE"); }
     }
 
     private static String jsonArray(Collection<String> values) {

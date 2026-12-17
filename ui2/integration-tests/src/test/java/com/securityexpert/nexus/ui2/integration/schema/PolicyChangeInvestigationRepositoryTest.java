@@ -47,7 +47,7 @@ class PolicyChangeInvestigationRepositoryTest {
                 + "\"service\":{\"refs\":[],\"negated\":false},\"application\":{\"refs\":[],\"negated\":false},\"action\":\"allow\",\"log\":\"\","
                 + "\"comment\":\"\",\"extras\":{}}]}],\"objects\":{\"o-1\":{\"id\":\"o-1\",\"name\":\"NET-SYN-10\",\"type\":\"host\",\"members\":[],"
                 + "\"values\":[]}},\"failures\":[]}')");
-            // p3: a NAT UNKNOWN part (advisory, not a rule gap) blocks history capture today
+            // p3: a NAT UNKNOWN part (not a rule gap); since V403 it no longer blocks capture, and p3 has no rules to record
             sql.execute("insert into policy_snapshot values ('p3', '2026-06-01T00:00:00Z', '{\"vendor\":\"CP\",\"name\":\"POLICY-C\",\"targets\":[]}', "
                 + "'{\"sections\":[],\"objects\":{},\"failures\":[{\"layerRef\":\"l-1\",\"reason\":\"VENDOR_NAME_NOT_UNIQUE\",\"layerName\":\"NAT\",\"offset\":0}]}')");
         }
@@ -137,7 +137,65 @@ class PolicyChangeInvestigationRepositoryTest {
             var p3 = coverage.get("p3");
             assertEquals(List.of("VENDOR_NAME_NOT_UNIQUE"), p3.failureReasons());
             assertFalse(p3.gapped(), "the NAT UNKNOWN part is not a rule gap");
-            assertNull(p3.historyStart(), "the trigger skipped history for a snapshot with failures");
+            assertNull(p3.historyStart(), "no rule, no history row");
+            assertEquals("FIRST_CAPTURE", p3.snapshotCaptureOutcome(), "V403: the NAT UNKNOWN part is captured, not skipped");
+        }
+    }
+
+    // ---------------------------------------------------------------- slice 2 part 1: the capture ledger (V403, section 10.1)
+
+    private static String rule(String uuid, String service, boolean enabled) {
+        return "{\"id\":\"" + uuid + "\",\"uuid\":\"" + uuid + "\",\"name\":\"RULE-SYN-1\",\"number\":1,\"enabled\":" + enabled
+            + ",\"source\":{\"refs\":[],\"negated\":false},\"destination\":{\"refs\":[],\"negated\":false},\"service\":{\"refs\":[\"" + service
+            + "\"],\"negated\":false},\"application\":{\"refs\":[],\"negated\":false},\"action\":\"Accept\",\"log\":\"\",\"comment\":\"\",\"extras\":{}}";
+    }
+
+    private static void publish(Connection db, String policy, String collected, String rules, String failures) throws Exception {
+        try (var upsert = db.prepareStatement("insert into policy_snapshot values (?, ?::timestamptz, "
+                + "'{\"vendor\":\"CP\",\"name\":\"POLICY-D\",\"targets\":[]}'::jsonb, ?::jsonb) "
+                + "on conflict (policy_id) do update set collected_at = excluded.collected_at, snapshot = excluded.snapshot "
+                + "where policy_snapshot.collected_at < excluded.collected_at")) {
+            upsert.setString(1, policy); upsert.setString(2, collected);
+            upsert.setString(3, "{\"sections\":[{\"source\":\"CP access layer\",\"name\":\"Network\",\"rules\":[" + rules + "]}],"
+                + "\"objects\":{},\"failures\":[" + failures + "]}");
+            upsert.executeUpdate();
+        }
+    }
+
+    @Test void theExactLowerBoundAndTheLedgerAreReadFromTheCaptureLedger() throws Exception {
+        try (Connection db = fixture.appConnection()) {
+            String gap = "{\"layerRef\":\"l-1\",\"reason\":\"COLLECTION_PENDING\",\"layerName\":\"Network\"}";
+            publish(db, "p4", "2026-06-01T01:00:00Z", rule("u-4", "s1", true), "");                // FIRST_CAPTURE
+            publish(db, "p4", "2026-06-01T08:00:00Z", rule("u-4", "s1", false), "");               // DIFFED against 01:00, one row
+            publish(db, "p4", "2026-06-01T10:00:00Z", rule("u-4", "s1", false), "");               // DIFFED against 08:00, no row
+            publish(db, "p4", "2026-06-01T11:00:00Z", rule("u-4", "s2", true), gap);               // SKIPPED_FAILURES
+            publish(db, "p4", "2026-06-01T14:00:00Z", rule("u-4", "s2", false), "");               // DIFFED against 10:00, one row
+            publish(db, "p4", "2026-06-02T06:00:00Z", rule("u-4", "s2", false), "");               // first capture at or after the end
+            publish(db, "p4", "2026-06-03T06:00:00Z", rule("u-4", "s2", false), "");               // beyond it
+            var repository = repository(db);
+            var read = repository.investigationRows("p4", START, END, HORIZON, false, 100);
+            assertEquals(2, read.rows().size());
+            InvestigationRow eight = read.rows().get(0), fourteen = read.rows().get(1);
+            assertEquals("2026-06-01T01:00:00Z", Instant.parse(eight.exactLowerBound()).toString());
+            assertEquals("2026-06-01T08:00:00Z", Instant.parse(fourteen.previousBatchAt()).toString(), "slice 1: the previous history batch");
+            assertEquals("2026-06-01T10:00:00Z", Instant.parse(fourteen.exactLowerBound()).toString(),
+                "slice 2: the baseline written by the capture without a history row is the exact lower bound");
+            // rows written before the ledger (p1, inserted directly) have no exact bound
+            assertTrue(repository.investigationRows("p1", START, END, HORIZON, false, 100).rows().stream().allMatch(r -> r.exactLowerBound() == null));
+
+            var ledger = repository.ledger(List.of("p4", "p-none"), START, END);
+            var p4 = ledger.get("p4");
+            assertEquals("2026-06-01T01:00:00Z", Instant.parse(p4.ledgerStart()).toString());
+            assertEquals("FIRST_CAPTURE", p4.ledgerStartOutcome());
+            assertFalse(p4.truncated());
+            assertEquals(List.of("DIFFED", "DIFFED", "SKIPPED_FAILURES", "DIFFED", "DIFFED"),
+                p4.entries().stream().map(PolicyChangeRepository.LedgerEntry::outcome).toList(),
+                "collected after the start, up to and including the first capture at or after the end");
+            assertEquals(List.of("COLLECTION_PENDING"), p4.entries().get(2).failureReasons());
+            assertNull(p4.entries().get(2).previousBaselineAt());
+            assertEquals("2026-06-01T10:00:00Z", Instant.parse(p4.entries().get(3).previousBaselineAt()).toString());
+            assertNull(ledger.get("p-none").ledgerStart(), "no ledger row: nothing to prove completeness with");
+            assertEquals("DIFFED", repository.coverage(List.of("p4"), START, END).get("p4").snapshotCaptureOutcome());
         }
     }
 }

@@ -228,6 +228,7 @@ a 00:05 collection keeps its 23:40 stamp and its grade (Carbon 1.3.1). Fable's b
   `UNKNOWN`, and the row is included only when `collected_at ∈ (start, end + H]`, with the fallback horizon `H`
   shown on the row (PCI-Q7: `H` = 24 h).
 - **Slice 2:** `L` is the exact previous baseline time from the capture ledger (10.1), marked `LOWER_BOUND_EXACT`.
+  *Status (2026-12-16): slice 2 part 1 delivered (V403; `L` = the ledger's `previous_baseline_at` when every `DIFFED` row of the capture has one, else slice 1 unchanged), automated tests only, not real-environment validated.*
 - A row whose `collected_at ≥ end` but whose window overlaps the range shows "observed after the range end; the
   change may lie inside the range".
 
@@ -380,6 +381,8 @@ setup and `work_mem` bounds, and `PolicyRuleHistorySchemaTest` is extended. Each
 `BEGIN/ROLLBACK` before deploy (engineer step).
 
 ### 10.1 Capture ledger
+
+*Status (2026-12-16): slice 2 part 1 delivered as `V403__policy_capture_ledger.sql` (ledger, baseline `collected_at`, gap-only skip; while either document has the NAT part `UNKNOWN` the NAT rules are left out of the comparison and the row records `NAT_PART_NOT_COMPARED`; coverage adds per-policy `completeness`/`completenessReasons`, the ledger facts in `skipsAndAmbiguousKeys`, and the statements `NO_CHANGES_COMPLETE`/`RECORDED_CHANGES_COMPLETE`), automated tests only, not real-environment validated.*
 
 One row per trigger invocation, so completeness can be stated:
 

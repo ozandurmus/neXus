@@ -165,9 +165,11 @@ class PolicyDisabledRuleFactsPostgresTest {
                 new PolicyChangeActorRepository.Link(latestRevision(policyId, "r-obs"), "MATCHED", null, List.of("adm.dave")),
                 new PolicyChangeActorRepository.Link(latestRevision(policyId, "r-flap"), "UNKNOWN", "NO_COMMIT_SEEN", List.of())));
 
-        // T3 (2026-12-01): advisory POLICY_HITS_UNAVAILABLE failure — snapshot replaces policy_snapshot (ruleComplete = true),
-        // while V150 trigger does NOT capture T3 changes!
-        // - r-uncap disabled in T3 -> history still shows enabled=true from T0, so disabledSinceState MUST be UNKNOWN!
+        // T3 (2026-12-01): advisory POLICY_HITS_UNAVAILABLE failure — snapshot replaces policy_snapshot (ruleComplete = true).
+        // Since V403 (PCI-Q4) the trigger captures it; history written before V403 skipped such a snapshot, which the test
+        // reproduces below by removing the captured T3 row of r-uncap.
+        // - r-uncap disabled in T3 without a recorded transition -> history still shows enabled=true from T0, so
+        //   disabledSinceState MUST be UNKNOWN!
         // - r-dup-a and r-dup-b share duplicate uuid uDup across Pre and Post -> occurrences == 2 -> UNKNOWN!
         PolicySnapshot s3 = new PolicySnapshot(
                 new Metadata(policyId, "src-pan-1", "MGR-PAN-01", "PAN", "dg-1", "DG-ALPHA-01", "POL-PAN-01", SNAP_T3.toString(), null, List.of()),
@@ -184,6 +186,12 @@ class PolicyDisabledRuleFactsPostgresTest {
                 objects(),
                 List.of(new CollectionFailure("hits", "POLICY_HITS_UNAVAILABLE")));
         save(s3);
+        String uncapturedAtT3 = "from policy_rule_history where policy_id = {0} and rule_id = 'r-uncap' and collected_at = {1}::timestamptz";
+        Integer capturedAtT3 = tx.inTransaction(db -> db.fetchOne("select count(*)::int " + uncapturedAtT3, policyId, SNAP_T3.toString())
+                .get(0, Integer.class));
+        assertEquals(Integer.valueOf(1), capturedAtT3, "V403 (PCI-Q4): an advisory failure no longer blocks history capture");
+        Integer removed = tx.inTransaction(db -> db.execute("delete " + uncapturedAtT3, policyId, SNAP_T3.toString()));
+        assertEquals(Integer.valueOf(1), removed);
 
         PolicySnapshot loaded = query.find(policyId).orElseThrow();
         var rawBody = query.insights(loaded, 0, "I8", "", 90).body();
