@@ -64,6 +64,7 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("coverageLine", nested(this::coverageLine));
             t.put("coverage", nested(this::coverage));
             t.put("hypotheses", nested(this::hypotheses));
+            t.put("installationAsOf", instant());
             return t;
         }
 
@@ -234,8 +235,11 @@ public final class PolicyChangeInvestigationPrivacy {
             t.put("cells", list(nested(this::cell)));
             t.put("comment", (v, m) -> v == null ? null : WITHHELD);
             t.put("configurationStatus", closed(Set.of("MANAGEMENT_CONFIGURED_AT_COLLECTION")));
-            t.put("installationStatus", closed(Set.of("NOT_EVALUATED")));
+            Set<String> installationWords = new HashSet<>(PolicyInstallMonitoringService.CLOSED_STATES);
+            installationWords.add(PolicyChangeInvestigationInstallation.NOT_EVALUATED);
+            t.put("installationStatus", closed(installationWords));
             t.put("installationAtChange", closed(Set.of("UNKNOWN")));
+            t.put("installation", list(nested(this::installation)));
             t.put("enforcementStatus", closed(Set.of("NOT_EVALUATED")));
             t.put("sharedRule", nested(this::shared));
             return t;
@@ -251,7 +255,21 @@ public final class PolicyChangeInvestigationPrivacy {
             Map<String, Rule> t = new LinkedHashMap<>();
             t.put("deviceId", opaque());
             t.put("label", (v, m) -> v instanceof String s ? names.maskDeviceName(s, null, m.get("deviceId") instanceof String id ? id : null) : null);
-            t.put("enrolled", closed(Set.of("UNKNOWN", "true", "false")));
+            t.put("enrolled", (v, m) -> v instanceof Boolean ? v : v == null ? null : "true".equals(v) || "false".equals(v) ? v : "UNKNOWN");
+            return t;
+        }
+
+        /** s1d: the P1 state words of the closed vocabulary only; the label is the device pseudonym, the context a virtual-system pseudonym. */
+        Map<String, Rule> installation() {
+            Map<String, Rule> t = new LinkedHashMap<>();
+            t.put("deviceId", opaque());
+            t.put("label", (v, m) -> v instanceof String s ? names.maskDeviceName(s, null, m.get("deviceId") instanceof String id ? id : null) : null);
+            t.put("context", (v, m) -> v instanceof String s ? (s.isEmpty() ? s : names.maskVirtualSystem(s, null)) : null);
+            t.put("enrolled", (v, m) -> v instanceof Boolean ? v : v == null ? null : "UNKNOWN");
+            t.put("state", closed(new HashSet<>(PolicyInstallMonitoringService.CLOSED_STATES)));
+            t.put("atChange", closed(Set.of("UNKNOWN")));
+            t.put("basis", closed(PolicyChangeInvestigationInstallation.BASES));
+            t.put("disclosure", closed(Set.of(PolicyChangeInvestigationInstallation.DISCLOSURE)));
             return t;
         }
 

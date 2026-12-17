@@ -617,6 +617,10 @@ statement the code disproves or fixes a bound the text left to implementation.
 5. **Installation context.** `installation[]` (P1 monitoring state now) is not read by the slice 1 backend: every row
    carries `installationStatus: NOT_EVALUATED` and `installationAtChange: UNKNOWN`. Reading the P1 state belongs to the
    s1c lane or a follow-up; it is never shown as OK. `targets[].enrolled` is `UNKNOWN` in slice 1 for the same reason.
+   **Delivered (s1d, 2026-12-17):** `PolicyChangeInvestigationInstallation` fills `installationStatus` (the weakest P1 word of the
+   row's targets, `UNKNOWN` when none is readable), `installation[]` (`{deviceId, label, context, enrolled, state, atChange: UNKNOWN,
+   basis, disclosure}`) and `targets[].enrolled` (`true`/`false`, `UNKNOWN` when the device catalog cannot be read); the run carries
+   `installationAsOf`. One P1 read and one catalog read per run; an id that is not a `devices.device_id` is never shown as installed.
 6. **Run bounds** (in addition to PCI-Q6): at most 5,000 listed rows (`rowsNotListed` counts the rest), 20,000 candidate
    rows read per run (`coverage.counts.candidatesNotRead` counts the rest), 200 actor-picker values (`more` counts the
    rest), 50 selected actor values. `policy` and `actor` are repeated query parameters read exactly as given (a comma

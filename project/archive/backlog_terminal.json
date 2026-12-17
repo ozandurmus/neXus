@@ -684,6 +684,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md",
       "note": ""
+    },
+    {
+      "id": "policy_change_investigation__s1d_installation_context",
+      "category": "policy",
+      "title": "Policy Change Investigation s1d: each change row shows the policy installation state now and whether its target is an enrolled device",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md",
+      "note": ""
     }
   ]
 }

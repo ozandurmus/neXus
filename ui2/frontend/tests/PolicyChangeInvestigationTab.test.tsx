@@ -215,6 +215,22 @@ describe("what a run says", () => {
     expect(screen.queryByText(/^OK$/)).toBeNull();
   });
 
+  it("shows the P1 state word now and the enrolment truth of a target, and never reads UNKNOWN as installed", async () => {
+    stub(() => json(payload({ rows: [
+      row({ revisionId: "201", installationStatus: "OUT_OF_DATE", targets: [{ deviceId: "tok-9", label: "FW-TANGO-09", enrolled: false }] }),
+      row({ revisionId: "202", installationStatus: "UNKNOWN", targets: [{ deviceId: "dev-1", label: "FW-TANGO-04", enrolled: "UNKNOWN" }] }),
+    ] })));
+    mount(); await runIt();
+    expect(await screen.findByText("Installation now: Out of date")).toBeInTheDocument();
+    expect(screen.getByText("FW-TANGO-09 · not enrolled")).toBeInTheDocument();
+    expect(screen.getByText("Installation now: Unknown")).toBeInTheDocument();
+    expect(screen.getByText("FW-TANGO-04 · enrollment UNKNOWN")).toBeInTheDocument();
+    expect(screen.getAllByText("Installation at the change: Unknown")).toHaveLength(2);
+    expect(screen.queryByText(/Installation now: Installed/)).toBeNull();
+    expect(screen.queryByText(/Installation now: OK/)).toBeNull();
+    expect(document.querySelector('[data-revision="202"] [data-installation="UNKNOWN"]')).not.toBeNull();
+  });
+
   it("prints UNAVAILABLE cells and the age of the evidence, not the age of the page", async () => {
     stub(() => json(payload()));
     mount(); await runIt();

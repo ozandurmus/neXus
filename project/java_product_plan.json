@@ -841,7 +841,8 @@
     "policy_insights_p3__s7_sampling_build": "java_feature",
     "policy_insights_p3__cp_retention_read_measurement": "java_feature",
     "policy_insights_p3__i10_cp_caveat_ui": "java_feature",
-    "policy_change_investigation__s3_hypothesis": "java_feature"
+    "policy_change_investigation__s3_hypothesis": "java_feature",
+    "policy_change_investigation__s1d_installation_context": "java_feature"
   },
   "converted_lessons": [
     {

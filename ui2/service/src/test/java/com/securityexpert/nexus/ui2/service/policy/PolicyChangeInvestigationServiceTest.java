@@ -340,4 +340,41 @@ class PolicyChangeInvestigationServiceTest {
         @SuppressWarnings("unchecked") var counts = (Map<String, Object>) coverage.get("counts");
         assertEquals(6L, counts.get("budgetLimitedRows"));
     }
+    /** s1d: with the installation wired the rows carry the P1 state now and the enrolment truth; the screen's age stays the evidence age. */
+    @SuppressWarnings("unchecked")
+    @Test void withTheInstallationWiredRowsCarryTheP1StateNowAndTheEnrolment() {
+        var t10 = java.time.Instant.parse("2026-05-01T10:00:00Z");
+        var t12 = java.time.Instant.parse("2026-05-01T12:00:00Z");
+        var snapshot = new com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata("p-cp", "src-1", "MGMT-SYN-01", "CP", "dom-1", "DOMAIN-SYN-A",
+            "POLICY-A", t12.toString(), "art-1", List.of(new com.securityexpert.nexus.ui2.policy.PolicySnapshot.Target("dev-1", "edge-syn-host-01", "", null)));
+        var install = new com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall("dev-1", Optional.of("POLICY-A"), Optional.of("text"),
+            Optional.of(t12), "cp_policy_install_cpstat", Optional.of(t12));
+        var monitoring = new PolicyInstallMonitoringService(() -> new PolicyInstallMonitoringService.StoredEvidence(List.of(snapshot), Map.of(),
+            Map.of("p-cp", t10), Map.of("dev-1", install), List.of(), List.of()), names);
+        var devices = mock(com.securityexpert.nexus.ui2.persistence.device.DeviceRepository.class);
+        when(devices.listNameIdentities()).thenReturn(List.of(new com.securityexpert.nexus.ui2.persistence.device.DeviceRepository.NameIdentity("dev-1", Optional.empty(), Optional.empty())));
+        var pinned = java.time.Instant.parse("2026-12-17T08:00:00Z");
+        service.setInstallation(new PolicyChangeInvestigationInstallation(() -> monitoring, () -> devices, java.time.Clock.fixed(pinned, java.time.ZoneOffset.UTC)));
+
+        var result = service.run(request(List.of()));
+        var r10 = rowOf(result.body(), "10");
+        assertEquals("INSTALLED", r10.get("installationStatus"));
+        assertEquals("UNKNOWN", r10.get("installationAtChange"));
+        assertEquals("NOT_EVALUATED", r10.get("enforcementStatus"));
+        assertEquals(true, ((List<Map<String, Object>>) r10.get("targets")).get(0).get("enrolled"));
+        var entry = ((List<Map<String, Object>>) r10.get("installation")).get(0);
+        assertEquals("INSTALLED", entry.get("state"));
+        assertEquals("edge-syn-host-01", entry.get("label"));
+        assertEquals(pinned.toString(), result.body().get("installationAsOf"), "the state is the state at the request's own time");
+        assertEquals("UNKNOWN", rowOf(result.body(), "20").get("installationStatus"), "a policy with no target has no evidence");
+
+        var masked = service.respond(result, true).body();
+        var maskedRow = ((List<Map<String, Object>>) masked.get("rows")).stream().filter(r -> "10".equals(r.get("revisionId"))).findFirst().orElseThrow();
+        assertEquals("INSTALLED", maskedRow.get("installationStatus"));
+        var shown = ((List<Map<String, Object>>) maskedRow.get("installation")).get(0);
+        assertNotEquals("edge-syn-host-01", shown.get("label"));
+        assertEquals(names.maskDeviceName("edge-syn-host-01", null, "dev-1"), shown.get("label"));
+        assertEquals(true, ((List<Map<String, Object>>) maskedRow.get("targets")).get(0).get("enrolled"));
+        assertNotNull(masked.get("installationAsOf"));
+    }
 }
