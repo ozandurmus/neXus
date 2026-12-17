@@ -204,3 +204,18 @@ Once the next occurrence records its `POLICY_CP_REJECT_<CHECK>_...` row and `che
 1. **Deploy this telemetry-only commit** (zero command, retry, frequency, or schema change).
 2. **On the next `PARTIAL_SNAPSHOT` (or via the SQL query in §3.3 even on a recovered run)**, read `POLICY_CP_REJECT_<CHECK>_EXIT_<EXIT>_EOF_<EOF>_SIZE_<BUCKET>_COUNT_<N>` and `jobs.terminal_reason`.
 3. **If `TOTAL_CHANGED` is confirmed** (expected for `show-hits true` failures): implement **Option A1 + Option A2** (and ask PO whether daytime `Mode.CHANGED_ONLY` windows should also skip `show-hits true` per **E3**, since `PolicyCollectionJobExecutor.java:46-47` already states *"hit counts refreshed once a day"* in the `00:00` window).
+
+---
+
+## 6. PO decision 2026-12-17
+
+Product Owner poll decision on `2026-12-17`:
+
+- **Options A1 + A2**: *"İkisini de şimdi yap"* — approved for immediate implementation.
+- **Option E3**: *"Evet, yalnızca gece oku"* — approved: Check Point rule hit counts (`show-hits true`, `gate = 3`) run only in the nightly `00:00 Europe/Istanbul` `Mode.FULL` refresh (and explicit `Mode.FULL` full refreshes).
+
+Applied scope (zero device-command text, page-limit, retry-rule, timeout, frequency, or `gate_registry` row changes):
+
+1. **A1 (`CpPolicyParallelCollection`)**: When `offset=0` of an access or NAT layer completes (or an active layer restarts on `TOTAL_CHANGED` or falls back via `fallbackHits`), its remaining/restarted pages are enqueued at the **front** of `pending` in ascending offset order (depth-first per active layer across the configured sessions, `maxSessions` unchanged).
+2. **A2 (`CheckPointPolicyCollector.access` and `CpPolicyParallelCollection.restartOrFail`)**: When `gate = 3` (`show-hits true`) exhausts `MAX_LAYER_RESTARTS` (`2`, i.e. 3 passes) on `TOTAL_CHANGED`, the collector invokes `fallbackHits` to `gate = 1` (without `show-hits true`) with `restarts` reset to `0` instead of failing the policy unit. The `gate = 1` pass retains its own `MAX_LAYER_RESTARTS` budget, and hit metrics on that fallen-back layer stay missing (`null`) for that `Mode.FULL` run just like every other `fallbackHits` transition.
+3. **E3 (`CheckPointPolicyCollector`, `CpPolicyParallelCollection`, `CpDomainReuse`)**: `show-hits true` (`gate = 3`) is enabled only when `request.mode() == Mode.FULL`. Daytime `Mode.CHANGED_ONLY` runs (`06:00 / 12:00 / 18:00 Europe/Istanbul`, plus unscheduled automatic and manual `CHANGED_ONLY` runs) always use `gate = 1` even on changed or non-trial domains; matching access rules carry forward their last collected `HitCounts` with the original `collectedAt` timestamp unchanged (newly added rules stay `null` until the next `Mode.FULL` run) so UI hit-count staleness and `hits_collected_at` remain truthful.

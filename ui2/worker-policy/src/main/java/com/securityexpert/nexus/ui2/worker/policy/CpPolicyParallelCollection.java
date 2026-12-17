@@ -334,17 +334,25 @@ final class CpPolicyParallelCollection {
         String uid = layerUid(reference), name = required(reference, "name"), key = layerKey(reference);
         if (policy.layers.containsKey(key)) return;
         if (policy.layers.size() >= MAX_PAGES) throw pageRejected("LAYER_CAP");
-        boolean hits = com.securityexpert.nexus.ui2.jobs.policy.PolicyHitGates.enabled(collector.gates(), true);
+        boolean hits = collector.collectHits(request);
         Layer layer = new Layer(policy, uid, name, ref("cp-layer", policy.domain, uid == null ? key : uid), hits ? 3 : 1,
             offset -> MgmtCliCommands.showAccessRulebase(policy.domain, uid, name, offset) + (hits ? " show-hits true" : ""));
         layer.domainType = layerDomainType(reference);
         policy.layers.put(key, layer); enqueue(layer, 0, 0);
     }
 
-    private void enqueue(Layer layer, int offset, int end) {
+    private Work workFor(Layer layer, int offset, int end) {
         if (++layer.issued > MAX_PAGES) throw pageRejected("PAGE_CAP");
-        pending.add(new Work(layer.command.apply(offset), layer.gate, layer, offset, end, 0,
-            page -> page(layer, offset, end, page)));
+        return new Work(layer.command.apply(offset), layer.gate, layer, offset, end, 0,
+            page -> page(layer, offset, end, page));
+    }
+
+    private void enqueue(Layer layer, int offset, int end) {
+        pending.add(workFor(layer, offset, end));
+    }
+
+    private void enqueueFront(Layer layer, int offset, int end) {
+        pending.addFirst(workFor(layer, offset, end));
     }
 
     private void page(Layer layer, int offset, int end, JsonNode page) {
@@ -362,8 +370,11 @@ final class CpPolicyParallelCollection {
         if (layer.total < 0) {
             layer.total = total;
             int width = (layer.gate == 1 || layer.gate == 3) ? 100 : 500;
-            for (int next = to; next < total; next += width) enqueue(layer, next, Math.min(total, next + width));
-        } else if (to < end) enqueue(layer, to, end);
+            List<Work> remaining = new ArrayList<>();
+            for (int next = to; next < total; next += width)
+                remaining.add(workFor(layer, next, Math.min(total, next + width)));
+            for (int i = remaining.size() - 1; i >= 0; i--) pending.addFirst(remaining.get(i));
+        } else if (to < end) enqueueFront(layer, to, end);
         int next = 0;
         for (var entry : layer.pages.entrySet()) {
             if (entry.getKey() != next) return;
@@ -390,8 +401,10 @@ final class CpPolicyParallelCollection {
     private void fallbackHits(Layer layer) {
         layer.gate = 1;
         layer.command = offset -> MgmtCliCommands.showAccessRulebase(layer.policy.domain, layer.uid, layer.name, offset);
+        layer.restarts = 0;
+        layer.generation++;
         layer.pages.clear(); layer.rulePages.clear(); layer.total = -1; layer.issued = 0; layer.rulesFetched = 0; layer.done = false;
-        enqueue(layer, 0, 0);
+        enqueueFront(layer, 0, 0);
     }
 
     /** Pages issued for a discarded pass (other gate or older generation) must never be assembled. */
@@ -399,15 +412,19 @@ final class CpPolicyParallelCollection {
         return work.gate != work.layer.gate || work.generation != work.layer.generation;
     }
 
-    /** The layer's total changed while paging: re-read it from offset 0 within the per-layer budget, else fail closed. */
+    /** The layer's total changed while paging: re-read it from offset 0 within the per-layer budget, else fall back from show-hits or fail closed. */
     private void restartOrFail(Layer layer, RuntimeException error, int offset) {
         if (layer.failure != null) return;
-        if (layer.restarts >= MAX_LAYER_RESTARTS) { fail(layer, error, offset); return; }
+        if (layer.restarts >= MAX_LAYER_RESTARTS) {
+            if (layer.gate == 3) fallbackHits(layer);
+            else fail(layer, error, offset);
+            return;
+        }
         layer.restarts++;
         layer.generation++;
         layer.pages.clear(); layer.rulePages.clear(); layer.total = -1; layer.issued = 0; layer.rulesFetched = 0; layer.done = false;
         collector.restartLayer(layer.restarts, layer == layer.policy.nat ? "nat" : "access", deadline, lease);
-        enqueue(layer, 0, 0);
+        enqueueFront(layer, 0, 0);
     }
 
     private void enqueueObjects(String domain, String container, String type) {
@@ -485,8 +502,8 @@ final class CpPolicyParallelCollection {
         List<JsonNode> natPages = nat.done && nat.failure == null ? List.copyOf(nat.pages.values()) : List.of();
         if (!nat.done || nat.failure != null) failures.add(nat.failure != null ? nat.failure : new CollectionFailure(nat.ref, "COLLECTION_PENDING", "NAT", 0));
         PolicySnapshot snapshot;
-        try { snapshot = snapshot(policy.metadata, access, natPages, failures,
-            CheckPointPolicyCollector.lookup(inventory, policy.metadata.containerId())); }
+        try { snapshot = reuse.retainPreviousHitCounts(snapshot(policy.metadata, access, natPages, failures,
+            CheckPointPolicyCollector.lookup(inventory, policy.metadata.containerId()))); }
         catch (IllegalArgumentException invalid) {
             if (changed.failure != null) throw invalid;
             changed.done = false;

@@ -16,15 +16,20 @@ final class CpDomainReuse {
     private java.util.function.Consumer<PolicySnapshot.CollectionFailure> databaseGap = gap -> {};
     CpDomainReuse onDatabaseGap(java.util.function.Consumer<PolicySnapshot.CollectionFailure> callback) { databaseGap = callback; return this; }
     private final Map<String, Domain> domains = new LinkedHashMap<>();
+    private record PriorHits(Map<String, PolicySnapshot.HitCounts> byRuleId, Map<String, PolicySnapshot.HitCounts> byUuid) {
+        static final PriorHits EMPTY = new PriorHits(Map.of(), Map.of());
+    }
     private static final class Domain {
-        PolicyCollectionRepository.DomainRun previous;
+        PolicyCollectionRepository.DomainRun previous, priorRun;
         Signal signal;
-        boolean reused, gap, databaseFailed, sameRequest;
+        boolean reused, gap, databaseFailed, sameRequest, priorParsed;
         String name;
         int expected = -1;
         /** Why the domain was reused or read; fixed vocabulary, recorded per run for the changed-only trial. */
         String decision = "READ";
         final Map<String, PolicySnapshot> snapshots = new LinkedHashMap<>();
+        final Map<String, PolicySnapshot> priorByPolicy = new LinkedHashMap<>();
+        final Map<String, PriorHits> priorHits = new HashMap<>();
     }
     private final CpChangedOnlyDomains changedOnly;
     private final java.util.function.LongSupplier clock;
@@ -51,6 +56,7 @@ final class CpDomainReuse {
         var current = repository.domainForRequest(request, container);
         domain.sameRequest = current.isPresent();
         domain.previous = current.orElseGet(() -> repository.previousDomain(request.sourceId(), container).orElse(null));
+        domain.priorRun = domain.previous;
         domains.put(container, domain);
         if (!domain.sameRequest) save(container, domain, "COLLECTING", false);
     }
@@ -153,6 +159,132 @@ final class CpDomainReuse {
             domain.snapshots.put(policy, stored);
             return stored;
         } catch (java.io.IOException invalid) { throw PolicyCollectionTrace.failure("CHECKPOINT_SOURCE_VERSION_NOT_EVALUABLE"); }
+    }
+    /**
+     * Daytime Mode.CHANGED_ONLY runs skip show-hits true (gate 1), so an existing access rule carries forward its last
+     * collected HitCounts with its original collectedAt timestamp unchanged; newly added rules stay null until Mode.FULL.
+     */
+    PolicySnapshot retainPreviousHitCounts(PolicySnapshot snapshot) {
+        if (snapshot == null || request.mode() == PolicyCollectionRepository.Mode.FULL) return snapshot;
+        boolean needsCarry = snapshot.sections().stream()
+            .filter(s -> !"CP NAT rulebase".equals(s.source()))
+            .flatMap(s -> s.rules().stream())
+            .anyMatch(r -> r.hitCounts() == null);
+        if (!needsCarry) return snapshot;
+        PriorHits prior = priorHitsFor(snapshot.metadata().containerId(), snapshot.metadata().id());
+        if (prior.byRuleId().isEmpty() && prior.byUuid().isEmpty()) return snapshot;
+        Map<String, Integer> uuidOccurrences = new HashMap<>();
+        for (var section : snapshot.sections()) {
+            if ("CP NAT rulebase".equals(section.source())) continue;
+            for (var rule : section.rules()) {
+                if (rule.uuid() != null && !rule.uuid().isEmpty())
+                    uuidOccurrences.merge(rule.uuid(), 1, Integer::sum);
+            }
+        }
+        boolean changed = false;
+        List<PolicySnapshot.Section> updated = new ArrayList<>(snapshot.sections().size());
+        for (var section : snapshot.sections()) {
+            if ("CP NAT rulebase".equals(section.source())) {
+                updated.add(section);
+                continue;
+            }
+            boolean sectionChanged = false;
+            List<PolicySnapshot.Rule> rules = new ArrayList<>(section.rules().size());
+            for (var rule : section.rules()) {
+                if (rule.hitCounts() != null) {
+                    rules.add(rule);
+                    continue;
+                }
+                PolicySnapshot.HitCounts counts = prior.byRuleId().get(rule.id());
+                if (counts == null && rule.uuid() != null && !rule.uuid().isEmpty()
+                        && uuidOccurrences.getOrDefault(rule.uuid(), 0) == 1) {
+                    counts = prior.byUuid().get(rule.uuid());
+                }
+                if (counts != null && counts.collectedAt() != null) {
+                    rules.add(rule.withHitCounts(counts));
+                    sectionChanged = true;
+                } else {
+                    rules.add(rule);
+                }
+            }
+            if (sectionChanged) {
+                updated.add(new PolicySnapshot.Section(section.id(), section.name(), section.source(), section.parentRuleId(), rules));
+                changed = true;
+            } else {
+                updated.add(section);
+            }
+        }
+        return changed ? new PolicySnapshot(snapshot.metadata(), updated, snapshot.objects(), snapshot.failures()) : snapshot;
+    }
+    private PriorHits priorHitsFor(String container, String policyId) {
+        Domain domain = domains.get(container);
+        if (domain != null && domain.priorHits.containsKey(policyId)) return domain.priorHits.get(policyId);
+        PolicySnapshot previous = null;
+        if (domain != null) {
+            if (!domain.priorParsed) {
+                domain.priorParsed = true;
+                if (domain.priorRun != null && domain.priorRun.snapshotsJson() != null) {
+                    try {
+                        List<PolicySnapshot> list = JSON.readValue(domain.priorRun.snapshotsJson(),
+                            JSON.getTypeFactory().constructCollectionType(List.class, PolicySnapshot.class));
+                        for (PolicySnapshot item : list) {
+                            if (matchesIdentity(item, container, item == null || item.metadata() == null ? null : item.metadata().id()))
+                                domain.priorByPolicy.put(item.metadata().id(), item);
+                        }
+                    } catch (java.io.IOException | RuntimeException ignored) {
+                        /* Unreadable prior domain run falls back to stored policy_snapshot or missing counters. */
+                    }
+                }
+            }
+            previous = domain.priorByPolicy.get(policyId);
+        }
+        if (previous == null) {
+            try {
+                var stored = Objects.requireNonNullElse(repository.storedSnapshot(policyId), Optional.<String>empty());
+                if (stored.isPresent()) {
+                    PolicySnapshot candidate = JSON.readValue(stored.get(), PolicySnapshot.class);
+                    if (matchesIdentity(candidate, container, policyId)) previous = candidate;
+                }
+            } catch (java.io.IOException | RuntimeException ignored) {
+                /* Fail closed: never invent or fail collection on unreadable prior snapshot JSON. */
+            }
+        }
+        PriorHits built = extractPriorHits(previous);
+        if (domain != null) domain.priorHits.put(policyId, built);
+        return built;
+    }
+    private boolean matchesIdentity(PolicySnapshot candidate, String container, String policyId) {
+        return candidate != null && candidate.metadata() != null && policyId != null
+            && request.sourceId().equals(candidate.metadata().sourceId())
+            && container.equals(candidate.metadata().containerId())
+            && policyId.equals(candidate.metadata().id());
+    }
+    private static PriorHits extractPriorHits(PolicySnapshot previous) {
+        if (previous == null) return PriorHits.EMPTY;
+        Map<String, PolicySnapshot.HitCounts> byId = new HashMap<>();
+        Set<String> seenIds = new HashSet<>(), ambiguousIds = new HashSet<>();
+        Map<String, PolicySnapshot.HitCounts> byUuid = new HashMap<>();
+        Set<String> seenUuids = new HashSet<>(), ambiguousUuids = new HashSet<>();
+        for (var section : previous.sections()) {
+            if ("CP NAT rulebase".equals(section.source())) continue;
+            for (var rule : section.rules()) {
+                var counts = rule.hitCounts();
+                var valid = counts != null && counts.collectedAt() != null ? counts : null;
+                if (rule.id() != null && !rule.id().isEmpty()) {
+                    if (!seenIds.add(rule.id())) {
+                        if (!Objects.equals(byId.get(rule.id()), valid)) ambiguousIds.add(rule.id());
+                    } else if (valid != null) byId.put(rule.id(), valid);
+                }
+                if (rule.uuid() != null && !rule.uuid().isEmpty()) {
+                    if (!seenUuids.add(rule.uuid())) {
+                        if (!Objects.equals(byUuid.get(rule.uuid()), valid)) ambiguousUuids.add(rule.uuid());
+                    } else if (valid != null) byUuid.put(rule.uuid(), valid);
+                }
+            }
+        }
+        ambiguousIds.forEach(byId::remove);
+        ambiguousUuids.forEach(byUuid::remove);
+        return byId.isEmpty() && byUuid.isEmpty() ? PriorHits.EMPTY : new PriorHits(Map.copyOf(byId), Map.copyOf(byUuid));
     }
     private void checkpoint(PolicySnapshot snapshot, Domain domain) {
         if (request.jobId().isEmpty() || domain.databaseFailed || domain.signal == null || !ruleComplete(snapshot)) return;

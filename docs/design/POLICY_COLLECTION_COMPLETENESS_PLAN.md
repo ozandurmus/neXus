@@ -93,6 +93,8 @@ cihaz ayarını değiştirmiyor; hepsi okuma.
 | Manual requests default to CHANGED_ONLY | `ui2/service/.../policy/PolicyCollectionService.java:75-77` |
 | Run deadline 7200 s (`UI2_POLICY_RUN_DEADLINE_SECONDS`) | `ui2/worker/.../Ui2WorkerMain.java:324` |
 
+> **Amendment 2026-12-17 (Check Point schedule and hit counts, PO 2026-12-17).** Scheduled Check Point runs execute `Mode.FULL` in the `00:00` `Europe/Istanbul` window (the only mode that issues `show-hits true`) and `Mode.CHANGED_ONLY` at `06:00 / 12:00 / 18:00` (using `gate = 1` without `show-hits` even on changed or non-trial domains, carrying forward each matching rule's last `HitCounts` with its original `hitsCollectedAt` timestamp; `CP_POLICY_INVALID_PAGE_ROOT_CAUSE_2026_12_16.md` §6).
+
 ### 2.2 Palo Alto (Panorama 12.1; firewalls 33 × 11.1, 6 × 12.1 by `devices.observed_software_version`)
 
 | Item | Collected? | Evidence |
