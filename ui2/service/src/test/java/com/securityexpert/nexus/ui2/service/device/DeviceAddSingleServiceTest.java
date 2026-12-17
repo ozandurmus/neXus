@@ -274,6 +274,38 @@ class DeviceAddSingleServiceTest {
     }
 
     @Test
+    void f5BigIpIsRegisteredDraftOverHttpsWithNoConfirmJob() {
+        // PO 2026-12-17: vendor token f5_bigip, read-only over iControl REST, api_password credential by reference. No F5 confirm
+        // exists, so the unit stays DRAFT and no job is admitted (EC-J1), exactly like cisco_nxos; no device is contacted.
+        FakeDeviceRepository devices = new FakeDeviceRepository();
+        DeviceRegistrationService registrationService =
+                new DeviceRegistrationService(devices, new FakeCredentialReferenceRepository());
+        InMemoryJobAdmissionRepository jobs = new InMemoryJobAdmissionRepository();
+        JobAdmissionService jobAdmissionService = new JobAdmissionService(confirmCapabilityRegistry(), readPortOver(devices), jobs);
+        DeviceAddSingleService service =
+                new DeviceAddSingleService(new DirectTransactionBoundary(), registrationService, jobAdmissionService, devices);
+
+        DeviceAddSingleService.Outcome outcome = service.addSingle(ACTOR, "gateway", "198.51.100.25", "f5_bigip", CREDENTIAL_REF);
+
+        DeviceAddSingleService.Outcome.Admitted admitted = assertInstanceOf(DeviceAddSingleService.Outcome.Admitted.class, outcome);
+        assertEquals(null, admitted.jobId(), "no confirm job for F5 yet");
+        assertEquals(1, devices.registered.size());
+        assertEquals("https", devices.registered.get(0).transportKind());
+        assertEquals("f5_bigip", devices.registered.get(0).vendorHint());
+        assertEquals(CREDENTIAL_REF, devices.registered.get(0).credentialReferenceId());
+        assertTrue(jobs.jobsByIdempotencyKey.isEmpty(), "nothing admitted against the DRAFT device");
+        assertEquals(DeviceAddSingleService.REASON_CONFIRM_NOT_AVAILABLE,
+                assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                        service.retryConfirm(admitted.deviceId(), ACTOR)).reasonCode());
+        for (String role : new String[] {"management_server", "appliance"}) {
+            assertEquals(DeviceRegistrationService.REASON_VENDOR_HINT_INVALID,
+                    assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                            service.addSingle(ACTOR, role, "198.51.100.26", "f5_bigip", CREDENTIAL_REF)).reasonCode(),
+                    "an F5 unit is a data-path load balancer: role gateway only");
+        }
+    }
+
+    @Test
     void emptyObjectBodyWithNullVendorIsRefusedNotAnException() {
         FakeDeviceRepository devices = new FakeDeviceRepository();
         DeviceRegistrationService registrationService =

@@ -13,6 +13,20 @@ It approves no request, gate row, frequency, command context or credential use. 
 BIG-IP, and no code exists for any row. It does not touch the capability gate registry. Written from official
 documentation read on 2026-12-16 (section 8), without contacting any device, host or Tufin server.
 
+**Build status (2026-12-17, PO order network -> load balancer -> APIC; the orchestrator started this step).** The ten
+request literals F0a, F1-F9 are in the gate registry as `MEASUREMENT_ONLY` rows `f5_measure_f0a`, `f5_measure_f1` ..
+`f5_measure_f9` (migration V408, fixture `gate_registry_fixture.yaml`), byte-identical to section 3, class 0 read, 30 s, retry
+none. `GateResolver` resolves that state `UNKNOWN`, so no collection, diagnostic read or capability step can issue them; only
+the security_admin-started `f5_bigip_command_measurement` job (typed intent on `POST /api/v2/diagnostics`, no UI) can, each row
+only while the server setting `UI2_F5_MEASURE_ALLOWED` names it (empty by default: nothing runs; a read row named without F0a
+refuses the whole setting). Vendor token `f5_bigip` is registered `DRAFT` over `https` (role gateway) through add-single /
+add-batch with no confirm job, like `cisco_nxos`. The section 4 projection is the only stored output (`system_log_measurement`,
+vendor `f5_bigip`). No request has been sent: the worker has no iControl REST channel, because the existing HTTPS device client
+trusts by endpoint pinning and 2026-11-14 Q4 requires bank-CA chain validation (a T2 precondition, section 4), so every job is
+refused `F5_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE` before contact. This is still not the per-command execution approval of the
+2026-09-26 amendment. Open: the bank-CA channel (its own build and review), and, as for Nexus, how a `DRAFT` unit is admitted
+to the measurement job under FROZEN EC-J1.
+
 Planned step: PO 2026-12-16 09:00 (chat, `po-decisions` log): "network (Nexus) -> LB (F5) -> APIC; research
 commands guided by what Tufin does; F5 and APIC gate proposals follow after Nexus". Shape, columns and approval path
 follow `NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md`.

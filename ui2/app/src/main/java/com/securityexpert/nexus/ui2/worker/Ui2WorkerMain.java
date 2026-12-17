@@ -489,6 +489,14 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
+        // F5 BIG-IP read-only request measurement (PO 2026-12-17, V408): the MEASUREMENT_ONLY rows, each only while
+        // UI2_F5_MEASURE_ALLOWED names it (empty by default: nothing runs). No channel exists yet: 2026-11-14 Q4 requires the bank-CA
+        // chain validation, which this build does not have, so the job is refused before any contact.
+        var f5CommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5BigIpCommandMeasurementJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                com.securityexpert.nexus.ui2.worker.diagnostic.F5RestChannel.NOT_AVAILABLE, gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
+                com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Settings.fromEnvironment());
         // One-time Check Point hit-count retention measurement (PO 2026-12-16, V404): one MEASUREMENT_ONLY command on one domain, only
         // while UI2_CP_RETENTION_MEASURE_DOMAIN_ID names it (empty by default: nothing runs); the projection only is stored.
         var cpHitCountRetentionExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CpHitCountRetentionMeasurementJobExecutor(
@@ -584,6 +592,7 @@ public final class Ui2WorkerMain {
                     .withSupportBundleAdmission(supportBundleStore)
                     .withCpSpikeLayoutReview(cpSpikeLayoutReviewExecutor)
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
+                    .withF5CommandMeasurement(f5CommandMeasurementExecutor)
                     .withCpHitCountRetentionMeasurement(cpHitCountRetentionExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)
                     .withPathValidation(pathValidationExecutor)
