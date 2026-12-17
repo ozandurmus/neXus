@@ -59,6 +59,13 @@ export interface DeviceDetail {
   readonly job: JobView | null;
   /** null for a device added before the flow existed (treated as onboarded). */
   readonly onboarding?: OnboardingView | null;
+  /**
+   * V401: a name declared at registration (e.g. from the Tufin device list), present only while the device reports no hostname of
+   * its own. Presentation only, never an identity; masked for aiview like a hostname. `name_basis` says which name the row carries.
+   */
+  readonly declared_name?: string | null;
+  readonly declared_name_source?: string | null;
+  readonly name_basis?: "observed" | "declared" | null;
   readonly identity_check?: IdentityCheckView;
 }
 
@@ -83,6 +90,13 @@ export interface DeviceSummary {
   readonly backup_receiver_supported?: boolean;
   readonly enrollment_state: string;
   readonly hostname: string | null;
+  /**
+   * V401: a name declared at registration (e.g. from the Tufin device list), present only while the device reports no hostname of
+   * its own. Presentation only, never an identity; masked for aiview like a hostname. `name_basis` says which name the row carries.
+   */
+  readonly declared_name?: string | null;
+  readonly declared_name_source?: string | null;
+  readonly name_basis?: "observed" | "declared" | null;
   readonly model: string | null;
   readonly software_version: string | null;
   readonly ha_role: string | null;

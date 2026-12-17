@@ -131,6 +131,18 @@ public final class DeviceAddSingleService {
         return this;
     }
 
+    /**
+     * A name declared for the device at registration (V401) and where it came from (e.g. {@code tufin}). Presentation only: it is
+     * never an identity or a join key, and nothing in this class compares it -- the one-address-one-device rule stays on the
+     * endpoint address.
+     */
+    public record DeclaredName(String name, String source) {
+        public DeclaredName {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(source, "source");
+        }
+    }
+
     public DeviceAddSingleService withSecrets(com.securityexpert.nexus.ui2.persistence.device.DeviceSecretReferenceRepository secrets) {
         this.secrets = secrets;
         return this;
@@ -215,7 +227,35 @@ public final class DeviceAddSingleService {
         try {
             return transactionBoundary.inTransaction(dsl -> runInTransaction(actorFingerprint, role, address, vendor,
                     credentialReferenceId, mapping, "manual_registration", Optional.empty(), Optional.empty(),
-                    Optional.empty(), ActionRegistry.DEVICE_REGISTER, passphrase));
+                    Optional.empty(), ActionRegistry.DEVICE_REGISTER, passphrase, Optional.empty()));
+        } catch (ValidationFailedSignal signal) {
+            return new Outcome.ValidationFailed(signal.reasonCode);
+        } catch (AdmissionRefusedSignal signal) {
+            return new Outcome.AdmissionRefused(signal.code, signal.reason);
+        }
+    }
+
+    /**
+     * The add-single path with a declared name (V401), for {@code POST /devices/add-batch}: the same vendor mapping, the same
+     * validation, the same DRAFT row, the same confirm job (none for Cisco NX-OS) and the same one-address-one-device refusal as
+     * {@link #addSingle(String, String, String, String, String, Optional)}, plus the declared name written in the device row's own
+     * INSERT (so the device and its name commit or roll back together), all audited under {@code actionId}. No export passphrase: a vendor that requires one (a Radware DefensePro) is refused here as on
+     * add-single without it.
+     */
+    public Outcome addSingle(String actorFingerprint, String role, String address, String vendor, String credentialReferenceId,
+            Optional<DeclaredName> declaredName, String actionId) {
+        Objects.requireNonNull(actionId, "actionId");
+        VendorMapping mapping = mappingFor(vendor, role);
+        if (mapping == null) {
+            return new Outcome.ValidationFailed(DeviceRegistrationService.REASON_VENDOR_HINT_INVALID);
+        }
+        if ("radware".equals(vendor) && "appliance".equals(role)) {
+            return new Outcome.ValidationFailed(REASON_EXPORT_PASSPHRASE_REQUIRED);
+        }
+        try {
+            return transactionBoundary.inTransaction(dsl -> runInTransaction(actorFingerprint, role, address, vendor,
+                    credentialReferenceId, mapping, "manual_registration", Optional.empty(), Optional.empty(),
+                    Optional.empty(), actionId, Optional.empty(), declaredName));
         } catch (ValidationFailedSignal signal) {
             return new Outcome.ValidationFailed(signal.reasonCode);
         } catch (AdmissionRefusedSignal signal) {
@@ -260,7 +300,7 @@ public final class DeviceAddSingleService {
         try {
             return transactionBoundary.inTransaction(dsl -> runInTransaction(actorFingerprint, role, address, vendor,
                     credentialReferenceId, mapping, "discovery_import", clusterMemberRef, virtualSystemRef,
-                    discoveryMatchKey, actionId, passphrase));
+                    discoveryMatchKey, actionId, passphrase, Optional.empty()));
         } catch (ValidationFailedSignal signal) {
             return new Outcome.ValidationFailed(signal.reasonCode);
         } catch (AdmissionRefusedSignal signal) {
@@ -271,15 +311,17 @@ public final class DeviceAddSingleService {
     private Outcome runInTransaction(String actorFingerprint, String role, String address, String vendor,
             String credentialReferenceId, VendorMapping mapping, String registrationSource,
             Optional<String> clusterMemberRef, Optional<String> virtualSystemRef, Optional<String> discoveryMatchKey,
-            String actionId, Optional<String> exportPassphraseReferenceId) {
+            String actionId, Optional<String> exportPassphraseReferenceId, Optional<DeclaredName> declaredName) {
         // PO rule (2026-09-22): never a duplicate entry -- one address, one device.
         Optional.ofNullable(deviceRepository).flatMap(repository -> repository.findDeviceIdByEndpointAddress(address)).ifPresent(existing -> {
             throw new AdmissionRefusedSignal("DUPLICATE_ADDRESS",
                     "a device already exists at this address (device " + existing + "); delete it first if it must be re-added");
         });
+        // V401: the declared name rides in the device row's own INSERT -- presentation only, never read back as an identity.
         DeviceRegistrationService.Outcome registration = deviceRegistrationService.register(actorFingerprint, role, vendor,
                 mapping.transportKind(), address, credentialReferenceId, false, registrationSource, clusterMemberRef,
-                virtualSystemRef, discoveryMatchKey, actionId);
+                virtualSystemRef, discoveryMatchKey, actionId, declaredName.map(DeclaredName::name),
+                declaredName.map(DeclaredName::source));
         if (registration instanceof DeviceRegistrationService.Outcome.ValidationFailed failed) {
             throw new ValidationFailedSignal(failed.reasonCode());
         }

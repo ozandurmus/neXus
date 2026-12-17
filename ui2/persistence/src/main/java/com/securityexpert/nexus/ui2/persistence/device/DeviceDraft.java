@@ -39,7 +39,9 @@ public record DeviceDraft(
         String addressRef,
         Optional<String> clusterMemberRef,
         Optional<String> virtualSystemRef,
-        Optional<String> discoveryMatchKey) {
+        Optional<String> discoveryMatchKey,
+        Optional<String> declaredName,
+        Optional<String> declaredNameSource) {
 
     public DeviceDraft {
         Objects.requireNonNull(deviceId, "deviceId");
@@ -53,6 +55,19 @@ public record DeviceDraft(
         clusterMemberRef = clusterMemberRef == null ? Optional.empty() : clusterMemberRef;
         virtualSystemRef = virtualSystemRef == null ? Optional.empty() : virtualSystemRef;
         discoveryMatchKey = discoveryMatchKey == null ? Optional.empty() : discoveryMatchKey;
+        declaredName = declaredName == null ? Optional.empty() : declaredName;
+        declaredNameSource = declaredNameSource == null ? Optional.empty() : declaredNameSource;
+    }
+
+    /**
+     * Every shape before V401: no declared name. A declared name (V401, presentation only, never an identity) is written in the
+     * same INSERT as the device row, so a device and its declared name commit or roll back together.
+     */
+    public DeviceDraft(String deviceId, String role, String vendorHint, String registrationSource, boolean isTestTarget,
+            String credentialReferenceId, String endpointId, String transportKind, String addressRef,
+            Optional<String> clusterMemberRef, Optional<String> virtualSystemRef, Optional<String> discoveryMatchKey) {
+        this(deviceId, role, vendorHint, registrationSource, isTestTarget, credentialReferenceId, endpointId, transportKind,
+                addressRef, clusterMemberRef, virtualSystemRef, discoveryMatchKey, Optional.empty(), Optional.empty());
     }
 
     /** The manual-registration shape (B1-4b §4): no target modifier, no discovery match key -- every existing call site's own arity. */
@@ -68,6 +83,7 @@ public record DeviceDraft(
                 + ", registrationSource=" + registrationSource + ", isTestTarget=" + isTestTarget
                 + ", credentialReferenceId=" + credentialReferenceId + ", endpointId=" + endpointId
                 + ", transportKind=" + transportKind + ", addressRef=<redacted>, clusterMemberRef=" + clusterMemberRef
-                + ", virtualSystemRef=" + virtualSystemRef + "]";
+                + ", virtualSystemRef=" + virtualSystemRef + ", declaredName=" + (declaredName.isPresent() ? "<redacted>" : "none")
+                + "]";
     }
 }

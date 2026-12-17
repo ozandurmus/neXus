@@ -1,4 +1,4 @@
-# route authorization decision table; kinds=19 routes=825 rows=15675
+# route authorization decision table; kinds=19 routes=826 rows=15694
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -13338,6 +13338,25 @@ machine-replay-viewer | POST /credentials/replace-secret | REFUSE 403 applicatio
 viewer-no-csrf | POST /credentials/replace-secret | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | POST /credentials/replace-secret | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | POST /credentials/replace-secret | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /devices/add-batch | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /devices/add-batch | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /devices/add-batch | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /devices/add-batch | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-viewer | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-operator | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-onboarding_admin | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-backup_admin | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-compliance_admin | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-security_admin | POST /devices/add-batch | PERMIT actor=match session=match replay-viewer=- | authz=[device_register_batch:PERMITTED]
+role-operation_admin | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-replay_viewer | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+role-policy_engineer | POST /devices/add-batch | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register_batch","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register_batch:DENIED]
+root | POST /devices/add-batch | PERMIT actor=match session=match replay-viewer=- | authz=[device_register_batch:PERMITTED]
+machine-replay-viewer | POST /devices/add-batch | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /devices/add-batch | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /devices/add-batch | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /devices/add-batch | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | POST /devices/add-single | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /devices/add-single | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /devices/add-single | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}

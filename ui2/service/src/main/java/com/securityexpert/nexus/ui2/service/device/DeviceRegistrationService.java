@@ -96,6 +96,19 @@ public final class DeviceRegistrationService {
             String addressRef, String credentialReferenceId, boolean isTestTarget, String registrationSource,
             Optional<String> clusterMemberRef, Optional<String> virtualSystemRef, Optional<String> discoveryMatchKey,
             String actionId) {
+        return register(registeringActorFingerprint, role, vendorHint, transportKind, addressRef, credentialReferenceId,
+                isTestTarget, registrationSource, clusterMemberRef, virtualSystemRef, discoveryMatchKey, actionId,
+                Optional.empty(), Optional.empty());
+    }
+
+    /**
+     * As above, with a declared name (V401) written in the same audited INSERT as the draft: presentation only, never an
+     * identity, never compared -- the checks below are exactly the ones every registration passes.
+     */
+    public Outcome register(String registeringActorFingerprint, String role, String vendorHint, String transportKind,
+            String addressRef, String credentialReferenceId, boolean isTestTarget, String registrationSource,
+            Optional<String> clusterMemberRef, Optional<String> virtualSystemRef, Optional<String> discoveryMatchKey,
+            String actionId, Optional<String> declaredName, Optional<String> declaredNameSource) {
         if (role == null || !DEVICE_ROLES.contains(role)) {
             return new Outcome.ValidationFailed(REASON_ROLE_INVALID);
         }
@@ -132,7 +145,7 @@ public final class DeviceRegistrationService {
 
         DeviceDraft draft = new DeviceDraft(deviceId, role, vendorHint, registrationSource, isTestTarget,
                 credentialReferenceId, endpointId, transportKind, effectiveAddress, clusterMemberRef, virtualSystemRef,
-                discoveryMatchKey);
+                discoveryMatchKey, declaredName, declaredNameSource);
         deviceRepository.registerDraft(draft, registeringActorFingerprint, actionId);
         return new Outcome.Registered(deviceId, endpointId);
     }

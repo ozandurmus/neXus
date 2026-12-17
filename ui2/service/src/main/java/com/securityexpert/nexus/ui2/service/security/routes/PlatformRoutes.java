@@ -125,6 +125,8 @@ public final class PlatformRoutes {
             // Module structure step 2 (contract section 4.3 item 6): Administration > Device registry -- registration, removal,
             // credentials, SSH trust and discovery, moved from the devices module.
             Map.entry("POST /devices/add-single", ActionRegistry.DEVICE_REGISTER),
+            // PO 2026-12-16: batch registration with a declared name (V401), security_admin only, no device contact for cisco_nxos.
+            Map.entry("POST /devices/add-batch", ActionRegistry.DEVICE_REGISTER_BATCH),
             Map.entry("POST /devices/*/delete", ActionRegistry.DEVICE_DELETE),
             // PO, 2026-09-24: a device's login credential can be changed after it is added.
             Map.entry("PUT /devices/*/credential", ActionRegistry.DEVICE_REGISTER),
