@@ -79,6 +79,9 @@ class AuditCoverageCompletenessTest {
             Map.entry("zone_matrix_access_log", Set.of("tr_audit_zone_matrix_access_log")),           // V216
             // V395 Policy Change Investigation (PCI-2): one append-only row per run, export and candidate read, sanitized metadata only
             Map.entry("policy_change_investigation_access_log", Set.of("tr_audit_policy_change_investigation_access_log")),
+            // V406 Policy Insights S7 counter samples: statement-level, count-only audit (one audit_log row per policy and statement), never a rule key or a counter
+            Map.entry("policy_counter_collection", Set.of("tr_audit_policy_counter_collection", "tr_audit_policy_counter_collection_delete")),
+            Map.entry("policy_counter_sample", Set.of("tr_audit_policy_counter_sample", "tr_audit_policy_counter_sample_delete")),
             // V283: operator reclassification of a template in a DRAFT catalog version (insert-only record)
             Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")),
             // event trigger claim column and settings: the kill-switch rows, changed only through the audited security_admin path

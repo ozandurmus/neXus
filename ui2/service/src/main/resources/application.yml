@@ -54,6 +54,16 @@ ui2:
     # hourly in bounded passes; the verdict and its counts stay. ON by default (ratified); false switches the janitor off.
     flow-retention:
       enabled: ${UI2_CUTOVER_FLOW_RETENTION_ENABLED:true}
+  policy-insights:
+    # Policy Insights S7 counter samples (docs/design/POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md, FROZEN). Sampling is OFF at
+    # deploy (question 4): the Product Owner switches it on, which starts the one-month measurement. The policy worker reads the same switch from
+    # UI2_POLICY_INSIGHTS_COUNTER_SAMPLES_ENABLED (exactly "true" enables). retention-days: samples older than that are ignored by the read and removed by
+    # the hourly pruner (default 120, question 1); retention.enabled=false stops the pruner only, never sampling or reading.
+    counter-samples:
+      enabled: ${UI2_POLICY_INSIGHTS_COUNTER_SAMPLES_ENABLED:false}
+      retention-days: ${UI2_POLICY_INSIGHTS_COUNTER_SAMPLES_RETENTION_DAYS:120}
+      retention:
+        enabled: ${UI2_POLICY_INSIGHTS_COUNTER_SAMPLES_RETENTION_ENABLED:true}
   metrics:
     # Prometheus scrape port (docs/operations/METRICS.md): a separate JDK server and internal port 8086, never routed by the public Service or Ingress.
     # Off by default (UI2_METRICS_ENABLED=false); when enabled, serves GET /metrics on the internal port.

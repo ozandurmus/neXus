@@ -29,6 +29,8 @@ public final class PolicySnapshotRepository {
     }
     private final TransactionBoundary transactions;
     private final PolicyDistinctRuleCache distinctRules;
+    /** Whether {@link #save} tells the database trigger of V406 to sample the published counters; off unless a caller switches it on. */
+    private volatile boolean counterSamples;
     private java.util.concurrent.ExecutorService countingThread;
     public PolicySnapshotRepository(TransactionBoundary transactions) { this(transactions, null, java.time.Clock.systemUTC()); }
     /** {@code executor} runs the distinct-rule counting passes (null: one lazily started daemon thread); {@code clock} stamps them. */
@@ -44,6 +46,13 @@ public final class PolicySnapshotRepository {
         });
         countingThread.execute(pass);
     }
+
+    /**
+     * Switches counter sampling (Policy Insights S7) on for the snapshots this repository publishes: {@link #save} then sets the
+     * transaction-local {@code app.policy_counter_samples} word that the V406 trigger requires. Off by default; the caller passes
+     * {@code ui2.policy-insights.counter-samples.enabled} and nothing else switches it on.
+     */
+    public PolicySnapshotRepository withCounterSamples(boolean on) { this.counterSamples = on; return this; }
 
     public List<String> catalog() {
         return transactions.inTransaction(db -> db.fetch("select metadata::text as metadata from policy_snapshot order by policy_id")
@@ -304,6 +313,7 @@ public final class PolicySnapshotRepository {
         return PolicyJsonWrite.guarded("PolicySnapshotRepository.save", "SNAPSHOT_UPSERT_HISTORY_TRIGGER",
             PolicyJsonWrite.bytes(stored.metadataJson(), stored.snapshotJson()),
             () -> new AuditedTransactionBoundary(transactions).inTransaction(actorFingerprint, actionId, db -> {
+                if (counterSamples) db.execute("set local app.policy_counter_samples = 'on'");
                 boolean wrote = db.execute("insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values ({0}, {1}::timestamptz, {2}::jsonb, {3}::jsonb) "
                     + "on conflict (policy_id) do update set collected_at = excluded.collected_at, metadata = excluded.metadata, snapshot = excluded.snapshot "
                     + "where policy_snapshot.collected_at < excluded.collected_at "

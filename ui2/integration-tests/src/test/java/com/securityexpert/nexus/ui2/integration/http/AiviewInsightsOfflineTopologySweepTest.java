@@ -182,6 +182,7 @@ class AiviewInsightsOfflineTopologySweepTest {
                         "--ui2.failover.master-key-file=" + work.resolve("failover.key"),
                         "--ui2.packet-analysis.root=" + Files.createDirectory(work.resolve("pa")),
                         "--ui2.sanitizer.work-dir=" + Files.createDirectory(work.resolve("sanitizer")),
+                        "--ui2.policy-insights.counter-samples.enabled=true",
                         "--ui2.scheduling.enabled=false");
         port = Integer.parseInt(context.getEnvironment().getRequiredProperty("local.server.port"));
     }
@@ -220,6 +221,10 @@ class AiviewInsightsOfflineTopologySweepTest {
         byte[] b = new byte[bytes];
         RANDOM.nextBytes(b);
         return HexFormat.of().formatHex(b);
+    }
+
+    private static String sha256Hex(String text) throws Exception {
+        return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
     /** A token with at least one letter, so it can never equal a digits-only pseudonym suffix. */
@@ -458,7 +463,34 @@ class AiviewInsightsOfflineTopologySweepTest {
                 "insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values (?, now(), ?::jsonb, ?::jsonb)",
                 e.policyId(), JSON.writeValueAsString(metadata), JSON.writeValueAsString(snapshot)));
         ids.put("ruleOneId", r1.id());
+        ids.put("ruleOneUuid", r1.uuid());
         ids.put("objectAId", objectA);
+        seedCounterSamples(c, e, List.of(r1, r2, r3, r4, r5, r6, r7));
+    }
+
+    /**
+     * Policy Insights S7 (counter samples contract CS-14): three SAMPLED collections six hours apart (the newest six hours ago) and one NOT_SAMPLED
+     * collection, with one Check Point sample of every rule of the package in each SAMPLED one. The rows are keyed by the digest of the history rule
+     * key, exactly as the V406 trigger writes them, so the insight detail projects a real window while the planted rule names and uuids stay raw.
+     */
+    private static void seedCounterSamples(Connection c, Estate e, List<PolicySnapshot.Rule> rules) throws Exception {
+        Instant base = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        audited(c, e.principal(), Ui2Rows.ACTION, () -> {
+            for (int i = 0; i < 3; i++) {
+                String at = base.minus(Duration.ofHours(18 - 6L * i)).toString();
+                exec(c, "insert into policy_counter_collection(policy_id, snapshot_collected_at, evidence_at, outcome, targets_expected, sample_count) "
+                        + "values (?, ?::timestamptz, ?::timestamptz, 'SAMPLED', 2, ?)", e.policyId(), at, at, rules.size());
+                for (var rule : rules) {
+                    exec(c, "insert into policy_counter_sample(policy_id, rule_key, target_ref, evidence_at, hits, marker, collection_id) "
+                            + "select ?, sha256(convert_to(?, 'UTF8')), sha256(convert_to('mds', 'UTF8')), ?::timestamptz, 0, ?, collection_id "
+                            + "from policy_counter_collection where policy_id = ? and snapshot_collected_at = ?::timestamptz",
+                            e.policyId(), "uuid:" + rule.uuid(), at, i == 0 ? "FIRST_SAMPLE" : "CONTINUES", e.policyId(), at);
+                }
+            }
+            String missed = base.minus(Duration.ofHours(3)).toString();
+            exec(c, "insert into policy_counter_collection(policy_id, snapshot_collected_at, outcome, reason, sample_count) "
+                    + "values (?, ?::timestamptz, 'NOT_SAMPLED', 'HITS_NOT_COLLECTED', 0)", e.policyId(), missed);
+        });
     }
 
     /**
@@ -940,6 +972,32 @@ class AiviewInsightsOfflineTopologySweepTest {
         JsonNode detail = tree(responses.get(INSIGHT));
         assertFalse(detail.path("insight").isMissingNode() || detail.path("insight").isEmpty(), "insight detail is non-empty");
         assertTrue(detail.path("rules").size() > 0 && detail.path("ruleObjects").size() > 0, "insight detail names rules and objects");
+
+        // Policy Insights S7 (CS-14): the detail projects the stored counter samples of the rules it names, masked for aiview: closed words, counts
+        // and evidence times only, a Check Point window worded as a retention-period total and never above INDICATED, no key, target or digest.
+        JsonNode counterSamples = detail.path("counterSamples");
+        assertEquals("READ", counterSamples.path("sampleState").asText());
+        assertEquals("RETENTION_PERIOD_TOTAL", counterSamples.path("counterQuantity").asText());
+        assertEquals(3, counterSamples.path("collections").path("sampled").asInt());
+        assertEquals(1, counterSamples.path("collections").path("notSampled").asInt());
+        assertEquals("HITS_NOT_COLLECTED", counterSamples.path("collections").path("notSampledReasons").get(0).path("sampleReason").asText());
+        assertTrue(counterSamples.path("rules").size() > 0, "the detail names rules that carry samples");
+        for (JsonNode sampled : counterSamples.path("rules")) {
+            assertEquals("SAMPLES", sampled.path("ruleSampleState").asText());
+            assertEquals(3, sampled.path("sampleCount").asInt());
+            assertEquals(Duration.ofHours(12).getSeconds(), sampled.path("windowSeconds").asLong());
+            assertEquals(1, sampled.path("targetsCovered").asInt());
+            assertEquals(0, sampled.path("windowBreakCount").asInt());
+            assertEquals("INDICATED", sampled.path("sampleGrade").asText());
+            assertTrue(sampled.path("evidenceAgeSeconds").asLong() >= Duration.ofHours(6).getSeconds(), "the age is the age of the newest sample");
+            assertTrue(sampled.path("newestEvidenceAt").asText().endsWith("Z"));
+        }
+        String samplesText = counterSamples.toString().toLowerCase(Locale.ROOT);
+        assertFalse(samplesText.contains("reset"), "a Check Point window is a retention-period total, never a reset claim");
+        for (String forbidden : List.of("rulekey", "rule_key", "targetref", "target_ref", "policyid", e.policyId().toLowerCase(Locale.ROOT)))
+            assertFalse(samplesText.contains(forbidden), forbidden);
+        assertFalse(samplesText.contains(sha256Hex("mds")), "no target digest");
+        assertFalse(samplesText.contains(sha256Hex("uuid:" + ids.get("ruleOneUuid"))), "no rule key digest");
 
         // Lane R-1: verify Check Point I8 (FIRST_COLLECTION + VENDOR_STAMPED) and I9 (EXPIRED) and Palo Alto I8 (OBSERVED + V208 MATCHED)
         // in both list and detail responses, and include every response in the planted-identity sweep below.

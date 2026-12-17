@@ -199,6 +199,15 @@ public final class PolicyPrivacy {
         // Insight change trace (PolicyInsightChangeTrace): closed words only; a rule's own text never travels with it.
         if (key.equals("traceState")) return PolicyInsightChangeTrace.TRACE_STATES.contains(text) ? text : PolicyInsightChangeTrace.UNKNOWN;
         if (key.equals("ruleTraceState")) return PolicyInsightChangeTrace.RULE_STATES.contains(text) ? text : PolicyInsightChangeTrace.ID_NOT_COMPARABLE;
+        // Counter samples (PolicyInsightCounterSamples, S7): closed words, counts and evidence times only. The answer holds no rule key,
+        // target reference, policy id or digest, and a Check Point window is never worded as a reset.
+        if (key.equals("sampleState")) return PolicyInsightCounterSamples.STATES.contains(text) ? text : PolicyInsightCounterSamples.UNAVAILABLE;
+        if (key.equals("ruleSampleState")) return PolicyCounterSampleWindows.RULE_STATES.contains(text) ? text : PolicyInsightChangeTrace.ID_NOT_COMPARABLE;
+        if (key.equals("sampleGrade")) return PolicyCounterSampleWindows.GRADES.contains(text) ? text : PolicyCounterSampleWindows.UNKNOWN;
+        if (key.equals("sampleMarker")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyCounterSampleRepository.MARKERS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("sampleReason")) return Set.of("SNAPSHOT_INCOMPLETE", "HITS_NOT_COLLECTED", "CLOCK_NOT_MONOTONIC", "DAILY_CAP").contains(text) ? text : "UNKNOWN";
+        if (key.equals("counterQuantity")) return PolicyCounterSampleWindows.QUANTITIES.contains(text) ? text : PolicyCounterSampleWindows.RETENTION_PERIOD_TOTAL;
+        if (key.equals("counterWording")) return PolicyCounterSampleWindows.CP_WORDING.equals(text) ? text : "Counter wording withheld in AIView.";
         if (key.equals("actorReason")) return PolicyChangesService.ACTOR_REASONS.contains(text) ? text : "UNCLASSIFIED";
         if (key.equals("changedAtBasis")) return PolicyChangesService.TIME_BASES.contains(text) ? text : "OBSERVED_AT_COLLECTION";
         if (key.equals("changedAt") || key.equals("observedAt")) {
@@ -285,7 +294,7 @@ public final class PolicyPrivacy {
         if (key.equals("natUidProbe")) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.NAT_UID_PROBE_OUTCOMES.contains(text) ? text : "UNKNOWN";
         if (key.equals("reason")) return text.equals("COLLECTION_SKIPPED") || text.equals(PolicyProposal.BUDGET) ? text : safeReason(text);
         if (Set.of("firstHit", "lastHit", "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
-                "scheduleEnd", "observedDisabledSince", "firstCollectionAt").contains(key)) {
+                "scheduleEnd", "observedDisabledSince", "firstCollectionAt", "windowStartAt", "newestEvidenceAt").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
         if (key.equals("changedOn")) {

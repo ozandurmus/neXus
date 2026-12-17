@@ -49,13 +49,23 @@ public class PolicyCollectionRepository {
     public record FirewallEndpoint(String address, String credentialReferenceId) {}
     private final TransactionBoundary tx;
     private final com.securityexpert.nexus.ui2.platform.JobWindowPolicy windows;
+    /** Policy Insights S7: whether the snapshots this repository publishes are sampled by the V406 trigger (default off). */
+    private final boolean counterSamples;
     public PolicyCollectionRepository(TransactionBoundary tx) { this(tx, com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM); }
     /** {@code windows}: the admission window the policy job insert is held to, and the length of a held scheduled run's life. */
     public PolicyCollectionRepository(TransactionBoundary tx, com.securityexpert.nexus.ui2.platform.JobWindowPolicy windows) {
-        this.tx = tx; this.windows = Objects.requireNonNull(windows);
+        this(tx, windows, false);
     }
+    private PolicyCollectionRepository(TransactionBoundary tx, com.securityexpert.nexus.ui2.platform.JobWindowPolicy windows, boolean counterSamples) {
+        this.tx = tx; this.windows = Objects.requireNonNull(windows); this.counterSamples = counterSamples;
+    }
+    /**
+     * The same repository with counter sampling switched {@code on} or off for the snapshots it publishes
+     * ({@code ui2.policy-insights.counter-samples.enabled}; an unreadable setting stays off).
+     */
+    public PolicyCollectionRepository withCounterSamples(boolean on) { return new PolicyCollectionRepository(tx, windows, on); }
 
-    private PolicyCollectionRepository scopedTo(org.jooq.DSLContext db) { return new PolicyCollectionRepository(scoped(db), windows); }
+    private PolicyCollectionRepository scopedTo(org.jooq.DSLContext db) { return new PolicyCollectionRepository(scoped(db), windows, counterSamples); }
 
     private static TransactionBoundary scoped(org.jooq.DSLContext db) {
         return new TransactionBoundary() {
@@ -663,7 +673,7 @@ public class PolicyCollectionRepository {
         if (!live) return false;
         // A lease can change after this read. Only final publication may transition the job,
         // and it revalidates the epoch under FOR UPDATE in its own transaction.
-        new PolicySnapshotRepository(tx).save(snapshot, actor, "policy_collect_checkpoint");
+        new PolicySnapshotRepository(tx).withCounterSamples(counterSamples).save(snapshot, actor, "policy_collect_checkpoint");
         return true;
     }
 
@@ -699,7 +709,7 @@ public class PolicyCollectionRepository {
         return new AuditedTransactionBoundary(tx).inTransaction(actor, "policy_collect_publish", db -> {
             if (db.fetch("select job_id from jobs where job_id = {0} and lease_epoch = {1} and state = 'EXECUTING' "
                     + "and lease_expires_at > now() and ui2_job_owner_valid(job_id,lease_epoch) for update", jobId, epoch).isEmpty()) return false;
-            var repository = new PolicySnapshotRepository(scoped(db));
+            var repository = new PolicySnapshotRepository(scoped(db)).withCounterSamples(counterSamples);
             for (var snapshot : snapshots) repository.save(snapshot, actor, "policy_collect_publish");
             if (!new com.securityexpert.nexus.ui2.persistence.jobrecords.JooqJobLeaseDao(scoped(db)).transitionState(
                     jobId, epoch, "EXECUTING", failure.isEmpty() || completedWithWarnings ? "COMPLETED" : "FAILED", actor, "policy_collect_publish", failure.isEmpty() ? null : failure))
