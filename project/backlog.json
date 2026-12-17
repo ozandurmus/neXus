@@ -1063,15 +1063,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_p3__s7_sampling_build",
-      "category": "policy",
-      "title": "S7: CP counter-samples storage and sampling (off at deploy)",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_p3__cp_retention_read_measurement",
       "category": "policy",
       "title": "S7: CP retention read measurement (waiting PO gate)",

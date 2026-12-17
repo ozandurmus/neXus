@@ -30,6 +30,18 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
  */
 class RedactedColumnIsNeverAPrimaryKeyTest {
 
+    /**
+     * Declared-redacted columns that are part of a primary key by contract and cannot leak through {@code row_pk}: V406
+     * (Policy Insights counter samples, POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md section 2, FROZEN) keys
+     * its samples by {@code (policy_id, rule_key, target_ref, evidence_at)}, and the contract also classifies the two digest
+     * columns. The table is audited only by a statement-level, count-only trigger ({@code tr_audit_policy_counter_sample}) whose
+     * {@code row_pk} is the policy id and which never copies a column, so {@code fn_audit_capture}'s unredacted-row
+     * {@code row_pk} path does not exist for it. Each entry is checked below to still be declared and to carry no
+     * {@code trg_audit_*} row trigger, so the exemption cannot outlive its reason.
+     */
+    private static final Set<String> COUNT_ONLY_AUDITED_KEY_COLUMNS = Set.of(
+            "policy_counter_sample.rule_key", "policy_counter_sample.target_ref");
+
     private static Ui2PostgresFixture fixture;
 
     @BeforeAll
@@ -52,6 +64,9 @@ class RedactedColumnIsNeverAPrimaryKeyTest {
 
             Set<String> violations = new TreeSet<>();
             for (String tableColumn : redactedColumns) {
+                if (COUNT_ONLY_AUDITED_KEY_COLUMNS.contains(tableColumn)) {
+                    continue;
+                }
                 String table = tableColumn.substring(0, tableColumn.indexOf('.'));
                 String column = tableColumn.substring(tableColumn.indexOf('.') + 1);
                 if (isPrimaryKeyColumn(migrate, table, column)) {
@@ -63,6 +78,31 @@ class RedactedColumnIsNeverAPrimaryKeyTest {
                     "a declared-redacted column is a primary key -- fn_audit_capture derives row_pk from "
                             + "the unredacted row, so this value would be persisted in cleartext in "
                             + "audit_log.row_pk: " + violations);
+        }
+    }
+
+    @Test
+    void theCountOnlyAuditedExemptionStillHoldsItsReason() throws SQLException {
+        try (Connection migrate = fixture.migrateConnection()) {
+            Set<String> redactedColumns = redactedColumns(migrate);
+            for (String tableColumn : COUNT_ONLY_AUDITED_KEY_COLUMNS) {
+                assertTrue(redactedColumns.contains(tableColumn), "the exemption names a column that is no longer declared: " + tableColumn);
+                String table = tableColumn.substring(0, tableColumn.indexOf('.'));
+                try (Statement statement = migrate.createStatement();
+                        ResultSet rs = statement.executeQuery(
+                                "SELECT count(*) FROM pg_trigger t WHERE t.tgrelid = '" + table + "'::regclass "
+                                        + "AND NOT t.tgisinternal AND t.tgname LIKE 'trg_audit_%'")) {
+                    rs.next();
+                    assertEquals(0, rs.getInt(1), table + " gained a row-level trg_audit_* trigger: the exemption no longer holds");
+                }
+                try (Statement statement = migrate.createStatement();
+                        ResultSet rs = statement.executeQuery(
+                                "SELECT count(*) FROM pg_trigger t WHERE t.tgrelid = '" + table + "'::regclass "
+                                        + "AND NOT t.tgisinternal AND t.tgname LIKE 'tr_audit_%' AND (t.tgtype & 1) = 1")) {
+                    rs.next();
+                    assertEquals(0, rs.getInt(1), table + " has a row-level audit trigger: only statement-level, count-only capture is allowed");
+                }
+            }
         }
     }
 

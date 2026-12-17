@@ -156,6 +156,23 @@ public final class PolicyQueryService {
         this.changeTrace = changes;
     }
 
+    /**
+     * Reads the stored counter samples of the rules an insight names (Policy Insights S7). Absent in unit tests that set none: the detail
+     * then carries the NOT_SAMPLING answer, never a claim. Switched by {@code ui2.policy-insights.counter-samples.enabled} (default off).
+     */
+    private volatile PolicyInsightCounterSamples counterSamples;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCounterSamples(PolicyInsightCounterSamples samples) {
+        this.counterSamples = samples;
+    }
+
+    /** Test seam for {@link #setCounterSamples}. */
+    public PolicyQueryService useCounterSamples(PolicyInsightCounterSamples samples) {
+        setCounterSamples(samples);
+        return this;
+    }
+
     /** Test seam for {@link #setChangeTrace}. */
     public PolicyQueryService useChangeTrace(PolicyChangesService changes) {
         setChangeTrace(changes);
@@ -1433,6 +1450,10 @@ public final class PolicyQueryService {
         // The newest recorded change of each rule the insight names: stored history, one read (S9). Not a cause of the finding.
         body.put("changeTrace", changeTrace == null ? PolicyInsightChangeTrace.unknown()
             : PolicyInsightChangeTrace.build(changeTrace, snapshot, insight.rules()));
+        // The counter samples of the same rules: stored samples only, sampling off by default (S7). The evaluation time is the request's.
+        var samples = counterSamples;
+        body.put("counterSamples", samples == null ? PolicyInsightCounterSamples.notSampling(PolicyInsightCounterSamples.DEFAULT_RETENTION_DAYS)
+            : samples.build(snapshot, insight.rules(), now));
         return Optional.of(new PolicyResponse(body));
     }
     private PolicyInsights.Report insightReport(PolicySnapshot snapshot, int days) {

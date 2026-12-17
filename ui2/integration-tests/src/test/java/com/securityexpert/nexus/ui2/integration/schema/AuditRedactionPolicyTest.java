@@ -1080,6 +1080,8 @@ class AuditRedactionPolicyTest {
             "topology_conflict.context", 2, "topology_conflict.network", 2,
             // V185 (402ee7a3): a device virtual-system reference.
             "policy_target_binding.context", 2,
+            // Counter samples (S7): digests of a rule key (rule text for a rule without a uuid) and of the counter target reference; tier 2 per the migration.
+            "policy_counter_sample.rule_key", 2, "policy_counter_sample.target_ref", 2,
             // V229: a firewall's virtual-system reference and its zone names.
             "pan_vsys_zone_set.vsys", 2, "pan_vsys_zone_set.zone_names", 2,
             // V252: static route R0 preview -- target prefix, next hop, representative host, before path and both command plans.

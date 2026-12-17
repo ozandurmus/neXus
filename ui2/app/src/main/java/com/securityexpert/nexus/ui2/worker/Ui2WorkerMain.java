@@ -407,7 +407,8 @@ public final class Ui2WorkerMain {
                 Duration.ofSeconds(Long.parseLong(OverwatchEnv.getOrDefault("UI2_MDS_EXPORT_RUN_DEADLINE_SECONDS", "2700")))));
 
         DiscoveryRunRepository discoveryRunRepository = new JooqDiscoveryRunRepository(transactionBoundary);
-        var policyCollectionRepository = new com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository(transactionBoundary);
+        var policyCollectionRepository = new com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository(transactionBoundary)
+                .withCounterSamples(policyCounterSamplesEnabled());
         var policyDeadline = Duration.ofSeconds(Long.parseLong(OverwatchEnv.getOrDefault("UI2_POLICY_RUN_DEADLINE_SECONDS", "7200")));
         var policyCollector = new com.securityexpert.nexus.ui2.worker.policy.CheckPointPolicyCollector(strictFailoverSsh, gateRegistry, policyCollectionRepository, policyDeadline);
         var completenessSettings = com.securityexpert.nexus.ui2.worker.policy.PolicyCompletenessSettings.fromEnvironment();
@@ -853,6 +854,15 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.policy.PolicyRevisionRepository(boundary)), fingerprint);
     }
 
+    /**
+     * Policy Insights S7 (counter samples, contract section 4 and question 4): sampling is OFF unless the environment says exactly
+     * {@code true}; an unset, blank or unreadable value never switches it on. The service pod reads the same switch as
+     * {@code ui2.policy-insights.counter-samples.enabled}.
+     */
+    static boolean policyCounterSamplesEnabled() {
+        return "true".equalsIgnoreCase(OverwatchEnv.getOrDefault("UI2_POLICY_INSIGHTS_COUNTER_SAMPLES_ENABLED", "false").strip());
+    }
+
     private static void startPolicy(TransactionBoundary boundary, com.zaxxer.hikari.HikariDataSource pool,
             com.securityexpert.nexus.ui2.persistence.runtime.ModuleRuntimeRepository runtime,
             com.securityexpert.nexus.ui2.persistence.runtime.EndpointAdmissionRepository admission, String instance,
@@ -862,7 +872,8 @@ public final class Ui2WorkerMain {
             com.securityexpert.nexus.ui2.worker.health.WorkerHealth health) {
         var gates = new PersistenceGateRegistryPort(new JooqGateRegistryDao(boundary));
         var runs = new JooqDiscoveryRunRepository(boundary);
-        var policies = new com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository(boundary);
+        var policies = new com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository(boundary)
+                .withCounterSamples(policyCounterSamplesEnabled());
         var deadline = Duration.ofSeconds(Long.parseLong(OverwatchEnv.getOrDefault("UI2_POLICY_RUN_DEADLINE_SECONDS", "7200")));
         var store = new FileArtefactStore(root, ArtefactStoreCipher.fromBase64Key(key))
                 .withStoreQuotas(new com.securityexpert.nexus.ui2.persistence.artefact.JooqArtefactStoreQuotaRepository(boundary)::findAll)
