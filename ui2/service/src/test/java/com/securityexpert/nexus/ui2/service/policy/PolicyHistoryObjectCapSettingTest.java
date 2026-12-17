@@ -31,7 +31,7 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /**
- * The history object cap (V407; contract 2026-12-16 section 10.3, PCI-Q5) beside the other policy schedule settings: the view's
+ * The history object cap (V409; contract 2026-12-16 section 10.3, PCI-Q5) beside the other policy schedule settings: the view's
  * default and range, valid values at both bounds, the refused ones with the range in the words, whole-body validation, the no-op
  * write, and the controller's refusal of every caller but a security_admin session (never aiview), on the one write action that audits
  * every column of the row. Pinned instants only; synthetic actors.

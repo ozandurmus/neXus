@@ -1,5 +1,5 @@
--- barrier-release: V407 replaces fn_capture_policy_rule_history (contract 10.3 requires CREATE OR REPLACE; V403's ledger writes, V405's last-modifier and context columns, V261 SECURITY DEFINER setup and V132 work_mem bounds kept) only to call the new object writer after each history row; the table, the setting column and the helper functions are additive, and no application SQL of an older image changes, so an older image keeps working on this schema.
--- V407 -- Policy Change Investigation, slice 2 part 3: the definitions of the objects a changed cell referenced, as they were at
+-- barrier-release: V409 replaces fn_capture_policy_rule_history (contract 10.3 requires CREATE OR REPLACE; V403's ledger writes, V405's last-modifier and context columns, V261 SECURITY DEFINER setup and V132 work_mem bounds kept) only to call the new object writer after each history row; the table, the setting column and the helper functions are additive, and no application SQL of an older image changes, so an older image keeps working on this schema.
+-- V409 -- Policy Change Investigation, slice 2 part 3: the definitions of the objects a changed cell referenced, as they were at
 -- the change (docs/design/POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md section 10.3, FROZEN -- PO APPROVED 2026-12-16;
 -- PCI-Q5 accepted by the PO: cap 200 per revision, retention as policy_rule_history).
 --
@@ -23,7 +23,7 @@
 --
 -- Additive and repeatable (IF NOT EXISTS, CREATE OR REPLACE, idempotent GRANTs), so the dry run can run the file twice inside one
 -- rolled-back transaction:
---   BEGIN; \i V407__policy_history_object_definitions.sql; \i V407__policy_history_object_definitions.sql; ROLLBACK;
+--   BEGIN; \i V409__policy_history_object_definitions.sql; \i V409__policy_history_object_definitions.sql; ROLLBACK;
 SELECT set_config('app.actor_fingerprint', 'migration:V407_policy_history_object_definitions', true);
 SELECT set_config('app.action_id', 'policy_schedule_settings_by_migration', true);
 
@@ -185,7 +185,7 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION fn_policy_history_write_objects(BIGINT, JSONB, JSONB, JSONB, JSONB, INTEGER) FROM PUBLIC;
 
--- V405's capture with V407's lines (marked V407).
+-- V405's capture with V409's lines (marked V409).
 CREATE OR REPLACE FUNCTION fn_capture_policy_rule_history() RETURNS TRIGGER LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
@@ -221,7 +221,7 @@ BEGIN
     END IF;
     before_objects := previous->'objects';
     after_objects := NEW.snapshot->'objects';
-    -- V407 (10.3): the per-revision object cap is the operator setting history_object_cap; an unreadable setting never fails
+    -- V409 (10.3): the per-revision object cap is the operator setting history_object_cap; an unreadable setting never fails
     -- the capture (200 is the shipped default). The rows of a first capture are never given object rows.
     IF NOT first_capture THEN
         BEGIN
@@ -295,7 +295,7 @@ BEGIN
                 item.layer_ref, context->>'container', context->>'section', context->>'parentRuleId',
                 context->'extras'->'layer-name'->>0)
         RETURNING revision_id INTO new_revision;
-        -- V407 (10.3): the definitions, at this change, of the objects the changed cells referenced; written outside
+        -- V409 (10.3): the definitions, at this change, of the objects the changed cells referenced; written outside
         -- fn_policy_history_fields so the diffed rule document and the zero-row first capture of an unchanged policy stay as they were.
         IF NOT first_capture THEN
             PERFORM fn_policy_history_write_objects(new_revision, before_fields, after_fields, before_objects, after_objects, object_cap);

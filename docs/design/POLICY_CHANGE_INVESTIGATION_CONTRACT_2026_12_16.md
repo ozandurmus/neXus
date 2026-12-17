@@ -467,7 +467,7 @@ CREATE TABLE policy_rule_history_object (
 - `DEFINITION_AT_CHANGE` replaces `DEFINITION_NOW` for revisions that have rows. Older revisions keep slice 1
   behaviour.
 
-*Status (2026-12-17): slice 2 part 3 delivered (V407: `policy_rule_history_object` as sketched; `fn_policy_history_write_objects` writes the rows outside `fn_policy_history_fields`; the cap is the operator setting `policy_schedule_settings.history_object_cap`, default 200, 1 to 2000, read by the trigger at each capture; the rows of a policy's first capture get no object rows; `CAP_REACHED` markers are bounded at 2000 per revision), automated tests only, not real-environment validated.*
+*Status (2026-12-17): slice 2 part 3 delivered (V409: `policy_rule_history_object` as sketched; `fn_policy_history_write_objects` writes the rows outside `fn_policy_history_fields`; the cap is the operator setting `policy_schedule_settings.history_object_cap`, default 200, 1 to 2000, read by the trigger at each capture; the rows of a policy's first capture get no object rows; `CAP_REACHED` markers are bounded at 2000 per revision), automated tests only, not real-environment validated.*
 
 ### 10.4 Layer id and context in capture
 
@@ -566,7 +566,7 @@ tests use a DST-observing zone (`Europe/Berlin`); `Europe/Istanbul` has no DST u
 | **2** schema | 10.1–10.4 (one or more migrations, reserved numbers) + read model switches to ledger/exact bounds/`DEFINITION_AT_CHANGE` | migrations; `ui2/service`; `ui2/persistence-policy` | `ui2/integration-tests`: `PolicyRuleHistorySchemaTest` extended (ledger row per invocation incl. skip; ambiguous counts; `before_changed_*` on removed and modified; context columns always set; first post-migration capture writes zero rows), `PolicyRuleHistoryObjectSchemaTest` (changed cells only; cap; closed keys), privacy test on the masked projection of definitions |
 | **3** hypothesis view | Section 12 | `ui2/service`, `ui2/frontend` | split/merge HIGH/MEDIUM; non-discriminating ids; competing hypotheses; `any`/negated/fallback `NOT_EVALUABLE`; budget |
 
-**Slice 2 part 3 status (2026-12-17):** delivered (section 10.3: V407, the history object cap setting with screen and CLI, the read model and masking of definitions, the one rendering of them), automated tests only, not real-environment validated.
+**Slice 2 part 3 status (2026-12-17):** delivered (section 10.3: V409, the history object cap setting with screen and CLI, the read model and masking of definitions, the one rendering of them), automated tests only, not real-environment validated.
 
 **Slice 3 status (2026-12-16):** slice 3 delivered: API; the screen renders it in lane G2563; automated tests only, not real-environment validated. Interpretation choices: section 17 item 12.
 

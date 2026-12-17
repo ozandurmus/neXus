@@ -21,7 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRep
  * The policy schedule and hygiene settings (V360, V364 and the snapshot freshness migration): how many days ahead a schedule
  * end counts as "expiring" (1 to 90, default 14), after how many days without a hit a rule counts as "unused" (1 to 3650,
  * default 180), after how many hours a stored policy snapshot counts as "stale" (1 to 168, default 24) and after how many days
- * as "old" (1 to 90, default 7). The fifth, {@code history_object_cap} (1 to 2000, default 200, V407), is how many object rows the policy
+ * as "old" (1 to 90, default 7). The fifth, {@code history_object_cap} (1 to 2000, default 200, V409), is how many object rows the policy
  * history trigger stores per change (contract 2026-12-16 section 10.3); the trigger reads it itself at capture time, so this service
  * only validates and stores it. The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
  * {@link #snapshotFreshness()}: the stored values cached for 60 seconds against the injected clock, the defaults on any read
@@ -63,7 +63,7 @@ public class PolicyScheduleSettingsService {
     interface Store {
         Settings read();
         Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays);
-        /** With the V407 history object cap; a store that does not know the cap ignores it. */
+        /** With the V409 history object cap; a store that does not know the cap ignores it. */
         default Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays,
                 Integer historyObjectCap) {
             return write(actorFingerprint, expiringHorizonDays, unusedDays, snapshotStaleHours, snapshotOldDays);

@@ -274,7 +274,7 @@ describe("PolicyScheduleSettingsPanel", () => {
   });
 });
 
-describe("PolicyScheduleSettingsPanel history object cap (V407)", () => {
+describe("PolicyScheduleSettingsPanel history object cap (V409)", () => {
   beforeEach(() => {
     api.get.mockReset().mockResolvedValue(withCap);
     api.save.mockReset().mockImplementation(async (change: Record<string, number>) => ({ ...withCap, ...change, updated_at: "2026-12-01T10:00:00Z" }));

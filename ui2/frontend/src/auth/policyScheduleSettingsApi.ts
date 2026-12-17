@@ -19,7 +19,7 @@ export const DEFAULT_SNAPSHOT_OLD_DAYS = 7;
 /** Engineering ranges the service enforces (hours 1 to 168, days 1 to 90). */
 export const SNAPSHOT_STALE_HOURS_RANGE = { min: 1, max: 168 } as const;
 export const SNAPSHOT_OLD_DAYS_RANGE = { min: 1, max: 90 } as const;
-/** The history object cap (V407): objects stored per change before the rest are marked as not stored; default 200, range 1 to 2000. */
+/** The history object cap (V409): objects stored per change before the rest are marked as not stored; default 200, range 1 to 2000. */
 export const DEFAULT_HISTORY_OBJECT_CAP = 200;
 export const HISTORY_OBJECT_CAP_RANGE = { min: 1, max: 2000 } as const;
 /** The collection schedule the two thresholds are chosen against (Administration caption). */

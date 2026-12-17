@@ -86,7 +86,7 @@ public final class PolicyChangeInvestigation {
 
     // ------------------------------------------------------------------ object definitions at change (section 10.3, slice 2 part 3)
 
-    /** A reference of a changed cell resolved from the object row the trigger stored with the revision (V407). */
+    /** A reference of a changed cell resolved from the object row the trigger stored with the revision (V409). */
     public static final String DEFINITION_AT_CHANGE = "DEFINITION_AT_CHANGE";
     /** The closed reason of a revision whose changed cells referenced more objects than the cap: the rest are counted, never stored. */
     public static final String OBJECT_CAP_REACHED = "OBJECT_CAP_REACHED";
@@ -98,7 +98,7 @@ public final class PolicyChangeInvestigation {
     public static final String DEFINITION_UNRESOLVED = "UNRESOLVED";
     public static final String DEFINITION_CAP_REACHED = "CAP_REACHED";
     public static final Set<String> DEFINITION_STATUSES = Set.of(DEFINITION_RECORDED, DEFINITION_UNRESOLVED, DEFINITION_CAP_REACHED);
-    /** The closed keys of a stored definition (the V407 CHECK) as the read model returns them; the object's type comes beside them. */
+    /** The closed keys of a stored definition (the V409 CHECK) as the read model returns them; the object's type comes beside them. */
     public static final List<String> DEFINITION_KEYS = List.of("values", "members", "protocol", "ports", "negated");
 
     // ------------------------------------------------------------------ request (section 3)

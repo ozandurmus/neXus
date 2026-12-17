@@ -11,7 +11,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
  * The policy schedule and hygiene settings row (V360, V364 and the snapshot freshness migration): how many days ahead a schedule
  * end counts as "expiring" (default 14, allowed 1 to 90), after how many days without a hit a rule counts as "unused" (default
  * 180 since the V364 default of 90 was replaced under the Policy Insights decision D3 of 2026-12-09, allowed 1 to 3650), after how many hours a stored policy snapshot counts as "stale" (default 24, allowed 1 to 168) and after
- * how many days it counts as "old" (default 7, allowed 1 to 90), and (V407) how many object rows the policy history stores per
+ * how many days it counts as "old" (default 7, allowed 1 to 90), and (V409) how many object rows the policy history stores per
  * change before it marks the rest {@code CAP_REACHED} (default 200, allowed 1 to 2000). One
  * row (the table's CHECKs are the last guard; the service validates first). A write goes through
  * {@link AuditedTransactionBoundary}, so the V360 audit trigger records the actor and the old and new value.
@@ -23,7 +23,7 @@ public final class PolicyScheduleSettingsRepository {
     public static final int DEFAULT_UNUSED_DAYS = 180, MIN_UNUSED_DAYS = 1, MAX_UNUSED_DAYS = 3650;
     public static final int DEFAULT_SNAPSHOT_STALE_HOURS = 24, MIN_SNAPSHOT_STALE_HOURS = 1, MAX_SNAPSHOT_STALE_HOURS = 168;
     public static final int DEFAULT_SNAPSHOT_OLD_DAYS = 7, MIN_SNAPSHOT_OLD_DAYS = 1, MAX_SNAPSHOT_OLD_DAYS = 90;
-    /** V407: the most object rows the history trigger stores per revision (contract 2026-12-16 section 10.3, PCI-Q5). */
+    /** V409: the most object rows the history trigger stores per revision (contract 2026-12-16 section 10.3, PCI-Q5). */
     public static final int DEFAULT_HISTORY_OBJECT_CAP = 200, MIN_HISTORY_OBJECT_CAP = 1, MAX_HISTORY_OBJECT_CAP = 2000;
 
     /** {@code updatedAt} and {@code updatedBy} are null for a database that holds no row (the defaults then apply). */
@@ -59,7 +59,7 @@ public final class PolicyScheduleSettingsRepository {
         return write(actorFingerprint, expiringHorizonDays, unusedDays, snapshotStaleHours, snapshotOldDays, null);
     }
 
-    /** As the four-value write, with the V407 history object cap (null keeps the stored value). */
+    /** As the four-value write, with the V409 history object cap (null keeps the stored value). */
     public Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays,
             Integer historyObjectCap) {
         if (expiringHorizonDays == null && unusedDays == null && snapshotStaleHours == null && snapshotOldDays == null && historyObjectCap == null) {
