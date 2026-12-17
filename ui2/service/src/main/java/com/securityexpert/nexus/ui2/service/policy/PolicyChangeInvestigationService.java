@@ -146,15 +146,21 @@ public class PolicyChangeInvestigationService {
             List<Long> unnamed = read.rows().stream().filter(r -> PALO_ALTO.equals(vendor)).map(InvestigationRow::revision).toList();
             Map<Long, PolicyChangeActorRepository.Link> links = unnamed.isEmpty() ? Map.of() : actors.links(unnamed);
             List<Map<String, Object>> placed = new ArrayList<>();
+            Map<Object, PolicyChangeRepository.Recorded> recorded = new HashMap<>();
             Set<String> chainKeys = new LinkedHashSet<>();
             for (InvestigationRow row : read.rows()) {
+                recorded.put(String.valueOf(row.revision()), row.recorded());
                 List<Map<String, Object>> changes = changes(row.changes());
                 boolean indirect = indirectDiff(row.changeType(), changes);
+                // Section 6.2 (b), slice 2 part 2: on a modified row the rule's own before-stamp (V405) is the exact previous stamp;
+                // without a parseable one the slice 1 lookup of an earlier revision of the same rule key applies.
+                Instant exactBefore = "modified".equals(row.changeType()) ? instant(row.recorded().beforeVendorTime()) : null;
                 Placement placement = place(instant(row.vendorTime()), row.changedOn(), Instant.parse(row.collectedAt()),
-                    instant(row.previousBatchAt()), instant(row.exactLowerBound()), instant(row.previousVendorTime()), indirect,
-                    request.start(), request.end());
+                    instant(row.previousBatchAt()), instant(row.exactLowerBound()),
+                    exactBefore != null ? exactBefore : instant(row.previousVendorTime()), indirect, request.start(), request.end());
                 if (!placement.included()) continue;
-                Grade grade = PolicyChangeInvestigation.grade(vendor, row.changeType(), row.changedBy(), placement.timeStatus(), links.get(row.revision()));
+                Grade grade = PolicyChangeInvestigation.grade(vendor, row.changeType(), row.changedBy(), row.recorded().beforeChangedBy(),
+                    placement.timeStatus(), links.get(row.revision()));
                 Map<String, Object> out = rowView(row, metadata, vendor, changes, indirect, placement, grade, request);
                 out.put("_ruleKey", row.ruleKey());
                 out.put("_changes", changes);
@@ -175,7 +181,7 @@ public class PolicyChangeInvestigationService {
                     else replay = PolicyChangeInvestigation.replay(chains.getOrDefault(key, List.of()), Long.parseLong((String) out.get("revisionId")),
                         baseline.get(key) == null ? null : json(baseline.get(key)), baseline.containsKey(key), this::changes);
                 }
-                addCells(out, changes, replay);
+                addCells(out, changes, replay, recorded.get(out.get("revisionId")));
                 if (Boolean.TRUE.equals(out.get("identityFallback"))) flagged.merge("nameFallbackRows", 1L, Long::sum);
                 if (Boolean.TRUE.equals(out.get("indirectDiff"))) flagged.merge("indirectDiffs", 1L, Long::sum);
                 built.add(out);
@@ -267,8 +273,9 @@ public class PolicyChangeInvestigationService {
         out.put("actorReason", grade.actorReason());
         out.put("ambiguousCount", grade.ambiguousCount());
         out.put("changedFields", changes.stream().map(c -> String.valueOf(c.get("field"))).toList());
-        out.put("layerId", null);
-        out.put("layerIdStatus", "LAYER_ID_NOT_RECORDED");
+        // Section 7: the layer id comes from the capture context (V405); a row written before it stays null.
+        out.put("layerId", row.recorded().layerRef());
+        out.put("layerIdStatus", row.recorded().layerRef() != null ? RECORDED : "LAYER_ID_NOT_RECORDED");
         out.put("configurationStatus", "MANAGEMENT_CONFIGURED_AT_COLLECTION");
         out.put("installationStatus", "NOT_EVALUATED");
         out.put("installationAtChange", "UNKNOWN");
@@ -283,7 +290,7 @@ public class PolicyChangeInvestigationService {
      * (section 7.1) with its context status, or UNAVAILABLE. A removed row has a before-state and "after: rule absent"; an added
      * row an after-state and no before. The rule's label, position and layer come from the same evidence.
      */
-    private void addCells(Map<String, Object> out, List<Map<String, Object>> changes, Replay replay) {
+    private void addCells(Map<String, Object> out, List<Map<String, Object>> changes, Replay replay, PolicyChangeRepository.Recorded recorded) {
         Map<String, Object[]> diff = diff(changes);
         Map<String, Object> before = side(diff, false), after = side(diff, true);
         String type = (String) out.get("changeType");
@@ -321,7 +328,10 @@ public class PolicyChangeInvestigationService {
             cells.add(c);
         }
         out.put("cells", cells);
-        out.put("contextStatus", replay == null ? null : replay.status());
+        // Section 10.4: a row written with the capture columns reports them as recorded (contextStatus RECORDED when nothing was
+        // replayed); an older row keeps the replay status, or none. The replay still describes the unchanged cells.
+        boolean recordedContext = recorded != null && recorded.hasContext();
+        out.put("contextStatus", replay != null ? replay.status() : recordedContext ? RECORDED : null);
         // Label, position and layer: the revision's own side first, then the replayed state.
         Map<String, Object> own = "removed".equals(type) ? before : after;
         Map<String, Object> label = new HashMap<>();
@@ -334,11 +344,23 @@ public class PolicyChangeInvestigationService {
             : number instanceof Number ? "FROM_REPLAY" : "UNKNOWN");
         boolean sectionMoved = "modified".equals(type) && (diff.containsKey("container") || diff.containsKey("section") || diff.containsKey("parentRuleId"));
         out.put("moved", sectionMoved ? "SECTION_CHANGED" : "modified".equals(type) && diff.containsKey("number") ? "ORDER_CHANGED" : "NONE");
-        out.put("sectionName", text(label.get("section")));
         out.put("_parentRuleId", text(label.get("parentRuleId")));
-        out.put("container", text(label.get("container")));
         Object layer = value(label, "extras.layer-name");
-        out.put("layerName", layer instanceof List<?> l && !l.isEmpty() ? text(l.get(0)) : null);
+        String replayedLayer = layer instanceof List<?> l && !l.isEmpty() ? text(l.get(0)) : null;
+        if (recordedContext) {
+            out.put("sectionName", recorded.sectionName());
+            out.put("container", recorded.container());
+            out.put("layerName", recorded.layerName());
+            out.put("parentRuleId", recorded.parentRuleId());
+            out.put("contextSource", RECORDED);
+        } else {
+            out.put("sectionName", text(label.get("section")));
+            out.put("container", text(label.get("container")));
+            out.put("layerName", replayedLayer);
+            out.put("parentRuleId", text(label.get("parentRuleId")));
+            boolean any = out.get("sectionName") != null || out.get("container") != null || replayedLayer != null || out.get("parentRuleId") != null;
+            out.put("contextSource", any ? CONTEXT_REPLAY : CONTEXT_NONE);
+        }
         out.put("comment", text(own.get("comment")));
     }
 

@@ -12,6 +12,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.ChainRevision;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.InvestigationRead;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.InvestigationRow;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeRepository.Recorded;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import java.io.ByteArrayOutputStream;
@@ -155,6 +156,119 @@ class PolicyChangeInvestigationServiceTest {
         assertEquals("UNAVAILABLE", rowOf(body, "21").get("contextStatus"), "no chain for the Panorama rule: nothing replayed");
         assertEquals("RULE_ABSENT", rowOf(body, "23").get("beforeState"));
         assertFalse(body.toString().contains("ADMIN-Y"), "ambiguous candidate names never reach a run response");
+    }
+
+    // ---------------------------------------------------------------- slice 2 part 2 (contract sections 10.2 and 10.4)
+
+    private static InvestigationRow recordedRow(long revision, String policy, String type, String collected, String vendorTime, String changedBy,
+            String changes, String previousBatch, String previousVendorTime, Recorded recorded) {
+        return new InvestigationRow(revision, policy, "rule-" + revision, "uuid:11111111-0000-4000-8000-00000000" + (1000 + revision), false, type, false,
+            collected, vendorTime, vendorTime, changedBy, changes, previousBatch, previousVendorTime, null, recorded);
+    }
+
+    private static final Recorded CONTEXT = new Recorded(null, null, null, "layer-ref-syn-1", "CP access layer", "SECTION-REC-1", "parent-rule-syn-1", "LAYER-REC-1");
+
+    @Test void aRemovedCheckPointRuleWithARecordedLastModifierNamesItWithoutTakingItsTimeAsTheRemovalTime() {
+        Recorded recorded = new Recorded("2026-06-01T09:00:00+00:00", "2026-06-01T09:00:00.000000Z", "ADMIN-X", "layer-ref-syn-1", "CP access layer",
+            "SECTION-REC-1", "parent-rule-syn-1", "LAYER-REC-1");
+        when(history.investigationRows(eq("p-cp"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(List.of(
+            recordedRow(11, "p-cp", "removed", "2026-06-01T12:00:00Z", null, null, full(SRC_A, "before"), "2026-06-01T11:00:00Z", null, recorded),
+            recordedRow(13, "p-cp", "removed", "2026-06-01T12:00:00Z", null, null, full(SRC_A, "before"), "2026-06-01T11:00:00Z", null, Recorded.NONE)), 2, 0));
+        var result = service.run(request(List.of()));
+        var named = rowOf(result.body(), "11");
+        assertEquals("LAST_MODIFIER_BEFORE_REMOVAL", named.get("grade"));
+        assertEquals("ADMIN-X", named.get("actor"));
+        assertNull(named.get("actorReason"));
+        assertEquals("OBSERVED_AT_COLLECTION", named.get("timeBasis"), "the removal time stays the observed window");
+        assertEquals("TIME_UNCERTAIN", named.get("timeStatus"));
+        assertNull(named.get("changedAt"), "the before-stamp is never the removal time");
+        @SuppressWarnings("unchecked") var window = (Map<String, Object>) named.get("eventWindow");
+        assertEquals("2026-06-01T11:00:00Z", window.get("after"));
+        assertEquals("2026-06-01T12:00:00Z", window.get("notAfter"));
+        var unnamed = rowOf(result.body(), "13");
+        assertEquals("NOT_ATTRIBUTABLE", unnamed.get("grade"), "without a recorded modifier the slice 1 grade stays");
+        assertEquals("REMOVED_RULE_NO_VENDOR_STAMP", unnamed.get("actorReason"));
+        assertNull(unnamed.get("actor"));
+        @SuppressWarnings("unchecked") var picker = (Map<String, Object>) result.body().get("actorPicker");
+        assertTrue(((List<?>) picker.get("values")).contains("ADMIN-X"), "the named modifier is a picker value");
+        assertEquals(List.of("11", "22"), service.run(request(List.of("ADMIN-X"))).rows().stream().map(r -> (String) r.get("revisionId")).sorted().toList(),
+            "an actor filter finds the removed rule by its last modifier, next to the Palo Alto row matched to the same name");
+    }
+
+    @Test void aPaloAltoRemovedRowNeverTakesTheLastModifierGradeEvenWhenAStampWasRecorded() {
+        Recorded recorded = new Recorded("2026-06-01T09:00:00+00:00", null, "ADMIN-X", null, "PAN rulebase", "SECTION-REC-1", null, null);
+        when(history.investigationRows(eq("p-pan"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(List.of(
+            recordedRow(24, "p-pan", "removed", "2026-06-01T15:00:00Z", null, null, full(SRC_A, "before"), "2026-06-01T09:00:00Z", null, recorded)), 1, 0));
+        var row = rowOf(service.run(request(List.of())).body(), "24");
+        assertEquals("UNKNOWN", row.get("grade"));
+        assertNull(row.get("actor"));
+    }
+
+    @Test void theCaptureContextFillsTheLayerIdAndBeatsTheReplayAndAnOlderRowSaysItWasNotRecorded() {
+        when(history.investigationRows(eq("p-cp"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(List.of(
+            recordedRow(10, "p-cp", "modified", "2026-06-01T11:00:00Z", "2026-06-01T10:00:00Z", "ADMIN-X",
+                "[{\"field\":\"source\",\"before\":" + SRC_A + ",\"after\":" + SRC_AB + "}]", "2026-06-01T06:00:00Z", null, CONTEXT),
+            recordedRow(11, "p-cp", "removed", "2026-06-01T12:00:00Z", null, null, full(SRC_A, "before"), "2026-06-01T11:00:00Z", null, CONTEXT),
+            row(14, "p-cp", "removed", "2026-06-01T12:00:00Z", null, null, full(SRC_A, "before"), "2026-06-01T11:00:00Z")), 3, 0));
+        var body = service.run(request(List.of())).body();
+        for (String revision : List.of("10", "11")) {
+            var r = rowOf(body, revision);
+            assertEquals("layer-ref-syn-1", r.get("layerId"), revision);
+            assertEquals("RECORDED", r.get("layerIdStatus"));
+            assertEquals("RECORDED", r.get("contextSource"));
+            assertEquals("LAYER-REC-1", r.get("layerName"));
+            assertEquals("CP access layer", r.get("container"));
+            assertEquals("SECTION-REC-1", r.get("sectionName"), "the recorded section beats the replayed one");
+            assertEquals("parent-rule-syn-1", r.get("parentRuleId"));
+        }
+        assertEquals("REPLAYED", rowOf(body, "10").get("contextStatus"), "a modified row keeps its replay status for the unchanged cells");
+        assertEquals("RECORDED", rowOf(body, "11").get("contextStatus"), "nothing was replayed for a removed row; its context was recorded");
+        var old = rowOf(body, "14");
+        assertNull(old.get("layerId"));
+        assertEquals("LAYER_ID_NOT_RECORDED", old.get("layerIdStatus"));
+        assertEquals("REPLAY", old.get("contextSource"), "an older row reads its context from the replayed side");
+        assertEquals("SECTION-SYN-A", old.get("sectionName"));
+        assertNull(old.get("contextStatus"));
+    }
+
+    @Test void aModifiedRowComparesItsStampWithItsOwnRecordedBeforeStampBeforeAnyLookup() {
+        String change = "[{\"field\":\"action\",\"before\":\"Accept\",\"after\":\"Drop\"}]";
+        // Stamp 10:00. The lookup of an earlier revision says 10:00 (stale), but the rule's own before-stamp says 08:00: exact wins.
+        Recorded older = new Recorded("2026-06-01T08:00:00+00:00", "2026-06-01T08:00:00.000000Z", "ADMIN-W", null, null, null, null, null);
+        // No lookup stamp, but the rule's own before-stamp equals the stamp: stale.
+        Recorded same = new Recorded("2026-06-01T10:00:00+00:00", "2026-06-01T10:00:00.000000Z", "ADMIN-X", null, null, null, null, null);
+        // A before-stamp that is not an instant falls back to the lookup.
+        Recorded dateOnly = new Recorded("2026-05-30", null, "ADMIN-V", null, null, null, null, null);
+        when(history.investigationRows(eq("p-cp"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(List.of(
+            recordedRow(30, "p-cp", "modified", "2026-06-01T11:00:00Z", "2026-06-01T10:00:00Z", "ADMIN-X", change, "2026-06-01T06:00:00Z", "2026-06-01T10:00:00Z", older),
+            recordedRow(31, "p-cp", "modified", "2026-06-01T11:00:00Z", "2026-06-01T10:00:00Z", "ADMIN-X", change, "2026-06-01T06:00:00Z", null, same),
+            recordedRow(32, "p-cp", "modified", "2026-06-01T11:00:00Z", "2026-06-01T10:00:00Z", "ADMIN-X", change, "2026-06-01T06:00:00Z", "2026-06-01T10:00:00Z", dateOnly),
+            recordedRow(33, "p-cp", "modified", "2026-06-01T11:00:00Z", "2026-06-01T10:00:00Z", "ADMIN-X", change, "2026-06-01T06:00:00Z", null, Recorded.NONE)), 4, 0));
+        var body = service.run(request(List.of())).body();
+        assertEquals("OK", rowOf(body, "30").get("timeStatus"));
+        assertEquals("LAST_MODIFIER_ONLY", rowOf(body, "30").get("grade"));
+        assertEquals("STALE_VENDOR_STAMP", rowOf(body, "31").get("timeStatus"));
+        assertEquals("NOT_ATTRIBUTABLE", rowOf(body, "31").get("grade"));
+        assertEquals("VENDOR_STAMP_PREDATES_WINDOW", rowOf(body, "31").get("actorReason"));
+        assertEquals("STALE_VENDOR_STAMP", rowOf(body, "32").get("timeStatus"), "no parseable before-stamp: the slice 1 lookup applies");
+        assertEquals("OK", rowOf(body, "33").get("timeStatus"));
+    }
+
+    @Test void theMaskedProjectionKeepsTheLayerIdOpaqueAndTheLastModifierAsStored() throws Exception {
+        Recorded recorded = new Recorded("2026-06-01T09:00:00+00:00", "2026-06-01T09:00:00.000000Z", "ADMIN-X", "layer-ref-syn-1", "CP access layer",
+            "SECTION-REC-1", "parent-rule-syn-1", "LAYER-REC-1");
+        when(history.investigationRows(eq("p-cp"), any(), any(), any(), anyBoolean(), anyInt())).thenReturn(new InvestigationRead(List.of(
+            recordedRow(11, "p-cp", "removed", "2026-06-01T12:00:00Z", null, null, full(SRC_A, "before"), "2026-06-01T11:00:00Z", null, recorded)), 1, 0));
+        var masked = service.respond(service.run(request(List.of())), true);
+        @SuppressWarnings("unchecked") var rows = (List<Map<String, Object>>) masked.body().get("rows");
+        var r = rows.stream().filter(x -> "11".equals(x.get("revisionId"))).findFirst().orElseThrow();
+        assertEquals("LAST_MODIFIER_BEFORE_REMOVAL", r.get("grade"));
+        assertEquals("ADMIN-X", r.get("actor"), "PCI-Q2: administrator names pass unmasked, aiview too");
+        assertEquals("layer-ref-syn-1", r.get("layerId"));
+        assertEquals("RECORDED", r.get("layerIdStatus"));
+        assertEquals("RECORDED", r.get("contextSource"));
+        assertEquals("parent-rule-syn-1", r.get("parentRuleId"));
+        assertNotEquals("LAYER-REC-1", r.get("layerName"), "the layer name is a pseudonym");
     }
 
     @Test void anActorFilterListsExactMatchesAndPrintsTheCoverageLine() {

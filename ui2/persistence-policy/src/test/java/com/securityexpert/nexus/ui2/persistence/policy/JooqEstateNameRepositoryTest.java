@@ -60,7 +60,8 @@ class JooqEstateNameRepositoryTest {
         Capture capture = new Capture(null);
         var names = new JooqEstateNameRepository(capture).flatNames();
         for (String[] column : List.of(
-                new String[] {"policy_rule_history", "changed_by"}, new String[] {"local_credentials", "local_identity_name"},
+                new String[] {"policy_rule_history", "changed_by"}, new String[] {"policy_rule_history", "before_changed_by"},
+                new String[] {"local_credentials", "local_identity_name"},
                 new String[] {"failover_approval", "initiated_by"}, new String[] {"failover_approval", "approved_by"},
                 new String[] {"failover_approval", "revoked_by"}, new String[] {"failover_run", "requested_by"},
                 new String[] {"failover_resume", "initiated_by"}, new String[] {"failover_resume", "approved_by"},
@@ -70,8 +71,8 @@ class JooqEstateNameRepositoryTest {
                 new String[] {"failover_schedules", "cancelled_by"})) {
             assertTrue(reads(capture, column[0], column[1]), column[0] + "." + column[1] + " is a principal column");
         }
-        assertEquals(15, names.stream().filter(n -> n.category() == JooqEstateNameRepository.Category.USER).count());
-        assertEquals(15, JooqEstateNameRepository.userColumns().size());
+        assertEquals(16, names.stream().filter(n -> n.category() == JooqEstateNameRepository.Category.USER).count());
+        assertEquals(16, JooqEstateNameRepository.userColumns().size());
     }
 
     /** {@code userColumns()} (read by the schema test) is exactly what {@code flatNames()} queries as USER. */
