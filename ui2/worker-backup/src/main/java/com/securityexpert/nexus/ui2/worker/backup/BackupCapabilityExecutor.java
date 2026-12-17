@@ -59,6 +59,7 @@ public final class BackupCapabilityExecutor {
 
     private static final Pattern ARCHIVE_NAME = Pattern.compile("([\\w][\\w.\\-]*\\.tgz)");
     private static final Pattern FIRST_INTEGER = Pattern.compile("(\\d+)");
+    static final String DEFAULT_BACKUPS_DIR = "/var/log/CPbackup/backups";
 
     private enum BackupStatus {
         IN_PROGRESS, SUCCEEDED, FAILED, NOT_STARTED
@@ -202,14 +203,17 @@ public final class BackupCapabilityExecutor {
         Optional<String> archivePath = parseArchiveName(submit.output());
 
         // Entry 3 (BK-5): poll until terminal or the run's own deadline.
-        Poll poll = pollUntilTerminalOrDeadline(commands, now.get(), startAcknowledged);
+        // Option B: read the device's last deleted ledger entry (after any pre-run stale cleanup) so a stale
+        // SUCCEEDED status still naming the previous run's deleted archive is treated as not-yet-current.
+        Optional<String> lastDeletedArchive = readLastDeleted(deviceId);
+        Poll poll = pollUntilTerminalOrDeadline(commands, now.get(), startAcknowledged, lastDeletedArchive);
         BackupStatus status = poll.status();
         BackupTranscript.note("backup polling finished: " + status);
         if (status == BackupStatus.NOT_STARTED) {
             return new BackupResult.SubmitRefused("the device did not start a backup; add backup local said: "
                     + submitShape);
         }
-        if (archivePath.isEmpty()) {
+        if (archivePath.isEmpty() && status == BackupStatus.SUCCEEDED) {
             archivePath = parseBackupLocation(poll.lastOutput());
         }
         if (status == BackupStatus.SUCCEEDED && archivePath.isEmpty()) {
@@ -245,6 +249,8 @@ public final class BackupCapabilityExecutor {
         }
 
         // Entry 5 (BK-3): SFTP fetch, streamed straight into the artefact store.
+        // Option E: join Gaia's known backups directory when the archive name is bare (no '/').
+        String remotePath = resolveArchivePath(name);
         ArtefactStore.ArtefactHandle handle;
         try {
             handle = artefactStore.open(deviceId, jobId, "check_point", false);
@@ -255,7 +261,7 @@ public final class BackupCapabilityExecutor {
         }
         FetchStreamResult fetchResult;
         try {
-            fetchResult = transport.fetchStreaming(session, new FetchSpec(name, MAX_ARCHIVE_BYTES), FETCH_TIMEOUT,
+            fetchResult = transport.fetchStreaming(session, new FetchSpec(remotePath, MAX_ARCHIVE_BYTES), FETCH_TIMEOUT,
                     handle.sink());
         } catch (RuntimeException e) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(e);
@@ -295,7 +301,7 @@ public final class BackupCapabilityExecutor {
         // the digest of the bytes actually received -- nothing is deleted
         // until they match.
         BackupTranscript.note("archive received; verifying device digest before cleanup");
-        ExecOutcome digest = commands.exec(BackupReadPlan.archiveDigestCommand(name), digestTimeout(metadata.plaintextBytes()));
+        ExecOutcome digest = commands.exec(BackupReadPlan.archiveDigestCommand(remotePath), digestTimeout(metadata.plaintextBytes()));
         Optional<String> deviceDigest = parseSha256sumOutput(digest.output());
         if (deviceDigest.isEmpty()) {
             LOG.log(System.Logger.Level.WARNING, "[BACKUP_DIGEST_UNPARSED] shape={0}", maskedShape(digest.output()));
@@ -364,10 +370,24 @@ public final class BackupCapabilityExecutor {
         LOG.log(System.Logger.Level.INFO, "[BACKUP_STALE_ARCHIVE] pending=" + pending.size() + " deleted=" + deleted + " gone=" + gone);
     }
 
+    private Optional<String> readLastDeleted(String deviceId) {
+        if (archiveLedger == null) {
+            return Optional.empty();
+        }
+        try {
+            return archiveLedger.lastDeletedFor(deviceId);
+        } catch (RuntimeException e) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(e);
+            LOG.log(System.Logger.Level.WARNING, "[BACKUP] archive ledger last-deleted read failed: " + e.getMessage());
+            return Optional.empty();
+        }
+    }
+
     private record Poll(BackupStatus status, String lastOutput, int iterations, String transportState) {
     }
 
-    private Poll pollUntilTerminalOrDeadline(RunCommands commands, Instant submittedAt, boolean startAcknowledged) {
+    private Poll pollUntilTerminalOrDeadline(RunCommands commands, Instant submittedAt, boolean startAcknowledged,
+            Optional<String> lastDeletedArchive) {
         Instant deadline = submittedAt.plus(runDeadline);
         Instant noStartDeadline = submittedAt.plus(Duration.ofMinutes(3));
         boolean alwaysEmpty = true;
@@ -376,7 +396,14 @@ public final class BackupCapabilityExecutor {
             ExecOutcome statusOutcome = commands.exec(BackupReadPlan.CP_SHOW_BACKUP_STATUS, POLL_TIMEOUT);
             BackupStatus status = statusOutcome.completed()
                     ? classifyStatus(statusOutcome.output()) : BackupStatus.IN_PROGRESS;
-            BackupTranscript.note("poll iteration=" + (++iterations) + " status=" + status);
+            iterations++;
+            if (status == BackupStatus.SUCCEEDED && isStaleArchiveStatus(statusOutcome.output(), lastDeletedArchive)) {
+                status = BackupStatus.IN_PROGRESS;
+                BackupTranscript.note("poll iteration=" + iterations
+                        + " status=IN_PROGRESS (stale SUCCEEDED matching last deleted archive ignored)");
+            } else {
+                BackupTranscript.note("poll iteration=" + iterations + " status=" + status);
+            }
             if (status == BackupStatus.SUCCEEDED || status == BackupStatus.FAILED) {
                 return new Poll(status, statusOutcome.output(), iterations, statusOutcome.transportState());
             }
@@ -390,6 +417,24 @@ public final class BackupCapabilityExecutor {
             }
             pause.accept(pollInterval);
         }
+    }
+
+    private static boolean isStaleArchiveStatus(String statusOutput, Optional<String> lastDeletedArchive) {
+        if (lastDeletedArchive.isEmpty()) {
+            return false;
+        }
+        Optional<String> statusArchive = parseBackupLocation(statusOutput).or(() -> parseArchiveName(statusOutput));
+        if (statusArchive.isEmpty()) {
+            return false;
+        }
+        return archiveBaseName(statusArchive.get()).equals(archiveBaseName(lastDeletedArchive.get()));
+    }
+
+    /** Joins Gaia's known backups directory when the archive name is bare (no '/'). */
+    static String resolveArchivePath(String archivePathOrName) {
+        return archivePathOrName.contains("/")
+                ? archivePathOrName
+                : DEFAULT_BACKUPS_DIR + "/" + archivePathOrName;
     }
 
     private static final Pattern BACKUP_LOCATION = Pattern.compile("(?i)backup file location:\\s*(\\S+\\.tgz)");

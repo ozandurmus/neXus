@@ -128,8 +128,8 @@ class BackupJobExecutorEndToEndTest {
     void aCompletedBackupClosesTheOpenCredentialAlert(@TempDir Path tempDir) throws Exception {
         ScriptedBackupTransport transport = happyPathTransportUpTo("succeeded");
         transport.fetchedContent = "archive-bytes-content";
-        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME),
-                sha256Hex(transport.fetchedContent) + "  " + ARCHIVE_NAME + "\n");
+        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH),
+                sha256Hex(transport.fetchedContent) + "  " + ARCHIVE_FULL_PATH + "\n");
         transport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
         Harness harness = new Harness(transport, newArtefactStore(tempDir), Duration.ofMillis(5), Duration.ofSeconds(5), tempDir);
         var alerts = new RecordingCredentialAlerts();
@@ -142,8 +142,8 @@ class BackupJobExecutorEndToEndTest {
     @Test void storesTranscriptRefAndPreservesOutcomeOnStoreFailure(@TempDir Path tempDir) throws Exception {
         ScriptedBackupTransport transport = happyPathTransportUpTo("succeeded");
         transport.fetchedContent = "archive-bytes-content";
-        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME),
-                sha256Hex(transport.fetchedContent) + "  " + ARCHIVE_NAME + "\n");
+        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH),
+                sha256Hex(transport.fetchedContent) + "  " + ARCHIVE_FULL_PATH + "\n");
         transport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
         ArtefactStore store = newArtefactStore(tempDir);
         Harness success = new Harness(transport, store, Duration.ofMillis(5), Duration.ofSeconds(5), tempDir);
@@ -164,8 +164,8 @@ class BackupJobExecutorEndToEndTest {
 
         ScriptedBackupTransport next = happyPathTransportUpTo("succeeded");
         next.fetchedContent = "archive-bytes-content";
-        next.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME),
-                sha256Hex(next.fetchedContent) + "  " + ARCHIVE_NAME + "\n");
+        next.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH),
+                sha256Hex(next.fetchedContent) + "  " + ARCHIVE_FULL_PATH + "\n");
         next.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
         Harness failedStore = new Harness(next, store, Duration.ofMillis(5), Duration.ofSeconds(5), tempDir);
         ArtefactStore broken = new ArtefactStore() {
@@ -234,6 +234,7 @@ class BackupJobExecutorEndToEndTest {
     private static final long LEASE_EPOCH = 7L;
     private static final String DEVICE_ID = "device-pilot-1";
     private static final String ARCHIVE_NAME = "backup_gw-a_20260914.tgz";
+    private static final String ARCHIVE_FULL_PATH = "/var/log/CPbackup/backups/" + ARCHIVE_NAME;
 
     private static ArtefactStore newArtefactStore(Path tempDir) {
         String base64Key = Base64.getEncoder().encodeToString(new byte[32]);
@@ -283,6 +284,7 @@ class BackupJobExecutorEndToEndTest {
         /** V45: in-memory device-side archive ledger. */
         static final class FakeLedger implements com.securityexpert.nexus.ui2.persistence.artefact.DeviceArchiveLedger {
             final java.util.LinkedHashMap<String, Boolean> deletedByName = new java.util.LinkedHashMap<>();
+            final java.util.Map<String, String> lastDeletedByDevice = new java.util.HashMap<>();
 
             @Override
             public void record(String deviceId, String archiveName) {
@@ -292,11 +294,17 @@ class BackupJobExecutorEndToEndTest {
             @Override
             public void markDeleted(String deviceId, String archiveName) {
                 deletedByName.put(archiveName, true);
+                lastDeletedByDevice.put(deviceId, archiveName);
             }
 
             @Override
             public java.util.List<String> pendingFor(String deviceId) {
                 return deletedByName.entrySet().stream().filter(e -> !e.getValue()).map(java.util.Map.Entry::getKey).toList();
+            }
+
+            @Override
+            public Optional<String> lastDeletedFor(String deviceId) {
+                return Optional.ofNullable(lastDeletedByDevice.get(deviceId));
             }
         }
 
@@ -363,7 +371,7 @@ class BackupJobExecutorEndToEndTest {
         ScriptedBackupTransport transport = happyPathTransportUpTo("succeeded");
         transport.fetchedContent = "archive-bytes-content";
         String digestHex = sha256Hex(transport.fetchedContent);
-        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME), digestHex + "  " + ARCHIVE_NAME + "\n");
+        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH), digestHex + "  " + ARCHIVE_FULL_PATH + "\n");
         transport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
 
         Harness harness = new Harness(transport, newArtefactStore(tempDir), Duration.ofMillis(5), Duration.ofSeconds(5),
@@ -381,8 +389,10 @@ class BackupJobExecutorEndToEndTest {
         assertTrue(harness.transport.disconnectCalled);
         assertEquals(JobState.COMPLETED, harness.leaseRepo.currentState);
 
+        assertEquals(java.util.List.of(ARCHIVE_FULL_PATH), harness.transport.fetchedPaths,
+                "a bare archive name resolves to the Gaia backups directory before SFTP fetch");
         // Order: free space, submit, poll(s), digest, delete -- the digest command runs strictly before the delete command.
-        int digestIndex = harness.transport.commandsIssued.indexOf(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME));
+        int digestIndex = harness.transport.commandsIssued.indexOf(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH));
         int deleteIndex = harness.transport.commandsIssued.indexOf(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME));
         assertTrue(digestIndex >= 0 && deleteIndex > digestIndex, "the digest must be verified before the delete");
     }
@@ -391,7 +401,7 @@ class BackupJobExecutorEndToEndTest {
     void digestMismatchFailsAndDeletesNothing(@TempDir Path tempDir) {
         ScriptedBackupTransport transport = happyPathTransportUpTo("succeeded");
         transport.fetchedContent = "archive-bytes-content";
-        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME), "0".repeat(64) + "  " + ARCHIVE_NAME + "\n");
+        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH), "0".repeat(64) + "  " + ARCHIVE_FULL_PATH + "\n");
         transport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
 
         Harness harness = new Harness(transport, newArtefactStore(tempDir), Duration.ofMillis(5), Duration.ofSeconds(5),
@@ -437,7 +447,7 @@ class BackupJobExecutorEndToEndTest {
         ScriptedBackupTransport transport = happyPathTransportUpTo("succeeded");
         transport.fetchedContent = "archive-bytes-content";
         String digestHex = sha256Hex(transport.fetchedContent);
-        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME), digestHex + "  " + ARCHIVE_NAME + "\n");
+        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH), digestHex + "  " + ARCHIVE_FULL_PATH + "\n");
         transport.execExitStatus.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), 1); // always fails
 
         Harness harness = new Harness(transport, newArtefactStore(tempDir), Duration.ofMillis(5), Duration.ofSeconds(5),
@@ -458,7 +468,7 @@ class BackupJobExecutorEndToEndTest {
         ScriptedBackupTransport transport = happyPathTransportUpTo("succeeded");
         transport.fetchedContent = "archive-bytes-content";
         String digestHex = sha256Hex(transport.fetchedContent);
-        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME), digestHex + "  " + ARCHIVE_NAME + "\n");
+        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH), digestHex + "  " + ARCHIVE_FULL_PATH + "\n");
         transport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
 
         Harness harness = new Harness(transport, newArtefactStore(tempDir), Duration.ofMillis(5), Duration.ofSeconds(5),
@@ -482,7 +492,7 @@ class BackupJobExecutorEndToEndTest {
         ScriptedBackupTransport transport = happyPathTransportUpTo("succeeded");
         transport.fetchedContent = "archive-bytes-content";
         String digestHex = sha256Hex(transport.fetchedContent);
-        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME), digestHex + "  " + ARCHIVE_NAME + "\n");
+        transport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH), digestHex + "  " + ARCHIVE_FULL_PATH + "\n");
         transport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
         String stale = "backup_--_gw-a_20260921.tgz";
         String vanished = "backup_--_gw-a_20260920.tgz";
@@ -552,8 +562,8 @@ class BackupJobExecutorEndToEndTest {
 
         ScriptedBackupTransport firstTransport = happyPathTransportUpTo("succeeded");
         firstTransport.fetchedContent = firstArchiveContent;
-        firstTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME),
-                sha256Hex(firstArchiveContent) + "  " + ARCHIVE_NAME + "\n");
+        firstTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH),
+                sha256Hex(firstArchiveContent) + "  " + ARCHIVE_FULL_PATH + "\n");
         firstTransport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
         Harness first = new Harness(firstTransport, store, Duration.ofMillis(5), Duration.ofSeconds(5), recoveryDir);
         assertTrue(first.executor.execute(JOB_ID, LEASE_EPOCH, DEVICE_ID, request()) instanceof JobOutcome.Completed);
@@ -562,8 +572,8 @@ class BackupJobExecutorEndToEndTest {
         String secondArchiveContent = "second-backup-archive-that-exceeds-remaining-quota-budget";
         ScriptedBackupTransport secondTransport = happyPathTransportUpTo("succeeded");
         secondTransport.fetchedContent = secondArchiveContent;
-        secondTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME),
-                sha256Hex(secondArchiveContent) + "  " + ARCHIVE_NAME + "\n");
+        secondTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH),
+                sha256Hex(secondArchiveContent) + "  " + ARCHIVE_FULL_PATH + "\n");
         secondTransport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
         Harness second = new Harness(secondTransport, store, Duration.ofMillis(5), Duration.ofSeconds(5), recoveryDir);
         var failed = org.junit.jupiter.api.Assertions.assertInstanceOf(JobOutcome.Failed.class,
@@ -602,8 +612,8 @@ class BackupJobExecutorEndToEndTest {
 
         ScriptedBackupTransport firstTransport = happyPathTransportUpTo("succeeded");
         firstTransport.fetchedContent = firstArchiveContent;
-        firstTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME),
-                sha256Hex(firstArchiveContent) + "  " + ARCHIVE_NAME + "\n");
+        firstTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH),
+                sha256Hex(firstArchiveContent) + "  " + ARCHIVE_FULL_PATH + "\n");
         firstTransport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
 
         Harness firstHarness = new Harness(firstTransport, quotaStore, Duration.ofMillis(5), Duration.ofSeconds(5), recoveryDir);
@@ -616,8 +626,8 @@ class BackupJobExecutorEndToEndTest {
         String secondArchiveContent = "second-backup-archive-that-exceeds-remaining-quota-budget";
         ScriptedBackupTransport secondTransport = happyPathTransportUpTo("succeeded");
         secondTransport.fetchedContent = secondArchiveContent;
-        secondTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_NAME),
-                sha256Hex(secondArchiveContent) + "  " + ARCHIVE_NAME + "\n");
+        secondTransport.execOutputs.put(BackupReadPlan.archiveDigestCommand(ARCHIVE_FULL_PATH),
+                sha256Hex(secondArchiveContent) + "  " + ARCHIVE_FULL_PATH + "\n");
         secondTransport.execOutputs.put(BackupReadPlan.deleteBackupCommand(ARCHIVE_NAME), "");
 
         Harness secondHarness = new Harness(secondTransport, quotaStore, Duration.ofMillis(5), Duration.ofSeconds(5), recoveryDir);
