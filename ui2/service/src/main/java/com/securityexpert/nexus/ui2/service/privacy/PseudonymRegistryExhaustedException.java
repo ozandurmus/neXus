@@ -3,7 +3,8 @@ package com.securityexpert.nexus.ui2.service.privacy;
 /**
  * No free pseudonym candidate is left for a raw key (PO decision 2026-11-30). The claim fails closed: reusing a
  * candidate that another raw key holds would make two real names read as one pseudonym. The message names the kind
- * only, never a raw key or a candidate value.
+ * only, never a raw key or a candidate value. Since PO decision 2026-12-17 the pseudonymizer offers a keyed overflow
+ * name after the 315 word names, so a full word name space no longer reaches this refusal.
  */
 public final class PseudonymRegistryExhaustedException extends IllegalStateException {
 

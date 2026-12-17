@@ -10,6 +10,14 @@ public interface PseudonymRegistry {
 
     String claim(String kind, String rawKey, List<String> candidates);
 
+    /**
+     * The pseudonym a raw key already holds, or empty; never claims and never writes (PO decision 2026-12-17: a
+     * hostname inside free text reuses a name already handed out but never mints one).
+     */
+    default java.util.Optional<String> peek(String kind, String rawKey) {
+        return java.util.Optional.empty();
+    }
+
     static PseudonymRegistry inMemory() {
         return new PseudonymRegistry() {
         private final java.util.Map<String, String> byRaw = new java.util.concurrent.ConcurrentHashMap<>();
@@ -28,6 +36,11 @@ public interface PseudonymRegistry {
                 }
             }
             throw new PseudonymRegistryExhaustedException(kind, candidates.size(), candidates.size());
+        }
+
+        @Override
+        public java.util.Optional<String> peek(String kind, String rawKey) {
+            return java.util.Optional.ofNullable(byRaw.get(kind + "|" + rawKey));
         }
         };
     }

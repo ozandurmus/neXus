@@ -49,6 +49,16 @@ public final class JooqPseudonymRegistry implements PseudonymRegistry {
      */
     private record Outcome(String pseudonym, boolean held, List<String> takenByOthers, int skippedAsTaken) {}
 
+    /** From the cache this instance loaded once and kept up to date with its own claims; one load, no write. */
+    @Override
+    public java.util.Optional<String> peek(String kind, String rawKey) {
+        String rawCacheKey = kind + "|" + rawKey;
+        String cached = byRaw.get(rawCacheKey);
+        if (cached != null) return java.util.Optional.of(cached);
+        ensureLoaded();
+        return java.util.Optional.ofNullable(byRaw.get(rawCacheKey));
+    }
+
     @Override
     public String claim(String kind, String rawKey, List<String> candidates) {
         String rawCacheKey = kind + "|" + rawKey;

@@ -78,15 +78,38 @@ public class TopologyNamePseudonymizer {
         }
     }
 
-    /** The computed candidate first, then every other word/digit pair in a fixed walk from it. */
-    private static List<String> candidates(String prefix, int dictIndex, int suffixNum) {
-        List<String> out = new java.util.ArrayList<>(DICTIONARY.size() * 9 + 1);
-        for (int i = 0; i < DICTIONARY.size() * 9; i++) {
+    /** Word names per prefix: 35 words x digits 1..9 (V53). */
+    public static final int WORD_NAME_CAPACITY = 35 * 9;
+
+    /**
+     * The computed candidate first, then every other word/digit pair in a fixed walk from it, then one keyed overflow
+     * name ({@link #overflowName}). The 315 word names come first, so every name already handed out stays the same; the
+     * overflow is only reached when all of them are held by other raw keys (PO decision 2026-12-17,
+     * {@code docs/design/PO_DECISION_RECORD_2026_12_17_PSEUDONYM_CAPACITY.md}).
+     */
+    private List<String> candidates(String prefix, int dictIndex, int suffixNum, String rawKey) {
+        List<String> out = new java.util.ArrayList<>(WORD_NAME_CAPACITY + 1);
+        for (int i = 0; i < WORD_NAME_CAPACITY; i++) {
             int word = (dictIndex + i / 9) % DICTIONARY.size();
             int digit = ((suffixNum - 1 + i) % 9) + 1;
             out.add(String.format("%s-%s-0%d", prefix, DICTIONARY.get(word), digit));
         }
+        out.add(overflowName(prefix, rawKey));
         return out;
+    }
+
+    /** Shape of a keyed overflow name: the prefix and 16 lower-case hex, optionally a cluster member suffix. */
+    static final Pattern OVERFLOW_NAME = Pattern.compile("^(?:FW|CLS|DOM|MD)-[0-9a-f]{16}(?:-M\\d{1,2})?$");
+
+    /**
+     * The keyed overflow name of a raw key ({@code FW-} + 16 hex), built like the keyed fallback of
+     * {@link #maskPolicyName}: the first 8 bytes of an HMAC under the pseudonymizer key. Its input is the registry raw
+     * key (itself a keyed hash), never the raw value, so the name says nothing of it; the same raw key always gives the
+     * same name.
+     */
+    private String overflowName(String prefix, String rawKey) {
+        byte[] hash = hmacSha256("OVERFLOW:" + prefix + ":" + rawKey);
+        return prefix + "-" + java.util.HexFormat.of().formatHex(hash, 0, 8);
     }
 
     private String rawKey(String kind, String raw) {
@@ -194,6 +217,49 @@ public class TopologyNamePseudonymizer {
     }
 
     /**
+     * A hostname or FQDN found inside free text (PO decision 2026-12-17, option B). A name this product already holds
+     * keeps its pseudonym: a registered device, cluster, virtual system, domain or managed device of this process, or a
+     * raw key the registry already holds a name for (read only, so names already handed out stay the same). Any other
+     * token gets a keyed {@link #maskUnknownHost} token and never claims a registry name: the {@code FW-}, {@code CLS-},
+     * {@code DOM-} and {@code MD-} names stay for real entities. Host names are compared without regard to case, as
+     * {@link #maskDeviceName(String, String)} does.
+     */
+    public String maskFreeTextHost(String token) {
+        if (token == null || token.isBlank()) {
+            return token;
+        }
+        String trimmed = token.trim();
+        if (UNKNOWN_HOST_TOKEN.matcher(trimmed).matches()) {
+            return trimmed;
+        }
+        if (isNotAHostname(trimmed)) {
+            return GAP;
+        }
+        String known = knownName(trimmed);
+        return known != null ? known : maskUnknownHost("free-text:" + trimmed.toUpperCase(java.util.Locale.ROOT));
+    }
+
+    private String knownName(String raw) {
+        if (deviceDirectory != null) {
+            // Registers every device's hostname with its pseudonym (cached for DIRECTORY_TTL).
+            disambiguation();
+        }
+        String direct = rawNameToPseudonym.get(raw);
+        if (direct != null) {
+            return direct;
+        }
+        try {
+            return registry.peek("device", rawKey("device", raw))
+                    .or(() -> registry.peek("cluster", rawKey("cluster", raw)))
+                    .or(() -> registry.peek("domain", rawKey("domain", raw)))
+                    .orElse(null);
+        } catch (RuntimeException unavailable) {
+            // The registry could not be read: the keyed token still masks the value, it only differs from an earlier name.
+            return null;
+        }
+    }
+
+    /**
      * Like {@link #maskDeviceName(String, String, String)}, but a name equal to the device's own management address
      * (a display fallback put it in the name column) is a gap too. The comparison is a trimmed, case-insensitive
      * string match, nothing more.
@@ -262,7 +328,8 @@ public class TopologyNamePseudonymizer {
             int suffixNum = ((hash[1] & 0xFF) % 9) + 1;
             // The registry's 'domain' kind already holds arbitrary presentation labels in keyed namespaces
             // (policy labels do the same); the MD- prefix keeps these apart from DOM- names.
-            return registry.claim("domain", "managed:" + rawKey("managed", trimmed), candidates("MD", dictIndex, suffixNum));
+            String managedKey = "managed:" + rawKey("managed", trimmed);
+            return registry.claim("domain", managedKey, candidates("MD", dictIndex, suffixNum, managedKey));
         });
         registerTextName(trimmed, masked);
         return masked;
@@ -382,8 +449,9 @@ public class TopologyNamePseudonymizer {
         byte[] hash = hmacSha256("DEVICE:" + key);
         int dictIndex = (hash[0] & 0xFF) % DICTIONARY.size();
         int suffixNum = ((hash[1] & 0xFF) % 9) + 1;
-        List<String> walk = candidates("FW", dictIndex, suffixNum).stream().filter(c -> !used.contains(c)).toList();
-        return registry.claim("device", rawKey("device", key), walk.isEmpty() ? List.of(base + "-" + (rank + 1)) : walk);
+        String deviceKey = rawKey("device", key);
+        List<String> walk = candidates("FW", dictIndex, suffixNum, deviceKey).stream().filter(c -> !used.contains(c)).toList();
+        return registry.claim("device", deviceKey, walk.isEmpty() ? List.of(base + "-" + (rank + 1)) : walk);
     }
 
     /** A management domain (CMA) name as a stable, unique pseudonym ({@code DOM-TANGO-04}). */
@@ -396,7 +464,8 @@ public class TopologyNamePseudonymizer {
             byte[] hash = hmacSha256("DOMAIN:" + upper);
             int dictIndex = (hash[0] & 0xFF) % DICTIONARY.size();
             int suffixNum = ((hash[1] & 0xFF) % 9) + 1;
-            return registry.claim("domain", rawKey("domain", trimmed), candidates("DOM", dictIndex, suffixNum));
+            String domainKey = rawKey("domain", trimmed);
+            return registry.claim("domain", domainKey, candidates("DOM", dictIndex, suffixNum, domainKey));
         });
         registerTextName(trimmed, masked);
         return masked;
@@ -619,8 +688,9 @@ public class TopologyNamePseudonymizer {
         }
         // The shape protects a pseudonym issued elsewhere (another process, before a restart), never a real name that
         // itself has that shape: FW-DC-01 followed by -02 or -M1 is still the real name FW-DC-01.
-        return mintedPseudonyms.contains(enclosing) || (MINTED_PSEUDONYM.matcher(enclosing).matches()
-                && !MINTED_PSEUDONYM.matcher(text.substring(matchStart, matchEnd)).matches());
+        return mintedPseudonyms.contains(enclosing) || OVERFLOW_NAME.matcher(enclosing).matches()
+                || (MINTED_PSEUDONYM.matcher(enclosing).matches()
+                        && !MINTED_PSEUDONYM.matcher(text.substring(matchStart, matchEnd)).matches());
     }
 
     private static boolean isTokenOrHyphen(char c) {
@@ -631,7 +701,8 @@ public class TopologyNamePseudonymizer {
         byte[] hash = hmacSha256("CLUSTER:" + raw.toUpperCase());
         int dictIndex = (hash[0] & 0xFF) % DICTIONARY.size();
         int suffixNum = ((hash[1] & 0xFF) % 9) + 1;
-        return registry.claim("cluster", rawKey("cluster", raw), candidates("CLS", dictIndex, suffixNum));
+        String clusterKey = rawKey("cluster", raw);
+        return registry.claim("cluster", clusterKey, candidates("CLS", dictIndex, suffixNum, clusterKey));
     }
 
     private String computeDeviceName(String rawDeviceName, String clusterMemberRef) {
@@ -648,7 +719,8 @@ public class TopologyNamePseudonymizer {
         byte[] hash = hmacSha256("DEVICE:" + rawDeviceName.toUpperCase());
         int dictIndex = (hash[0] & 0xFF) % DICTIONARY.size();
         int suffixNum = ((hash[1] & 0xFF) % 9) + 1;
-        return registry.claim("device", rawKey("device", rawDeviceName), candidates("FW", dictIndex, suffixNum));
+        String deviceKey = rawKey("device", rawDeviceName);
+        return registry.claim("device", deviceKey, candidates("FW", dictIndex, suffixNum, deviceKey));
     }
 
     private String computeVsName(String rawVsName, String parentRef) {
