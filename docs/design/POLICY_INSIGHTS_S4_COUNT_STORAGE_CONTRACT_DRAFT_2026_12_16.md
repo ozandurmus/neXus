@@ -1,6 +1,6 @@
 # Policy Insights S4: insight counts per package per complete collection -- storage contract
 
-Status: DRAFT -- DO NOT FREEZE (2026-12-16). Proposal only; not implementation authority. The Product Owner freezes it.
+Status: FROZEN -- PO APPROVED 2026-12-17 (poll, verbatim: "Hepsini kabul et, dondur ve geliştir": every recommendation Q1-Q14 of section 14 is accepted). Implementation authority for `policy_insights_p3__s4_count_storage_build`. Supersedes `POLICY_INSIGHTS_COUNT_HISTORY_STORAGE_CONTRACT_DRAFT_2026_12_10.md` (the grain not chosen in Q1). The file name keeps `_DRAFT`, as frozen records in this directory do (for example `RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md`), so no link changes.
 
 Date: 2026-12-16. Backlog: the build is `policy_insights_p3__s4_count_storage_build`; the consumers are
 `policy_insights_p3__s5_fleet_insights_overview` (S5) and `policy_insights_p3__s6_package_trend` (S6); PO order
@@ -11,18 +11,19 @@ recomputes packages on request), section 6 decision D6 (PO 2026-12-09: "A: yes, 
 as rule history") and section 9 (rule counts by rulebase, never one mixed total). Insight types and grades:
 `POLICY_INSIGHTS_DESIGN_2026_11_24.md` (FROZEN). Module roles and grants: `DATABASE_ROLES_AND_DATA_OWNERSHIP_DESIGN_2026_11_14.md`
 (FROZEN). Shape, tone and the retention / masking / concurrency sections follow
-`POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md` (DRAFT; a different table, not touched here).
+`POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md` (FROZEN 2026-12-16; a different table, not touched here).
 
-This document decides nothing. It names no migration number (the build lane takes one by the rule its brief names,
-today `reserve-migration.sh`, only after the freeze), adds no code, route, setting, gate row, guarded path or device
-command, and authorizes no implementation. Every "proposal" is a candidate answer; section 14 lists the questions with
-a recommendation each. Sizes are **estimates**. Examples are synthetic (`FW-TANGO-04`, `CLS-ROMEO-01`, `192.0.2.x`).
+Draft date 2026-12-16; frozen 2026-12-17. The ratified Product Owner answers in **section 14** (Q1-Q14, each "the
+recommendation") are binding and govern every remaining "proposal" phrase in sections 0-12: a "proposal" below is now the
+contract. The build lane took migration **V411** from `reserve-migration.sh`; it adds no setting, gate row, guarded path or
+device command, and no UI (S5 and S6 own the screens). Section 15 records the build and the few points the build had to
+decide inside this contract (the UNKNOWN rows of section 13 assigned to it). Sizes are **estimates** until `S4-17`.
+Examples are synthetic (`FW-TANGO-04`, `CLS-ROMEO-01`, `192.0.2.x`).
 
 ## 0. Relation to the 2026-12-10 draft
 
-`POLICY_INSIGHTS_COUNT_HISTORY_STORAGE_CONTRACT_DRAFT_2026_12_10.md` (DRAFT -- DO NOT FREEZE) is an earlier S4 draft. It is
-not edited by this lane and no authority conflict exists (both are drafts). The two differ in **grain**, and the PO picks
-one at freeze (question Q1); the other is then marked `SUPERSEDED` by the freezing lane:
+`POLICY_INSIGHTS_COUNT_HISTORY_STORAGE_CONTRACT_DRAFT_2026_12_10.md` was an earlier S4 draft; it is now `SUPERSEDED` by this
+contract (PO 2026-12-17, Q1: this draft's grain). The two differed in **grain**:
 
 | Point | 2026-12-10 draft | This draft (2026-12-16 brief) |
 |---|---|---|
@@ -95,7 +96,7 @@ row would make a failed collection look like no collection (alternative in Q2). 
 that was not counted.** In practice a not-rule-complete row is rarely the current one (`save` keeps the last rule-complete
 snapshot current), so most `NOT_COUNTED` headers come from a package's first or recovering collection.
 
-## 4. Table shape (proposal)
+## 4. Table shape
 
 Two tables: a header per counted collection, and its count rows.
 
@@ -239,11 +240,13 @@ A removed package (device deleted, `policy_snapshot` row deleted) takes its tren
   from `policy_snapshot.metadata` through `PolicyPrivacy` with `TopologyNamePseudonymizer` (e.g. `CLS-ROMEO-01` /
   `FW-TANGO-04`). The response is an allowlist by field name; a field it does not name is withheld. `policy_id` is
   returned only in the form the existing Insights routes return it to the same role.
-- **Audit.** The header table carries `trg_audit_<table> ... EXECUTE FUNCTION fn_audit_capture('count_collection_id')`
-  (V377 pattern): opaque ids, closed words, numbers and times only. The count rows are written and cascaded in the same
-  audited transaction and are listed in `AuditCoverageCompletenessTest.NOT_MUTATION_BEARING` with that reason (V344
-  item/event pattern). No column needs tier 2 in `audit_redaction_policy`; whether the redaction test needs explicit rows
-  for opaque id columns is UNKNOWN U5.
+- **Audit.** The header table carries an audit trigger: opaque ids, closed words, numbers and times only. The count rows are
+  written and cascaded in the same audited transaction and are listed in `AuditCoverageCompletenessTest.NOT_MUTATION_BEARING`
+  with that reason (V344 item/event pattern). No column needs tier 2 in `audit_redaction_policy`. *Built (U5, section 15):*
+  the trigger is the statement-level, count-only `tr_audit_policy_insight_count_collection` of the V406 shape (one
+  `audit_log` row per policy and statement: policy id, header count, count state), registered in
+  `AuditCoverageCompletenessTest.AUDITED_BY_NAMED_TRIGGER`. A `trg_audit_*` row trigger would put every column into the
+  audit presentation allowlist, which a lane may not change, and would copy per-package counts into `audit_log`.
 - **Logs and errors** carry counts and exception class names only; never a package id, name or count of one package.
 - **Grants (module roles, `DATABASE_ROLES_AND_DATA_OWNERSHIP_DESIGN_2026_11_14.md`).** Both tables: unit `policy`,
   status `OWNED`, role `service` in `table-ownership.tsv`; the migration grants `ui2_service` `SELECT, INSERT` (and
@@ -312,7 +315,7 @@ Common inputs: the current `unused_days` and `expiring_horizon_days` from `polic
 /api/v2/policy/policies/{id}/insight-counts` (`POLICY_READ`, masked; S6 step 1-2 with the newest header first), and its CLI
 row, so the stored counts can be compared with the live tab before S5 exists.
 
-## 11. Acceptance criteria (tests the build lane must add; all `PLANNED`)
+## 11. Acceptance criteria (tests the build lane must add; status in section 15)
 
 Synthetic data only (`FW-TANGO-04-PKG-n`, `CLS-ROMEO-01`, `192.0.2.0/24`); database rows through
 `hosta_test_run.py --integration`.
@@ -360,20 +363,25 @@ device group show the same counts on the S4 read as on their package tab for the
 
 ## 13. UNKNOWN list (not established by the repository)
 
-| # | UNKNOWN | Who resolves it |
-|---|---|---|
-| U1 | Cost of one `PolicyInsights` report on a real package at real rule counts (only synthetic budgets exist) | Build lane measurement |
-| U2 | New collections per package per day in the estate, hence row volume | First month (`S4-17`) |
-| U3 | The closed list of `NotEvaluable.evidence` words and advisory reasons (several engines define them; not one constant today) | Build lane (enumerate from source into one constant) |
-| U4 | Whether the TypeScript partition and the Java port agree on every edge case (I9 `SCHEDULE_UNKNOWN` with a grade other than `NOT_EVALUABLE`, I3 cover action, package-level not-evaluable) | Build lane parity test |
-| U5 | Whether `AuditRedactionPolicyTest` needs explicit rows for opaque id columns | Build lane |
-| U6 | Whether two different documents of one package can carry the same `collected_at` (the change feed adds document size to its version string) | Build lane test; if yes, add a size column to the key |
-| U7 | How many `ui2-service` replicas run the tick, and whether a leader seam exists | Build lane / host register |
-| U8 | Whether I13/I14 counts for a past ledger day are reproducible after late log uploads | PO (Q5) |
+Status after the freeze (PO 2026-12-17) and the build (section 15). A closed row says what closed it.
+
+| # | UNKNOWN | Who resolves it | Status |
+|---|---|---|---|
+| U1 | Cost of one `PolicyInsights` report on a real package at real rule counts (only synthetic budgets exist) | Build lane measurement | **Open**: no real package on the test host; measured by the first live month with `S4-17` |
+| U2 | New collections per package per day in the estate, hence row volume | First month (`S4-17`) | **Open** (PO's aiview run) |
+| U3 | The closed list of `NotEvaluable.evidence` words and advisory reasons (several engines define them; not one constant today) | Build lane (enumerate from source into one constant) | **Closed by the build**: `PolicyInsightCountRepository.REASONS` (the V411 CHECK, word for word) and the sentence-to-code map `PolicyInsightCounts.REASON_CODES`; an unmapped sentence is stored as `UNLISTED` and still counted |
+| U4 | Whether the TypeScript partition and the Java port agree on every edge case (I9 `SCHEDULE_UNKNOWN` with a grade other than `NOT_EVALUABLE`, I3 cover action, package-level not-evaluable) | Build lane parity test | **Closed for S4** by `PolicyInsightCountsTest.s4_6_*` (a line-by-line Java mirror of the TypeScript functions over the live report); the Disabled card's "observed 90 days or more" split is not derivable from the stored grain (no I8 sub-kind, Q11) and S5 must not show it from stored counts. A cross-language fixture run against the TypeScript itself stays with S5 |
+| U5 | Whether `AuditRedactionPolicyTest` needs explicit rows for opaque id columns | Build lane | **Closed by the build**: no; the count-only statement trigger copies no column (section 8) |
+| U6 | Whether two different documents of one package can carry the same `collected_at` (the change feed adds document size to its version string) | Build lane test; if yes, add a size column to the key | **Closed**: no. `PolicySnapshotRepository.save` replaces a row only when `collected_at` strictly grows, and the writer re-checks under a row lock that the stored row is still the counted collection (`Written.SNAPSHOT_CHANGED`) |
+| U7 | How many `ui2-service` replicas run the tick, and whether a leader seam exists | Build lane / host register | **Open, harmless**: the unique key makes a second replica a no-op (`S4-8`); only CPU is spent twice |
+| U8 | Whether I13/I14 counts for a past ledger day are reproducible after late log uploads | PO (Q5) | **Closed by Q5**: accepted; a stored I13/I14 count is "as of its ledger day" and may be older than the ledger after a late upload |
 
 ## 14. Questions for the PO (recommendation first)
 
-| # | Question | Recommendation | Alternative |
+PO answer 2026-12-17 (poll, verbatim label): **"Hepsini kabul et, dondur ve geliştir"** ("accept all, freeze and build"):
+every recommendation below is the answer.
+
+| # | Question | Recommendation (= PO answer 2026-12-17) | Alternative (not chosen) |
 |---|---|---|---|
 | Q1 | Grain: this draft or the 2026-12-10 draft | **This draft: (type, grade, sub-kind) counts; cards derived by one Java function.** Pro: the brief's grain; a card change needs no recount and keeps history. Con: S5 runs the card function per package (cheap, in memory) | 2026-12-10 card cells. Pro: stored = shown, no function at read. Con: a card change breaks the series |
 | Q2 | "Complete collection" and partial ones | **`ruleComplete()` gates counting; advisory reasons stored as words; a not-rule-complete collection gets a `NOT_COUNTED` header with `COLLECTION_INCOMPLETE`; `COLLECTION_PENDING` writes nothing.** Pro: same flag as every other gate; failure visible on the trend. Con: one more state for readers | Strict `Report.complete`, and partial collections store nothing. Pro: simplest. Con: packages without hit counters disappear; failure looks like no collection |
@@ -390,7 +398,93 @@ device group show the same counts on the S4 read as on their package tab for the
 | Q13 | Read route in S4 | **One per-package route and CLI row.** Pro: counts comparable with the tab before S5. Con: one more route to mask | No route until S5 |
 | Q14 | Read action | **`POLICY_READ`.** Pro: same audience as the tab; no names stored | A new action. Con: role work without a privacy gain |
 
-Freeze steps: (1) the orchestrator may run an external review with `scripts/consult_fable_design.py` and write its full
-output beside this draft (this lane does not); (2) the PO answers Q1-Q14; (3) the answers are written into section 14,
-the closed UNKNOWN rows are marked, the status line becomes `FROZEN`, and the draft not chosen in Q1 is marked
-`SUPERSEDED`; (4) only then does `policy_insights_p3__s4_count_storage_build` take a migration number.
+Freeze steps, as done: (1) no external review was requested for this freeze; (2) the PO answered Q1-Q14 on 2026-12-17;
+(3) the answers are written above, the closed UNKNOWN rows are marked in section 13, the status line is `FROZEN`, and the
+2026-12-10 draft is marked `SUPERSEDED`; (4) `policy_insights_p3__s4_count_storage_build` took migration V411.
+
+## 15. Build record (2026-12-17, lane `q-20261217-2022-G2605-D29-p1-pi-s4-freeze-and-build`)
+
+**What was built.** Migration `V411__policy_insight_counts.sql` (the two tables of section 4, their CHECKs, the unique key,
+the `(policy_id, snapshot_collected_at DESC, count_collection_id DESC)` index, the write-once UPDATE refusal, the count-only
+audit trigger, grants `SELECT, INSERT` to `ui2_service` and `ui2_app` only); `table-ownership.tsv` rows (`policy`, `OWNED`,
+`service`); `PolicyInsightCountRepository` (persistence-policy: due list, write, headers, rows, newest); service classes
+`PolicyInsightCounts` (rows from a report, reason codes, the Java card function), `PolicyInsightCountWriter` (the tick),
+`PolicyBackgroundLock` (shared with `PolicyHygieneFleetSummary.keepCurrent`), `PolicyInsightCountReader` and the route
+`GET /api/v2/policy/policies/{id}/insight-counts` (`POLICY_READ`, `PolicyRoutes`, `PolicyPrivacy` keys) with the CLI command
+`policy-insight-counts`; `PolicyQueryService.countReport` (evaluation instant and ledger day as parameters, computed outside
+the interactive caches, one analysis slot at a time). No UI, no setting, no device command, no gate row.
+
+**Points decided inside the contract** (each is a precision of a section above, not a change of a PO answer):
+
+| Point | Section | As built | Why |
+|---|---|---|---|
+| `scope` values | 4.2 | `NONE` (TYPE_TOTAL, FINDING, ADVISORY), `RULES`, `OBJECTS`, `PACKAGE`; `scope` is part of the primary key | "every count says what it counts": a Palo Alto I11 not-evaluable row counts objects, not rules; one type and code may occur both package-wide and counted |
+| Pass not-evaluable rows | 4.2 | The I3/I4/I5/I7 pass lists (`unionCover`, `partialShadow`, `merge`, `safeReorder` `.notEvaluable`) and the shadow engine's not-readable rules (`counts.notReadable`, stored under I1 as `SHADOW_NOT_READABLE`) are `NOT_EVALUABLE` rows too | The Shadowed and Reorder cards' "+N not evaluable" (S4-6 parity) count them |
+| `TYPE_TOTAL` null | 4.2 | Null only when the type has a package-wide `NOT_EVALUABLE` row **and** found nothing; a type that found insights keeps its count | The `FINDING` rows of a type always sum to its non-null total; a found insight is never hidden |
+| NAT UNKNOWN part | 3 | `ruleComplete()` admits the explicit UNKNOWN NAT part (`VENDOR_NAME_NOT_UNIQUE`); it is stored as an `ADVISORY` row `NAT_PART_UNKNOWN` | Visible beside the counts, never silent |
+| `source_id`, `container_id` | 4.1 | Nullable: null when the snapshot metadata names none | Never an invented ref |
+| Snapshot replaced mid-count | 5, 9 | The write re-reads the package row `FOR SHARE` and writes nothing when its `collected_at` changed (`SNAPSHOT_CHANGED`); the newer collection is counted on a later tick | Counts stay a true record of the collection they name |
+| Pending checkpoint | 3 | Passed over in memory until the package's stored collection changes, so it never blocks the tick | "writes nothing" without a busy loop |
+| Audit | 8 | Statement-level count-only trigger (U5) | See section 8 |
+| Read shape | 10 | Headers of the current definition version, newest first, `limit` 1-400 (default 50), `before` cursor, `moreEarlier`, `nextBefore`; `countStatus` from the newest header under the current thresholds; the read holds no query service (S4-14 by construction); keys `countType` / `countGrade` for the stored type and grade so the closed word `NONE` passes the aiview projection | Masking and performance guard |
+
+**Acceptance rows** (automated on HOST-A; real-environment acceptance stays `PLANNED`):
+
+| Row | Test | Status |
+|---|---|---|
+| S4-1 | `PolicyInsightCountsPostgresTest.s4_1_*` (shape, keys, triggers, cascade, dry run twice in one rolled-back transaction); `MigrationAdditiveFenceTest` | AUTOMATED |
+| S4-2 | `PolicyInsightCountsPostgresTest.s4_2_*`; `ModuleRoleGrantDecisionFenceTest`; `DatabaseRoleGrantMatrixIntegrationTest` | AUTOMATED |
+| S4-3 | `PolicyInsightCountsPostgresTest.s4_3_*` | AUTOMATED |
+| S4-4 | `PolicyInsightCountsTest.s4_4_*`; `PolicyInsightCountsPostgresTest.endToEnd_*` (tables and `audit_log`); log lines carry class names only (code review) | AUTOMATED |
+| S4-5 | `PolicyInsightCountsTest.s4_5_*` | AUTOMATED |
+| S4-6 | `PolicyInsightCountsTest.s4_6_*` (Java mirror of the TypeScript partition; see U4) | AUTOMATED (Java mirror) |
+| S4-7 | `PolicyInsightCountWriterTest.s4_7_*`, `PolicyInsightCountsTest.s4_7_*`, `PolicyInsightCountsPostgresTest.s4_7_*` | AUTOMATED |
+| S4-8 | `PolicyInsightCountsPostgresTest.s4_8_*` (barrier), `PolicyInsightCountWriterTest.s4_8_*` | AUTOMATED |
+| S4-9 | `PolicyInsightCountWriterTest.s4_9_*` (S6 marks the break: S6) | AUTOMATED (storage half) |
+| S4-10 | `PolicyInsightCountsTest.s4_10_*`, `PolicyInsightCountWriterTest.s4_7_*`; `PolicyEvaluationTakesTimeFenceTest` (the writer reads no clock, no entry point added) | AUTOMATED |
+| S4-11 | `PolicyInsightCountWriterTest.s4_11_*`, `PolicyInsightCountsPostgresTest.s4_7_*` | AUTOMATED |
+| S4-12 | `PolicyInsightCountWriterTest.s4_12_*` | AUTOMATED |
+| S4-13 | `PolicyInsightCountsPostgresTest.s4_13_*` | AUTOMATED |
+| S4-14 | `PolicyInsightCountsTest.s4_14_*` (the read holds no query service), `PolicyInsightCountsPostgresTest.endToEnd_*`; the 1,000-package fleet budget belongs to the S5 fleet read | AUTOMATED (per-package read) |
+| S4-15 | `PolicyInsightCountsTest.s4_15_*`; `AiviewRawVersusMaskedSweepTest` and `AiviewMaskingLeakAuditTest` enumerate the new route automatically (`KNOWN_LEAKS` unchanged); CLI prints the server's projection | AUTOMATED |
+| S4-16 | `PolicyInsightCountsPostgresTest.endToEnd_*`; `AuditCoverageCompletenessTest` | AUTOMATED |
+| S4-17 | Bytes and rows per collection of the first live month | PLANNED (PO aiview run) |
+| S4-18 | `PolicyInsightCountsNoDeviceAccessFenceTest` | AUTOMATED |
+
+Real-environment acceptance (aiview persona, counts only): one Check Point package and one Palo Alto device group compared on
+`policy-insight-counts` against their package tab for the same collection (`MATCH` / `MISMATCH`) -- `PLANNED`.
+
+### S6 build record (2026-12-17, lane `q-20261217-2222-G2610-D34-p1-pi-s6-package-trend`)
+
+**What was built** (section 10 "S6 -- trend of one package", steps 1-3; no migration, no route, no device command, no gate row, no
+setting). The existing `GET /api/v2/policy/policies/{id}/insight-counts` answer gains a `trend` object built by the pure Java class
+`PolicyInsightTrend` (no clock, no database, no snapshot) from the page of headers the reader already holds; the reader still holds no
+`PolicyQueryService` (S4-14 by construction). `PolicyInsightCountReader` reads through a small package-private `Store` seam (the
+repository stays the only production implementation) so the answer can be unit-tested without a database. `PolicyPrivacy` gains the
+closed-word keys `trendNote`, `breakReason`, `startReason`, `unknownReason`, `startsAt` and `endsAt`; counts and the other trend keys
+already pass. In the package Insights tab a collapsed section "Trend over collections" (`PolicyInsightTrend.tsx`,
+`policyInsightTrendApi.ts`, mounted by one line) loads the stored counts on first open.
+
+| Point | As built | Why |
+|---|---|---|
+| Point per collection | The header under the current thresholds; a collection with no such header (thresholds changed after it was counted) uses its most recently written header and says `underCurrentSettings=false`; the other headers of the collection are listed as `countedUnderOtherThresholds` (thresholds and state only, never merged) | Step 3; older collections cannot be recounted (section 5) |
+| Series and breaks | A point whose thresholds differ from the point before it carries `seriesBreak` (`THRESHOLDS_CHANGED`, thresholds before and after); a NOT_COUNTED point is a gap with its reason word and its thresholds take part in the comparison; the screen draws no line across a gap, an UNKNOWN or a break | Step 3 |
+| UNKNOWN | A null card count is `count=null` with `unknownReason` (`NOT_EVALUABLE_FOR_PACKAGE`, `NO_COUNTER_RETURNED`, `COUNT_NOT_STORED`); all six queues are always listed, so a missing card is UNKNOWN and never an absent (zero-looking) entry | Fail-closed law |
+| Earlier definition versions | Not joined; `earlierDefinitionVersionHeaders` repeats `otherDefinitionVersions` and the screen says how many exist | Step 3 |
+| "+N earlier" | The page cut (`limit + 1`) lives in `PolicyInsightTrend.page`; `earlierCollections` is the number of distinct collections beyond the page, read with one more header query of at most 401 rows (`earlierCapped` when more); the cursor is the existing `nextBefore` | The server knows only "more exist" from the cut |
+| Page boundary | The screen re-derives a threshold break between two loaded pages (the server sees one page) | Pages join without a silent line across a change |
+
+**Known limit (UNKNOWN, not changed here).** `before` is a strict "earlier than" on the collection time, so when one collection's several
+headers (several threshold sets) straddle the page cut, the header(s) beyond the cut are not shown on the next page; the point of that
+collection is still its newest listed header. Fixing this needs a repository change (S5 owns the repository in this batch).
+
+**Acceptance rows** (automated on HOST-A; real-environment acceptance stays `PLANNED`):
+
+| Row | Test | Status |
+|---|---|---|
+| S6-1 order, one header per collection under the current thresholds, "counted under other thresholds" | `PolicyInsightTrendTest` | AUTOMATED |
+| S6-2 series break on a threshold change with reason and both values; NOT_COUNTED gap with reason; null count is a gap, never 0 | `PolicyInsightTrendTest` | AUTOMATED |
+| S6-3 earlier definition versions not joined; "+N earlier" cursor; the 401-header boundary | `PolicyInsightTrendTest` | AUTOMATED |
+| S6-4 the answer carries `trend`, the read still holds no analysis, aiview passes exactly the trend keys | `PolicyInsightTrendReaderTest`; `AiviewMaskingLeakAuditTest` (`KNOWN_LEAKS` unchanged) | AUTOMATED |
+| S6-5 screen: gap and break drawn with reasons, UNKNOWN never 0, "+N earlier", empty and NOT_COUNTED_YET words, ages with a pinned clock | `PolicyInsightTrend.test.tsx` | AUTOMATED |
+| S6-6 the trend of one Check Point package and one Palo Alto device group over real collections read by the aiview persona (counts only) | Real environment, after the writer has counted several collections | PLANNED |
