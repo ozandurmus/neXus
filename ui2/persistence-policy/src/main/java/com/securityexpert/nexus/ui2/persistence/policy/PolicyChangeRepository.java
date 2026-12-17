@@ -398,7 +398,7 @@ public final class PolicyChangeRepository {
     }
 
     /**
-     * One stored object row of a revision (V407, contract section 10.3): the definition of an object referenced by a changed cell, as
+     * One stored object row of a revision (V409, contract section 10.3): the definition of an object referenced by a changed cell, as
      * the snapshot document carried it at the change. {@code definition} is the closed-key JSON text ({@code {}} unless RESOLVED);
      * {@code resolution} is RESOLVED, UNRESOLVED, NOT_EXPANDED or CAP_REACHED; {@code objectType} is a closed type word or null.
      */
@@ -408,8 +408,8 @@ public final class PolicyChangeRepository {
     public static final int OBJECT_READ_BATCH = 500;
 
     /**
-     * The object rows of the given revisions (V407), by revision id, ordered by side and object id; a revision with no row is absent
-     * (it was captured before V407, or nothing it changed referenced an object). One read per {@link #OBJECT_READ_BATCH} revisions
+     * The object rows of the given revisions (V409), by revision id, ordered by side and object id; a revision with no row is absent
+     * (it was captured before V409, or nothing it changed referenced an object). One read per {@link #OBJECT_READ_BATCH} revisions
      * over the table's primary key.
      */
     public Map<Long, List<ObjectRow>> objects(Collection<Long> revisions) {

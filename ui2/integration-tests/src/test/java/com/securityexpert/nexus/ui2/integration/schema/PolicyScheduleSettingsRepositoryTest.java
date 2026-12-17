@@ -357,7 +357,7 @@ class PolicyScheduleSettingsRepositoryTest {
             fixture.runFlyway();
             var repository = new PolicyScheduleSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
             repository.write("actor-synthetic", null, null, null, null, 300);
-            String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V407__policy_history_object_definitions.sql"));
+            String script = Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V409__policy_history_object_definitions.sql"));
             try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
                 db.setAutoCommit(false);
                 st.execute(script);

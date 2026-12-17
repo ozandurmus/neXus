@@ -17,14 +17,14 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 /**
- * V407 (contract 2026-12-16 section 10.3): the definitions, at the change, of the objects the changed cells referenced. Changed cells
+ * V409 (contract 2026-12-16 section 10.3): the definitions, at the change, of the objects the changed cells referenced. Changed cells
  * only, both sides, one level of group members ({@code NOT_EXPANDED} beyond), the cap as a setting (default 200, lowered, unreadable),
  * the closed definition keys (a foreign key is refused by the CHECK and a comment or name never reaches a row), UNRESOLVED for an
  * object the snapshot does not carry, the cascade with the history row, the zero-row first capture after the migration of an
  * unchanged policy, and the V403 ledger and V405 columns unchanged. Synthetic ids and 192.0.2.0/24 values only; every time is fixed.
  */
 class PolicyRuleHistoryObjectSchemaTest {
-    private static final String MIGRATION = "V407__policy_history_object_definitions.sql";
+    private static final String MIGRATION = "V409__policy_history_object_definitions.sql";
 
     private static String at(int hour) { return "2026-10-02T" + String.format("%02d", hour) + ":00:00Z"; }
 
@@ -292,7 +292,7 @@ class PolicyRuleHistoryObjectSchemaTest {
             }
             fixture.runFlyway();
             try (var db = fixture.appConnection()) {
-                assertEquals(0, objects(db, "true"), "rows written before V407 have no object rows (slice 1 behaviour)");
+                assertEquals(0, objects(db, "true"), "rows written before V409 have no object rows (slice 1 behaviour)");
                 save(db, 3, rule("r1", refs("a2"), refs()), objects);
                 assertEquals(2, count(db, "policy_rule_history", "true"), "the diffed rule document is unchanged: no spurious row");
                 assertEquals(0, objects(db, "true"), "and no object row");

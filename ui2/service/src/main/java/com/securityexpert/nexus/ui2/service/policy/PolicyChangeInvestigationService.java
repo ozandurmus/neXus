@@ -392,12 +392,12 @@ public class PolicyChangeInvestigationService {
     }
 
     /**
-     * Section 10.3: for each listed revision that has object rows (V407), every reference of a CHANGED cell is resolved from them.
+     * Section 10.3: for each listed revision that has object rows (V409), every reference of a CHANGED cell is resolved from them.
      * A RESOLVED row gives {@code resolution} {@code DEFINITION_AT_CHANGE} and the stored {@code definition} (the closed keys and the
      * object type); an UNRESOLVED row keeps the slice 1 word and says {@code definitionStatus} UNRESOLVED; a CAP_REACHED marker says
      * CAP_REACHED. A Panorama reference that slice 1 already calls UNRESOLVED_AT_CAPTURE (a synthesized address literal, section 7.2)
      * never gets a definition. The row's {@code objectCoverage} counts what was stored and what the cap left out. A revision without
-     * object rows (captured before V407) is left exactly as slice 1 built it.
+     * object rows (captured before V409) is left exactly as slice 1 built it.
      */
     @SuppressWarnings("unchecked")
     private void applyObjectDefinitions(List<Map<String, Object>> listed, Map<String, Long> flagged) {
