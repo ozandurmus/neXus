@@ -58,6 +58,14 @@ public class PolicyHygieneFleetSummary {
         this.haPairs = haPairs;
     }
 
+    /** Shared with the insight count writer (Policy Insights S4 contract section 9, Q6); a private one when nothing else is wired. */
+    private volatile PolicyBackgroundLock backgroundLock = new PolicyBackgroundLock();
+
+    @Autowired(required = false)
+    public void setBackgroundLock(PolicyBackgroundLock lock) {
+        if (lock != null) this.backgroundLock = lock;
+    }
+
     @Autowired(required = false)
     public void setLocalFirewallPolicyService(LocalFirewallPolicyService local) {
         this.coverageSource = local::gatewayCoverage;
@@ -377,7 +385,11 @@ public class PolicyHygieneFleetSummary {
 
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
     public void keepCurrent() {
+        // The background lock first (S4 Q6): with the count writer, background work never holds both analysis slots.
+        var lock = backgroundLock;
+        lock.acquire();
         try { refreshNext(); }
         catch (RuntimeException failed) { LOG.log(System.Logger.Level.WARNING, "[HYGIENE_SUMMARY] pass skipped: {0}", failed.getClass().getSimpleName()); }
+        finally { lock.release(); }
     }
 }

@@ -1,6 +1,6 @@
 # Policy Insights: insight-count history storage contract (step S4)
 
-Status: DRAFT -- DO NOT FREEZE. 2026-12-10. Guides the build lane only; it authorises no migration, route or code.
+Status: SUPERSEDED 2026-12-17 by `POLICY_INSIGHTS_S4_COUNT_STORAGE_CONTRACT_DRAFT_2026_12_16.md` (FROZEN -- PO APPROVED 2026-12-17; question Q1 chose that contract's grain). Historical only: it authorises no migration, route or code. Original status: DRAFT -- DO NOT FREEZE, 2026-12-10.
 
 Date: 2026-12-10. Backlog id `policy_insights_p3__s4_count_storage_contract` (this draft); the build is
 `policy_insights_p3__s4_count_storage_build`, the consumers are `policy_insights_p3__s5_fleet_insights_overview` and

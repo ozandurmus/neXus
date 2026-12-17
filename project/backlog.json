@@ -1009,15 +1009,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_p3__s4_count_storage_build",
-      "category": "engineering",
-      "title": "Policy Insights S4 build: after the contract is FROZEN: migration, writer on a complete collection, read route",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_p3__s5_fleet_insights_overview",
       "category": "engineering",
       "title": "Policy Insights S5: after S4: queue counts per package, sorted, deep link into the package tab",

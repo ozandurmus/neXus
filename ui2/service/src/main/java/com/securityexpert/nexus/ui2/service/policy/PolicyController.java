@@ -72,6 +72,32 @@ public final class PolicyController {
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(withHorizon(policies.insights(s, page, type, grade, days))))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
+    /** The stored insight counts read (Policy Insights S4); absent only where a test builds the controller without it (the route is then 503). */
+    private volatile PolicyInsightCountReader insightCounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setInsightCountReader(PolicyInsightCountReader reader) { this.insightCounts = reader; }
+
+    /**
+     * Policy Insights S4 (count storage contract section 10 "S4 read", FROZEN 2026-12-17): the stored insight counts of one package, newest
+     * collection first, {@code limit} headers (1 to 400, default 50) earlier than {@code before} (an ISO instant) when given. Stored rows
+     * only: no analysis runs and no snapshot document is read on this path.
+     */
+    @GetMapping("/api/v2/policy/policies/{id}/insight-counts")
+    public ResponseEntity<?> insightCounts(@PathVariable String id, @RequestParam(defaultValue = "") String before,
+            @RequestParam(name = "limit", required = false) Integer requestedLimit) {
+        var reader = insightCounts;
+        if (reader == null) return error(HttpStatus.SERVICE_UNAVAILABLE);
+        int limit = requestedLimit == null ? PolicyInsightCountReader.DEFAULT_LIMIT : requestedLimit;
+        if (id == null || id.isBlank() || id.length() > 512 || id.chars().anyMatch(Character::isISOControl)
+                || limit < 1 || limit > PolicyInsightCountReader.MAX_LIMIT) return error(HttpStatus.BAD_REQUEST);
+        java.time.Instant cursor = null;
+        if (!before.isEmpty()) {
+            try { cursor = java.time.Instant.parse(before); } catch (java.time.format.DateTimeParseException invalid) { return error(HttpStatus.BAD_REQUEST); }
+        }
+        return reader.read(id, cursor, limit).<ResponseEntity<?>>map(PolicyController::ok).orElseGet(() -> error(HttpStatus.NOT_FOUND));
+    }
+
     /** Policy Insights: the insight list as a CSV file for the same filters (no paging); the same validation, 400 and 404 as the list. */
     @GetMapping("/api/v2/policy/policies/{id}/insights.csv")
     public ResponseEntity<?> insightsCsv(@PathVariable String id, @RequestParam(defaultValue = "") String type,

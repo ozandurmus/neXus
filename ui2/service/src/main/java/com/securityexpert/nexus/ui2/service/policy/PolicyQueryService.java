@@ -1463,6 +1463,30 @@ public final class PolicyQueryService {
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
             unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene));
     }
+    /**
+     * Policy Insights S4 (count storage contract sections 5 and 6, FROZEN 2026-12-17): the report of one stored collection for the count
+     * writer, evaluated at the instant and ledger day the caller passes (the collection's own time and its UTC date), under the given
+     * unused threshold and expiring horizon. Computed outside the interactive caches (a background pass must not evict what an operator
+     * is looking at); each pass takes one analysis slot at a time, so a background caller never holds both. Reads no clock.
+     */
+    PolicyInsights.Report countReport(PolicySnapshot snapshot, int days, int expiringHorizonDays, java.time.Instant at, java.time.LocalDate ledgerDay) {
+        var horizon = java.time.Duration.ofDays(expiringHorizonDays);
+        var override = hygieneComputer;
+        PolicyHygiene.Result hygiene = slot(() -> override != null ? override.compute(snapshot, days, at) : compute(snapshot, days, at, horizon));
+        PolicyUnionCover.Result union = slot(() -> PolicyUnionCover.analyze(snapshot, hygiene));
+        PolicyPartialShadow.Result partial = slot(() -> PolicyPartialShadow.analyze(snapshot, hygiene, union));
+        PolicyMerge.Result merge = slot(() -> PolicyMerge.analyze(snapshot));
+        PolicyReorder.Result reorder = slot(() -> PolicyReorder.analyze(snapshot, partial));
+        return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge, reorder,
+            unusedMembers(snapshot, ledgerDay), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene, ledgerDay));
+    }
+    /** One CPU-bound pass in one analysis slot. */
+    private <T> T slot(java.util.function.Supplier<T> pass) {
+        hygieneSlots.acquireUninterruptibly();
+        try { return pass.get(); } finally { hygieneSlots.release(); }
+    }
+    /** Free analysis slots now (the contention test of the count writer). */
+    int freeAnalysisSlots() { return hygieneSlots.availablePermits(); }
     /** Test seam: the read of V120 disabled-since evidence and V208 actor attribution for I8 rules. */
     volatile java.util.function.Function<PolicySnapshot, Map<String, PolicyInsights.DisabledFact>> disabledRulesReader = this::disabledRules;
     private Map<String, PolicyInsights.DisabledFact> disabledRules(PolicySnapshot snapshot) {
@@ -1473,9 +1497,12 @@ public final class PolicyQueryService {
      * ledger (unit tests that set none) there are none; an unreadable ledger is reported by the Insights package, not hidden.
      */
     private PolicyInsightsUnusedMemberFacts.Result unusedMembers(PolicySnapshot snapshot) {
+        return unusedMembers(snapshot, java.time.LocalDate.now(ledgerClock));
+    }
+    private PolicyInsightsUnusedMemberFacts.Result unusedMembers(PolicySnapshot snapshot, java.time.LocalDate day) {
         var reads = ledger;
         if (reads == null) return PolicyInsightsUnusedMemberFacts.Result.NONE;
-        return PolicyInsightsUnusedMemberFacts.build(snapshot, PolicyInsightsUnusedMemberFacts.Ledger.of(reads), ledgerRuleKeys, java.time.LocalDate.now(ledgerClock));
+        return PolicyInsightsUnusedMemberFacts.build(snapshot, PolicyInsightsUnusedMemberFacts.Ledger.of(reads), ledgerRuleKeys, day);
     }
     /**
      * The I14 inputs of one snapshot from the usage ledger's observed value sets (read only; {@link PolicyInsightsObservedNarrowerFacts}):
@@ -1483,6 +1510,9 @@ public final class PolicyQueryService {
      * there are none; an unreadable ledger is reported by the Insights package, not hidden. The day is the ledger day clock.
      */
     private PolicyInsightsObservedNarrowerFacts.Result observedNarrower(PolicySnapshot snapshot, PolicyHygiene.Result hygiene) {
+        return observedNarrower(snapshot, hygiene, java.time.LocalDate.now(ledgerClock));
+    }
+    private PolicyInsightsObservedNarrowerFacts.Result observedNarrower(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, java.time.LocalDate day) {
         var reads = ledger;
         if (reads == null) return PolicyInsightsObservedNarrowerFacts.Result.NONE;
         Set<String> high = new HashSet<>();
@@ -1494,7 +1524,7 @@ public final class PolicyQueryService {
             }
         }
         return PolicyInsightsObservedNarrowerFacts.build(snapshot, high, PolicyInsightsObservedNarrowerFacts.Ledger.of(reads), valueSetSealers,
-            ledgerRuleKeys, java.time.LocalDate.now(ledgerClock), minValueSetDays.getAsInt());
+            ledgerRuleKeys, day, minValueSetDays.getAsInt());
     }
     /** The minimum covered days I14 needs: the operator setting of the usage ledger (default 30), read at each evaluation. */
     private volatile java.util.function.IntSupplier minValueSetDays = () -> LedgerEvidenceThresholds.DEFAULT_MIN_VALUE_SET_DAYS;
