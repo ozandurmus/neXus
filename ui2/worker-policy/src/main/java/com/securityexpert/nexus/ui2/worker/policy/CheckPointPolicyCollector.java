@@ -155,6 +155,11 @@ public final class CheckPointPolicyCollector {
 
     GateRegistryPort gates() { return gates; }
 
+    /** Show-hits (gate 3) runs only on Mode.FULL refreshes; daytime Mode.CHANGED_ONLY runs always use gate 1. */
+    boolean collectHits(PolicyCollectionRepository.Request request) {
+        return request.mode() == PolicyCollectionRepository.Mode.FULL && PolicyHitGates.enabled(gates, true);
+    }
+
     long cleanupTimeoutSeconds() { return readTimeout.toSeconds() + 150; }
 
     static int configuredMaxSessions() {
@@ -283,9 +288,9 @@ public final class CheckPointPolicyCollector {
                     long checkpointInterval = CpPolicyParallelCollection.configuredCheckpointInterval().toNanos();
                     long[] lastCheckpoint = {nanoTime.getAsLong() - checkpointInterval};
                     NameContext names = NameContext.of(domainName, policy, packages);
-                    List<JsonNode> access = access(session, domainName, policy.path("access-layers"), deadline, lease, failures,
+                    List<JsonNode> access = access(session, domainName, policy.path("access-layers"), collectHits(request), deadline, lease, failures,
                         completed -> {
-                            var checkpoint = snapshot(metadata, completed, List.of(), failures, lookup(inventory, container));
+                            var checkpoint = reuse.retainPreviousHitCounts(snapshot(metadata, completed, List.of(), failures, lookup(inventory, container)));
                             // Validate each layer even when its checkpoint write is throttled.
                             if (nanoTime.getAsLong() - lastCheckpoint[0] < checkpointInterval) return;
                             checkPublication(deadline, lease);
@@ -305,10 +310,10 @@ public final class CheckPointPolicyCollector {
                         if (byUid.rules() != null) nat = byUid.rules(); else failures.add(byUid.failure());
                     }
                     PolicySnapshot snapshot;
-                    try { snapshot = snapshot(metadata, access, nat, failures, lookup(inventory, container)); }
+                    try { snapshot = reuse.retainPreviousHitCounts(snapshot(metadata, access, nat, failures, lookup(inventory, container))); }
                     catch (IllegalArgumentException invalid) {
                         failures.add(new CollectionFailure(natRef, PolicyCollectionTrace.reason(invalid), "NAT", 0));
-                        snapshot = snapshot(metadata, access, List.of(), failures, lookup(inventory, container));
+                        snapshot = reuse.retainPreviousHitCounts(snapshot(metadata, access, List.of(), failures, lookup(inventory, container)));
                     }
                     checkPublication(deadline, lease);
                     domainPublish.accept(snapshot);
@@ -642,7 +647,7 @@ public final class CheckPointPolicyCollector {
         }
     }
 
-    private List<JsonNode> access(TransportSession session, String domain, JsonNode roots, long deadline, BooleanSupplier lease,
+    private List<JsonNode> access(TransportSession session, String domain, JsonNode roots, boolean hits, long deadline, BooleanSupplier lease,
             List<CollectionFailure> failures, Consumer<List<JsonNode>> publish, NameContext names) {
         Map<String, JsonNode> pending = new LinkedHashMap<>();
         for (JsonNode root : roots) {
@@ -669,7 +674,6 @@ public final class CheckPointPolicyCollector {
                     throw annotateRulebaseReject("LAYER_CAP", 0, false, -1);
                 }
                 final int previousRules = rules[0];
-                boolean hits = PolicyHitGates.enabled(gates, true);
                 IntConsumer progress = count -> {
                     rules[0] = previousRules + count;
                     PolicyCollectionTrace.layer(fetched.size(), fetched.size() + pending.size(), rules[0]);
@@ -680,8 +684,10 @@ public final class CheckPointPolicyCollector {
                         + (hits ? " show-hits true" : ""), hits ? 3 : 1, deadline, lease, progress, uid, domainType, restarts);
                 } catch (RuntimeException unsupportedHits) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unsupportedHits);
-                    if (!hits || PolicyCollectionTrace.fatal(unsupportedHits) || totalChanged(unsupportedHits)) throw unsupportedHits;
+                    if (!hits || PolicyCollectionTrace.fatal(unsupportedHits)) throw unsupportedHits;
                     if (nameNotUnique(unsupportedHits) != null) names.diagnose("access-hits", unsupportedHits);
+                    rules[0] = previousRules;
+                    restarts[0] = 0;
                     layer = pages(session, offset -> MgmtCliCommands.showAccessRulebase(domain, uid, name, offset), 1, deadline, lease, progress, uid, domainType, restarts);
                 }
                 for (JsonNode page : layer)

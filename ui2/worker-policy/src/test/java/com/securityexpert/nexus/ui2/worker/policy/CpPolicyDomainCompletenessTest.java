@@ -135,19 +135,23 @@ class CpPolicyDomainCompletenessTest {
             List<PolicySnapshot> snapshots;
             try (var scope = JobTranscriptScope.open(transcript)) { snapshots = collector.collect(run, leased, () -> true); }
             String label = "sessions=" + sessions + " hits=" + hits;
-            assertEquals(1 + CheckPointPolicyCollector.MAX_LAYER_RESTARTS, passes.get(), label);
+            int perGatePasses = 1 + CheckPointPolicyCollector.MAX_LAYER_RESTARTS;
+            // PO 2026-12-17 (A2): exhausting MAX_LAYER_RESTARTS on gate 3 (show-hits) falls back to gate 1 with fresh restarts = 0.
+            assertEquals(hits ? 2 * perGatePasses : perGatePasses, passes.get(), label);
             var failures = snapshots.get(0).failures();
             assertEquals(1, failures.size(), label + " " + failures);
             assertEquals("Layer", failures.get(0).layerName());
             assertTrue(failures.get(0).reason().endsWith(": INVALID_OR_INCOMPLETE_RESPONSE"), label);
+            assertFalse(failures.get(0).reason().contains("show-hits true"), label);
             assertFalse(PolicySnapshot.unknownPart(failures.get(0)));
             String notes = transcript(transcript);
             assertTrue(notes.contains("[CP_LAYER_RESTART] reason=TOTAL_CHANGED attempt=1"), label);
             assertTrue(notes.contains("[CP_LAYER_RESTART] reason=TOTAL_CHANGED attempt=2"), label);
             assertFalse(notes.contains("attempt=3"), label);
-            // An exhausted restart budget is not a reason to retry without hits.
-            verify(transport, never()).execInteractive(any(), argThat(spec -> hits && spec.command().contains("show-access-rulebase")
-                && !spec.command().endsWith("show-hits true")), any());
+            if (hits) {
+                verify(transport, atLeastOnce()).execInteractive(any(), argThat(spec -> spec.command().contains("show-access-rulebase")
+                    && !spec.command().endsWith("show-hits true")), any());
+            }
             verify(repository, never()).saveDomain(eq(leased), anyString(), anyString(), eq(true), nullable(String.class), anyString(), anyInt(), nullable(String.class), anyString());
         }
     }

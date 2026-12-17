@@ -20,7 +20,8 @@ public class PolicyCollectionRepository {
     /**
      * Mode of the automatic policy job queued after a finished discovery; the one rule the worker's executor applies and
      * the Changes screen reports. The scheduled refresh reads Palo Alto fully every window. For Check Point it reads fully
-     * in the 00:00 window (hit counts refreshed once a day) and changed-only in the others. Any other discovery
+     * in the 00:00 window (the only run that issues show-hits, refreshing hit counts once a day) and changed-only without
+     * show-hits in the others. Any other discovery
      * (not requested by the scheduled refresh) queues the throttled CHANGED_ONLY request. {@code started} is the
      * discovery's start (explicit, never read from a clock here).
      */
@@ -669,6 +670,10 @@ public class PolicyCollectionRepository {
     /** The stored snapshot's rule count and completeness (see {@link PolicySnapshotRepository#ruleFacts}). */
     public Optional<PolicySnapshotRepository.RuleFacts> ruleFacts(String policyId) {
         return new PolicySnapshotRepository(tx).ruleFacts(policyId);
+    }
+    /** The stored snapshot JSON for one policy id, or empty when none is stored. */
+    public Optional<String> storedSnapshot(String policyId) {
+        return new PolicySnapshotRepository(tx).find(policyId);
     }
     /**
      * The change state this job recorded for one container (policy_revision: CHANGED, UNCHANGED or UNKNOWN against the

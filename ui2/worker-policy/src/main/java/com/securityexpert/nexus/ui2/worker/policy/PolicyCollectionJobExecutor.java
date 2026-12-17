@@ -43,8 +43,9 @@ public final class PolicyCollectionJobExecutor {
 
     /**
      * Mode of the automatic job queued after a finished discovery. The scheduled refresh reads Palo Alto fully every
-     * window. For Check Point it reads fully in the 00:00 window (hit counts refreshed once a day) and changed-only at
-     * 06/12/18; which domains may then be reused is the collector's changed-only setting. Any other discovery queues
+     * window. For Check Point it reads fully in the 00:00 window (the only run that issues show-hits, refreshing hit counts
+     * once a day) and changed-only without show-hits at 06/12/18; which domains may then be reused is the collector's
+     * changed-only setting. Any other discovery queues
      * the throttled CHANGED_ONLY request, as before.
      */
     static PolicyCollectionRepository.Mode automaticMode(DiscoveryRun run, java.time.Instant now) {

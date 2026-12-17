@@ -168,13 +168,32 @@ class CpRulebasePageRejectionTelemetryTest {
 
     @ParameterizedTest
     @ValueSource(ints = {1, 4})
-    void totalChangedAtOffset600WithShowHitsPreservesShowHitsInFailureWhileOtherRejectsFallbackToGate1(int sessions) {
-        // 1. Exhausting MAX_LAYER_RESTARTS (3 passes) on TOTAL_CHANGED at offset=600 keeps show-hits true in the failure reason.
+    void totalChangedAtOffset600WithShowHitsFallsBackToGate1AndFailsOnlyIfGate1AlsoExhaustsRestarts(int sessions) {
+        // 1a. Exhausting MAX_LAYER_RESTARTS (3 passes) on TOTAL_CHANGED at offset=600 on gate 3 falls back to gate 1 and completes!
+        var cpGate3OnlyChanged = collector(sessions, true, command -> {
+            if (!command.contains("show-access-rulebase")) return baseAnswer(command, false);
+            int off = offset(command);
+            boolean hits = command.endsWith(" show-hits true");
+            int reportedTotal = (hits && off == 600) ? 751 : 750;
+            return ok(rulebasePage(LAYER_UID, off, Math.min(off + 100, 750), reportedTotal, hits));
+        });
+        try (var trace = new PolicyCollectionTrace("run-1", (s, t) -> {})) {
+            var snapshots = cpGate3OnlyChanged.collect(run, plainRequest, () -> true);
+            assertEquals(1, snapshots.size());
+            assertTrue(snapshots.get(0).failures().isEmpty(), () -> "failures=" + snapshots.get(0).failures());
+            assertEquals(750, snapshots.get(0).ruleCount());
+            assertTrue(snapshots.get(0).sections().stream().flatMap(s -> s.rules().stream()).allMatch(r -> r.hitCounts() == null));
+            var key = new PolicyCollectionTrace.RulebaseReject("TOTAL_CHANGED", "0", false, "4K_64K");
+            assertEquals(3, trace.rejects().get(key), () -> "rejects=" + trace.rejects());
+        }
+
+        // 1b. If TOTAL_CHANGED persists across all 3 gate-3 passes AND all 3 gate-1 fallback passes, unit fails on gate 1.
         var cpTotalChanged = collector(sessions, true, command -> {
             if (!command.contains("show-access-rulebase")) return baseAnswer(command, false);
             int off = offset(command);
+            boolean hits = command.endsWith(" show-hits true");
             int reportedTotal = off == 600 ? 751 : 750;
-            return ok(rulebasePage(LAYER_UID, off, Math.min(off + 100, 750), reportedTotal, true));
+            return ok(rulebasePage(LAYER_UID, off, Math.min(off + 100, 750), reportedTotal, hits));
         });
         try (var trace = new PolicyCollectionTrace("run-1", (s, t) -> {})) {
             var snapshots = cpTotalChanged.collect(run, plainRequest, () -> true);
@@ -182,13 +201,12 @@ class CpRulebasePageRejectionTelemetryTest {
             var failures = snapshots.get(0).failures();
             assertEquals(1, failures.size());
             String reason = failures.get(0).reason();
-            assertTrue(reason.contains("show-hits true offset=600 limit=100 layerDomainType=domain"), reason);
+            assertFalse(reason.contains("show-hits true"), "TOTAL_CHANGED on gate 3 must fall back to gate 1: " + reason);
+            assertTrue(reason.contains("offset=600 limit=100 layerDomainType=domain"), reason);
             assertTrue(reason.contains("check=TOTAL_CHANGED exit=0 eof=false size=4K_64K target="), reason);
             assertTrue(reason.endsWith(": INVALID_OR_INCOMPLETE_RESPONSE"), reason);
-            verify(transport, never()).execInteractive(any(),
-                argThat(spec -> spec.command().contains("show-access-rulebase") && !spec.command().endsWith(" show-hits true")), any());
             var key = new PolicyCollectionTrace.RulebaseReject("TOTAL_CHANGED", "0", false, "4K_64K");
-            assertEquals(3, trace.rejects().get(key), () -> "rejects=" + trace.rejects());
+            assertEquals(6, trace.rejects().get(key), () -> "rejects=" + trace.rejects());
         }
 
         // 2. A single TOTAL_CHANGED recovers via restart from offset=0, yet still leaves a telemetry count of 1.
@@ -367,10 +385,11 @@ class CpRulebasePageRejectionTelemetryTest {
 
         var cp = collector(4, true, command -> {
             if (!command.contains("show-access-rulebase")) return baseAnswer(command, true);
-            if (command.contains("'" + SIBLING_UID + "'")) return ok(rulebasePage(SIBLING_UID, 0, 10, 10, true));
+            boolean hits = command.endsWith(" show-hits true");
+            if (command.contains("'" + SIBLING_UID + "'")) return ok(rulebasePage(SIBLING_UID, 0, 10, 10, hits));
             int off = offset(command);
             int reportedTotal = off == 600 ? 751 : 750;
-            return ok(rulebasePage(LAYER_UID, off, Math.min(off + 100, 750), reportedTotal, true));
+            return ok(rulebasePage(LAYER_UID, off, Math.min(off + 100, 750), reportedTotal, hits));
         });
 
         when(runs.findRun("run-1")).thenReturn(Optional.of(run));
@@ -392,16 +411,17 @@ class CpRulebasePageRejectionTelemetryTest {
         verify(repository).publishWithWarnings(eq("job-1"), eq(1L), anyList(), anyString(), reasonCaptor.capture());
         String terminalReason = reasonCaptor.getValue();
         assertTrue(terminalReason.startsWith("PARTIAL_SNAPSHOT "), terminalReason);
-        assertTrue(terminalReason.contains("show-hits true offset=600 limit=100 layerDomainType=domain "
+        assertFalse(terminalReason.contains("show-hits true"), terminalReason);
+        assertTrue(terminalReason.contains("offset=600 limit=100 layerDomainType=domain "
             + "check=TOTAL_CHANGED exit=0 eof=false size=4K_64K target="), terminalReason);
         assertTrue(terminalReason.endsWith(": INVALID_OR_INCOMPLETE_RESPONSE"), terminalReason);
 
         // UI unitFailureCodes contract row (step_index = -1) stays unchanged.
         verify(attempts).insertPreContact(eq("job-1"), eq(1L), eq(-1),
             eq("POLICY_PROGRESS_GAP_INVALID_OR_INCOMPLETE_RESPONSE"), eq("read"), eq(1));
-        // Sanitized rejection telemetry row (step_index = -20_000) names check, exit, eof, size bucket, and count.
+        // Sanitized rejection telemetry row (step_index = -20_000) names check, exit, eof, size bucket, and count (3 gate-3 + 3 gate-1).
         verify(attempts).insertPreContact(eq("job-1"), eq(1L), eq(PolicyCollectionJobExecutor.REJECT_RECORD_STEP),
-            eq("POLICY_CP_REJECT_TOTAL_CHANGED_EXIT_0_EOF_FALSE_SIZE_4K_64K_COUNT_3"), eq("read"), eq(1));
+            eq("POLICY_CP_REJECT_TOTAL_CHANGED_EXIT_0_EOF_FALSE_SIZE_4K_64K_COUNT_6"), eq("read"), eq(1));
 
         // Masking & raw-evidence law: no domain, package, layer, rule, or IP string appears in persisted step names or terminal_reason.
         var stepNames = ArgumentCaptor.forClass(String.class);
