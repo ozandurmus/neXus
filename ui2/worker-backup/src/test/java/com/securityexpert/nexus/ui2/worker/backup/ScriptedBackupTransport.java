@@ -34,6 +34,7 @@ final class ScriptedBackupTransport implements DeviceTransport {
     final Map<String, Integer> execExitStatus = new HashMap<>();
     final List<String> statusSequence = new ArrayList<>();
     final List<String> commandsIssued = new ArrayList<>();
+    final List<String> fetchedPaths = new ArrayList<>();
     int statusCallCount;
     String fetchedContent = "archive-bytes";
     boolean fetchFails;
@@ -96,6 +97,7 @@ final class ScriptedBackupTransport implements DeviceTransport {
     public FetchStreamResult fetchStreaming(TransportSession session, FetchSpec spec, Duration timeout,
             OutputStream sink) {
         fetchCount++;
+        fetchedPaths.add(spec.remotePath());
         if (fetchFails) {
             return new FetchStreamResult.Failed("scripted fetch failure");
         }

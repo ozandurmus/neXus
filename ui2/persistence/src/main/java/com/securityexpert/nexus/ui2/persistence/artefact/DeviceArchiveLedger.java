@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.persistence.artefact;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * V45: the archive names a Check Point backup run created on the device and
@@ -15,4 +16,9 @@ public interface DeviceArchiveLedger {
 
     /** Names recorded for the device whose delete never succeeded. */
     List<String> pendingFor(String deviceId);
+
+    /** Most recently deleted archive basename recorded for this device, if any. */
+    default Optional<String> lastDeletedFor(String deviceId) {
+        return Optional.empty();
+    }
 }

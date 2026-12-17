@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.persistence.artefact;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
@@ -31,6 +32,14 @@ public final class JooqDeviceArchiveLedger implements DeviceArchiveLedger {
     public List<String> pendingFor(String deviceId) {
         return transactionBoundary.inTransaction(dsl -> dsl.fetch(
                 "select archive_name from cp_device_archive where device_id = {0} and deleted_at is null order by created_at",
+                deviceId).map(row -> row.get("archive_name", String.class)));
+    }
+
+    @Override
+    public Optional<String> lastDeletedFor(String deviceId) {
+        return transactionBoundary.inTransaction(dsl -> dsl.fetchOptional(
+                "select archive_name from cp_device_archive where device_id = {0} and deleted_at is not null "
+                        + "order by deleted_at desc, created_at desc limit 1",
                 deviceId).map(row -> row.get("archive_name", String.class)));
     }
 }
