@@ -478,6 +478,33 @@ already pass. In the package Insights tab a collapsed section "Trend over collec
 headers (several threshold sets) straddle the page cut, the header(s) beyond the cut are not shown on the next page; the point of that
 collection is still its newest listed header. Fixing this needs a repository change (S5 owns the repository in this batch).
 
+## 16. S5 build record (2026-12-17, lane `q-20261217-2221-G2609-D33-p1-pi-s5-fleet-insights-overview`)
+
+**What was built** (backlog `policy_insights_p3__s5_fleet_insights_overview`; no migration, device command, gate row or setting). Section 10 "S5 -- fleet
+overview" steps 1-7 as written:
+
+- **Route** `GET /api/v2/policy/insight-fleet` (`POLICY_READ`, `PolicyRoutes`; `replay_viewer` masked through `PolicyPrivacy`). Query: `queue` (one
+  of `expired`, `disabled`, `shadowed`, `unused`, `broad`, `reorder`; default `expired`; anything else is 400), `page` (from 0), `pageSize` (default
+  50; a larger value reads as the cap 200; below 1 is 400). CLI: `policy-insight-fleet [queue] [page] [pageSize]` prints the server projection.
+- **Read** `PolicyInsightFleetReader` (holds no `PolicyQueryService`; the thresholds come through the same `Settings` seam as the S4 read) over five
+  statements in `PolicyInsightCountRepository`, however many packages exist: the package list (`policy_snapshot` `policy_id`, `collected_at` and
+  `metadata` only), the newest header per package (`DISTINCT ON`), the newest COUNTED header per package, the count rows of those headers in one
+  query, and the stored packages of other vendors per vendor word. The Java card function (`PolicyInsightCounts.cards`) turns rows into queue counts.
+- **Status words** (constants of `PolicyInsightCountReader`): `CURRENT` (the newest header is COUNTED and is of the package's current collection),
+  `OLDER_COLLECTION` (it is COUNTED but older), `LAST_COLLECTION_INCOMPLETE` / `COUNT_FAILED` (the newest header is NOT_COUNTED with that reason; the
+  numbers of the newest COUNTED header, if any, are still shown, labelled by their own collection time), `NOT_COUNTED_YET` (no header). Vendors the counts
+  do not cover are listed per vendor word as `NOT_COVERED` (`notCovered`), never as rows or zeros.
+- **Order**: the requested queue's count descending; a null card or a package with no counted header after every counted one (never as zero); ties by
+  `policy_id`. A null count carries a closed `unknownReason` (`NOT_COUNTED_YET`, `COLLECTION_INCOMPLETE`, `ENGINE_FAILED`, `NOT_EVALUABLE_FOR_PACKAGE`,
+  `NO_COUNTER_RETURNED`). Every row carries `snapshotCollectedAt` (the collection its numbers are of) and `collectedAt` (the package's current one); the
+  screen prints the age of the evidence, never of the request. No fleet or container sum exists (Q10).
+- **Masking**: new allowlist keys `insightFleetNote` (the fixed note) and `unknownReason` (closed words); package, container and source names reach the
+  replay viewer only through `policyName`, `containerName` and `sourceName` pseudonyms.
+- **UI**: `PolicyInsightFleetOverview.tsx`, mounted by `PolicyHygieneFleet` under the KPI row: queue selector, paged table (page size 50, "+N more"),
+  status chip with a sentence for every status but `CURRENT`, one count per card linked with `insightsLink(policyId, { queue })`, "as of collection,
+  <age>" per row, and the not-covered sentence linking to the fleet hygiene table (`#policy-hygiene-by-container`). The types and the fetch are in
+  `ui2/frontend/src/modules/policy/api.ts`, which `auth/adminApi.ts` re-exports (that file's own header says new calls belong to the module client).
+
 **Acceptance rows** (automated on HOST-A; real-environment acceptance stays `PLANNED`):
 
 | Row | Test | Status |
@@ -488,3 +515,16 @@ collection is still its newest listed header. Fixing this needs a repository cha
 | S6-4 the answer carries `trend`, the read still holds no analysis, aiview passes exactly the trend keys | `PolicyInsightTrendReaderTest`; `AiviewMaskingLeakAuditTest` (`KNOWN_LEAKS` unchanged) | AUTOMATED |
 | S6-5 screen: gap and break drawn with reasons, UNKNOWN never 0, "+N earlier", empty and NOT_COUNTED_YET words, ages with a pinned clock | `PolicyInsightTrend.test.tsx` | AUTOMATED |
 | S6-6 the trend of one Check Point package and one Palo Alto device group over real collections read by the aiview persona (counts only) | Real environment, after the writer has counted several collections | PLANNED |
+
+| S4-14 (fleet half) | `PolicyInsightFleetPostgresTest.s4_14_fleetHalf_*` (1,000 packages: five statements, constant over queue, page and size; only the stored tables, never the document column; the query service ran no statement); `PolicyInsightFleetReaderTest.s5_theReadHoldsNoQueryService*`, `s5_theReadTakesAConstantNumberOfStatements*` | AUTOMATED |
+| Order, null-last, tie-break | `PolicyInsightFleetReaderTest.s5_order*`, `PolicyInsightFleetPostgresTest.s5_theStatusWordsAndTheOrderOverTheRealTables` | AUTOMATED |
+| Status words, older / failed / incomplete labelled by their collection time | `PolicyInsightFleetReaderTest.s5_statusWords*`, `s5_aNullCard*`; vitest `PolicyInsightFleetOverview` | AUTOMATED |
+| NOT_COVERED, no sum, page cap 200 | `PolicyInsightFleetReaderTest.s5_otherVendors*`, `s5_noFleetOrContainerSum*`, `s5_pageSizeIsCappedAt200*` | AUTOMATED |
+| Masking (S4-15 shape) | `PolicyInsightFleetReaderTest.s5_theAiviewProjection*`, `PolicyInsightFleetPostgresTest.s5_theMaskedProjection*`; `AiviewMaskingLeakAuditTest` and `AiviewRawVersusMaskedSweepTest` enumerate the route (`KNOWN_LEAKS` unchanged) | AUTOMATED |
+| CLI parity | `PolicyCliParityTest` | AUTOMATED |
+| Route authorization | the policy and decision-table goldens (GET and HEAD rows of the new route) | AUTOMATED |
+| No device (S4-18) | `PolicyInsightCountsNoDeviceAccessFenceTest` lists `PolicyInsightFleetReader` | AUTOMATED |
+| Real-environment | the aiview persona compares, counts only, the fleet overview's counts for one Check Point and one Palo Alto package with their package tabs (`MATCH` / `MISMATCH`) | PLANNED |
+
+**Not served by the stored grain** (carried from U4): the Disabled card's "observed 90 days or more" split is not derivable from stored counts (no I8
+sub-kind, Q11), so the overview shows the Disabled count only.

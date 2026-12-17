@@ -203,7 +203,7 @@ public final class PolicyPrivacy {
         if (key.equals("trendNote")) return PolicyInsightTrend.NOTE.equals(text) ? text : "Withheld in AIView";
         if (key.equals("breakReason")) return PolicyInsightTrend.BREAK_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("startReason")) return PolicyInsightTrend.START_REASONS.contains(text) ? text : "UNKNOWN";
-        if (key.equals("unknownReason")) return PolicyInsightTrend.UNKNOWN_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("unknownReason")) return PolicyInsightTrend.UNKNOWN_REASONS.contains(text) || PolicyInsightFleetReader.UNKNOWN_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("startsAt") || key.equals("endsAt")) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
@@ -227,6 +227,9 @@ public final class PolicyPrivacy {
         if (key.equals("countScope")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.SCOPES.contains(text) ? text : "UNKNOWN";
         if (key.equals("countStatus")) return PolicyInsightCountReader.STATUSES.contains(text) ? text : "UNKNOWN";
         if (key.equals("insightCountsNote")) return PolicyInsightCountReader.NOTE.equals(text) ? text : "Withheld in AIView";
+        // Fleet overview of stored counts (PolicyInsightFleetReader, S5): the fixed note and the closed reason a count is UNKNOWN. Package, container
+        // and source names reach the aiview role only through the policy, domain and device pseudonyms above (policyName, containerName, sourceName).
+        if (key.equals("insightFleetNote")) return PolicyInsightFleetReader.NOTE.equals(text) ? text : "Withheld in AIView";
         if (key.equals("nextBefore")) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }

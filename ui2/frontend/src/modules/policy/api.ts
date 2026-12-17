@@ -539,6 +539,35 @@ export interface PolicyHygieneSummary extends PolicyHygieneRuleCounts { containe
 
 export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2/policy/hygiene-summary", "GET");
 
+/** One queue card of one package in the fleet overview: a stored count, or null (UNKNOWN) with its closed reason; never a zero for a count nobody made. */
+export interface PolicyInsightFleetCard {
+  findingQueue: string; count: number | null; notEvaluableCount: number | null;
+  /** Why `count` is null: NOT_COUNTED_YET, COLLECTION_INCOMPLETE, ENGINE_FAILED, NOT_EVALUABLE_FOR_PACKAGE or NO_COUNTER_RETURNED (a word this build does not know is shown as the word). */
+  unknownReason: string | null;
+}
+/** One package of the fleet overview (Policy Insights S5): opaque ids, the three display names (pseudonyms for the replay viewer), the status word and the evidence times. */
+export interface PolicyInsightFleetPackage {
+  policyId: string; policyName: string | null; vendor: string | null; sourceId: string | null; sourceName: string | null; containerId: string | null; containerName: string | null;
+  /** CURRENT, OLDER_COLLECTION, LAST_COLLECTION_INCOMPLETE, COUNT_FAILED or NOT_COUNTED_YET (a word this build does not know is shown as the word). */
+  countStatus: string;
+  unknownReason: string | null;
+  /** The package's current collection time. */
+  collectedAt: string | null;
+  /** The collection time the numbers belong to; null when no collection of the package is counted. */
+  snapshotCollectedAt: string | null;
+  cards: PolicyInsightFleetCard[];
+}
+/** A vendor the stored counts do not cover: listed with its number of stored packages, never as zeros. */
+export interface PolicyInsightFleetNotCovered { vendor: string; packages: number; countStatus: string }
+export interface PolicyInsightFleet {
+  insightFleetNote: string; findingQueue: string; page: number; pageSize: number; total: number; listed: number; moreCount: number;
+  unusedDays?: number; expiringHorizonDays?: number; statusCounts?: Record<string, number>;
+  packages: PolicyInsightFleetPackage[]; notCovered: PolicyInsightFleetNotCovered[];
+}
+/** The stored insight counts of every Check Point and Palo Alto package, ranked by one queue's count (read-only; no analysis runs on the server). */
+export const getPolicyInsightFleet = (queue: string, page = 0, pageSize = 50) =>
+  call<PolicyInsightFleet>(`/api/v2/policy/insight-fleet?queue=${encodeURIComponent(queue)}&page=${page}&pageSize=${pageSize}`, "GET");
+
 /** Outcome of comparing the two members' policy content in one context; a word this build does not know is shown as the word. */
 export type PolicyHaOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN" | (string & {});
 

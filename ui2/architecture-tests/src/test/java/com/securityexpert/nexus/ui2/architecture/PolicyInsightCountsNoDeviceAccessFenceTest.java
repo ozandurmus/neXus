@@ -21,9 +21,9 @@ import org.junit.jupiter.api.Test;
  */
 class PolicyInsightCountsNoDeviceAccessFenceTest {
 
-    /** The feature's classes: the repository, the counting logic, the writer tick, the read and the shared background lock. */
+    /** The feature's classes: the repository, the counting logic, the writer tick, the reads (one package, the fleet) and the shared background lock. */
     private static final Set<String> FEATURE = Set.of("PolicyInsightCountRepository", "PolicyInsightCounts", "PolicyInsightCountWriter",
-        "PolicyInsightCountReader", "PolicyBackgroundLock");
+        "PolicyInsightCountReader", "PolicyInsightFleetReader", "PolicyBackgroundLock");
 
     private static final List<String> FORBIDDEN_PACKAGES = List.of("com.securityexpert.nexus.ui2.worker.", "com.securityexpert.nexus.ui2.jobs.",
         "com.securityexpert.nexus.ui2.capability.", "com.securityexpert.nexus.ui2.scheduler.", "java.net.", "javax.net.", "java.nio.channels.",
