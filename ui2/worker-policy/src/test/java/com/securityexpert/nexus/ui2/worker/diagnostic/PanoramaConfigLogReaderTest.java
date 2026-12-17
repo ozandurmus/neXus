@@ -356,6 +356,70 @@ class PanoramaConfigLogReaderTest {
         }
     }
 
+    // ---- root cause of 2026-12-17 (design section 15): path is the CLI form, the XPath form is in full-path ---------------
+
+    /** A synthetic entry shaped like the vendor's: {@code path} in the space-separated CLI form, {@code full-path} optional. */
+    private static String vendorEntry(String time, String seqno, String path, String fullPath) {
+        return "<entry logid=\"7000000000000000002\"><receive_time>" + time + "</receive_time><seqno>" + seqno + "</seqno>"
+                + "<admin>synthetic-admin</admin><cmd>edit</cmd><client>Web</client><result>Succeeded</result><path>" + path + "</path>"
+                + (fullPath == null ? "" : "<full-path>" + fullPath + "</full-path>") + "</entry>";
+    }
+
+    @Test void everyRealPathClassGivesTheReferenceTheHistorySideComputesAndAnUnreadableOneGivesNone() {
+        record Case(String path, String fullPath, String scope, String section, String rule) {}
+        List<Case> cases = List.of(
+                // CLI form only: the device-group rule entry, two spaces before a name as the vendor writes it.
+                new Case(" device-group  DG-ALPHA pre-rulebase security rules  Rule-1", null, "DG-ALPHA", "Pre rules", "Rule-1"),
+                // CLI form only, a field of the rule (post-rulebase), one space.
+                new Case("device-group DG-ALPHA post-rulebase security rules Rule-1 source", null, "DG-ALPHA", "Post rules", "Rule-1"),
+                new Case("device-group  DG-ALPHA pre-rulebase nat rules  Rule-1 destination-translation", null, "DG-ALPHA", "Pre NAT rules", "Rule-1"),
+                // CLI form only, Shared.
+                new Case(" shared post-rulebase nat rules  Rule-1", null, "Shared", "Post NAT rules", "Rule-1"),
+                new Case("shared  pre-rulebase  security  rules  Rule-1  action", null, "Shared", "Pre rules", "Rule-1"),
+                // CLI form with quoted names holding white space.
+                new Case("device-group  \"DG ALPHA\" pre-rulebase security rules  \"Rule 1\" service", null, "DG ALPHA", "Pre rules", "Rule 1"),
+                // Both fields: the XPath form in full-path wins, even where the CLI form alone could not be read (unquoted spaces).
+                new Case("device-group  Synthetic DG pre-rulebase security rules  Rule 1 source",
+                        DG_PATH + "/pre-rulebase/security/rules/entry[@name='Rule 1']/source", "Synthetic DG", "Pre rules", "Rule 1"),
+                new Case("shared post-rulebase security rules  Rule-1",
+                        "/config/shared/post-rulebase/security/rules/entry[@name='Rule-1']", "Shared", "Post rules", "Rule-1"),
+                // The XPath form in path (the fixture form of the first builds) still reads.
+                new Case(DG_PATH + "/post-rulebase/nat/rules/entry[@name='Rule 1']", null, "Synthetic DG", "Post NAT rules", "Rule 1"));
+        List<String> entries = new ArrayList<>();
+        for (int i = 0; i < cases.size(); i++) entries.add(vendorEntry(ts(10 + i), String.valueOf(200 + i), cases.get(i).path(), cases.get(i).fullPath()));
+        // Not a rule reference: an unquoted name with a space in the CLI form only, an object, a rulebase container.
+        entries.add(vendorEntry(ts(30), "300", "device-group DG-ALPHA pre-rulebase security rules Web Servers", null));
+        entries.add(vendorEntry(ts(31), "301", "device-group  DG-ALPHA address  obj-1", null));
+        entries.add(vendorEntry(ts(32), "302", "device-group  DG-ALPHA pre-rulebase security rules", null));
+        var rows = storedFor(entries, key());
+        var byRef = rows.stream().collect(java.util.stream.Collectors.toMap(Evidence::entryRef, e -> e));
+        for (int i = 0; i < cases.size(); i++) {
+            Case c = cases.get(i);
+            Evidence row = byRef.get(String.valueOf(200 + i));
+            var expected = PanRuleRef.hmac(key(), PanRuleRef.fromSnapshot(c.scope(), c.section(), c.rule()).orElseThrow());
+            assertEquals(expected, row.ruleRefHmac(), c.path());
+            assertEquals("synthetic-admin", row.adminName(), c.path());
+            assertTrue(row.pathHmac().matches("[0-9a-f]{64}"));
+        }
+        for (String unreadable : List.of("300", "301", "302")) {
+            assertNull(byRef.get(unreadable).ruleRefHmac(), unreadable);
+            assertNull(byRef.get(unreadable).adminName(), unreadable);
+        }
+        for (String raw : List.of("DG-ALPHA", "Rule-1", "Synthetic DG", "Web Servers")) assertFalse(rows.toString().contains(raw), raw);
+    }
+
+    @Test void theShapeNoteCountsACliRulePathAsARulePath() {
+        when(evidence.cursor(SOURCE)).thenReturn(Optional.empty());
+        when(evidence.save(any(), any(), any(), any())).thenReturn(3);
+        answers.add(ENQUEUED);
+        answers.add(fin(List.of(
+                vendorEntry(ts(3), "12", "device-group  DG-ALPHA pre-rulebase security rules  Rule-1", null),
+                vendorEntry(ts(2), "11", "device-group  DG-ALPHA pre-rulebase security rules  Rule-1 source", null),
+                vendorEntry(ts(1), "10", "device-group  DG-ALPHA address  obj-1", null))));
+        String note = run(reader(trial(), signed, OPEN, key())).note();
+        assertTrue(note.contains("shapes paths={OTHER_OBJECT=1, RULE_FIELD_PATH=1, RULE_PATH=1, SHARED_RULE_PATH=0, UNMATCHED=0}"), note);
+    }
+
     // ---- the one-time backfill -----------------------------------------------------------------------------------------
 
     private static final String SINCE = "2026/10/15 00:00:00";

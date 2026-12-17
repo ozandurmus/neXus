@@ -417,3 +417,101 @@ manifest (`deploy/ui2/57-policy-deployment.yaml`) sets the flag to `true`, and a
 policy source row (the confirm dialog of the policy screen). How far back Panorama still
 holds entries is measured by that run and reported as a date only (`oldestEntryDate` in the job note: the oldest `receive_time` read, which is Panorama's retention floor only when it is later than the requested start);
 entries it no longer holds stay `UNKNOWN`.
+
+## 15. Root cause of the still-UNKNOWN actor after G2550 and the backfill (2026-12-17)
+
+Live counts on 2026-12-17, after the one-time `CONFIG_LOG_BACKFILL` job completed (counts only, from the orchestrator):
+21,803 `PAN_CONFIG_LOG` rows (back to change time 2026-09-03). Every row has `admin_ref`, and every `set`/`edit`/`move`/`rename`/
+`multi-clone` row has `path_hmac`. No row has `rule_ref_hmac` or `admin_name`. All 15,008 links are `UNKNOWN`
+(`NO_ENTRY` 14,875, `RULE_REF_UNAVAILABLE` 133). G2550 (section 14) changed none of these numbers.
+
+**Root cause: the wrong field and the wrong path form, not the hash key and not the column mapping.** The reader computed the
+rule reference from the entry's `path` field and understood only the XPath form
+(`/config/devices/entry[@name='localhost.localdomain']/device-group/entry[@name='…']/pre-rulebase/…`). A PAN-OS config-log entry
+carries its changed path in two fields (section 8, firewall measurement of 2026-10-17: `path` and `full-path` observed
+together). `full-path` is the XPath form. `path` is the space-separated CLI form
+(`device-group  DG pre-rulebase security rules  R [field …]`, two spaces before a name). This split is the usual PAN-OS
+config-log shape. It is consistent with every count above: a `path` on every change row, and no reference from any of
+them under either XPath rule. It is **not** confirmed by official documentation, which names only `path`, so it is a
+`UNKNOWN`-tier vendor semantic until the next run's counts confirm it. The XPath patterns therefore never
+matched a real `path`, either for a rule entry (the first build) or for a field below it (G2550). With no reference,
+`keepName` dropped the administrator name, as section 6 designs it. `admin_name` is NULL only because `rule_ref_hmac` is NULL.
+A name is stored only for a successful change entry that names a rule (D2; PO 2026-12-16 PCI-Q2 governs where it is
+shown, not when it is stored). The other suspects were ruled out:
+
+- Hash key: the same `HostnameFingerprint` produces `path_hmac`, which is present.
+- Writer: `evidenceOf` does call the reference function.
+- Columns: `save` and `saveBackfill` both write `rule_ref_hmac` and `admin_name`.
+
+The fixture of every earlier test put the XPath form into `path`, so the tests could not see the gap. The backfill read the
+same entries again with the same function and completed nothing. **Not measured; verify on the next run:** the vendor's
+exact spacing and quoting of the CLI form on this Panorama. The `PAN_CONFIG_LOG … shapes paths=` note of a normal run
+counts the kinds (`RULE_PATH`, `RULE_FIELD_PATH`, …, `UNMATCHED`). Before this fix a CLI-form rule path counted as
+`UNMATCHED`; after it, as a rule path.
+
+**Fix, part 1 (new entries).**
+
+- `PanRuleRef.fromEntry(full-path, path)` reads the XPath form from `full-path` first. Otherwise it reads `path` in either
+  form.
+- The CLI grammar it reads:
+  - `device-group <group> (pre|post)-rulebase (security|nat) rules <rule> [field …]`, optionally led by
+    `devices localhost.localdomain`;
+  - `shared (pre|post)-rulebase (security|nat) rules <rule> [field …]`.
+- A name is one token or a quoted string. An unquoted name followed by a token that is not a lower-case keyword
+  (`rules Web Servers`) is no reference, never the rule `Web`. Whether the vendor quotes names that contain white space is
+  still `UNKNOWN`.
+- The reference and its keyed hash are unchanged. `path_hmac` stays the hash of `path`, and the container ref and the
+  identity key of the stored row do not change.
+- The shape telemetry classifies the same way.
+
+**Fix, part 2: relinking the stored evidence without a device read.** The stored rows keep no raw path, so their rule
+reference cannot be recomputed, and no second backfill is allowed (gate amendment: once per source). Two keyed-hash
+equalities answer instead. Neither is a guess: an equal keyed hash means an equal text.
+
+1. *Path hash.* The resolver renders the rule's own entry path (no field) in each form the reader parses:
+   - the XPath form;
+   - the CLI form with one or two spaces, with and without the `devices localhost.localdomain` lead;
+   - the name quoted when it holds white space.
+
+   It keeps only the renderings that parse back to the same rule (test-enforced), and compares their keyed hashes
+   (`policy-change-path-v1`) with a stored row's `path_hmac` when that row has no `rule_ref_hmac`. An entry whose stored
+   path named a field below the rule cannot be recognised this way and stays a non-candidate.
+2. *Administrator.* A candidate entry with no stored name is named by any stored entry of the same source with the same
+   `admin_ref`: the same keyed hash means the same administrator text. Names come only from rows that D2 lets carry
+   one, and `clearExpiredNames` (30 days) still bounds them. The name is copied into the link row, as for every match
+   (D5).
+
+If a candidate's administrator cannot be named, the history row is `UNKNOWN` with the new reason `ADMIN_NAME_UNAVAILABLE`.
+It is never `MATCHED` to another administrator, and never `AMBIGUOUS` with a missing name. This also holds for new rows
+whose name failed the shape check, which earlier dropped out of the candidate list silently.
+
+**Re-evaluation.** Every resolve run, from stored rows only, after the normal pending batch:
+
+- Which links: `UNKNOWN` with `NO_ENTRY` or `ADMIN_NAME_UNAVAILABLE`, written before the newest stored entry that
+  carries an administrator name (`policy_change_evidence.observed_at`).
+- How many: at most `RELINK_MAX_PAGES` (4) pages of 2000 per run, newest history row first.
+- What changes: a link that finds an answer is replaced. One that does not keeps its answer, gets a new `resolved_at`
+  (an evidence gap only touches it), and is not looked at again until a newer named entry is stored.
+- `MATCHED` and `AMBIGUOUS` links are never re-evaluated.
+- Telemetry: counts only, `relinkExamined=` on the `PAN_ACTOR_LINK` note.
+
+Nothing changes for the device: no new command, literal, frequency, retry or context. There is no migration (the
+link `reason` column takes any upper-case code), and the backfill stays as built.
+
+**What to expect, stated plainly.**
+
+- Stored rows can only be relinked once an administrator's name has been stored again: by a new change entry after this
+  fix, within 30 days. Until then a candidate found by path hash gives `ADMIN_NAME_UNAVAILABLE`, not a name.
+- Stored rows whose path named a field below the rule stay `UNKNOWN / NO_ENTRY`.
+- The 133 `RULE_REF_UNAVAILABLE` rows (local or default sections, or a removed rule whose diff lacks its identity) are
+  not affected.
+- `multi-clone` is not a documented `cmd` value and is not a change command of section 4.2. Such entries are not
+  candidates (unchanged; needs its own decision).
+
+**Open contradictions (reported, not reconciled).**
+
+1. `POLICY_CHANGE_INVESTIGATION_CONTRACT_2026_12_16.md` (FROZEN) has a closed `actorReason` list without
+   `ADMIN_NAME_UNAVAILABLE`, so the service shows such a row as `UNCLASSIFIED`. That is safe, but adding the word needs
+   that contract amended.
+2. The same contract's `AUDIT_MATCHED` wording says "field-subpath and object edits are not linked". G2550 (XPath) and
+   this fix (CLI form) link a field edit to its rule.

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeEvidenceRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.Edit;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.Link;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.Pending;
@@ -357,5 +358,103 @@ class PolicyChangeActorResolverTest {
         assertEquals("2026/10/13 12:00:00", start.logFrom());
         when(repository.firstUnresolved("src")).thenReturn(Optional.empty());
         assertTrue(resolver.backfillStart("src").isEmpty());
+    }
+    // ---- design section 15: stored evidence answers again (no device read) ----------------------------------------------
+
+    private static final String CLI_RULE_PATH = "device-group  DG-EXAMPLE pre-rulebase security rules  Rule-EXAMPLE";
+
+    /** One synthetic entry as the reader stores it today. */
+    private static PolicyChangeEvidenceRepository.Evidence stored(String seqno, String admin, String path) throws Exception {
+        PanLogPage page = PanLogPage.parse(PanLogTestData.fin(List.of(xmlEntry("2026/11/12 10:00:00", seqno, admin, "edit", "Succeeded", path))));
+        PanoramaConfigLogReader reader = new PanoramaConfigLogReader(null, k -> List.of(), null, null,
+                com.securityexpert.nexus.ui2.worker.policy.PolicyCompletenessSettings.OFF,
+                com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM, KEY);
+        return reader.evidenceOf("src", page.entries().get(0));
+    }
+
+    /** The same entry as the builds before the fix stored it: no rule reference, no name; the keyed path and administrator hashes. */
+    private static Edit beforeTheFix(PolicyChangeEvidenceRepository.Evidence e) {
+        return new Edit(e.entryRef(), null, e.adminRef(), null, e.commandClass(), e.changeTime(), e.pathHmac());
+    }
+
+    private List<List<Link>> savedLinks(String jobId) {
+        @SuppressWarnings("unchecked") ArgumentCaptor<List<Link>> links = ArgumentCaptor.forClass(List.class);
+        verify(repository, atLeastOnce()).saveLinks(eq(jobId), links.capture());
+        return links.getAllValues();
+    }
+
+    @Test void theCliPathTheVendorWritesNowGivesTheReferenceAndTheNameTheJoinNeeds() throws Exception {
+        var today = stored("21", "admin-a", CLI_RULE_PATH);
+        assertEquals(REF, today.ruleRefHmac(), "root cause of 2026-12-17: this was null for every CLI-form path");
+        assertEquals("admin-a", today.adminName());
+        when(repository.edits("src", "2026-11-11 17:00:00", "2026-11-12 11:50:00")).thenReturn(List.of(
+                new Edit(today.entryRef(), today.ruleRefHmac(), today.adminRef(), today.adminName(), today.commandClass(), today.changeTime(), today.pathHmac())));
+        Link link = only("modified");
+        assertEquals("MATCHED", link.state());
+        assertEquals(List.of("admin-a"), link.names());
+    }
+
+    @Test void anUnknownLinkIsRelinkedFromStoredEvidenceByPathHashAndAdministratorReference() throws Exception {
+        var old = stored("21", "admin-a", CLI_RULE_PATH);
+        var otherRule = stored("22", "admin-b", CLI_RULE_PATH.replace("Rule-EXAMPLE", "Rule-OTHER"));
+        when(repository.edits("src", "2026-11-11 17:00:00", "2026-11-12 11:50:00")).thenReturn(List.of(beforeTheFix(old), beforeTheFix(otherRule)));
+        // A later entry of the same administrator stored the name under the same keyed reference.
+        when(repository.adminNames("src")).thenReturn(Map.of(old.adminRef(), "admin-a", otherRule.adminRef(), "admin-b"));
+        when(repository.relinkCandidates("src", PolicyChangeActorResolver.BATCH)).thenReturn(List.of(row("modified")), List.of());
+        var result = resolver.resolve("src", "job-5", NOW);
+        List<Link> all = savedLinks("job-5").stream().flatMap(List::stream).toList();
+        assertEquals(1, all.size());
+        assertEquals("MATCHED", all.get(0).state());
+        assertEquals(List.of("admin-a"), all.get(0).names());
+        assertEquals(1, result.relinkExamined());
+        assertTrue(result.note().contains("relinkExamined=1"));
+        assertFalse(result.note().contains("admin-a"));
+        verify(repository, never()).touchLinks(any(), eq(List.of(7L)));
+    }
+
+    @Test void aCandidateWhoseAdministratorCannotBeNamedIsUnknownNeverAMatchForAnother() throws Exception {
+        var unnamed = stored("21", "admin-a", CLI_RULE_PATH);
+        var named = stored("22", "admin-b", CLI_RULE_PATH);
+        when(repository.edits("src", "2026-11-11 17:00:00", "2026-11-12 11:50:00")).thenReturn(List.of(beforeTheFix(unnamed),
+                new Edit(named.entryRef(), named.ruleRefHmac(), named.adminRef(), named.adminName(), "edit", named.changeTime(), named.pathHmac())));
+        Link link = only("modified");
+        assertEquals("UNKNOWN", link.state());
+        assertEquals("ADMIN_NAME_UNAVAILABLE", link.reason());
+        assertTrue(link.names().isEmpty());
+    }
+
+    @Test void aStoredPathHashOfAFieldOrOfAnotherRuleIsNotACandidate() throws Exception {
+        var field = stored("21", "admin-a", CLI_RULE_PATH + " source");
+        var other = stored("22", "admin-a", CLI_RULE_PATH.replace("pre-rulebase", "post-rulebase"));
+        when(repository.edits("src", "2026-11-11 17:00:00", "2026-11-12 11:50:00")).thenReturn(List.of(beforeTheFix(field), beforeTheFix(other)));
+        when(repository.adminNames("src")).thenReturn(Map.of(field.adminRef(), "admin-a"));
+        Link link = only("modified");
+        assertEquals("NO_ENTRY", link.reason(), "a field path's hash names no single entry text: it stays UNKNOWN");
+    }
+
+    @Test void aRelinkWithoutANewAnswerKeepsTheLinkAndAnEvidenceGapOnlyMarksItLookedAt() {
+        when(repository.relinkCandidates("src", PolicyChangeActorResolver.BATCH)).thenReturn(List.of(row("modified")), List.of());
+        when(repository.commitTimes("src", "2026-11-12 05:55:00", "2026-11-12 12:05:00")).thenReturn(List.of());
+        resolver.resolve("src", "job-6", NOW);
+        verify(repository).touchLinks("job-6", List.of(7L));
+        assertTrue(savedLinks("job-6").stream().allMatch(List::isEmpty), "the earlier UNKNOWN answer is not replaced by a deferral");
+        verify(repository, never()).deletePendingOutcomeLinks(any());
+    }
+
+    @Test void theRelinkPassIsBoundedAndNeverLooksAtARowTwiceInOneRun() {
+        List<Pending> page = new java.util.ArrayList<>();
+        for (int i = 0; i < PolicyChangeActorResolver.BATCH; i++) page.add(new Pending(20_000 - i, "p1", "uuid:r1", "modified", COLLECTED, "c1", null));
+        when(repository.relinkCandidates("src", PolicyChangeActorResolver.BATCH)).thenReturn(page);
+        var result = resolver.resolve("src", "job-7", NOW);
+        assertEquals(PolicyChangeActorResolver.BATCH, result.relinkExamined());
+        verify(repository, times(2)).relinkCandidates("src", PolicyChangeActorResolver.BATCH);
+        verify(repository, never()).edits(eq("src"), isNull(), any());
+    }
+
+    @Test void withoutTheProductKeyNothingIsRelinked() {
+        resolver = new PolicyChangeActorResolver(repository, null);
+        resolver.resolve("src", "job-8", NOW);
+        verify(repository, never()).relinkCandidates(any(), anyInt());
+        verify(repository, never()).adminNames(any());
     }
 }

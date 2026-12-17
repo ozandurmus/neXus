@@ -20,6 +20,15 @@ public class PolicyChangeActorRepository {
     public static final String MATCHED = "MATCHED";
     public static final String AMBIGUOUS = "AMBIGUOUS";
     public static final String UNKNOWN = "UNKNOWN";
+    /** UNKNOWN reason: no stored entry names the rule in the window. Re-evaluated when stored evidence can answer more. */
+    public static final String NO_ENTRY = "NO_ENTRY";
+    /**
+     * UNKNOWN reason: an entry names the rule, but the name of (one of) its administrator(s) is not stored (design section 15:
+     * entries stored before the fix keep the keyed administrator reference only). Re-evaluated like {@link #NO_ENTRY}.
+     */
+    public static final String ADMIN_NAME_UNAVAILABLE = "ADMIN_NAME_UNAVAILABLE";
+    /** SQL list of the UNKNOWN reasons that later stored evidence can still turn into an answer. */
+    private static final String REEVALUABLE = "('" + NO_ENTRY + "', '" + ADMIN_NAME_UNAVAILABLE + "')";
     public static final String PENDING_OUTCOME_PREFIX = "submitted by ";
     public static final String PENDING_OUTCOME_SUFFIX = ", outcome pending";
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -54,8 +63,16 @@ public class PolicyChangeActorRepository {
         }
     }
 
-    /** One change-class config-log entry that names a rule. {@code time} is {@code yyyy-MM-dd HH:mm:ss}, device-local. */
-    public record Edit(String evidenceId, String ruleRefHmac, String adminRef, String adminName, String commandClass, String time) {}
+    /**
+     * One successful change-class config-log entry. {@code time} is {@code yyyy-MM-dd HH:mm:ss}, device-local. {@code ruleRefHmac}
+     * is null for an entry stored before its rule reference could be derived; {@code pathHmac} is the keyed hash of its path.
+     */
+    public record Edit(String evidenceId, String ruleRefHmac, String adminRef, String adminName, String commandClass, String time,
+            String pathHmac) {
+        public Edit(String evidenceId, String ruleRefHmac, String adminRef, String adminName, String commandClass, String time) {
+            this(evidenceId, ruleRefHmac, adminRef, adminName, commandClass, time, null);
+        }
+    }
 
     /** The result for one history row. {@code names} are the candidate administrator names (one, two or more, or none). */
     public record Link(long revisionId, String state, String reason, List<String> names) {
@@ -86,7 +103,7 @@ public class PolicyChangeActorRepository {
             + "from policy_rule_history h join policy_snapshot s on s.policy_id = h.policy_id "
             + "left join policy_change_actor_link l on l.revision_id = h.revision_id "
             + "where s.metadata->>'sourceId' = {0} and (l.revision_id is null or (l.state = 'MATCHED' and l.candidate_names->>0 like 'submitted by %, outcome pending') "
-            + "or ({4} and l.state = 'UNKNOWN' and l.reason = 'NO_ENTRY')) "
+            + "or ({4} and l.state = 'UNKNOWN' and l.reason in " + REEVALUABLE + ")) "
             + "and not h.initial_capture and h.collected_at >= {1}::timestamptz and h.revision_id < {3} order by h.revision_id desc limit {2}",
             sourceId, since.toString(), limit, beforeRevisionId, reevaluate)
             .map(r -> new Pending(r.get("revision_id", Long.class), r.get("policy_id", String.class), r.get("rule_key", String.class),
@@ -101,7 +118,7 @@ public class PolicyChangeActorRepository {
     public Optional<Instant> firstUnresolved(String sourceId) {
         return tx.inTransaction(db -> db.fetch("select min(h.collected_at) as t from policy_rule_history h "
             + "join policy_snapshot s on s.policy_id = h.policy_id left join policy_change_actor_link l on l.revision_id = h.revision_id "
-            + "where s.metadata->>'sourceId' = {0} and not h.initial_capture and (l.revision_id is null or (l.state = 'UNKNOWN' and l.reason = 'NO_ENTRY'))",
+            + "where s.metadata->>'sourceId' = {0} and not h.initial_capture and (l.revision_id is null or (l.state = 'UNKNOWN' and l.reason in " + REEVALUABLE + "))",
             sourceId).stream().findFirst().map(r -> r.get("t", java.time.OffsetDateTime.class)).map(java.time.OffsetDateTime::toInstant));
     }
 
@@ -150,14 +167,65 @@ public class PolicyChangeActorRepository {
             + "and change_time < {1}::timestamp", sourceId, before).stream().findFirst().map(r -> r.get("t", String.class)));
     }
 
-    /** Successful change-class entries that name a rule, device time in {@code (from, to]}, ascending by time. */
+    /**
+     * Successful configuration-change entries that name a rule or carry a path hash, device time in {@code (from, to]}, ascending
+     * by time. An entry without a stored name is returned too: the resolver must see that a candidate exists even when its
+     * administrator cannot be named (design section 15).
+     */
     public List<Edit> edits(String sourceId, String from, String to) {
-        return tx.inTransaction(db -> db.fetch("select evidence_id, rule_ref_hmac, admin_ref, admin_name, command_class, "
+        return tx.inTransaction(db -> db.fetch("select evidence_id, rule_ref_hmac, admin_ref, admin_name, command_class, path_hmac, "
             + "to_char(change_time, 'YYYY-MM-DD HH24:MI:SS') as t from policy_change_evidence where source_id = {0} "
-            + "and evidence_kind = 'PAN_CONFIG_LOG' and rule_ref_hmac is not null and admin_name is not null and result_class = 'Succeeded' "
+            + "and evidence_kind = 'PAN_CONFIG_LOG' and (rule_ref_hmac is not null or path_hmac is not null) and result_class = 'Succeeded' "
+            + "and command_class in ('add', 'clone', 'delete', 'edit', 'move', 'rename', 'set') "
             + "and change_time > {1}::timestamp and change_time <= {2}::timestamp order by change_time, evidence_id", sourceId, from, to)
             .map(r -> new Edit(r.get("evidence_id", String.class), r.get("rule_ref_hmac", String.class), r.get("admin_ref", String.class),
-                r.get("admin_name", String.class), r.get("command_class", String.class), r.get("t", String.class))));
+                r.get("admin_name", String.class), r.get("command_class", String.class), r.get("t", String.class),
+                r.get("path_hmac", String.class))));
+    }
+
+    /**
+     * Stored administrator names by keyed administrator reference ({@code admin_ref}, 64 hex): the same keyed hash means the
+     * same administrator text, so a name stored on one entry names every entry with that reference. In memory only; never
+     * logged. Names cleared by {@link #clearExpiredNames} are not returned.
+     */
+    public Map<String, String> adminNames(String sourceId) {
+        return tx.inTransaction(db -> {
+            Map<String, String> out = new LinkedHashMap<>();
+            for (var r : db.fetch("select distinct on (admin_ref) admin_ref, admin_name from policy_change_evidence where source_id = {0} "
+                + "and evidence_kind = 'PAN_CONFIG_LOG' and admin_name is not null and char_length(admin_ref) = 64 and admin_ref !~ '[^0-9a-f]' "
+                + "order by admin_ref, change_time desc nulls last, evidence_id", sourceId))
+                out.put(r.get("admin_ref", String.class), r.get("admin_name", String.class));
+            return out;
+        });
+    }
+
+    /**
+     * History rows of the source whose link is {@code UNKNOWN} for a reason later evidence can answer ({@code NO_ENTRY},
+     * {@code ADMIN_NAME_UNAVAILABLE}) and was written before the newest stored evidence row that carries an administrator name:
+     * only then can the stored evidence answer more than it did. Newest first. A re-evaluated link gets a new
+     * {@code resolved_at} ({@link #saveLinks} or {@link #touchLinks}), so it is not returned again until a newer named entry
+     * is stored.
+     */
+    public List<Pending> relinkCandidates(String sourceId, int limit) {
+        return tx.inTransaction(db -> db.fetch("select h.revision_id, h.policy_id, h.rule_key, h.change_type, h.collected_at, "
+            + "s.metadata->>'containerId' as container, case when h.change_type = 'removed' then h.changes::text end as removed_changes "
+            + "from policy_rule_history h join policy_snapshot s on s.policy_id = h.policy_id "
+            + "join policy_change_actor_link l on l.revision_id = h.revision_id "
+            + "where s.metadata->>'sourceId' = {0} and l.state = 'UNKNOWN' and l.reason in " + REEVALUABLE + " and not h.initial_capture "
+            + "and l.resolved_at < (select max(e.observed_at) from policy_change_evidence e where e.source_id = {0} "
+            + "and e.evidence_kind = 'PAN_CONFIG_LOG' and e.admin_name is not null) "
+            + "order by h.revision_id desc limit {1}", sourceId, limit)
+            .map(r -> new Pending(r.get("revision_id", Long.class), r.get("policy_id", String.class), r.get("rule_key", String.class),
+                r.get("change_type", String.class), r.get("collected_at", java.time.OffsetDateTime.class).toInstant(),
+                r.get("container", String.class), r.get("removed_changes", String.class))));
+    }
+
+    /** Marks re-evaluable UNKNOWN links as looked at now without changing their answer (a re-evaluation that was deferred). */
+    public int touchLinks(String jobId, List<Long> revisionIds) {
+        if (revisionIds.isEmpty()) return 0;
+        return tx.inTransaction(db -> db.execute("update policy_change_actor_link set resolved_at = now(), resolved_job_id = {1} "
+            + "where revision_id in (select jsonb_array_elements_text({0}::jsonb)::bigint) and state = 'UNKNOWN' and reason in " + REEVALUABLE,
+            jsonLongs(revisionIds), jobId));
     }
 
     /** The links of the given history rows (rows without a link are absent from the map). */
@@ -192,7 +260,7 @@ public class PolicyChangeActorRepository {
                     + "state = excluded.state, reason = excluded.reason, admin_count = excluded.admin_count, "
                     + "candidate_names = excluded.candidate_names, resolved_job_id = excluded.resolved_job_id, resolved_at = now() "
                     + "where (policy_change_actor_link.state = 'MATCHED' and policy_change_actor_link.candidate_names->>0 like 'submitted by %, outcome pending') "
-                    + "or (policy_change_actor_link.state = 'UNKNOWN' and policy_change_actor_link.reason = 'NO_ENTRY')",
+                    + "or (policy_change_actor_link.state = 'UNKNOWN' and policy_change_actor_link.reason in " + REEVALUABLE + ")",
                     l.revisionId(), l.state(), l.reason(), l.names().size(), json(l.names()), jobId);
             return stored;
         });
