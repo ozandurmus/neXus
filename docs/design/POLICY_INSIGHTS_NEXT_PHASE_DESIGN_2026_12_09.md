@@ -56,8 +56,9 @@ and change attribution.** No device writes (Part W stays behind W-G1..W-G10); no
 | S11 | Recertification bridge wired | Badges, campaign link | recertification contract freeze |
 | Later | Narrowing from I14 with staged catch-all (D8); replay equivalence (D9); ASA/FortiGate (after `asa_fortigate_policy_model` real-env); what-if check for a planned rule | -- | separate decisions |
 
-S4 storage contract draft (pointer only, no decision changed): `POLICY_INSIGHTS_COUNT_HISTORY_STORAGE_CONTRACT_DRAFT_2026_12_10.md`
-(DRAFT -- DO NOT FREEZE, 2026-12-10; freeze questions Q1-Q14 in its section 9).
+S4 storage contract (pointer only, no decision changed): `POLICY_INSIGHTS_S4_COUNT_STORAGE_CONTRACT_DRAFT_2026_12_16.md`
+(FROZEN -- PO APPROVED 2026-12-17, answers Q1-Q14 in its section 14; built with migration V411). The earlier draft
+`POLICY_INSIGHTS_COUNT_HISTORY_STORAGE_CONTRACT_DRAFT_2026_12_10.md` is SUPERSEDED by it.
 
 Out of scope ("should not do"): probability of "unused", weighted risk percentages, generated vendor command scripts
 outside Part W, automatic approval or cleanup, counter resets, reordering for throughput.

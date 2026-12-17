@@ -82,6 +82,8 @@ class AuditCoverageCompletenessTest {
             // V406 Policy Insights S7 counter samples: statement-level, count-only audit (one audit_log row per policy and statement), never a rule key or a counter
             Map.entry("policy_counter_collection", Set.of("tr_audit_policy_counter_collection", "tr_audit_policy_counter_collection_delete")),
             Map.entry("policy_counter_sample", Set.of("tr_audit_policy_counter_sample", "tr_audit_policy_counter_sample_delete")),
+            // V411 Policy Insights S4 insight counts: statement-level, count-only audit of the write-once headers (one audit_log row per policy and statement)
+            Map.entry("policy_insight_count_collection", Set.of("tr_audit_policy_insight_count_collection")),
             // V283: operator reclassification of a template in a DRAFT catalog version (insert-only record)
             Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")),
             // event trigger claim column and settings: the kill-switch rows, changed only through the audited security_admin path
@@ -104,6 +106,9 @@ class AuditCoverageCompletenessTest {
      */
     static final Map<String, String> NOT_MUTATION_BEARING = Map.ofEntries(
             Map.entry("discovery_run", "V14: discovery result rows carry device identities; the jobs row is audited"),
+            Map.entry("policy_insight_count", "V411: write-once count rows of a policy_insight_count_collection header, written only in the "
+                    + "same audited transaction as their header (tr_audit_policy_insight_count_collection) and removed only by its cascade; "
+                    + "counts and closed words, never operator-written"),
             Map.entry("discovery_candidate", "V14: discovery result rows carry device identities; the jobs row is audited"),
             Map.entry("backup_artefact_content_listing", "V41: derived cache; backup_artefact is the audited record"),
             Map.entry("backup_artefact_entry", "V41: derived cache; backup_artefact is the audited record"),

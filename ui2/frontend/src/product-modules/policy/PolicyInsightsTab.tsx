@@ -30,6 +30,7 @@ import type { PolicyReportTarget } from "./policyReportRun";
 import { BasketDrawerPanel, ChangeListPanel, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
+import { PolicyInsightTrend } from "./PolicyInsightTrend";
 import {
   LegacyChangeListImportBanner,
   PolicySavedProposalsDrawer,
@@ -1913,6 +1914,7 @@ export function PolicyInsightsTab({
     {data && !data.supported && <PolicyHygieneTab policy={policy} vendor={data.vendor} openRule={openRule} openObject={openObject} />}
     {data && data.supported && data.counts && <>
       <PackageOverview counts={data.counts} complete={data.complete} collectedAt={data.collectedAt} />
+      <PolicyInsightTrend policy={policy} />
       {data.unionCover && <Typography variant="caption" display="block" aria-label="Union cover analysis" sx={{ color: m3.onSurfaceVar }}>
         I3 union cover: {n(data.unionCover.evaluated)} rules checked against the earlier rules of their layer · {n(data.unionCover.covered)} covered
         · {n(data.unionCover.notProven)} not proven (work budget){data.unionCover.notEvaluable.length > 0

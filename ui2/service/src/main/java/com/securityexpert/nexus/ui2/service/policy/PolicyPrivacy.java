@@ -199,6 +199,14 @@ public final class PolicyPrivacy {
         // Insight change trace (PolicyInsightChangeTrace): closed words only; a rule's own text never travels with it.
         if (key.equals("traceState")) return PolicyInsightChangeTrace.TRACE_STATES.contains(text) ? text : PolicyInsightChangeTrace.UNKNOWN;
         if (key.equals("ruleTraceState")) return PolicyInsightChangeTrace.RULE_STATES.contains(text) ? text : PolicyInsightChangeTrace.ID_NOT_COMPARABLE;
+        // Trend of one package over its stored collections (PolicyInsightTrend, S6): the fixed note, closed words and collection times only.
+        if (key.equals("trendNote")) return PolicyInsightTrend.NOTE.equals(text) ? text : "Withheld in AIView";
+        if (key.equals("breakReason")) return PolicyInsightTrend.BREAK_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("startReason")) return PolicyInsightTrend.START_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("unknownReason")) return PolicyInsightTrend.UNKNOWN_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("startsAt") || key.equals("endsAt")) {
+            try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+        }
         // Counter samples (PolicyInsightCounterSamples, S7): closed words, counts and evidence times only. The answer holds no rule key,
         // target reference, policy id or digest, and a Check Point window is never worded as a reset.
         if (key.equals("sampleState")) return PolicyInsightCounterSamples.STATES.contains(text) ? text : PolicyInsightCounterSamples.UNAVAILABLE;
@@ -208,6 +216,20 @@ public final class PolicyPrivacy {
         if (key.equals("sampleReason")) return Set.of("SNAPSHOT_INCOMPLETE", "HITS_NOT_COLLECTED", "CLOCK_NOT_MONOTONIC", "DAILY_CAP").contains(text) ? text : "UNKNOWN";
         if (key.equals("counterQuantity")) return PolicyCounterSampleWindows.QUANTITIES.contains(text) ? text : PolicyCounterSampleWindows.RETENTION_PERIOD_TOTAL;
         if (key.equals("counterWording")) return PolicyCounterSampleWindows.CP_WORDING.equals(text) ? text : "Counter wording withheld in AIView.";
+        // Stored insight counts (PolicyInsightCountReader, S4): closed words of the count tables, the fixed note and the paging instant only.
+        if (key.equals("countState")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.COUNT_STATES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("notCountedReason")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.NOT_COUNTED_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("rowKind")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.ROW_KINDS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("countType")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.INSIGHT_TYPES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("countGrade")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.GRADES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("subKind")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.SUB_KINDS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("countReason")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.REASONS.contains(text) ? text : "UNLISTED";
+        if (key.equals("countScope")) return com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.SCOPES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("countStatus")) return PolicyInsightCountReader.STATUSES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("insightCountsNote")) return PolicyInsightCountReader.NOTE.equals(text) ? text : "Withheld in AIView";
+        if (key.equals("nextBefore")) {
+            try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+        }
         if (key.equals("actorReason")) return PolicyChangesService.ACTOR_REASONS.contains(text) ? text : "UNCLASSIFIED";
         if (key.equals("changedAtBasis")) return PolicyChangesService.TIME_BASES.contains(text) ? text : "OBSERVED_AT_COLLECTION";
         if (key.equals("changedAt") || key.equals("observedAt")) {
