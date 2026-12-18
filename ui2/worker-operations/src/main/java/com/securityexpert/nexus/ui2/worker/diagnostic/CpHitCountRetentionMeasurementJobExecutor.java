@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -19,12 +20,14 @@ import com.securityexpert.nexus.ui2.jobs.transport.ConnectResult;
 import com.securityexpert.nexus.ui2.jobs.transport.ConnectSpec;
 import com.securityexpert.nexus.ui2.jobs.transport.ConnectionTarget;
 import com.securityexpert.nexus.ui2.jobs.transport.DeviceTransport;
-import com.securityexpert.nexus.ui2.jobs.transport.ExecResult;
 import com.securityexpert.nexus.ui2.jobs.transport.ExecSpec;
+import com.securityexpert.nexus.ui2.jobs.transport.LineSink;
+import com.securityexpert.nexus.ui2.jobs.transport.StreamedInteractiveResult;
 import com.securityexpert.nexus.ui2.jobs.transport.TransportSession;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementRepository;
+import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver;
 
 /**
@@ -42,9 +45,12 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
  *       job is rejected and nothing is contacted.</li>
  *   <li>One session, one command, no retry; the gate is resolved again right before the command is sent and the step is
  *       ledgered like every device step; a recorded attempt is never replayed.</li>
- *   <li>The answer is held in memory only, bounded; the transport is asked for a bounded exec that keeps the command's answer out
- *       of its transcripts and log lines. {@link CpHitCountRetentionProjection} reads the two {@code hit-count} values and drops
- *       everything else; the raw answer is discarded. Only the projection is stored ({@code system_log_measurement}, vendor
+ *   <li>The answer is held in memory only, bounded to {@value CpHitCountRetentionMeasurement#MAX_BYTES} bytes, over the session's
+ *       persistent interactive Expert PTY shell ({@link DeviceTransport#execInteractiveStreaming}, matching
+ *       {@code CheckPointPolicyCollector}) inside {@link JobTranscriptScope#withoutRecording} so {@code mgmt_cli} has its login
+ *       environment, PTY-merged stderr reaches the failure shape, and neither the command nor the answer enters any job transcript
+ *       or log line. {@link CpHitCountRetentionProjection} reads the two {@code hit-count} values and drops everything else; the
+ *       raw answer is wiped in {@code finally}. Only the projection is stored ({@code system_log_measurement}, vendor
  *       {@code check_point}, source = the gate id).</li>
  *   <li>Device text never reaches a reason code, a log line or an exception message.</li>
  * </ul>
@@ -114,9 +120,10 @@ public final class CpHitCountRetentionMeasurementJobExecutor {
         TransportSession session = null;
         try {
             if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Abort(JobState.OUTCOME_UNKNOWN, "PRIOR_ATTEMPT_NOT_REPLAYED");
-            var connected = ssh.connect(new ConnectionTarget(UUID.randomUUID().toString(), host, port),
+            var connected = JobTranscriptScope.withoutRecording(() -> ssh.connect(
+                    new ConnectionTarget(UUID.randomUUID().toString(), host, port),
                     new ConnectSpec(credentialRef, PersistedManagementEndpointTrustResolver.scopeRef(host, port), Optional.empty()),
-                    Duration.ofSeconds(30));
+                    Duration.ofSeconds(30)));
             if (!(connected instanceof ConnectResult.Authenticated authenticated)) {
                 finish(jobId, epoch, JobState.FAILED, "CONNECTION_FAILED"); // nothing was sent: the measurement is not used up
                 return;
@@ -131,39 +138,119 @@ public final class CpHitCountRetentionMeasurementJobExecutor {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(failure);
             finish(jobId, epoch, JobState.OUTCOME_UNKNOWN, "CP_RETENTION_MEASUREMENT_OUTCOME_UNCERTAIN");
         } finally {
-            if (session != null) ssh.disconnect(session);
+            if (session != null) {
+                TransportSession open = session;
+                JobTranscriptScope.withoutRecording(() -> {
+                    ssh.disconnect(open);
+                    return null;
+                });
+            }
         }
     }
 
-    /** The one send: gate again, ledger, exec, projection, discard. */
+    /** The one send: gate again, ledger, interactive Expert PTY shell exec (bounded, transcript-free), projection, discard. */
     private Map<String, Object> measure(String jobId, long epoch, TransportSession session, String domainId, String command) {
         GateResolution.Known gate = CpHitCountRetentionMeasurement.issuable(domainId, settings, gates)
                 .orElseThrow(() -> new Abort(JobState.FAILED, "GATE_NOT_KNOWN"));
         String attempt = attempts.insertPreContact(jobId, epoch, 0, gate.gateId(), "read", 1);
         if (attempt == null || !attempts.markBoundaryCrossed(attempt, epoch))
             throw new Abort(JobState.OUTCOME_UNKNOWN, "PRE_CONTACT_UNCERTAIN");
+        Held held = new Held(CpHitCountRetentionMeasurement.MAX_BYTES);
         long started = nanoClock.getAsLong();
-        // A positive output limit makes the transport bound the answer and keep the command and answer out of its transcripts.
-        ExecResult result = ssh.exec(session, new ExecSpec(command, false, 0, CpHitCountRetentionMeasurement.MAX_BYTES),
-                Duration.ofSeconds(gate.timeoutS()));
-        long elapsedMs = Duration.ofNanos(Math.max(0L, nanoClock.getAsLong() - started)).toMillis();
         Map<String, Object> projection;
         long bytes = 0;
-        if (result instanceof ExecResult.Completed completed && completed.output() != null) {
-            bytes = completed.output().getBytes(StandardCharsets.UTF_8).length;
-            projection = bytes > CpHitCountRetentionMeasurement.MAX_BYTES
-                    ? CpHitCountRetentionProjection.failed(CpHitCountRetentionProjection.Outcome.TRANSPORT_ERROR, elapsedMs, bytes)
-                    : CpHitCountRetentionProjection.project(completed.output(), completed.exitStatus(), elapsedMs);
-        } else if (result instanceof ExecResult.TimedOut) {
-            projection = CpHitCountRetentionProjection.failed(CpHitCountRetentionProjection.Outcome.TIMEOUT, elapsedMs, 0);
-        } else {
-            projection = CpHitCountRetentionProjection.failed(CpHitCountRetentionProjection.Outcome.TRANSPORT_ERROR, elapsedMs, 0);
+        try {
+            // Bare mgmt_cli requires the persistent interactive Expert PTY shell environment (matching CheckPointPolicyCollector),
+            // never a bare non-PTY SSH exec channel; withoutRecording keeps command, counts and answer out of any job transcript.
+            StreamedInteractiveResult result = JobTranscriptScope.withoutRecording(() -> ssh.execInteractiveStreaming(
+                    session, new ExecSpec(command), Duration.ofSeconds(gate.timeoutS()), null, held));
+            long elapsedMs = Duration.ofNanos(Math.max(0L, nanoClock.getAsLong() - started)).toMillis();
+            if (held.overBound()) {
+                bytes = held.bytes();
+                projection = CpHitCountRetentionProjection.failed(CpHitCountRetentionProjection.Outcome.TRANSPORT_ERROR,
+                        elapsedMs, bytes);
+            } else if (result != null && (result.kind() == StreamedInteractiveResult.Kind.COMPLETED
+                    || result.kind() == StreamedInteractiveResult.Kind.CLI_ERROR)) {
+                String answer = held.text();
+                bytes = held.bytes();
+                int exitStatus = result.kind() == StreamedInteractiveResult.Kind.CLI_ERROR ? cliErrorExitStatus(answer) : 0;
+                projection = bytes > CpHitCountRetentionMeasurement.MAX_BYTES
+                        ? CpHitCountRetentionProjection.failed(CpHitCountRetentionProjection.Outcome.TRANSPORT_ERROR,
+                                elapsedMs, bytes)
+                        : CpHitCountRetentionProjection.project(answer, exitStatus, elapsedMs);
+            } else if (result != null && result.kind() == StreamedInteractiveResult.Kind.TIMED_OUT) {
+                projection = CpHitCountRetentionProjection.failed(CpHitCountRetentionProjection.Outcome.TIMEOUT, elapsedMs, 0);
+            } else {
+                projection = CpHitCountRetentionProjection.failed(CpHitCountRetentionProjection.Outcome.TRANSPORT_ERROR,
+                        elapsedMs, 0);
+            }
+        } finally {
+            held.discard();
         }
         String outcome = String.valueOf(projection.get("outcome"));
         boolean ok = CpHitCountRetentionProjection.Outcome.OK.name().equals(outcome);
         if (!attempts.writeOutcome(attempt, epoch, ok ? "MATCHED" : "EXPECTATION_UNMET", ok ? null : outcome, ok, bytes, null, null))
             throw new Abort(JobState.OUTCOME_UNKNOWN, "ATTEMPT_RECORD_FAILED");
         return projection;
+    }
+
+    /**
+     * An interactive PTY shell reports CLI refusals via {@link StreamedInteractiveResult.Kind#CLI_ERROR} rather than a channel
+     * exit code: treat that as exit status 1 unless the answer parses as a non-error JSON object whose own values happened to
+     * match a CLI-error substring.
+     */
+    private int cliErrorExitStatus(String answer) {
+        if (answer == null || answer.isBlank()) return 1;
+        try {
+            var root = json.readTree(answer);
+            if (root != null && root.isObject() && !(root.has("code") && root.has("message") && !root.has("hit-count"))) {
+                return 0;
+            }
+        } catch (Exception notJson) {
+            // non-JSON CLI refusal: exit status 1
+        }
+        return 1;
+    }
+
+    /**
+     * Bounded in-memory sink for {@link DeviceTransport#execInteractiveStreaming}: enforces {@code maxBytes} in UTF-8 as lines
+     * arrive (throwing {@link IOException} so the transport interrupts the command, closes the shell and reports
+     * {@link StreamedInteractiveResult.Kind#SINK_ABORTED}) and wipes its buffer in {@code finally}.
+     */
+    private static final class Held implements LineSink {
+        private final int maxBytes;
+        private StringBuilder text = new StringBuilder();
+        private boolean hasLine;
+        private long bytes;
+        private boolean overBound;
+
+        Held(int maxBytes) { this.maxBytes = maxBytes; }
+
+        @Override
+        public void line(String line) throws IOException {
+            String piece = line == null ? "" : line;
+            long add = piece.getBytes(StandardCharsets.UTF_8).length + (hasLine ? 1L : 0L);
+            if (bytes + add > maxBytes) {
+                bytes += add;
+                overBound = true;
+                throw new IOException("OUTPUT_OVER_BOUND");
+            }
+            if (hasLine) text.append('\n');
+            text.append(piece);
+            hasLine = true;
+            bytes += add;
+        }
+
+        String text() { return text == null ? "" : text.toString(); }
+        long bytes() { return bytes; }
+        boolean overBound() { return overBound; }
+
+        void discard() {
+            if (text != null) {
+                text.setLength(0);
+                text = null;
+            }
+        }
     }
 
     private void record(String jobId, long epoch, String deviceId, Map<String, Object> projection) {

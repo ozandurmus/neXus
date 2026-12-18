@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.worker.diagnostic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -11,13 +12,18 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +43,8 @@ import com.securityexpert.nexus.ui2.jobs.transport.ExecResult;
 import com.securityexpert.nexus.ui2.jobs.transport.ExecSpec;
 import com.securityexpert.nexus.ui2.jobs.transport.FetchResult;
 import com.securityexpert.nexus.ui2.jobs.transport.FetchSpec;
+import com.securityexpert.nexus.ui2.jobs.transport.LineSink;
+import com.securityexpert.nexus.ui2.jobs.transport.StreamedInteractiveResult;
 import com.securityexpert.nexus.ui2.jobs.transport.TransportSession;
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiResult;
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiSpec;
@@ -45,11 +53,16 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.EndpointRecord;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.worker.transcript.JobTranscript;
+import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
 
 /**
- * The {@code cp_hitcount_retention_measurement} executor against a scripted exec channel: no socket, host or device contact; synthetic
- * names and addresses only (FW-TANGO-04, 192.0.2.x). It proves the domain setting is checked before any session opens, that exactly the
- * one approved literal is sent once with no retry, that at most two attempts run (the second only after a non-OK first), and that nothing but the projection is stored.
+ * The {@code cp_hitcount_retention_measurement} executor against a scripted interactive PTY shell channel: no socket, host or
+ * device contact; synthetic names and addresses only (FW-TANGO-04, 192.0.2.x). It proves the domain setting is checked before any
+ * session opens, that bare non-PTY {@code exec} is never called for {@code mgmt_cli}, that exactly the one approved literal is sent
+ * once on {@link DeviceTransport#execInteractiveStreaming} inside {@link JobTranscriptScope#withoutRecording} with a 16 MiB sink
+ * bound and no retry, that at most two attempts run (the second only after a non-OK first), and that nothing but the projection is
+ * stored.
  */
 class CpHitCountRetentionMeasurementJobExecutorTest {
     private static final String DOMAIN = "00000000-0000-4000-8000-0000000000d1";
@@ -57,30 +70,69 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     private static final String ANSWER = "{\"uid\": \"CANARY-VALUE-02\", \"name\": \"FW-TANGO-04\", \"remote-access\": {\"a\": \"192.0.2.77\"},"
             + " \"hit-count\": {\"enable-hit-count\": true, \"keep-hit-count-data-up-to\": \"6 months\"}}";
 
+    static BiFunction<String, LineSink, StreamedInteractiveResult> deliver(StreamedInteractiveResult.Kind kind, String text) {
+        return (command, sink) -> {
+            long lines = 0;
+            long bytes = 0;
+            if (text != null && !text.isEmpty()) {
+                for (String line : Arrays.asList(text.split("\n", -1))) {
+                    try {
+                        sink.line(line);
+                    } catch (IOException aborted) {
+                        return new StreamedInteractiveResult(StreamedInteractiveResult.Kind.SINK_ABORTED, lines, bytes, 0);
+                    }
+                    lines++;
+                    bytes += line.getBytes(StandardCharsets.UTF_8).length + 1L;
+                }
+            }
+            return new StreamedInteractiveResult(kind, lines, bytes, 0);
+        };
+    }
+
     static final class Channel implements DeviceTransport {
         final List<String> commands = new ArrayList<>();
-        final List<Integer> limits = new ArrayList<>();
         final List<Duration> timeouts = new ArrayList<>();
-        Function<String, ExecResult> answer = command -> new ExecResult.Completed(ANSWER, 0);
+        final List<String> pagerMarkers = new ArrayList<>();
+        final List<Boolean> transcriptSuppressed = new ArrayList<>();
+        BiFunction<String, LineSink, StreamedInteractiveResult> answer = deliver(StreamedInteractiveResult.Kind.COMPLETED, ANSWER);
         boolean connectFails;
         int connects, disconnects;
 
         @Override public ConnectResult connect(ConnectionTarget target, ConnectSpec spec, Duration timeout) {
             connects++;
+            transcriptSuppressed.add(JobTranscriptScope.current() == null);
+            JobTranscriptScope.add("ssh", "connect", "CANARY-CONNECT " + target.host());
             return connectFails ? new ConnectResult.AuthenticationFailed("synthetic") : new ConnectResult.Authenticated(() -> "s1");
         }
 
         @Override public ExecResult exec(TransportSession session, ExecSpec spec, Duration timeout) {
-            commands.add(spec.command());
-            limits.add(spec.outputLimitBytes());
-            timeouts.add(timeout);
-            return answer.apply(spec.command());
+            throw new AssertionError("management read used a bare non-PTY exec channel instead of interactive shell");
         }
 
-        @Override public ExecResult execInteractive(TransportSession session, ExecSpec spec, Duration timeout) { throw new AssertionError("interactive"); }
+        @Override public ExecResult execInteractive(TransportSession session, ExecSpec spec, Duration timeout) {
+            throw new AssertionError("unbounded non-streaming execInteractive drops CLI_ERROR text");
+        }
+
+        @Override public StreamedInteractiveResult execInteractiveStreaming(TransportSession session, ExecSpec spec,
+                Duration timeout, String pagerMarker, LineSink sink) {
+            commands.add(spec.command());
+            timeouts.add(timeout);
+            pagerMarkers.add(pagerMarker);
+            transcriptSuppressed.add(JobTranscriptScope.current() == null);
+            JobTranscriptScope.add("ssh", "command", spec.command());
+            StreamedInteractiveResult result = answer.apply(spec.command(), sink);
+            JobTranscriptScope.add("ssh", "answer", "streamed CANARY-VALUE-02");
+            return result;
+        }
+
         @Override public FetchResult fetch(TransportSession session, FetchSpec spec, Duration timeout) { throw new AssertionError("fetch"); }
         @Override public XmlApiResult xmlApiCall(ApiTarget target, XmlApiSpec spec, Duration timeout) { throw new AssertionError("xml"); }
-        @Override public void disconnect(TransportSession session) { disconnects++; }
+
+        @Override public void disconnect(TransportSession session) {
+            disconnects++;
+            transcriptSuppressed.add(JobTranscriptScope.current() == null);
+            JobTranscriptScope.add("ssh", "disconnect", "CANARY-DISCONNECT");
+        }
     }
 
     static final class Measurements implements SystemLogMeasurementRepository {
@@ -166,12 +218,13 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     }
 
     @Test
-    void anEnabledSettingSendsExactlyTheOneApprovedLiteralOnceAndStoresOnlyTheProjection() throws Exception {
+    void anEnabledSettingSendsExactlyTheOneApprovedLiteralOnceOnInteractiveShellAndStoresOnlyTheProjection() {
         Harness h = new Harness();
         h.run(DOMAIN);
         assertEquals(List.of(LITERAL), h.channel.commands);
-        assertEquals(List.of(CpHitCountRetentionMeasurement.MAX_BYTES), h.channel.limits, "a bounded, transcript-free exec");
+        assertEquals(Arrays.asList((String) null), h.channel.pagerMarkers);
         assertEquals(List.of(Duration.ofSeconds(30)), h.channel.timeouts);
+        assertEquals(List.of(true, true, true), h.channel.transcriptSuppressed);
         assertEquals(List.of(CpHitCountRetentionMeasurement.GATE_ID), h.ledgered);
         assertEquals(List.of("MATCHED:null"), h.outcomes);
         assertEquals(1, h.channel.connects);
@@ -186,6 +239,91 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
         }
         assertTrue(row[2].contains("\"retentionBucket\":\"SIX_MONTHS\""), row[2]);
         assertTrue(row[2].contains("\"enableHitCount\":\"TRUE\""), row[2]);
+    }
+
+    @Test
+    void activeJobTranscriptReceivesNothingFromConnectCommandAnswerOrDisconnect() throws Exception {
+        Harness h = new Harness();
+        JobTranscript transcript = new JobTranscript();
+        try (JobTranscriptScope ignored = JobTranscriptScope.open(transcript)) {
+            h.run(DOMAIN);
+            assertSame(transcript, JobTranscriptScope.current(), "outer transcript scope restored");
+        }
+        assertEquals(List.of(true, true, true), h.channel.transcriptSuppressed);
+        assertEquals(0, transcript.size());
+        ByteArrayOutputStream dumped = new ByteArrayOutputStream();
+        transcript.writeTo(dumped);
+        assertEquals(0, dumped.size());
+    }
+
+    @Test
+    void anAnswerOverTheSixteenMegabyteBoundAbortsTheStreamAndRecordsTransportErrorWithoutText() {
+        Harness h = new Harness();
+        String line = "CANARY-VALUE-02 " + "x".repeat(65_500);
+        AtomicInteger delivered = new AtomicInteger();
+        AtomicInteger aborted = new AtomicInteger();
+        h.channel.answer = (command, sink) -> {
+            long bytes = 0;
+            for (int i = 0; i < 400; i++) {
+                try {
+                    sink.line(line);
+                    delivered.incrementAndGet();
+                    bytes += line.length() + 1L;
+                } catch (IOException overBound) {
+                    aborted.incrementAndGet();
+                    return new StreamedInteractiveResult(StreamedInteractiveResult.Kind.SINK_ABORTED, i, bytes, 0);
+                }
+            }
+            return new StreamedInteractiveResult(StreamedInteractiveResult.Kind.COMPLETED, 400, bytes, 0);
+        };
+        h.run(DOMAIN);
+        assertEquals(1, aborted.get(), "sink aborted once MAX_BYTES was exceeded");
+        assertTrue(delivered.get() < 300, "stream stopped immediately at the 16 MiB bound");
+        assertEquals("COMPLETED", h.finalState);
+        assertEquals(List.of("EXPECTATION_UNMET:TRANSPORT_ERROR"), h.outcomes);
+        String row = h.measurements.rows.get(0)[2];
+        assertTrue(row.contains("\"outcome\":\"TRANSPORT_ERROR\""), row);
+        assertTrue(row.contains("\"answerForm\":\"NOT_READ\""), row);
+        assertTrue(row.contains("\"sizeBucket\":\">=256KiB\""), row);
+        assertFalse(row.contains("CANARY"), row);
+    }
+
+    @Test
+    void ptyMergedShellOrClishRefusalAndValidJsonWithRefusalWordsProjectAccurately() {
+        Harness shellMissingEnv = new Harness();
+        shellMissingEnv.channel.answer = deliver(StreamedInteractiveResult.Kind.CLI_ERROR,
+                "-bash: mgmt_cli: command not found CANARY-VALUE-02");
+        shellMissingEnv.run(DOMAIN);
+        String missingRow = shellMissingEnv.measurements.rows.get(0)[2];
+        assertTrue(missingRow.contains("\"outcome\":\"UNSUPPORTED_COMMAND\""), missingRow);
+        assertTrue(missingRow.contains("\"answerForm\":\"NOT_JSON\""), missingRow);
+        assertTrue(missingRow.contains("\"exitStatusClass\":\"ONE\""), missingRow);
+        assertTrue(missingRow.contains("\"textClass\":\"NOT_FOUND\""), missingRow);
+        assertFalse(missingRow.contains("CANARY"), missingRow);
+
+        Harness clishRefusal = new Harness();
+        clishRefusal.channel.answer = deliver(StreamedInteractiveResult.Kind.CLI_ERROR,
+                "CLINFR0329  Invalid command:'mgmt_cli -r true -d " + DOMAIN + "' FW-TANGO-04.");
+        clishRefusal.run(DOMAIN);
+        String clishRow = clishRefusal.measurements.rows.get(0)[2];
+        assertTrue(clishRow.contains("\"outcome\":\"UNSUPPORTED_COMMAND\""), clishRow);
+        assertTrue(clishRow.contains("\"answerForm\":\"NOT_JSON\""), clishRow);
+        assertTrue(clishRow.contains("\"exitStatusClass\":\"ONE\""), clishRow);
+        assertTrue(clishRow.contains("\"textClass\":\"SYNTAX\""), clishRow);
+        for (String canary : List.of(DOMAIN, "FW-TANGO-04", "CLINFR0329")) {
+            assertFalse(clishRow.contains(canary), clishRow);
+        }
+
+        Harness validJsonWithRefusalWord = new Harness();
+        validJsonWithRefusalWord.channel.answer = deliver(StreamedInteractiveResult.Kind.CLI_ERROR,
+                "{\"comments\": \"permission denied banner CANARY-VALUE-02\", \"hit-count\": {\"enable-hit-count\": true,"
+                        + " \"keep-hit-count-data-up-to\": \"1 year\"}}");
+        validJsonWithRefusalWord.run(DOMAIN);
+        String okRow = validJsonWithRefusalWord.measurements.rows.get(0)[2];
+        assertTrue(okRow.contains("\"status\":\"MEASURED\""), okRow);
+        assertTrue(okRow.contains("\"outcome\":\"OK\""), okRow);
+        assertTrue(okRow.contains("\"retentionBucket\":\"ONE_YEAR\""), okRow);
+        assertFalse(okRow.contains("CANARY"), okRow);
     }
 
     @Test
@@ -228,8 +366,9 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     void aSecondAttemptThatIsRefusedAgainStoresTheMaskedFailureShapeOnly() {
         Harness h = new Harness();
         h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
-        h.channel.answer = command -> new ExecResult.Completed("{\"code\": \"generic_err_invalid_parameter\", \"message\": "
-                + "\"Domain " + DOMAIN + " of FW-TANGO-04 at 192.0.2.77 CANARY-VALUE-02 was not found\"}", 1);
+        h.channel.answer = deliver(StreamedInteractiveResult.Kind.CLI_ERROR,
+                "{\"code\": \"generic_err_invalid_parameter\", \"message\": "
+                        + "\"Domain " + DOMAIN + " of FW-TANGO-04 at 192.0.2.77 CANARY-VALUE-02 was not found\"}");
         h.run(DOMAIN);
         String row = h.measurements.rows.get(0)[2];
         assertTrue(row.contains("\"code\":\"generic_err_invalid_parameter\""), row);
@@ -273,7 +412,7 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     @Test
     void aTimeoutIsRecordedAsItsOutcomeAndIsNeverRetried() {
         Harness h = new Harness();
-        h.channel.answer = command -> new ExecResult.TimedOut();
+        h.channel.answer = (command, sink) -> new StreamedInteractiveResult(StreamedInteractiveResult.Kind.TIMED_OUT, 0, 0, 0);
         h.run(DOMAIN);
         assertEquals(1, h.channel.commands.size(), "no retry");
         assertEquals(1, h.measurements.rows.size());
@@ -285,12 +424,12 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     @Test
     void aChannelFailureIsATransportErrorAndAnUnsupportedCommandIsRecordedAsSuch() {
         Harness h = new Harness();
-        h.channel.answer = command -> new ExecResult.ChannelFailed("CANARY-VALUE-02");
+        h.channel.answer = (command, sink) -> new StreamedInteractiveResult(StreamedInteractiveResult.Kind.SESSION_LOST, 0, 0, 0);
         h.run(DOMAIN);
         assertTrue(h.measurements.rows.get(0)[2].contains("\"outcome\":\"TRANSPORT_ERROR\""));
         assertFalse(h.measurements.rows.get(0)[2].contains("CANARY"));
         Harness unsupported = new Harness();
-        unsupported.channel.answer = command -> new ExecResult.Completed("Unrecognized command CANARY-VALUE-02", 1);
+        unsupported.channel.answer = deliver(StreamedInteractiveResult.Kind.CLI_ERROR, "Unrecognized command CANARY-VALUE-02");
         unsupported.run(DOMAIN);
         assertTrue(unsupported.measurements.rows.get(0)[2].contains("\"outcome\":\"UNSUPPORTED_COMMAND\""));
         assertFalse(unsupported.measurements.rows.get(0)[2].contains("CANARY"));
