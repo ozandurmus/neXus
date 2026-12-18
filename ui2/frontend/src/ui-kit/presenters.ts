@@ -578,6 +578,7 @@ const STATUS_WORDS: Readonly<Record<string, string>> = {
   OBSERVED_COMPLETE: "Observed complete", STALE_SNAPSHOT: "Stale snapshot",
   DISABLE_OBSERVED: "Disable observed", REMOVAL_OBSERVED: "Removal observed",
   REORDER_OBSERVED: "Reorder observed", MERGE_OBSERVED: "Merge observed",
+  CREATED_OBSERVED: "Created observed", NOT_OBSERVED_YET: "Not observed yet", AMBIGUOUS: "Ambiguous",
   KEPT_VALID: "Kept (valid)", KEPT_INVALIDATED: "Kept (invalidated)", DRIFTED: "Drifted",
   OBSERVATION_RECORDED: "Observation recorded", REPORT_GENERATED: "Report generated",
   CERTIFIED: "Certified", NEVER_REVIEWED: "Never reviewed",

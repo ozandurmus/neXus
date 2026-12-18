@@ -12,6 +12,7 @@ import type {
   ProposalDriftedItem,
   ProposalEquivalence,
   ProposalFindingQueue,
+  ProposalMergeObservation,
   ProposalState,
   RecertificationRuleBadge,
   StoredProposalDetail,
@@ -2217,17 +2218,87 @@ export function itemObservationMeta(
   switch (obs) {
     case "PENDING": return { word: "Pending collection", tone: "neutral" };
     case "DISABLE_OBSERVED":
-      return optionKind === "DELETE_RULE"
-        ? { word: "Disable observed (deletion pending)", tone: "warn" }
-        : { word: "Disable observed", tone: "neutral" };
+      if (optionKind === "DELETE_RULE") return { word: "Disable observed (deletion pending)", tone: "warn" };
+      if (optionKind === "MERGE_RULES") return { word: "Disable observed (new rule pending)", tone: "warn" };
+      return { word: "Disable observed", tone: "neutral" };
     case "REMOVAL_OBSERVED": return { word: "Removal observed", tone: "neutral" };
     case "REORDER_OBSERVED": return { word: "Reorder observed", tone: "neutral" };
     case "MERGE_OBSERVED": return { word: "Merge observed", tone: "neutral" };
+    case "CREATED_OBSERVED": return { word: "Created observed", tone: "neutral" };
+    case "NOT_OBSERVED_YET": return { word: "Not observed yet", tone: "neutral" };
+    case "AMBIGUOUS": return { word: "Ambiguous (held)", tone: "warn" };
     case "DRIFTED": return { word: "Drifted", tone: "warn" };
     case "KEPT_VALID": return { word: "Kept (valid)", tone: "neutral" };
     case "KEPT_INVALIDATED": return { word: "Kept (invalidated)", tone: "warn" };
     default: return { word: "UNKNOWN", tone: "unknown" };
   }
+}
+
+export const MERGE_DRIFT_SHORT_WORDS: Readonly<Record<string, string>> = {
+  POSITION_DIFFERS: "position differs",
+  CELL_DIFFERS: "cell differs",
+  SETTING_DIFFERS: "setting differs",
+};
+
+export interface MergeObservationPill {
+  readonly key: string;
+  readonly kind: "new-rule" | "member";
+  readonly code: string;
+  readonly word: string;
+  readonly tone: StateRole;
+}
+
+/** Builds S12 passive observation pills (`CREATED_OBSERVED` + `DISABLE_OBSERVED` / `REMOVAL_OBSERVED`, or fail-closed `AMBIGUOUS` / `DRIFTED`). */
+export function mergeObservationPills(
+  mergeObs: ProposalMergeObservation | null | undefined,
+): readonly MergeObservationPill[] {
+  if (!mergeObs) return [];
+  const pills: MergeObservationPill[] = [];
+  const newCode = mergeObs.newRuleObservation || "UNKNOWN";
+  let newMeta = itemObservationMeta(newCode, "MERGE_RULES");
+  if (newCode === "CREATED_OBSERVED" && typeof mergeObs.createdRuleNumber === "number" && mergeObs.createdRuleNumber > 0) {
+    newMeta = { word: `Created observed (#${mergeObs.createdRuleNumber})`, tone: "neutral" };
+  } else if (newCode === "DRIFTED" && mergeObs.driftReason) {
+    const shortReason = MERGE_DRIFT_SHORT_WORDS[mergeObs.driftReason] ?? "UNKNOWN";
+    newMeta = { word: `Drifted (${shortReason})`, tone: "warn" };
+  }
+  pills.push({
+    key: `new:${newCode}`,
+    kind: "new-rule",
+    code: newCode,
+    word: newMeta.word,
+    tone: newMeta.tone,
+  });
+
+  const members = Array.isArray(mergeObs.memberObservations) ? mergeObs.memberObservations : [];
+  if (members.length > 0) {
+    const firstCode = members[0].memberObservation || "UNKNOWN";
+    const allSame = members.every(m => (m.memberObservation || "UNKNOWN") === firstCode);
+    if (allSame) {
+      const mMeta = itemObservationMeta(firstCode, "DISABLE_RULE");
+      pills.push({
+        key: `members:${firstCode}`,
+        kind: "member",
+        code: firstCode,
+        word: mMeta.word,
+        tone: mMeta.tone,
+      });
+    } else {
+      members.forEach((m, idx) => {
+        const code = m.memberObservation || "UNKNOWN";
+        const mMeta = itemObservationMeta(code, "DISABLE_RULE");
+        const numPrefix = m.number > 0 ? `#${m.number} ` : "";
+        pills.push({
+          key: `member:${idx}:${m.ruleKey}:${code}`,
+          kind: "member",
+          code,
+          word: `${numPrefix}${mMeta.word}`,
+          tone: mMeta.tone,
+        });
+      });
+    }
+  }
+  return pills;
 }
 
 /**
@@ -2312,6 +2383,9 @@ export const DRIFT_REASON_WORDS: Readonly<Record<string, string>> = {
   TARGET_RULE_NOT_FOUND: "Target rule is no longer present in the latest snapshot",
   TARGET_RULE_AMBIGUOUS: "Target rule identity is ambiguous in the latest snapshot",
   SNAPSHOT_IDENTITY_CHANGED: "Package container or vendor identity changed",
+  POSITION_DIFFERS: "New merged rule position differs from directly above the top-most member",
+  CELL_DIFFERS: "New merged rule cells differ from the planned union references",
+  SETTING_DIFFERS: "New merged rule action or settings differ from the planned members",
 };
 
 export function driftReasonLabel(code: string | null | undefined): string {

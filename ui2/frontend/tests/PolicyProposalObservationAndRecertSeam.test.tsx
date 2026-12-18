@@ -8,7 +8,9 @@ import { ReportDocumentPanel, toneOf } from "../src/app-shell/reports/ReportDocu
 import {
   buildRecertificationCleanupCampaignHref,
   buildRecertificationHistoryHref,
+  driftReasonLabel,
   itemObservationMeta,
+  mergeObservationPills,
   proposalObservationMeta,
   recertificationBadgeMeta,
   recertificationOwnerHintLabel,
@@ -290,6 +292,16 @@ describe("Lane R-7 passive post-collection observation & Recertification seam", 
     });
     expect(itemObservationMeta("REORDER_OBSERVED", "REORDER_RULE")).toEqual({ word: "Reorder observed", tone: "neutral" });
     expect(itemObservationMeta("MERGE_OBSERVED", "MERGE_RULES")).toEqual({ word: "Merge observed", tone: "neutral" });
+    expect(itemObservationMeta("CREATED_OBSERVED", "MERGE_RULES")).toEqual({ word: "Created observed", tone: "neutral" });
+    expect(itemObservationMeta("NOT_OBSERVED_YET", "MERGE_RULES")).toEqual({ word: "Not observed yet", tone: "neutral" });
+    expect(itemObservationMeta("AMBIGUOUS", "MERGE_RULES")).toEqual({ word: "Ambiguous (held)", tone: "warn" });
+    expect(itemObservationMeta("DISABLE_OBSERVED", "MERGE_RULES")).toEqual({
+      word: "Disable observed (new rule pending)",
+      tone: "warn",
+    });
+    expect(driftReasonLabel("POSITION_DIFFERS")).toContain("position differs");
+    expect(driftReasonLabel("CELL_DIFFERS")).toContain("cells differ");
+    expect(driftReasonLabel("SETTING_DIFFERS")).toContain("settings differ");
     expect(itemObservationMeta("KEPT_VALID", "KEEP_WITH_REASON")).toEqual({ word: "Kept (valid)", tone: "neutral" });
     expect(itemObservationMeta("KEPT_INVALIDATED", "KEEP_WITH_REASON")).toEqual({ word: "Kept (invalidated)", tone: "warn" });
     expect(itemObservationMeta("DRIFTED", "REORDER_RULE")).toEqual({ word: "Drifted", tone: "warn" });
@@ -512,11 +524,14 @@ describe("Lane R-7 passive post-collection observation & Recertification seam", 
     expect(toneOf("WAITING_COLLECTION")).toBe("neutral");
     expect(toneOf("OBSERVED_COMPLETE")).toBe("neutral");
     expect(toneOf("REMOVAL_OBSERVED")).toBe("neutral");
+    expect(toneOf("CREATED_OBSERVED")).toBe("neutral");
+    expect(toneOf("NOT_OBSERVED_YET")).toBe("neutral");
     expect(toneOf("KEPT_VALID")).toBe("neutral");
     expect(toneOf("OBSERVED_PARTIAL")).toBe("warn");
     expect(toneOf("STALE_SNAPSHOT")).toBe("warn");
     expect(toneOf("KEPT_INVALIDATED")).toBe("warn");
     expect(toneOf("DRIFTED")).toBe("warn");
+    expect(toneOf("AMBIGUOUS")).toBe("warn");
 
     const doc: ReportDocumentView = {
       template_id: "POL-01",
@@ -566,5 +581,101 @@ describe("Lane R-7 passive post-collection observation & Recertification seam", 
     expect(screen.getByText("STALE_SNAPSHOT")).toBeTruthy();
     expect(screen.getByText("REMOVAL_OBSERVED")).toBeTruthy();
     expect(screen.getByText("KEPT_INVALIDATED")).toBeTruthy();
+  });
+
+  it("renders S12 CREATED_OBSERVED and DISABLE_OBSERVED pills and closed drift/ambiguous badges on Saved proposals cards and DetailDrawer", async () => {
+    expect(mergeObservationPills({
+      newRuleObservation: "CREATED_OBSERVED",
+      createdRuleKey: "uuid:00000000-0000-4000-8000-000000000099",
+      createdRuleId: "r99",
+      createdRuleNumber: 12,
+      driftReason: null,
+      memberObservations: [
+        { ruleKey: "uuid:00000000-0000-4000-8000-000000000013", ruleId: "r13", number: 13, memberObservation: "DISABLE_OBSERVED" },
+        { ruleKey: "uuid:00000000-0000-4000-8000-000000000014", ruleId: "r14", number: 14, memberObservation: "DISABLE_OBSERVED" },
+      ],
+    })).toEqual([
+      { key: "new:CREATED_OBSERVED", kind: "new-rule", code: "CREATED_OBSERVED", word: "Created observed (#12)", tone: "neutral" },
+      { key: "members:DISABLE_OBSERVED", kind: "member", code: "DISABLE_OBSERVED", word: "Disable observed", tone: "neutral" },
+    ]);
+
+    expect(mergeObservationPills({
+      newRuleObservation: "DRIFTED",
+      createdRuleKey: null,
+      createdRuleId: null,
+      createdRuleNumber: null,
+      driftReason: "POSITION_DIFFERS",
+      memberObservations: [
+        { ruleKey: "uuid:00000000-0000-4000-8000-000000000013", ruleId: "r13", number: 13, memberObservation: "DISABLE_OBSERVED" },
+        { ruleKey: "uuid:00000000-0000-4000-8000-000000000014", ruleId: "r14", number: 14, memberObservation: "PENDING" },
+      ],
+    })).toEqual([
+      { key: "new:DRIFTED", kind: "new-rule", code: "DRIFTED", word: "Drifted (position differs)", tone: "warn" },
+      { key: "member:0:uuid:00000000-0000-4000-8000-000000000013:DISABLE_OBSERVED", kind: "member", code: "DISABLE_OBSERVED", word: "#13 Disable observed", tone: "neutral" },
+      { key: "member:1:uuid:00000000-0000-4000-8000-000000000014:PENDING", kind: "member", code: "PENDING", word: "#14 Pending collection", tone: "neutral" },
+    ]);
+
+    const i5 = makeInsight("i5-1", "I5", "PROVEN", "r13", 13, "RULE-ALPHA-013", {
+      evidence: ["Adjacent rules can merge."],
+    });
+    const s12Proposal = makeApprovedProposal(
+      "55555555-5555-4555-8555-555555555555",
+      "S12 merge wave FW-TANGO-04",
+      "OBSERVED_COMPLETE",
+      [
+        makeProposalItem({
+          itemId: "it-s12",
+          stepOrder: 1,
+          ruleId: "r13",
+          number: 13,
+          ruleName: "RULE-ALPHA-013",
+          optionKind: "MERGE_RULES",
+          findingQueue: "reorder",
+          insightType: "I5",
+          itemObservation: "MERGE_OBSERVED",
+          differingCell: "service",
+          targetRuleKey: "uuid:00000000-0000-4000-8000-000000000014",
+          targetRuleHash: "f".repeat(64),
+          mergeObservation: {
+            newRuleObservation: "CREATED_OBSERVED",
+            createdRuleKey: "uuid:00000000-0000-4000-8000-000000000099",
+            createdRuleId: "r99",
+            createdRuleNumber: 12,
+            driftReason: null,
+            memberObservations: [
+              { ruleKey: "uuid:00000000-0000-4000-8000-000000000013", ruleId: "r13", number: 13, memberObservation: "DISABLE_OBSERVED" },
+              { ruleKey: "uuid:00000000-0000-4000-8000-000000000014", ruleId: "r14", number: 14, memberObservation: "DISABLE_OBSERVED" },
+            ],
+          },
+        }),
+      ],
+    );
+
+    installFetchMock({ insights: [i5], proposals: [s12Proposal] });
+
+    const { container } = render(
+      <ThemeProvider theme={m3Theme}>
+        <PolicyInsightsTab policy="pol-r7" policyName="PKG-ALPHA-01" openRule={() => {}} />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(container.querySelector('[data-queue-card="proposals"]')).toBeTruthy());
+    fireEvent.click(container.querySelector('[data-queue-card="proposals"]')!);
+
+    await waitFor(() => {
+      const card = container.querySelector('[data-saved-proposal="55555555-5555-4555-8555-555555555555"]') as HTMLElement;
+      expect(card).toBeTruthy();
+      expect(card.querySelector('[data-merge-new-rule-observation="CREATED_OBSERVED"]')?.textContent).toBe("Created observed (#12)");
+      expect(card.querySelector('[data-merge-member-observation="DISABLE_OBSERVED"]')?.textContent).toBe("Disable observed");
+    });
+
+    const card = container.querySelector('[data-saved-proposal="55555555-5555-4555-8555-555555555555"]') as HTMLElement;
+    fireEvent.click(within(card).getByText("Inspect details"));
+    await waitFor(() => {
+      const sheet = document.querySelector('[data-proposal-detail-sheet="55555555-5555-4555-8555-555555555555"]') as HTMLElement;
+      expect(sheet).toBeTruthy();
+      expect(sheet.querySelector('[data-merge-new-rule-observation="CREATED_OBSERVED"]')?.textContent).toBe("Created observed (#12)");
+      expect(sheet.querySelector('[data-merge-member-observation="DISABLE_OBSERVED"]')?.textContent).toBe("Disable observed");
+    });
   });
 });

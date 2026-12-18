@@ -64,6 +64,7 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     int lastFactsDays = -1;
     /** When set, a fifth item (a merge) carries this mergeShape and a target rule. */
     Map<String, Object> mergeShape;
+    Map<String, Object> mergeObservation;
     boolean mergeItem;
 
     @Override
@@ -208,6 +209,7 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
             merge.put("differingCell", "service");
             merge.put("targetRule", rule("r-9", 3, TARGET_NAME, "promoteAbove"));
             if (mergeShape != null) merge.put("mergeShape", mergeShape);
+            if (mergeObservation != null) merge.put("mergeObservation", mergeObservation);
             items.add(merge);
         }
         for (int idx = 0; idx < items.size(); idx++) {

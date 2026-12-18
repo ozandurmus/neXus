@@ -783,6 +783,15 @@
       "priority": "P3",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s02_merge_created_observed_fix",
+      "category": "product",
+      "title": "PI cleanup S2: S12 merge CREATED_OBSERVED passive observation fix",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
