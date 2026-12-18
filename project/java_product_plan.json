@@ -846,7 +846,9 @@
     "policy_insights_p3__i10_cp_caveat_ui": "java_feature",
     "policy_change_investigation__s3_hypothesis": "java_feature",
     "policy_change_investigation__s1d_installation_context": "java_feature",
-    "policy_change_investigation__f4_vendor_token_attribution": "java_feature"
+    "policy_change_investigation__f4_vendor_token_attribution": "java_feature",
+    "module_independence_phase2_steps_5_to_11": "java_feature",
+    "scks_relations_integration": "java_feature"
   },
   "converted_lessons": [
     {

@@ -147,6 +147,51 @@ PY
   fi
   echo "$msg${br:+ for $br}"
 }
+# rebase_with_rendered_ours <worktree> <base-ref> <repo> <branch>: rebase onto <base-ref>; when plain git rebase clashes
+# on rendered bookkeeping files (or project/*.json), drop the branch's rendered-file edits ("ours = re-render"), merge
+# project/*.json by id and re-render on <base-ref>.
+rebase_with_rendered_ours() {
+  local wt=$1 base=$2 repo=$3 br=$4 mb patch rc uu jm rr msg an ae
+  if git -C "$wt" rebase -q "$base" >/dev/null 2>&1; then return 0; fi
+  git -C "$wt" rebase --abort >/dev/null 2>&1 || true
+  mb=$(git -C "$wt" merge-base "$br" "$base" 2>/dev/null) || return 1
+  msg=$(git -C "$wt" log -1 --format=%B "$br" 2>/dev/null) || return 1
+  git -C "$wt" checkout -q --detach "$base" || return 1
+  patch=$(mktemp)
+  git -C "$wt" diff --binary "$mb" "$br" -- . \
+    ':(exclude)project/QUEUE.md' \
+    ':(exclude)docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md' \
+    ':(exclude)docs/history/INDEX.md' \
+    ':(exclude)docs/repo_inventory.csv' \
+    ':(exclude)tools/security/aiview_leak_audit/routes.json' > "$patch"
+  rc=0
+  if [ -s "$patch" ]; then
+    git -C "$wt" apply -3 --index "$patch" >/dev/null 2>&1 || rc=$?
+  fi
+  rm -f "$patch"
+  uu=$(git -C "$wt" diff --name-only --diff-filter=U)
+  jm=$(printf '%s\n' "$uu" | grep -E '^project/(backlog\.json|archive/backlog_terminal[^/]*\.json|java_product_plan\.json)$' || true)
+  if [ -n "$jm" ] && (cd "$wt" && python3 "$OPS_DIR/project_json_merge.py" "$mb" "$br" $jm >/dev/null 2>&1); then
+    (cd "$wt" && git add -- $jm)
+    uu=$(git -C "$wt" diff --name-only --diff-filter=U)
+    [ -z "$uu" ] && rc=0
+  fi
+  if [ "$rc" != 0 ] || [ -n "$uu" ]; then
+    git -C "$wt" reset -q --hard "$base"; git -C "$wt" clean -fdq
+    return 1
+  fi
+  rr=$(python3 "$OPS_DIR/../rendered_files.py" render --root "$wt" 2>/dev/null) || rr=""
+  [ -n "$rr" ] && (cd "$wt" && git add -- $rr)
+  if ! git -C "$wt" diff --cached --quiet; then
+    an=$(git -C "$wt" config user.name 2>/dev/null || echo "nexus-ops")
+    ae=$(git -C "$wt" config user.email 2>/dev/null || echo "$OPS_NOREPLY")
+    (cd "$wt" && GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_COMMITTER_NAME="$an" GIT_COMMITTER_EMAIL="$ae" \
+      git commit -q --no-verify -m "$msg") || return 1
+  fi
+  git -C "$repo" branch -f "$br" "$(git -C "$wt" rev-parse HEAD)" || return 1
+  echo "RENDER-OURS $br: rebased onto main with ours = re-render${rr:+ ($(printf '%s\n' "$rr" | tr '\n' ' '))}"
+  return 0
+}
 # Sourced (tests): functions only.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 OUT=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); WAIT=$2; BR=$3; TITLE=$4; NOTES=$5; LOG=$6; shift 6
@@ -191,7 +236,7 @@ done
 M=refs/shipq/$LOG
 fetchm() { local i; for i in 1 2 3; do git -C "$REPO" fetch -q --refmap= origin "+refs/heads/main:$M" && return 0; sleep 5; done; return 1; }
 W=$S/pretest-wt-$LOG; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
-fetchm && git -C "$REPO" worktree add -q --detach $W "$BR" && git -C $W rebase -q $M >/dev/null 2>&1 \
+fetchm && git -C "$REPO" worktree add -q --detach $W "$BR" && rebase_with_rendered_ours "$W" "$M" "$REPO" "$BR" >> "$OUT" \
   || { echo "FAILED $BR: does not rebase on main" >> $OUT; echo DONE >> $OUT; exit 1; }
 # New migrations must be above the highest version already on main; auto-renumber stale V<n>__ versions before failing closed.
 if ! renumber_stale_migrations "$W" "$M" "$REPO" "$BR" >> "$OUT"; then
@@ -200,12 +245,16 @@ fi
 mx=$(git -C "$REPO" ls-tree -r --name-only $M | grep -oE 'db/migration/V[0-9]+__' | grep -oE '[0-9]+' | sort -n | tail -1)
 low=$(git -C $W diff --name-only --diff-filter=A $M HEAD | grep -oE 'db/migration/V[0-9]+__' | grep -oE '[0-9]+' | awk -v m="$mx" '$1<=m' | tr '\n' ' ')
 [ -z "$low" ] || { echo "FAILED $BR: new migration version(s) $low not above main's V$mx" >> $OUT; echo DONE >> $OUT; exit 1; }
-# Successor index first (cheap, and it may move the branch); the Java/vitest run then goes to the background and the
-# ship waits for its verdict only just before the merge (--await-pretest), so it overlaps the 8-minute preview.
-if ! (cd $W && python3 tools/delivery/successor_index.py --check >/dev/null 2>&1); then
-  (cd $W && python3 tools/delivery/successor_index.py render >/dev/null && git add docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md \
-    && git -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q -m "Re-render the decision-record successor index on the current main" -m "Co-Authored-By: Claude Opus 5.5 <$OPS_NOREPLY>" \
-    && git -C "$REPO" branch -f "$BR" "$(git -C $W rev-parse HEAD)") && echo "INDEX re-rendered for $BR" >> $OUT
+# Rendered bookkeeping files first (cheap, and it may move the branch); the Java/vitest run then goes to the background
+# and the ship waits for its verdict only just before the merge (--await-pretest), so it overlaps the 8-minute preview.
+if ! python3 "$OPS_DIR/../rendered_files.py" check --root "$W" >/dev/null 2>&1; then
+  rr=$(python3 "$OPS_DIR/../rendered_files.py" render --root "$W" 2>/dev/null) || rr=""
+  if [ -n "$rr" ]; then
+    (cd $W && git add -- $rr \
+      && git -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q -m "Re-render bookkeeping files on the current main" -m "Co-Authored-By: Claude Opus 5.5 <$OPS_NOREPLY>" \
+      && git -C "$REPO" branch -f "$BR" "$(git -C $W rev-parse HEAD)") \
+      && echo "INDEX re-rendered for $BR (ours = re-render): $(printf '%s\n' "$rr" | tr '\n' ' ')" >> $OUT
+  fi
 fi
 VERDICT=$S/pretest-$LOG.verdict; rm -f $VERDICT
 # Structured failure record beside the ship log (lane G1616): jt.sh writes the failing tests there; the ship runner

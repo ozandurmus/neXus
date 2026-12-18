@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-17T21:53:44Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-18T05:49:05Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -79,6 +79,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-17T21:53:44Z
 - P2/planned hosta_test_namespace_apply
 - P2/planned https_configuration_collect
 - P2/planned mc_device_health_read_decision
+- P2/planned module_independence_phase2_steps_5_to_11
 - P2/planned module_per_pod_split
 - P2/planned nspm_wave1_acceptance
 - P2/planned pan_change_actor_submitted_join_gap
@@ -120,6 +121,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-17T21:53:44Z
 - P3/planned policy_insights_onetime_hours_range_schedule
 - P3/planned preview_golden_database_rollout
 - P3/planned radware_cc_identity_and_defensepro_reads
+- P3/planned scks_relations_integration
 - P3/planned script_run_launcher_stdout_race
 - P3/planned trivy_cache_pvc_enable_attended
 - P3/planned waf_fortiweb_capability_scope_and_measurement
