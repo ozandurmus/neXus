@@ -616,10 +616,16 @@ start_next_lane() {
     n2="$(date +%Y%m%d)-$(date +%H%M)-G${tot}-D${lbl##*-}-${desc}"
   fi
   wt=$OPS_CODO/nexus-q-$n2
-  # Class 38: headless agy auto-denies read_file outside the worktree, so a brief that cites such a path goes to Claude Sonnet.
+  # Class 38: headless agy auto-denies read_file outside the worktree, so a brief that cites such a path goes to Claude Sonnet
+  # unless AGY_ONLY is set.
   if [ "${engine:-agy}" = agy ] && outside=$(brief_outside_path "$next" "$wt"); then
-    engine=claude; sed_inplace '/^claude_model=/d' "$meta" 2>/dev/null; printf 'claude_model=sonnet\n' >> "$meta"
-    log "NOTE AGY-PATH $n -> claude $outside"
+    if agy_only; then
+      engine=agy
+      log "NOTE AGY-PATH $n cites $outside -- AGY_ONLY, stays on agy"
+    else
+      engine=claude; sed_inplace '/^claude_model=/d' "$meta" 2>/dev/null; printf 'claude_model=sonnet\n' >> "$meta"
+      log "NOTE AGY-PATH $n -> claude $outside"
+    fi
   fi
   # Fresh base (council 2026-11-23: stale bases caused most port lanes). A fetch can collide with the ship chain's fetch on the
   # ref lock (2026-11-20), so retry briefly and fall back to the refs already there.
