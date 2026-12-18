@@ -61,8 +61,8 @@ import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
  * device contact; synthetic names and addresses only (FW-TANGO-04, 192.0.2.x). It proves the domain setting is checked before any
  * session opens, that bare non-PTY {@code exec} is never called for {@code mgmt_cli}, that exactly the one approved literal is sent
  * once on {@link DeviceTransport#execInteractiveStreaming} inside {@link JobTranscriptScope#withoutRecording} with a 16 MiB sink
- * bound and no retry, that at most two attempts run (the second only after a non-OK first), and that nothing but the projection is
- * stored.
+ * bound and no retry, that at most three attempts run (each further attempt only after readable non-OK prior attempts), and that nothing
+ * but the projection is stored.
  */
 class CpHitCountRetentionMeasurementJobExecutorTest {
     private static final String DOMAIN = "00000000-0000-4000-8000-0000000000d1";
@@ -328,14 +328,20 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
 
     @Test
     void aSecondMeasurementAfterAnOkFirstIsRefusedBeforeAnySessionOpens() {
-        for (String first : List.of("{\"status\":\"MEASURED\",\"outcome\":\"OK\"}", "{}", "not json", "{\"outcome\":\"SOMETHING_ELSE\"}",
+        for (String terminal : List.of("{\"status\":\"MEASURED\",\"outcome\":\"OK\"}", "{}", "not json", "{\"outcome\":\"SOMETHING_ELSE\"}",
                 "{\"outcome\":7}")) {
-            Harness h = new Harness();
-            h.measurements.existing.add(first);
-            h.run(DOMAIN);
-            assertEquals(0, h.channel.connects, first);
-            assertEquals("REJECTED", h.finalState);
-            assertEquals("CP_RETENTION_MEASUREMENT_ALREADY_RECORDED", h.finalReason, "an OK or unreadable first attempt is final: " + first);
+            for (List<String> prior : List.of(
+                    List.of(terminal),
+                    List.of("{\"outcome\":\"VENDOR_ERROR\"}", terminal),
+                    List.of(terminal, "{\"outcome\":\"VENDOR_ERROR\"}"))) {
+                Harness h = new Harness();
+                h.measurements.existing.addAll(prior);
+                h.run(DOMAIN);
+                assertEquals(0, h.channel.connects, prior.toString());
+                assertEquals("REJECTED", h.finalState);
+                assertEquals("CP_RETENTION_MEASUREMENT_ALREADY_RECORDED", h.finalReason,
+                        "any OK or unreadable recorded attempt is final: " + prior);
+            }
         }
     }
 
@@ -352,14 +358,36 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     }
 
     @Test
-    void aThirdAttemptIsNeverAllowed() {
+    void aThirdAttemptIsAllowedAfterTwoNonOkAttemptsAndRecordsItsOwnProjection() {
         Harness h = new Harness();
-        h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
-        h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
+        h.measurements.existing.add("{\"status\":\"UNKNOWN\",\"outcome\":\"VENDOR_ERROR\",\"elapsedMs\":159,\"sizeBucket\":\"<4KiB\","
+                + "\"failureShape\":{\"answerForm\":\"EMPTY\",\"exitStatusClass\":\"ZERO\",\"lineCountBucket\":\"0\"}}");
+        h.measurements.existing.add("{\"status\":\"UNKNOWN\",\"outcome\":\"VENDOR_ERROR\",\"elapsedMs\":168,\"sizeBucket\":\"<4KiB\"}");
         h.run(DOMAIN);
-        assertEquals(0, h.channel.connects);
-        assertEquals("REJECTED", h.finalState);
-        assertEquals("CP_RETENTION_MEASUREMENT_ATTEMPTS_USED", h.finalReason);
+        assertEquals(3, CpHitCountRetentionMeasurement.MAX_ATTEMPTS);
+        assertEquals(CpHitCountRetentionMeasurement.MAX_ATTEMPTS, h.measurements.lastLimit);
+        assertEquals(1, h.channel.connects);
+        assertEquals(List.of(LITERAL), h.channel.commands, "the same literal, once, no retry");
+        assertEquals("COMPLETED", h.finalState);
+        assertEquals("CP_RETENTION_MEASUREMENT_RECORDED", h.finalReason);
+        assertEquals(1, h.measurements.rows.size());
+        assertTrue(h.measurements.rows.get(0)[2].contains("\"outcome\":\"OK\""));
+    }
+
+    @Test
+    void aFourthAttemptIsNeverAllowed() {
+        for (String latest : List.of("{\"outcome\":\"VENDOR_ERROR\"}", "{\"status\":\"MEASURED\",\"outcome\":\"OK\"}")) {
+            Harness h = new Harness();
+            h.measurements.existing.add(latest);
+            h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
+            h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
+            h.run(DOMAIN);
+            assertEquals(0, h.channel.connects);
+            assertTrue(h.channel.commands.isEmpty());
+            assertTrue(h.measurements.rows.isEmpty());
+            assertEquals("REJECTED", h.finalState);
+            assertEquals("CP_RETENTION_MEASUREMENT_ATTEMPTS_USED", h.finalReason);
+        }
     }
 
     @Test

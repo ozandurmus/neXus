@@ -76,3 +76,33 @@ command, and the projection did not record why.
 `safe_telemetry_fields` text (V404 and the fixture) still lists the 2026-12-16 fields only. The added `failureShape` and
 `hitCountTree` fields are authorized by this addendum. Aligning the registry text needs a reserved migration and a
 fixture change, which this lane does not make; this is reported, not silently reconciled.
+
+## Addendum 2026-12-18 (third attempt)
+
+**Status: RATIFIED - PO DECISION (poll answer, 2026-12-18).** Recorded by the engineering lane. It amends D5 and A1 only.
+
+**Why (root cause fixed).** Attempt 2 on 2026-12-18 completed in `159 ms` with
+`{"status":"UNKNOWN","outcome":"VENDOR_ERROR","elapsedMs":159,"sizeBucket":"<4KiB","failureShape":{"answerForm":"EMPTY","exitStatusClass":"ZERO","lineCountBucket":"0"}}`.
+Root-cause analysis (`docs/design/ROOT_CAUSE_CP_RETENTION_EMPTY_ANSWER_2026_12_18.md`) established that
+`CpHitCountRetentionMeasurementJobExecutor` had issued unprefixed `mgmt_cli` over a bare non-PTY `ChannelExec`
+(`DeviceTransport.exec`) lacking the Check Point interactive Expert login environment and discarding `stderr` (giving immediate
+`exit 0` with empty `stdout`), whereas every working Check Point `mgmt_cli` read runs over the persistent interactive Expert
+PTY shell. The in-contract transport fix (`DeviceTransport.execInteractiveStreaming` inside
+`JobTranscriptScope.withoutRecording` with the `16 MiB` `LineSink` bound, matching `CheckPointPolicyCollector`) shipped in
+`D20261218-09`.
+
+**The Product Owner's answer (verbatim, with English rendering).**
+
+| Question (as asked) | Answer | English rendering |
+|---|---|---|
+| "Check Point ölçümünü üçüncü ve son kez göndereyim mi?" | "Evet, gönder" | "Shall I send the Check Point measurement a third and last time?" - "Yes, send it." |
+
+**Decisions.**
+
+| # | Decision |
+|---|---|
+| B1 | **Third and last attempt (cap 3).** `CpHitCountRetentionMeasurement.MAX_ATTEMPTS` is raised from `2` to `3` (amending D5 and A1): at most three attempts in total, ever; a further attempt runs only when every recorded prior attempt stored a readable non-`OK` outcome. Any recorded `OK` outcome, any unreadable stored outcome (fail closed), or three recorded attempts refuse the job before any SSH session opens (`CP_RETENTION_MEASUREMENT_ALREADY_RECORDED` / `CP_RETENTION_MEASUREMENT_ATTEMPTS_USED`). |
+| B2 | **Same command literal and gate, one execution.** Attempt 3 executes the exact same command literal `mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties` under the same `MEASUREMENT_ONLY` `CLASS_0_READ` gate row (`cp_policy_global_properties_hit_count`, V404 and `gate_registry_fixture.yaml`), with the same `30 s` timeout, `retry = none`, `cp_multi_domain_server` `expert` context, and masked projection (`CpHitCountRetentionProjection`), over the `D20261218-09` interactive Expert PTY shell path. It runs as one execution only (one job, one SSH session, one command, no retry). |
+| B3 | **Domain setting and immediate removal.** For the one execution, the operator sets `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` (matching the domain `name` form passed to `-d` by `CheckPointPolicyCollector`; see `docs/design/ROOT_CAUSE_CP_RETENTION_EMPTY_ANSWER_2026_12_18.md` section 5) and removes `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` (resetting it to empty) right after the measurement records, returning the worker immediately to its fail-closed default (`CP_RETENTION_MEASUREMENT_NOT_ALLOWED`). |
+
+**Not changed.** No device command literal, capability gate row, timeout, retry rule, migration, or UI changes.

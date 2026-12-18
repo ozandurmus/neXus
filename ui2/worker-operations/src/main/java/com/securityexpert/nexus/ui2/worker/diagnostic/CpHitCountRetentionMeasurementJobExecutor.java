@@ -33,15 +33,15 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
 /**
  * The {@code cp_hitcount_retention_measurement} job (PO approval 2026-12-16, poll answer B; decision record
  * PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md D5/D6; gate proposal
- * CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 2-3): ONE read-only command, at most twice in total (the second only after a non-OK first, PO 2026-12-18), on ONE domain of one
+ * CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 2-3): ONE read-only command, at most {@value CpHitCountRetentionMeasurement#MAX_ATTEMPTS} times in total (each further attempt only after readable non-OK prior attempts, PO 2026-12-18), on ONE domain of one
  * Check Point Multi-Domain management server, over the existing trusted SSH transport and the management credential of the
  * policy collection.
  *
  * <ul>
  *   <li><b>Before any session opens</b>: the device is an enrolled, enabled {@code check_point} management server with an SSH
  *       endpoint, the server setting {@value CpHitCountRetentionMeasurement#DOMAIN_SETTING} names exactly the domain id of the
- *       job, at most two attempts are ever recorded and the second only after a non-OK first (PO 2026-12-16 once, widened by the
- *       PO 2026-12-18 addendum to one more attempt), and the MEASUREMENT_ONLY gate row resolves. Otherwise the
+ *       job, at most {@value CpHitCountRetentionMeasurement#MAX_ATTEMPTS} attempts are ever recorded and each further attempt runs only when every prior recorded attempt was non-OK (PO 2026-12-16 once, widened by the
+ *       PO 2026-12-18 addenda to at most three attempts), and the MEASUREMENT_ONLY gate row resolves. Otherwise the
  *       job is rejected and nothing is contacted.</li>
  *   <li>One session, one command, no retry; the gate is resolved again right before the command is sent and the step is
  *       ledgered like every device step; a recorded attempt is never replayed.</li>
@@ -109,8 +109,8 @@ public final class CpHitCountRetentionMeasurementJobExecutor {
             reject(jobId, epoch, "CP_RETENTION_MEASUREMENT_GATE_NOT_KNOWN");
             return;
         }
-        // At most two attempts in total, the second only after a non-OK first (PO 2026-12-18 addendum); a job that sent nothing
-        // records nothing and uses up nothing.
+        // At most MAX_ATTEMPTS attempts in total, each further attempt only when every prior recorded attempt was non-OK (PO 2026-12-18 addenda);
+        // a job that sent nothing records nothing and uses up nothing.
         Optional<String> spent = attemptsSpent();
         if (spent.isPresent()) {
             reject(jobId, epoch, spent.get());
@@ -266,8 +266,10 @@ public final class CpHitCountRetentionMeasurementJobExecutor {
     }
 
     /**
-     * Empty when one more attempt is allowed: no projection is recorded yet, or exactly one is and its outcome is a readable
-     * non-OK token. Two recorded projections, an OK first one, or a first one whose outcome cannot be read (fail closed) refuse.
+     * Empty when one more attempt is allowed: no projection is recorded yet, or fewer than
+     * {@link CpHitCountRetentionMeasurement#MAX_ATTEMPTS} are recorded and every one of their outcomes is a readable non-OK
+     * token. {@value CpHitCountRetentionMeasurement#MAX_ATTEMPTS} recorded projections, any OK recorded outcome, or any recorded
+     * projection whose outcome cannot be read (fail closed) refuse.
      */
     private Optional<String> attemptsSpent() {
         var recorded = measurements.list(Optional.empty(), Optional.of(CpHitCountRetentionMeasurement.VENDOR),
@@ -275,7 +277,9 @@ public final class CpHitCountRetentionMeasurementJobExecutor {
         if (recorded == null) return Optional.of("CP_RETENTION_MEASUREMENT_ALREADY_RECORDED");
         if (recorded.isEmpty()) return Optional.empty();
         if (recorded.size() >= CpHitCountRetentionMeasurement.MAX_ATTEMPTS) return Optional.of("CP_RETENTION_MEASUREMENT_ATTEMPTS_USED");
-        return recordedNonOk(recorded.get(0)) ? Optional.empty() : Optional.of("CP_RETENTION_MEASUREMENT_ALREADY_RECORDED");
+        return recorded.stream().allMatch(this::recordedNonOk)
+                ? Optional.empty()
+                : Optional.of("CP_RETENTION_MEASUREMENT_ALREADY_RECORDED");
     }
 
     private boolean recordedNonOk(SystemLogMeasurementRepository.Measurement first) {

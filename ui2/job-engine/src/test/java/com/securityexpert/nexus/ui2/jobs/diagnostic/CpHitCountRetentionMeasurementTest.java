@@ -43,9 +43,12 @@ class CpHitCountRetentionMeasurementTest {
 
     @Test
     void theLiteralIsExactlyTheApprovedOneWithTheDomainSubstituted() {
+        assertEquals(3, CpHitCountRetentionMeasurement.MAX_ATTEMPTS);
         assertEquals("mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties", CpHitCountRetentionMeasurement.TEMPLATE);
         assertEquals(Optional.of("mgmt_cli -r true -d '" + DOMAIN + "' -f json show-global-properties"),
                 CpHitCountRetentionMeasurement.command(DOMAIN));
+        assertEquals(Optional.of("mgmt_cli -r true -d 'FW-TANGO-DOMAIN-01' -f json show-global-properties"),
+                CpHitCountRetentionMeasurement.command("FW-TANGO-DOMAIN-01"));
         for (String bad : new String[] {null, "", " ", "short", DOMAIN + " ", " " + DOMAIN, DOMAIN + "'", "a'b-12345678", DOMAIN + ";id",
                 "x".repeat(65), "domain with space", DOMAIN + "\n", "$(id)-1234567"}) {
             assertTrue(CpHitCountRetentionMeasurement.command(bad).isEmpty(), String.valueOf(bad));

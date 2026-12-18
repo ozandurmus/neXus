@@ -48,11 +48,11 @@ public final class CpHitCountRetentionMeasurement {
     /** The server setting: the id of the ONE domain the measurement may read. Empty or unset (the default) = nothing runs. */
     public static final String DOMAIN_SETTING = "UI2_CP_RETENTION_MEASURE_DOMAIN_ID";
     /**
-     * At most this many recorded attempts, ever; the second only when the first recorded a non-OK outcome (PO 2026-12-18 addendum
-     * of PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md). Each attempt is one job: one
-     * session, one command, no retry.
+     * At most this many recorded attempts, ever; each further attempt runs only when every recorded attempt stored a readable
+     * non-OK outcome (PO 2026-12-18 addenda of PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md).
+     * Each attempt is one job: one session, one command, no retry.
      */
-    public static final int MAX_ATTEMPTS = 2;
+    public static final int MAX_ATTEMPTS = 3;
     /**
      * A domain id is an opaque uid-shaped token; no quote, space or shell character can reach the command. Kept as is on
      * 2026-12-18: the {@code mgmt_cli} help text ({@code -d}/{@code --domain}: "Name, uid or IP-address" of the domain) does not
