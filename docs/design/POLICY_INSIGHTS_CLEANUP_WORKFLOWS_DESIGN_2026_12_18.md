@@ -2,11 +2,12 @@
 
 ## Status
 
-**DRAFT (2026-12-18). Not implementation authority.** Written from a PO request of 2026-12-18 (section 0). This design
-adds to the frozen Policy Insights documents and contradicts none of them. Where it needs one of them changed, it names
-the change as a proposed amendment (section 11) and a PO question (section 14). Until the PO answers and freezes it,
-nothing here authorizes code, a migration, a route, a report template change, a device command, a gate row or any
-device write.
+**DRAFT (2026-12-18). Not implementation authority.** Written from a PO request of 2026-12-18 (section 0) and extended
+the same day with timed-rule workflows (Flow 6) and a sector NSPM / vendor feature comparison (sections 9, 11, 12, 16).
+This design adds to the frozen Policy Insights documents and contradicts none of them. Where it needs one of them
+changed, it names the change as a proposed amendment (section 13) and a PO question (section 15). Until the PO answers
+and freezes it, nothing here authorizes code, a migration, a route, a report template change, a device command, a gate
+row or any device write.
 
 Read before this document, and built on:
 
@@ -20,15 +21,27 @@ Read before this document, and built on:
 | `ROU_CHECK_POINT_SPLUNK_EXPORT_MEASUREMENT_2026_11_30.md` | Measurement record | The Check Point Splunk column preset |
 | `RULE_RECERTIFICATION_CONTRACT.md` | DRAFT rev 2.2 | Owner review, KEEP / REMOVE / MODIFY, verification by the next collection (context only, not authority) |
 | `PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md` | RATIFIED | Q7: "a human-readable change list first; vendor command scripts need a separate later decision; policy writes stay unapproved" |
+| `ZONE_MATRIX_CONTRACT.md` | FROZEN | Bank CIDR segmentation matrix, four-eyes published versions, `ZM-01` auditor report, ended-schedule `NOT_APPLICABLE` rule (2026-12-12 note) |
+| `PATH_ANALYSIS_DESIGN.md` | FROZEN | Multi-hop IPv4 route, NAT and security-policy trace, return-path check, A6 device validation (`V188`) |
 
-Code read on `main` (`ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/`): `PolicyInsights`,
-`PolicyMerge`, `PolicyMergeShape`, `PolicyProposalMerges`, `PolicyPartialShadow`, `PolicyReorder` (safe reorder),
-`PolicyUnionCover`, `PolicyRecertificationBridge`, `PolicyProposalService`, `PolicyProposalObservation`, `RuleVersion`,
-`PolicyDisabledRuleFacts`, `PolicyDomainIndex`, `PanObjectInsights`, `PolicyInsightsUnusedMember`,
-`PolicyInsightsObservedNarrower`, `PolicyInsightCounts`, `PolicyInsightFleetReader`, `PolicyInsightTrend`,
-`PolicyInsightChangeTrace`; migrations V344 (proposal ledger), V364 (unused threshold setting), V406 (counter samples),
-V411 (insight counts); `ReportTemplate.POL_01`, `PolicyProposalReportBuilder`; the frontend
-`product-modules/policy/policyInsightActions.ts`.
+Code read on `main`:
+- Policy & Insights (`ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/policy/`, `ui2/platform-core/.../policy/`,
+  `ui2/worker-policy/`): `PolicyInsights`, `PolicyHygiene`, `PolicyRuleMetrics`, `PolicySchedule`, `CheckPointSchedule`,
+  `PolicyScheduleExpiry`, `PolicyScheduleState`, `PolicyRuleQuery`, `PolicyMerge`, `PolicyMergeShape`,
+  `PolicyProposalMerges`, `PolicyPartialShadow`, `PolicyReorder` (safe reorder), `PolicyUnionCover`,
+  `PolicyRecertificationBridge`, `PolicyProposalService`, `PolicyProposalObservation`, `RuleVersion`,
+  `PolicyDisabledRuleFacts`, `PolicyDomainIndex`, `PanObjectInsights`, `PolicyInsightsUnusedMember`,
+  `PolicyInsightsObservedNarrower`, `PolicyInsightCounts`, `PolicyInsightFleetReader`, `PolicyInsightTrend`,
+  `PolicyInsightChangeTrace`, `PolicyLookup`, `CutoverAssessment`;
+- Adjacent policy, segmentation, trace and compliance planes: `ZoneMatrixEvaluator`, `ZoneMatrixPolicyBridge`,
+  `ZoneMatrixRunService`, `ZoneMatrixEvidenceReport` (`ui2/service/.../zonematrix/`), `PathEngine`, `HopPolicyEvaluator`,
+  `HopNatEvaluator`, `PathValidationPlanner` (`ui2/service/.../pathanalysis/`), `ComplianceFramework`,
+  `CheckPointComplianceCatalog`, `PaloAltoComplianceCatalog`, `FortinetAsaComplianceCatalog`
+  (`ui2/worker-compliance/`);
+- Persistence, reports & UI: migrations V120/V208 (rule history & change actor), V188 (path validation), V216/V220/V267
+  (zone matrix), V344 (proposal ledger), V353 (`POL-01`), V364 (unused threshold setting), V406 (counter samples), V411
+  (insight counts); `ReportTemplate` (`RPT-02`, `ZM-01`, `ACI-01`, `ADM-01`, `POL-01`), `PolicyProposalReportBuilder`;
+  frontend `product-modules/policy/policyInsightActions.ts`.
 
 Examples are synthetic only (`FW-TANGO-04`, `192.0.2.x`). No device command was run and no device or host was reached
 for this document.
@@ -76,27 +89,68 @@ English translation:
 > and if there is anything extra we built in Insights that I have forgotten ... let us now bring this to the point where
 > it gets the job done.
 
+Follow-up PO directives (2026-12-18, verbatim, Turkish):
+
+> Ayrıca Süreli kural tespiti bu kurallara işlem yapma da insighta dahil olmalı. Ve Tufinle de karşılaştır sektörün
+> önemli nspm çözümleriyle de burada eklenecek feature varsa orayı da kontrata dahil edip tek seferde aradan çıkartırız.
+
+> Zaten çoğunu cover ettik bu insight tarafını düşünürken getir, ne eksik ne fazla çıkartalım ve adım adım ilerleyelim
+> artık.
+
+English translation:
+
+> Also, timed-rule detection and taking action on those rules must be included in Insights. And compare it with Tufin
+> and with the sector's major NSPM solutions too; if there is any feature to add here, we will include that in the
+> contract as well and get it out of the way in one go.
+
+> We already covered most of it when thinking through this Insights side; bring it in, let us lay out what is missing
+> and what is extra, and move forward step by step now.
+
 ## 1. In short
 
 - Almost every finding the PO names already exists on `main`: the Unused queue (I10), the Shadowed queue (I1-I4), safe
-  reorder (I7), adjacent merge candidates (I5) with the S12 merge shape, unused and duplicate objects (I11, I12), and
-  log-based unused members and objects (I13, ledger I11). Proposals are stored, approved and reported (`POL-01`), and a
-  later collection marks them observed.
+  reorder (I7), adjacent merge candidates (I5) with the S12 merge shape, expired and expiring-soon timed rules (I9),
+  disabled rules with disabled-since age (I8), broad rules (I6), unused and duplicate objects (I11, I12), and log-based
+  unused members, observed-narrower ranges and unused objects (I13, I14, ledger I11). Proposals are stored, approved and
+  reported (`POL-01`), and a later collection marks them observed.
 - What is missing is the **job**: a record that carries one cleanup from the first choice to the last observed change,
   over several stages and weeks, with a report at every stage that points to the report before it. Section 3 defines
-  this **cleanup run** (`Scope > Selection > Action.1 > Report.1 > ... > Action.n > Report.n`), shared by all five flows.
-- Missing per flow: staged disable-then-delete with a hit check between stages (flows 1 and 2); merges of 2 or more
-  rules into one new rule, with a staged lifecycle and an observation that recognizes the new rule (flow 3); object
-  options in proposals (flow 4); a member/object removal option fed by the Splunk-based usage ledger (flow 5).
+  this **cleanup run** (`Scope > Selection > Action.1 > Report.1 > ... > Action.n > Report.n`), shared across every
+  included flow.
+- Core flows 1-6 (sections 4-9):
+  - **Flows 1 & 2** (unused rules, shadowed rules): staged disable-then-delete with a hit check between stages, plus
+    proven `I7` safe reorder on shadowed overlaps.
+  - **Flow 3** (consolidation): merges of 2 to 5 rules differing in source, destination or service into one new rule
+    above the top-most member, with a staged lifecycle (A or B), carried text/tags, and an observation matcher that
+    recognizes the newly created rule (`CREATED_OBSERVED`). Timed rules stay unconditionally excluded.
+  - **Flows 4 & 5** (unused objects `I11`, Splunk log-based unused members `I13` and ledger `I11`): object-scope
+    proposals with multi-stage group-to-member cascade and cell-member removal.
+  - **Flow 6** (timed / scheduled rules, section 9): Check Point `time`/`time-group` and Palo Alto `schedule`
+    detection across expired, expiring within `N` days, bounded daily-hours windows (settling and closing the open
+    `policy_insights_onetime_hours_range_schedule` question), open-ended recurring schedules, and unknown schedules;
+    staged disable/delete on expired rules, expiring-soon reports, and `EXTEND_SCHEDULE` as a W0-only change plan with
+    a shared-schedule safety check.
+- **NSPM / vendor benchmark and gap flows 7-13** (sections 11-12): comparing Overwatch (`main` + this design) against
+  Tufin, AlgoSec, FireMon, Skybox, Check Point native and Palo Alto native confirms Overwatch already covers most of
+  the NSPM hygiene, segmentation (Zone Matrix), multi-hop trace, log-usage and PCI-DSS / CIS compliance surface, while
+  adding formal soundness and coverage honesty others lack. Of the remaining Insights-fitting gaps (scoped as Flows
+  7-13), four are recommended to **include now** in this contract -- **Flow 7** (long-disabled rule deletion `I8`),
+  **Flow 8** (duplicate object consolidation `I12`), **Flow 9** (broad-rule risk ranking `S8` + staged catch-all
+  narrowing from `I14` after ledger real-env `L10`), and **Flow 10** (read-only pre-change what-if check for a planned
+  rule) -- and three are recommended to **defer** (Flow 11 Palo Alto port-to-App-ID migration, Flow 12 throughput
+  reordering, Flow 13 object renaming).
 - **No device write is possible today.** Every disable, delete, reorder, create or object removal on a device is a
   configuration write (`CLASS_3_CONFIGURATION_WRITE`, and `CLASS_4_POLICY_DEPLOYMENT` for the install), prohibited by
-  `AGENTS.md`. Section 9 sets out two honest options: **W0** (Overwatch writes the approved plan, the administrator
-  applies it, Overwatch verifies after the next collection) and **W1** (Overwatch applies it through the gated Part W
-  path, after a new PO decision record). **Recommendation: W0 for all five flows now**; W1 only through the Part W
-  gates, with "disable an unused rule" as the first pilot candidate.
+  `AGENTS.md`. Section 10 sets out **W0** (Overwatch writes the approved plan, the administrator applies it, Overwatch
+  verifies after the next collection) and **W1** (Overwatch applies it through the gated Part W path, after a new PO
+  decision record). **Recommendation: W0 for all included flows now**; W1 only through the Part W gates, with "disable
+  an unused rule" as the first pilot candidate, and `EXTEND_SCHEDULE` remaining W0 change-plan only permanently.
 - One defect found while reading the code: the passive observation of `MERGE_RULES` still expects the older merge model
   (the surviving rule keeps its identity and the merged rule disappears). An administrator who applies the S12 shape
   (new rule, members disabled) gets `DRIFTED` or `PENDING`, never `MERGE_OBSERVED` (section 6.8).
+- Section 15 collects every PO question (`Q1-Q34`, recommended answer first) so **one poll settles the whole contract**,
+  and section 16 ends the document with a **12-step delivery plan** ordered by value to the PO, placing all read-only
+  detection and report steps before multi-stage W0 run steps, and all W0 steps before any write-boundary step.
 
 ## 2. What already exists (shared building blocks)
 
@@ -123,13 +177,13 @@ English translation:
 
 ### 3.1 What a run is
 
-A **cleanup run** is one job of one flow (sections 4-8) on one scope. It is a stored record that chains every step of the
-job. It holds identifiers, closed words, counts, dates and digests only; names and addresses stay in the stored snapshot
-and in the proposals, and reach a masked role only through `PolicyPrivacy`.
+A **cleanup run** is one job of one flow (sections 4-9 and 12) on one scope. It is a stored record that chains every
+step of the job. It holds identifiers, closed words, counts, dates and digests only; names and addresses stay in the
+stored snapshot and in the proposals, and reach a masked role only through `PolicyPrivacy`.
 
 | Step | What the operator does | What the run records |
 |---|---|---|
-| **Scope** | Picks the flow and the scope: one package (flows 1-3, 5) or one object scope (flow 4); sets the flow's parameters (threshold days, lifecycle option A or B, waiting days). Start point: the fleet overview (S5) or the package's Insights tab. | Flow kind, scope ids, vendor, the snapshot pin (`collected_at`, complete or not, SHA-256), the counter collection time, the parameters. |
+| **Scope** | Picks the flow and the scope: one package (flows 1-3, 5-7, 9, 10) or one object scope (flows 4, 8); sets the flow's parameters (threshold days, expiring horizon days, lifecycle option A or B, waiting days). Start point: the fleet overview (S5) or the package's Insights tab. | Flow kind, scope ids, vendor, the snapshot pin (`collected_at`, complete or not, SHA-256), the counter collection time, the parameters. |
 | **Selection** | Ticks the candidates in the flow's queue and chooses an option per candidate. Excluded candidates stay listed with their reason. | Candidate count, selected count, excluded count by closed reason, and a selection digest (SHA-256 over the ordered rule keys, pinned hashes and options). |
 | **Action.1** | Approves stage 1. Stage 1 is a normal Part R proposal (V344), linked to the run. | Proposal id, proposal digest, approver, approval time. |
 | **Report.1** | Generated at approval of stage 1. It is the change plan the administrator applies (W0). | Report run id and the SHA-256 of the report bytes. |
@@ -157,8 +211,9 @@ Every stage report is a `POL-01` document (same masking, same formats) with a ru
 2. **Evidence age:** the snapshot `collected_at` the stage was built on, whether it was complete, the counter collection
    time, and for flow 5 the ledger's covered-day window. Every age is the age of the evidence, never the click time.
 3. **Outcome of the previous stage** (from stage 2 on): per item the observation word (`DISABLE_OBSERVED`,
-   `REMOVAL_OBSERVED`, `REORDER_OBSERVED`, `CREATED_OBSERVED` (new, 6.8), `NOT_OBSERVED_YET`, `DRIFTED`), the collection
-   that observed it, and the stage gate result (3.4).
+   `REMOVAL_OBSERVED`, `REORDER_OBSERVED`, `CREATED_OBSERVED` (new, 6.8), `EXTEND_OBSERVED` (new, 9.3),
+   `REPLACE_OBSERVED` (new, 12.2), `NOT_OBSERVED_YET`, `DRIFTED`), the collection that observed it, and the stage gate
+   result (3.4).
 4. **This stage's plan:** the ordered change list (the existing `POL-01` change-board table), per item the evidence the
    choice rests on and its warnings.
 5. **Held and excluded items:** every item that did not pass the gate or was excluded, with its closed reason and
@@ -251,7 +306,7 @@ action exists.
 | Step | Content |
 |---|---|
 | Scope | One package; threshold X days (default the installation setting); waiting days (default 7). Report.0 optional: the Unused queue as `POL-01` queue mode. |
-| Selection | Rows of the Unused queue. Per rule: **Disable, then delete** (default), **Delete now** (warned: "behaviour may change; counters do not prove zero seasonal need"), **Keep with reason**. Pre-excluded with counts: no counter returned, target missing, already disabled (they belong to the Disabled queue), rules with a schedule (they belong to the Expired queue). Warnings: seen in logs, first observed less than X days ago, Check Point retention caveat. |
+| Selection | Rows of the Unused queue. Per rule: **Disable, then delete** (default), **Delete now** (warned: "behaviour may change; counters do not prove zero seasonal need"), **Keep with reason**. Pre-excluded with counts: no counter returned, target missing, already disabled (they belong to Flow 7, the Disabled queue), rules with a schedule (they belong to Flow 6, the Timed / Expired queue). Warnings: seen in logs, first observed less than X days ago, Check Point retention caveat. |
 | Action.1 / Report.1 | Stage 1 proposal: `DISABLE_RULE` for staged rules, `DELETE_RULE` for delete-now rules. Report.1 lists per rule the hit count, last hit, counter source and collection time, the log flag, the chosen option and the plan. |
 | Gate 1 -> 2 | 3.4 for every staged rule: disable observed, waiting days passed, rule still disabled and unchanged, no new hits. |
 | Action.2 / Report.2 | Stage 2 proposal: `DELETE_RULE` for the rules that passed. Report.2 opens with the stage 1 outcome (disable observed or not, gate result per rule) and lists held rules. |
@@ -332,8 +387,10 @@ action exists.
 2. **Same action and the same full effect signature**: logging, profile or profile group, install-on / targets, zones
    (Palo Alto `from` / `to`), and every other collected setting equal. An uncollected part equals nothing (existing
    rule).
-3. **No schedule or time constraint, ever.** A rule with a Check Point time object, a Palo Alto schedule, or a Check
-   Point time column that was not collected is never a member (today these are anchors; this stays).
+3. **No schedule or time constraint, ever.** A rule with a Check Point time object (other than `Any`), a Palo Alto
+   schedule, or a Check Point time column that was not collected is never a member (today these are anchors; this
+   stays). Even a rule whose schedule has already expired is excluded from consolidation and handled exclusively by
+   Flow 6 (section 9), so an expired temporary rule is never folded into a permanent rule.
 4. **No user-based rule mixed with a plain rule.** A user-based rule is one with a Check Point access role or identity
    object in a cell, or a Palo Alto `source-user` other than `any`. Today such rules are anchors and are never merged at
    all, which is stricter than the PO's rule. Merging two user-based rules with identical user references is possible
@@ -471,8 +528,8 @@ it. "Any package of the same scope" means every package whose rules may refer to
 | Grade on `main` (I11) | `PROVEN` only when the management's own unused-object report says unused and no stored reference contradicts it; `INDICATED` when no stored reference exists but the report does not confirm it; otherwise not evaluated with a reason. | At most `INDICATED` (references outside the collected scope cannot be ruled out); `NOT_EVALUABLE` when any scope of the chain was not read or is older than the run. |
 | Never proposed | `any`, unresolved, tag and dynamic objects; objects the management reports in use outside collected rules. | Dynamic objects and dynamic address groups; predefined objects. |
 
-Duplicates (I12) are `PROVEN` within one scope (equal type and values) and are the input of a later "consolidate
-objects" option (S10); they are listed but not part of this flow's first slice.
+Duplicates (I12) are `PROVEN` within one scope (equal type and values) and are scoped as Flow 8 (`CONSOLIDATE_OBJECT`,
+section 12.2) so duplicate references are replaced in stage 1 and unreferenced duplicates deleted in stage 2.
 
 ### 7.2 Exists
 
@@ -544,95 +601,535 @@ generic CSV path until a Palo Alto measurement record exists (ROU-9).
 | Action.2 / Report.2 | Remove the objects that became unreferenced (cascade into flow 4's option). |
 | Final report | Members removed, objects removed, held; the covered-day window the decision rested on. |
 
-## 9. Write boundary: W0 and W1
+## 9. Flow 6: timed (scheduled) rules
 
-Every disable, delete, reorder, create or object removal on a management server is `CLASS_3_CONFIGURATION_WRITE`, and the
-policy install that makes it effective is `CLASS_4_POLICY_DEPLOYMENT`. Both are prohibited today (`AGENTS.md`, Network
-action taxonomy; the written exceptions -- class 1 `RB.x` recovery writes, scheduled-script writes of 2026-09-22 and one
-static route add or delete of 2026-11-18 -- do not cover policy rules). Nothing in this design changes that.
+### 9.1 Detection on `main` and what Flow 6 adds
+
+Timed rules restrict enforcement to calendar windows or repeating hours using Check Point `time` / `time-group` objects
+(`rule.extras["time"]`) or Palo Alto `schedule` objects (`rule.extras["schedule"]`). Both vendors are already parsed and
+evaluated on `main` (`PolicySchedule`, `CheckPointSchedule`, `PolicyRuleMetrics.time`, `PolicyScheduleState`,
+`PolicyInsights.scheduleInsight`):
+
+| Aspect | Check Point (`CP`) | Palo Alto (`PAN`) |
+|---|---|---|
+| **Object kinds & collection** | `time` and `time-group` from the rulebase `objects-dictionary`, joined on read with the stored domain object inventory (`PolicyQueryService.breadthObjects`, 2026-11-28) when the rulebase dictionary holds only a stub or member-less `time-group`. Uncollected `time` column (`time-uncollected`) -> `SCHEDULE_UNKNOWN`. | `schedule` object parsed from `schedule-type/non-recurring/member` (`YYYY/MM/DD@HH:MM-YYYY/MM/DD@HH:MM`, multiple intervals retained verbatim as `Window`s, `kind = "one-time"`) or `schedule-type/recurring/daily\|weekly/<day>/member` (`HH:MM-HH:MM`, `kind = "recurring"`, `start = null`, `end = null`). |
+| **Time zone & 26 h safety margin** | API documentation notes ISO offsets on time bounds are ignored and each gateway applies its own timezone (`POLICY_INSIGHTS_P1_NOTES.md` §Check Point time objects). When the gateway's configured IANA zone is stored (`snapshot.withScheduleZone`), bounds are evaluated in that zone (`timezoneKnown = true`, 0 h margin). Otherwise `timezone = "UNKNOWN"` (PO 2026-11-30 B10) and expiry is `PROVEN` only **26 hours** (`UNKNOWN_TIMEZONE_EXPIRY_MARGIN`, PO 2026-12-01) past `end`; inside the 26 h window status stays `unknown` (`ZONE_UNKNOWN`). | Same rule in `PolicySchedule`: configured device IANA zone when stored (`timezoneKnown = true`), else `UNKNOWN` with the 26 h post-end margin and 105-offset agreement check (`UTC-12:00` to `UTC+14:00`) for `active` / `upcoming`. |
+| **Multi-schedule & group rules** | Union over resolved leaf schedules (`PolicyRuleMetrics.time`, `PolicyInsights.resolveSchedules`, depth <= 32, budget 2048): `expired` (`PROVEN`) only when **every** non-`any` leaf has ended (closing instant = latest `endInstant()`); `expiring` (`PROVEN`) only when not yet expired and every leaf has a finite `end` that is already ended or within `N` days (`expiring_horizon_days`, default 14, range 1-90, wire sub-kind `EXPIRING_14D`). Any `any` leaf (`end-never` with no windows) makes the rule `always` (not timed). | Single `schedule` reference per PAN security rule; `non-recurring` objects with several date-time members retain every interval and close at `max(Window::end)`. PAN `recurring` (`daily` / `weekly`) carries no calendar end date (`end = null`), so it never becomes `EXPIRED` or `EXPIRING_14D`. |
+| **Recurrence gaps (fail closed)** | `Daily`, `Weekly`, `Monthly` parsed. `Interval` (or unreadable weekdays/month-days) keeps proven `start`/`end` via `boundsOnly(start, end)`: `expired` past `end` (+ margin), `upcoming` before `start`, `unknown` inside bounds. | Any schedule carrying both `non-recurring` and `recurring`, an empty window list, or a midnight-crossing single range (`from > to`) parses as `unknown` (`SCHEDULE_UNKNOWN`). |
+
+*(Note: Cisco ASA and FortiGate are outside `PolicyInsights.VENDORS` (`{CP, PAN}`) today; their schedule collection is
+tracked separately under `policy_collection_gaps__asa_fgt_schedule_build`.)*
+
+Today the `Expired` queue (`I9`) surfaces three sub-kinds: `EXPIRED` (`PROVEN`), `EXPIRING_14D` (`PROVEN`, meaning
+"expires within the configured horizon `N` days", 1-90, default 14), and `SCHEDULE_UNKNOWN` (`NOT_EVALUABLE`). Rules
+whose schedules are currently **open-ended recurring** (`end == null`) or **bounded further than `N` days out** produce
+no `I9` row, so an operator auditing *all* timed rules in a package has to leave Insights and run a `PolicyRuleQuery`
+(`time='bound'` or `recurring=true`) on the Rules tab.
+
+Flow 6 turns the `Expired` queue into the complete **Timed rules** workbench (keeping wire queue slug `expired` for
+compatibility) with five one-click sub-filters:
+
+1. **Already expired (`EXPIRED`, `PROVEN`, default selected):** schedule has ended (past the 26 h margin when timezone
+   is unknown). Ready for cleanup (disable/delete) or a W0 extension plan.
+2. **Expiring within `N` days (`EXPIRING_14D`, `PROVEN`):** closes within `[now, now + N days]` (`N` = run parameter,
+   defaulting to the installation's `expiring_horizon_days` setting, 14 days). Primary actions: **Report expiring**
+   (`Report.0`) or **Extend (W0 change plan)** before traffic drops.
+3. **Bounded (> `N` days left, read-only / keep):** active or upcoming rules whose every schedule leaf has a finite
+   `end` beyond `N` days (including bounded schedules with daily/weekly/monthly hours). Listed for visibility and
+   `Report.0` inventory; no cleanup action pre-selected.
+4. **Open-ended recurring (`end == null`, read-only / review):** Palo Alto `recurring` (`daily` / `weekly`) and Check
+   Point `end-never: true` time objects with `Daily` / `Weekly` / `Monthly` recurrence or daily `hours-ranges`. Never
+   expires automatically; surfacing them lets policy owners confirm permanent business-hours intent (`KEEP_WITH_REASON`)
+   or spot a temporary rule mistakenly created with `end-never`.
+5. **Schedule unknown (`SCHEDULE_UNKNOWN`, `NOT_EVALUABLE`):** listed with its closed reason (`ZONE_UNKNOWN` inside the
+   26 h margin, `time-uncollected`, unresolved time stub, `Interval` recurrence inside bounds); excluded from batch
+   selection by default.
+
+### 9.2 Answering the open `policy_insights_onetime_hours_range_schedule` question
+
+Backlog item `policy_insights_onetime_hours_range_schedule` (opened 2026-11-26 in `15753699`, carried in
+`POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md`) records an open reviewer question for the PO about Check Point `time`
+objects that have **no recurrence pattern** (`recurrence` absent or `recurrence.pattern = "None"`), a `start` / `end`
+bound (or `end-never`), **and** enabled daily `hours-ranges` (for example `08:00-18:00`).
+
+In `CheckPointSchedule.java` (lines 18-26), this shape is currently parsed as:
+
+```text
+PolicySchedule(kind = "recurring", start, end, dailyWindows, UNKNOWN_ZONE, timezoneKnown = false)
+```
+
+because the enabled `hours-ranges` apply as daily wall-clock windows between `start` and `end`. Examining every caller
+on `main` shows two distinct effects -- one already sound, one a classification distortion that Flow 6 resolves:
+
+1. **Expiry (`EXPIRED`), expiring-soon (`EXPIRING_14D`) and active-window evaluation are already sound.**
+   - In `PolicySchedule.statusIn`, `start` and `end` are checked **before** `kind` and `windows`. Once `now` is past
+     `end` (plus 26 h when the device timezone is unknown), status is `"expired"` (`PROVEN`) regardless of whether
+     `kind` is `"one-time"` or `"recurring"` (the same kind-independent proof recorded in `ZONE_MATRIX_CONTRACT.md`
+     §5.3, note of 2026-12-12).
+   - Likewise, `PolicySchedule.expiring(now, horizon)` depends solely on `end != null`, `start <= end`, and `end`
+     falling inside `[now, now + horizon]`, accepting both `"one-time"` and `"recurring"`.
+   - Inside `[start, end]`, official Check Point Management API documentation defines `start`/`end` and `hours-ranges`
+     as separate fields without an explicit interaction matrix when `recurrence` is `None` (`POLICY_INSIGHTS_P1_NOTES.md`
+     line 214). Evaluating `hours-ranges` as daily wall-clock windows (which fail closed to `"unknown"` / `ZONE_UNKNOWN`
+     whenever the gateway timezone is unknown and candidate offsets disagree, and never claim `"expired"` before `end`)
+     is fail-closed and never drops an active rule into cleanup early.
+   - When `end-never: true` (`end == null`) is combined with `recurrence: None` and enabled `hours-ranges`, the object
+     has no end date and restricts every day to those hours; keeping `end == null` ensures it is never marked `EXPIRED`
+     or `EXPIRING_14D`.
+2. **Where `kind = "recurring"` misleads operators: bounded change windows vs permanent recurring rules.**
+   - Because `PolicyScheduleState.recurring` and `PolicyRuleQuery` (`recurring=true`) test `"recurring".equals(s.kind())`,
+     a 3-day temporary change window (`2026-10-01` to `2026-10-03`, `recurrence: None`, `hours-ranges: 08:00-18:00`) is
+     reported as **recurring** alongside permanent `end-never` business-hours schedules.
+   - **How Flow 6 answers and closes `policy_insights_onetime_hours_range_schedule` (PO question Q23):**
+     - Keep `CheckPointSchedule` and `PolicySchedule` time-status / expiry evaluation **unchanged** (zero risk to
+       Hygiene, Lookup, Trace or Zone Matrix proofs).
+     - Classify timed rules on the Flow 6 screen, badges and `POL-01` reports by **whether the schedule has a finite
+       closing bound (`windowCloses != null`)**, separating **Bounded (one-time)** (`windows.isEmpty()`, `end != null`),
+       **Bounded (daily/repeating hours)** (`!windows.isEmpty()`, `end != null` -- covering Check Point one-time +
+       `hours-ranges` as well as bounded weekly/monthly windows), and **Open-ended recurring** (`end == null`).
+     - All bounded shapes (`end != null`) flow automatically into `EXPIRING_14D` as `end` approaches and into `EXPIRED`
+       once `end` (+ 26 h if timezone unknown) passes; only `end == null` shapes sit in `Open-ended recurring`.
+     - Once the PO confirms Q23, backlog item `policy_insights_onetime_hours_range_schedule` is closed as answered by
+       this contract (with one small UI/service classification test in Step 1 of section 16; no device command).
+
+### 9.3 Actions, shared-schedule safety guard, and consolidation exclusion
+
+| Timed sub-kind | Offered actions | Notes and warnings |
+|---|---|---|
+| **Already expired (`EXPIRED`, `PROVEN`)** | • **Disable, then delete** *(recommended 2-stage default, Q24)*<br>• **Delete now** *(1-stage `DELETE_RULE`)*<br>• **Extend (W0 change plan only)** (`EXTEND_SCHEDULE`)<br>• **Keep with reason** (`KEEP_WITH_REASON`) | An expired rule matches no new sessions in stored management intent (`PROVEN`, caveat `INSTALL_STATE_NOT_VERIFIED`; PAN-OS documentation also notes schedule transitions apply to new sessions, not already-established ones). Staged disable-then-delete catches unpushed policy edits or quarterly reuse before final deletion; **Delete now** remains one click away without a policy refusal. |
+| **Expiring <= `N` days (`EXPIRING_14D`, `PROVEN`)** | • **Report expiring** (`Report.0` `POL-01` queue report, default)<br>• **Extend (W0 change plan only)** (`EXTEND_SCHEDULE`)<br>• **Disable / Delete** *(warned: "Schedule has not ended yet -- behaviour changes immediately")*<br>• **Keep with reason** | Lets policy owners notify rule requestors `N` days ahead (default 14, 1-90) or plan an approved W0 renewal before traffic stops. |
+| **Bounded (> `N` days) & Open-ended recurring** | • **Report inventory** (`Report.0`)<br>• **Keep with reason** *(attest recurring intent)*<br>• **Disable / Delete** *(warned: "Schedule is active/upcoming -- behaviour changes")* | Read-only review by default; never pre-ticked for disable or delete. |
+| **Schedule unknown (`SCHEDULE_UNKNOWN`, `NOT_EVALUABLE`)** | • Listed by closed cause; excluded from batch cleanup by default *(individual selection warned, never refused)* | `ZONE_UNKNOWN` rows automatically move to `EXPIRED` once the 26 h margin elapses without needing a device timezone read. |
+
+**`EXTEND_SCHEDULE` (change plan only, W0 permanently) and the shared-schedule guard:**
+- Overwatch never creates or mutates `time` or `schedule` objects on a firewall or management server. Even if Part W
+  (W1) later opens for `DISABLE_RULE` or `DELETE_RULE`, **`EXTEND_SCHEDULE` stays strictly a W0 change-plan option**.
+- When the operator chooses `EXTEND_SCHEDULE`, they enter a target `proposedEndDate` (`YYYY-MM-DD`, checked `> current
+  scheduleEnd`) and a ticket/reason reference.
+- **Shared-schedule check (mandatory on every `EXTEND_SCHEDULE` item):** a Check Point `time` object or Palo Alto
+  `schedule` object is an independent object that several rules can share. Before building the W0 plan, Overwatch counts
+  how many collected rules in the object's scope (`PolicyDomainIndex` across the Check Point domain; collected rules of
+  the Palo Alto device-group chain) reference the same schedule object:
+  - if referenced **only** by rules selected for the same `proposedEndDate` (and with the standard caveat for uncollected
+    scopes), the W0 plan permits updating the schedule object's end date or binding a new schedule object;
+  - if referenced by **any unselected rule** (or defined in Palo Alto `Shared` / a parent group where sibling device
+    groups were not all evaluated), the W0 plan attaches warning `SHARED_SCHEDULE_OBJECT` (*"Schedule object is shared
+    with K other collected rules: create and bind a new schedule object for this rule; do not extend the shared object
+    in place"*).
+- **Passive observation (`EXTEND_OBSERVED`):** after the next complete policy collection, an `EXTEND_SCHEDULE` item is
+  marked `EXTEND_OBSERVED` when the rule is still present and enabled, its non-schedule cells and action match the
+  pinned version, and its resolved closing instant (`PolicyRuleMetrics.windowCloses`) is now at or after
+  `proposedEndDate` (whether achieved by editing an exclusive schedule object or binding a new dedicated schedule
+  object). Removing the schedule (`always` / `end-never`) instead of extending it to a finite end date is flagged as
+  `DRIFTED` (`SCHEDULE_MADE_PERMANENT`) rather than silently accepted!
+
+**Timed rules stay excluded from consolidation (Flow 3):**
+- As fixed in section 6.3 rule 3, **no timed rule -- whether active, upcoming, expiring, recurring, expired or
+  `SCHEDULE_UNKNOWN` -- ever enters Flow 3 consolidation**. Merging a timed rule with a permanent rule would either drop
+  the time limit (widening access forever) or impose a schedule on permanent traffic; merging an already-expired rule
+  into an active rule would resurrect dead access. Expired rules are cleaned up in Flow 6, never merged.
+
+### 9.4 Chain (under W0 / W1)
+
+| Step | Content |
+|---|---|
+| **Scope** | One package; expiring horizon `N` days (default installation setting, 14 days, 1-90); waiting days for 2-stage expired cleanup (default 7). Optional **Report.0**: one-click `POL-01` report of `Expiring <= N days`, `Already expired`, or all timed rules in the package. |
+| **Selection** | Timed queue rows split by the five sub-filters of 9.1. `Already expired` rows pre-select **Disable, then delete** (or **Delete now** / **Extend (W0 plan)** / **Keep**). `Expiring <= N days` rows offer **Report only**, **Extend (W0 plan)** with `proposedEndDate`, or warned **Disable / Delete**. Per row: schedule label, bounded vs open-ended kind, end date + 26 h unknown-zone note, hit count & last hit, and shared-schedule reference count (`used by K rules`). |
+| **Action.1 / Report.1** | Stage 1 proposal (`DISABLE_RULE`, `DELETE_RULE`, `EXTEND_SCHEDULE`, `KEEP_WITH_REASON`). Report.1 prints the W0 change plan, including `proposedEndDate` and any `SHARED_SCHEDULE_OBJECT` instruction on extensions. |
+| **Gate 1 -> 2** | For 2-stage expired rules (`Disable, then delete`): section 3.4 gate (`DISABLE_OBSERVED`, 7 waiting days, unchanged, zero new hits). Single-stage `DELETE_RULE` and `EXTEND_SCHEDULE` items verify directly (`REMOVAL_OBSERVED`, `EXTEND_OBSERVED`, or `DRIFTED` / `SCHEDULE_MADE_PERMANENT`) without a second proposal stage. |
+| **Action.2 / Report.2** | Stage 2 proposal: `DELETE_RULE` for disabled expired rules that passed Gate 1 -> 2. Report.2 opens with Stage 1 outcomes (`DISABLE_OBSERVED`, `EXTEND_OBSERVED`, `REMOVAL_OBSERVED`, held items). |
+| **Final report** | Complete chain summary: expired rules disabled and deleted, expiring rules reported or extended (`EXTEND_OBSERVED`), held items (including any rule turned permanent instead of extended), and remaining `SCHEDULE_UNKNOWN` count. |
+
+## 10. Write boundary: W0 and W1
+
+Every disable, delete, reorder, create, schedule change or object removal on a management server is
+`CLASS_3_CONFIGURATION_WRITE`, and the policy install that makes it effective is `CLASS_4_POLICY_DEPLOYMENT`. Both are
+prohibited today (`AGENTS.md`, Network action taxonomy; the written exceptions -- class 1 `RB.x` recovery writes,
+scheduled-script writes of 2026-09-22 and one static route add or delete of 2026-11-18 -- do not cover policy rules).
+Nothing in this design changes that.
 
 | | **W0: plan by Overwatch, change by the administrator** | **W1: Overwatch applies the change** |
 |---|---|---|
 | What happens | Overwatch produces the approved stage plan (Report.n). The administrator applies it in the vendor's console or with the vendor's own tools. Overwatch verifies the result from the next complete collection and runs the gate. | Overwatch's change unit (`ui2-change`) applies the approved stage through the gated Part W path: revision pin, live pre-check, pre-send ledger, no automatic retry, `OUTCOME_UNKNOWN` quarantine. |
-| What it needs | Nothing new for a human-readable change list (exists: `POL-01`). A **vendor-native script or import file** (for example a Check Point management API batch or a Palo Alto configuration command list) needs a PO decision, because decision Q7 of 2026-11-24 reserved "vendor command scripts" for a separate later decision; and each format needs official vendor documentation research before it is generated (vendor semantics law). Overwatch would not run such a script. | Part W gates W-G1..W-G10: vendor documentation closing U-CP-1..6 and U-PAN-1..5, a frozen execution contract, an external council, a ratified PO decision record amending `AGENTS.md`, per-literal command-gate sign-off, a one-target read-only W0 measurement, a single-package pilot. Creating a rule (flow 3) and removing an object (flows 4, 5) are not yet in Part W's wave W1 scope at all; they would need their own contract rows. |
+| What it needs | Nothing new for a human-readable change list (exists: `POL-01`). A **vendor-native script or import file** (for example a Check Point management API batch or a Palo Alto configuration command list) needs a PO decision, because decision Q7 of 2026-11-24 reserved "vendor command scripts" for a separate later decision; and each format needs official vendor documentation research before it is generated (vendor semantics law). Overwatch would not run such a script. | Part W gates W-G1..W-G10: vendor documentation closing U-CP-1..6 and U-PAN-1..5, a frozen execution contract, an external council, a ratified PO decision record amending `AGENTS.md`, per-literal command-gate sign-off, a one-target read-only W0 measurement, a single-package pilot. Creating a rule (flows 3, 9b) and mutating/removing objects or schedules (flows 4, 5, 6 extend, 8) are outside Part W's wave W1 scope. |
 | Pros | Possible now. The administrator keeps the vendor session, locks, publish and install. No write credential in Overwatch. Verification is real: the next collection shows what landed. | Fewer manual steps and no transcription errors; exact pinning to the approved plan. |
 | Cons | Manual effort per stage; the plan can be applied incorrectly (the gate catches it as `DRIFTED` or `NOT_OBSERVED_YET`). | Months of prerequisite work; a new security boundary (write credentials, a write pod); vendor semantics still `UNKNOWN` for positioning, publish isolation and rollback. |
 
-Recommendation per flow:
+Recommendation per flow (core flows 1-6 and included gap flows 7-10):
 
 | Flow | Recommendation | Why |
 |---|---|---|
-| 1 Unused rules | **W0 now.** First W1 pilot candidate later: `DISABLE_RULE` only. | Disable is the most reversible write and is already in Part W wave W1. |
-| 2 Shadowed rules | **W0 now.** W1 for disable/delete after flow 1's pilot; moves only after U-CP-2 / U-PAN-4 (positioning semantics) are closed. | Move semantics across sections are `UNKNOWN`. |
-| 3 Consolidation | **W0 only** for the foreseeable future. | Rule creation is outside Part W wave W1; carried-text limits are `UNKNOWN`; the staged lifecycle already gives the administrator three small changes. |
-| 4 Unused objects | **W0 only.** | Object removal is outside Part W; references outside the collected scope (Palo Alto templates, Check Point VPN) are invisible to Overwatch, the administrator's console sees them. |
-| 5 Splunk-based | **W0 only**, ideally through owner review (recertification) once it exists. | Evidence is `SUPPORTED`, never `PROVEN`. |
+| **1 Unused rules** | **W0 now.** First W1 pilot candidate later: `DISABLE_RULE` only. | Disable is the most reversible write and is already in Part W wave W1. |
+| **2 Shadowed rules** | **W0 now.** W1 for disable/delete after flow 1's pilot; moves only after U-CP-2 / U-PAN-4 (positioning semantics) are closed. | Move semantics across sections are `UNKNOWN`. |
+| **3 Consolidation** | **W0 only** for the foreseeable future. | Rule creation is outside Part W wave W1; carried-text limits are `UNKNOWN`; the staged lifecycle already gives the administrator three small changes. |
+| **4 Unused objects** | **W0 only.** | Object removal is outside Part W; references outside the collected scope (Palo Alto templates, Check Point VPN) are invisible to Overwatch, while the administrator's console sees them. |
+| **5 Splunk-based** | **W0 only**, ideally paired with owner review (recertification) once wired. | Evidence is `SUPPORTED`, never `PROVEN`. |
+| **6 Timed rules** | **W0 now.** W1 later for `DISABLE_RULE` / `DELETE_RULE` on `EXPIRED` rules after flow 1's pilot; **`EXTEND_SCHEDULE` stays W0 change-plan only permanently**. | Expired disable/delete is already in Part W wave W1; schedule-object creation/editing has shared-object blast radius and is outside Part W. |
+| **7 Long-disabled rules** *(12.1)* | **W0 now.** W1 `DELETE_RULE` candidate after flow 1's pilot. | Rules are already disabled for >= N days (`PROVEN` `I8`), matching Part W wave W1 delete scope. |
+| **8 Duplicate objects** *(12.2)* | **W0 only.** | Rewriting object references across rules/groups and deleting duplicates touches uncollected manager scopes; outside Part W. |
+| **9 Broad-rule ranking & narrowing** *(12.3)* | **9a read-only report; 9b W0 only** (after ledger real-env `L10`). | Creating a narrower rule from `SUPPORTED` log ranges is outside Part W and relies on the administrator's staged catch-all review. |
+| **10 Pre-change what-if check** *(12.4)* | **Read-only W0 assessment** (no device change exists). | Evaluates a planned rule in memory before a change ticket is applied. |
 
 Vendor-native output for W0 (PO question Q2): recommended "yes in principle, one vendor at a time, each after a vendor
 documentation research record"; until then the human-readable change list.
 
-## 10. Already built in Insights (in case it was forgotten)
+## 11. Overwatch coverage audit and NSPM / vendor feature comparison
 
-| Built | What it does for the PO | Where it shows |
+### 11.1 What Overwatch already covers on `main` (across all six policy and compliance planes)
+
+Before comparing with external NSPM suites, the table below inventories what is **already implemented or contracted on
+`main`** across Policy Insights, Zone Matrix, Trace / Path Analysis, Rule Recertification, Rule Object Usage, and
+PCI-DSS / Compliance, with the exact repository proof:
+
+| Plane | What Overwatch already covers on `main` | Repository proof (code, migrations, contracts) |
 |---|---|---|
-| I1 / I2 / I3 | Rule never reached: covered by one earlier rule (same or other action) or by several together. | Shadowed queue |
-| I4 + I7 | Partly shadowed rules, and proven safe moves above the broad rule they overlap; stacked preview of a ticked subset. | Shadowed and Reorder & merge queues |
-| I5 + S12 | Adjacent merge candidates and the merge shape (new rule, members disabled, carried text). | Reorder & merge queue, proposal, `POL-01` |
-| I6 | Broad rules (high permissiveness). | Broad queue |
-| I8 | Disabled rules with "disabled since" age and last modifier, 30/90/180-day pills. | Disabled queue |
-| I9 | Expired schedules, and schedules expiring within the configured horizon (default 14 days, 1-90), apart from unknown schedules. | Expired queue |
-| I10 | Unused rules by the manager's counters, one installation threshold (180 days), counter-vs-log flag. | Unused queue |
-| I11 / I12 | Unused and duplicate objects. | Objects card |
-| I13 / I14 / ledger I11 | From uploaded logs: unused members, observed narrower values for broad rules, unused objects. | Broad and Objects, Rule object usage |
-| Proposals + approval | Stored, hash-pinned, one-click approve by `security_admin`, refused when rules changed during review. | Saved proposals |
-| Passive observation | Marks approved changes as seen after the next complete collection; resurfaces a "kept" rule when it changes. | Saved proposals, `POL-01` |
-| `POL-01` | PDF, CSV, XLSX of a proposal or a queue. | Every queue and proposal |
-| S4 / S5 / S6 | Stored counts per collection, fleet overview ranked by a queue, trend per package. | Insights opening view, package trend |
-| S9 | The last recorded change of each rule a finding names. | Insight detail |
-| S7 counter samples | History of Check Point hit counters per collection (sampling off until switched on). | Insight detail |
-| Recertification | Contract DRAFT, bridge unwired: no owner review yet. | -- |
+| **Policy Insights & Hygiene** | • Four-vendor hygiene engine (`CP`, `PAN`, `ASA`, `FGT`): `shadowed`, `conflict`, `disabled`, `unused`, `expired`, `broad`, `unknown`, plus ASA unreferenced-ACL detection (`ASA_ACL_NOT_REFERENCED` vs `ASA_ACL_USE_UNKNOWN`).<br>• Fourteen graded insights (`I1`-`I14`, `CP` & `PAN`) with closed grades `PROVEN` / `SUPPORTED` / `INDICATED` / `NOT_ESTABLISHED` / `NOT_EVALUABLE`, package decidability split (`decided`, `upToWithLogs`, `waiting` behind blocker `#N`, `notReadable`), and `INSTALL_STATE_NOT_VERIFIED`.<br>• `I1`/`I2` single-rule redundant/conflict; `I3` multi-rule union cover; `I4` partial shadow; `I5` adjacent 1-cell merge + S12 merge shape; `I6` high permissiveness (score >= 4); `I7` proven safe reorder (`SAFE` / `SAFE_INSPECTION_CHANGES`) + stacked subset preview; `I8` disabled rules with `V120` disabled-since age & `V208` modifier attribution; `I9` expired / expiring-within-horizon schedules with 26 h unknown-zone margin; `I10` unused rules (180-day installation default, `V364`) + `V406` CP counter-sample storage (built, sampling switch off); `I11` unused & `I12` duplicate objects (`CP` domain index, `PAN` `Shared`/DG chain); S4-S6 stored counts, fleet ranking & trend (`V411`); S9 last recorded change per insight.<br>• Six one-click Action Queues, cross-page basket, `V344` hash-pinned proposals (`ruleHash` + `objectsHash`, `409 RULE_CHANGED_WHILE_REVIEWING`), `security_admin` approval, R-7 passive observation, and `POL-01` (PDF/CSV/XLSX, `V353`). | `PolicyHygiene.java`, `PolicyInsights.java`, `PolicyUnionCover.java`, `PolicyPartialShadow.java`, `PolicyReorder.java`, `PolicyMerge.java`, `PolicyMergeShape.java`, `PolicyProposal.java`, `PolicyProposalService.java`, `PolicyProposalObservation.java`, `PolicyDisabledRuleFacts.java`, `PolicyDomainIndex.java`, `PanObjectInsights.java`, `PolicyInsightCounts.java`, `PolicyInsightFleetReader.java`, `PolicyInsightTrend.java`, `PolicyInsightChangeTrace.java`, `PolicyProposalReportBuilder.java`, `ReportTemplate.POL_01`; `POLICY_INSIGHTS_DESIGN_2026_11_24.md` (FROZEN), `POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md` (Part R FROZEN), `POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` (FROZEN) |
+| **Zone Matrix (Segmentation)** | • Bank-defined IPv4/IPv6 CIDR zone partition (longest-prefix match + explicit `UNASSIGNED` row/column, up to 500 zones / 200k blocks; firewall zone names never trusted as security zones).<br>• Immutable, content-hashed, four-eyes-published segmentation matrix versions (`V216`, `V220`).<br>• Continuous evaluation of collected `CP` and `PAN` snapshots (`V267`; `ASA`/`FGT` amendment DRAFT), flagging `VIOLATION` (including `IDENTITY_IGNORED`, `TIME_IGNORED`, `CONDITION_IGNORED`, while skipping ended schedules past the 26 h margin), `COMPLIANT`, `NOT_APPLICABLE`, `NOT_EVALUABLE`, with first-observed tracking and auditor report `ZM-01` (PDF/CSV, `V277`). | `ZoneMatrixEvaluator.java`, `ZonePartition.java`, `ZoneMatrixPolicyBridge.java`, `ZoneMatrixRunService.java`, `ZoneMatrixFindingLifecycle.java`, `ZoneMatrixEvidenceReport.java`, `ReportTemplate.ZM_01`; `ZONE_MATRIX_CONTRACT.md` (FROZEN), `PO_DECISION_RECORD_2026_11_13_ZONE_MATRIX.md` (RATIFIED) |
+| **Trace, Path Analysis, Lookup & Cutover** | • Three-valued first-match policy lookup across `CP`, `PAN`, `ASA` and `FGT` (`PolicyLookup`, skipping `PROVEN` expired schedules via `PolicyScheduleExpiry`).<br>• Multi-hop IPv4 TCP/UDP path analysis across `CP` (gateways, ClusterXL, VSX per-VS route tables `V187`), `PAN` (vsys, virtual routers), `ASA` and `FGT` (VDOMs): route resolution (`V184`), hop policy + `CP`/`PAN` NAT translation, ECMP branching, return-path symmetry check (`OUT_OF_STATE_DROP_LIKELY`), and A6 direct device-side FIB/policy/NAT corroboration (`V188`, `MATCH` / `MISMATCH` / `NOT_EVALUABLE`).<br>• Pre-cutover fabric-redirect impact assessment replaying uploaded traffic logs against a target firewall's stored policy (`WOULD_DROP`, `NOT_DECIDED`, `WOULD_ALLOW`) and exporting `ACI-01` (CSV). *(LB, ACI fabric and Nexus switch hops in Trace are planned in `PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md`.)* | `PolicyLookup.java`, `PathEngine.java`, `HopPolicyEvaluator.java`, `HopNatEvaluator.java`, `TopologyBuilder.java`, `PathValidationPlanner.java`, `PathValidationJobExecutor.java`, `CutoverAssessment.java`, `ReportTemplate.ACI_01`; `PATH_ANALYSIS_DESIGN.md` (FROZEN), `PATH_ANALYSIS_A6_COMMAND_PROPOSAL.md` (RATIFIED), `PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md` (RATIFIED) |
+| **Rule Recertification** | • Product answers ratified (owner model, periodic & cleanup campaigns, `KEEP` / `REMOVE` / `MODIFY` decisions, passive next-collection verification); shared `RuleVersion` (`ruleHash` + `objectsHash`) live on `main`; `PolicyRecertificationBridge` seam present in `PolicyProposalService` (`UNWIRED`, step `S11` waiting on the 10-question council and contract freeze). | `RuleVersion.java`, `PolicyRecertificationBridge.java`; `PO_DECISION_RECORD_2026_11_14_RULE_RECERTIFICATION_PRODUCT_ANSWERS.md` (RATIFIED), `RULE_RECERTIFICATION_CONTRACT.md` (DRAFT rev 2.2, not yet authority) |
+| **Rule Object Usage (Splunk / logs)** | • Ad-hoc CSV log-period evaluation (`USED` / `NOT_SEEN` / `NOT_AUDITABLE` / `UNKNOWN`) plus the daily pre-aggregated Splunk CSV usage ledger (`ROU_CHECK_POINT_SPLUNK_EXPORT_MEASUREMENT_2026_11_30.md` preset).<br>• Enforcing-gateway covered-day accounting (`RouEnforcingGateways`, `RouLedgerDayCoverage`, default D1 = 90 covered days), feeding `I13` (`SUPPORTED` unused member inside a used rule), `I14` (`SUPPORTED` observed-narrower source/destination/service replacement proposals in `PolicyInsightsObservedNarrower`), and Check Point ledger `I11` (`SUPPORTED` unused object). | `RouCoverageEngine.java`, `RouLedgerDayIntake.java`, `RouLedgerDayCoverage.java`, `RouObservedValueSets.java`, `RouLedgerReadiness.java`, `PolicyInsightsUnusedMember.java`, `PolicyInsightsObservedNarrower.java`; `RULE_OBJECT_USAGE_CONTRACT.md` (FROZEN), `RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md` (FROZEN) |
+| **PCI-DSS & Framework Compliance** | • Automated configuration/OS compliance assertions across `CP` Gaia, `PAN` PAN-OS, `ASA` and `FortiGate`, mapped to **PCI-DSS v4.0.1**, **CIS Benchmark**, **NIST SP 800-53 Rev 5**, **COBIT 2019**, and **Financial Baseline** (evidence-area mapping, never a certification claim).<br>• Auditor reports in Central Reports (`REPORTS_R1_CONTRACT.md` FROZEN): `RPT-02` (framework compliance & evidence coverage, PDF/XLSX/CSV), `ZM-01` (segmentation violations, supporting PCI-DSS 1.2/1.3 network segmentation reviews), `POL-01` (ruleset hygiene & change board proposals, supporting PCI-DSS 1.2.7 6-month ruleset review evidence), `ADM-01` (administrator accounts & MFA gaps), `RPT-17` / `LIC-01` (lifecycle, advisories, licenses), `RPT-03` (backups), `RPT-05` (HA readiness). | `ComplianceFramework.java`, `CheckPointComplianceCatalog.java`, `PaloAltoComplianceCatalog.java`, `FortinetAsaComplianceCatalog.java`, `ComplianceAssertionEngine.java`, `ReportTemplate.java`; `REPORTS_R1_CONTRACT.md` (FROZEN), `UI2_COMPLIANCE_MICROSERVICE_ARCHITECTURE.md` |
 
-## 11. Amendments this design would need (none made here)
+### 11.2 Feature comparison: Overwatch vs Tufin, AlgoSec, FireMon, Skybox and vendor-native tools
 
-1. **Part R amendment** (`POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md` section 2): the cleanup run (section 3); option
-   kinds `REMOVE_OBJECT` and `REMOVE_MEMBER`; finding queues for consolidation and objects; object-scope proposals; the
-   object version pin. Needs migrations (V344 CHECKs and the run tables), numbers from `reserve-migration.sh`.
-2. **S12 amendment** (`POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` section 8): groups of 2 to the cap; non-adjacent
-   members with the I7 crossing proof; differing dimension limited to source, destination, service; Palo Alto tags
-   carried; name collision check; item 2 "disable -- never delete" extended with a delete stage after the gate; lifecycle
-   options A and B.
+Evidence rule (requirement 2 and `AGENTS.md` "Vendor semantics law"): only official public vendor documentation (or, for
+Skybox, Skybox Security's own Common Criteria Security Target in the official Common Criteria registry, because Skybox
+ceased operations in February 2025 and took `skyboxsecurity.com` manuals offline) is used. Every non-obvious external
+claim cites a numbered source `[Xn]` from the URL table below; where public vendor documentation does not settle a
+point, the cell states `UNKNOWN`. For Overwatch, **`[main]`** denotes code shipped on `main` and **`[+design]`** denotes
+an addition in this DRAFT.
+
+| # | Feature | Overwatch (`main` + this design) | Tufin (SecureTrack / SecureChange) | AlgoSec (Firewall Analyzer / FireFlow) | FireMon (Security Manager / Policy Planner / Optimizer) | Skybox (Firewall Assurance / Change Manager) | Check Point native (SmartConsole Hit Count / Policy Insights) | Palo Alto native (PAN-OS Policy Optimizer / Panorama / AIOps BPA) |
+|---|---|---|---|---|---|---|---|---|
+| **1** | **Unused rules** | **`[main]`** `I10` (`CP`, `PAN`) + Hygiene (`ASA`, `FGT`), 180d default (`V364`), counter-vs-log flag, `V406` CP counter samples (off until switched on). **`[+design]`** Flow 1 staged disable -> 7d hit gate -> delete, new-rule age warning (`V120`), + Flow 7 long-disabled delete (`I8`). | **Yes.** SecureTrack Cleanup Browser (`C05` disabled, zero-hit unused rules over lookback window) + Rule & Object Usage report `[T1, T2, T7]`. | **Yes.** AFA policy optimization identifies zero-hit unused rules over an observation window `[A1]`. | **Yes.** Security Manager *Unused Rules Report* and Policy Optimizer dormancy routing `[F1, F6]`. | **Yes** (high-level rule cleanup/optimization stated in `[S1]`; exact lookback/counter mechanics `UNKNOWN`, docs offline). | **Yes.** SmartConsole *Hit Count* (tracks hits independent of logging, default 3-month DB retention) + AI Insights *Disable unmatched rules* & *Delete disabled rules* `[C1, C2]`. | **Yes.** PAN-OS Policy Optimizer *Rule Usage* (`Unused` in lookback / all time; highlights 30/90d cleanups) + AIOps BPA checks `[P2, P7]`. |
+| **2** | **Shadow / redundant** | **`[main]`** `I1` single-rule redundant, `I2` single-rule conflict, `I3` multi-rule union cover (`PROVEN`), `I4` partial shadow (`CP`, `PAN`); sound `CP`/`PAN`/`ASA`/`FGT` single-rule shadow in `PolicyHygiene`. **`[+design]`** Flow 2 staged disable-then-delete, "shadowed but hit" contradiction hold, default move target. | **Yes.** SecureTrack Cleanup Browser `C01` (*Fully shadowed and redundant rules*); notes L7/App-ID inspection caveat `[T1, T2]`. Multi-rule union cover: `UNKNOWN` from public docs. | **Yes.** AFA detects covered (shadowed), duplicate and redundant rules `[A1]`. Multi-rule union cover proof: `UNKNOWN` (deep `techdocs` login-gated). | **Yes.** Security Manager *Removable Rules Report* flags shadowed and redundant rules `[F2, F8]`. | **Yes** (rule cleanup/optimization stated in `[S1]`; exact shadow sub-types `UNKNOWN`). | **Partial.** Policy verification alerts on basic hide/shadow rules in legacy/specific conditions (`sk123572`, `sk161574` notes cases where verification does not alert) `[C5, C6]`; AI Insights focuses on log-unmatched rules/objects `[C2]`. | **Partial.** PAN-OS emits *Rule Shadow* warnings at commit time / CLI `show shadow-warning` `[P4, P5]`; does not evaluate multi-rule union cover or conflict vs partial-shadow queues. |
+| **3** | **Consolidation / merge** | **`[main]`** `I5` adjacent 1-cell merge + `PolicyProposalMerges` after `I7` moves + S12 merge shape (new rule at top, members disabled, carried name/comment/description joined by single space). **`[+design]`** Flow 3: `2..5` rules, non-adjacent via `I7` crossing proof, PAN tags union, lifecycle B (write -> 7d -> disable -> 7d -> delete), `CREATED_OBSERVED`, timed/user exclusions. | **Yes.** SecureTrack *Rule Consolidation* & APG rule consolidation suggest combining compatible rules `[T3, T4]`. Exact carried-comment/staged-disable semantics: `UNKNOWN`. | **Yes.** AFA *Policy Optimization* recommends consolidating similar rules `[A1]`. Non-adjacent crossing proof / comment concatenation rules: `UNKNOWN`. | **Yes.** Security Manager *Rule Consolidation Report* identifies mergeable rules `[F7]`. Automated multi-stage write/disable/delete lifecycle: `UNKNOWN`. | **UNKNOWN** (`[S1]` states "clean up, optimize and recertify firewall rules" without naming rule-merge mechanics). | **UNKNOWN / Not documented** in `Access-Control-AI-Insights.htm` (which lists 4 insight actions: remove unmatched objects, replace objects, delete disabled rules, disable unmatched rules `[C2]`). | **Partial.** Policy Optimizer *Add to Rule* merges discovered applications into an existing App-ID rule `[P1]`; general L3/L4 multi-rule consolidation is in offline *Expedition* tool `[P6]`, not PAN-OS. |
+| **4** | **Rule recertification** | **`[main]`** `RuleVersion` (`ruleHash` + `objectsHash`) + `PolicyRecertificationBridge` seam (`UNWIRED`); product answers ratified (`2026-11-14`), full owner-campaign contract `RULE_RECERTIFICATION_CONTRACT.md` is `DRAFT` rev 2.2 awaiting 10-question council + step `S11`. | **Yes.** SecureChange *Rule Recertification* workflows + Marketplace *Rule Lifecycle Management (RLM)* app assign owners, expiry timers, and trigger decommissioning `[T5, T6]`. | **Yes.** FireFlow / AppViz automate periodic business-owner rule recertification campaigns `[A3]`. | **Yes.** *Policy Optimizer* routes rules by expiration, dormancy or failed controls to owners to *Certify* or *Decertify* `[F6]`. | **Yes.** Automated rule recertification workflows stated in `[S1]`. | **No native multi-owner campaign workflow** documented in SmartConsole (administrators track rule comments/time objects manually; `UNKNOWN` beyond external portals). | **No native recertification workflow** documented in PAN-OS / Panorama (`UNKNOWN` in AIOps public docs `[P7, P8]`). |
+| **5** | **Unused objects** | **`[main]`** `I11`: Check Point `PolicyDomainIndex` (`PROVEN` when manager unused-object report agrees, else `INDICATED`; flags uncollected VPN/topology `CP_OUTSIDE`); Palo Alto `PanObjectInsights` (`INDICATED` across `Shared`/descendant DGs) + CP ledger `I11` (`SUPPORTED`). **`[+design]`** Flow 4 `REMOVE_OBJECT` with multi-stage group-to-member cascade. | **Yes.** Cleanup Browser `C06` (unattached network objects), `C08` (empty groups), `C15` (unused objects with zero log hits) `[T1, T2]`. | **Yes.** AFA identifies unattached/unused network and service objects and empty groups for cleanup `[A1]`. | **Yes.** Security Manager *Object Usage Report* identifies unreferenced objects `[F9]`. | **UNKNOWN** (not separately enumerated in `[S1]`; vendor docs offline). | **Yes.** SmartConsole *Object Explorer* filter for unreferenced/unused objects (`Where Used`) + cross-domain search in MDSM `[C3]`. | **Partial.** Panorama *Manage Unused Shared Objects* toggles pushing unused `Shared` objects to firewalls, and *Expedition* cleans unused objects offline `[P6]`; no built-in multi-stage cascade cleanup run in PAN-OS. |
+| **6** | **Duplicate objects** | **`[main]`** `I12` (`PROVEN` within one CP domain or one PAN scope: exact type and resolved value equality). **`[+design]`** Flow 8 `CONSOLIDATE_OBJECT`: 2-stage replace references in collected rules/groups -> verify 0 references -> delete duplicates (W0). | **Yes.** Cleanup Browser detects duplicate network and service objects `[T1, T2]`. | **Yes.** AFA flags duplicate address and service objects `[A1]`. | **Yes.** Security Manager *Duplicate Objects Report* `[F3, F8]`. | **UNKNOWN** (not separately enumerated in `[S1]`; vendor docs offline). | **Partial / Manual.** SmartConsole search/API scripting; no documented AI Insight action in `[C2]` for deduplicating equal-value objects (`UNKNOWN` beyond SK db tools). | **Offline tool only.** Palo Alto *Expedition* detects and merges duplicate objects during migration/cleanup `[P6]`; not built into PAN-OS Policy Optimizer `[P1-P3]`. |
+| **7** | **Overly permissive / risky rules** | **`[main]`** `I6` (`PROVEN` `High` permissiveness score >= 4 from `Any` cells, `/0..16` CIDRs, `>=1024`-port ranges, security zones) + Zone Matrix `VIOLATION` (`ZONE_MATRIX_CONTRACT.md`) + `I14` observed-narrower ranges (`PolicyInsightsObservedNarrower`). **`[+design]`** Flow 9a closed-reason risk ranking (`S8`) + Flow 9b staged catch-all narrowing from `I14` (after `L10`). | **Yes.** SecureTrack audits permissive rules against *Unified Security Policy (USP)* zone matrices; *APG* suggests tighter rules from traffic logs `[T5, T8, T9]`. | **Yes.** AFA risk scoring flags `Any` / risky services; *Intelligent Policy Tuner* suggests tightening from logs `[A1, A2]`. | **Yes.** Security Manager *Risk Analyzer* & failed-control indicators score risky/broad rules `[F4, F5]`. | **Yes.** Firewall Assurance detects security/compliance policy violations across east-west and north-south rules `[S1]`. | **Yes.** *Compliance Blade* checks permissive rule best practices `[C4]`; AI Insights *Remove unmatched objects* & *Replace existing objects* narrow broad rules from logs `[C2]`. | **Yes.** Policy Optimizer flags `any` app/service rules (*No App Specified*, *Unused Apps*) `[P1, P3]`; AIOps *Best Practice Assessment (BPA)* checks permissive rules and profile gaps `[P7]`. |
+| **8** | **Expired / timed rules** | **`[main]`** `I9` (`CP` `time`/`time-group` joined with domain inventory, `PAN` `schedule`): `EXPIRED` (`PROVEN`, 26 h unknown-zone margin), `EXPIRING_14D` (`PROVEN`, configurable 1-90d, default 14d), `SCHEDULE_UNKNOWN` (`NOT_EVALUABLE`); Lookup, Trace and Zone Matrix skip `PROVEN` expired rules. **`[+design]`** Flow 6: bounded daily-hours vs open-ended recurring split (closes `policy_insights_onetime_hours_range_schedule`), staged disable/delete on expired, expiring report, `EXTEND_SCHEDULE` W0 plan with shared-schedule guard. | **Yes.** Tracks rule schedule expiry and RLM recertification expiration timers, routing expired rules to SecureChange decommissioning `[T1, T5, T6]`. Timezone-margin handling: `UNKNOWN`. | **Yes.** AFA flags expired time-bound rules and routes temporary access to FireFlow for renewal or removal `[A1, A3]`. Timezone-margin handling: `UNKNOWN`. | **Yes.** Policy Optimizer tracks firewall schedule expiry and FireMon rule-documentation review expiry dates to trigger workflows `[F3, F6]`. | **UNKNOWN** (lifecycle management stated in `[S1]`; schedule-object parsing details offline). | **Partial.** Gateways stop matching expired `time` objects, and SmartConsole filters time objects; `Access-Control-AI-Insights.htm` `[C2]` does not list an automated expired-time-rule cleanup insight (`UNKNOWN` if added in newer cloud feeds). | **Partial.** PAN-OS enforces `non-recurring` and `recurring` schedules on new sessions `[P9]`; Policy Optimizer `[P1-P3]` has no dedicated expired-schedule cleanup queue. |
+| **9** | **Cleanup workflow with approval** | **`[main]`** Part R `V344` server-stored proposals (`DRAFT -> SUBMITTED -> APPROVED / REJECTED / WITHDRAWN`), `ruleHash` + `objectsHash` drift refusal (`409`), `security_admin` approval, `POL-01` report, passive observation (`R-7`). **`[+design]`** Section 3 multi-stage `policy_cleanup_run` chaining `Scope > Selection > Action.1 > Report.1 > Gate > Action.n > Report.n` via SHA-256 digests under W0. | **Yes.** SecureChange *Rule Decommissioning* workflow with multi-step stakeholder approvals and audit trail `[T6]`. | **Yes.** FireFlow cleanup / rule-removal change tickets with customizable approval steps `[A1, A3]`. | **Yes.** Policy Optimizer -> Policy Planner ticketing and approval workflow (including ITSM integration) `[F6, F10]`. | **Yes.** Skybox Change Manager customizable approval and rule-deprovisioning workflows `[S1]`. | **Single-admin UI action, not multi-stage ticketed approval.** SmartConsole AI Insights offers *Apply / Decline / Decide Later* (plus SmartConsole workflow/session publish), without multi-week staged hit-gated cleanup runs `[C2]`. | **No built-in approval workflow.** Policy Optimizer applies edits into candidate config for Panorama/PAN-OS commit; formal multi-stage approval relies on Panorama commit locks or external ITSM `[P1, P2]`. |
+| **10** | **Change automation (design / provision / verify)** | **`[main]`** **Design:** `POL-01` change plans + S12 merge shape. **Provision:** *deliberately prohibited today* (`AGENTS.md`, Part W `DRAFT -- DO NOT FREEZE` behind gates `W-G1..W-G10`, W0 human-applied). **Verify:** passive post-collection observation (`PolicyProposalObservation`), P1 install monitoring (`PolicyInstallMonitoringService`), A6 live path validation (`V188`). **`[+design]`** Multi-stage W0 plans + stage hit gate + optional human-run vendor script (Step 11, after Q2 & vendor research) + single-action W1 pilot last (Step 12). | **Yes (full W1).** SecureChange *Designer* computes rule/object edits, provisions to supported managers/devices, and *Verifier* checks post-change topology/ACL match `[T10, T11, T12]`. | **Yes (full W1).** FireFlow designs, provisions/pushes policy changes to devices, and validates implementation `[A3]`. | **Yes (full W1).** Policy Planner designs rule placement, provisions changes to supported platforms, and verifies post-change state `[F10]`. | **Yes (full W1).** Change Manager automates change workflows and pre/post validation `[S1]`. | **Same-vendor direct edit.** SmartConsole / Management API edits and installs Check Point policies directly (single vendor only) `[C1, C2]`. | **Same-vendor direct edit.** Panorama / PAN-OS XML API commits and pushes Palo Alto policies directly (single vendor only) `[P1]`. |
+| **11** | **Compliance reports** | **`[main]`** `RPT-02` (PCI-DSS v4.0.1, CIS, NIST 800-53, COBIT 2019, Financial Baseline across `CP`, `PAN`, `ASA`, `FGT`), `ZM-01` (Zone Matrix segmentation evidence), `POL-01` (cleanup & proposal audit), `ADM-01` (admin accounts & 2FA gaps), `RPT-17` / `LIC-01` (lifecycle & advisories), `RPT-03` (backups), `RPT-05` (HA readiness), all with `aiview` masked projection (`ReportTemplate.java`). **`[+design]`** SHA-256 chained stage reports on `POL-01`. | **Yes.** SecureTrack *USP* & regulatory reports (PCI DSS, ISO 27001, NERC CIP, SOX) + Device Audit Report `[T8, T13]`. | **Yes.** AFA pre-built regulatory compliance reports (PCI DSS, ISO 27001, SOX, HIPAA, NERC, etc.) `[A2]`. | **Yes.** Security Manager *Compliance and Assessment Report* (PCI DSS, NIST, NERC CIP, custom controls) `[F4]`. | **Yes.** Out-of-the-box and custom regulatory compliance policies and reporting `[S1]`. | **Yes (CP only).** Check Point *Compliance Software Blade* evaluates CP gateways/policies against best practices and regulatory frameworks `[C4]`. | **Partial (PAN only).** AIOps *Best Practice Assessment (BPA)* scores PAN-OS/Panorama posture against Palo Alto best practices and compliance mappings `[P7, P8]`. |
+| **12** | **Risk / what-if analysis** | **`[main]`** `CutoverAssessment` (`ACI-01`: what-if replay of logged segment traffic against target firewall policy before cutover) + Zone Matrix publish diff + `PolicyProposal` stacked in-memory reorder/merge equivalence proof. **`[+design]`** Flow 10 read-only pre-change what-if check for a planned rule (Zone Matrix verdict, already-covered/conflict check, `I5` merge-instead suggestion, `I6`/service risk reasons). | **Yes.** SecureChange *Risk Analysis Tool* tests requested access tuples against USP matrices before provisioning `[T11]`. | **Yes.** FireFlow / AFA run pre-change topology path and risk/compliance *What-If* simulation before approval `[A2, A3]`. | **Yes.** Policy Planner runs pre-change *Risk Analyzer* & compliance checks on proposed rules `[F5, F10]`. | **Yes.** Change Manager validates proposed changes for policy violations, security gaps and new vulnerabilities `[S1]`. | **No pre-change cross-zone risk simulator** in base Hit Count / AI Insights; Compliance Blade recalculates blade warnings on candidate edits `[C4]`. | **No pre-change segmentation risk simulator** in Policy Optimizer; PAN-OS `test security-policy-match` tests single tuples on device CLI. |
+| **13** | **Rule ordering optimization** | **`[main]`** **Correctness / un-shadowing promotion:** `I7` (`PolicyReorder`) proves safe promotion of partially shadowed `I4` rules (`SAFE` vs `SAFE_INSPECTION_CHANGES`) with stacked preview. **Throughput reordering:** explicitly excluded (*"should not do"*, FROZEN 2026-12-09 design §4). **`[+design]`** Flow 2 keeps `I7` + default move targets; Flow 12 keeps throughput reordering excluded. | **Partial.** SecureChange Designer places new rules and `Updating and Committing Policy Changes` supports reordering `[T12]`; standalone throughput hit-rate reordering engine: `UNKNOWN` in public KC links. | **Yes.** AFA recommends rule reordering both to fix covered rules and to optimize rule evaluation performance `[A1]`. | **Partial.** Policy Planner recommends optimal placement for new rules and *Removable Rules* flags shadowed order issues `[F2, F10]`; automated hit-rate throughput reordering: `UNKNOWN`. | **UNKNOWN** (general optimization stated in `[S1]`; reorder mechanics offline). | **Manual.** Administrators reorder rules in SmartConsole; `Access-Control-AI-Insights.htm` `[C2]` does not document automated rule reordering. | **Partial.** Policy Optimizer *Create Cloned Rule* places the new App-ID rule directly above the legacy port rule `[P1]`; no general rulebase reorder engine. |
+| **14** | **Log-based usage (Splunk / syslog)** | **`[main]`** Daily pre-aggregated Splunk CSV usage ledger (CP preset measured `2026-11-30`; PAN via generic CSV pending `ROU-9`) with enforcing-gateway covered-day accounting (90 covered days -> `I13` unused cell member, `I14` narrower source/dest/service ranges, CP ledger `I11`) + `CutoverAssessment` CSV intake. *(No live syslog listener in Insights; system-log intake is separate.)* **`[+design]`** Flow 5 (`REMOVE_MEMBER`, ledger `I11`) + Flow 9b (`I14` staged catch-all narrowing). | **Yes.** SecureTrack ingests live device **syslog** for rule/object usage & APG, and integrates with Splunk via the Tufin SecureTrack App `[T4, T14, T15]`. | **Yes.** AFA ingests firewall traffic logs / syslog for unused-rule detection and Intelligent Policy Tuner, and forwards events to SIEM/Splunk `[A1]`. | **Yes.** Security Manager ingests traffic logs via Central Syslog / SIEM feeds to drive usage and Unused Rules / Object Usage reports `[F1, F9, F11]`. | **UNKNOWN** from `[S1]` alone (syslog/usage correlation details were in offline user guides). | **Yes (CP Logs).** AI Insights analyzes Check Point SmartLog / cloud-telemetry traffic logs to recommend *Disable unmatched rules*, *Remove unmatched objects* and *Replace existing objects* `[C2]`. | **Yes (PAN Traffic Logs).** Policy Optimizer aggregates PAN-OS session-end traffic logs on-box/Panorama to track *Rule Usage* and observed App-IDs `[P1, P2, P3]`. |
+| **15** | **App-ID migration (port-based to App-ID)** | **`[main]`** **Not built.** `PolicyInsightsObservedNarrower` narrows `SOURCE`, `DESTINATION` and `SERVICE` only (line 70: *"the application column is not mapped yet"*); PAN predefined App-IDs are scored in permissiveness (`PolicyRuleMetrics.PREDEFINED`) but PAN App-ID dependency trees are not collected. **`[+design]`** Scoped as Flow 11 (12.5), recommended **DEFER** (Panorama Policy Optimizer already does this natively on-box). | **No standalone port-to-App-ID migration wizard** documented in public KC (SecureTrack reads PAN App-IDs in rules/logs `[T16]`, while migration is done in PAN Policy Optimizer). | **Partial / visibility.** AlgoSec parses App-ID and maps rules to business apps (`AppViz`) `[A1, A3]`; automated port-to-App-ID rule cloning wizard: `UNKNOWN` in public docs. | **No standalone migration wizard documented.** FireMon normalizes PAN App-ID fields in rules/logs, with no standalone port-to-App-ID converter documented at `docs.firemon.com` `[F10]`. | **UNKNOWN** (not mentioned in `[S1]`; vendor docs offline). | **Not applicable** (Palo Alto PAN-OS App-ID concept; Check Point Application Control uses separate inline/ordered layers or blades). | **Yes -- gold-standard native tool.** PAN-OS *Policy Optimizer* (*No App Specified* -> monitor traffic -> *Create Cloned Rule* above legacy rule / *Add to Rule* / *Match Usage*, resolving App-ID dependencies) + *Expedition* `[P1, P3, P6]`. |
+| **16** | **Object normalization / naming** | **`[main]`** Multi-vendor semantic normalization in memory (`PolicyNormalization`) + `I12` exact-value duplicate detection + `I11` unused/empty objects + S12 carried-name collision check. **No object-renaming or naming-regex enforcement workflow.** **`[+design]`** Flow 8 deduplicates equal-value objects; object renaming scoped as Flow 13 (12.7) and recommended **DEFER**. | **Yes (during change design).** SecureChange *Designer* enforces object reuse and vendor/corporate object naming conventions when designing changes `[T10, T17]`. Bulk rename of existing estate objects: `UNKNOWN`. | **Yes (during change design).** FireFlow enforces object reuse and corporate naming conventions on change tickets `[A3]`. Bulk rename cleanup flow: `UNKNOWN`. | **Partial.** Security Manager normalizes objects across vendors and searches/audits rule documentation & duplicate objects `[F3, F8]`; automated bulk object-renaming engine: `UNKNOWN`. | **Partial.** `[S1]` documents multi-vendor ruleset normalization; object naming-convention enforcement mechanics `UNKNOWN` (docs offline). | **Manual / API.** SmartConsole / `mgmt_cli` allows renaming by UID without breaking rule references, but no native naming-convention cleanup insight is documented in `[C2]`. | **Offline tool only.** *Expedition* normalizes/renames objects before import `[P6]`; in live PAN-OS/Panorama, object name is the primary key, so renaming requires updating references or Panorama rename actions. |
+
+**Public vendor documentation sources cited above:**
+- **Tufin (`forum.tufin.com` Knowledge Center):**
+  - `[T1]` Cleanup Browser: `https://forum.tufin.com/support/kc/latest/Content/ST2/SecurityPolicyManagement/SecurityPolicyCleanup/CleanupBrowser.htm` (and `https://forum.tufin.com/support/kc/latest/Content/SecTrack/Cleanup_Browser.htm`)
+  - `[T2]` Cleanup Configuration (`C01`, `C05`, `C06`, `C08`, `C15`): `https://forum.tufin.com/support/kc/latest/Content/ST2/SecurityPolicyManagement/SecurityPolicyCleanup/CleanupConfiguration.htm`
+  - `[T3]` Rule Consolidation: `https://forum.tufin.com/support/kc/latest/Content/SecTrack/Rule_Consolidation.htm`
+  - `[T4]` Automatic Policy Generator (APG) & APG Consolidation: `https://forum.tufin.com/support/kc/latest/Content/SecTrack/Automatic_Policy_Generation.htm` and `https://forum.tufin.com/support/kc/latest/Content/SecTrack/APG_CLI_Rule_Consolidation.htm`
+  - `[T5]` Rule Lifecycle Management / Recertification Workflow: `https://forum.tufin.com/support/kc/latest/Content/Marketplace/RLM/creating_a_rule_recertification_workflow.htm`
+  - `[T6]` SecureChange Rule Decommissioning: `https://forum.tufin.com/support/kc/latest/Content/SecChange/rule_decommission.htm`
+  - `[T7]` Rule and Object Usage Report: `https://forum.tufin.com/support/kc/latest/Content/SecureTrack/Rule_and_Object_Usage_Report.htm`
+  - `[T8]` Unified Security Policy (USP) & PCI DSS: `https://forum.tufin.com/support/kc/latest/Content/SecTrack/Unified_Security_Policy.htm` and `https://forum.tufin.com/support/kc/latest/Content/SecureTrack/USP_PCI_DSS.htm`
+  - `[T9]` Security Policy Compliance and Audit: `https://forum.tufin.com/support/kc/latest/Content/SecureTrack/Security_Policy_Compliance_and_Audit.htm`
+  - `[T10]` SecureChange Designer & Automated Change Design: `https://forum.tufin.com/support/kc/latest/Content/SecureChange/Designer.htm` and `https://forum.tufin.com/support/kc/latest/Content/SecureChange/Automated_Change_Design.htm`
+  - `[T11]` SecureChange Verifier & Risk Analysis Tool: `https://forum.tufin.com/support/kc/latest/Content/SecureChange/VerifyingAccessRequests.htm` and `https://forum.tufin.com/support/kc/latest/Content/SecureChange/UsingtheRiskAnalysisTool.htm`
+  - `[T12]` Updating and Committing Policy Changes: `https://forum.tufin.com/support/kc/latest/Content/SecureChange/Updating_and_Committing_Policy_Changes.htm`
+  - `[T13]` Tufin Device Audit Report: `https://forum.tufin.com/support/kc/latest/Content/Suite/3736.htm`
+  - `[T14]` Sending Additional Information Using Syslog: `https://forum.tufin.com/support/kc/latest/Content/SecureTrack/Syslog_Additional_Info.htm`
+  - `[T15]` Navigating SecureTrack: `https://forum.tufin.com/support/kc/latest/Content/ST2/GettingStarted/Navigating-ST.htm`
+  - `[T16]` Palo Alto Networks Support in SecureTrack: `https://forum.tufin.com/support/kc/latest/Content/SecureTrack/Palo_Alto_Networks.htm`
+  - `[T17]` Vendor Requirements for Naming: `https://forum.tufin.com/support/kc/latest/Content/SecureChange/Vendor_Requirements_for_Device_Names.htm`
+- **AlgoSec (`www.algosec.com` and `techdocs.algosec.com`; note: deep `asms-help` sub-pages behind the main portal require customer login, so mechanics not stated on public pages are marked `UNKNOWN`):**
+  - `[A1]` Firewall Policy Cleanup & Optimization: `https://www.algosec.com/solutions/firewall-policy-cleanup-optimization/`
+  - `[A2]` Security Policy Risk Mitigation & Compliance: `https://www.algosec.com/solutions/security-policy-risk-mitigation/`
+  - `[A3]` AlgoSec FireFlow Change Automation & Recertification: `https://www.algosec.com/products/fireflow/` and `https://www.algosec.com/fireflow/`
+  - `[A4]` ASMS Technical Documentation Portal & AFA Device Collection: `https://techdocs.algosec.com/en/asms/a33.00/asms-help/content/afa-admin/overview.htm` and `https://techdocs.algosec.com/en/asms/a33.10/asms-help/content/afa-admin/enabling-data-collection-for.htm`
+- **FireMon (`docs.firemon.com` and `www.firemon.com`):**
+  - `[F1]` Unused Rules Report: `https://docs.firemon.com/feature/Content/Security_Manager/Reports/Choose_a_Report_to_Run/Unused_Rules_Report.htm`
+  - `[F2]` Removable Rules Report (shadowed / redundant): `https://docs.firemon.com/feature/Content/Security_Manager/Reports/Choose_a_Report_to_Run/Removable_Rules_Report.htm` (and `https://docs.firemon.com/sm/latest/content/reports/reports_library/analysis_reports/removable_rules_report.htm`)
+  - `[F3]` Duplicate Objects Report & Rule Documentation: `https://docs.firemon.com/feature/Content/Security_Manager/Reports/Choose_a_Report_to_Run/Duplicate_Objects_Report.htm` and `https://docs.firemon.com/feature/Content/Security_Manager/Administration/Rule_Documentation.htm`
+  - `[F4]` Compliance and Assessment Report: `https://docs.firemon.com/feature/Content/Security_Manager/Reports/Choose_a_Report_to_Run/Compliance_and_Assessment_Report.htm`
+  - `[F5]` Risk Analyzer: `https://docs.firemon.com/feature/Content/Risk_Analyzer/About_Risk_Analyzer.htm`
+  - `[F6]` Policy Optimizer (rule recertification routing): `https://docs.firemon.com/feature/Content/Policy_Optimizer/How_Rules_Route_To_Policy_Optimizer.htm`
+  - `[F7]` Rule Consolidation Report: `https://docs.firemon.com/sm/latest/content/reports/reports_library/analysis_reports/rule_consolidation_report.htm`
+  - `[F8]` Duplicate Objects Report (`sm/latest`): `https://docs.firemon.com/sm/latest/content/reports/reports_library/analysis_reports/duplicate_objects_report.htm`
+  - `[F9]` Object Usage & Object Search Reports: `https://docs.firemon.com/sm/latest/content/reports/reports_library/usage_reports/object_usage_report.htm` and `https://docs.firemon.com/sm/latest/content/reports/reports_library/analysis_reports/object_search_report.htm`
+  - `[F10]` Policy Planner: `https://docs.firemon.com/feature/Content/Policy_Planner/About_Policy_Planner.htm` and `https://www.firemon.com/products/policy-planner/`
+  - `[F11]` Central Syslog Configuration: `https://docs.firemon.com/feature/Content/Administration/System/Central_Syslog_Servers.htm`
+- **Skybox Security (ceased operations February 2025; `skyboxsecurity.com` manuals offline):**
+  - `[S1]` *Skybox Security Suite Security Target v1.0* (Skybox-authored formal evaluation specification listed in the official Common Criteria Certified Products registry): `https://www.commoncriteriaportal.org/products/`
+- **Check Point (`sc1.checkpoint.com` and `support.checkpoint.com`):**
+  - `[C1]` Analyzing the Rule Base Hit Count (R81.20 / R82 Security Management Admin Guide): `https://sc1.checkpoint.com/documents/R81.20/WebAdminGuides/EN/CP_R81.20_SecurityManagement_AdminGuide/Content/Topics-SECMG/Analyzing-the-Rule-Base-Hit-Count.htm`
+  - `[C2]` Access Control AI Insights (Policy Insights in SmartConsole, R82 Security Management Admin Guide): `https://sc1.checkpoint.com/documents/latest/WebAdminGuides/EN/CP_R82_SecurityManagement_AdminGuide/Content/Topics-SECMG/Access-Control-AI-Insights.htm`
+  - `[C3]` Network Object Explorer & Cross-Domain Search (Unused / Where Used objects): `https://sc1.checkpoint.com/documents/latest/WebAdminGuides/EN/CP_R81_Multi-DomainSecurityManagement_AdminGuide/Content/Topics-MDSG/Cross-Domain-Search.htm`
+  - `[C4]` Compliance Software Blade: `https://sc1.checkpoint.com/documents/latest/WebAdminGuides/EN/CP_R81_SecurityManagement_AdminGuide/Content/Topics-SECMG/Compliance.htm`
+  - `[C5]` Policy verification hide/shadow behavior (`sk123572`, `sk161574`): `https://supportcenter.checkpoint.com/s/article/sk123572` and `https://supportcenter.checkpoint.com/s/article/sk161574`
+  - `[C6]` Management API Reference (`show-access-rulebase`, `show-time`, `add-time`): `https://sc1.checkpoint.com/documents/latest/APIs/index.html#cli/show-access-rulebase~v2.2.1` and `https://sc1.checkpoint.com/documents/latest/APIs/index.html#web/show-time`
+- **Palo Alto Networks (`docs.paloaltonetworks.com` and `knowledgebase.paloaltonetworks.com`):**
+  - `[P1]` Migrate Port-Based Policy to App-ID Using Policy Optimizer: `https://docs.paloaltonetworks.com/pan-os/content/netsec-mgt/best-practices/migrate-port-based-policy-expedition/migrate-to-application-based-policy-using-policy-optimizer`
+  - `[P2]` Policy Optimizer -- Remove Unused Rules & View Policy Rule Usage: `https://docs.paloaltonetworks.com/pan-os/content/pan-os-policy-optimizer/remove-unused-rules` and `https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-admin/monitoring/view-policy-rule-usage.html`
+  - `[P3]` Policy Optimizer -- Rules with Unused Applications: `https://docs.paloaltonetworks.com/pan-os/content/pan-os-policy-optimizer/identify-security-policy-rules-with-unused-applications`
+  - `[P4]` Shadow Rule Commit Warnings KB: `https://knowledgebase.paloaltonetworks.com/KCSArticleDetail?id=kA10g000000ClVXCA0`
+  - `[P5]` Shadow Warning CLI Verification KB: `https://knowledgebase.paloaltonetworks.com/KCSArticleDetail?id=kA14u000000c8Cn`
+  - `[P6]` Panorama Unused Shared Objects & Expedition Cleanup: `https://docs.paloaltonetworks.com/panorama/9-1/panorama-admin/manage-firewalls/manage-device-groups/manage-unused-shared-objects` and `https://docs.paloaltonetworks.com/pan-os/content/netsec-mgt/best-practices/migrate-port-based-policy-expedition`
+  - `[P7]` AIOps for NGFW -- Best Practices for NGFWs: `https://docs.paloaltonetworks.com/aiops/aiops-for-ngfw/aiops-for-ngfw-admin/best-practices-for-ngfw`
+  - `[P8]` AIOps for NGFW Overview: `https://docs.paloaltonetworks.com/aiops/aiops-for-ngfw/aiops-for-ngfw-admin/aiops-for-ngfw`
+  - `[P9]` PAN-OS Schedule Objects: `https://docs.paloaltonetworks.com/pan-os/content/pan-os-admin/policy-objects/objects-schedules`
+
+### 11.3 What is missing vs what Overwatch has that others lack ("the extra")
+
+#### A. Missing items -- separated by which plane owns them
+
+1. **Missing inside Policy Insights (scoped as Flows 7-13 in section 12):**
+   - **Long-disabled rule deletion run (`Flow 7`):** `I8` lists disabled rules with `V120` disabled-since age, but Flows
+     1-6 had no run flow to purge rules already disabled for `>= 90/180` days (Tufin `C05`, Check Point *Delete disabled
+     rules*).
+   - **Duplicate object consolidation run (`Flow 8`):** `I12` (`PROVEN`) detects equal-value objects on `main`, but
+     lacked a 2-stage replace-references-then-delete workflow.
+   - **Risk-ranked broad rules and staged catch-all narrowing (`Flow 9`):** `I6` and `I14` exist on `main` and `S8`
+     ranking is frozen in principle (`2026-12-09` D5), but broad rules are not yet risk-ranked on the queue or wired
+     into a safe clone-above-catch-all narrowing run (comparable to Tufin APG, AlgoSec Intelligent Policy Tuner, and
+     Check Point AI Insights staging).
+   - **Pre-change what-if check for a planned rule (`Flow 10`):** `CutoverAssessment` handles fabric-redirect traffic
+     replay, while Insights lacks a quick single-rule what-if report (*"if I add this rule at `#P`, does it violate Zone
+     Matrix, is it already shadowed, can it merge into `#K`, or does it shadow lower rules?"*).
+   - **Port-based to App-ID migration (`Flow 11`), throughput rule reordering (`Flow 12`), and bulk object renaming /
+     naming normalization (`Flow 13`):** evaluated in section 12 and recommended to **defer / exclude**.
+2. **Owned by adjacent Overwatch planes (already contracted or planned; not duplicated inside Insights):**
+   - **Multi-owner periodic recertification campaigns** -> `RULE_RECERTIFICATION_CONTRACT.md` (`DRAFT` rev 2.2, waiting
+     on the 10-question council) + step `S11` wiring `PolicyRecertificationBridge`.
+   - **Automated device provisioning (pushing rule edits to firewalls/managers)** -> reserved **Overwatch Change**
+     (`ui2-change`, Part W `DRAFT -- DO NOT FREEZE`), held behind gates `W-G1..W-G10` and `AGENTS.md` class 3/4 write
+     prohibition.
+   - **Data-centre LB, ACI fabric and Nexus switch hops in multi-hop path trace** -> `PATH_ANALYSIS_TUFIN_PARITY_PLAN_DRAFT_2026_12_15.md`
+     and `PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md`.
+   - **Cisco ASA and FortiGate in Policy Insights (`I1`-`I14`)** -> already in `PolicyHygiene` and `PolicyLookup`; joins
+     Insights after `asa_fortigate_policy_model` real-environment validation (`POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md`
+     §4 `Later`).
+
+#### B. What Overwatch has that others lack ("the extra")
+
+1. **Formal three-valued soundness, explicit evidence grades (`PROVEN` .. `NOT_EVALUABLE`), and coverage honesty
+   (`PolicyHygiene`, `PolicyInsights`):** Overwatch never hides unresolved FQDNs, dynamic groups, uncollected fields or
+   budget caps behind a green percentage or composite "optimization score". Every screen and `POL-01` report prints how
+   many rules were `decided`, the ceiling `upToWithLogs`, which earlier blocker `#N` holds `waiting` rules, and
+   `INSTALL_STATE_NOT_VERIFIED` on every management-intent finding.
+2. **Symbolic equivalence proofs for multi-rule union cover (`I3`), safe promotion (`I7`, distinguishing `SAFE` from
+   `SAFE_INSPECTION_CHANGES`), stacked subset previews (`PolicyProposal`), and `k`-rule exact box-union merges with
+   non-adjacent crossing proof (Flow 3):** proves mathematically that `M(merged) == U M(ri)` and that crossing
+   intermediate rules preserves every packet's verdict, while preserving every change ticket in comments/descriptions
+   verbatim separated by a single space.
+3. **26-hour unknown-timezone expiry margin and 105-offset agreement proof (`PolicySchedule`):** prevents false
+   "expired" cleanups on gateways whose local timezone was not collected -- a real failure mode when Check Point time
+   objects ignore ISO timezone offsets.
+4. **Enforcing-gateway covered-day log accounting (`RouEnforcingGateways`, `RouLedgerDayCoverage`):** a calendar day
+   counts toward the 90-day log-unused threshold *only* when every gateway enforcing the rule supplied logs for that day
+   and the rule had logging on, eliminating false "unused" claims caused by SIEM/syslog collection outages.
+5. **Zero-write-credential governance with hash-pinned proposals (`409 RULE_CHANGED_WHILE_REVIEWING`) and SHA-256
+   chained multi-stage cleanup reports (`Report.0 -> Report.1 -> ... -> Report.n`):** delivers full change-board auditability,
+   passive post-collection verification, and inter-stage hit gates in **W0** without granting an NSPM tool write
+   credentials onto crown-jewel firewall managers.
+6. **Built-in deterministic post-parsing masking (`aiview` / `TopologyNamePseudonymizer` / `PolicyPrivacy` /
+   `ReportDocumentMasker`):** every queue, diff, trace, segmentation report and `POL-01` export works identically in
+   masked mode (`FW-TANGO-04`, `192.0.2.x`), enabling safe external review, troubleshooting and governance without raw
+   topology exposure.
+7. **Operational planes unified in the same evidence platform:** direct-device HA/ClusterXL/VSX/FGCP/ASA failover
+   readiness and fenced failover execution (`RPT-05`), encrypted config backups with size/log anomaly checks (`RPT-03`),
+   direct-device path FIB/NAT corroboration (`PathValidation` A6), pre-cutover ACI flow replay (`ACI-01`), and offline
+   Packet Analysis + Data Sanitizer -- capabilities outside traditional NSPM tools.
+
+## 12. Gaps to close in Policy Insights (Flows 7..13: include vs defer)
+
+Each Insights-fitting gap from section 11.2 is scoped below in the same `Scope > Selection > Action > Report > Action.n >
+Report.n` chain and `W0/W1` write boundary, with an explicit **INCLUDE** or **DEFER** recommendation:
+
+| Flow | Gap closed (table row) | Backing evidence on `main` | Stages & write boundary | Recommendation | PO question |
+|---|---|---|---|---|---|
+| **Flow 7** | Long-disabled rules cleanup (rows 1, 9; Tufin `C05`, CP *Delete disabled rules*) | `I8` (`PROVEN`) + `PolicyDisabledRuleFacts` (`V120` disabled-since, `V208` modifier) | 1 stage (`DELETE_RULE`) + passive `REMOVAL_OBSERVED`; **W0 now** (W1 after Flow 1 pilot) | **INCLUDE** | Q27 |
+| **Flow 8** | Duplicate object consolidation (row 6) | `I12` (`PROVEN` equal type & values in one CP domain or PAN scope) | 2 stages: Stage 1 replace refs (`CONSOLIDATE_OBJECT`) -> Gate (0 refs) -> Stage 2 `REMOVE_OBJECT`; **W0 only** | **INCLUDE** | Q28 |
+| **Flow 9** | Overly permissive / risky rule ranking & log narrowing (rows 7, 14) | `I6` (`High` breadth) + `ZoneMatrixEvaluator` + `S8` (frozen D5) + `I14` (`PolicyInsightsObservedNarrower`, `SUPPORTED`) | **9a:** read-only `S8` risk ranking + `Report.0`. **9b:** 3-stage clone-above-catch-all (`NARROW_RULE`) -> 0-hit gate -> disable -> delete; **W0 only** (9b after `L10` real-env) | **INCLUDE** (9a now; 9b after `L10` real-env) | Q29, Q30, Q31 |
+| **Flow 10** | Pre-change what-if check for a planned rule (row 12) | `ZoneMatrixEvaluator`, `PolicyHygiene`, `PolicyUnionCover`, `PolicyMerge`, `PolicyRuleMetrics` | Read-only assessment + `POL-01` what-if `Report.0` (0 write stages); **W0 read-only** | **INCLUDE** | Q32 |
+| **Flow 11** | Port-based to App-ID migration on Palo Alto (row 15) | Not mapped in `PolicyInsightsObservedNarrower` (line 70); `ROU-9` PAN log preset open; PAN App-ID dependencies uncollected | Would be 3-stage clone-above-port-rule (`W0 only`) | **DEFER** (covered natively on-box by PAN Policy Optimizer; awaits `ROU-9`) | Q33 |
+| **Flow 12** | Throughput / hit-rate rule reordering (row 13) | Correctness reorder `I7` is already in Flow 2; throughput reorder is *"should not do"* in FROZEN 2026-12-09 design §4 | Would be 1-stage `REORDER_RULE` (`W0`) | **DEFER / EXCLUDE** (keep frozen exclusion) | Q33 |
+| **Flow 13** | Bulk object renaming & naming-convention normalization (row 16) | `I11` covers empty/unused groups (Flow 4), `I12` covers value duplicates (Flow 8); no naming-regex table exists | Would be 1-2 stage rename plan (`W0 only`) | **DEFER** (high PAN primary-key blast radius for cosmetic gain) | Q33 |
+
+### 12.1 Flow 7: long-disabled rules cleanup (`I8`) -- Recommend: INCLUDE
+
+- **Why:** Flow 1 disables unused active rules and deletes them 7 days later, leaving behind legacy rules that were
+  *already* disabled months ago (`I8`). Both Tufin (`C05`) and Check Point AI Insights (*Delete disabled rules*) treat
+  long-disabled rules as an immediate, zero-verdict-change cleanup win.
+- **Chain & boundary (`W0` now):**
+  - **Scope:** One package; minimum disabled age `D` days (default **90 days**; pills `All`, `>= 30d`, `>= 90d`,
+    `>= 180d`). Optional `Report.0`: `POL-01` Disabled queue report.
+  - **Selection:** `I8` (`PROVEN`) rows matching age `>= D`. Rules disabled at the oldest stored snapshot
+    (`FIRST_COLLECTION`) show *"Disabled at first collection <date>"* (never an invented age) and carry a warning when
+    selected under an age filter. Options: **`DELETE_RULE`** (default for `OBSERVED >= D`), **`KEEP_WITH_REASON`**
+    (cold-standby / DR rule).
+  - **Action.1 / Report.1:** Single-stage `DELETE_RULE` proposal (the rule is already disabled, so a disable stage is
+    redundant) + W0 change plan showing disabled-since evidence, last modifier (`V208`), and comment preview.
+  - **Gate & Final report:** Next complete collection verifies `REMOVAL_OBSERVED` (or `DRIFTED` if re-enabled in the
+    meantime).
+
+### 12.2 Flow 8: duplicate object consolidation (`I12`) -- Recommend: INCLUDE
+
+- **Why:** Overwatch already computes `I12` (`PROVEN` within one Check Point domain or one Palo Alto `Shared` / device
+  group scope: identical object type and identical resolved values), and frozen next-phase design `S10` already planned
+  `CONSOLIDATE_OBJECT`. Without replacing references first, duplicate objects stay referenced and Flow 4 (`I11`) can
+  never remove them.
+- **Chain & boundary (`W0` only):**
+  - **Scope:** One object scope (Check Point domain; Palo Alto `Shared` or one device group). Lists counted packages and
+    uncollected reference kinds (same honesty block as Flow 4, section 7.1).
+  - **Selection:** `I12` duplicate clusters (`PROVEN`). Per cluster, one **canonical surviving object** `c` is chosen
+    (default: highest collected reference count, tie-broken lexicographically; operator may pick any member of the
+    cluster, or `KEEP_WITH_REASON`). Excluded: dynamic, tag, unresolved objects, and cross-scope Palo Alto overrides
+    (`PanObjectInsights.PRECEDENCE`).
+  - **Action.1 / Report.1 (Stage 1 -- Replace references, `CONSOLIDATE_OBJECT`):** W0 plan listing every collected rule
+    cell and group in the scope that references each duplicate `d_i`, instructing replacement with `c` (`objectHash` and
+    referencing `ruleHash`/`objectsHash` pinned), plus an explicit check instruction for uncollected manager surfaces
+    (Check Point VPN/topology, Palo Alto templates/Decryption/PBF).
+  - **Gate 1 -> 2:** Complete collection observes `c` unchanged (`REPLACE_OBSERVED`) and `d_i` now at **zero** collected
+    rule/group references (`I11`). No waiting period is required because `c` and `d_i` had `PROVEN` identical resolved
+    values, so packet matching is unchanged.
+  - **Action.2 / Report.2 (Stage 2 -- Delete unreferenced duplicates, `REMOVE_OBJECT`):** W0 plan to delete `d_i` (warned
+    on `INDICATED` uncollected-reference scopes, exactly as Flow 4).
+  - **Final report:** `REMOVAL_OBSERVED` per duplicate object; scope object count before and after.
+
+### 12.3 Flow 9: broad / risky rule ranking (`S8`) and staged catch-all narrowing (`I14`) -- Recommend: INCLUDE
+
+- **Why:** Closes parity with Tufin *APG*, AlgoSec *Intelligent Policy Tuner*, and Check Point AI Insights (*Replace
+  existing objects* with staging), using engines Overwatch already has (`I6`, `ZoneMatrixEvaluator`, and
+  `PolicyInsightsObservedNarrower` `I14`) while honoring frozen decision `D5` (reasons/points, never a percentage) and
+  `D8` (no `I14` proposal before ledger real-env validation `L10`).
+- **Two-part delivery under one contract shape:**
+  - **Flow 9a (Read-only `S8` risk ranking on the `Broad` queue and `POL-01` `Report.0` -- ships immediately):** Every
+    `I6` (`High` permissiveness) rule is ranked by a closed, PO-approved reason table (Q29, Q30): (1) Zone Matrix
+    outcome on the latest published matrix (`VIOLATION` highest, then `VIOLATION` with `IDENTITY_IGNORED` /
+    `TIME_IGNORED`, then `NOT_EVALUABLE`), (2) `Any` source + `Any` destination + `Any` service combinations, (3) match
+    against a closed high-risk service table (cleartext/admin/database ports: FTP, SSH, Telnet, RPC/SMB, SQL/DB, RDP,
+    SNMP, `Any`), and (4) active hit count vs zero hits. Displayed solely as ordered closed reason badges and points
+    (never a risk percentage).
+  - **Flow 9b (Staged catch-all narrowing run from `I14`, `NARROW_RULE`, `W0` only -- unlocked once `rou_ledger_l10_real_env`
+    validates the ledger):**
+    - **Scope:** One package with `>= 90` covered log days (`D1`). Waiting days between stages (default 7, configurable
+      up to 90).
+    - **Selection:** `I14` (`SUPPORTED`) candidates on `LOGGED` `I6` rules (`PolicyInsightsObservedNarrower`: up to 10
+      existing narrower objects + smallest prefixes/port ranges covering observed `SOURCE`, `DESTINATION`, `SERVICE`
+      values). Never edits the broad rule in place!
+    - **Action.1 / Report.1 (Stage 1 -- Write narrower rule above catch-all):** W0 plan to create the narrower rule
+      **directly above** the broad `I6` rule (inheriting action, profile/logging, zones, install-on, and carried comment
+      `"Narrowed from rule <id>"`), keeping the original broad rule **enabled** directly below it with logging on as a
+      safety catch-all.
+    - **Gate 1 -> 2:** `CREATED_OBSERVED` on the narrower rule + waiting period + **zero new hits (and zero newly logged
+      flows) on the original broad catch-all rule below it**. Any hit on the broad catch-all rule proves real traffic
+      outside the 90-day observed set and **HOLDS** Stage 2 automatically, preventing an outage.
+    - **Action.2 / Report.2 (Stage 2 -- Disable broad catch-all):** `DISABLE_RULE` on the broad rule.
+    - **Gate 2 -> 3 & Action.3 / Report.3 (Stage 3 -- Delete broad catch-all):** Waiting period + still disabled + zero
+      new hits -> `DELETE_RULE` on the broad rule; `Final report` records before/after breadth and covered-day window.
+
+### 12.4 Flow 10: pre-change what-if check for a planned rule -- Recommend: INCLUDE (read-only)
+
+- **Why:** Closes pre-change policy what-if parity (row 12, and `POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` §4
+  `Later` *"what-if check for a planned rule"*) with zero new collector or device contact, stopping redundant or
+  segmentation-violating rules *before* an administrator writes them.
+- **Chain & boundary (read-only `W0` assessment, `Report.0` only):**
+  - **Scope:** One stored package, target section/phase, and proposed insertion position `P` (default: top of section,
+    or above/below a named rule).
+  - **Selection (candidate input):** Source, destination, service, application, zones (`PAN`), install-on targets, and
+    action (`accept` / `drop`), entered using existing stored object references or CIDR/port literals (warned, never
+    refused on policy grounds).
+  - **Evaluation & Report.0 (`POL-01` what-if mode):** Pure in-memory run over `snapshot + candidate@P` reporting four
+    deterministic checks:
+    1. **Zone Matrix segmentation check:** `COMPLIANT`, `VIOLATION` (listing violating zone pairs and cells against the
+       published matrix version), or `NOT_EVALUABLE`.
+    2. **Reachability at position `P`:** whether earlier rules `1..P-1` already cover the candidate (`I1`/`I3`
+       redundant -- *"no new rule needed; already allowed by rule #K"*), conflict with it (`I2`), or partially overlap
+       it (`I4`).
+    3. **Consolidation alternative (`I5`):** whether an existing rule in the section already differs in only one cell
+       and can be widened safely instead of adding another rule.
+    4. **Downstream impact & breadth (`I6`):** which existing rules `P..end` the candidate would newly shadow or
+       conflict with, plus its `PolicyRuleMetrics` permissiveness score and high-risk service reasons.
+  - Stored optionally as an immutable read-only assessment / `POL-01` report artefact (SHA-256 audited, masked for
+    `aiview`); creates no device write stage.
+
+### 12.5 Flow 11: port-based to App-ID migration (Palo Alto) -- Recommend: DEFER
+
+- **Scoped shape (if ever enabled):** On a `PAN` package whose usage ledger maps the `application` column (after
+  `ROU-9`), select `I6` / port-based rules (`application = any`), stage 1 write a cloned App-ID rule above the port rule
+  (`service = application-default` or observed ports), gate on zero hits on the legacy port rule below, stage 2 disable
+  legacy rule, stage 3 delete.
+- **Why DEFER:** (1) `PolicyInsightsObservedNarrower` does not yet map the `application` column and `ROU-9` (Palo Alto
+  log export measurement) is still open; (2) PAN-OS App-ID definitions carry implicit `depends-on` application trees in
+  vendor content updates that Overwatch does not collect (`PolicyRuleMetrics.PREDEFINED`), so generating an App-ID list
+  from Splunk logs alone can omit required parent applications; (3) Panorama / PAN-OS **Policy Optimizer** already ships
+  this exact workflow natively on the firewall/Panorama with full live App-ID dependency metadata (`[P1]`).
+
+### 12.6 Flow 12: rule ordering optimization for throughput -- Recommend: DEFER / EXCLUDE
+
+- **Scoped shape:** Moving high-hit rules higher up in a section when `PolicyReorder`'s crossed-rule equivalence check
+  proves `SAFE`.
+- **Why DEFER / EXCLUDE:** Correctness reordering (`I7` un-shadowing promotion) is already included in Flow 2.
+  Throughput-only reordering was explicitly placed in **Out of scope ("should not do")** in FROZEN
+  `POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` §4 because modern firewall lookup engines do not scan rules linearly
+  in software, and promoting high-hit rules churns rule order and change history without measurable forwarding benefit.
+
+### 12.7 Flow 13: bulk object renaming and naming-convention normalization -- Recommend: DEFER
+
+- **Scoped shape:** Check stored object names against a per-vendor naming template (for example `HOST-*`, `NET-*`,
+  `GRP-*`) and emit a W0 rename plan (`Report.1`) verified on the next collection.
+- **Why DEFER:** Unreferenced empty groups are already cleaned up by Flow 4 (`I11`) and duplicate-value objects by Flow
+  8 (`I12`). In Palo Alto PAN-OS XML, an object's **name is its primary identifier** in every rule and group across the
+  device-group hierarchy (unlike Check Point UIDs), giving bulk renames a wide `CLASS_3` blast radius for purely
+  cosmetic gain. Naming standards are better enforced on *new* objects when Overwatch Change (Part W) is designed later.
+
+## 13. Amendments this design would need (none made here)
+
+1. **Part R amendment** (`POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md` section 2):
+   - the multi-stage cleanup run (`policy_cleanup_run`, `policy_cleanup_run_step`, section 3) and chained `POL-01` run
+     block (plus `POL-01` read-only what-if mode for Flow 10);
+   - new option kinds `EXTEND_SCHEDULE` (W0-only, Flow 6), `REMOVE_OBJECT` (Flows 4, 5, 8), `CONSOLIDATE_OBJECT` (Flow
+     8), `REMOVE_MEMBER` (Flow 5), and `NARROW_RULE` (Flow 9b, gated on `L10` real-env);
+   - new observation words `CREATED_OBSERVED` (6.8, also used by 9b), `EXTEND_OBSERVED` and `SCHEDULE_MADE_PERMANENT`
+     drift reason (9.3), and `REPLACE_OBSERVED` (12.2);
+   - finding queues / modes for consolidation, timed sub-filters (bounded vs open-ended recurring, closing
+     `policy_insights_onetime_hours_range_schedule`), object-scope proposals (`objectHash` version pin), and Flow 10
+     what-if check.
+   - Needs Flyway migrations (extending V344/V353 CHECKs, run tables, object-scope proposal header), numbers reserved at
+     implementation time via `reserve-migration.sh`.
+2. **S12 amendment** (`POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` section 8): groups of 2 to the cap (default 5);
+   non-adjacent members with the `I7` crossing proof; differing dimension limited to source, destination, service; Palo
+   Alto tags carried; name collision check; item 2 "disable -- never delete" extended with a delete stage after the
+   gate; lifecycle options A and B; timed rules (even expired ones) kept unconditionally excluded.
 3. **Observation fix** (R-7): `CREATED_OBSERVED` for the S12 shape (6.8). Inside the frozen Part R intent; a test-backed
    correction, no decision needed beyond the S12 amendment.
-4. **Decision Q7 of 2026-11-24**: only if the PO wants vendor-native W0 output.
-5. **Part W**: unchanged and still prohibited; W1 for these flows would extend its scope (rule creation, object removal)
-   through its own gates.
+4. **S8 closed ranking table** (`POLICY_INSIGHTS_NEXT_PHASE_DESIGN_2026_12_09.md` row S8 / D5): fixes the closed
+   Zone Matrix + `Any`-selector + high-risk service reason table for Flow 9a (Q29, Q30).
+5. **Decision Q7 of 2026-11-24**: only if the PO wants vendor-native W0 output (Step 11).
+6. **Part W**: unchanged and still prohibited; W1 for `DISABLE_RULE` / `DELETE_RULE` (Flows 1, 2, 6 expired, 7) enters
+   only after gates `W-G1..W-G10` and a new ratified PO decision record (Step 12), while `EXTEND_SCHEDULE`, rule
+   creation (Flows 3, 9b) and object removal/consolidation (Flows 4, 5, 8) remain W0.
 
-## 12. Delivery order after the PO answers (each lane ships alone, zero device contact)
-
-| Lane | Scope | Needs |
-|---|---|---|
-| C-1 | Observation fix `CREATED_OBSERVED` for the S12 shape, pairs only. | No new decision: a correction inside the frozen S12 shape and R-7 observation |
-| C-2 | Cleanup run record, stage gate, run reports chaining (`POL-01` run block); flow 1 end to end. | Part R amendment; one migration |
-| C-3 | Flow 2 staged options, "shadowed but hit" check, default move targets. | C-2 |
-| C-4 | Consolidation groups (k members, non-adjacent with crossing proof, tags, name check), Consolidate view, lifecycle A/B. | S12 amendment; C-1, C-2 |
-| C-5 | Object options and object-scope proposals; flow 4 with cascade. | Part R amendment; one migration |
-| C-6 | Flow 5: `REMOVE_MEMBER`, ledger I11 removals, link from Rule object usage. | C-5 |
-| C-7 | Vendor-native W0 export, one vendor. | Q2 yes; vendor documentation research record |
-
-## 13. UNKNOWN (stays fail-closed)
+## 14. UNKNOWN (stays fail-closed)
 
 - Vendor field length and character limits for rule name, comment, description and tags (both vendors).
-- Whether a Check Point policy install, rule creation or move resets or delays hit counts (S7 research, item 3.3); member
-  aggregation on clusters.
+- Whether a Check Point policy install, rule creation or move resets or delays hit counts (S7 research, item 3.3);
+  member aggregation on clusters.
+- Check Point's exact gateway enforcement matrix when a `time` object sets `recurrence: None` alongside enabled
+  `hours-ranges` *inside* the `[start, end]` dates, and the `Interval` recurrence pattern's day/hour fields
+  (`POLICY_INSIGHTS_P1_NOTES.md` line 214): kept fail-closed (`unknown` / `ZONE_UNKNOWN` when timezone is unstored;
+  `expired` proven only past `end` + 26 h margin).
 - Palo Alto rule `@uuid` behaviour on recreate and move (U-PAN-3); positioning across sections (U-CP-2, U-PAN-4).
-- What an empty rule cell means after a member removal, per vendor.
+- Palo Alto App-ID implicit dependency graph (`depends-on` / `implicit-use-applications` in vendor content packs, not
+  present in collected XML configuration -- one reason Flow 11 is deferred).
+- What an empty rule cell means after a member removal, per vendor (last-member removal is never proposed).
 - Whether a Check Point layer is shared by packages not collected by Overwatch.
-- References to objects from parts of the configuration Overwatch does not collect (7.1).
+- References to objects and schedule objects from parts of the configuration Overwatch does not collect (7.1, 9.3).
+- External NSPM mechanics marked `UNKNOWN` in section 11.2 where a vendor shut down its public documentation portal
+  (Skybox Security, February 2025) or gates deep product manuals behind customer login (`techdocs.algosec.com`).
 
-## 14. Questions for the PO (recommended answer first)
+## 15. Questions for the PO (recommended answer first -- one poll settles the contract)
 
-1. **Q1 Write path.** All five flows run as W0 (Overwatch plans and verifies, the administrator applies) until Part W is
-   approved. Recommended: **yes**.
+### Core cleanup architecture and Flows 1-5
+
+1. **Q1 Write path.** All included flows run as W0 (Overwatch plans and verifies, the administrator applies) until Part
+   W is approved. Recommended: **yes**.
 2. **Q2 Vendor-native W0 output** (amends 2026-11-24 Q7). Recommended: **yes in principle, one vendor at a time, each
    after a vendor documentation research record**; until then the human-readable change list. Alternative: change list
    only.
@@ -665,11 +1162,92 @@ documentation research record"; until then the human-readable change list.
     propose removing the last member of a cell**.
 18. **Q18 Flow 1 default.** Recommended: **disable first, delete after the waiting period and the gate; "delete now"
     available with a warning**.
-19. **Q19 Recently created rules in flow 1.** Recommended: **warn (never refuse) when rule history first observed the rule
-    fewer than X days ago**.
+19. **Q19 Recently created rules in flow 1.** Recommended: **warn (never refuse) when rule history first observed the
+    rule fewer than X days ago**.
 20. **Q20 Shadowed rule with hits.** Recommended: **show "shadowed but hit" and hold the item by default; the operator
     may override with a reason**.
 21. **Q21 First W1 pilot, when Part W gates are met.** Recommended: **disable of unused rules (flow 1) only; the vendor
     stays open (Q-R4)**.
-22. **Q22 Delivery order.** Recommended: **section 12 order, C-1 first (observation fix), then C-2 (run record with flow
-    1)**.
+
+### Flow 6 (timed / scheduled rules)
+
+22. **Q22 Timed rules flow (`Flow 6`) and consolidation exclusion.** Include Flow 6 (Check Point `time`/`time-group` and
+    Palo Alto `schedule` rules) in the cleanup run and `POL-01` report chain under W0, and keep **all** timed rules
+    (even already-expired ones) unconditionally excluded from Flow 3 consolidation. Recommended: **yes**.
+23. **Q23 Check Point one-time schedule with `hours-ranges` (closes `policy_insights_onetime_hours_range_schedule`).**
+    Keep `PolicySchedule` time/expiry evaluation unchanged (proven expired past `end`, plus 26 h when gateway timezone
+    is unknown; fail closed inside bounds when timezone is unknown), classify Flow 6 sub-filters and badges by finite
+    closing bound (**Bounded (one-time)** and **Bounded (daily/repeating hours)** with `end != null` vs **Open-ended
+    recurring** with `end == null`), and close backlog item `policy_insights_onetime_hours_range_schedule`. Recommended:
+    **yes**.
+24. **Q24 Expired rule default action in Flow 6.** Recommended: **`Disable, then delete` (2-stage with 7-day wait and
+    hit check) as the pre-selected default; `Delete now` (1-stage) selectable with one click**. Alternative: `Delete
+    now` as default for `PROVEN` expired schedules.
+25. **Q25 Expiring-within-`N`-days horizon and actions in Flow 6.** Use the installation's `expiring_horizon_days`
+    setting (default **14 days**, range 1-90, overridable per run); offer **Report expiring (`Report.0`)** and **Extend
+    (W0 change plan)** as primary actions, warning (`Behaviour changes`) if an operator picks immediate disable/delete
+    before expiry. Recommended: **yes**.
+26. **Q26 Extend action (`EXTEND_SCHEDULE`) and shared-schedule guard.** Keep `EXTEND_SCHEDULE` as a **W0 change plan
+    only permanently** (never a device write in W0 or W1), requiring a `proposedEndDate` and ticket/reason, warning to
+    create a new dedicated schedule object whenever the current schedule object is shared with unselected rules (or in
+    an uncounted scope), and verifying passively as `EXTEND_OBSERVED` (flagging `SCHEDULE_MADE_PERMANENT` as `DRIFTED`
+    if the schedule was removed instead of extended). Recommended: **yes**.
+
+### NSPM gap flows (Flows 7-13) and step-by-step delivery
+
+27. **Q27 Flow 7 -- Long-disabled rules cleanup (`I8`).** Include a 1-stage `DELETE_RULE` W0 cleanup run for rules
+    already disabled in `I8`, with default filter **observed disabled >= 90 days** (pills `All`, `>= 30d`, `>= 90d`,
+    `>= 180d`; `FIRST_COLLECTION` rules flagged and warned). Recommended: **yes, include**.
+28. **Q28 Flow 8 -- Duplicate object consolidation (`I12`).** Include a 2-stage W0 cleanup run (`CONSOLIDATE_OBJECT`
+    replace references in collected rules/groups -> verify 0 collected references -> `REMOVE_OBJECT` delete duplicates),
+    defaulting the surviving canonical object to the most-referenced object in the scope. Recommended: **yes, include**.
+29. **Q29 Flow 9a -- Broad-rule risk ranking (`S8` in `Broad` queue & `POL-01`).** Rank `I6` broad rules using closed
+    reason badges and points joining Zone Matrix outcome (`VIOLATION` / `TIME_IGNORED` / `NOT_EVALUABLE`), `Any`
+    selector combinations, a closed high-risk service list, and hit presence (reasons only, never a percentage, per
+    frozen D5). Recommended: **yes, include**.
+30. **Q30 Closed high-risk service table for Flow 9a (`S8`).** Seed the closed high-risk service reason table with
+    cleartext, remote-admin and database ports (`tcp/21` FTP, `tcp/22` SSH, `tcp/23` Telnet, `tcp/135,137-139,445`
+    RPC/SMB, `tcp/1433,1521,3306,5432` DB, `tcp/3389` RDP, `udp/161` SNMP, plus `Any` service), changed only by contract
+    amendment. Recommended: **yes**.
+31. **Q31 Flow 9b -- Staged catch-all narrowing from logs (`I14` `NARROW_RULE`).** Include in this contract as a
+    3-stage W0 run (Stage 1 write narrower rule directly above the broad `I6` rule while keeping the broad rule enabled
+    below as a logged catch-all -> wait & hold if catch-all gets any hit -> Stage 2 disable broad rule -> Stage 3 delete
+    broad rule), gated in delivery on `rule_recertification_campaigns__rou_ledger_l10_real_env` (frozen D8).
+    Recommended: **yes, include (build after L10 real-env)**.
+32. **Q32 Flow 10 -- Pre-change what-if check for a planned rule.** Include a read-only W0 check and `POL-01` report
+    evaluating a candidate rule at position `P` against Zone Matrix segmentation, earlier covering/conflicting rules,
+    `I5` merge-instead candidates, and `I6` breadth before the rule is added. Recommended: **yes, include as a read-only
+    step**.
+33. **Q33 Deferred / excluded NSPM items (Flows 11, 12, 13).** Defer Flow 11 (Palo Alto port-to-App-ID migration,
+    handled natively on-box by Panorama Policy Optimizer and awaiting `ROU-9`), keep Flow 12 excluded (throughput rule
+    reordering, per frozen 2026-12-09 `"should not do"`), and defer Flow 13 (bulk object renaming / naming-convention
+    normalization). Recommended: **yes, defer Flows 11 and 13 and keep Flow 12 excluded**.
+34. **Q34 Step-by-step delivery order.** Deliver in section 16 order (`Steps 1-12`): read-only detection and report
+    steps (`Steps 1-5`) first, W0 multi-stage chained cleanup runs (`Steps 6-10`) second, and W0 vendor-native export
+    (`Step 11`) plus the W1 single-action pilot (`Step 12`) strictly last. Recommended: **yes**.
+
+## 16. Step-by-step delivery plan
+
+Ordering rules (PO 2026-12-18):
+- **Every step ships alone** with an immediate, operator-visible screen or report result and full `aiview` masked
+  verification.
+- **Ordered by value to the PO, with all pure read-only detection and report steps (`Steps 1-5`) before any ledgered
+  multi-stage W0 run step (`Steps 6-10`), and all W0 steps before any vendor-command export (`Step 11`) or W1
+  device-write boundary step (`Step 12`).**
+- Steps 1-11 make **zero device contact** and issue **zero new device commands**. Migrations in Steps 6 and 9 reserve
+  their Flyway version numbers via `reserve-migration.sh` when their lane starts.
+
+| Step | Size | Shippable scope | Operator-visible result | Dependency on PO answers & gates |
+|---|---|---|---|---|
+| **1** | **S** | **Timed-rule detection completion & queue `Report.0` refinements (Flows 1, 2, 6 read-only half):** add bounded (`end != null`, with or without daily `hours-ranges`) vs open-ended recurring (`end == null`) sub-filters and badges on the Timed/Expired queue (closing `policy_insights_onetime_hours_range_schedule`), shared-schedule reference counts (`used by K rules`), recently-created rule age warning (`V120` `< X` days) on Unused, and `"shadowed but hit"` flag on Shadowed, all printed in `POL-01` queue reports (`Report.0`). | Operators immediately filter expired, expiring-soon, bounded daily-hours and open-ended recurring timed rules, see shared-schedule and new-rule warnings, and export one-click `POL-01` expiring/candidate reports (PDF/CSV/XLSX). | **Q19, Q20, Q22, Q23, Q25** (zero migrations). |
+| **2** | **S** | **S12 merge passive observation fix (`CREATED_OBSERVED`, section 6.8):** teach `PolicyProposalObservation` to match a newly created merged rule directly above disabled members by fail-closed cell/action/setting equality on 2-rule S12 proposals. | Saved S12 merge proposals verify cleanly as `CREATED_OBSERVED` + `DISABLE_OBSERVED` after the next policy collection instead of showing false `DRIFTED` / `PENDING`. | **None** (bug fix inside already-frozen Part R R-7 and S12; zero migrations). |
+| **3** | **M** | **Broad-rule risk ranking & prioritized `POL-01` report (`S8` + Flow 9a, read-only):** join `I6` broad rules with the latest published Zone Matrix verdict (`VIOLATION` / `TIME_IGNORED` / `NOT_EVALUABLE`), `Any`-cell combinations, the closed high-risk service table, and hit facts; sort the `Broad` queue and `POL-01` queue report by closed risk reasons. | Policy owners see which broad rules violate segmentation or expose high-risk admin/DB services at the top of the `Broad` queue and export a ranked `POL-01` remediation report. | **Q29, Q30** (builds on frozen 2026-12-09 D5; zero migrations). |
+| **4** | **M** | **Multi-rule consolidation discovery & read-only preview report (Flow 3 read-only half):** extend `PolicyMerge` and `PolicyMergeShape` to `2..5` rules (source, destination or service differing; non-adjacent members proven via `I7` crossing check; carried comments/descriptions/names + PAN tags union; name-collision and shared-layer warnings; timed and user rules excluded) + Consolidate candidate view & `POL-01` `Report.0`. | Operators inspect multi-rule consolidation groups per package, see the exact merged rule shape and carried ticket numbers, and print a candidate consolidation report (`Report.0`). | **Q8-Q15, Q22** (S12 amendment; zero migrations). |
+| **5** | **M** | **Pre-change what-if check & `POL-01` report for a planned rule (Flow 10, read-only):** pure in-memory evaluation of a candidate rule at position `P` of a stored package against Zone Matrix, shadowing/conflict (`I1`-`I4`), `I5` merge-instead alternatives, downstream newly-shadowed rules, and `I6` breadth. | Before opening or approving a firewall ticket, operators run a 1-screen what-if check and download a `POL-01` proof showing whether the planned rule violates segmentation, is already covered, or can merge into an existing rule. | **Q32** (zero migrations). |
+| **6** | **L** | **Cleanup run ledger, stage gate, SHA-256 report chain (`Scope > Selection > Action.n > Report.n`), Flow 1 (Unused rules) & Flow 7 (Long-disabled rules) under W0:** add `policy_cleanup_run` and `policy_cleanup_run_step` (1 migration), the 5-check stage gate (observed, waited 7d, unchanged, no new hits, expected state), the `POL-01` chained run block, and end-to-end W0 runs for Flow 1 (disable -> 7d gate -> delete) and Flow 7 (1-stage delete of `I8` rules disabled `>= 90d`). | Operators execute multi-week unused-rule and long-disabled-rule cleanups from selection to verified removal, with every stage's `POL-01` report cryptographically chained to the previous stage's outcome. | **Q1, Q3, Q4, Q5, Q18, Q19, Q27, Q34** + Step 1 (Part R amendment; 1 migration). |
+| **7** | **M** | **Flow 6 (Timed rules W0 run: expired disable/delete + `EXTEND_SCHEDULE` W0 plan) & Flow 2 (Shadowed rules W0 run):** plug timed rules and shadowed/conflict/partial-shadow rules into Step 6's cleanup run; add `EXTEND_SCHEDULE` (`proposedEndDate`, `SHARED_SCHEDULE_OBJECT` guard, `EXTEND_OBSERVED` / `SCHEDULE_MADE_PERMANENT` verification) and default move targets + staged disable-then-delete for conflict/partial shadows. | Operators run full W0 cleanup and extension-plan workflows on expired, expiring and shadowed rules with chained stage reports and automatic holds on shared schedules or `"shadowed but hit"` anomalies. | **Q20, Q22, Q24, Q25, Q26** + Steps 1, 6 (extends proposal option/observation vocabulary). |
+| **8** | **M** | **Flow 3 multi-stage consolidation W0 run (Lifecycle B write -> 7d -> disable -> 7d -> delete, plus Lifecycle A):** connect Step 4's `k`-rule consolidation groups and Step 2's `CREATED_OBSERVED` matcher to Step 6's cleanup run and member hit-count gate. | Operators execute safe 3-stage rule consolidation over two weeks: Stage 1 writes the merged rule above enabled members, the gate verifies zero new hits on members, Stage 2 disables members, and Stage 3 deletes them, with chained `POL-01` reports at each stage. | **Q6, Q7** + Steps 2, 4, 6. |
+| **9** | **M** | **Object-scope proposals, Flow 4 (Unused objects `I11` cascade) & Flow 8 (Duplicate objects `I12` replace-then-delete) under W0:** add object-scope proposal pinning (`objectHash`, `REMOVE_OBJECT`, `CONSOLIDATE_OBJECT`, 1 migration), delivering multi-stage group-to-member cascade deletion (Flow 4) and 2-stage duplicate reference replacement + deletion (Flow 8). | Administrators clean up unused and duplicate objects across a Check Point domain or Palo Alto `Shared`/device-group scope stage by stage, automatically catching group members freed by Stage 1. | **Q16, Q28** + Step 6 (Part R amendment; 1 migration). |
+| **10** | **M** | **Log-backed W0 cleanup runs: Flow 5 (Splunk `I13` member removal & CP ledger `I11`) and Flow 9b (`I14` staged catch-all narrowing):** add `REMOVE_MEMBER` (never last cell member) and `NARROW_RULE` (write narrower rule above `I6` broad rule -> wait & verify 0 hits on broad catch-all -> disable -> delete), launched directly from Insights or Rule Object Usage. | Splunk log coverage drives safe, staged least-privilege pruning of unused group/rule members and broad catch-all rules under W0, holding automatically if the broad catch-all sees residual traffic. | **Q17, Q31** + Steps 3, 6, 9 + real-env validation of the usage ledger (`rule_recertification_campaigns__rou_ledger_l10_real_env`, frozen D8). |
+| **11** | **M** | **Vendor-native W0 command / batch export (one vendor at a time, human-executed):** generate a copyable vendor command sheet / API batch alongside `POL-01` for an approved W0 stage (never executed by Overwatch), after an official vendor documentation research record closes syntax, positioning and field-limit `UNKNOWN`s for that vendor. | Administrators apply approved W0 stage plans without manual re-typing while Overwatch keeps zero write credentials and zero device contact. | **Q2 = yes** (amends 2026-11-24 Q7) + completed official vendor documentation research record per vendor + Steps 6-9. |
+| **12** | **L** | **First W1 controlled device-write pilot (`DISABLE_RULE` on Flow 1 unused rules only, in `ui2-change`):** hand off an approved Flow 1 Stage 1 `DISABLE_RULE` proposal to `Overwatch Change` for revision-pinned, pre-checked, ledgered execution on a single pilot package. | First fenced automated policy disable in `Overwatch Change`, verified by the next complete collection before Stage 2. | **Q1, Q21** + Step 6 + **all Part W gates `W-G1..W-G10`** (vendor semantic closure, frozen Part W contract, external council, ratified PO decision record amending `AGENTS.md`, per-literal command gate, W0 read-only measurement, single-package pilot). |
