@@ -339,6 +339,7 @@ public final class PolicyProposalView {
         fields.put("steps", steps);
         fields.put("merges", mergeSteps);
         fields.put("mergesNote", moreMerges > 0 ? "+" + moreMerges + " more" : null);
+        fields.put("consolidation", consolidationView(stored, byId));
         fields.put("mergesAccepted", merges.accepted());
         fields.put("mergesRefused", merges.refused());
         fields.put("mergesBudgetStopped", merges.budgetStopped());
@@ -430,6 +431,49 @@ public final class PolicyProposalView {
                     step.differingCell()));
         }
         return Collections.unmodifiableMap(row);
+    }
+
+    static final int MAX_CONSOLIDATION_GROUPS = 25, MAX_GROUP_MEMBERS = 50;
+
+    /**
+     * The read-only consolidation discovery of the stored package (cleanup workflows step 4, {@link PolicyConsolidation}):
+     * counts, the closed exclusion words, and up to {@link #MAX_CONSOLIDATION_GROUPS} groups with "+N more". Every group
+     * states its exact member count; every member list is capped and says "+N more".
+     */
+    private static Map<String, Object> consolidationView(PolicySnapshot stored, Map<String, Rule> byId) {
+        var result = PolicyConsolidation.analyze(stored);
+        List<Map<String, Object>> groups = new ArrayList<>();
+        for (var group : result.groups()) {
+            if (groups.size() >= MAX_CONSOLIDATION_GROUPS) break;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("groupId", group.id());
+            row.put("sectionId", group.sectionId());
+            row.put("differingCell", group.differingCell());
+            row.put("identityBased", group.identityBased());
+            row.put("status", group.status());
+            row.put("reason", group.reason());
+            row.put("memberCount", group.members().size());
+            int shown = Math.min(MAX_GROUP_MEMBERS, group.members().size());
+            row.put("members", group.members().subList(0, shown).stream().map(m -> ruleRef(m.rule().id(), byId)).toList());
+            row.put("membersNote", group.members().size() > shown ? "+" + (group.members().size() - shown) + " more" : null);
+            row.put("placement", group.placement());
+            row.put("crossedRules", group.crossedRules());
+            row.put("droppedMembers", group.droppedMembers());
+            row.put("competingGroups", group.competing());
+            if (group.shape() != null) row.put("shape", group.shape());
+            groups.add(Collections.unmodifiableMap(row));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("offered", result.offered());
+        out.put("notEvaluable", result.notEvaluable());
+        out.put("evaluatedRules", result.evaluatedRules());
+        out.put("excluded", result.excluded());
+        out.put("budgetStopped", result.budgetStopped());
+        out.put("emptyReason", result.emptyReason());
+        out.put("groups", List.copyOf(groups));
+        int more = result.groups().size() - groups.size();
+        out.put("groupsNote", more > 0 ? "+" + more + " more" : null);
+        return Collections.unmodifiableMap(out);
     }
 
     private static Map<String, Object> ruleRef(String ruleId, Map<String, Rule> byId) {

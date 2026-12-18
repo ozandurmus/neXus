@@ -57,6 +57,7 @@ public final class PolicyPrivacy {
         // gets only the counts that sit beside it (narrowToEntries, reuseObjects), never an entry (ROU-L11).
         if (key.equals("narrowTo")) return Map.of();
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names, ips) : List.of();
+        if (key.equals("consolidation")) return maskConsolidation(value, names, ips);
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
         if (key.equals("recertification")) return maskRecertificationSeam(value);
         if (key.equals("vendors")) return maskGatewayCoverage(value, names);
@@ -613,6 +614,100 @@ public final class PolicyPrivacy {
             out.add(row);
         }
         return List.copyOf(out);
+    }
+
+    private static final String WITHHELD = "Withheld in AIView";
+
+    /**
+     * Cleanup workflows step 4: the consolidation discovery of {@link PolicyConsolidation}. Closed words, counts, rule
+     * references and rule numbers pass; every carried name, comment, description and tag is withheld.
+     */
+    private static Map<String, Object> maskConsolidation(Object value, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
+        if (!(value instanceof Map<?, ?> in)) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("offered", in.get("offered") instanceof Number n ? n : 0);
+        out.put("notEvaluable", in.get("notEvaluable") instanceof Number n ? n : 0);
+        out.put("evaluatedRules", in.get("evaluatedRules") instanceof Number n ? n : 0);
+        Map<String, Object> excluded = new LinkedHashMap<>();
+        if (in.get("excluded") instanceof Map<?, ?> map) {
+            for (String word : PolicyConsolidation.EXCLUSIONS) if (map.get(word) instanceof Number n) excluded.put(word, n);
+        }
+        out.put("excluded", excluded);
+        out.put("budgetStopped", Boolean.TRUE.equals(in.get("budgetStopped")));
+        out.put("emptyReason", closedWord(in.get("emptyReason"), PolicyConsolidation.EMPTY_REASONS));
+        out.put("groupsNote", moreWord(in.get("groupsNote")));
+        List<Map<String, Object>> groups = new ArrayList<>();
+        if (in.get("groups") instanceof List<?> list) {
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> g)) continue;
+                Map<String, Object> row = new LinkedHashMap<>();
+                if (g.get("groupId") instanceof String id) row.put("groupId", id);
+                if (g.get("sectionId") instanceof String id) row.put("sectionId", id);
+                row.put("differingCell", closedWord(g.get("differingCell"), PolicyConsolidation.DIMENSIONS));
+                row.put("identityBased", Boolean.TRUE.equals(g.get("identityBased")));
+                row.put("status", closedWord(g.get("status"), Set.of(PolicyConsolidation.OFFERED, PolicyConsolidation.NOT_EVALUABLE)));
+                row.put("reason", closedWord(g.get("reason"), PolicyConsolidation.GROUP_REASONS));
+                row.put("memberCount", g.get("memberCount") instanceof Number n ? n : 0);
+                List<Map<String, Object>> members = new ArrayList<>();
+                if (g.get("members") instanceof List<?> ms) for (Object m : ms) members.add(maskMergeRuleRef(m, names));
+                row.put("members", members);
+                row.put("membersNote", moreWord(g.get("membersNote")));
+                row.put("placement", closedWord(g.get("placement"), PolicyConsolidation.PLACEMENTS));
+                row.put("crossedRules", g.get("crossedRules") instanceof Number n ? n : 0);
+                row.put("droppedMembers", g.get("droppedMembers") instanceof Number n ? n : 0);
+                row.put("competingGroups", g.get("competingGroups") instanceof Number n ? n : 0);
+                if (g.get("shape") instanceof Map<?, ?> shape) row.put("shape", maskConsolidationShape(shape, names, ips));
+                groups.add(row);
+            }
+        }
+        out.put("groups", groups);
+        return out;
+    }
+
+    private static String moreWord(Object value) {
+        return value == null ? null : value instanceof String note && note.matches("\\+[0-9]+ more") ? note : "UNKNOWN";
+    }
+
+    private static Map<String, Object> maskConsolidationShape(Map<?, ?> shape, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("shapeStatus", closedWord(shape.get("shapeStatus"), Set.of(PolicyMergeShape.PROPOSED, PolicyMergeShape.NOT_EVALUABLE)));
+        out.put("groupSize", shape.get("groupSize") instanceof Number n ? n : 0);
+        out.put("groupSentence", shape.get("groupSentence") instanceof String s && s.matches("[0-9]+ rules can merge") ? s : "UNKNOWN");
+        out.put("differingCell", closedWord(shape.get("differingCell"), PolicyConsolidation.DIMENSIONS));
+        List<String> steps = new ArrayList<>();
+        if (shape.get("mergeSteps") instanceof List<?> list) {
+            for (Object step : list) steps.add(step instanceof String s && s.matches("[A-Za-z0-9 #,.;:()'/_{}@-]{1,600}") ? s : "UNKNOWN");
+        }
+        out.put("mergeSteps", steps);
+        out.put("memberRuleIds", shape.get("memberRuleIds") instanceof List<?> ids
+            ? ids.stream().filter(String.class::isInstance).map(String.class::cast).toList() : List.of());
+        out.put("memberNumbers", shape.get("memberNumbers") instanceof List<?> nums
+            ? nums.stream().filter(Number.class::isInstance).toList() : List.of());
+        for (String text : List.of("carriedName", "carriedComment", "carriedDescription")) {
+            out.put(text, shape.get(text) instanceof String s && !s.isEmpty() ? WITHHELD : "");
+        }
+        out.put("carriedTags", shape.get("carriedTags") instanceof List<?> tags && !tags.isEmpty() ? List.of(WITHHELD) : List.of());
+        out.put("nameCollision", Boolean.TRUE.equals(shape.get("nameCollision")));
+        List<String> notes = new ArrayList<>();
+        if (shape.get("notes") instanceof List<?> list) {
+            for (Object note : list) notes.add(note instanceof String s && PolicyConsolidation.SHAPE_NOTES.contains(s) ? s : "UNKNOWN");
+        }
+        out.put("notes", notes);
+        List<Map<String, Object>> cells = new ArrayList<>();
+        if (shape.get("mergeCells") instanceof List<?> list) {
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> cell)) continue;
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("cellName", closedWord(cell.get("cellName"), PolicyMerge.CELLS));
+                row.put("refs", mask(cell.get("refs"), "refs", names, ips));
+                cells.add(row);
+            }
+        }
+        out.put("mergeCells", cells);
+        if (shape.get("mergedSourceIdentities") instanceof List<?> users) out.put("mergedSourceIdentities", users.isEmpty() ? List.of() : List.of(WITHHELD));
+        out.put("action", shape.get("action") instanceof String s && s.matches("[A-Za-z0-9 _-]{1,40}") ? s : "UNKNOWN");
+        out.put("log", shape.get("log") instanceof String s && s.matches("[A-Za-z0-9 _-]{1,40}") ? s : "UNKNOWN");
+        return out;
     }
 
     /** Closed-structure AIView projection for {@code crossedProof} rows on Insights and proposal preview steps. */

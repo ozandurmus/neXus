@@ -279,6 +279,23 @@ export interface ProposalMerge {
   accepted: boolean; equivalence?: string | null; shape?: MergeShape | null;
 }
 
+/** Cleanup workflows step 4: one consolidation group of k >= 2 rules (read-only preview; no device change). */
+export interface ConsolidationShape {
+  shapeStatus: string; groupSize: number; groupSentence: string; differingCell: string; mergeSteps: string[];
+  memberRuleIds: string[]; memberNumbers: number[];
+  carriedName: string; carriedComment: string; carriedDescription: string; carriedTags: string[]; nameCollision: boolean;
+  notes: string[]; mergeCells: { cellName: string; refs: string[] }[]; mergedSourceIdentities?: string[]; action?: string | null; log?: string | null;
+}
+export interface ConsolidationGroup {
+  groupId: string; sectionId: string; differingCell: string; identityBased: boolean; status: "OFFERED" | "NOT_EVALUABLE" | string;
+  reason?: string | null; memberCount: number; members: ProposalRuleRef[]; membersNote?: string | null; placement?: string | null;
+  crossedRules: number; droppedMembers: number; competingGroups: number; shape?: ConsolidationShape | null;
+}
+export interface ProposalConsolidation {
+  offered: number; notEvaluable: number; evaluatedRules: number; excluded: Record<string, number>; budgetStopped: boolean;
+  emptyReason?: string | null; groups: ConsolidationGroup[]; groupsNote?: string | null;
+}
+
 export interface ProposalSectionOrder {
   sectionId: string; offset: number; totalRules: number; before: string[]; after: string[]; moreRules: number; more?: string | null;
 }
@@ -294,6 +311,7 @@ export interface PolicyProposalResponse {
   truncated?: boolean; notTriedNote?: string | null;
   steps?: ProposalStep[]; order?: ProposalSectionOrder[]; caveat?: string; insightCaveats?: string[];
   merges?: ProposalMerge[]; mergesAccepted?: number; mergesRefused?: Record<string, number>; mergesBudgetStopped?: boolean; mergesEmptyReason?: string | null; mergesNote?: string | null;
+  consolidation?: ProposalConsolidation | null;
 }
 
 /** Read-only and can take seconds on a large package: call it only when the user asks. */
