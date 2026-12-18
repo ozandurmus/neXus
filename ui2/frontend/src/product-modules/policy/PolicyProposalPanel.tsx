@@ -12,6 +12,7 @@ import {
   scopeHeading, stepSentence, unsupportedText,
 } from "./policyProposalModel";
 import { MergeShapeView } from "./MergeShapeView";
+import { PolicyConsolidationGroups } from "./PolicyConsolidationGroups";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
 import { formatStamp } from "../../ui-kit/time";
@@ -130,6 +131,7 @@ function Result({
         <TableCell>{m.accepted ? "Accepted" : mergeResultWord(m.result, resp.vendor)}</TableCell><TableCell>{equivalenceWord(m.equivalence)}</TableCell>
       </TableRow>)}</TableBody>
     </Table>{(resp.mergesNote || merges.length > MAX_ROWS) && <Typography variant="caption" data-merges-more>{resp.mergesNote ? `${resp.mergesNote} merges` : `+${merges.length - MAX_ROWS} more merges`}</Typography>}</Box>}
+    {resp.consolidation && <PolicyConsolidationGroups consolidation={resp.consolidation} />}
     {hasMergePass(resp) && <Box data-merge-pass sx={{ mt: 1 }}>
       <Typography variant="subtitle2">Merge pass</Typography>
       <Typography variant="body2" data-merge-counts>{mergeCountsLine(resp)}</Typography>

@@ -1072,15 +1072,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_cleanup__s04_multirule_consolidation_preview",
-      "category": "product",
-      "title": "PI cleanup S4: Flow 3 k-rule consolidation preview (no cap, user merge)",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_cleanup__s05_prechange_whatif_check",
       "category": "product",
       "title": "PI cleanup S5: Flow 10 read-only pre-change what-if check & POL-01",

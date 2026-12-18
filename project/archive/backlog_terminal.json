@@ -801,6 +801,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s04_multirule_consolidation_preview",
+      "category": "product",
+      "title": "PI cleanup S4: Flow 3 k-rule consolidation preview (no cap, user merge)",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
