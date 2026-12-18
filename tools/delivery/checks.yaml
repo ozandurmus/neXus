@@ -46,11 +46,11 @@ commit_trailer_model: "Claude Sonnet 5.5"
 # whose meta carries allow_paths=1 (or `--allow-paths`) is not held.
 guarded_paths: '^(\.github/|\.githooks/|deploy/|scripts/|tools/delivery/|security/|ui2/service/src/main/resources/db/migration/|ui2/capability-registry/src/main/resources/capabilities/|ui2/sanitizer/)|^ui2/[^/]+/src/main/java/.*/(transport|credential|failover|authz|redaction|security|lease|admission)/|Allowlist\.java$|GateRegistry'
 
-# Rendered files: a conflict on these is resolved by re-rendering (the ship runner's GEN).
-generated_paths: '^(docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|ui2/service/src/test/resources/authorization/route-authorization-decision-table\.golden\.txt|tools/security/aiview_leak_audit/routes\.json)$'
+# Rendered files: a conflict on these is resolved by re-rendering (the ship runner's GEN / RENDERED).
+generated_paths: '^(project/QUEUE\.md|docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|docs/history/INDEX\.md|docs/repo_inventory\.csv|ui2/service/src/test/resources/authorization/route-authorization-[a-z0-9-]+\.golden\.txt|tools/security/aiview_leak_audit/routes\.json)$'
 # Files the ship runner merges itself on conflict (ship-runner.sh PROJECT_JSON + QUEUE.md re-render, PR 1440): a
 # conflict only here is not a lane conflict.
-runner_merged_paths: '^project/(QUEUE\.md|backlog\.json|archive/backlog_terminal\.json|java_product_plan\.json)$'
+runner_merged_paths: '^project/(QUEUE\.md|backlog\.json|archive/backlog_terminal[^/]*\.json|java_product_plan\.json)$'
 
 # Tier B: production code outside the Estate UI gets a cross-family review (lane-runner.sh).
 tier_b_paths: '^ui2/[^/]+/src/main/|^ui2/frontend/src/'
@@ -130,6 +130,11 @@ derived:
     builtin: repo_inventory
     add: ["docs/repo_inventory.csv"]
     message: "Add repository inventory rows for new or removed live tooling tests"
+  - id: aiview_routes
+    when: '^ui2/service/src/test/resources/authorization/route-authorization-decision-table\.golden\.txt$'
+    render: ["{python}", "tools/security/aiview_leak_audit/gen_routes.py"]
+    add: ["tools/security/aiview_leak_audit/routes.json"]
+    message: "Re-render aiview leak-audit routes from the authorization golden"
   - id: route_decision_table
     # Needs Gradle (it runs the decision-table test in record mode and has no cheap staleness check), so it runs only
     # when a controller, a security class or the table itself changed; the scoped Java run still fails a stale table.

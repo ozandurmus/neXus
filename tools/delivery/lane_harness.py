@@ -743,6 +743,15 @@ def _gradle_argv(argv: list) -> bool:
 
 
 def step_derived_files(ctx: Context, step: dict) -> Out:
+    try:
+        from tools.delivery import rendered_files as rf
+    except ImportError:
+        import rendered_files as rf
+
+    if set(ctx.changed) & set(rf.RENDERED_PATHS):
+        violations = rf.check_hand_edited_rendered_files(ctx.worktree, base_ref=ctx.merge_base, head_ref="HEAD")
+        if violations:
+            return Out("fail", violations[0], "\n".join(violations), extra={"violations": violations})
     done, stale_check_only, skipped, not_here = [], [], [], []
     for entry in ctx.manifest.get("derived", []):
         if entry.get("when") and not ctx.any_changed(entry["when"]):

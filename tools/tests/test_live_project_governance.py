@@ -88,6 +88,18 @@ def test_build_history_index_is_derived_not_hand_maintained(tmp_path, monkeypatc
         index.INDEX.write_text(content + "\nChanged record\n")
         assert index.main() == 1
 
+
+def test_rendered_bookkeeping_files_are_not_hand_edited():
+    """GOV.ORCH.5 + ship-merge rendered-files law: rendered bookkeeping files
+    (project/QUEUE.md, docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md,
+    docs/history/INDEX.md, docs/repo_inventory.csv,
+    tools/security/aiview_leak_audit/routes.json) must not be edited by hand;
+    queue updates go through tools/delivery/project_queue.py."""
+    from tools.delivery import rendered_files
+
+    violations = rendered_files.check_hand_edited_rendered_files(ROOT, base_ref="origin/main", head_ref="HEAD")
+    assert violations == [], "\n".join(violations)
+
 def test_every_build_history_doc_link_resolves():
     """build_history.json is the designated route into archived detail
     (AGENTS.md). A dead link there silently removes a build's evidence."""

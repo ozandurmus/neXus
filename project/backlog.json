@@ -1052,6 +1052,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "module_independence_phase2_steps_5_to_11",
+      "category": "architecture",
+      "title": "Module independence phase 2: steps 5-11 (own pods, DB roles, scheduler)",
+      "status": "planned",
+      "priority": "P2",
+      "target": "MODULE_INDEPENDENCE_PHASE2_2026_12_07.md",
+      "note": ""
+    },
+    {
+      "id": "scks_relations_integration",
+      "category": "product",
+      "title": "SCKS relations: talk through the PO's API relation-builder script and its product integration",
+      "status": "planned",
+      "priority": "P3",
+      "target": "",
+      "note": ""
     }
   ]
 }

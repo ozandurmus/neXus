@@ -27,8 +27,12 @@ log() { ops_log "$@"; }
 # Tier C (PO 2026-11-23): security-relevant runtime code and its tests are held for a person too: device transport,
 # credentials, failover, authorization, redaction/sanitizer, security, job claim/lease and endpoint admission.
 GUARD='^(\.github/|\.githooks/|deploy/|scripts/|tools/delivery/|security/|ui2/service/src/main/resources/db/migration/|ui2/capability-registry/src/main/resources/capabilities/|ui2/sanitizer/)|^ui2/[^/]+/src/main/java/.*/(transport|credential|failover|authz|redaction|security|lease|admission)/|Allowlist\.java$|GateRegistry'
-# Rendered files: on conflict take the current tree's copy and re-render after all lanes are applied.
-GEN='^(docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|ui2/service/src/test/resources/authorization/route-authorization-[a-z0-9-]+\.golden\.txt|tools/security/aiview_leak_audit/routes\.json|project/QUEUE\.md)$'
+# Rendered files: a lane's own edit to RENDERED is dropped before merge ("ours = re-render") and re-rendered on the merged
+# tree; route-authorization goldens take HEAD on conflict and re-record after all lanes are applied (failure class 39).
+RENDERED='^(project/QUEUE\.md|docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|docs/history/INDEX\.md|docs/repo_inventory\.csv|tools/security/aiview_leak_audit/routes\.json)$'
+RENDERED_EXCLUDE=(':(exclude)project/QUEUE.md' ':(exclude)docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md' ':(exclude)docs/history/INDEX.md' ':(exclude)docs/repo_inventory.csv' ':(exclude)tools/security/aiview_leak_audit/routes.json')
+RENDERED_SOURCES='^(project/|docs/design/|[^/]+\.md$|tools/tests/test_[^/]*\.py$|ui2/service/src/test/resources/authorization/)'
+GEN='^(project/QUEUE\.md|docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|docs/history/INDEX\.md|docs/repo_inventory\.csv|tools/security/aiview_leak_audit/routes\.json|ui2/service/src/test/resources/authorization/route-authorization-[a-z0-9-]+\.golden\.txt)$'
 # Class 51 (2026-12-10): the monthly archives (archive/backlog_terminal_<yyyy>_<mm><x>.json) merge by id like the main archive.
 PROJECT_JSON='^project/(backlog\.json|archive/backlog_terminal[^/]*\.json|java_product_plan\.json)$'
 # AGY_ONLY mode (PO decision record 2026-11-26): while lane-queue/AGY_ONLY exists a held guarded-path item gets an external
@@ -780,6 +784,89 @@ ship_main() {
     ship_housekeeping
   done
 }
+# merge_selected_lanes <ship-entry...>: run inside $WT (detached at origin/main). Drops each lane's own edits to RENDERED
+# before git apply ("ours = re-render"), structural-merges PROJECT_JSON by id, and re-renders RENDERED on the merged tree.
+# Populates ok[], names[], subjects[] and body (caller owns body's mktemp).
+merge_selected_lanes() {
+    local f br n mb files ren rc uu jm x lane_g lane_golden single_br rr
+    ok=(); names=(); subjects=(); G=0; G_GOLDEN=0
+    for f in "$@"; do
+      br=$(field branch "$f"); n=$(field name "$f")
+      git rev-parse -q --verify "$br" >/dev/null || { log "FAILED $n: branch $br missing"; mv "$f" "$SQ/failed/"; continue; }
+      mb=$(git merge-base "$br" origin/main); files=$(git diff --name-only "$mb" "$br")
+      # An item whose merge failed the deploy gate is on main but never shipped: it never reaches done/ this way.
+      if [ -z "$files" ] && grep -q '^deploy_gate_failed_at=' "$f"; then
+        log "ALERT $n is on main but failed the deploy gate; to failed/, not done/"; mv "$f" "$SQ/failed/"; continue
+      fi
+      [ -z "$files" ] && { log "nothing to ship for $n (already on main)"; mv "$f" "$SQ/done/"; rm_lane_wt "$n"; continue; }
+      if ! grep -q '^allow_paths=1' "$f" && echo "$files" | grep -qE "$GUARD" && agy_only; then
+        agy_only_guard_review "$n" "$f" "$br" "$mb" "$files"
+      fi
+      if ! grep -q '^allow_paths=1' "$f" && echo "$files" | grep -qE "$GUARD"; then
+        log "HELD $n: touches guarded paths ($(echo "$files" | grep -E "$GUARD" | head -3 | tr '\n' ' ')); needs a person"; mv "$f" "$SQ/held/"; continue
+      fi
+      lane_g=0; lane_golden=0
+      ren=$(printf '%s\n' "$files" | grep -E "$RENDERED" || true)
+      if [ -n "$ren" ]; then
+        lane_g=1
+        log "RENDER-OURS $n (ours = re-render; dropped lane edit before merge): $(printf '%s\n' "$ren" | tr '\n' ' ')"
+      fi
+      printf '%s\n' "$files" | grep -qE "$RENDERED_SOURCES" && lane_g=1
+      git diff --binary "$mb" "$br" -- . "${RENDERED_EXCLUDE[@]}" > /tmp/shiprun.patch
+      if [ -s /tmp/shiprun.patch ]; then
+        git apply -3 --index /tmp/shiprun.patch > /tmp/shiprun.err 2>&1; rc=$?
+      else
+        : > /tmp/shiprun.err; rc=0
+      fi
+      uu=$(git diff --name-only --diff-filter=U)
+      # Backlog closures from two lanes touch the same JSON lines; merge project/*.json by item id instead of
+      # queueing a port lane (6 such conflicts 2026-11-30). A real clash (same item changed both ways) still fails.
+      jm=$(echo "$uu" | grep -E "$PROJECT_JSON" || true)
+      if [ -n "$jm" ] && python3 "$OPS_DIR/project_json_merge.py" "$mb" "$br" $jm > /tmp/shiprun.jm 2>&1; then
+        git add $jm; lane_g=1; uu=$(git diff --name-only --diff-filter=U); [ -z "$uu" ] && rc=0
+        log "JSON-MERGED $n: $(echo $jm | tr '\n' ' ')"
+      fi
+      if [ -n "$uu" ] && ! echo "$uu" | grep -qvE "$GEN"; then
+        for x in $uu; do git show HEAD:"$x" > "$x" 2>/dev/null; git add "$x"; done; lane_g=1; lane_golden=1; rc=0
+      fi
+      if { [ "$rc" != 0 ] || [ -n "$(git diff --name-only --diff-filter=U)" ]; } && [ ${#ok[@]} -gt 0 ]; then
+        # Clashes with a lane earlier in this batch, not with main: keep it queued; it leads the next batch on the new main.
+        log "DEFER $n: clashes with ${names[*]} in this batch; next batch"
+        grep -q '^deferred=1' "$f" || { touch -r "$f" /tmp/shiprun.mt; echo deferred=1 >> "$f"; touch -r /tmp/shiprun.mt "$f"; }
+        git reset -q --hard HEAD; git clean -fdq; continue
+      fi
+      if [ "$rc" != 0 ] || [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+        log "CONFLICT $n with main: $( (git diff --name-only --diff-filter=U; head -2 /tmp/shiprun.err) | head -3 | tr '\n' ' ')"
+        git reset -q --hard HEAD; git clean -fdq
+        mv "$f" "$SQ/failed/"
+        queue_port "$n" "$br" "$mb" failed; continue
+      fi
+      [ "$lane_g" = 1 ] && G=1; [ "$lane_golden" = 1 ] && G_GOLDEN=1
+      git -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q --allow-empty --no-verify -m "tmp $n"
+      ok+=("$f"); names+=("$n"); subjects+=("$(git log -1 --format=%s "$br")")
+      git log --reverse --format='%B' "$mb..$br" | grep -vE '^Co-Authored-By:' >> "$body"
+    done
+    [ ${#ok[@]} -eq 0 ] && return 0
+    git reset -q --soft origin/main
+    if [ "$G" = 1 ]; then
+      # Rendered files (project_queue.py render, successor_index.py render, build_history_index.py, repo_inventory,
+      # gen_routes.py) are re-rendered on the merged tree (ours = re-render) so bookkeeping files never conflict.
+      single_br=""; [ ${#ok[@]} -eq 1 ] && single_br=$(field branch "${ok[0]}")
+      rr=$(python3 "$OPS_DIR/../rendered_files.py" render --root "$PWD" ${single_br:+--preserve-generated-from "$single_br"} 2>/dev/null) || rr=""
+      if [ -n "$rr" ]; then
+        git add -- $rr
+        log "RE-RENDERED merged tree (ours = re-render): $(printf '%s\n' "$rr" | tr '\n' ' ')"
+      fi
+      if [ "$G_GOLDEN" = 1 ]; then
+        (cd ui2 && UI2_DECISION_TABLE_RECORD=$PWD/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt \
+          ./gradlew -q :service:test --tests '*RouteAuthorizationDecisionTableTest*' --offline >/dev/null 2>&1)
+        # Failure class 39: the record run also rewrites one route-authorization-<module>.golden.txt per module (and may
+        # create a new one); add every golden in the directory so none is left conflicted or untracked.
+        git add ui2/service/src/test/resources/authorization/route-authorization-*.golden.txt 2>/dev/null
+        [ -f tools/security/aiview_leak_audit/gen_routes.py ] && python3 tools/security/aiview_leak_audit/gen_routes.py >/dev/null 2>&1 && git add -A tools/security/aiview_leak_audit
+      fi
+    fi
+}
 ship_iteration() {
     timed book book_finished
     for d in "$SQ"/isolating/*/; do [ -d "$d" ] && finish_isolation "$(basename "$d")"; done
@@ -825,65 +912,9 @@ ship_iteration() {
     git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1; git -C "$REPO" worktree prune
     git -C "$REPO" worktree add -q --detach "$WT" origin/main || { log "worktree add failed"; sleep 300; return 0; }
     cd "$WT" || return 0
-    ok=(); names=(); subjects=(); body=$(mktemp); G=0
-    for f in "${sel[@]}"; do
-      br=$(field branch "$f"); n=$(field name "$f")
-      git rev-parse -q --verify "$br" >/dev/null || { log "FAILED $n: branch $br missing"; mv "$f" "$SQ/failed/"; continue; }
-      mb=$(git merge-base "$br" origin/main); files=$(git diff --name-only "$mb" "$br")
-      # An item whose merge failed the deploy gate is on main but never shipped: it never reaches done/ this way.
-      if [ -z "$files" ] && grep -q '^deploy_gate_failed_at=' "$f"; then
-        log "ALERT $n is on main but failed the deploy gate; to failed/, not done/"; mv "$f" "$SQ/failed/"; continue
-      fi
-      [ -z "$files" ] && { log "nothing to ship for $n (already on main)"; mv "$f" "$SQ/done/"; rm_lane_wt "$n"; continue; }
-      if ! grep -q '^allow_paths=1' "$f" && echo "$files" | grep -qE "$GUARD" && agy_only; then
-        agy_only_guard_review "$n" "$f" "$br" "$mb" "$files"
-      fi
-      if ! grep -q '^allow_paths=1' "$f" && echo "$files" | grep -qE "$GUARD"; then
-        log "HELD $n: touches guarded paths ($(echo "$files" | grep -E "$GUARD" | head -3 | tr '\n' ' ')); needs a person"; mv "$f" "$SQ/held/"; continue
-      fi
-      git diff --binary "$mb" "$br" > /tmp/shiprun.patch
-      git apply -3 --index /tmp/shiprun.patch > /tmp/shiprun.err 2>&1; rc=$?
-      uu=$(git diff --name-only --diff-filter=U)
-      # Backlog closures from two lanes touch the same JSON lines; merge project/*.json by item id instead of
-      # queueing a port lane (6 such conflicts 2026-11-30). A real clash (same item changed both ways) still fails.
-      jm=$(echo "$uu" | grep -E "$PROJECT_JSON" || true)
-      if [ -n "$jm" ] && python3 "$OPS_DIR/project_json_merge.py" "$mb" "$br" $jm > /tmp/shiprun.jm 2>&1; then
-        git add $jm; G=1; uu=$(git diff --name-only --diff-filter=U); [ -z "$uu" ] && rc=0
-        log "JSON-MERGED $n: $(echo $jm | tr '\n' ' ')"
-      fi
-      if [ -n "$uu" ] && ! echo "$uu" | grep -qvE "$GEN"; then
-        for x in $uu; do git show HEAD:"$x" > "$x" 2>/dev/null; git add "$x"; done; G=1; rc=0
-      fi
-      if { [ "$rc" != 0 ] || [ -n "$(git diff --name-only --diff-filter=U)" ]; } && [ ${#ok[@]} -gt 0 ]; then
-        # Clashes with a lane earlier in this batch, not with main: keep it queued; it leads the next batch on the new main.
-        log "DEFER $n: clashes with ${names[*]} in this batch; next batch"
-        grep -q '^deferred=1' "$f" || { touch -r "$f" /tmp/shiprun.mt; echo deferred=1 >> "$f"; touch -r /tmp/shiprun.mt "$f"; }
-        git reset -q --hard HEAD; git clean -fdq; continue
-      fi
-      if [ "$rc" != 0 ] || [ -n "$(git diff --name-only --diff-filter=U)" ]; then
-        log "CONFLICT $n with main: $( (git diff --name-only --diff-filter=U; head -2 /tmp/shiprun.err) | head -3 | tr '\n' ' ')"
-        git reset -q --hard HEAD; git clean -fdq
-        mv "$f" "$SQ/failed/"
-        queue_port "$n" "$br" "$mb" failed; continue
-      fi
-      git -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q --no-verify -m "tmp $n"
-      ok+=("$f"); names+=("$n"); subjects+=("$(git log -1 --format=%s "$br")")
-      git log --reverse --format='%B' "$mb..$br" | grep -vE '^Co-Authored-By:' >> "$body"
-    done
-    [ ${#ok[@]} -eq 0 ] && { cd "$J"; return 0; }
-    git reset -q --soft origin/main
-    if [ "$G" = 1 ]; then
-      python3 tools/delivery/successor_index.py render >/dev/null 2>&1; git add -A docs
-      # project/QUEUE.md is rendered from project/*.json (GOV.ORCH.5): re-render it from the merged JSON so a backlog lane
-      # never needs a port lane only for this file (9 such conflicts 2026-11-26).
-      python3 tools/delivery/project_queue.py render >/dev/null 2>&1; git add project/QUEUE.md
-      (cd ui2 && UI2_DECISION_TABLE_RECORD=$PWD/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt \
-        ./gradlew -q :service:test --tests '*RouteAuthorizationDecisionTableTest*' --offline >/dev/null 2>&1)
-      # Failure class 39: the record run also rewrites one route-authorization-<module>.golden.txt per module (and may
-      # create a new one); add every golden in the directory so none is left conflicted or untracked.
-      git add ui2/service/src/test/resources/authorization/route-authorization-*.golden.txt 2>/dev/null
-      [ -f tools/security/aiview_leak_audit/gen_routes.py ] && python3 tools/security/aiview_leak_audit/gen_routes.py >/dev/null 2>&1 && git add -A tools/security/aiview_leak_audit
-    fi
+    body=$(mktemp)
+    merge_selected_lanes "${sel[@]}"
+    [ ${#ok[@]} -eq 0 ] && { rm -f "$body"; cd "$J"; return 0; }
     read -r ID DTOT < <(bash "$OPS_DIR/counter.sh" D "${names[*]}")
     if [ ${#ok[@]} -eq 1 ]; then TITLE=${subjects[0]}; else TITLE="Deploy $ID #$DTOT: $(IFS=';'; echo "${subjects[*]}" | sed 's/;/; /g')"; fi
     TITLE=$(echo "$TITLE" | cut -c1-120)

@@ -1204,3 +1204,190 @@ def test_busy_ignores_ssh_and_inline_scripts_but_counts_real_deploys(ops, comman
     r = ops.source("ship-runner.sh", stub, extra_env={"FAKE_CMD": command})
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip().splitlines()[-1] == expected
+
+
+# ---- rendered bookkeeping files: ours = re-render at ship merge (PO 2026-12-18) ------------------------------------
+
+
+def test_rendered_files_patterns_match_between_ship_runner_and_checks_manifest():
+    import yaml
+    from tools.delivery import rendered_files as rf
+
+    src = (OPS / "ship-runner.sh").read_text(encoding="utf-8")
+    rendered_re = re.compile(re.search(r"^RENDERED='([^']+)'", src, re.M).group(1))
+    gen_re = re.compile(re.search(r"^GEN='([^']+)'", src, re.M).group(1))
+    manifest = yaml.safe_load((OPS.parent / "checks.yaml").read_text(encoding="utf-8"))
+    manifest_gen = re.compile(manifest["generated_paths"])
+    manifest_merged = re.compile(manifest["runner_merged_paths"])
+
+    for path in rf.RENDERED_PATHS:
+        assert rendered_re.search(path), path
+        assert gen_re.search(path), path
+        assert manifest_gen.search(path), path
+    assert manifest_merged.search("project/archive/backlog_terminal_2026_12c.json")
+    assert not rendered_re.search("project/backlog.json")
+
+
+def _seed_bookkeeping_repo(ops):
+    import json
+    from tools.delivery import rendered_files as rf
+
+    header = "path,top_level,python_file,tracked,kind,classification,proposed_destination,evidence_kind,references,notes"
+    files = {
+        "project/backlog.json": json.dumps(
+            {
+                "schema_version": "1.0",
+                "items": [
+                    {"id": "base_open", "category": "product", "title": "Base", "status": "planned", "priority": "P2", "target": "", "note": ""}
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        "project/archive/backlog_terminal.json": json.dumps({"schema_version": "1.0", "items": []}, indent=2) + "\n",
+        "project/roadmap.json": json.dumps(
+            {
+                "current_build": "NXS-TEST-0001",
+                "current_track": "UI2.x",
+                "now_next": {"now": {"build": "NXS-TEST-0001", "title": "Base", "status": "in_progress"}},
+                "open_decisions": [],
+            },
+            indent=2,
+        )
+        + "\n",
+        "project/build_history.json": json.dumps(
+            {"builds": [{"build": "NXS-TEST-0001", "status": "in_progress", "title": "Base", "summary": "Base.", "docs": {}}]},
+            indent=2,
+        )
+        + "\n",
+        "docs/design/BASE_DOC.md": "# Base doc\n\n## Status\n\nFROZEN on 2026-12-01.\n",
+        "docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md": "",
+        "docs/history/INDEX.md": "",
+        "tools/tests/test_base.py": "def test_b(): pass\n",
+        "docs/repo_inventory.csv": header + "\n" + rf.INVENTORY_ROW.format(name="test_base.py") + "\n",
+    }
+    for rel, text in files.items():
+        (ops.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ops.repo / rel).write_text(text, encoding="utf-8")
+    rf.render_all(ops.repo)
+    ops.git(ops.repo, "add", "-A")
+    ops.git(ops.repo, "commit", "-q", "-m", "seed bookkeeping")
+    ops.git(ops.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def test_merge_selected_lanes_drops_rendered_edits_before_merge_and_rerenders_on_merged_tree(ops):
+    import json
+    from tools.delivery import rendered_files as rf
+
+    _seed_bookkeeping_repo(ops)
+    base_sha = ops.git(ops.repo, "rev-parse", "HEAD")
+
+    def make_lane(slug, item_id, doc_name, test_name):
+        ops.git(ops.repo, "checkout", "-q", "-b", f"lane/q-{slug}", base_sha)
+        bl = json.loads((ops.repo / "project/backlog.json").read_text(encoding="utf-8"))
+        bl["items"].append(
+            {"id": item_id, "category": "product", "title": item_id, "status": "planned", "priority": "P2", "target": "", "note": ""}
+        )
+        (ops.repo / "project/backlog.json").write_text(json.dumps(bl, indent=2) + "\n", encoding="utf-8")
+        (ops.repo / f"docs/design/{doc_name}").write_text(f"# {doc_name}\n\n## Status\n\nDRAFT on 2026-12-18.\n", encoding="utf-8")
+        (ops.repo / f"tools/tests/{test_name}").write_text("def test_x(): pass\n", encoding="utf-8")
+        # Deliberately write conflicting stale/colliding contents in every rendered file on the lane branch:
+        (ops.repo / "project/QUEUE.md").write_text(f"# lane {slug} conflicting queue\n", encoding="utf-8")
+        (ops.repo / "docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md").write_text(f"# lane {slug} conflicting index\n", encoding="utf-8")
+        (ops.repo / "docs/history/INDEX.md").write_text(f"# lane {slug} conflicting history\n", encoding="utf-8")
+        (ops.repo / "docs/repo_inventory.csv").write_text(
+            (ops.repo / "docs/repo_inventory.csv").read_text(encoding="utf-8") + rf.INVENTORY_ROW.format(name=test_name) + "\n",
+            encoding="utf-8",
+        )
+        ops.git(ops.repo, "add", "-A")
+        ops.git(ops.repo, "commit", "-q", "-m", f"work {slug}")
+        ops.git(ops.repo, "checkout", "-q", "main")
+        e = ops.sq / f"{slug}.ship"
+        e.write_text(f"branch=lane/q-{slug}\nname={slug}\n", encoding="utf-8")
+        return e
+
+    ea = make_lane("20261218-0800-G1-D1-lane-a", "item_lane_a", "DOC_A.md", "test_lane_a.py")
+    eb = make_lane("20261218-0801-G2-D2-lane-b", "item_lane_b", "DOC_B.md", "test_lane_b.py")
+
+    # Advance main with its own item, doc, test and rendered files so every rendered file and backlog.json collide.
+    bl = json.loads((ops.repo / "project/backlog.json").read_text(encoding="utf-8"))
+    bl["items"].append(
+        {"id": "item_main", "category": "product", "title": "Main", "status": "planned", "priority": "P1", "target": "", "note": ""}
+    )
+    (ops.repo / "project/backlog.json").write_text(json.dumps(bl, indent=2) + "\n", encoding="utf-8")
+    (ops.repo / "docs/design/DOC_MAIN.md").write_text("# Main doc\n\n## Status\n\nFROZEN on 2026-12-18.\n", encoding="utf-8")
+    (ops.repo / "tools/tests/test_main.py").write_text("def test_m(): pass\n", encoding="utf-8")
+    rf.render_all(ops.repo)
+    ops.git(ops.repo, "add", "-A")
+    ops.git(ops.repo, "commit", "-q", "-m", "main advances")
+    ops.git(ops.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    wt = ops.codo / "nexus-shiprun"
+    ops.git(ops.repo, "worktree", "add", "-q", "--detach", str(wt), "origin/main")
+    r = ops.source(
+        "ship-runner.sh",
+        f'cd "{wt}" && body=$(mktemp) && merge_selected_lanes "{ea}" "{eb}"; rm -f "$body"; echo "OK_COUNT=${{#ok[@]}}"; echo "NAMES=${{names[*]}}"',
+    )
+    assert r.returncode == 0, r.stderr
+    assert "OK_COUNT=2" in r.stdout
+    assert "NAMES=20261218-0800-G1-D1-lane-a 20261218-0801-G2-D2-lane-b" in r.stdout
+    assert "RENDER-OURS 20261218-0800-G1-D1-lane-a (ours = re-render" in r.stdout
+    assert "RENDER-OURS 20261218-0801-G2-D2-lane-b (ours = re-render" in r.stdout
+    assert "JSON-MERGED" in r.stdout
+    assert "RE-RENDERED merged tree (ours = re-render):" in r.stdout
+    assert list(ops.lq.glob("*-port-*.brief")) == []
+    assert list((ops.sq / "failed").glob("*.ship")) == []
+
+    assert rf.stale_rendered_files(wt) == []
+    merged_queue = (wt / "project/QUEUE.md").read_text(encoding="utf-8")
+    for item_id in ("base_open", "item_main", "item_lane_a", "item_lane_b"):
+        assert item_id in merged_queue, item_id
+    merged_succ = (wt / "docs/design/DECISION_RECORD_SUCCESSOR_INDEX.md").read_text(encoding="utf-8")
+    for doc_name in ("BASE_DOC.md", "DOC_MAIN.md", "DOC_A.md", "DOC_B.md"):
+        assert doc_name in merged_succ, doc_name
+    merged_inv = (wt / "docs/repo_inventory.csv").read_text(encoding="utf-8")
+    for test_name in ("test_base.py", "test_main.py", "test_lane_a.py", "test_lane_b.py"):
+        assert f"tests/{test_name}" in merged_inv, test_name
+
+
+def test_shipq3_rebase_with_rendered_ours_rebases_across_rendered_and_json_collisions(ops):
+    import json
+    from tools.delivery import rendered_files as rf
+
+    _seed_bookkeeping_repo(ops)
+    base_sha = ops.git(ops.repo, "rev-parse", "HEAD")
+
+    ops.git(ops.repo, "checkout", "-q", "-b", "batch/D1", base_sha)
+    bl = json.loads((ops.repo / "project/backlog.json").read_text(encoding="utf-8"))
+    bl["items"].append(
+        {"id": "batch_item", "category": "product", "title": "Batch", "status": "planned", "priority": "P2", "target": "", "note": ""}
+    )
+    (ops.repo / "project/backlog.json").write_text(json.dumps(bl, indent=2) + "\n", encoding="utf-8")
+    (ops.repo / "tools/tests/test_batch.py").write_text("def test_batch(): pass\n", encoding="utf-8")
+    rf.render_all(ops.repo)
+    ops.git(ops.repo, "add", "-A")
+    ops.git(ops.repo, "commit", "-q", "-m", "Batch D1")
+
+    ops.git(ops.repo, "checkout", "-q", "main")
+    bl_main = json.loads((ops.repo / "project/backlog.json").read_text(encoding="utf-8"))
+    bl_main["items"].append(
+        {"id": "main_item", "category": "product", "title": "Main", "status": "planned", "priority": "P1", "target": "", "note": ""}
+    )
+    (ops.repo / "project/backlog.json").write_text(json.dumps(bl_main, indent=2) + "\n", encoding="utf-8")
+    (ops.repo / "tools/tests/test_other.py").write_text("def test_other(): pass\n", encoding="utf-8")
+    (ops.repo / "project/QUEUE.md").write_text(rf.render_project_queue(ops.repo, generated="2099-02-02T00:00:00Z"), encoding="utf-8")
+    rf.render_all(ops.repo)
+    ops.git(ops.repo, "add", "-A")
+    ops.git(ops.repo, "commit", "-q", "-m", "Main moves meanwhile")
+    ops.git(ops.repo, "update-ref", "refs/shipq/ship-D1", "HEAD")
+
+    wt = ops.tmp / "pretest-wt"
+    ops.git(ops.repo, "worktree", "add", "-q", "--detach", str(wt), "batch/D1")
+    r = ops.source("shipq3.sh", f'rebase_with_rendered_ours "{wt}" "refs/shipq/ship-D1" "{ops.repo}" "batch/D1"')
+    assert r.returncode == 0, r.stderr
+    assert "ours = re-render" in r.stdout
+    assert rf.stale_rendered_files(wt) == []
+    q = (wt / "project/QUEUE.md").read_text(encoding="utf-8")
+    assert "batch_item" in q and "main_item" in q
+    inv = (wt / "docs/repo_inventory.csv").read_text(encoding="utf-8")
+    assert "tests/test_batch.py" in inv and "tests/test_other.py" in inv
