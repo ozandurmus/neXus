@@ -1072,15 +1072,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_cleanup__s03_broad_rule_risk_ranking",
-      "category": "product",
-      "title": "PI cleanup S3: Flow 9a broad-rule risk ranking (5-port table) & POL-01",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_cleanup__s04_multirule_consolidation_preview",
       "category": "product",
       "title": "PI cleanup S4: Flow 3 k-rule consolidation preview (no cap, user merge)",

@@ -792,6 +792,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s03_broad_rule_risk_ranking",
+      "category": "product",
+      "title": "PI cleanup S3: Flow 9a broad-rule risk ranking (5-port table) & POL-01",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

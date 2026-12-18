@@ -837,6 +837,73 @@ export function isAnyAnyBroad(insight: PolicyInsight): boolean {
   return insight.evidence.includes("Any source") && insight.evidence.includes("Any destination");
 }
 
+/** One closed reason of a broad rule's risk ranking (Flow 9a): code, the table's fixed word and its points. */
+export interface BroadRiskReason { readonly code: string; readonly word: string; readonly points: number }
+/** The risk ranking of one I6 rule as the server sends it in `counter.broadRisk` (closed words, ranks and points; never a percentage). */
+export interface BroadRisk {
+  readonly rank: number;
+  readonly of: number;
+  readonly points: number;
+  readonly reasons: readonly BroadRiskReason[];
+  readonly zoneMatrixState: string;
+  readonly zoneMatrixRuleState: string;
+  readonly zoneMatrixVersion: number | null;
+  readonly zoneMatrixRunAt: string | null;
+  readonly zoneMatrixSnapshotAt: string | null;
+  readonly serviceState: string;
+}
+
+/** The ranking of an I6 insight, or null when the row has none (another type, an older server, a malformed value: never a guessed rank). */
+export function broadRiskOf(insight: PolicyInsight): BroadRisk | null {
+  if (insight.insightType !== "I6") return null;
+  const raw = (insight.counter as Record<string, unknown> | undefined)?.broadRisk;
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.rank !== "number" || typeof r.of !== "number" || typeof r.points !== "number" || !Array.isArray(r.reasons)) return null;
+  const reasons: BroadRiskReason[] = [];
+  for (const entry of r.reasons) {
+    const e = entry as Record<string, unknown> | null;
+    if (e && typeof e.code === "string" && typeof e.word === "string" && typeof e.points === "number") reasons.push({ code: e.code, word: e.word, points: e.points });
+  }
+  const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+  return {
+    rank: r.rank, of: r.of, points: r.points, reasons,
+    zoneMatrixState: text(r.zoneMatrixState) ?? "UNREADABLE",
+    zoneMatrixRuleState: text(r.zoneMatrixRuleState) ?? "NOT_ASSESSED",
+    zoneMatrixVersion: typeof r.zoneMatrixVersion === "number" ? r.zoneMatrixVersion : null,
+    zoneMatrixRunAt: text(r.zoneMatrixRunAt),
+    zoneMatrixSnapshotAt: text(r.zoneMatrixSnapshotAt),
+    serviceState: text(r.serviceState) ?? "NOT_READABLE",
+  };
+}
+
+/** The Broad queue's order (Flow 9a): ranked I6 rules first by rank, every other row after them in its own order. Stable; returns a new list. */
+export function sortBroadByRisk<T extends PolicyInsight>(rows: readonly T[]): T[] {
+  const ranked: { row: T; rank: number }[] = [];
+  const rest: T[] = [];
+  for (const row of rows) {
+    const risk = broadRiskOf(row);
+    if (risk) ranked.push({ row, rank: risk.rank }); else rest.push(row);
+  }
+  ranked.sort((a, b) => a.rank - b.rank);
+  return [...ranked.map(x => x.row), ...rest];
+}
+
+/** What the Zone Matrix evidence behind a ranking says, in words that never read an unassessed rule as compliant. */
+export function broadRiskZoneWords(risk: BroadRisk): string {
+  const age = risk.zoneMatrixRunAt ? ` (run ${formatTimestamp(risk.zoneMatrixRunAt)}${risk.zoneMatrixVersion !== null ? `, matrix version ${formatCount(risk.zoneMatrixVersion)}` : ""})` : "";
+  switch (risk.zoneMatrixState) {
+    case "CURRENT":
+      if (risk.zoneMatrixRuleState === "VIOLATION") return `Zone Matrix: violation${age}`;
+      if (risk.zoneMatrixRuleState === "NOT_EVALUABLE") return `Zone Matrix: not evaluable${age}`;
+      if (risk.zoneMatrixRuleState === "UNKNOWN") return `Zone Matrix: unknown${age}`;
+      return `Zone Matrix: no finding stored for this rule${age}`;
+    case "STALE_RUN": return `Zone Matrix: the newest run is of an older collection and is not used${age}`;
+    case "NO_RUN": return "Zone Matrix: no completed run for this package";
+    default: return "Zone Matrix: evidence could not be read";
+  }
+}
+
 export function belongsToQueue(insight: PolicyInsight, queue: ActionQueueSlug): boolean {
   switch (queue) {
     case "expired": return insight.insightType === "I9";

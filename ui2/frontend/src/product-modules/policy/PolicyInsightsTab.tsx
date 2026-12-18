@@ -56,7 +56,7 @@ import {
   queueNotEvaluable, queueSubFilters, raiseText, recertificationBadgeMeta, recertificationOwnerHintLabel,
   removeBasketByRuleKeys, ruleKeyOf, saveBasket, saveChangeList,
   shadowSubKind, storedProposalToBasketItems, summarizeBasket, updateBasketItemReason, upsertBasketItems,
-  withChange, withoutChange,
+  withChange, withoutChange, broadRiskOf, broadRiskZoneWords, sortBroadByRisk,
   type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsReviewFilter,
   type InsightsViewSlug, type OptionKind, type SuggestedAction,
 } from "./policyInsightActions";
@@ -1269,7 +1269,8 @@ export function PolicyInsightsTab({
   // Cross-page matching insights for the active queue + sub-filter across the FULL cached report (not just page 0).
   const baseMatchingQueueInsights = useMemo(() => {
     if (!activeQueueSlug) return [];
-    return filterInsightsByRule(fullInsights.filter(i => matchesQueueSubFilter(i, activeQueueSlug, activeSubFilter, baseData?.collectedAt ?? null)), ruleFilter);
+    const matching = filterInsightsByRule(fullInsights.filter(i => matchesQueueSubFilter(i, activeQueueSlug, activeSubFilter, baseData?.collectedAt ?? null)), ruleFilter);
+    return activeQueueSlug === "broad" ? sortBroadByRisk(matching) : matching;
   }, [activeQueueSlug, fullInsights, activeSubFilter, baseData?.collectedAt, ruleFilter]);
 
   const unreviewedQueueCount = useMemo(
@@ -1681,6 +1682,32 @@ export function PolicyInsightsTab({
   };
 
   /** Hit count and last hit exactly as the manager reported them, with the source and collection time (design section 9 item 2). */
+  /** Flow 9a: the risk rank, its closed reasons with points, and the Zone Matrix evidence behind it (never a percentage). */
+  const renderBroadRisk = (insight: PolicyInsight): ReactNode => {
+    const risk = broadRiskOf(insight);
+    if (!risk) return null;
+    const shown = risk.reasons.filter(r => r.points > 0 || r.code.startsWith("HITS_"));
+    return (
+      <Box data-broad-risk data-broad-risk-rank={risk.rank} sx={{ mt: 0.5 }}>
+        <Typography variant="caption" data-broad-risk-summary sx={{ display: "block", fontWeight: 600 }}>
+          Risk rank {formatCount(risk.rank)} of {formatCount(risk.of)} broad rules · {formatCount(risk.points)} points (a fixed reason table, not a percentage)
+        </Typography>
+        <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ my: 0.25 }}>
+          {shown.map((r, index) => (
+            <Chip key={`${r.code}-${index}`} size="small" variant="outlined" data-broad-risk-reason={r.code}
+              label={r.points > 0 ? `${r.word} +${formatCount(r.points)}` : r.word} />
+          ))}
+        </Stack>
+        <Typography variant="caption" data-broad-risk-zone sx={{ display: "block", color: m3.onSurfaceVar }}>{broadRiskZoneWords(risk)}</Typography>
+        {risk.serviceState === "NOT_READABLE" && (
+          <Typography variant="caption" data-broad-risk-service sx={{ display: "block", color: m3.onSurfaceVar }}>
+            High-risk services: the service cell could not be read, so none is claimed or ruled out.
+          </Typography>
+        )}
+      </Box>
+    );
+  };
+
   const renderHitCells = (insight: PolicyInsight): ReactNode => {
     const f = queueHitFacts(insight.counter);
     return <TableCell data-field="queueHits">
@@ -1808,10 +1835,13 @@ export function PolicyInsightsTab({
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>
             {insight.insightType === "I6" ? (
-              <Typography variant="body2">
-                Score {typeof c.permissivenessScore === "number" ? formatCount(c.permissivenessScore) : "UNKNOWN"} ({String(c.permissivenessLevel ?? "High")}): {reasonsCapped.shown.join(", ")}
-                {reasonsCapped.moreLabel && <Box component="span" data-more-count sx={{ ml: 0.5, color: m3.onSurfaceVar }}>{reasonsCapped.moreLabel}</Box>}
-              </Typography>
+              <>
+                <Typography variant="body2">
+                  Score {typeof c.permissivenessScore === "number" ? formatCount(c.permissivenessScore) : "UNKNOWN"} ({String(c.permissivenessLevel ?? "High")}): {reasonsCapped.shown.join(", ")}
+                  {reasonsCapped.moreLabel && <Box component="span" data-more-count sx={{ ml: 0.5, color: m3.onSurfaceVar }}>{reasonsCapped.moreLabel}</Box>}
+                </Typography>
+                {renderBroadRisk(insight)}
+              </>
             ) : insight.insightType === "I14" ? (
               <Box data-observed-narrower>
                 <Typography variant="body2">Observed narrower (I14) · {observedNarrowerSummary(insight)}</Typography>
