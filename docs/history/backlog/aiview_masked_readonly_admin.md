@@ -9,3 +9,5 @@ Title (full): aiview as a masked read-only administrator (PO 2026-09-23): first 
 2026-11-14 backlog truth: still open (P2, size M). Today: aiview cannot review admin screens; masked read-only admin view not built. Evidence: ActionRegistry: LOCAL_IDENTITY_LIST etc. security_admin only; aiview not granted admin reads; principal masking absent
 
 Slice 1 shipped 26330958: UI2_AIVIEW_READONLY_ADMIN switch, default off, three masked settings reads. Draft: AIVIEW_MASKED_READONLY_ADMIN_DRAFT_2026_11_20.
+
+2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): Slice 1 on main behind UI2_AIVIEW_READONLY_ADMIN, default off (26330958).

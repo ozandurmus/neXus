@@ -765,6 +765,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_onetime_hours_range_schedule",
+      "category": "policy",
+      "title": "Policy Insights Check Point mapper: one-time schedule with an hours-range left unchanged, reviewer question open for the PO",
+      "status": "done",
+      "priority": "P3",
+      "target": "15753699",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_schedule_extend_future",
+      "category": "product",
+      "title": "PI Flow 6 future: timed-rule schedule extension workflow (EXTEND_SCHEDULE)",
+      "status": "deferred",
+      "priority": "P3",
+      "target": "",
+      "note": ""
     }
   ]
 }

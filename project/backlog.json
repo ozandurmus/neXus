@@ -16,7 +16,7 @@
       "title": "UI2 database roles: least-privilege runtime roles per...",
       "status": "in_progress",
       "priority": "P2",
-      "target": "PO_DECISION_RECORD_2026_09_13D section 3...; Step 0 on main: definer triggers, views, worker secret items (V261, 594c811e); no workload switched.",
+      "target": "",
       "note": ""
     },
     {
@@ -70,7 +70,7 @@
       "title": "Script Execution: operator scripts (.sh/.py/.jar or...",
       "status": "in_progress",
       "priority": "P1",
-      "target": "PO decision record 2026-09-22 (automation...; Slice 1 (V251, f141bb2b), slice 2 (V258, 084c89d7) and slice 3 run-end notifications (V266, 8420aaf1) on main; create-dialog mail-on-failure and cron checks 77fcb654, notifier PostgreSQL tests 3163afa7; run repository PostgreSQL proof 8de7abf8 and checklist scripts offline proof a5faa4cf (automated only); not real-env validated. Real-env checklist DRAFT (cbc1713c).",
+      "target": "",
       "note": ""
     },
     {
@@ -88,7 +88,7 @@
       "title": "Masking leak audit: compare aiview responses against the...",
       "status": "in_progress",
       "priority": "P1",
-      "target": "PO 2026-09-22 proposal (separate masked...; sweep round 10 1c19b650 and 6f2d066c, round 12 a86d476c, hygiene.csv 6b6dc81d, advisories b583cef7, zone matrix witness refusal b164c55d, V271/V273 f90a8056, ZM-01 and zone gaps 091a1d94, packet compare and topology 8de7abf8, Infoblox grid summary b911aa07; automated only",
+      "target": "",
       "note": ""
     },
     {
@@ -115,7 +115,7 @@
       "title": "aiview as a masked read-only administrator",
       "status": "in_progress",
       "priority": "P2",
-      "target": "Slice 1 on main behind UI2_AIVIEW_READONLY_ADMIN, default off (26330958).",
+      "target": "",
       "note": ""
     },
     {
@@ -303,7 +303,7 @@
       "title": "Zone matrix: freeze contract, then deliver in steps",
       "status": "in_progress",
       "priority": "P1",
-      "target": "Council 2026-11-13; bank inputs pending; step 6a builder 287515a6, step 7a 0fd6a834, step 7c negated IPv4 cells e4e2e13e, step 7d Check Point ICMP services 4fe67ab8, zone definition gaps V276 9b014152, ZM-01 report V277 b24e3910, ZM-39 heap ceiling V278 9bd3ff31, evaluator oracle b911aa07 (automated only); real-env checklist DRAFT (b855719f)",
+      "target": "",
       "note": ""
     },
     {
@@ -321,7 +321,7 @@
       "title": "ASA and FortiGate policy model for lookup and hygiene",
       "status": "in_progress",
       "priority": "P1",
-      "target": "ACI decision 2026-11-14; hygiene pins a845e91c and 77fcb654; lookup and hygiene shadow oracle and scale tests 94e11e87 (automated only); real-env checklist DRAFT d7386ead, not run",
+      "target": "",
       "note": ""
     },
     {
@@ -366,7 +366,7 @@
       "title": "Product rename: display name, DNS, certificate, CMDB only",
       "status": "planned",
       "priority": "P2",
-      "target": "Blocked: final name from the PO; R1 user-visible text and R1b env dual-read shipped (d0134f0c, 3621381c); DNS, certificate, CMDB open.",
+      "target": "",
       "note": ""
     },
     {
@@ -393,13 +393,13 @@
       "title": "Zone matrix steps 3 and later (designed, not built)",
       "status": "planned",
       "priority": "P2",
-      "target": "umbrella; superseded by the per-step items named in its note",
+      "target": "",
       "note": ""
     },
     {
       "id": "support_bundle_collection_s3_s8",
       "category": "collection",
-      "title": "Support bundle collection: S7 PO-attended pilot, S8 vendor upload, and the leftover work directory cleanup route (S1 core, S2-S5, S6 Check Point heavy items with the optional cpdata_collector run, SMS/MDS enabled with a warning, claim time HA peer / fleet cap / give-up, V238; design FROZEN 2026-11-15; ASA fallback A5-A7 not approved; cpsdc.rc has no approved poll literal)",
+      "title": "Support bundle collection: S7 PO-attended pilot, S8 vendor upload, and leftover work directory cleanup",
       "status": "planned",
       "priority": "P2",
       "target": "support-bundle",
@@ -474,7 +474,7 @@
       "title": "Verify the first ASA saved-state relations (V250 ***** mask assumption) after the nightly backup; ASA saved-state half only, MDS export half verified (PO 2026-11-23)",
       "status": "planned",
       "priority": "P1",
-      "target": "ASA saved-state half only; MDS export half verified (PO 2026-11-23); PR 1fa4e9f1",
+      "target": "",
       "note": ""
     },
     {
@@ -483,7 +483,7 @@
       "title": "Policy installation P2-P4: verify-only, manual four-eyes install, scheduled install",
       "status": "planned",
       "priority": "P2",
-      "target": "OPERATIONS_POLICY_INSTALL_CONTRACT_DRAFT_2026_11_17 (DRAFT); blocked on GI-1..GI-10 measurements and a constitutional amendment",
+      "target": "",
       "note": ""
     },
     {
@@ -492,7 +492,7 @@
       "title": "Operations: static route add and delete on firewalls",
       "status": "in_progress",
       "priority": "P2",
-      "target": "OPERATIONS_STATIC_ROUTE_CHANGE_CONTRACT_DRAFT_2026_11_17 (DRAFT after council); decision record, R0 read list and amendment pending; R0 reads, pre-checks, plan preview shipped, zero writes (V252, 4ff5206b); write carve-out ratified.",
+      "target": "",
       "note": ""
     },
     {
@@ -501,7 +501,7 @@
       "title": "Cisco ASA failover execution (controlled, mutation-gated)",
       "status": "planned",
       "priority": "P2",
-      "target": "Design draft lane started 2026-11-18; readiness on for all five pairs (PO 2026-11-17); PO answered Q3/Q4/Q6/Q7 2026-11-23 (5170995f), Q3 council next, contract still DRAFT",
+      "target": "",
       "note": ""
     },
     {
@@ -519,7 +519,7 @@
       "title": "Panorama config-log change actor: commits logged Submitted while the join needs Succeeded",
       "status": "planned",
       "priority": "P2",
-      "target": "PO_DECISION_RECORD_2026_11_12_PAN_CHANGE_ACTOR_FROM_CONFIG_LOG; trial switch on (642eb4ce); Submitted commit paired with its commit job outcome in parse scope (42ad066e); verify on real data.",
+      "target": "",
       "note": ""
     },
     {
@@ -573,7 +573,7 @@
       "title": "HA policy pairs: merge and count a pair once (follow-up to HA_POLICY_DIVERGENT)",
       "status": "planned",
       "priority": "P2",
-      "target": "After 1588f36f (read route GET /api/v2/policy/ha-pairs)",
+      "target": "",
       "note": ""
     },
     {
@@ -582,7 +582,7 @@
       "title": "Zone matrix step 4b-2: run lifecycle, triggers, routes and tabs",
       "status": "in_progress",
       "priority": "P1",
-      "target": "85a28224: lifecycle and triggers; 3252272a: stored-summary route; 6d3149e1: Overview attention row; run route 586cb710; Violations, Coverage and Evaluate tabs (8768cb55, d7149b40), zone CIDR preview (b583cef7), Coverage on-demand run trigger 4fe67ab8, evidence-report wiring b24e3910 and ZM-39 heap ceiling 9bd3ff31 on main (evidence report 6b-2 V277, heap ceiling V278); real-env measurement of the ceiling open",
+      "target": "",
       "note": ""
     },
     {
@@ -591,7 +591,7 @@
       "title": "FortiGate lookup contradicts A0-FG-18 and A0-FG-20 (disabled DEFECT tests); A0-FG-11 and A0-FG-19 not modelled",
       "status": "planned",
       "priority": "P2",
-      "target": "A0-FG-18 and A0-FG-20 fixed in b2aec1f5; A0-FG-11 and A0-FG-19 still not modelled",
+      "target": "",
       "note": ""
     },
     {
@@ -627,7 +627,7 @@
       "title": "Log detection P1 runs in shadow: review findings against real evidence before any alerting (V272)",
       "status": "planned",
       "priority": "P1",
-      "target": "842ff7cb; G980 root cause and marker list a626b1ff; Devices chips and catalog admin UI 5f03c3ea",
+      "target": "",
       "note": ""
     },
     {
@@ -688,15 +688,6 @@
       "id": "aiview_job_transcript_masked_read_decision",
       "category": "engineering",
       "title": "Job transcript for aiview: HTTP 403 stays by design; a masked transcript widens an authorization boundary and needs a PO decision",
-      "status": "planned",
-      "priority": "P3",
-      "target": "15753699",
-      "note": ""
-    },
-    {
-      "id": "policy_insights_onetime_hours_range_schedule",
-      "category": "policy",
-      "title": "Policy Insights Check Point mapper: one-time schedule with an hours-range left unchanged, reviewer question open for the PO",
       "status": "planned",
       "priority": "P3",
       "target": "15753699",
@@ -1068,6 +1059,123 @@
       "title": "SCKS relations: talk through the PO's API relation-builder script and its product integration",
       "status": "planned",
       "priority": "P3",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s01_timed_and_unused_90d_gate",
+      "category": "product",
+      "title": "PI cleanup S1: timed sub-filters, 90d unused observation gate, Report.0",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s02_merge_created_observed_fix",
+      "category": "product",
+      "title": "PI cleanup S2: S12 merge CREATED_OBSERVED passive observation fix",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s03_broad_rule_risk_ranking",
+      "category": "product",
+      "title": "PI cleanup S3: Flow 9a broad-rule risk ranking (5-port table) & POL-01",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s04_multirule_consolidation_preview",
+      "category": "product",
+      "title": "PI cleanup S4: Flow 3 k-rule consolidation preview (no cap, user merge)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s05_prechange_whatif_check",
+      "category": "product",
+      "title": "PI cleanup S5: Flow 10 read-only pre-change what-if check & POL-01",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s06_rule_ordering_recommendation",
+      "category": "product",
+      "title": "PI cleanup S6: Flow 12 vendor-doc research & rule ordering recommendation",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s07_run_ledger_unused_and_disabled",
+      "category": "product",
+      "title": "PI cleanup S7: cleanup run ledger, SHA-256 chain, Flows 1 & 7 W0 runs",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s08_timed_and_shadowed_runs",
+      "category": "product",
+      "title": "PI cleanup S8: Flow 6 expired timed & Flow 2 shadowed W0 cleanup runs",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s09_consolidation_lifecycle_b_run",
+      "category": "product",
+      "title": "PI cleanup S9: Flow 3 Lifecycle B (write, 7d disable, 7d delete) W0 run",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s10_object_unused_and_duplicate_runs",
+      "category": "product",
+      "title": "PI cleanup S10: object-scope proposals, Flows 4 & 8 W0 cascade runs",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s11_splunk_member_and_narrowing_runs",
+      "category": "product",
+      "title": "PI cleanup S11: Flow 5 Splunk member removal & Flow 9b I14 narrowing W0",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s12_vendor_script_w0_export",
+      "category": "product",
+      "title": "PI cleanup S12: vendor-doc research & human-trial W0 script export",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s13_w1_trialed_script_promotion",
+      "category": "product",
+      "title": "PI cleanup S13: W1 click+approve execution of trialed script (Part W gated)",
+      "status": "planned",
+      "priority": "P1",
       "target": "",
       "note": ""
     }

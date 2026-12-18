@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-18T05:49:05Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-18T08:11:01Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -40,6 +40,19 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-18T05:49:05Z
 - P1/planned policy_collection_gaps__asa_fgt_schedule_build
 - P1/planned policy_collection_gaps__pre12_counts
 - P1/planned policy_collection_gaps__pre12_widen_po
+- P1/planned policy_insights_cleanup__s01_timed_and_unused_90d_gate
+- P1/planned policy_insights_cleanup__s02_merge_created_observed_fix
+- P1/planned policy_insights_cleanup__s03_broad_rule_risk_ranking
+- P1/planned policy_insights_cleanup__s04_multirule_consolidation_preview
+- P1/planned policy_insights_cleanup__s05_prechange_whatif_check
+- P1/planned policy_insights_cleanup__s06_rule_ordering_recommendation
+- P1/planned policy_insights_cleanup__s07_run_ledger_unused_and_disabled
+- P1/planned policy_insights_cleanup__s08_timed_and_shadowed_runs
+- P1/planned policy_insights_cleanup__s09_consolidation_lifecycle_b_run
+- P1/planned policy_insights_cleanup__s10_object_unused_and_duplicate_runs
+- P1/planned policy_insights_cleanup__s11_splunk_member_and_narrowing_runs
+- P1/planned policy_insights_cleanup__s12_vendor_script_w0_export
+- P1/planned policy_insights_cleanup__s13_w1_trialed_script_promotion
 - P1/planned policy_insights_p3__cp_retention_read_measurement
 - P1/planned policy_insights_p3__i10_cp_caveat_ui
 - P1/planned recertification_council
@@ -118,7 +131,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-18T05:49:05Z
 - P3/planned legacy_python_separation
 - P3/planned old_export_copies_disposal
 - P3/planned opt_nexus_step_d_delete_old_copies
-- P3/planned policy_insights_onetime_hours_range_schedule
 - P3/planned preview_golden_database_rollout
 - P3/planned radware_cc_identity_and_defensepro_reads
 - P3/planned scks_relations_integration
@@ -182,6 +194,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-18T05:49:05Z
 - P3 BK-CP-STATUS-EMPTY
 - P3 cp_cphaprob_peer_observation_corroboration
 - P3 network_topology_path_analysis
+- P3 policy_insights_schedule_extend_future
 - P3 workbench_borrow_from_agent_orchestration_tools
 - P4 pan_ha_peer_ipv6_pairing
 ## Open decisions
