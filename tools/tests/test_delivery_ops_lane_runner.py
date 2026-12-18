@@ -669,6 +669,83 @@ def test_an_outside_path_never_blocks_a_claude_lane_or_changes_its_model(ops):
     assert "AGY-PATH" not in out and "(claude opus" in out
 
 
+def _wait_agy_args(ops, name):
+    args_path = ops.logs / f"q-{name}.log.args"
+    for _ in range(100):
+        if args_path.exists() and args_path.read_text().strip():
+            return args_path.read_text()
+        time.sleep(0.05)
+    return agy_started_args(ops, name)
+
+
+@pytest.mark.parametrize("path", ["/Users/someone/ops/state.txt", "/private/var/x/y", "/tmp/notes.md", "~/ops/state.txt"])
+def test_agy_only_blocks_outside_path_route_to_claude_and_keeps_engine_agy(ops, path):
+    (ops.lq / "AGY_ONLY").touch()
+    out = start_with_brief(ops, f"Read {path}, then fix.\n")
+    assert f"NOTE AGY-PATH {AGY_NAME} cites {path} -- AGY_ONLY, stays on agy" in out
+    assert "-> claude" not in out and "(claude" not in out
+    assert "(gemini-4-neon-medium," in out
+    meta = (ops.lq / "started" / f"{AGY_NAME}.meta").read_text()
+    assert "agy_model=gemini-4-neon-medium" in meta and "claude_model" not in meta
+    assert "--model gemini-4-neon-medium" in _wait_agy_args(ops, AGY_NAME)
+    assert "CLAUDE " not in (ops.logs / f"q-{AGY_NAME}.nohup").read_text()
+
+
+def test_agy_only_planner_brief_citing_outside_template_path_stays_on_agy(ops):
+    ops.git(ops.repo, "remote", "add", "origin", str(ops.repo))
+    planner_setup(ops, agy_only=True)
+    (ops.state / "refill-p1.template").write_text("# Planner\nInspect ~/ops-scripts/lane-queue and write 3 to 6 lane briefs.\n")
+    r = ops.source("lane-runner.sh", "maybe_refill")
+    assert r.returncode == 0, r.stderr
+    rn = next(ops.lq.glob("*refill-p1.brief")).stem
+    agy_env(ops)
+    started = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert started.returncode == 0, started.stderr
+    assert f"NOTE AGY-PATH {rn} cites ~/ops-scripts/lane-queue -- AGY_ONLY, stays on agy" in started.stdout
+    assert "(gemini-4-neon-medium," in started.stdout and "(claude" not in started.stdout
+    assert "--model gemini-4-neon-medium" in _wait_agy_args(ops, rn)
+
+
+def test_agy_only_keeps_ship_runner_port_and_fix_lanes_with_outside_paths_on_agy(ops):
+    ops.git(ops.repo, "remote", "add", "origin", str(ops.repo))
+    ops.git(ops.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (ops.state / "lane-common-rules.md").write_text("## Common rules\n")
+    for sub in ("failed", "reland"):
+        (ops.sq / sub).mkdir(exist_ok=True)
+    (ops.sq / "reland" / f"{LANE}.ship").write_text(f"branch=main\nname={LANE}\n")
+    queued = ops.source("ship-runner.sh", f'queue_port "{LANE}" main main reland')
+    assert queued.returncode == 0, queued.stderr
+    port_brief = next(ops.lq.glob("*-port-*.brief"))
+    port_name = port_brief.stem
+    port_brief.write_text(port_brief.read_text() + "\nDiagnostic note: /tmp/conflict-note.txt\n")
+
+    # Combine AGY_ONLY with ENGINE_CLAUDE, AGY_OFF, slot cap full (2 of 3) and primary model rate-limited.
+    (ops.lq / "AGY_ONLY").touch()
+    (ops.lq / "ENGINE_CLAUDE").touch()
+    (ops.lq / "AGY_OFF").touch()
+    (ops.lq / ".agy-limited-gemini-4-neon-medium").touch()
+    agy_env(ops, agy_running=2)
+    started = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert started.returncode == 0, started.stderr
+    assert f"NOTE AGY-PATH {port_name} cites /tmp/conflict-note.txt -- AGY_ONLY, stays on agy" in started.stdout
+    assert "(gemini-4-hydrogen-high," in started.stdout and "(claude" not in started.stdout
+    assert "--model gemini-4-hydrogen-high" in _wait_agy_args(ops, port_name)
+
+    ship_file = ops.sq / f"{LANE}.ship"
+    ship_file.write_text(f"branch=main\nname={LANE}\n")
+    failed = ops.source(
+        "ship-runner.sh",
+        f'ok=("{ship_file}"); why="unit tests did not pass (/tmp/fix-note.txt)"; fail_item "{ship_file}" "{LANE}" B99',
+    )
+    assert failed.returncode == 0, failed.stderr
+    fix_name = next(ops.lq.glob("*-fix-*.brief")).stem
+    started_fix = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert started_fix.returncode == 0, started_fix.stderr
+    assert f"NOTE AGY-PATH {fix_name} cites /tmp/fix-note.txt -- AGY_ONLY, stays on agy" in started_fix.stdout
+    assert "(gemini-4-hydrogen-high," in started_fix.stdout and "(claude" not in started_fix.stdout
+    assert "--model gemini-4-hydrogen-high" in _wait_agy_args(ops, fix_name)
+
+
 def test_p1_port_and_fix_lanes_stay_on_claude_when_claude_has_quota(ops):
     """PO 2026-11-30: product (P1), port and fix lanes run on Claude; agy only for mechanical work and reviews."""
     for name in ("20261126-1300-G5-D5-p1-product", "20261126-1300-G5-D5-port-x", "20261126-1300-G5-D5-fix-y"):
