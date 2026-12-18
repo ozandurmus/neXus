@@ -48,3 +48,31 @@ history row minus 30 days; P-4 every 2 s, at most 30 polls per page".
 - The one-time read runs only on the trial Panorama. The backfill refuses any other source before a device call.
 - The administrator names it finds are stored under the existing rules (`PAN_CHANGE_ACTOR_FROM_PANORAMA_CONFIG_LOG_2026_11_11.md`
   section 6 and PO 2026-11-12 D2/D5). The record does not widen them.
+
+## Addendum 2026-12-18: masked failure shape and one more Check Point attempt
+
+**Status: RATIFIED - PO DECISION (chat, 2026-12-18).** Recorded by the engineering lane. It amends D5 ("once") only.
+
+**Background.** The one D5 measurement ran on 2026-12-17 and completed with the stored projection
+`{"status":"UNKNOWN","outcome":"VENDOR_ERROR","elapsedMs":168,"sizeBucket":"<4KiB"}`. The management server refused the
+command, and the projection did not record why.
+
+**The Product Owner's words (verbatim, with English rendering).**
+
+| Words | English rendering |
+|---|---|
+| "ölçüm cihazda hata vermesin. Komutu tek seferlik sen terminalinde maskeli çalıştır bu şekilde parsingi yapar ona göre kod yazarsın." | "The measurement must not error on the device. Run the command one more time, masked, so that you see the parsing and write the code to it." |
+
+**Decisions.**
+
+| # | Decision |
+|---|---|
+| A1 | **One more attempt.** "Once, ever" becomes "at most two attempts in total; the second runs only when the first recorded a non-OK outcome". An OK first attempt, a first attempt whose stored outcome cannot be read, or two recorded attempts refuse the job before any session opens (`CP_RETENTION_MEASUREMENT_ALREADY_RECORDED` / `CP_RETENTION_MEASUREMENT_ATTEMPTS_USED`). |
+| A2 | **Same path.** The second attempt is the same job on the product path, with the same literal `mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties`, the same MEASUREMENT_ONLY gate row, the same SSH transport and management credential, and the same 30 s timeout. There is no retry inside the job. "Masked, in the terminal" means the masked projection is read through `GET /api/v2/diagnostics/system-log-measurements?vendor=check_point`. HOST-A is never a jump host, and no manual device session is opened (AGENTS.md diagnostic-path law). |
+| A3 | **Masked failure shape.** Every non-OK outcome also stores `failureShape`, which holds:<br>- `answerForm`: `EMPTY` / `JSON_OBJECT` / `JSON_ARRAY` / `JSON_SCALAR` / `TEXT_THEN_JSON_OBJECT` / `JSON_OBJECT_THEN_TEXT` / `NOT_JSON` / `NOT_READ`<br>- `exitStatusClass` and `lineCountBucket`<br>- the sorted safe top-level key names, and a count of the names withheld<br>- the vendor error `code`, kept only when it matches `[a-z0-9_]{1,64}` (otherwise `OTHER`, and `MISSING` when absent)<br>- for `message`, and for any non-JSON text, only a closed class (`DOMAIN`, `LOGIN`, `PERMISSION`, `SYNTAX`, `LOCKED`, `NOT_FOUND`, `TIMEOUT`, `OTHER`) and a length bucket<br>- for the `errors` / `warnings` / `blocking-errors` lists, a count and the same code/class for at most four entries.<br>A reply with a `hit-count` object also stores `hitCountTree`: key-name paths and value types only. Besides the two retention tokens and the code token, no value is ever kept. |
+| A4 | **Domain form.** The setting `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` keeps its safe pattern `[0-9A-Za-z-]{8,64}` and is placed into the command exactly as written. The `mgmt_cli` help text describes `-d` as taking the "Name, uid or IP-address" of the domain, so it does not show that the uid form is refused. Why the first attempt was refused is **UNKNOWN** until the failure shape of A3 is read. The repository's policy and discovery reads pass the domain name (from `show-domains`), and a name made only of letters, digits and hyphens, 8-64 characters long, already fits the pattern. Choosing which form to configure is an operator setting, not a code change. |
+
+**Not changed.** The command, its gate row and its frequency are unchanged, and there is no UI. The gate row's
+`safe_telemetry_fields` text (V404 and the fixture) still lists the 2026-12-16 fields only. The added `failureShape` and
+`hitCountTree` fields are authorized by this addendum. Aligning the registry text needs a reserved migration and a
+fixture change, which this lane does not make; this is reported, not silently reconciled.

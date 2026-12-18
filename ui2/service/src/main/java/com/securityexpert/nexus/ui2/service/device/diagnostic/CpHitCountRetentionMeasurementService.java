@@ -17,7 +17,7 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md D5/D6). Typed intent only: the job type and the
  * opaque device id. The domain is never sent by a client; the worker reads the one domain id from its server setting
  * {@value CpHitCountRetentionMeasurement#DOMAIN_SETTING} (empty by default, so the job is rejected before any session opens) and
- * refuses a second measurement. The controller admits it for a security_admin only (never the aiview persona). The stored
+ * refuses a measurement once two are recorded, or once one is recorded with outcome OK (PO 2026-12-18 addendum: one more attempt). The controller admits it for a security_admin only (never the aiview persona). The stored
  * projection is read through {@code GET /api/v2/diagnostics/system-log-measurements?vendor=check_point}.
  */
 @Service

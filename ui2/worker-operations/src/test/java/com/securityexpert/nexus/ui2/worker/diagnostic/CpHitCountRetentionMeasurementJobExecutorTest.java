@@ -49,7 +49,7 @@ import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 /**
  * The {@code cp_hitcount_retention_measurement} executor against a scripted exec channel: no socket, host or device contact; synthetic
  * names and addresses only (FW-TANGO-04, 192.0.2.x). It proves the domain setting is checked before any session opens, that exactly the
- * one approved literal is sent once with no retry, that a second measurement is refused, and that nothing but the projection is stored.
+ * one approved literal is sent once with no retry, that at most two attempts run (the second only after a non-OK first), and that nothing but the projection is stored.
  */
 class CpHitCountRetentionMeasurementJobExecutorTest {
     private static final String DOMAIN = "00000000-0000-4000-8000-0000000000d1";
@@ -85,7 +85,9 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
 
     static final class Measurements implements SystemLogMeasurementRepository {
         final List<String[]> rows = new ArrayList<>();
-        boolean existing;
+        /** Summaries of projections already recorded, newest first. */
+        final List<String> existing = new ArrayList<>();
+        int lastLimit;
 
         @Override public boolean record(String jobId, long epoch, String deviceId, String vendor, String source, String summary) {
             rows.add(new String[] {vendor, source, summary});
@@ -93,8 +95,13 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
         }
 
         @Override public List<Measurement> list(Optional<String> d, Optional<String> v, Optional<String> s, int limit) {
-            return existing ? List.of(new Measurement("m1", "device-1", "check_point", CpHitCountRetentionMeasurement.SOURCE, Instant.now(), "{}", "job-0"))
-                    : List.of();
+            lastLimit = limit;
+            List<Measurement> out = new ArrayList<>();
+            for (int i = 0; i < existing.size() && i < limit; i++) {
+                out.add(new Measurement("m" + i, "device-1", "check_point", CpHitCountRetentionMeasurement.SOURCE, Instant.now(),
+                        existing.get(i), "job-" + i));
+            }
+            return out;
         }
     }
 
@@ -182,13 +189,55 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     }
 
     @Test
-    void aSecondMeasurementIsRefusedBeforeAnySessionOpens() {
+    void aSecondMeasurementAfterAnOkFirstIsRefusedBeforeAnySessionOpens() {
+        for (String first : List.of("{\"status\":\"MEASURED\",\"outcome\":\"OK\"}", "{}", "not json", "{\"outcome\":\"SOMETHING_ELSE\"}",
+                "{\"outcome\":7}")) {
+            Harness h = new Harness();
+            h.measurements.existing.add(first);
+            h.run(DOMAIN);
+            assertEquals(0, h.channel.connects, first);
+            assertEquals("REJECTED", h.finalState);
+            assertEquals("CP_RETENTION_MEASUREMENT_ALREADY_RECORDED", h.finalReason, "an OK or unreadable first attempt is final: " + first);
+        }
+    }
+
+    @Test
+    void oneMoreAttemptIsAllowedAfterANonOkFirstAndRecordsItsOwnProjection() {
         Harness h = new Harness();
-        h.measurements.existing = true;
+        h.measurements.existing.add("{\"status\":\"UNKNOWN\",\"outcome\":\"VENDOR_ERROR\",\"elapsedMs\":168,\"sizeBucket\":\"<4KiB\"}");
+        h.run(DOMAIN);
+        assertEquals(CpHitCountRetentionMeasurement.MAX_ATTEMPTS, h.measurements.lastLimit);
+        assertEquals(List.of(LITERAL), h.channel.commands, "the same literal, once, no retry");
+        assertEquals("COMPLETED", h.finalState);
+        assertEquals(1, h.measurements.rows.size());
+        assertTrue(h.measurements.rows.get(0)[2].contains("\"outcome\":\"OK\""));
+    }
+
+    @Test
+    void aThirdAttemptIsNeverAllowed() {
+        Harness h = new Harness();
+        h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
+        h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
         h.run(DOMAIN);
         assertEquals(0, h.channel.connects);
         assertEquals("REJECTED", h.finalState);
-        assertEquals("CP_RETENTION_MEASUREMENT_ALREADY_RECORDED", h.finalReason);
+        assertEquals("CP_RETENTION_MEASUREMENT_ATTEMPTS_USED", h.finalReason);
+    }
+
+    @Test
+    void aSecondAttemptThatIsRefusedAgainStoresTheMaskedFailureShapeOnly() {
+        Harness h = new Harness();
+        h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
+        h.channel.answer = command -> new ExecResult.Completed("{\"code\": \"generic_err_invalid_parameter\", \"message\": "
+                + "\"Domain " + DOMAIN + " of FW-TANGO-04 at 192.0.2.77 CANARY-VALUE-02 was not found\"}", 1);
+        h.run(DOMAIN);
+        String row = h.measurements.rows.get(0)[2];
+        assertTrue(row.contains("\"code\":\"generic_err_invalid_parameter\""), row);
+        assertTrue(row.contains("\"messageClass\":\"DOMAIN\""), row);
+        assertTrue(row.contains("\"exitStatusClass\":\"ONE\""), row);
+        for (String canary : List.of("CANARY-VALUE-02", "FW-TANGO-04", "192.0.2.77", DOMAIN, "not found")) {
+            assertFalse(row.contains(canary), "the stored failure shape holds no message text: " + canary);
+        }
     }
 
     @Test
