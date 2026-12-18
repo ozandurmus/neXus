@@ -848,7 +848,21 @@
     "policy_change_investigation__s1d_installation_context": "java_feature",
     "policy_change_investigation__f4_vendor_token_attribution": "java_feature",
     "module_independence_phase2_steps_5_to_11": "java_feature",
-    "scks_relations_integration": "java_feature"
+    "scks_relations_integration": "java_feature",
+    "policy_insights_cleanup__s01_timed_and_unused_90d_gate": "java_feature",
+    "policy_insights_cleanup__s02_merge_created_observed_fix": "java_feature",
+    "policy_insights_cleanup__s03_broad_rule_risk_ranking": "java_feature",
+    "policy_insights_cleanup__s04_multirule_consolidation_preview": "java_feature",
+    "policy_insights_cleanup__s05_prechange_whatif_check": "java_feature",
+    "policy_insights_cleanup__s06_rule_ordering_recommendation": "java_feature",
+    "policy_insights_cleanup__s07_run_ledger_unused_and_disabled": "java_feature",
+    "policy_insights_cleanup__s08_timed_and_shadowed_runs": "java_feature",
+    "policy_insights_cleanup__s09_consolidation_lifecycle_b_run": "java_feature",
+    "policy_insights_cleanup__s10_object_unused_and_duplicate_runs": "java_feature",
+    "policy_insights_cleanup__s11_splunk_member_and_narrowing_runs": "java_feature",
+    "policy_insights_cleanup__s12_vendor_script_w0_export": "java_feature",
+    "policy_insights_cleanup__s13_w1_trialed_script_promotion": "java_feature",
+    "policy_insights_schedule_extend_future": "java_feature"
   },
   "converted_lessons": [
     {

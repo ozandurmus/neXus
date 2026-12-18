@@ -19,3 +19,5 @@ Target (full): PO_DECISION_RECORD_2026_09_13D section 3 DATA-OWNERSHIP; UI2_0_C1
 Step 0 shipped 594c811e (V261): SECURITY DEFINER triggers, views, worker secret items. No workload switched.
 
 Design frozen 2026-12-09 (PO approved); next = step 6: create the eleven NOLOGIN roles live with PO approval.
+
+2026-12-18 (target pointer cleanup for GOV.ORCH.9 budget; full earlier target string preserved verbatim): PO_DECISION_RECORD_2026_09_13D section 3...; Step 0 on main: definer triggers, views, worker secret items (V261, 594c811e); no workload switched.
