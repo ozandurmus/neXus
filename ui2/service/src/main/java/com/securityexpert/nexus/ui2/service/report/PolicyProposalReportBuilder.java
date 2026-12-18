@@ -419,7 +419,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         List<String> notes = new ArrayList<>();
         notes.add(proposalMode
                 ? "Items are listed in step order. Hash prefixes are the first 12 characters of the rule version the operator saw."
-                : "Findings are listed in the Insights list order. No option, effect or rule version is pinned in a queue snapshot.");
+                : "Findings are listed in the Insights list order; broad rules (I6) come first in risk order (Zone Matrix, Any cells, the five high-risk services, hits). No option, effect or rule version is pinned in a queue snapshot.");
         if (total > rows.size()) notes.add("+" + (total - rows.size()) + " more not listed.");
         return new Section("change_board", "Ordered change-board table", List.of(), List.of(), List.of(table), notes);
     }
@@ -621,7 +621,25 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         for (String key : List.of("reorderResult", "mergeResult")) {
             if (c.get(key) instanceof String s && s.matches("[A-Z_0-9]{1,40}")) parts.add(s);
         }
+        if (c.get("broadRisk") instanceof Map<?, ?> risk) parts.add(broadRiskText(risk));
         return parts.isEmpty() ? "" : " [" + String.join("; ", parts) + "]";
+    }
+
+    /**
+     * Flow 9a: the risk rank of a broad rule as one sentence of closed words: the rank among the package's ranked broad rules, the points
+     * (a closed table, never a percentage), the reasons in the table's order and what the Zone Matrix evidence was.
+     */
+    private static String broadRiskText(Map<?, ?> risk) {
+        StringBuilder out = new StringBuilder("risk rank ").append(numberText(risk.get("rank"))).append(" of ").append(numberText(risk.get("of")))
+                .append(", ").append(numberText(risk.get("points"))).append(" points");
+        if (risk.get("reasons") instanceof List<?> reasons && !reasons.isEmpty()) {
+            List<String> words = new ArrayList<>();
+            for (Object reason : reasons) if (reason instanceof Map<?, ?> m && m.get("word") instanceof String w) words.add(w);
+            out.append(": ").append(String.join(", ", words));
+        }
+        out.append("; Zone Matrix ").append(risk.get("zoneMatrixState") instanceof String z ? z : UNKNOWN);
+        if (risk.get("zoneMatrixRunAt") instanceof String at) out.append(" (run ").append(at).append(")");
+        return out.toString();
     }
 
     // ---- facts of the stored snapshot -----------------------------------------------------------------------

@@ -62,6 +62,7 @@ public final class PolicyPrivacy {
         if (key.equals("vendors")) return maskGatewayCoverage(value, names);
         if (key.equals("recertificationBadge")) return maskRecertificationBadge(value, names, ips);
         if (key.equals("mergeObservation")) return maskMergeObservation(value, names);
+        if (key.equals("broadRisk")) return maskBroadRisk(value);
         if (key.equals("crossedProof")) return value instanceof List<?> proofs ? maskCrossedProof(proofs, names) : List.of();
         if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
@@ -742,6 +743,38 @@ public final class PolicyPrivacy {
      * Fail-closed AIView projection of an S12 {@code mergeObservation} map: only closed observation words, opaque rule ids,
      * rule numbers and masked/uuid rule keys survive; any unknown field or free-text value is dropped or collapsed to {@code UNKNOWN}.
      */
+    /**
+     * Fail-closed AIView projection of a Broad-rule risk ranking ({@link PolicyBroadRisk}, Flow 9a): ranks and points as numbers, closed
+     * reason codes with their fixed words (a word that is not one of the table's own reads as the code alone), closed state words and
+     * ISO times. No name, address or object text is in the ranking to begin with; this keeps it that way.
+     */
+    private static Object maskBroadRisk(Object value) {
+        if (!(value instanceof Map<?, ?> raw)) return Map.of();
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String number : List.of("rank", "of", "points", "zoneMatrixVersion")) out.put(number, raw.get(number) instanceof Number n ? n.intValue() : null);
+        List<Map<String, Object>> reasons = new ArrayList<>();
+        if (raw.get("reasons") instanceof List<?> list) for (Object entry : list) {
+            if (!(entry instanceof Map<?, ?> m) || !(m.get("code") instanceof String code) || !PolicyBroadRisk.REASON_CODES.contains(code)) continue;
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("code", code);
+            Object word = m.get("word");
+            boolean fixed = word instanceof String w && PolicyBroadRisk.REASON_WORDS.contains(w);
+            r.put("word", fixed ? word : code);
+            r.put("points", m.get("points") instanceof Number n ? n.intValue() : 0);
+            reasons.add(r);
+        }
+        out.put("reasons", reasons);
+        out.put("zoneMatrixState", raw.get("zoneMatrixState") instanceof String s && PolicyBroadRisk.ZM_STATES.contains(s) ? s : PolicyBroadRisk.ZM_UNREADABLE);
+        out.put("zoneMatrixRuleState", raw.get("zoneMatrixRuleState") instanceof String s && PolicyBroadRisk.RULE_ZM_STATES.contains(s) ? s : PolicyBroadRisk.RULE_NOT_ASSESSED);
+        out.put("serviceState", raw.get("serviceState") instanceof String s && PolicyBroadRisk.SERVICE_STATES.contains(s) ? s : PolicyBroadRisk.SERVICE_NOT_READABLE);
+        for (String time : List.of("zoneMatrixRunAt", "zoneMatrixSnapshotAt")) {
+            String shown = null;
+            if (raw.get(time) instanceof String text) { try { shown = java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { shown = null; } }
+            out.put(time, shown);
+        }
+        return out;
+    }
+
     private static Object maskMergeObservation(Object value, TopologyNamePseudonymizer names) {
         if (!(value instanceof Map<?, ?> raw)) return Map.of();
         Map<String, Object> out = new LinkedHashMap<>();

@@ -167,6 +167,23 @@ public final class PolicyQueryService {
         this.counterSamples = samples;
     }
 
+    /**
+     * The stored Zone Matrix runs the Broad queue's risk ranking reads (Policy Insights cleanup step 3, Flow 9a): read only, the newest
+     * COMPLETE run of the package. Absent in unit tests that set none: the ranking then says {@code NO_RUN}, never a verdict.
+     */
+    private volatile PolicyBroadRisk.ZoneEvidenceSource zoneEvidence = snapshot -> PolicyBroadRisk.ZoneEvidence.of(PolicyBroadRisk.ZM_NO_RUN);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setZoneMatrixRuns(com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository runs) {
+        this.zoneEvidence = runs == null ? snapshot -> PolicyBroadRisk.ZoneEvidence.of(PolicyBroadRisk.ZM_NO_RUN) : PolicyBroadRisk.over(runs);
+    }
+
+    /** Test seam for the Zone Matrix evidence of the Broad ranking. */
+    PolicyQueryService useZoneEvidence(PolicyBroadRisk.ZoneEvidenceSource source) {
+        this.zoneEvidence = Objects.requireNonNull(source);
+        return this;
+    }
+
     /** Test seam for {@link #setCounterSamples}. */
     public PolicyQueryService useCounterSamples(PolicyInsightCounterSamples samples) {
         setCounterSamples(samples);
@@ -1372,8 +1389,9 @@ public final class PolicyQueryService {
                 : bridge.badgesForSnapshot(snapshot);
         Map<String, String> ruleKeysById = recertBadges.isEmpty() ? Map.of() : ruleKeysById(snapshot);
         body.put("recertification", bridge.seamView());
+        var ranking = broadRanking(snapshot, report);
         body.put("insights", rows.stream().skip((long) page * 200).limit(200)
-                .map(i -> insightRow(i, bridge, recertBadges, ruleKeysById)).toList());
+                .map(i -> withBroadRisk(insightRow(i, bridge, recertBadges, ruleKeysById), ranking)).toList());
         return new PolicyResponse(body);
     }
     /** The cap of the insight rows one POL-01 report lists; the rest is counted ({@code total}), never listed. */
@@ -1400,7 +1418,16 @@ public final class PolicyQueryService {
         body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
         body.put("counts", map(report.counts()));
         body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
-        body.put("insights", rows.stream().limit(Math.max(0, cap)).map(this::insightRow).toList());
+        // Flow 9a: the broad rules of a queue report list in risk order (rank 1 first), the other findings after them in list order.
+        var ranking = broadRanking(snapshot, report);
+        var ordered = rows;
+        if (ranking.rankedRules() > 0) {
+            var ranked = rows.stream().filter(i -> ranking.byInsight().containsKey(i.id()))
+                .sorted(Comparator.comparingInt(i -> ranking.byInsight().get(i.id()).rank())).toList();
+            var rest = rows.stream().filter(i -> !ranking.byInsight().containsKey(i.id())).toList();
+            ordered = new ArrayList<>(ranked); ordered.addAll(rest);
+        }
+        body.put("insights", ordered.stream().limit(Math.max(0, cap)).map(i -> withBroadRisk(insightRow(i), ranking)).toList());
         return body;
     }
     /** The screen route's projection of a report facts or proposal body for a masked view (the aiview projection). */
@@ -1441,7 +1468,7 @@ public final class PolicyQueryService {
                 ? Map.of()
                 : bridge.badgesForSnapshot(snapshot);
         Map<String, String> ruleKeysById = recertBadges.isEmpty() ? Map.of() : ruleKeysById(snapshot);
-        body.put("insight", insightRow(insight, bridge, recertBadges, ruleKeysById)); body.put("rules", rules); body.put("objects", objects);
+        body.put("insight", withBroadRisk(insightRow(insight, bridge, recertBadges, ruleKeysById), broadRanking(snapshot, report))); body.put("rules", rules); body.put("objects", objects);
         // The comparison view names the objects in each rule's cells; the same projection the rule detail carries.
         body.put("ruleObjects", referencedObjects(snapshot, involved));
         body.put("days", days); body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
@@ -1746,6 +1773,31 @@ public final class PolicyQueryService {
         row.put("raiseTo", Map.of("evidenceGrade", n.raiseGrade(), "insightNeeds", n.needs()));
         return row;
     }
+    /**
+     * The I6 ranking of one report (Flow 9a): empty when the package has no PROVEN I6 rule. A failure of the stored Zone Matrix evidence only
+     * turns its reasons off (the ranking then carries {@code UNREADABLE}); it never fails the page.
+     */
+    private PolicyBroadRisk.Ranking broadRanking(PolicySnapshot snapshot, PolicyInsights.Report report) {
+        boolean any = report.insights().stream().anyMatch(i -> "I6".equals(i.type()));
+        if (!any) return new PolicyBroadRisk.Ranking(Map.of(), PolicyBroadRisk.ZoneEvidence.of(PolicyBroadRisk.ZM_NO_RUN), 0);
+        PolicyBroadRisk.ZoneEvidence zone;
+        try { zone = zoneEvidence.latest(snapshot); }
+        catch (RuntimeException unreadable) { zone = PolicyBroadRisk.ZoneEvidence.of(PolicyBroadRisk.ZM_UNREADABLE); }
+        return PolicyBroadRisk.rank(snapshot, report.insights(), zone);
+    }
+
+    /** The row with the ranking of its I6 rule in its counter ({@code broadRisk}); every other row unchanged. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> withBroadRisk(Map<String, Object> row, PolicyBroadRisk.Ranking ranking) {
+        var ranked = ranking.byInsight().get(String.valueOf(row.get("insightId")));
+        if (ranked == null || !(row.get("counter") instanceof Map<?, ?> counter)) return row;
+        Map<String, Object> withRisk = new LinkedHashMap<>((Map<String, Object>) counter);
+        withRisk.put("broadRisk", PolicyBroadRisk.view(ranked, ranking));
+        Map<String, Object> out = new LinkedHashMap<>(row);
+        out.put("counter", Collections.unmodifiableMap(withRisk));
+        return out;
+    }
+
     private Map<String, Object> insightRow(PolicyInsights.Insight i) {
         return insightRow(i, PolicyRecertificationBridge.UNWIRED, Map.of(), Map.of());
     }
