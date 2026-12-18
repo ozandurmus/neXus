@@ -459,4 +459,349 @@ class PolicyProposalObservationTest {
         assertEquals("/m/policy/recertification?from=policy&campaignType=CLEANUP&policy=pol-proposal-01&rule=rule-2&queue=disabled",
                 PolicyRecertificationBridge.cleanupCampaignHref("pol-proposal-01", "rule-2", "disabled"));
     }
+
+    @Test
+    void s12MergeObservesCreatedObservedAndDisableObservedOnCheckPointAndPaloAlto() {
+        Map<String, PolicyObject> cpObjects = new LinkedHashMap<>(PolicyProposalFixtures.objects("192.0.2.10"));
+        cpObjects.put("svc-http", new PolicyObject("svc-http", "OBJ-SVC-8081", "service-tcp", List.of(),
+                List.of("protocol: tcp", "port: 8081"), "RESOLVED"));
+        Rule anchorTop = new Rule("rule-1", "00000000-0000-4000-8000-000000000001", 1, "RULE-ANCHOR-01", true,
+                new Cell(List.of("any"), false), new Cell(List.of("net-a"), false), new Cell(List.of("svc-https"), false),
+                new Cell(List.of(), false), "Drop", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        Rule oldDisabled = new Rule("rule-2", "00000000-0000-4000-8000-000000000002", 2, "RULE-DISABLED-02", false,
+                new Cell(List.of("host-a"), false), new Cell(List.of("net-a"), false), new Cell(List.of("svc-https"), false),
+                new Cell(List.of(), false), "Drop", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        Rule memberTop = new Rule("rule-10", "00000000-0000-4000-8000-000000000010", 3, "RULE-MERGE-A", true,
+                new Cell(List.of("host-a"), false), new Cell(List.of("net-a"), false), new Cell(List.of("svc-http"), false),
+                new Cell(List.of(), false), "Accept", "Log", "CHG-1010", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        Rule memberSecond = new Rule("rule-11", "00000000-0000-4000-8000-000000000011", 4, "RULE-MERGE-B", true,
+                new Cell(List.of("host-a"), false), new Cell(List.of("net-a"), false), new Cell(List.of("svc-https"), false),
+                new Cell(List.of(), false), "Accept", "Log", "CHG-1011", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+
+        stored.set(new PolicySnapshot(
+                metaAt(PolicyProposalFixtures.COLLECTED_AT),
+                List.of(new Section("sec-1", "Access Layer", "CP access layer", null,
+                        List.of(anchorTop, oldDisabled, memberTop, memberSecond))),
+                cpObjects));
+
+        // Submit with lower member as ruleId and top-most member as targetRuleId (MERGE_SURV:TARGET orientation).
+        Map<String, Object> cpMergeItem = PolicyProposalFixtures.item(
+                "rule-11", "reorder", "I5", "PROVEN", "MERGE_RULES", "NO_BEHAVIOUR_CHANGE", "rule-10", null);
+        cpMergeItem.put("differingCell", "service");
+        Map<String, Object> cpBody = PolicyProposalFixtures.body();
+        cpBody.put("packageEquivalence", "EQUIVALENT");
+        cpBody.put("items", List.of(cpMergeItem));
+        String cpProposalId = (String) service.proposeAndApprove(ADMIN, PolicyProposalFixtures.POLICY_ID, cpBody).body().get("proposalId");
+
+        // T1 (Stage 1 partial): new merged rule created directly above top-most member (ignoring disabled rule-2 between them),
+        // while both member rules remain enabled below it.
+        Rule createdMerged = new Rule("rule-99", "00000000-0000-4000-8000-000000000099", 2, "RULE-MERGE-A RULE-MERGE-B", true,
+                new Cell(List.of("host-a"), false), new Cell(List.of("net-a"), false),
+                new Cell(List.of("svc-https", "svc-http"), false), new Cell(List.of(), false),
+                "Accept", "Log", "CHG-1010 CHG-1011",
+                Map.of("layer-name", List.of("LAYER-ACCESS-01"),
+                        "last-modified", List.of(T1),
+                        "last-modifier", List.of("USR-BRAVO-01")));
+        Rule oldDisabledShifted = new Rule("rule-2", "00000000-0000-4000-8000-000000000002", 3, "RULE-DISABLED-02", false,
+                oldDisabled.source(), oldDisabled.destination(), oldDisabled.service(), oldDisabled.application(),
+                oldDisabled.action(), oldDisabled.log(), oldDisabled.comment(), oldDisabled.extras());
+        Rule memberTopEnabled = new Rule("rule-10", "00000000-0000-4000-8000-000000000010", 4, "RULE-MERGE-A", true,
+                memberTop.source(), memberTop.destination(), memberTop.service(), memberTop.application(),
+                memberTop.action(), memberTop.log(), memberTop.comment(), memberTop.extras());
+        Rule memberSecondEnabled = new Rule("rule-11", "00000000-0000-4000-8000-000000000011", 5, "RULE-MERGE-B", true,
+                memberSecond.source(), memberSecond.destination(), memberSecond.service(), memberSecond.application(),
+                memberSecond.action(), memberSecond.log(), memberSecond.comment(), memberSecond.extras());
+
+        stored.set(new PolicySnapshot(
+                metaAt(T1),
+                List.of(new Section("sec-1-shifted", "Access Layer", "CP access layer", null,
+                        List.of(anchorTop, createdMerged, oldDisabledShifted, memberTopEnabled, memberSecondEnabled))),
+                cpObjects));
+        assertEquals(1, service.observeCompletedCollections());
+        Map<String, Object> stageOneView = service.get(cpProposalId).body();
+        assertEquals("OBSERVED_PARTIAL", stageOneView.get("observationState"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> stageOneMergeObs = (Map<String, Object>) items(stageOneView).get(0).get("mergeObservation");
+        assertNotNull(stageOneMergeObs);
+        assertEquals("CREATED_OBSERVED", stageOneMergeObs.get("newRuleObservation"));
+        assertEquals("uuid:00000000-0000-4000-8000-000000000099", stageOneMergeObs.get("createdRuleKey"));
+        assertEquals(2, stageOneMergeObs.get("createdRuleNumber"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> stageOneMembers = (List<Map<String, Object>>) stageOneMergeObs.get("memberObservations");
+        assertEquals(List.of("PENDING", "PENDING"), stageOneMembers.stream().map(m -> m.get("memberObservation")).toList());
+
+        // T2 (Full S12 applied): both member rules disabled below the newly created rule -> CREATED_OBSERVED + DISABLE_OBSERVED!
+        Rule memberTopDisabled = new Rule("rule-10", "00000000-0000-4000-8000-000000000010", 4, "RULE-MERGE-A", false,
+                memberTop.source(), memberTop.destination(), memberTop.service(), memberTop.application(),
+                memberTop.action(), memberTop.log(), memberTop.comment(), memberTop.extras());
+        Rule memberSecondDisabled = new Rule("rule-11", "00000000-0000-4000-8000-000000000011", 5, "RULE-MERGE-B", false,
+                memberSecond.source(), memberSecond.destination(), memberSecond.service(), memberSecond.application(),
+                memberSecond.action(), memberSecond.log(), memberSecond.comment(), memberSecond.extras());
+
+        stored.set(new PolicySnapshot(
+                metaAt(T2),
+                List.of(new Section("sec-1-shifted", "Access Layer", "CP access layer", null,
+                        List.of(anchorTop, createdMerged, oldDisabledShifted, memberTopDisabled, memberSecondDisabled))),
+                cpObjects));
+        assertEquals(1, service.observeCompletedCollections());
+        Map<String, Object> cpDone = service.get(cpProposalId).body();
+        assertEquals("OBSERVED_COMPLETE", cpDone.get("observationState"));
+        Map<String, Object> cpItem = items(cpDone).get(0);
+        assertEquals("MERGE_OBSERVED", cpItem.get("itemObservation"));
+        assertEquals(T2, cpItem.get("observedAt"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> cpShape = (Map<String, Object>) cpItem.get("mergeShape");
+        assertEquals("PROPOSED", cpShape.get("shapeStatus"), "approved merge shape stays PROPOSED after members are disabled");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> cpMergeObs = (Map<String, Object>) cpItem.get("mergeObservation");
+        assertEquals("CREATED_OBSERVED", cpMergeObs.get("newRuleObservation"));
+        assertEquals("uuid:00000000-0000-4000-8000-000000000099", cpMergeObs.get("createdRuleKey"));
+        assertEquals("rule-99", cpMergeObs.get("createdRuleId"));
+        assertNull(cpMergeObs.get("driftReason"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> cpMembers = (List<Map<String, Object>>) cpMergeObs.get("memberObservations");
+        assertEquals("uuid:00000000-0000-4000-8000-000000000010", cpMembers.get(0).get("ruleKey"));
+        assertEquals("DISABLE_OBSERVED", cpMembers.get(0).get("memberObservation"));
+        assertEquals("uuid:00000000-0000-4000-8000-000000000011", cpMembers.get(1).get("ruleKey"));
+        assertEquals("DISABLE_OBSERVED", cpMembers.get(1).get("memberObservation"));
+
+        // Palo Alto (PAN) device group + Pre rules phase with profile-setting/group and zones:
+        String panPolicyId = "pol-pan-s12-01";
+        AtomicReference<PolicySnapshot> panStored = new AtomicReference<>();
+        PolicyProposalService panService = new PolicyProposalService(
+                new InMemoryPolicyProposalRepository(),
+                id -> panPolicyId.equals(id) ? Optional.ofNullable(panStored.get()) : Optional.empty(),
+                Clock.fixed(T_APPROVE, ZoneOffset.UTC));
+        Map<String, PolicyObject> panObjects = new LinkedHashMap<>();
+        panObjects.put("addr-1", new PolicyObject("addr-1", "OBJ-DST-01", "address", List.of(), List.of("ip-netmask: 198.51.100.10/32"), "RESOLVED"));
+        panObjects.put("addr-2", new PolicyObject("addr-2", "OBJ-DST-02", "address", List.of(), List.of("ip-netmask: 198.51.100.11/32"), "RESOLVED"));
+        panObjects.put("src-1", new PolicyObject("src-1", "OBJ-SRC-01", "address", List.of(), List.of("ip-netmask: 192.0.2.20/32"), "RESOLVED"));
+        panObjects.put("svc-443", new PolicyObject("svc-443", "OBJ-SVC-443", "service", List.of(), List.of("protocol/tcp/port: 443"), "RESOLVED"));
+        Map<String, List<String>> panExtras = Map.of(
+                "from", List.of("ZONE-TRUST"),
+                "to", List.of("ZONE-DMZ"),
+                "profile-setting/group", List.of("PROF-STRICT-01"),
+                "description", List.of("CHG-2001"));
+        Rule panA = new Rule("pan-r1", "10000000-0000-4000-8000-000000000001", 1, "PAN-RULE-A", true,
+                new Cell(List.of("src-1"), false), new Cell(List.of("addr-1"), false),
+                new Cell(List.of("svc-443"), false), new Cell(List.of(), false),
+                "allow", "start=no, end=yes", "", panExtras);
+        Rule panB = new Rule("pan-r2", "10000000-0000-4000-8000-000000000002", 2, "PAN-RULE-B", true,
+                new Cell(List.of("src-1"), false), new Cell(List.of("addr-2"), false),
+                new Cell(List.of("svc-443"), false), new Cell(List.of(), false),
+                "allow", "start=no, end=yes", "", panExtras);
+        Metadata panMeta0 = new Metadata(panPolicyId, "pan-src-01", "PAN-MGR-01", "PAN", "dg-01", "DG-ALPHA-01",
+                "DG-ALPHA-01", PolicyProposalFixtures.COLLECTED_AT, null, List.of());
+        panStored.set(new PolicySnapshot(panMeta0, List.of(new Section("dg-01:pre", "Pre rules", "DG-ALPHA-01", null, List.of(panA, panB))), panObjects));
+
+        Map<String, Object> panMergeItem = PolicyProposalFixtures.item(
+                "pan-r1", "reorder", "I5", "PROVEN", "MERGE_RULES", "NO_BEHAVIOUR_CHANGE", "pan-r2", null);
+        panMergeItem.put("differingCell", "destination");
+        Map<String, Object> panBody = PolicyProposalFixtures.body();
+        panBody.put("packageEquivalence", "EQUIVALENT");
+        panBody.put("items", List.of(panMergeItem));
+        String panProposalId = (String) panService.proposeAndApprove(ADMIN, panPolicyId, panBody).body().get("proposalId");
+
+        Map<String, List<String>> panMergedExtras = new LinkedHashMap<>(panExtras);
+        panMergedExtras.put("description", List.of("CHG-2001 CHG-2001"));
+        Rule panCreated = new Rule("pan-r99", "10000000-0000-4000-8000-000000000099", 1, "PAN-RULE-A PAN-RULE-B", true,
+                new Cell(List.of("src-1"), false), new Cell(List.of("addr-1", "addr-2"), false),
+                new Cell(List.of("svc-443"), false), new Cell(List.of(), false),
+                "allow", "start=no, end=yes", "", panMergedExtras);
+        Rule panADisabled = new Rule("pan-r1", panA.uuid(), 2, panA.name(), false, panA.source(), panA.destination(),
+                panA.service(), panA.application(), panA.action(), panA.log(), panA.comment(), panA.extras());
+        Rule panBDisabled = new Rule("pan-r2", panB.uuid(), 3, panB.name(), false, panB.source(), panB.destination(),
+                panB.service(), panB.application(), panB.action(), panB.log(), panB.comment(), panB.extras());
+        Metadata panMeta1 = new Metadata(panPolicyId, "pan-src-01", "PAN-MGR-01", "PAN", "dg-01", "DG-ALPHA-01",
+                "DG-ALPHA-01", T1, null, List.of());
+
+        // Incomplete PAN snapshot never concludes observation:
+        panStored.set(new PolicySnapshot(panMeta1,
+                List.of(new Section("dg-01:pre", "Pre rules", "DG-ALPHA-01", null, List.of(panCreated, panADisabled, panBDisabled))),
+                panObjects,
+                List.of(new CollectionFailure("dg-01", "TIMEOUT"))));
+        assertEquals(0, panService.observeCompletedCollections());
+
+        // Complete PAN snapshot observes CREATED_OBSERVED + DISABLE_OBSERVED:
+        panStored.set(new PolicySnapshot(panMeta1,
+                List.of(new Section("dg-01:pre", "Pre rules", "DG-ALPHA-01", null, List.of(panCreated, panADisabled, panBDisabled))),
+                panObjects));
+        assertEquals(1, panService.observeCompletedCollections());
+        Map<String, Object> panDone = panService.get(panProposalId).body();
+        assertEquals("OBSERVED_COMPLETE", panDone.get("observationState"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> panObs = (Map<String, Object>) items(panDone).get(0).get("mergeObservation");
+        assertEquals("CREATED_OBSERVED", panObs.get("newRuleObservation"));
+        assertEquals("uuid:10000000-0000-4000-8000-000000000099", panObs.get("createdRuleKey"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> panMembers = (List<Map<String, Object>>) panObs.get("memberObservations");
+        assertEquals(List.of("DISABLE_OBSERVED", "DISABLE_OBSERVED"),
+                panMembers.stream().map(m -> m.get("memberObservation")).toList());
+    }
+
+    @Test
+    void s12MergeFailsClosedOnAmbiguousPositionCellSettingAndHijackedPreExistingRule() {
+        Map<String, PolicyObject> objects = new LinkedHashMap<>(PolicyProposalFixtures.objects("192.0.2.10"));
+        objects.put("host-b", new PolicyObject("host-b", "OBJ-HOST-02", "host", List.of(), List.of("ipv4-address: 192.0.2.11"), "RESOLVED"));
+        objects.put("grp-ab", new PolicyObject("grp-ab", "GRP-HOSTS-AB", "group", List.of("host-a", "host-b"), List.of(), "RESOLVED"));
+
+        Rule rExisting = new Rule("rule-1", "00000000-0000-4000-8000-000000000001", 1, "RULE-ANCHOR-01", true,
+                new Cell(List.of("net-a"), false), new Cell(List.of("net-a"), false), new Cell(List.of("svc-https"), false),
+                new Cell(List.of(), false), "Drop", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        Rule top = new Rule("rule-10", "00000000-0000-4000-8000-000000000010", 2, "RULE-MERGE-A", true,
+                new Cell(List.of("host-a"), false), new Cell(List.of("net-a"), false), new Cell(List.of("svc-https"), false),
+                new Cell(List.of(), false), "Accept", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        Rule second = new Rule("rule-11", "00000000-0000-4000-8000-000000000011", 3, "RULE-MERGE-B", true,
+                new Cell(List.of("host-b"), false), new Cell(List.of("net-a"), false), new Cell(List.of("svc-https"), false),
+                new Cell(List.of(), false), "Accept", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        Rule tailExisting = new Rule("rule-20", "00000000-0000-4000-8000-000000000020", 4, "RULE-TAIL-20", true,
+                new Cell(List.of("any"), false), new Cell(List.of("any"), false), new Cell(List.of("svc-https"), false),
+                new Cell(List.of(), false), "Drop", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+
+        PolicySnapshot s0 = new PolicySnapshot(
+                metaAt(PolicyProposalFixtures.COLLECTED_AT),
+                List.of(
+                        new Section("sec-1", "Section Alpha", "CP access layer", null, List.of(rExisting, top, second, tailExisting)),
+                        new Section("sec-2", "Section Bravo", "CP access layer", null, List.of())),
+                objects);
+
+        Map<String, Object> mergeItem = PolicyProposalFixtures.item(
+                "rule-10", "reorder", "I5", "PROVEN", "MERGE_RULES", "NO_BEHAVIOUR_CHANGE", "rule-11", null);
+        mergeItem.put("differingCell", "source");
+        Map<String, Object> body = PolicyProposalFixtures.body();
+        body.put("packageEquivalence", "EQUIVALENT");
+        body.put("items", List.of(mergeItem));
+
+        Rule topDisabled = new Rule("rule-10", top.uuid(), 3, top.name(), false, top.source(), top.destination(),
+                top.service(), top.application(), top.action(), top.log(), top.comment(), top.extras());
+        Rule secondDisabled = new Rule("rule-11", second.uuid(), 4, second.name(), false, second.source(), second.destination(),
+                second.service(), second.application(), second.action(), second.log(), second.comment(), second.extras());
+        Rule validNewA = new Rule("rule-91", "00000000-0000-4000-8000-000000000091", 2, "RULE-MERGE-A RULE-MERGE-B", true,
+                new Cell(List.of("host-a", "host-b"), false), new Cell(List.of("net-a"), false),
+                new Cell(List.of("svc-https"), false), new Cell(List.of(), false),
+                "Accept", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+
+        // 1. AMBIGUOUS: two newly created rules in the section match the planned cells, action and settings.
+        stored.set(s0);
+        String ambigId = (String) service.proposeAndApprove(ADMIN, PolicyProposalFixtures.POLICY_ID, body).body().get("proposalId");
+        Rule validNewB = new Rule("rule-92", "00000000-0000-4000-8000-000000000092", 3, "RULE-MERGE-A RULE-MERGE-B", true,
+                validNewA.source(), validNewA.destination(), validNewA.service(), validNewA.application(),
+                validNewA.action(), validNewA.log(), validNewA.comment(), validNewA.extras());
+        stored.set(new PolicySnapshot(
+                metaAt(T1),
+                List.of(new Section("sec-1", "Section Alpha", "CP access layer", null,
+                        renumber(rExisting, validNewA, validNewB, topDisabled, secondDisabled, tailExisting))),
+                objects));
+        assertEquals(1, service.observePolicy(PolicyProposalFixtures.POLICY_ID));
+        Map<String, Object> ambigView = service.get(ambigId).body();
+        assertEquals("STALE_SNAPSHOT", ambigView.get("observationState"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> ambigObs = (Map<String, Object>) items(ambigView).get(0).get("mergeObservation");
+        assertEquals("AMBIGUOUS", ambigObs.get("newRuleObservation"));
+        assertNull(ambigObs.get("createdRuleKey"));
+
+        // 2. POSITION_DIFFERS: matching new rule placed above an intervening enabled rule (rExisting) instead of directly above top,
+        // or placed in another section (Section Bravo) of the same layer.
+        stored.set(s0);
+        String posId = (String) service.proposeAndApprove(ADMIN, PolicyProposalFixtures.POLICY_ID, body).body().get("proposalId");
+        stored.set(new PolicySnapshot(
+                metaAt(T1),
+                List.of(new Section("sec-1", "Section Alpha", "CP access layer", null,
+                        renumber(validNewA, rExisting, topDisabled, secondDisabled, tailExisting))),
+                objects));
+        assertEquals(1, service.observePolicy(PolicyProposalFixtures.POLICY_ID));
+        Map<String, Object> posView = service.get(posId).body();
+        assertEquals("STALE_SNAPSHOT", posView.get("observationState"));
+        assertEquals("DRIFTED", items(posView).get(0).get("itemObservation"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> posObs = (Map<String, Object>) items(posView).get(0).get("mergeObservation");
+        assertEquals("DRIFTED", posObs.get("newRuleObservation"));
+        assertEquals("POSITION_DIFFERS", posObs.get("driftReason"));
+
+        stored.set(s0);
+        String crossSecPosId = (String) service.proposeAndApprove(ADMIN, PolicyProposalFixtures.POLICY_ID, body).body().get("proposalId");
+        Rule validNewInBravo = new Rule("rule-95", "00000000-0000-4000-8000-000000000095", 5, "RULE-MERGE-A RULE-MERGE-B", true,
+                validNewA.source(), validNewA.destination(), validNewA.service(), validNewA.application(),
+                validNewA.action(), validNewA.log(), validNewA.comment(), validNewA.extras());
+        stored.set(new PolicySnapshot(
+                metaAt(T1),
+                List.of(
+                        new Section("sec-1", "Section Alpha", "CP access layer", null,
+                                renumber(rExisting, topDisabled, secondDisabled, tailExisting)),
+                        new Section("sec-2", "Section Bravo", "CP access layer", null,
+                                List.of(validNewInBravo))),
+                objects));
+        assertEquals(1, service.observePolicy(PolicyProposalFixtures.POLICY_ID));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> crossSecPosObs = (Map<String, Object>) items(service.get(crossSecPosId).body()).get(0).get("mergeObservation");
+        assertEquals("DRIFTED", crossSecPosObs.get("newRuleObservation"));
+        assertEquals("POSITION_DIFFERS", crossSecPosObs.get("driftReason"));
+
+        // 3. CELL_DIFFERS: new rule directly above top uses group reference [grp-ab] instead of planned cell references [host-a, host-b].
+        stored.set(s0);
+        String cellId = (String) service.proposeAndApprove(ADMIN, PolicyProposalFixtures.POLICY_ID, body).body().get("proposalId");
+        Rule groupedNew = new Rule("rule-93", "00000000-0000-4000-8000-000000000093", 2, "RULE-MERGE-A RULE-MERGE-B", true,
+                new Cell(List.of("grp-ab"), false), new Cell(List.of("net-a"), false),
+                new Cell(List.of("svc-https"), false), new Cell(List.of(), false),
+                "Accept", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        stored.set(new PolicySnapshot(
+                metaAt(T1),
+                List.of(new Section("sec-1", "Section Alpha", "CP access layer", null,
+                        renumber(rExisting, groupedNew, topDisabled, secondDisabled, tailExisting))),
+                objects));
+        assertEquals(1, service.observePolicy(PolicyProposalFixtures.POLICY_ID));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> cellObs = (Map<String, Object>) items(service.get(cellId).body()).get(0).get("mergeObservation");
+        assertEquals("DRIFTED", cellObs.get("newRuleObservation"));
+        assertEquals("CELL_DIFFERS", cellObs.get("driftReason"));
+
+        // 4. SETTING_DIFFERS: new rule directly above top has planned cells by reference, but logging changed ("None" instead of "Log").
+        stored.set(s0);
+        String setId = (String) service.proposeAndApprove(ADMIN, PolicyProposalFixtures.POLICY_ID, body).body().get("proposalId");
+        Rule wrongLogNew = new Rule("rule-94", "00000000-0000-4000-8000-000000000094", 2, "RULE-MERGE-A RULE-MERGE-B", true,
+                new Cell(List.of("host-a", "host-b"), false), new Cell(List.of("net-a"), false),
+                new Cell(List.of("svc-https"), false), new Cell(List.of(), false),
+                "Accept", "None", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        stored.set(new PolicySnapshot(
+                metaAt(T1),
+                List.of(new Section("sec-1", "Section Alpha", "CP access layer", null,
+                        renumber(rExisting, wrongLogNew, topDisabled, secondDisabled, tailExisting))),
+                objects));
+        assertEquals(1, service.observePolicy(PolicyProposalFixtures.POLICY_ID));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> setObs = (Map<String, Object>) items(service.get(setId).body()).get(0).get("mergeObservation");
+        assertEquals("DRIFTED", setObs.get("newRuleObservation"));
+        assertEquals("SETTING_DIFFERS", setObs.get("driftReason"));
+
+        // 5. Hijacked pre-existing rule (rule-20 existed in S0, moved above top and edited to [host-a, host-b]): not absent from S0!
+        stored.set(s0);
+        String hijackId = (String) service.proposeAndApprove(ADMIN, PolicyProposalFixtures.POLICY_ID, body).body().get("proposalId");
+        Rule hijackedExisting = new Rule("rule-20", tailExisting.uuid(), 2, "RULE-MERGE-A RULE-MERGE-B", true,
+                new Cell(List.of("host-a", "host-b"), false), new Cell(List.of("net-a"), false),
+                new Cell(List.of("svc-https"), false), new Cell(List.of(), false),
+                "Accept", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+        stored.set(new PolicySnapshot(
+                metaAt(T1),
+                List.of(new Section("sec-1", "Section Alpha", "CP access layer", null,
+                        renumber(rExisting, hijackedExisting, topDisabled, secondDisabled))),
+                objects));
+        assertEquals(1, service.observePolicy(PolicyProposalFixtures.POLICY_ID));
+        Map<String, Object> hijackView = service.get(hijackId).body();
+        assertNotNull(hijackView);
+        assertFalse("OBSERVED_COMPLETE".equals(hijackView.get("observationState")),
+                "a repurposed rule key that already existed in the pinned snapshot must never match CREATED_OBSERVED");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> hijackObs = (Map<String, Object>) items(hijackView).get(0).get("mergeObservation");
+        assertEquals("NOT_OBSERVED_YET", hijackObs.get("newRuleObservation"));
+    }
+
+    private static List<Rule> renumber(Rule... rules) {
+        List<Rule> out = new ArrayList<>(rules.length);
+        for (int i = 0; i < rules.length; i++) {
+            Rule r = rules[i];
+            out.add(new Rule(r.id(), r.uuid(), i + 1, r.name(), r.enabled(), r.source(), r.destination(),
+                    r.service(), r.application(), r.action(), r.log(), r.comment(), r.extras(), r.hitCounts()));
+        }
+        return List.copyOf(out);
+    }
 }

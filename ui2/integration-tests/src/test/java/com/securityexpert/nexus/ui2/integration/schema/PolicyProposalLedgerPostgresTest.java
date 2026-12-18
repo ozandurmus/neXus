@@ -445,6 +445,83 @@ class PolicyProposalLedgerPostgresTest {
         }
     }
 
+    @Test
+    void s12MergeProposalObservesCreatedObservedAndDisableObservedThroughPostgresLedgerWithZeroMigrations() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_proposal_s12_merge_observation")) {
+            fixture.runFlyway();
+            var env = Env.of(fixture);
+
+            Map<String, PolicySnapshot.PolicyObject> objects = new java.util.LinkedHashMap<>(PolicyProposalFixtures.objects("192.0.2.10"));
+            objects.put("host-b", new PolicySnapshot.PolicyObject("host-b", "OBJ-HOST-02", "host",
+                    List.of(), List.of("ipv4-address: 192.0.2.11"), "RESOLVED"));
+            PolicySnapshot.Rule memberA = new PolicySnapshot.Rule("rule-10", "00000000-0000-4000-8000-000000000010", 1,
+                    "RULE-ALPHA-10", true, new PolicySnapshot.Cell(List.of("host-a"), false),
+                    new PolicySnapshot.Cell(List.of("net-a"), false), new PolicySnapshot.Cell(List.of("svc-https"), false),
+                    new PolicySnapshot.Cell(List.of(), false), "Accept", "Log", "CHG-3001",
+                    Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+            PolicySnapshot.Rule memberB = new PolicySnapshot.Rule("rule-11", "00000000-0000-4000-8000-000000000011", 2,
+                    "RULE-ALPHA-11", true, new PolicySnapshot.Cell(List.of("host-b"), false),
+                    new PolicySnapshot.Cell(List.of("net-a"), false), new PolicySnapshot.Cell(List.of("svc-https"), false),
+                    new PolicySnapshot.Cell(List.of(), false), "Accept", "Log", "CHG-3002",
+                    Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+            PolicySnapshot.Metadata m0 = new PolicySnapshot.Metadata(PolicyProposalFixtures.POLICY_ID, "src-01",
+                    "MGR-BRAVO-01", "CP", "dom-01", "DOM-ALPHA-01", "PKG-ALPHA-01",
+                    PolicyProposalFixtures.COLLECTED_AT, null, List.of());
+            env.stored().set(new PolicySnapshot(m0,
+                    List.of(new PolicySnapshot.Section("sec-1", "Access Layer", "CP access layer", null, List.of(memberA, memberB))),
+                    objects));
+
+            Map<String, Object> mergeItem = PolicyProposalFixtures.item(
+                    "rule-10", "reorder", "I5", "PROVEN", "MERGE_RULES", "NO_BEHAVIOUR_CHANGE", "rule-11", null);
+            mergeItem.put("differingCell", "source");
+            Map<String, Object> body = PolicyProposalFixtures.body();
+            body.put("packageEquivalence", "EQUIVALENT");
+            body.put("items", List.of(mergeItem));
+
+            Answer approved = env.service().proposeAndApprove(BOB, PolicyProposalFixtures.POLICY_ID, body);
+            assertTrue(approved.isOk(), () -> String.valueOf(approved.refusal()));
+            String id = (String) approved.body().get("proposalId");
+
+            PolicySnapshot.Rule created = new PolicySnapshot.Rule("rule-99", "00000000-0000-4000-8000-000000000099", 1,
+                    "RULE-ALPHA-10 RULE-ALPHA-11", true,
+                    new PolicySnapshot.Cell(List.of("host-a", "host-b"), false),
+                    new PolicySnapshot.Cell(List.of("net-a"), false), new PolicySnapshot.Cell(List.of("svc-https"), false),
+                    new PolicySnapshot.Cell(List.of(), false), "Accept", "Log", "CHG-3001 CHG-3002",
+                    Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+            PolicySnapshot.Rule disabledA = new PolicySnapshot.Rule("rule-10", memberA.uuid(), 2, memberA.name(), false,
+                    memberA.source(), memberA.destination(), memberA.service(), memberA.application(),
+                    memberA.action(), memberA.log(), memberA.comment(), memberA.extras());
+            PolicySnapshot.Rule disabledB = new PolicySnapshot.Rule("rule-11", memberB.uuid(), 3, memberB.name(), false,
+                    memberB.source(), memberB.destination(), memberB.service(), memberB.application(),
+                    memberB.action(), memberB.log(), memberB.comment(), memberB.extras());
+            PolicySnapshot.Metadata m1 = new PolicySnapshot.Metadata(PolicyProposalFixtures.POLICY_ID, "src-01",
+                    "MGR-BRAVO-01", "CP", "dom-01", "DOM-ALPHA-01", "PKG-ALPHA-01",
+                    "2026-12-08T11:00:00Z", null, List.of());
+            env.stored().set(new PolicySnapshot(m1,
+                    List.of(new PolicySnapshot.Section("sec-1-shifted", "Access Layer", "CP access layer", null,
+                            List.of(created, disabledA, disabledB))),
+                    objects));
+
+            assertEquals(1, env.service().observeCompletedCollections());
+            var stored = env.repo().find(id).orElseThrow();
+            assertEquals("OBSERVED_COMPLETE", stored.header().observationState());
+            assertEquals("MERGE_OBSERVED", stored.items().get(0).itemObservation());
+
+            Map<String, Object> detail = env.service().get(id).body();
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> items = (List<Map<String, Object>>) detail.get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> mergeObs = (Map<String, Object>) items.get(0).get("mergeObservation");
+            assertNotNull(mergeObs);
+            assertEquals("CREATED_OBSERVED", mergeObs.get("newRuleObservation"));
+            assertEquals("uuid:00000000-0000-4000-8000-000000000099", mergeObs.get("createdRuleKey"));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> members = (List<Map<String, Object>>) mergeObs.get("memberObservations");
+            assertEquals(List.of("DISABLE_OBSERVED", "DISABLE_OBSERVED"),
+                    members.stream().map(m -> m.get("memberObservation")).toList());
+        }
+    }
+
     private static void assertGuard(Connection db, String sql, String code) {
         try (var st = db.createStatement()) {
             var e = assertThrows(SQLException.class, () -> st.execute(sql), sql);

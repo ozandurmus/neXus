@@ -87,6 +87,13 @@ public class PolicyProposalService {
                     return size() > 4096;
                 }
             });
+    private final Map<String, Set<String>> baselineRuleKeysBySnapshotSha = java.util.Collections.synchronizedMap(
+            new LinkedHashMap<>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Set<String>> eldest) {
+                    return size() > 64;
+                }
+            });
 
     @Autowired
     public PolicyProposalService(PolicyProposalRepository proposals, PolicyQueryService policies) {
@@ -247,6 +254,8 @@ public class PolicyProposalService {
             return new Answer(null, new Refusal(409, "RULE_CHANGED_WHILE_REVIEWING",
                     "A rule or its objects changed in a later collection; refresh the draft against the latest snapshot.", drifted));
         }
+        cacheBaselineRuleKeysIfMerge(proposal.items().stream().anyMatch(i -> "MERGE_RULES".equals(i.optionKind())),
+                proposal.header().snapshotSha256Hex(), Snapshot.of(latest.get()));
         Instant approvedSnapshotAt = parseInstantOrFallback(
                 latest.get().metadata() == null ? null : latest.get().metadata().collectedAt(),
                 proposal.header().snapshotCollectedAt());
@@ -386,7 +395,9 @@ public class PolicyProposalService {
             if (baseline != null && !snapAt.isAfter(baseline)) {
                 continue;
             }
-            Optional<PolicyProposalObservation.Evaluation> evaluated = PolicyProposalObservation.evaluate(snapshot, proposal, baseline);
+            Set<String> baselineKeys = baselineRuleKeysBySnapshotSha.get(proposal.header().snapshotSha256Hex());
+            Optional<PolicyProposalObservation.Evaluation> evaluated = PolicyProposalObservation.evaluate(
+                    snapshot, proposal, baseline, baselineKeys);
             if (evaluated.isEmpty()) {
                 continue;
             }
@@ -738,8 +749,17 @@ public class PolicyProposalService {
         if (!stale.isEmpty()) {
             built.refusal = new Refusal(409, "RULE_CHANGED_WHILE_REVIEWING",
                     "A rule or its objects changed since you built this draft; refresh the draft against the latest snapshot.", stale);
+        } else {
+            cacheBaselineRuleKeysIfMerge(built.items.stream().anyMatch(i -> "MERGE_RULES".equals(i.optionKind())),
+                    built.snapshotSha, index);
         }
         return built;
+    }
+
+    private void cacheBaselineRuleKeysIfMerge(boolean hasMerge, String snapshotSha, Snapshot index) {
+        if (hasMerge && snapshotSha != null && index != null && index.refusal == null && !index.byKey.isEmpty()) {
+            baselineRuleKeysBySnapshotSha.put(snapshotSha, Set.copyOf(index.byKey.keySet()));
+        }
     }
 
     /** One parsed item or the refusal that stopped it. */
@@ -865,9 +885,18 @@ public class PolicyProposalService {
         if (proposal.items().stream().anyMatch(i -> "MERGE_RULES".equals(i.optionKind()))) {
             shapeIndex = snapshots.find(proposal.header().policyId()).map(Snapshot::of).orElse(null);
         }
+        boolean approved = PolicyProposalRepository.APPROVED.equals(proposal.header().state());
+        Set<String> baselineKeys = approved
+                ? baselineRuleKeysBySnapshotSha.get(proposal.header().snapshotSha256Hex())
+                : null;
         for (ItemRow i : proposal.items()) {
             Map<String, Object> row = itemView(i);
-            if ("MERGE_RULES".equals(i.optionKind())) row.put("mergeShape", mergeShape(shapeIndex, i));
+            if ("MERGE_RULES".equals(i.optionKind())) {
+                row.put("mergeShape", mergeShape(shapeIndex, proposal, i));
+                if (approved) {
+                    attachMergeObservation(row, shapeIndex, proposal, i, baselineKeys);
+                }
+            }
             bridge.badgeForRule(badges, i.ruleId(), i.ruleKey()).ifPresent(b -> row.put("recertificationBadge", b.toView()));
             items.add(row);
         }
@@ -921,7 +950,7 @@ public class PolicyProposalService {
     }
 
     /** S12: the shape of one stored merge item, computed on read from the latest stored snapshot (nothing is stored). */
-    private static Map<String, Object> mergeShape(Snapshot index, ItemRow item) {
+    private static Map<String, Object> mergeShape(Snapshot index, Proposal proposal, ItemRow item) {
         if (index == null || index.refusal != null || item.ruleKey() == null || item.targetRuleKey() == null) {
             return PolicyMergeShape.refused(PolicyMergeShape.RULE_NOT_IN_SNAPSHOT);
         }
@@ -930,7 +959,35 @@ public class PolicyProposalService {
                 || merged.section() != surviving.section()) {
             return PolicyMergeShape.refused(PolicyMergeShape.RULE_NOT_IN_SNAPSHOT);
         }
-        return PolicyMergeShape.of(index.snapshot.metadata().vendor(), surviving.rule(), merged.rule(), merged.section().rules(), item.differingCell());
+        Rule mergedRule = merged.rule();
+        Rule survivingRule = surviving.rule();
+        if (PolicyProposalRepository.APPROVED.equals(proposal.header().state())) {
+            mergedRule = enabledForApprovedShape(index.snapshot, merged.section(), mergedRule, item.ruleHashHex());
+            survivingRule = enabledForApprovedShape(index.snapshot, surviving.section(), survivingRule, item.targetRuleHashHex());
+        }
+        return PolicyMergeShape.of(index.snapshot.metadata().vendor(), survivingRule, mergedRule, merged.section().rules(), item.differingCell());
+    }
+
+    private static Rule enabledForApprovedShape(PolicySnapshot snapshot, Section section, Rule rule, String pinnedRuleHash) {
+        if (!Boolean.FALSE.equals(rule.enabled()) || pinnedRuleHash == null) return rule;
+        Rule asEnabled = new Rule(rule.id(), rule.uuid(), rule.number(), rule.name(), Boolean.TRUE,
+                rule.source(), rule.destination(), rule.service(), rule.application(),
+                rule.action(), rule.log(), rule.comment(), rule.extras(), rule.hitCounts());
+        return RuleVersion.compute(snapshot, section, asEnabled).ruleHash().equals(pinnedRuleHash) ? asEnabled : rule;
+    }
+
+    private static void attachMergeObservation(Map<String, Object> row, Snapshot shapeIndex, Proposal proposal,
+            ItemRow item, Set<String> baselineKeys) {
+        String obsState = proposal.header().observationState();
+        boolean observationRecorded = obsState != null
+                && !PolicyProposalRepository.NOT_APPLICABLE.equals(obsState)
+                && !PolicyProposalRepository.WAITING_COLLECTION.equals(obsState);
+        if (shapeIndex != null && shapeIndex.refusal == null && shapeIndex.snapshot.ruleComplete()) {
+            PolicyProposalObservation.observeMergeItem(shapeIndex.snapshot, proposal, item, baselineKeys)
+                    .ifPresent(obs -> row.put("mergeObservation", obs.toView()));
+        } else if (observationRecorded) {
+            row.put("mergeObservation", PolicyProposalObservation.unknownMergeObservation(item).toView());
+        }
     }
 
     private static Map<String, Object> itemView(ItemRow i) {

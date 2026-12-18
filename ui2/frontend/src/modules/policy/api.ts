@@ -340,10 +340,42 @@ export type ProposalItemObservation =
   | "REMOVAL_OBSERVED"
   | "REORDER_OBSERVED"
   | "MERGE_OBSERVED"
+  | "CREATED_OBSERVED"
+  | "NOT_OBSERVED_YET"
+  | "AMBIGUOUS"
   | "DRIFTED"
   | "KEPT_VALID"
   | "KEPT_INVALIDATED"
   | "UNKNOWN";
+
+export type ProposalMergeNewRuleObservation =
+  | "CREATED_OBSERVED"
+  | "NOT_OBSERVED_YET"
+  | "AMBIGUOUS"
+  | "DRIFTED"
+  | "UNKNOWN";
+
+export type ProposalMergeDriftReason =
+  | "POSITION_DIFFERS"
+  | "CELL_DIFFERS"
+  | "SETTING_DIFFERS"
+  | "UNKNOWN";
+
+export interface ProposalMergeMemberObservation {
+  readonly ruleKey: string;
+  readonly ruleId: string | null;
+  readonly number: number;
+  readonly memberObservation: ProposalItemObservation | string;
+}
+
+export interface ProposalMergeObservation {
+  readonly newRuleObservation: ProposalMergeNewRuleObservation | string;
+  readonly createdRuleKey: string | null;
+  readonly createdRuleId: string | null;
+  readonly createdRuleNumber: number | null;
+  readonly driftReason: ProposalMergeDriftReason | string | null;
+  readonly memberObservations: ProposalMergeMemberObservation[];
+}
 
 export interface StoredProposalHeader {
   readonly proposalId: string;
@@ -413,6 +445,8 @@ export interface StoredProposalItem {
   readonly recertificationBadge?: RecertificationRuleBadge | null;
   /** Merge items only: the shape computed on read from the latest stored snapshot (S12). */
   readonly mergeShape?: MergeShape | null;
+  /** Approved S12 merge items: new-rule CREATED_OBSERVED and per-member DISABLE_OBSERVED / REMOVAL_OBSERVED detail. */
+  readonly mergeObservation?: ProposalMergeObservation | null;
 }
 
 export interface StoredProposalEvent {

@@ -10,7 +10,7 @@ public final class PolicyPrivacy {
     private PolicyPrivacy() {}
     private static final Set<String> OPAQUE = Set.of("id", "sourceId", "containerId", "deviceId", "artefactRef", "parentRuleId", "layerRef", "jobId", "ruleId", "policyId", "uid", "duplicateId", "sectionId", "scopeRef", "coveringRuleId", "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds",
             // Durable proposals (PolicyProposalService): opaque ids only; the inline parent path is a path of opaque rule ids.
-            "proposalId", "correlationId", "itemId", "supersedesProposalId", "inlineParentPath", "memberRuleIds");
+            "proposalId", "correlationId", "itemId", "supersedesProposalId", "inlineParentPath", "memberRuleIds", "createdRuleId");
     private static final Set<String> ENUMS = Set.of("CP", "PAN", "ASA", "FGT", "permit", "accept", "log", "asa-interfaces", "fgt-interfaces", "zone", "sdwan-zone", "static", "hide", "any", "address", "group", "service", "service-group", "address-group",
             "simple-gateway", "simple-cluster", "cluster", "gateway", "checkpoint-host", "vsx-cluster", "vsx-gateway", "vsx-cluster-member", "CpmiGatewayCluster", "CpmiVsClusterNetobj", "CpmiVsxClusterNetobj", "CpmiVsxNetobj", "CpmiVsxClusterMember",
             "COLLECTION_FAILED", "host", "network", "address-range", "group-with-exclusion", "service-tcp", "service-udp", "service-icmp", "service-icmp6", "service-other", "service-sctp", "service-dce-rpc", "service-rpc", "access-role", "dynamic-object", "dns-domain", "security-zone",
@@ -29,6 +29,8 @@ public final class PolicyPrivacy {
             Map.entry("proposalState", PROPOSAL_STATE_WORDS), Map.entry("fromState", PROPOSAL_STATE_WORDS), Map.entry("toState", PROPOSAL_STATE_WORDS),
             Map.entry("observationState", Set.of("NOT_APPLICABLE", "WAITING_COLLECTION", "OBSERVED_PARTIAL", "OBSERVED_COMPLETE", "STALE_SNAPSHOT")),
             Map.entry("itemObservation", Set.of("PENDING", "DISABLE_OBSERVED", "REMOVAL_OBSERVED", "REORDER_OBSERVED", "MERGE_OBSERVED", "DRIFTED", "KEPT_VALID", "KEPT_INVALIDATED")),
+            Map.entry("newRuleObservation", PolicyProposalObservation.MERGE_NEW_RULE_OBSERVATIONS),
+            Map.entry("memberObservation", PolicyProposalObservation.MERGE_MEMBER_OBSERVATIONS),
             Map.entry("optionKind", Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON")),
             Map.entry("changeEffect", Set.of("NO_BEHAVIOUR_CHANGE", "VERDICT_SAFE_INSPECTION_CHANGES", "BEHAVIOUR_MAY_CHANGE", "RETENTION_NOTE")),
             Map.entry("findingQueue", Set.of("expired", "disabled", "shadowed", "unused", "broad", "reorder")),
@@ -38,7 +40,8 @@ public final class PolicyPrivacy {
     private static final Set<String> PROPOSAL_PRINCIPALS = Set.of("createdBy", "submittedBy", "approvedBy", "rejectedBy", "withdrawnBy", "actor");
     private static final Set<String> PROPOSAL_HASHES = Set.of("proposalDigest", "ruleHash", "objectsHash", "targetRuleHash", "snapshotSha256");
     private static final Set<String> PROPOSAL_DRIFT_REASONS = Set.of("RULE_NOT_FOUND", "RULE_AMBIGUOUS", "RULE_CHANGED", "OBJECTS_CHANGED",
-            "OBJECTS_HASH_UNKNOWN", "SNAPSHOT_IDENTITY_CHANGED", "TARGET_RULE_NOT_FOUND", "TARGET_RULE_AMBIGUOUS", "TARGET_RULE_CHANGED");
+            "OBJECTS_HASH_UNKNOWN", "SNAPSHOT_IDENTITY_CHANGED", "TARGET_RULE_NOT_FOUND", "TARGET_RULE_AMBIGUOUS", "TARGET_RULE_CHANGED",
+            PolicyProposalObservation.POSITION_DIFFERS, PolicyProposalObservation.CELL_DIFFERS, PolicyProposalObservation.SETTING_DIFFERS);
     private static final Set<String> HYGIENE_REASONS = PolicyHygiene.REASONS;
     /** One closed reason word of a stored permissiveness verdict (also the evidence of an I6 insight): no name or address. */
     static boolean permissivenessReason(String s) {
@@ -58,6 +61,7 @@ public final class PolicyPrivacy {
         if (key.equals("recertification")) return maskRecertificationSeam(value);
         if (key.equals("vendors")) return maskGatewayCoverage(value, names);
         if (key.equals("recertificationBadge")) return maskRecertificationBadge(value, names, ips);
+        if (key.equals("mergeObservation")) return maskMergeObservation(value, names);
         if (key.equals("crossedProof")) return value instanceof List<?> proofs ? maskCrossedProof(proofs, names) : List.of();
         if (key.equals("moreCrossed")) return value instanceof Number ? value : null;
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
@@ -283,7 +287,7 @@ public final class PolicyPrivacy {
         if (PROPOSAL_FREE_TEXT.contains(key)) return key.equals("changeTicketRef") ? "reference present" : "reason present";
         if (PROPOSAL_PRINCIPALS.contains(key)) return text.startsWith("USR-") || text.startsWith("system:") || text.startsWith("migration:") ? text : names.identityTokens().user(text.strip());
         if (PROPOSAL_HASHES.contains(key)) return text.matches("[0-9a-f]{64}") ? text : "UNKNOWN";
-        if (key.equals("ruleKey") || key.equals("targetRuleKey")) return text.matches("uuid:[0-9A-Za-z-]{1,64}") ? text : names.maskPolicyName("rule-key", text);
+        if (key.equals("ruleKey") || key.equals("targetRuleKey") || key.equals("createdRuleKey")) return text.matches("uuid:[0-9A-Za-z-]{1,64}") ? text : names.maskPolicyName("rule-key", text);
         if (key.equals("evidenceCodes") || key.equals("policyWarnings") || key.equals("droppedStepOrders")) return text.matches("[A-Za-z0-9_:.-]{1,64}") ? text : "UNKNOWN";
         if (key.equals("productModule")) return text.equals("policy") ? text : "UNKNOWN";
         if (key.equals("driftReason")) return PROPOSAL_DRIFT_REASONS.contains(text) ? text : "UNKNOWN";
@@ -732,6 +736,48 @@ public final class PolicyPrivacy {
             step = group.find() ? "DG " + group.group(1) : "DG";
         }
         return (text.startsWith("PARTIAL_SNAPSHOT ") ? "PARTIAL_SNAPSHOT " : "") + step + " target=" + target.group(1) + ": " + code;
+    }
+
+    /**
+     * Fail-closed AIView projection of an S12 {@code mergeObservation} map: only closed observation words, opaque rule ids,
+     * rule numbers and masked/uuid rule keys survive; any unknown field or free-text value is dropped or collapsed to {@code UNKNOWN}.
+     */
+    private static Object maskMergeObservation(Object value, TopologyNamePseudonymizer names) {
+        if (!(value instanceof Map<?, ?> raw)) return Map.of();
+        Map<String, Object> out = new LinkedHashMap<>();
+        String newObs = raw.get("newRuleObservation") instanceof String s
+                && PolicyProposalObservation.MERGE_NEW_RULE_OBSERVATIONS.contains(s) ? s : "UNKNOWN";
+        out.put("newRuleObservation", newObs);
+        Object rawCreatedKey = raw.get("createdRuleKey");
+        out.put("createdRuleKey", PolicyProposalObservation.CREATED_OBSERVED.equals(newObs) && rawCreatedKey instanceof String k && !k.isEmpty()
+                ? maskRuleKey(k, names) : null);
+        Object rawCreatedId = raw.get("createdRuleId");
+        out.put("createdRuleId", PolicyProposalObservation.CREATED_OBSERVED.equals(newObs) && rawCreatedId instanceof String id && !id.isEmpty()
+                ? id : null);
+        out.put("createdRuleNumber", PolicyProposalObservation.CREATED_OBSERVED.equals(newObs) && raw.get("createdRuleNumber") instanceof Number n
+                ? n.intValue() : null);
+        Object rawReason = raw.get("driftReason");
+        out.put("driftReason", rawReason == null ? null
+                : rawReason instanceof String r && PolicyProposalObservation.MERGE_DRIFT_REASONS.contains(r) ? r : "UNKNOWN");
+        List<Map<String, Object>> members = new ArrayList<>();
+        if (raw.get("memberObservations") instanceof List<?> list) {
+            for (Object entry : list) {
+                if (!(entry instanceof Map<?, ?> m)) continue;
+                Map<String, Object> mOut = new LinkedHashMap<>();
+                mOut.put("ruleKey", m.get("ruleKey") instanceof String rk && !rk.isEmpty() ? maskRuleKey(rk, names) : "UNKNOWN");
+                mOut.put("ruleId", m.get("ruleId") instanceof String rid && !rid.isEmpty() ? rid : null);
+                mOut.put("number", m.get("number") instanceof Number n ? n.intValue() : 0);
+                mOut.put("memberObservation", m.get("memberObservation") instanceof String mo
+                        && PolicyProposalObservation.MERGE_MEMBER_OBSERVATIONS.contains(mo) ? mo : "UNKNOWN");
+                members.add(Collections.unmodifiableMap(mOut));
+            }
+        }
+        out.put("memberObservations", List.copyOf(members));
+        return Collections.unmodifiableMap(out);
+    }
+
+    private static String maskRuleKey(String key, TopologyNamePseudonymizer names) {
+        return key.matches("uuid:[0-9A-Za-z-]{1,64}") ? key : names.maskPolicyName("rule-key", key);
     }
 
 }

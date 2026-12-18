@@ -119,4 +119,57 @@ class PolicyProposalPrivacyTest {
         assertEquals("UNKNOWN", masked.path("evidenceCodes").get(1).asText());
         assertEquals("UNKNOWN", masked.path("driftReason").asText());
     }
+
+    @Test
+    void mergeObservationInAiviewMasksNameFallbackKeysStripsHostileFieldsAndPreservesClosedS12Words() {
+        Map<String, Object> fallbackCreated = new LinkedHashMap<>();
+        fallbackCreated.put("newRuleObservation", "CREATED_OBSERVED");
+        fallbackCreated.put("createdRuleKey", "name:[\"Pre rules\", \"Pre rules\", \"RULE-PLANTED-NEW-99\"]");
+        fallbackCreated.put("createdRuleId", "r-created-99");
+        fallbackCreated.put("createdRuleNumber", 3);
+        fallbackCreated.put("driftReason", null);
+        fallbackCreated.put("hostileField", "FW-PLANTED-SECRET-01");
+        fallbackCreated.put("memberObservations", List.of(
+                Map.of("ruleKey", "name:[\"Pre rules\", \"Pre rules\", \"RULE-PLANTED-MEM-01\"]",
+                        "ruleId", "r-10", "number", 4, "memberObservation", "DISABLE_OBSERVED",
+                        "leaked", "203.0.113.88"),
+                Map.of("ruleKey", "uuid:00000000-0000-4000-8000-000000000011",
+                        "ruleId", "r-11", "number", 5, "memberObservation", "DISABLE_OBSERVED")));
+
+        JsonNode masked = json.valueToTree(PolicyPrivacy.mask(Map.of("mergeObservation", fallbackCreated), "", names, ips));
+        String text = masked.toString();
+        for (String planted : new String[] {"PLANTED", "SECRET", "203.0.113.88", "hostileField", "leaked"}) {
+            assertFalse(text.contains(planted), "aiview mergeObservation must never leak: " + planted);
+        }
+        JsonNode mo = masked.path("mergeObservation");
+        assertEquals("CREATED_OBSERVED", mo.path("newRuleObservation").asText());
+        assertTrue(mo.path("createdRuleKey").asText().length() > 0);
+        assertEquals("r-created-99", mo.path("createdRuleId").asText());
+        assertEquals(3, mo.path("createdRuleNumber").asInt());
+        assertTrue(mo.path("driftReason").isNull());
+        assertEquals(2, mo.path("memberObservations").size());
+        assertEquals("DISABLE_OBSERVED", mo.path("memberObservations").get(0).path("memberObservation").asText());
+        assertEquals("uuid:00000000-0000-4000-8000-000000000011", mo.path("memberObservations").get(1).path("ruleKey").asText());
+
+        Map<String, Object> drifted = Map.of(
+                "mergeObservation", Map.of(
+                        "newRuleObservation", "DRIFTED",
+                        "driftReason", "POSITION_DIFFERS",
+                        "memberObservations", List.of()),
+                "bogusMerge", Map.of());
+        JsonNode maskedDrifted = json.valueToTree(PolicyPrivacy.mask(drifted, "", names, ips));
+        assertEquals("DRIFTED", maskedDrifted.path("mergeObservation").path("newRuleObservation").asText());
+        assertEquals("POSITION_DIFFERS", maskedDrifted.path("mergeObservation").path("driftReason").asText());
+
+        Map<String, Object> invalid = Map.of("mergeObservation", Map.of(
+                "newRuleObservation", "INVENTED_OBS",
+                "createdRuleKey", "uuid:00000000-0000-4000-8000-000000000099",
+                "driftReason", "RAW_REASON_192.0.2.99",
+                "memberObservations", List.of(Map.of("ruleKey", "uuid:1111", "number", 1, "memberObservation", "INVENTED_MEM"))));
+        JsonNode maskedInvalid = json.valueToTree(PolicyPrivacy.mask(invalid, "", names, ips));
+        assertEquals("UNKNOWN", maskedInvalid.path("mergeObservation").path("newRuleObservation").asText());
+        assertTrue(maskedInvalid.path("mergeObservation").path("createdRuleKey").isNull());
+        assertEquals("UNKNOWN", maskedInvalid.path("mergeObservation").path("driftReason").asText());
+        assertEquals("UNKNOWN", maskedInvalid.path("mergeObservation").path("memberObservations").get(0).path("memberObservation").asText());
+    }
 }

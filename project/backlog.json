@@ -1072,15 +1072,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_cleanup__s02_merge_created_observed_fix",
-      "category": "product",
-      "title": "PI cleanup S2: S12 merge CREATED_OBSERVED passive observation fix",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_cleanup__s03_broad_rule_risk_ranking",
       "category": "product",
       "title": "PI cleanup S3: Flow 9a broad-rule risk ranking (5-port table) & POL-01",

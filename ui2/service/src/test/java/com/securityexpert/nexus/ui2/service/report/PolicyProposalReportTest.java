@@ -809,4 +809,45 @@ class PolicyProposalReportTest {
             assertEquals("KEPT_INVALIDATED", changeBoard.getRow(5).getCell(14).getStringCellValue());
         }
     }
+
+    @Test
+    void s12MergePassiveObservationPrintsCreatedObservedAndDisableObservedInPol01WithoutRawLeakage() throws Exception {
+        fx.mergeItem = true;
+        fx.mergeShape = proposedShape();
+        fx.observationState = "OBSERVED_COMPLETE";
+        fx.itemObservations = List.of("REMOVAL_OBSERVED", "DISABLE_OBSERVED", "REORDER_OBSERVED", "KEPT_VALID", "MERGE_OBSERVED");
+        fx.itemObservedAt = "2026-12-18T10:00:00Z";
+        Map<String, Object> mergeObs = new java.util.LinkedHashMap<>();
+        mergeObs.put("newRuleObservation", "CREATED_OBSERVED");
+        mergeObs.put("createdRuleKey", "name:[\"Pre rules\", \"Pre rules\", \"synthetic-raw-created-rule\"]");
+        mergeObs.put("createdRuleId", "r-created-99");
+        mergeObs.put("createdRuleNumber", 3);
+        mergeObs.put("driftReason", null);
+        mergeObs.put("memberObservations", List.of(
+                Map.of("ruleKey", "uuid:aaaa-9", "ruleId", "r-9", "number", 4, "memberObservation", "DISABLE_OBSERVED"),
+                Map.of("ruleKey", "uuid:aaaa-5", "ruleId", "r-5", "number", 12, "memberObservation", "DISABLE_OBSERVED")));
+        fx.mergeObservation = mergeObs;
+
+        ReportDocument rawDoc = build(proposal(), RAW);
+        List<String> obsRow = ReportFixtures.rows(rawDoc, "merge_observation").get(0);
+        assertEquals("5", obsRow.get(0));
+        assertEquals("CREATED_OBSERVED", obsRow.get(1));
+        assertTrue(obsRow.get(2).contains("#3"), obsRow.get(2));
+        assertEquals("-", obsRow.get(3));
+        assertTrue(obsRow.get(4).contains("DISABLE_OBSERVED"), obsRow.get(4));
+
+        ReportDocument maskedProjected = project(build(proposal(), MASKED), ProjectionMode.MASKED);
+        String maskedCsv = new String(new CsvReportRenderer().render(maskedProjected), StandardCharsets.UTF_8);
+        assertTrue(maskedCsv.contains("CREATED_OBSERVED"), maskedCsv);
+        assertTrue(maskedCsv.contains("DISABLE_OBSERVED"), maskedCsv);
+        assertFalse(maskedCsv.contains("synthetic-raw-created-rule"), "fallback createdRuleKey must be masked in MASKED POL-01");
+        for (String raw : PolicyProposalReportFixture.RAW_VALUES) {
+            assertFalse(maskedCsv.contains(raw), "CSV MASKED leaked " + raw);
+        }
+
+        byte[] pdfBytes = new PdfReportRenderer().render(maskedProjected);
+        String pdfScan = ReportMaskingBytesTest.scan(ReportFormat.PDF, pdfBytes);
+        assertTrue(pdfScan.contains("CREATED_OBSERVED"));
+        assertFalse(pdfScan.contains("synthetic-raw-created-rule"));
+    }
 }

@@ -26,6 +26,7 @@ import {
   formatProposalFreeText,
   formatProposalTitle,
   itemObservationMeta,
+  mergeObservationPills,
   proposalObservationMeta,
   recertificationBadgeMeta,
   serverEffectToBasket,
@@ -658,7 +659,10 @@ export function PolicySavedProposalsList({
                   <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5, display: "grid", gap: 0.35 }}>
                     {cappedItems.shown.map(item => {
                       const itemObs = itemObservationMeta(item.itemObservation, item.optionKind);
-                      const showObsBadge = proposal.proposalState === "APPROVED" || (item.itemObservation && item.itemObservation !== "PENDING");
+                      const s12Pills = item.optionKind === "MERGE_RULES" ? mergeObservationPills(item.mergeObservation) : [];
+                      const showObsBadge = proposal.proposalState === "APPROVED"
+                        || s12Pills.length > 0
+                        || (item.itemObservation && item.itemObservation !== "PENDING");
                       return (
                         <Box component="li" key={item.itemId} sx={{ fontSize: 12 }}>
                           <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap">
@@ -668,9 +672,24 @@ export function PolicySavedProposalsList({
                             <span>· {OPTION_SHORT_LABEL[item.optionKind as OptionKind] ?? item.optionKind}</span>
                             <span>· {serverEffectToBasket(item.changeEffect)}</span>
                             {showObsBadge && (
-                              <Box component="span" data-item-observation={item.itemObservation}>
-                                <StatusPill dense tone={itemObs.tone} word={itemObs.word} />
-                              </Box>
+                              s12Pills.length > 0 ? (
+                                <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap" component="span" data-item-observation={item.itemObservation}>
+                                  {s12Pills.map(p => (
+                                    <Box
+                                      component="span"
+                                      key={p.key}
+                                      data-merge-new-rule-observation={p.kind === "new-rule" ? p.code : undefined}
+                                      data-merge-member-observation={p.kind === "member" ? p.code : undefined}
+                                    >
+                                      <StatusPill dense tone={p.tone} word={p.word} />
+                                    </Box>
+                                  ))}
+                                </Stack>
+                              ) : (
+                                <Box component="span" data-item-observation={item.itemObservation}>
+                                  <StatusPill dense tone={itemObs.tone} word={itemObs.word} />
+                                </Box>
+                              )
                             )}
                             {item.observedAt && (
                               <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
@@ -833,11 +852,27 @@ export function PolicySavedProposalsDrawer({
       priority: 2,
       render: row => {
         const obs = itemObservationMeta(row.itemObservation, row.optionKind);
+        const s12Pills = row.optionKind === "MERGE_RULES" ? mergeObservationPills(row.mergeObservation) : [];
         return (
           <Stack gap={0.35} alignItems="flex-start">
-            <Box component="span" data-item-observation={row.itemObservation}>
-              <StatusPill dense tone={obs.tone} word={obs.word} />
-            </Box>
+            {s12Pills.length > 0 ? (
+              <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap" data-item-observation={row.itemObservation}>
+                {s12Pills.map(p => (
+                  <Box
+                    component="span"
+                    key={p.key}
+                    data-merge-new-rule-observation={p.kind === "new-rule" ? p.code : undefined}
+                    data-merge-member-observation={p.kind === "member" ? p.code : undefined}
+                  >
+                    <StatusPill dense tone={p.tone} word={p.word} />
+                  </Box>
+                ))}
+              </Stack>
+            ) : (
+              <Box component="span" data-item-observation={row.itemObservation}>
+                <StatusPill dense tone={obs.tone} word={obs.word} />
+              </Box>
+            )}
             {row.observedAt && (
               <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
                 Observed {formatStamp(row.observedAt)}

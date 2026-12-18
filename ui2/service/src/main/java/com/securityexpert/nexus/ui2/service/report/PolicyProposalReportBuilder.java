@@ -91,7 +91,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             "REMOVAL_OBSERVED", "rule key absent in a completed post-approval snapshot",
             "DISABLE_OBSERVED", "rule observed with enabled = false in a completed post-approval snapshot",
             "REORDER_OBSERVED", "rule observed above its target rule in the same layer in a completed post-approval snapshot",
-            "MERGE_OBSERVED", "merged rule absent and surviving rule differing cell equals the union in a completed post-approval snapshot",
+            "MERGE_OBSERVED", "new merged rule created above disabled members (CREATED_OBSERVED + DISABLE_OBSERVED), or surviving rule cell widened to the union, in a completed post-approval snapshot",
             "KEPT_VALID", "kept rule and reachable object hashes still match in the latest completed snapshot",
             "KEPT_INVALIDATED", "kept rule or reachable object hash changed in a later completed snapshot (rule resurfaced)",
             "DRIFTED", "rule or target rule changed in a way that does not match the approved option");
@@ -450,12 +450,55 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         Table table = new Table("merge_shape", "Merge shape and carried text", ReportBuilder.columns("step", "Step", "status", "Shape",
                 "reason", "Reason", "name", "New rule name", "comment", "New rule comment", "description", "New rule description",
                 "note", "Notes"), cells, "No merge item.");
+        List<Table> tables = new ArrayList<>();
+        tables.add(table);
+        List<Row> observedMerges = merges.stream().filter(r -> r.mergeObservation != null).limit(MAX_ORDER_ROWS).toList();
+        if (!observedMerges.isEmpty()) {
+            List<List<Cell>> obsCells = new ArrayList<>();
+            for (Row r : observedMerges) {
+                Map<String, Object> mo = r.mergeObservation;
+                String newObs = orUnknown(str(mo, "newRuleObservation"));
+                String createdText = "-";
+                if ("CREATED_OBSERVED".equals(newObs)) {
+                    String num = mo.get("createdRuleNumber") instanceof Number n && n.longValue() > 0
+                            ? "#" + n.longValue() : "#?";
+                    String key = str(mo, "createdRuleKey");
+                    createdText = key != null && !key.isBlank() ? num + " (" + key + ")" : num;
+                }
+                String drift = str(mo, "driftReason");
+                obsCells.add(List.of(
+                        Cell.number(r.step),
+                        Cell.status(newObs),
+                        Cell.text(createdText),
+                        Cell.text(drift == null || drift.isBlank() ? "-" : drift),
+                        Cell.text(formatMemberObservations(mo.get("memberObservations")))));
+            }
+            tables.add(new Table("merge_observation", "Merge passive observation",
+                    ReportBuilder.columns("step", "Step", "new_rule", "New rule observation", "created_rule", "Created rule",
+                            "drift_reason", "Drift reason", "members", "Member observations"),
+                    obsCells, "No passive observation recorded."));
+        }
         List<String> notes = new ArrayList<>();
         notes.add("Each merge adds one new rule at the position of its top-most member and disables (never deletes) the members; "
                 + "rollback re-enables the members and disables the new rule. A person applies these steps; nothing is executed from here.");
         notes.add("Carried text is the members' values in rule order joined by one space, empty values skipped, never truncated.");
         if (merges.size() > MAX_ORDER_ROWS) notes.add("+" + (merges.size() - MAX_ORDER_ROWS) + " more not listed.");
-        return new Section("merge_shape", "Merge shape", List.of(), List.of(), List.of(table), notes);
+        return new Section("merge_shape", "Merge shape", List.of(), List.of(), List.copyOf(tables), notes);
+    }
+
+    private static String formatMemberObservations(Object rawMembers) {
+        if (!(rawMembers instanceof List<?> list) || list.isEmpty()) return UNKNOWN;
+        List<String> parts = new ArrayList<>(list.size());
+        for (Object entry : list) {
+            if (!(entry instanceof Map<?, ?> m)) continue;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> member = (Map<String, Object>) m;
+            String num = member.get("number") instanceof Number n && n.longValue() > 0 ? "#" + n.longValue() : "#?";
+            String key = orUnknown(str(member, "ruleKey"));
+            String obs = orUnknown(str(member, "memberObservation"));
+            parts.add(num + " (" + key + "): " + obs);
+        }
+        return parts.isEmpty() ? UNKNOWN : String.join("; ", parts);
     }
 
     private static Section orderSection(List<Row> rows) {
@@ -486,6 +529,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 objectsHash = "Not pinned", reason = "-", observation = "Not applicable", after = "";
         String optionCode = "", effectCode = "", type = "";
         Map<String, Object> shape;
+        Map<String, Object> mergeObservation;
     }
 
     @SuppressWarnings("unchecked")
@@ -520,6 +564,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                         : "Placed directly above rule #" + numberText(target.get("number")) + targetText(target);
             } else if ("MERGE_RULES".equals(r.optionCode)) {
                 r.shape = item.get("mergeShape") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
+                r.mergeObservation = item.get("mergeObservation") instanceof Map<?, ?> mo ? (Map<String, Object>) mo : null;
                 r.after = mergeAfter(r.shape);
             }
             out.add(r);
