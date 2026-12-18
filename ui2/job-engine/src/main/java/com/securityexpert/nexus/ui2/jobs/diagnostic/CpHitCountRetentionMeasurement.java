@@ -24,7 +24,8 @@ import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
  * {@link #gate} is the only resolver that accepts it, and only for the row's own id, literal, key, class and timeout.
  * Empty or unset setting (the default) means nothing runs and nothing is contacted.</p>
  *
- * <p>No literal other than the one built by {@link #command} is accepted; there is no retry and no second command.</p>
+ * <p>No literal other than the one built by {@link #command} is accepted; there is no retry and no second command in a job. At most
+ * {@link #MAX_ATTEMPTS} jobs ever send it (PO 2026-12-18).</p>
  */
 public final class CpHitCountRetentionMeasurement {
     private CpHitCountRetentionMeasurement() {}
@@ -46,7 +47,19 @@ public final class CpHitCountRetentionMeasurement {
     public static final int MAX_BYTES = 16 * 1024 * 1024;
     /** The server setting: the id of the ONE domain the measurement may read. Empty or unset (the default) = nothing runs. */
     public static final String DOMAIN_SETTING = "UI2_CP_RETENTION_MEASURE_DOMAIN_ID";
-    /** A domain id is an opaque uid-shaped token; no quote, space or shell character can reach the command. */
+    /**
+     * At most this many recorded attempts, ever; the second only when the first recorded a non-OK outcome (PO 2026-12-18 addendum
+     * of PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md). Each attempt is one job: one
+     * session, one command, no retry.
+     */
+    public static final int MAX_ATTEMPTS = 2;
+    /**
+     * A domain id is an opaque uid-shaped token; no quote, space or shell character can reach the command. Kept as is on
+     * 2026-12-18: the {@code mgmt_cli} help text ({@code -d}/{@code --domain}: "Name, uid or IP-address" of the domain) does not
+     * show that the uid form is refused, so why the first attempt was refused is UNKNOWN until the masked failure shape says so.
+     * The repository's policy and discovery reads pass the domain name; a name made only of letters, digits and hyphens, 8-64
+     * characters, already fits this pattern and is placed into the command exactly as written (never normalised).
+     */
     public static final Pattern DOMAIN_ID = Pattern.compile("[0-9A-Za-z-]{8,64}");
 
     public static CanonicalCommandKey key() {
