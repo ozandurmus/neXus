@@ -3,7 +3,7 @@
 ## Status
 
 `DRAFT — ROOT CAUSE ANALYSIS AND IN-CONTRACT TRANSPORT FIX` (2026-12-18). Movement type: `ROOT_CAUSE`.
-Not a command, gate, or frequency change; `CpHitCountRetentionMeasurement.MAX_ATTEMPTS` remains `2` (spent), and any third live measurement attempt requires a new Product Owner approval.
+Not a command, gate, or frequency change; following `D20261218-09`, the Product Owner approved one third and final live measurement attempt on `2026-12-18`, raising `CpHitCountRetentionMeasurement.MAX_ATTEMPTS` from `2` to `3` (see §5).
 
 ---
 
@@ -129,15 +129,23 @@ Inside existing frozen contracts — with **zero** changes to the command litera
 
 ---
 
-## 5. What a Third Attempt Would Need (Requires New Product Owner Approval)
+## 5. Third and Last Attempt (PO Approved 2026-12-18) and Domain Form Proven by `CheckPointPolicyCollector`
 
-No third live attempt is possible in the current codebase: two projections are already stored in `system_log_measurement` for `source = 'cp_policy_global_properties_hit_count'`, and `CpHitCountRetentionMeasurement.MAX_ATTEMPTS = 2` rejects any new job before opening an SSH session (`CP_RETENTION_MEASUREMENT_ATTEMPTS_USED`).
+Following delivery of the §4 interactive Expert PTY shell fix in `D20261218-09`, the Product Owner approved a third and last execution on `2026-12-18` (verbatim answer to *"Check Point ölçümünü üçüncü ve son kez göndereyim mi?"*: *"Evet, gönder"*, recorded in `docs/design/PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md`, "Addendum 2026-12-18 (third attempt)").
 
-If the Product Owner wishes to authorize one post-fix measurement attempt, the following steps are required:
-
-1. **New Product Owner decision-record addendum:** Explicit PO approval authorizing attempt #3 under `PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md`, accompanied by a narrow change raising `CpHitCountRetentionMeasurement.MAX_ATTEMPTS` from `2` to `3` (after two non-`OK` attempts) and updating `CpHitCountRetentionGateTest` and `CpHitCountRetentionMeasurementJobExecutorTest`.
-2. **Deploy this `execInteractiveStreaming` fix first:** Ensure the worker image running in production includes this interactive Expert PTY shell fix before arming `UI2_CP_RETENTION_MEASURE_DOMAIN_ID`.
-3. **Pre-attempt zero-device-contact checks (AIView-compliant):**
-   - Verify locally via opaque UUID comparison (`MATCH` / `MISMATCH` only) that the target MDS `devices.credential_reference_id` matches the `credential_reference_id` used by working scheduled `CheckPointPolicyCollector` runs.
-   - Choose whether `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` is set to the target domain's **`name`** (matching every working `CheckPointPolicyCollector` `-d '<DOMAIN>'` call, provided the domain name matches `^[0-9A-Za-z-]{8,64}$`) or to its **`uid`** (knowing that with PTY-merged interactive execution in place, any domain-lookup refusal will now return a structured JSON error projected as `messageClass = "DOMAIN"` rather than an empty answer).
-   - Reset `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` to empty immediately after the single measurement records, per `docs/design/CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md` §2.
+1. **Attempt cap (`MAX_ATTEMPTS = 3`):**
+   - `CpHitCountRetentionMeasurement.MAX_ATTEMPTS` (`ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/diagnostic/CpHitCountRetentionMeasurement.java:55`) is raised from `2` to `3`, with zero change to the command literal, `gate_registry_fixture.yaml`, `V404`, or the `30 s` timeout.
+   - `CpHitCountRetentionMeasurementJobExecutor` (`ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/diagnostic/CpHitCountRetentionMeasurementJobExecutor.java:274-283`) allows attempt 3 only when every recorded prior attempt stored a readable non-`OK` outcome, and refuses attempt 4 (or any attempt after an `OK` or unreadable projection) before opening any SSH session (`CP_RETENTION_MEASUREMENT_ATTEMPTS_USED` / `CP_RETENTION_MEASUREMENT_ALREADY_RECORDED`).
+2. **Domain form passed to `-d` by the working `CheckPointPolicyCollector` (operator sets the same form):**
+   - The working `CheckPointPolicyCollector` passes the **domain `name`** (not `uid`) to `-d`:
+     - `ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/CheckPointPolicyCollector.java:231` reads `String domainUid = required(domain, "uid"), domainName = required(domain, "name");` from `show-domains` (`CheckPointPolicyCollector.java:220`). It uses `domainUid` solely for Overwatch's internal container reference (`ref(request.sourceId(), domainUid)` at `CheckPointPolicyCollector.java:232`) and passes **`domainName`** to `-d` in every domain-scoped `mgmt_cli` command:
+       - `ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/CheckPointPolicyCollector.java:243` → `MgmtCliCommands.showLastPublishedSession(domainName)` (`ui2/worker-core/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/cp/MgmtCliCommands.java:18-20`: `"mgmt_cli -r true -d " + quote(domain) + " -f json show-last-published-session"`).
+       - `ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/CheckPointPolicyCollector.java:259` (`packagePages` at `CheckPointPolicyCollector.java:379,389`) → `MgmtCliCommands.showPackages(domain, offset, ...)` (`MgmtCliCommands.java:26-30`).
+       - `ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/CheckPointPolicyCollector.java:291` (`access` at `CheckPointPolicyCollector.java:683,691`) → `MgmtCliCommands.showAccessRulebase(domain, uid, name, offset)` (`MgmtCliCommands.java:45-49`).
+       - `ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/CheckPointPolicyCollector.java:302` → `MgmtCliCommands.showNatRulebase(domainName, name, offset)` (`MgmtCliCommands.java:51-55`).
+       - `ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/CheckPointPolicyCollector.java:252,268,436` → `MgmtCliCommands.showPolicyObjects(domain, type, offset)` (`MgmtCliCommands.java:70-75`).
+     - Parallel policy collection (`ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/CpPolicyParallelCollection.java:262,270,292,328,339,440`) and discovery (`ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/cp/MgmtCliEnumerationAdapter.java:169,188`) likewise pass the domain **`name`** to `-d`.
+   - **Operator setting for attempt 3:** Set `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` to the target domain's **`name`** (selecting a domain on the verified MDS whose exact `name` fits `CpHitCountRetentionMeasurement.DOMAIN_ID` = `[0-9A-Za-z-]{8,64}`, `ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/diagnostic/CpHitCountRetentionMeasurement.java:63`) so `show-global-properties` issues `-d '<DOMAIN name>'` in the exact same form as `CheckPointPolicyCollector`.
+3. **Operational execution checklist (AIView-compliant, one execution):**
+   - Confirm the deployed worker runs both `D20261218-09` (`execInteractiveStreaming`) and this `MAX_ATTEMPTS = 3` build, and verify locally via opaque UUID comparison (`MATCH` / `MISMATCH` only) that the target MDS `devices.credential_reference_id` matches working scheduled `CheckPointPolicyCollector` runs.
+   - Arm `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` with the domain **`name`**, run the `cp_hitcount_retention_measurement` job once, and remove `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` (resetting it to empty) immediately after the single measurement records.
