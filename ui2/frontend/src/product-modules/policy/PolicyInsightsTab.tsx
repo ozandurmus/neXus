@@ -29,6 +29,7 @@ import { PolicyReportButtons } from "./PolicyReportButtons";
 import type { PolicyReportTarget } from "./policyReportRun";
 import { BasketDrawerPanel, ChangeListPanel, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
+import { PolicyWhatIfPanel } from "./PolicyWhatIfPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightTrend } from "./PolicyInsightTrend";
 import {
@@ -2439,6 +2440,7 @@ export function PolicyInsightsTab({
         <Stack direction="row" alignItems="center"><Button disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous insights page</Button>
           <Typography variant="caption">{n(scopedAllRows ? scopedAllRows.length : data.total ?? 0)} matching insights · Page {page + 1}</Typography>
           <Button disabled={(page + 1) * (data.pageSize ?? 200) >= (scopedAllRows ? scopedAllRows.length : data.total ?? 0)} onClick={() => setPage(p => p + 1)}>Next insights page</Button></Stack>
+        <PolicyWhatIfPanel policy={policy} />
         <PolicyProposalPanel policy={policy} days={days} />
       </>}
 

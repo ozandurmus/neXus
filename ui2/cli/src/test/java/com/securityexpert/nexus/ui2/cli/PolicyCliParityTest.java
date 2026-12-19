@@ -230,6 +230,13 @@ class PolicyCliParityTest {
             var previewMergesOnly = one(cli, seen, "policy-proposal-preview", "--acrossSections", POLICY, "-", "m1,m2", "-");
             assertEquals("{\"moveRuleIds\":[],\"mergeSurvivingRuleIds\":[\"m1\",\"m2\"],\"acrossSections\":true}",
                     previewMergesOnly.body());
+            // Cleanup step 5: the pre-change what-if check lives in PolicyWhatIfController; scalar arguments travel as strings, cells as lists.
+            var whatIf = one(cli, seen, "policy-what-if", POLICY, "TOP", "-", "accept", "192.0.2.0/24,any", "198.51.100.1", "tcp/443");
+            assertEquals("POST /policies/{id}/what-if", whatIf.route());
+            assertNull(whatIf.query());
+            assertEquals("{\"placement\":\"TOP\",\"action\":\"accept\",\"source\":[\"192.0.2.0/24\",\"any\"],"
+                    + "\"destination\":[\"198.51.100.1\"],\"service\":[\"tcp/443\"]}", whatIf.body());
+            assertEquals("{}", one(cli, seen, "policy-what-if", POLICY).body());
             // The ledger coverage route lives in RuleUsageCoverageController (see extraCommands); its query names are checked here.
             assertEquals("rule=K1", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1").query());
             assertEquals("rule=K1&since=2026-11-01", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1", "2026-11-01").query());
@@ -361,6 +368,8 @@ class PolicyCliParityTest {
                 new String[] {"policy-proposal-preview", POLICY, "r1,"},
                 new String[] {"policy-proposal-preview", POLICY, "-", "m1", "0"},
                 new String[] {"policy-proposal-preview", POLICY, "-", "m1", "90", "extra"},
+                new String[] {"policy-what-if"},
+                new String[] {"policy-what-if", "not-an-id"},
                 new String[] {"policy-rule", POLICY},
                 new String[] {"policy-rule-usage-coverage", POLICY},
                 new String[] {"policy-rule-usage-coverage", "not-an-id", "K1"},
@@ -465,8 +474,9 @@ class PolicyCliParityTest {
         }
         String usage = stdout.toString(StandardCharsets.UTF_8);
         List<String> names = PolicyCli.names();
-        // The table's commands, the extra commands, and the usage ledger calendar (own controller, own test above).
-        assertEquals(commands().size() + extraCommands().size() + 1, names.size());
+        // The table's commands, the extra commands, the usage ledger calendar (own controller, own test above) and the POST what-if command
+        // (own controller, checked in the table test above through its request body).
+        assertEquals(commands().size() + extraCommands().size() + 2, names.size());
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name");
         for (String name : names) {
             assertTrue(name.startsWith("policy-") || name.equals("rule-usage-ledger-calendar"), name);

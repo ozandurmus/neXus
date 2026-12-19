@@ -819,6 +819,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s05_prechange_whatif_check",
+      "category": "product",
+      "title": "PI cleanup S5: Flow 10 read-only pre-change what-if check & POL-01",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

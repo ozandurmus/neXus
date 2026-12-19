@@ -56,6 +56,8 @@ public final class PolicyPrivacy {
         // I14 (observed narrower): the proposal's own entries are plain observed values (prefixes, port ranges, reused object ids); a masked role
         // gets only the counts that sit beside it (narrowToEntries, reuseObjects), never an entry (ROU-L11).
         if (key.equals("narrowTo")) return Map.of();
+        // The pre-change what-if check (PolicyWhatIf, cleanup step 5): rebuilt from closed words, ids, counts and pseudonymised labels.
+        if (key.equals("whatIf")) return PolicyWhatIf.mask(value, key, names);
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names, ips) : List.of();
         if (key.equals("consolidation")) return maskConsolidation(value, names, ips);
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());

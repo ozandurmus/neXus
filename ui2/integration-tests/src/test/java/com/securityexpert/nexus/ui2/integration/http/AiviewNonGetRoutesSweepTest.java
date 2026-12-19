@@ -226,6 +226,24 @@ class AiviewNonGetRoutesSweepTest {
                                     "acrossSections", false,
                                     "days", 90)));
                 }));
+        TABLE.put("POST /api/v2/policy/policies/*/what-if", Row.fire(
+                "pre-change what-if check of a planned rule on the seeded policy (read-only, nothing stored): one request with "
+                        + "documentation addresses and a service literal, one carrying the raw seeded rule name, hostname and "
+                        + "management address as cell entries (an entry that is neither a stored object nor a readable literal "
+                        + "is an unresolved object, never echoed)",
+                200, c -> {
+                    String policy = enc(c.e.policyId());
+                    return List.of(
+                            Req.json("POST", "/api/v2/policy/policies/" + policy + "/what-if", Map.of(
+                                    "placement", "TOP", "action", "accept",
+                                    "source", List.of("192.0.2.0/24"), "destination", List.of("198.51.100.10"),
+                                    "service", List.of("tcp/443"))),
+                            Req.json("POST", "/api/v2/policy/policies/" + policy + "/what-if", Map.of(
+                                    "placement", "BOTTOM", "action", "drop",
+                                    "source", List.of(c.e.ruleName(), c.e.cpMemberA().hostname()),
+                                    "destination", List.of(c.e.panFirewall().managementAddress()),
+                                    "service", List.of("any"))));
+                }));
         TABLE.put("POST /compliance/evaluate", Row.fire(
                 "device evaluation of the seeded member and the estate overview (empty body)",
                 200, c -> List.of(

@@ -1204,6 +1204,83 @@ public final class ZoneMatrixService {
     }
 
     /**
+     * Policy Insights cleanup step 5 (Flow 10, Q32): the zone matrix verdict of one planned rule inside an in-memory snapshot (the
+     * stored policy plus the candidate), against the latest published version. Pure and read-only: nothing is stored, no access row
+     * is written (no witness address is returned, only zone pairs, counts and closed words), no device is contacted. Zone names are
+     * the {@code ZONE-n} pseudonyms when {@code masked}. A deny rule is {@code NOT_APPLICABLE} (the matrix judges allow rules); an
+     * evaluation that lists no verdict, fails, or has no published version is never read as compliant.
+     */
+    public Map<String, Object> whatIfCheck(PolicySnapshot hypothetical, String candidateRuleId, boolean masked) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        Optional<Version> active = repository.active();
+        if (active.isEmpty()) {
+            out.put("state", "NO_PUBLISHED_VERSION");
+            out.put("reason", "NO_PUBLISHED_VERSION");
+            return out;
+        }
+        Version version = active.get();
+        try {
+            ZoneMatrixContent parsed = content(version);
+            ZoneMatrixEvaluator.CompiledVersion compiled = ZoneMatrixEvaluator.compile(version.versionId(), version.number(), parsed);
+            ZoneMatrixEvaluator.EvaluationResult result = ZoneMatrixEvaluator.evaluate(hypothetical, compiled, clock.instant());
+            out.put("versionNumber", version.number());
+            out.put("contentSha256", compiled.citation().contentSha256());
+            if (!result.evaluated()) {
+                out.put("state", "NOT_EVALUABLE");
+                out.put("reason", reasonCode(result.notEvaluatedReason()));
+                return out;
+            }
+            ZoneMatrixEvaluator.RuleEvaluation found = result.rules().stream()
+                    .filter(r -> candidateRuleId.equals(r.ruleId())).findFirst().orElse(null);
+            if (found == null) {
+                boolean deny = hypothetical.sections().stream().flatMap(sec -> sec.rules().stream())
+                        .filter(r -> candidateRuleId.equals(r.id())).findFirst()
+                        .map(r -> Set.of("drop", "deny", "reject").contains(String.valueOf(r.action()).toLowerCase(Locale.ROOT))).orElse(false);
+                out.put("state", deny ? "NOT_APPLICABLE" : "UNKNOWN");
+                out.put("reason", deny ? "DENY_RULE_NOT_CHECKED" : "NOT_LISTED_BY_EVALUATION");
+                return out;
+            }
+            String outcome = found.outcome();
+            out.put("state", Set.of(ZoneMatrixEvaluator.OUTCOME_VIOLATION, ZoneMatrixEvaluator.OUTCOME_COMPLIANT,
+                    ZoneMatrixEvaluator.OUTCOME_NOT_EVALUABLE, ZoneMatrixEvaluator.OUTCOME_UNKNOWN,
+                    ZoneMatrixEvaluator.OUTCOME_NOT_APPLICABLE).contains(outcome) ? outcome : "UNKNOWN");
+            if (found.reason() != null && !found.reason().isBlank()) out.put("reason", reasonCode(found.reason()));
+            out.put("coveredByEarlierRule", found.coveringRuleId() != null);
+            if (ZoneMatrixEvaluator.OUTCOME_VIOLATION.equals(outcome)) {
+                var zoneNames = new ZoneNames(masked ? View.MASKED : View.NAMES, parsed.zones().stream().map(ZoneMatrixContent.Zone::id).toList());
+                UnaryOperator<String> label = id -> ZoneMatrixContent.UNASSIGNED.equals(id) ? ZoneMatrixContent.UNASSIGNED
+                        : zoneNames.of(id, name(parsed, id));
+                out.put("severity", found.highestSeverity());
+                List<Map<String, Object>> pairs = new ArrayList<>();
+                for (var cell : found.violatedCells()) {
+                    if (pairs.size() >= 20) break;
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("from", label.apply(cell.sourceZone()));
+                    row.put("to", label.apply(cell.destinationZone()));
+                    row.put("severity", cell.severity());
+                    row.put("notAllowedServiceCount", cell.notAllowedServices().size());
+                    pairs.add(row);
+                }
+                out.put("pairs", pairs);
+                out.put("morePairs", Math.max(0, found.violatedCells().size() - pairs.size()));
+            }
+        } catch (RuntimeException failed) {
+            LOG.warn("zone_matrix_what_if_failed error_class={}", failed.getClass().getSimpleName());
+            out.put("state", "UNKNOWN");
+            out.put("reason", "EVALUATION_FAILED");
+        }
+        return out;
+    }
+
+    /** A closed upper-case code of an evaluator reason sentence from its own closed sets; anything else is UNKNOWN. */
+    private static String reasonCode(String reason) {
+        if (reason == null || !(ZoneMatrixEvaluator.NOT_EVALUABLE_REASONS.contains(reason) || ZoneMatrixEvaluator.UNKNOWN_REASONS.contains(reason)
+                || ZoneMatrixEvaluator.POLICY_NOT_COLLECTED_REASON.equals(reason))) return "UNKNOWN";
+        String code = reason.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "_").replaceAll("^_+|_+$", "");
+        return code.isEmpty() || code.length() > 48 ? "UNKNOWN" : code.replaceAll("[0-9]", "");
+    }
+
+    /**
      * Step 4b-2, section 7.1 Violations tab ("open Trace with the witness tuple, only with zone_matrix_zones_read") and section
      * 8.1 ({@code zone_matrix_finding} stores the witness tuples and the NAT view): the stored witness of one finding, read by
      * the opaque id the stored summary row carries.

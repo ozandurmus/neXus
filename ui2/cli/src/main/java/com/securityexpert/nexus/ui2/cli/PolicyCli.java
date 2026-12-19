@@ -31,6 +31,8 @@ final class PolicyCli {
     static final String ACROSS_SECTIONS_FLAG = "--acrossSections";
     private static final String PROPOSAL = "policy-proposal";
     private static final String PROPOSAL_PREVIEW = "policy-proposal-preview";
+    private static final String WHAT_IF = "policy-what-if";
+    private static final String[] WHAT_IF_ARGS = {"placement", "anchorRule", "action", "source", "destination", "service", "application", "fromZones", "toZones"};
 
     /**
      * One command. {@code route} is relative to {@link #BASE}; {@code idLabel} is the label of the single path id ({@code null}
@@ -86,6 +88,7 @@ final class PolicyCli {
             new Command("policy-insight-counts", "/policies/{id}/insight-counts", "policyId", 0, new String[] {"before", "limit"}, "the stored insight counts of a package (Policy Insights S4): one entry per counted collection, newest first, with the queue cards derived from the stored rows; before = ISO instant cursor, limit 1 to 400 (default 50)"),
             new Command("policy-proposal", "/policies/{id}/proposal", "policyId", 0, new String[] {"days"}, "reorder-only proposal of a policy (--acrossSections also shows the Check Point moves that leave a section; the answer states the mode)"),
             new Command(PROPOSAL_PREVIEW, "/policies/{id}/proposals/preview", "policyId", 0, new String[] {"moveRuleIds", "mergeSurvivingRuleIds", "days"}, "stateless interactive subset reorder and merge preview (comma-separated opaque rule ids or '-' for empty; --acrossSections enables Check Point cross-section moves)"),
+            new Command(WHAT_IF, "/policies/{id}/what-if", "policyId", 0, WHAT_IF_ARGS, "pre-change what-if check of a planned rule (Policy Insights, read-only, nothing is written): placement TOP|BOTTOM|ABOVE|BELOW (default TOP), anchorRule = rule id or number for ABOVE/BELOW, action accept|drop, then comma-separated cell entries (stored object id or name, address literal, tcp/443 style service literal, or any); '-' for an argument not given"),
             new Command("policy-rule-usage-coverage", "/policies/{id}/rule-usage-coverage", "policyId", 1, new String[] {"rule", "since"}, "rule-day coverage words and covered-day count of one rule in the usage ledger (rule = ledger rule key)"),
             new Command("policy-rule-usage-ledger-rules", "/policies/{id}/rule-usage-ledger/rules", "policyId", 1, new String[] {"rule"}, "what the usage ledger holds for one rule of a policy: last seen in logs, covered days, coverage word (rule = rule id of the snapshot; the route takes up to 200 ids, this command sends one)"),
             new Command("policy-rule-usage-ledger-rule", "/policies/{id}/rule-usage-ledger/rule-detail", "policyId", 1, new String[] {"rule"}, "per-object ledger detail of one rule: state, last seen, days seen, covered days, under observation or candidate (what the uploaded logs say)"),
@@ -146,6 +149,24 @@ final class PolicyCli {
             args = kept.toArray(new String[0]);
         }
         if (args.length < command.minArgs() || args.length > command.maxArgs()) throw new IllegalArgumentException("usage: " + command.usage());
+        if (command.name().equals(WHAT_IF)) {
+            String policyId = SanitizerCli.id(args[1]);
+            StringBuilder json = new StringBuilder("{");
+            for (int i = 0; i < WHAT_IF_ARGS.length && 2 + i < args.length; i++) {
+                String raw = args[2 + i];
+                if (raw.equals("-")) continue;
+                if (raw.isBlank() || raw.length() > 2000 || raw.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("usage: " + command.usage());
+                if (json.length() > 1) json.append(',');
+                json.append('"').append(WHAT_IF_ARGS[i]).append("\":");
+                if (i >= 3) {
+                    appendJsonStringArray(json, List.of(raw.split(",", -1)));
+                } else {
+                    appendJsonString(json, raw);
+                }
+            }
+            json.append('}');
+            return NexusSessionCli.print(cli.call("POST", BASE + command.route().replace("{id}", policyId), json.toString()));
+        }
         if (command.name().equals(PROPOSAL_PREVIEW)) {
             String policyId = SanitizerCli.id(args[1]);
             List<String> moveRuleIds = args.length > 2 ? parseOpaqueIdList(args[2], command.usage()) : List.of();
@@ -213,15 +234,18 @@ final class PolicyCli {
         sb.append('[');
         for (int i = 0; i < items.size(); i++) {
             if (i > 0) sb.append(',');
-            sb.append('"');
-            String item = items.get(i);
-            for (int c = 0; c < item.length(); c++) {
-                char ch = item.charAt(c);
-                if (ch == '"' || ch == '\\') sb.append('\\').append(ch);
-                else sb.append(ch);
-            }
-            sb.append('"');
+            appendJsonString(sb, items.get(i));
         }
         sb.append(']');
+    }
+
+    private static void appendJsonString(StringBuilder sb, String item) {
+        sb.append('"');
+        for (int c = 0; c < item.length(); c++) {
+            char ch = item.charAt(c);
+            if (ch == '"' || ch == '\\') sb.append('\\').append(ch);
+            else sb.append(ch);
+        }
+        sb.append('"');
     }
 }

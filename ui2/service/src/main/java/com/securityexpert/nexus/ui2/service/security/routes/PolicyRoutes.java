@@ -104,6 +104,8 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/policies/*/insight", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/proposal", ActionRegistry.POLICY_READ),
             Map.entry("POST /api/v2/policy/policies/*/proposals/preview", ActionRegistry.POLICY_READ),
+            // Policy Insights cleanup step 5 (Flow 10, Q32): the read-only pre-change what-if check of a planned rule; reads the stored snapshot, writes nothing.
+            Map.entry("POST /api/v2/policy/policies/*/what-if", ActionRegistry.POLICY_READ),
             // Policy Insights Part R lane R-4 (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md section 2.4): the durable proposal
             // records and their approval ledger. A gate route carries one wildcard, so the policy id appears only on the list, the
             // create and the one-click Propose & Approve; every step of one proposal is addressed by its proposal id alone. The

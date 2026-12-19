@@ -1063,15 +1063,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_cleanup__s05_prechange_whatif_check",
-      "category": "product",
-      "title": "PI cleanup S5: Flow 10 read-only pre-change what-if check & POL-01",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_cleanup__s06_rule_ordering_recommendation",
       "category": "product",
       "title": "PI cleanup S6: Flow 12 vendor-doc research & rule ordering recommendation",
