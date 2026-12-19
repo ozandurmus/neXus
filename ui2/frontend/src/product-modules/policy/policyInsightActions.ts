@@ -678,10 +678,11 @@ export const FINDING_SHORT_NOUN: Readonly<Record<InsightType, string>> = {
   I14: "observed narrower",
 };
 
-export type I9SubKind = "EXPIRED" | "EXPIRING_14D" | "SCHEDULE_UNKNOWN";
+/** `BOUNDED` and `OPEN_ENDED_RECURRING` are the read-only timed-rule inventory (cleanup design 9.1): never findings, never counted in the I9 totals. */
+export type I9SubKind = "EXPIRED" | "EXPIRING_14D" | "SCHEDULE_UNKNOWN" | "BOUNDED" | "OPEN_ENDED_RECURRING";
 export function i9SubKind(insight: PolicyInsight): I9SubKind {
   const explicit = insight.counter?.scheduleSubKind;
-  if (explicit === "EXPIRED" || explicit === "EXPIRING_14D" || explicit === "SCHEDULE_UNKNOWN") return explicit;
+  if (explicit === "EXPIRED" || explicit === "EXPIRING_14D" || explicit === "SCHEDULE_UNKNOWN" || explicit === "BOUNDED" || explicit === "OPEN_ENDED_RECURRING") return explicit;
   if (insight.evidenceGrade === "NOT_EVALUABLE") return "SCHEDULE_UNKNOWN";
   if (expiringWithinDays(insight.evidence) !== null) return "EXPIRING_14D";
   return "EXPIRED";
@@ -698,6 +699,43 @@ export function i9HorizonDays(insight: PolicyInsight): number | null {
 }
 export const I9_ENDED_WORD = "Ended", I9_EXPIRING_WORD = "Expiring", I9_UNKNOWN_WORD = "UNKNOWN: not collected or end not provable";
 export const I9_NOT_RECORDED_WORD = "evaluation time not recorded";
+export const I9_BOUNDED_WORD = "Bounded (ends later)", I9_OPEN_ENDED_WORD = "Open-ended recurring (no end date)";
+/** The closing bound of a timed rule's schedule in words (design 9.2): one-time window, bounded daily or repeating hours, no end date. */
+export const SCHEDULE_BOUND_WORDS: Record<string, string> = {
+  BOUNDED_ONE_TIME: "Bounded · one-time window",
+  BOUNDED_RECURRING_HOURS: "Bounded · daily or repeating hours",
+  OPEN_ENDED: "Open-ended · no end date",
+  UNKNOWN: "UNKNOWN: closing bound not provable",
+};
+export const scheduleBoundWord = (insight: PolicyInsight): string | null => {
+  const b = insight.counter?.scheduleBound;
+  return insightTypeIsI9(insight) && typeof b === "string" ? (SCHEDULE_BOUND_WORDS[b] ?? SCHEDULE_BOUND_WORDS.UNKNOWN) : null;
+};
+const insightTypeIsI9 = (insight: PolicyInsight): boolean => insight.insightType === "I9";
+/** "Used by K rules in this package": what the number counts is said in the words; null when the service did not count it. */
+export function scheduleUsedByWords(insight: PolicyInsight): string | null {
+  const k = insight.counter?.usedByRules;
+  if (!insightTypeIsI9(insight) || typeof k !== "number" || !Number.isFinite(k) || k < 1) return null;
+  return `Schedule used by ${k} ${k === 1 ? "rule" : "rules"} in this package`;
+}
+/** Q26: the plain notice shown when an operator asks to extend a timed rule's schedule. No extension is created. */
+export const SCHEDULE_EXTENSION_NOTICE =
+  "Extending a timed rule's schedule is not available yet. Timed rules are still written in the change tool of record; the schedule-update infrastructure will be added in a future release. No request was created.";
+/** Q20: a shadowed rule whose counter still shows hits; null when no counter was returned (UNKNOWN is never "no hit"). */
+export const shadowedButHit = (insight: PolicyInsight): boolean | null =>
+  (insight.insightType === "I1" || insight.insightType === "I2") && typeof insight.counter?.shadowedButHit === "boolean" ? insight.counter.shadowedButHit : null;
+/**
+ * Q19: the Unused observation gate in one sentence, from the page's own numbers, or null when the page carries none. Every number says
+ * what it counts; an unprovable package age reads UNKNOWN, never zero.
+ */
+export function unusedObservationSentence(page: PolicyInsightsPage | null): string | null {
+  const o = page?.unusedObservation;
+  if (!o) return null;
+  const age = typeof o.packageObservedDays === "number" ? `${o.packageObservedDays} days` : "UNKNOWN days";
+  const unreadable = o.readable === false ? " The stored history could not be read, so no rule is offered." : "";
+  return `A rule is offered for Unused cleanup only after ${o.requiredDays} observed days (the window is never below 90). The package has been observed ${age} at the snapshot. `
+    + `${o.offered} ${o.offered === 1 ? "rule is" : "rules are"} offered, ${o.underObservation} held back as under observation, ${o.unproven} held back because the observed days cannot be proven.${unreadable}`;
+}
 export interface I9ScheduleStateWords { state: string; end: string | null; zone: string | null; evaluated: string }
 /**
  * What an I9 insight says about its schedule, in words and never as its wire name: the state (Ended / Expiring within N days /
@@ -709,7 +747,7 @@ export function i9ScheduleStateWords(insight: PolicyInsight, evaluatedAt: string
   if (insight.insightType !== "I9") return null;
   const kind = i9SubKind(insight);
   const days = i9HorizonDays(insight);
-  const state = kind === "EXPIRED" ? I9_ENDED_WORD : kind === "EXPIRING_14D" ? (days === null ? I9_EXPIRING_WORD : `${I9_EXPIRING_WORD} within ${horizonDaysWords(days)}`) : I9_UNKNOWN_WORD;
+  const state = kind === "BOUNDED" ? I9_BOUNDED_WORD : kind === "OPEN_ENDED_RECURRING" ? I9_OPEN_ENDED_WORD : kind === "EXPIRED" ? I9_ENDED_WORD : kind === "EXPIRING_14D" ? (days === null ? I9_EXPIRING_WORD : `${I9_EXPIRING_WORD} within ${horizonDaysWords(days)}`) : I9_UNKNOWN_WORD;
   const rawEnd = insight.counter?.scheduleEnd;
   const end = kind !== "SCHEDULE_UNKNOWN" && typeof rawEnd === "string" ? dateWord(rawEnd) : null;
   const margin = insight.counter?.expiryMarginHours;
@@ -730,7 +768,7 @@ export function expiredQueueScheduleText(insight: PolicyInsight, evaluatedAt: st
   if (!words) return null;
   const name = typeof insight.counter?.scheduleName === "string" && insight.counter.scheduleName ? insight.counter.scheduleName : null;
   const state = words.end && i9SubKind(insight) === "EXPIRED" ? `${words.state} ${words.end}` : words.state;
-  const parts = [name, state, words.end && i9SubKind(insight) === "EXPIRING_14D" ? `ends ${words.end}` : null, insight.evidence.join(" ") || "Schedule finding"];
+  const parts = [name, state, words.end && (i9SubKind(insight) === "EXPIRING_14D" || i9SubKind(insight) === "BOUNDED") ? `ends ${words.end}` : null, insight.evidence.join(" ") || "Schedule finding"];
   return { text: parts.filter((p): p is string => p !== null).join(" · "), zone: words.zone, evaluated: words.evaluated };
 }
 /** The words after "within" for a horizon that may be unknown. */
@@ -942,7 +980,9 @@ export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueue
       if (subFilter === "expired") return sk === "EXPIRED";
       if (subFilter === "expiring_14d") return sk === "EXPIRING_14D";
       if (subFilter === "schedule_unknown") return sk === "SCHEDULE_UNKNOWN";
-      return sk !== "SCHEDULE_UNKNOWN";
+      if (subFilter === "bounded") return sk === "BOUNDED";
+      if (subFilter === "open_ended") return sk === "OPEN_ENDED_RECURRING";
+      return sk === "EXPIRED" || sk === "EXPIRING_14D";
     }
     case "disabled": {
       if (subFilter === "all") return insight.evidenceGrade !== "NOT_EVALUABLE";
@@ -997,6 +1037,7 @@ export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueue
 export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly PolicyInsight[], pageData: PolicyInsightsPage | null): QueueSubFilterOption[] {
   const at = pageData?.collectedAt ?? null;
   const countFor = (sub: string) => allInsights.filter(i => matchesQueueSubFilter(i, queue, sub, at)).length;
+  const inventoryCount = (kind: I9SubKind): number => (pageData?.timedInventory ?? []).filter(i => i9SubKind(i) === kind).length;
   switch (queue) {
     case "expired":
       return [
@@ -1004,6 +1045,11 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
         { id: "expiring_14d", label: `Expiring ${horizonShort(pageHorizonDays(allInsights, pageData))}`, count: countFor("expiring_14d"), whatItCounts: `rules expiring within ${horizonWordsOrNeutral(pageHorizonDays(allInsights, pageData))}` },
         { id: "schedule_unknown", label: "Schedule unknown", count: countFor("schedule_unknown"), whatItCounts: "rules with incomplete schedule evidence" },
         { id: "all", label: "Expired or expiring", count: countFor("all"), whatItCounts: "rules whose stored schedule has ended or ends within the expiring horizon" },
+        // The read-only inventory sub-filters exist only when the service sent an inventory (an older service sends none).
+        ...(pageData?.timedInventory === undefined ? [] : [
+        { id: "bounded", label: "Bounded (ends later)", count: inventoryCount("BOUNDED"), whatItCounts: "enabled timed rules whose every schedule has an end date later than the expiring horizon (read-only inventory, not findings)" },
+        { id: "open_ended", label: "Open-ended recurring", count: inventoryCount("OPEN_ENDED_RECURRING"), whatItCounts: "enabled timed rules with a schedule that has no end date (read-only inventory, not findings)" },
+        ]),
       ];
     case "disabled":
       return [

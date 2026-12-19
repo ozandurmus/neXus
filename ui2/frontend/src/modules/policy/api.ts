@@ -207,6 +207,20 @@ export interface PolicyInsightsPage {
   /** The instant the I9 schedule states of this page were evaluated at (ISO, UTC); null or absent when the service does not know it. */
   schedulesAsOf?: string | null;
   recertification?: RecertificationSeamInfo;
+  /**
+   * Cleanup step 1: enabled timed rules that are neither ended, expiring nor unknown (`scheduleSubKind` BOUNDED or OPEN_ENDED_RECURRING), listed
+   * read-only beside the I9 findings. Never findings, never part of `byType`; absent from an older service.
+   */
+  timedInventory?: PolicyInsight[];
+  /** Cleanup Q19: the Unused observation gate in numbers; null when no history store answered, absent from an older service. */
+  unusedObservation?: PolicyUnusedObservation | null;
+  /** The floor of the Unused window in days (90); absent from an older service. */
+  minimumUnusedDays?: number;
+}
+/** What the three rule counts of the Unused observation gate count: offered, held back as under observation, held back as unproven. */
+export interface PolicyUnusedObservation {
+  requiredDays: number; packageObservedDays: number | null; packageObservationStart: string | null;
+  offered: number; underObservation: number; unproven: number; readable: boolean;
 }
 
 /** One involved rule's newest recorded change (Policy Insights S9), or the closed reason there is none. Closed words; no rule text. */

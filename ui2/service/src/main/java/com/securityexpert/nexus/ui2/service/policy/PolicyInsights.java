@@ -60,6 +60,24 @@ public final class PolicyInsights {
     public static final String EXPIRED = "EXPIRED", EXPIRING_14D = "EXPIRING_14D", SCHEDULE_UNKNOWN = "SCHEDULE_UNKNOWN";
     /** The I9 sub-kinds in display order; {@code EXPIRING_14D} follows the configured horizon (see {@link #EXPIRING_14D}). */
     public static final List<String> I9_SUB_KINDS = List.of(EXPIRED, EXPIRING_14D, SCHEDULE_UNKNOWN);
+    /**
+     * Cleanup step 1 (design 9.1, PO 2026-12-18 Q23): the two read-only timed-rule sub-filters that are not findings. They are listed
+     * in {@code Report.timedInventory}, never stored, never counted in the I9 totals: {@link #BOUNDED} (every schedule leaf has a
+     * finite end, more than the horizon away) and {@link #OPEN_ENDED} (a leaf has no end).
+     */
+    public static final String BOUNDED = "BOUNDED", OPEN_ENDED = "OPEN_ENDED_RECURRING";
+    public static final List<String> TIMED_INVENTORY_SUB_KINDS = List.of(BOUNDED, OPEN_ENDED);
+    /** The closed kinds of a schedule's closing bound ({@code counter.scheduleBound}), design 9.2. */
+    public static final String BOUND_ONE_TIME = "BOUNDED_ONE_TIME", BOUND_HOURS = "BOUNDED_RECURRING_HOURS", BOUND_OPEN = "OPEN_ENDED", BOUND_UNKNOWN = "UNKNOWN";
+    public static final Set<String> SCHEDULE_BOUNDS = Set.of(BOUND_ONE_TIME, BOUND_HOURS, BOUND_OPEN, BOUND_UNKNOWN);
+    /** The one scope a shared-schedule reference count has today: the rules of the package itself ({@code counter.usedByScope}). */
+    public static final String USED_BY_PACKAGE = "PACKAGE";
+    /** Q19: the unused-rule window never goes below this many days, and a package or rule is offered only after this many observed days. */
+    public static final int UNUSED_MINIMUM_DAYS = 90;
+    /** Why a rule with an unused counter is not offered (Q19): fixed words, the day counts travel in the observation summary. */
+    static final String UNUSED_UNDER_OBSERVATION = "Overwatch has observed the package or the rule for fewer days than the unused window; the rule is not offered for cleanup yet.",
+        UNUSED_OBSERVATION_UNPROVEN = "The days Overwatch has observed the package or the rule cannot be proven from stored history; the rule is not offered for cleanup.",
+        TIMED_BOUNDED_EVIDENCE = "The schedule ends more than the expiring horizon from now.", TIMED_OPEN_EVIDENCE = "The schedule has no end date.";
     /** Closed I8 disabled-since states (Part R lane R-1, §2.2 row 2, §4.1): never an invented duration when FIRST_COLLECTION or UNKNOWN. */
     public static final String DISABLED_OBSERVED = "OBSERVED", DISABLED_FIRST_COLLECTION = "FIRST_COLLECTION", DISABLED_UNKNOWN = "UNKNOWN";
     public static final Set<String> I8_DISABLED_STATES = Set.of(DISABLED_OBSERVED, DISABLED_FIRST_COLLECTION, DISABLED_UNKNOWN);
@@ -108,7 +126,7 @@ public final class PolicyInsights {
     static final String HITS_TARGET_MISSING = "Hit counts are missing for a target.";
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
     public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
-        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I11_LEDGER_PAN, I12_NOT_COMPARABLE,
+        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, UNUSED_UNDER_OBSERVATION, UNUSED_OBSERVATION_UNPROVEN, TIMED_BOUNDED_EVIDENCE, TIMED_OPEN_EVIDENCE, I11_NOT_COLLECTED, I11_LEDGER_PAN, I12_NOT_COMPARABLE,
         PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
         PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, PanObjectInsights.INDICATED_EVIDENCE,
         PolicyInsightsObservedNarrower.PROPOSAL, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
@@ -214,9 +232,22 @@ public final class PolicyInsights {
     record DisabledFact(String disabledSinceState, String observedDisabledSince, Long observedDisabledDays,
             String firstCollectionAt, String disabledSinceMarker, String attributionState, String actorName, String actorReason) {}
     /** {@code notEvaluable} is empty for Check Point (P1 behaviour unchanged) and lists the Palo Alto gaps above. */
+    /**
+     * The Unused observation gate in numbers (Q19): {@code requiredDays} is the window the gate used (at least 90); the three rule
+     * counts say what they count: rules with an unused counter that are offered, held back as under observation, and held back because
+     * the observation cannot be proven. {@code packageObservedDays} and {@code packageObservationStart} are null when UNKNOWN.
+     */
+    record UnusedObservation(int requiredDays, Integer packageObservedDays, String packageObservationStart, int offered, int underObservation,
+            int unproven, boolean readable) {}
     record Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
             UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable,
-            PanObjectInsights.Result panObjects, Map<String, Integer> byScheduleSubKind) {
+            PanObjectInsights.Result panObjects, Map<String, Integer> byScheduleSubKind, List<Insight> timedInventory, UnusedObservation unusedObservation) {
+        Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
+                UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable,
+                PanObjectInsights.Result panObjects, Map<String, Integer> byScheduleSubKind) {
+            this(counts, insights, byType, byGrade, complete, collectedAt, unionCover, partialShadow, merge, safeReorder, notEvaluable, panObjects,
+                    byScheduleSubKind, List.of(), null);
+        }
         Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
                 UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable,
                 PanObjectInsights.Result panObjects) {
@@ -304,7 +335,22 @@ public final class PolicyInsights {
             PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
             PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects, Map<String, DisabledFact> disabledFacts,
             PolicyInsightsObservedNarrowerFacts.Result narrower) {
+        return analyze(snapshot, hygiene, index, windowDays, thresholdDays, union, partial, merge, reorder, members, panObjects, disabledFacts, narrower,
+            PolicyObservationFacts.Result.NOT_WIRED);
+    }
+    /**
+     * @param observation how long the package and each unused-counter rule have been observed ({@link PolicyObservationFacts}); when wired,
+     *                    a rule is offered as I10 only after {@code max(90, thresholdDays)} observed days (Q19), and the rest are counted
+     *                    in {@link Report#unusedObservation()} and listed as {@link NotEvaluable} rows, never dropped silently
+     */
+    static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
+            PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
+            PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects, Map<String, DisabledFact> disabledFacts,
+            PolicyInsightsObservedNarrowerFacts.Result narrower, PolicyObservationFacts.Result observation) {
         var meta = snapshot.metadata();
+        Map<String, Integer> scheduleUse = scheduleReferenceCounts(snapshot);
+        List<Insight> timedInventory = new ArrayList<>();
+        int[] unusedGate = new int[3]; // offered, under observation, unproven
         Map<String, PolicyObject> scheduleObjects = hygiene.objects() != null ? hygiene.objects() : snapshot.objects();
         Map<String, DisabledFact> knownDisabled = disabledFacts == null ? Map.of() : disabledFacts;
         List<Insight> insights = new ArrayList<>();
@@ -355,10 +401,12 @@ public final class PolicyInsights {
                 String level = permissivenessLevel(a.permissiveness());
                 if ("High".equals(level)) overlyBroad(meta, rule, a, insights);
                 else if ("Unknown".equals(level)) unknownBreadth[0]++;
+                int before = insights.size();
                 for (var f : a.findings()) {
-                    scheduleInsight(snapshot, section, rule, a, f, scheduleObjects, hygiene.expiringHorizonDays(), insights);
+                    scheduleInsight(snapshot, section, rule, a, f, scheduleObjects, hygiene.expiringHorizonDays(), scheduleUse, insights);
                 }
-                unused(snapshot, rule, a, windowDays, thresholdDays, insights);
+                if (insights.size() == before) timedInventory(snapshot, section, rule, a, scheduleObjects, scheduleUse, timedInventory);
+                unused(snapshot, rule, a, windowDays, thresholdDays, observation, unusedGate, insights);
             }
         }
         if (index != null) objects(meta, index, insights);
@@ -395,6 +443,10 @@ public final class PolicyInsights {
             .map(e -> Map.<String, Object>of("reorderReason", e.getKey(), "rules", e.getValue())).toList());
         List<NotEvaluable> notEvaluable = new ArrayList<>();
         if (unknownBreadth[0] > 0) notEvaluable.add(new NotEvaluable("I6", I6_UNKNOWN, unknownBreadth[0], PROVEN, needsOf(reasonClass(I6_UNKNOWN))));
+        if (observation.wired()) {
+            if (unusedGate[1] > 0) notEvaluable.add(new NotEvaluable("I10", UNUSED_UNDER_OBSERVATION, unusedGate[1], SUPPORTED, NEW_COLLECTION));
+            if (unusedGate[2] > 0) notEvaluable.add(new NotEvaluable("I10", UNUSED_OBSERVATION_UNPROVEN, unusedGate[2], SUPPORTED, NOT_RESOLVABLE_NEEDS));
+        }
         if (members.notEvaluable() != null) notEvaluable.add(new NotEvaluable("I13", members.notEvaluable(), members.notEvaluableRules(), SUPPORTED, NEW_COLLECTION));
         if (members.unreadable()) notEvaluable.add(new NotEvaluable("I13", PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE, null, SUPPORTED, NOT_RESOLVABLE_NEEDS));
         if (narrower.unreadable()) notEvaluable.add(new NotEvaluable("I14", PolicyInsightsObservedNarrower.LEDGER_UNREADABLE, null, SUPPORTED, NOT_RESOLVABLE_NEEDS));
@@ -410,7 +462,92 @@ public final class PolicyInsights {
                 PanObjectInsights.COLLECTION_REASONS.contains(reason) ? NEW_COLLECTION : NOT_RESOLVABLE_NEEDS, objects)));
         }
         return new Report(counts, List.copyOf(insights), byType, byGrade, snapshot.failures().isEmpty(), meta.collectedAt(), unionCover, partialShadow, mergeReport, safeReorder,
-            List.copyOf(notEvaluable), "PAN".equals(meta.vendor()) ? panObjects : null, countScheduleSubKinds(insights));
+            List.copyOf(notEvaluable), "PAN".equals(meta.vendor()) ? panObjects : null, countScheduleSubKinds(insights), List.copyOf(timedInventory),
+            observation.wired() ? unusedObservation(meta, observation, thresholdDays, unusedGate) : null);
+    }
+
+    /** The Q19 summary: the window the gate used, the package's observed days at collection time, and the three rule counts. */
+    private static UnusedObservation unusedObservation(Metadata meta, PolicyObservationFacts.Result observation, int thresholdDays, int[] gate) {
+        Integer packageDays = observedDays(observation.packageStart(), meta.collectedAt());
+        return new UnusedObservation(Math.max(UNUSED_MINIMUM_DAYS, thresholdDays), packageDays, observation.packageStart(), gate[0], gate[1], gate[2], observation.readable());
+    }
+
+    /** Whole days from {@code start} to {@code at} (both ISO instants), or null when either is missing, unreadable or the start is later. */
+    static Integer observedDays(String start, String at) {
+        if (start == null || at == null) return null;
+        try {
+            long days = java.time.Duration.between(java.time.Instant.parse(start), java.time.Instant.parse(at)).toDays();
+            return days < 0 ? null : (int) Math.min(days, Integer.MAX_VALUE);
+        } catch (RuntimeException unreadable) { return null; }
+    }
+
+    /** How many rules of the package reference each schedule object id (a time, a time group or a schedule) directly: package scope only. */
+    private static Map<String, Integer> scheduleReferenceCounts(PolicySnapshot snapshot) {
+        Map<String, Integer> use = new HashMap<>();
+        for (var section : snapshot.sections()) {
+            for (var rule : section.rules()) {
+                Set<String> refs = new HashSet<>(rule.extras().getOrDefault("time", List.of()));
+                refs.addAll(rule.extras().getOrDefault("schedule", List.of()));
+                for (String ref : refs) use.merge(ref, 1, Integer::sum);
+            }
+        }
+        return use;
+    }
+
+    /** "Used by K rules": the largest number of package rules sharing one of the rule's own schedule references; null when it has none. */
+    private static Integer usedByRules(Rule rule, Map<String, Integer> use) {
+        int most = 0;
+        for (String key : List.of("time", "schedule")) {
+            for (String ref : rule.extras().getOrDefault(key, List.of())) most = Math.max(most, use.getOrDefault(ref, 0));
+        }
+        return most == 0 ? null : most;
+    }
+
+    /** The closing-bound kind of a rule's resolved schedule leaves (design 9.2), judged on {@code end} and the daily windows only. */
+    private static String scheduleBound(List<com.securityexpert.nexus.ui2.policy.PolicySchedule> leaves) {
+        if (leaves.isEmpty()) return BOUND_UNKNOWN;
+        boolean anyOpen = false, anyHours = false;
+        for (var s : leaves) {
+            if (s.end() == null) anyOpen = true;
+            if (!s.windows().isEmpty()) anyHours = true;
+        }
+        return anyOpen ? BOUND_OPEN : anyHours ? BOUND_HOURS : BOUND_ONE_TIME;
+    }
+
+    /**
+     * Cleanup step 1 (design 9.1 sub-filters 3 and 4): an enabled rule with a readable schedule that is neither ended, expiring nor
+     * unknown is listed read-only as {@link #BOUNDED} or {@link #OPEN_ENDED}. Never an I9 finding, never stored, never counted in the
+     * I9 totals; a schedule that does not resolve is left to the {@link #SCHEDULE_UNKNOWN} row the hygiene finding already produces.
+     */
+    private static void timedInventory(PolicySnapshot snapshot, Section section, Rule rule, PolicyHygiene.Assessment a,
+            Map<String, PolicyObject> objects, Map<String, Integer> scheduleUse, List<Insight> out) {
+        List<com.securityexpert.nexus.ui2.policy.PolicySchedule> leaves = new ArrayList<>();
+        if (!resolveSchedules(rule, objects, leaves)) return;
+        String bound = scheduleBound(leaves);
+        Map<String, Object> counter = new LinkedHashMap<>();
+        counter.put("scheduleSubKind", BOUND_OPEN.equals(bound) ? OPEN_ENDED : BOUNDED);
+        counter.put("scheduleBound", bound);
+        counter.put("sectionId", section.id());
+        counter.put("sectionName", section.name());
+        java.time.Instant latest = null;
+        boolean everyFinite = true;
+        for (var s : leaves) {
+            java.time.Instant end = s.endInstant();
+            if (end == null) { everyFinite = false; break; }
+            if (latest == null || end.isAfter(latest)) latest = end;
+        }
+        counter.put("scheduleEnd", everyFinite && latest != null ? latest.toString() : null);
+        boolean known = leaves.stream().allMatch(com.securityexpert.nexus.ui2.policy.PolicySchedule::timezoneKnown);
+        counter.put("timezoneKnown", known);
+        counter.put("expiryMarginHours", known ? 0 : (int) com.securityexpert.nexus.ui2.policy.PolicySchedule.UNKNOWN_TIMEZONE_EXPIRY_MARGIN.toHours());
+        counter.put("expiringHorizonDays", null);
+        counter.put("usedByRules", usedByRules(rule, scheduleUse));
+        counter.put("usedByScope", USED_BY_PACKAGE);
+        hitFacts(counter, rule, a);
+        counter.put("installOn", installOn(snapshot, rule));
+        out.add(insight(snapshot.metadata(), "I9", PROVEN, rule, List.of(), NONE, PROVEN,
+            List.of(BOUND_OPEN.equals(bound) ? TIMED_OPEN_EVIDENCE : TIMED_BOUNDED_EVIDENCE),
+            Collections.unmodifiableMap(counter)));
     }
 
     private static Map<String, Integer> countScheduleSubKinds(List<Insight> insights) {
@@ -489,7 +626,7 @@ public final class PolicyInsights {
      * schedule leaf resolves with a finite end.
      */
     private static void scheduleInsight(PolicySnapshot snapshot, Section section, Rule rule, PolicyHygiene.Assessment a, PolicyHygiene.Finding f,
-            Map<String, PolicyObject> objects, int expiringHorizonDays, List<Insight> out) {
+            Map<String, PolicyObject> objects, int expiringHorizonDays, Map<String, Integer> scheduleUse, List<Insight> out) {
         Metadata meta = snapshot.metadata();
         String subKind;
         String grade;
@@ -512,9 +649,11 @@ public final class PolicyInsights {
         String scheduleEnd = null;
         Boolean timezoneKnown = null;
         Integer expiryMarginHours = null;
+        String scheduleBound = BOUND_UNKNOWN;
         if (!SCHEDULE_UNKNOWN.equals(subKind)) {
             List<com.securityexpert.nexus.ui2.policy.PolicySchedule> leaves = new ArrayList<>();
             if (resolveSchedules(rule, objects, leaves)) {
+                scheduleBound = scheduleBound(leaves);
                 java.time.Instant latest = null;
                 boolean everyFinite = !leaves.isEmpty();
                 for (var s : leaves) {
@@ -537,6 +676,9 @@ public final class PolicyInsights {
         counter.put("expiryMarginHours", expiryMarginHours);
         // The horizon the analysis used, only for a rule that ends inside it; null for an ended or an unknown schedule.
         counter.put("expiringHorizonDays", EXPIRING_14D.equals(subKind) ? expiringHorizonDays : null);
+        counter.put("scheduleBound", scheduleBound);
+        counter.put("usedByRules", usedByRules(rule, scheduleUse));
+        counter.put("usedByScope", USED_BY_PACKAGE);
         hitFacts(counter, rule, a);
         counter.put("installOn", installOn(snapshot, rule));
         out.add(insight(meta, "I9", grade, rule, List.of(), needs, PROVEN, List.of(f.evidence()), Collections.unmodifiableMap(counter)));
@@ -632,8 +774,16 @@ public final class PolicyInsights {
                 PROVEN, NEW_COLLECTION, List.of(), List.of(SHADOW_INCOMPLETE), Map.of()));
             return;
         }
+        // Q20: a shadowed rule whose counter still shows hits is flagged "shadowed but hit"; UNKNOWN (null) when no counter was returned.
+        Map<String, Object> counter = new LinkedHashMap<>();
+        var h = rule.hitCounts();
+        counter.put("shadowedButHit", h == null || h.hits() == null || h.hits() < 0 ? null : (Object) (h.hits() > 0));
+        counter.put("hits", h == null ? null : h.hits());
+        counter.put("lastHit", h == null ? null : h.lastHit());
+        counter.put("hitSource", a.hitSource());
+        counter.put("hitsCollectedAt", a.hitsCollectedAt());
         out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), type, rule.id()), type, PROVEN, "package", List.copyOf(refs), List.of(),
-            PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED), evidence, Map.of()));
+            PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED), evidence, Collections.unmodifiableMap(counter)));
     }
 
     /**
@@ -839,7 +989,8 @@ public final class PolicyInsights {
      * manager) and needs nothing more; a rule whose counter was not returned (or lacks a target, Palo Alto) has no I10 and is
      * counted as hits missing ({@link Report#notEvaluable()}).
      */
-    private static void unused(PolicySnapshot snapshot, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays, List<Insight> out) {
+    private static void unused(PolicySnapshot snapshot, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays,
+            PolicyObservationFacts.Result observation, int[] gate, List<Insight> out) {
         var meta = snapshot.metadata();
         var finding = a.findings().stream().filter(f -> f.findingClass().equals("unused")).findFirst();
         if (finding.isEmpty()) return;
@@ -849,6 +1000,16 @@ public final class PolicyInsights {
         counter.put("lastHit", h == null ? null : h.lastHit()); counter.put("hitSource", a.hitSource());
         counter.put("hitsCollectedAt", a.hitsCollectedAt()); counter.put("level", h == null ? null : h.level());
         counter.put("thresholdDays", thresholdDays);
+        if (observation.wired()) {
+            // Q19: offered only after max(90, window) observed days; the age is the age of the evidence (the collection time).
+            int required = Math.max(UNUSED_MINIMUM_DAYS, thresholdDays);
+            Integer observed = observation.readable() ? observedDays(PolicyObservationFacts.startOf(observation, rule.id()), meta.collectedAt()) : null;
+            if (observed == null) { gate[2]++; return; }
+            if (observed < required) { gate[1]++; return; }
+            gate[0]++;
+            counter.put("observedDays", observed);
+            counter.put("requiredObservedDays", required);
+        }
         out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I10", rule.id()), "I10", SUPPORTED, "package",
             List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(),
             SUPPORTED, NONE, List.of(), List.of(finding.get().evidence()), counter));

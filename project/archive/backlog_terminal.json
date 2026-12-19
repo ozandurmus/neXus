@@ -810,6 +810,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s01_timed_and_unused_90d_gate",
+      "category": "product",
+      "title": "PI cleanup S1: timed sub-filters, 90d unused observation gate, Report.0",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

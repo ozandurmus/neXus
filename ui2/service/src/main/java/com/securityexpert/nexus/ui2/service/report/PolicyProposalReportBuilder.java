@@ -275,6 +275,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         } else {
             rows.add(kv("Finding queue", Cell.text(queue)));
             rows.add(kv("Unused threshold", Cell.text(unusedSentence(days, daysFromSetting))));
+            String observation = f.unusedObservationSentence();
+            if (observation != null) rows.add(kv("Unused observation gate", Cell.text(observation)));
         }
         Table table = new Table("header", "Header and freshness", ReportBuilder.columns("field", "Field", "value", "Value"),
                 rows, "No header.");
@@ -601,7 +603,10 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     }
 
     /** The words of the I9 sub-kinds in the report (the wire name {@code EXPIRING_14D} never prints; the horizon is in the evidence sentence). */
-    private static final Map<String, String> SCHEDULE_WORDS = Map.of("EXPIRED", "expired", "EXPIRING_14D", "expiring", "SCHEDULE_UNKNOWN", "schedule unknown");
+    private static final Map<String, String> SCHEDULE_WORDS = Map.of("EXPIRED", "expired", "EXPIRING_14D", "expiring", "SCHEDULE_UNKNOWN", "schedule unknown",
+            "BOUNDED", "bounded (inventory, not a finding)", "OPEN_ENDED_RECURRING", "open-ended recurring (inventory, not a finding)");
+    private static final Map<String, String> BOUND_WORDS = Map.of("BOUNDED_ONE_TIME", "one-time window", "BOUNDED_RECURRING_HOURS", "bounded daily or repeating hours",
+            "OPEN_ENDED", "no end date", "UNKNOWN", "bound unknown");
 
     private static String counterText(String insightType, Object counter) {
         if (!(counter instanceof Map<?, ?> c)) return "";
@@ -615,6 +620,14 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         }
         // An I9 sub-kind prints as words, never as its frozen wire name; no number that the stored insight does not carry.
         if (c.get("scheduleSubKind") instanceof String sub) parts.add(SCHEDULE_WORDS.getOrDefault(sub, "schedule unknown"));
+        if (c.get("scheduleBound") instanceof String bound && "I9".equals(insightType)) parts.add(BOUND_WORDS.getOrDefault(bound, "bound unknown"));
+        if ("I9".equals(insightType) && c.get("usedByRules") instanceof Number used && used.longValue() >= 1) {
+            parts.add("schedule used by " + used.longValue() + (used.longValue() == 1 ? " rule" : " rules") + " in this package");
+        }
+        if ("I10".equals(insightType) && c.get("observedDays") instanceof Number seen && seen.longValue() >= 0) {
+            parts.add("observed " + seen.longValue() + " days at the snapshot");
+        }
+        if (("I1".equals(insightType) || "I2".equals(insightType)) && Boolean.TRUE.equals(c.get("shadowedButHit"))) parts.add("shadowed but hit");
         // The stored end as the insights CSV words it (same method); nothing when there is no readable end, never a guess.
         String end = PolicyInsights.scheduleEndWord(insightType, c);
         if (!end.isEmpty()) parts.add("schedule end " + end);
@@ -693,6 +706,24 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
 
         String countOrUnknown(String key) {
             return counts().get(key) instanceof Number n ? Long.toString(n.longValue()) : UNKNOWN;
+        }
+
+        /**
+         * The Q19 gate in one sentence, or null when the stored facts carry none: the minimum window, the days the package has been
+         * observed at collection time (UNKNOWN when it cannot be proven) and the three rule counts, each saying what it counts.
+         */
+        String unusedObservationSentence() {
+            if (m == null || !(m.get("unusedObservation") instanceof Map<?, ?> o)) return null;
+            Object required = o.get("requiredDays");
+            Object observed = o.get("packageObservedDays");
+            return "Rules are offered only after " + (required instanceof Number r ? r.longValue() : 90) + " observed days (at least 90); package observed "
+                    + (observed instanceof Number d ? d.longValue() + " days" : "UNKNOWN days") + " at the snapshot; rules offered "
+                    + countText(o.get("offered")) + ", held back as under observation " + countText(o.get("underObservation"))
+                    + ", held back because the observed days cannot be proven " + countText(o.get("unproven")) + ".";
+        }
+
+        private static String countText(Object v) {
+            return v instanceof Number n ? Long.toString(n.longValue()) : UNKNOWN;
         }
 
         String hitCounters() {

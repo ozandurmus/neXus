@@ -1379,6 +1379,9 @@ public final class PolicyQueryService {
         body.put("schedulesAsOf", analysisInstant(snapshot));
         body.put("counts", map(report.counts())); body.put("byType", report.byType()); body.put("byGrade", report.byGrade());
         body.put("byScheduleSubKind", report.byScheduleSubKind());
+        body.put("timedInventory", report.timedInventory().stream().map(this::insightRow).toList());
+        body.put("unusedObservation", report.unusedObservation() == null ? null : map(report.unusedObservation()));
+        body.put("minimumUnusedDays", PolicyInsights.UNUSED_MINIMUM_DAYS);
         body.put("unionCover", map(report.unionCover())); body.put("partialShadow", map(report.partialShadow()));
         body.put("merge", map(report.merge())); body.put("safeReorder", map(report.safeReorder()));
         body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
@@ -1427,7 +1430,16 @@ public final class PolicyQueryService {
             var rest = rows.stream().filter(i -> !ranking.byInsight().containsKey(i.id())).toList();
             ordered = new ArrayList<>(ranked); ordered.addAll(rest);
         }
-        body.put("insights", ordered.stream().limit(Math.max(0, cap)).map(i -> withBroadRisk(insightRow(i), ranking)).toList());
+        // Cleanup step 1: the read-only timed-rule inventory (bounded, open-ended) rides in the same list when I9 is asked for; it is
+        // not a finding and the report words it so.
+        List<PolicyInsights.Insight> inventory = types.isEmpty() || types.contains("I9") ? report.timedInventory() : List.of();
+        body.put("total", rows.size() + inventory.size());
+        body.put("timedInventoryTotal", inventory.size());
+        body.put("unusedObservation", report.unusedObservation() == null ? null : map(report.unusedObservation()));
+        body.put("minimumUnusedDays", PolicyInsights.UNUSED_MINIMUM_DAYS);
+        List<PolicyInsights.Insight> listed = new ArrayList<>(ordered);
+        listed.addAll(inventory);
+        body.put("insights", listed.stream().limit(Math.max(0, cap)).map(i -> withBroadRisk(insightRow(i), ranking)).toList());
         return body;
     }
     /** The screen route's projection of a report facts or proposal body for a masked view (the aiview projection). */
@@ -1483,12 +1495,15 @@ public final class PolicyQueryService {
             : samples.build(snapshot, insight.rules(), now));
         return Optional.of(new PolicyResponse(body));
     }
-    private PolicyInsights.Report insightReport(PolicySnapshot snapshot, int days) {
+    private PolicyInsights.Report insightReport(PolicySnapshot snapshot, int requestedDays) {
+        // Cleanup Q19: the unused window is never below 90 days, whatever a pill or the setting says.
+        int days = Math.max(PolicyInsights.UNUSED_MINIMUM_DAYS, requestedDays);
         var hygiene = analysis(snapshot, days);
         var union = unionCover(snapshot, hygiene);
         var partial = partialShadow(snapshot, hygiene, union);
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
-            unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene));
+            unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene),
+            observationReader.apply(snapshot, hygiene));
     }
     /**
      * Policy Insights S4 (count storage contract sections 5 and 6, FROZEN 2026-12-17): the report of one stored collection for the count
@@ -1496,7 +1511,8 @@ public final class PolicyQueryService {
      * unused threshold and expiring horizon. Computed outside the interactive caches (a background pass must not evict what an operator
      * is looking at); each pass takes one analysis slot at a time, so a background caller never holds both. Reads no clock.
      */
-    PolicyInsights.Report countReport(PolicySnapshot snapshot, int days, int expiringHorizonDays, java.time.Instant at, java.time.LocalDate ledgerDay) {
+    PolicyInsights.Report countReport(PolicySnapshot snapshot, int requestedDays, int expiringHorizonDays, java.time.Instant at, java.time.LocalDate ledgerDay) {
+        int days = Math.max(PolicyInsights.UNUSED_MINIMUM_DAYS, requestedDays);
         var horizon = java.time.Duration.ofDays(expiringHorizonDays);
         var override = hygieneComputer;
         PolicyHygiene.Result hygiene = slot(() -> override != null ? override.compute(snapshot, days, at) : compute(snapshot, days, at, horizon));
@@ -1505,7 +1521,8 @@ public final class PolicyQueryService {
         PolicyMerge.Result merge = slot(() -> PolicyMerge.analyze(snapshot));
         PolicyReorder.Result reorder = slot(() -> PolicyReorder.analyze(snapshot, partial));
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge, reorder,
-            unusedMembers(snapshot, ledgerDay), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene, ledgerDay));
+            unusedMembers(snapshot, ledgerDay), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot), observedNarrower(snapshot, hygiene, ledgerDay),
+            observationReader.apply(snapshot, hygiene));
     }
     /** One CPU-bound pass in one analysis slot. */
     private <T> T slot(java.util.function.Supplier<T> pass) {
@@ -1514,6 +1531,11 @@ public final class PolicyQueryService {
     }
     /** Free analysis slots now (the contention test of the count writer). */
     int freeAnalysisSlots() { return hygieneSlots.availablePermits(); }
+    /** Test seam: how long the package and each unused-counter rule have been observed (cleanup Q19); no store wired reads as not gated. */
+    volatile java.util.function.BiFunction<PolicySnapshot, PolicyHygiene.Result, PolicyObservationFacts.Result> observationReader = this::observation;
+    private PolicyObservationFacts.Result observation(PolicySnapshot snapshot, PolicyHygiene.Result hygiene) {
+        return PolicyObservationFacts.read(transactionsForSearch, snapshot, PolicyObservationFacts.unusedCandidates(hygiene));
+    }
     /** Test seam: the read of V120 disabled-since evidence and V208 actor attribution for I8 rules. */
     volatile java.util.function.Function<PolicySnapshot, Map<String, PolicyInsights.DisabledFact>> disabledRulesReader = this::disabledRules;
     private Map<String, PolicyInsights.DisabledFact> disabledRules(PolicySnapshot snapshot) {
