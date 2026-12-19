@@ -343,6 +343,68 @@ export interface PolicyProposalPreviewRequest {
 export const previewPolicyProposal = (id: string, body: PolicyProposalPreviewRequest) =>
   call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposals/preview`, "POST", body);
 
+// ---- Pre-change what-if check of a planned rule (cleanup workflows step 5, Flow 10; read-only, zero device contact) ----
+export type WhatIfPlacement = "TOP" | "BOTTOM" | "ABOVE" | "BELOW";
+
+export interface PolicyWhatIfRequest {
+  placement?: WhatIfPlacement;
+  anchorRule?: string;
+  action?: "accept" | "drop";
+  source?: string[];
+  destination?: string[];
+  service?: string[];
+  application?: string[];
+  fromZones?: string[];
+  toZones?: string[];
+}
+
+export interface WhatIfRuleRow { ruleId: string; number: number | null; name: string; role: string; insightType?: string }
+
+export interface PolicyWhatIfResult {
+  vendor: string;
+  supported: boolean;
+  package?: { name: string };
+  collectedAt?: string;
+  complete?: boolean;
+  candidate?: {
+    action: string; placement: string; sectionId: string; sectionName: string; position: number; ruleCountBefore: number;
+    cellCounts: Record<string, number>; resolution: { objects: number; literals: number; any: number; unresolved: number }; notes: string[];
+  };
+  headline?: string;
+  notEvaluated?: string[];
+  checks?: {
+    zoneMatrix: {
+      state: string; reason?: string; versionNumber?: number; contentSha256?: string; severity?: string; coveredByEarlierRule?: boolean;
+      pairs?: { from: string; to: string; severity: string; notAllowedServiceCount: number }[]; morePairs?: number;
+    };
+    reachability: { state: string; reason?: string; insightType?: string; rules: WhatIfRuleRow[]; more: number };
+    mergeAlternative: { state: string; rules: WhatIfRuleRow[]; differingCell?: string };
+    downstream: { state: string; newlyAffected: number; rules: WhatIfRuleRow[]; more: number; notEvaluable: number; evaluatedRules: number };
+    breadth: {
+      state: string; permissiveness: { level: string; score: number; reasons: string[] } | null;
+      highRiskServices: { service: string; label: string }[]; anyService: boolean; unreadableServiceEntries: number;
+    };
+  };
+  limits?: string[];
+  digest?: string;
+}
+
+/** Stateless: reads the stored snapshot, stores nothing, contacts no device. */
+export const runPolicyWhatIf = (id: string, body: PolicyWhatIfRequest) =>
+  call<{ whatIf: PolicyWhatIfResult }>(`/api/v2/policy/policies/${encodeURIComponent(id)}/what-if`, "POST", body);
+
+/** The same check as the POL-01 what-if proof (CSV file); the same error shape as `call`. */
+export async function downloadPolicyWhatIf(id: string, body: PolicyWhatIfRequest): Promise<Blob> {
+  const token = await csrfToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["X-CSRF-Token"] = token;
+  const response = await fetchWithTimeout(`/api/v2/policy/policies/${encodeURIComponent(id)}/what-if`, {
+    method: "POST", credentials: "include", headers, body: JSON.stringify({ ...body, format: "csv" }),
+  }, 60_000);
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "What-if proof export failed" })) } satisfies ApiError;
+  return response.blob();
+}
+
 // ---- Durable Policy Insights change proposals (Part R, lanes R-4/R-5; zero device contact) -----------------------
 export type ProposalState = "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED" | "WITHDRAWN" | "UNKNOWN";
 

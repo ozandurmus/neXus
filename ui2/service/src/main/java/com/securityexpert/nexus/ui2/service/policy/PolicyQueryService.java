@@ -2204,6 +2204,41 @@ public final class PolicyQueryService {
     public PolicyResponse proposal(PolicySnapshot snapshot, int days) { return proposals.response(snapshot, days); }
     /** The same proposal with the operator's choice (decision record Q9) to include the Check Point moves that leave a section. */
     public PolicyResponse proposal(PolicySnapshot snapshot, int days, boolean acrossSections) { return proposals.response(snapshot, days, acrossSections); }
+    /**
+     * Policy Insights cleanup step 5 (Flow 10, Q32): the pre-change what-if check of one planned rule over the stored snapshot. Stateless:
+     * stores nothing, caches nothing under the stored snapshot's id, contacts no device. {@code zone} may be null (the Zone Matrix
+     * check then answers NOT_EVALUABLE). A malformed request is a {@link PolicyWhatIf.Invalid}.
+     */
+    PolicyResponse whatIf(PolicySnapshot snapshot, Map<String, Object> body, PolicyWhatIf.ZoneCheck zone, boolean masked) {
+        var result = PolicyWhatIf.assess(snapshot, PolicyWhatIf.parse(body), this::whatIfAnalysis, zone, masked);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("whatIf", result);
+        return new PolicyResponse(out);
+    }
+    /** The same check as the POL-01 what-if CSV proof; a masked caller's file carries the masked body, exactly like the JSON answer. */
+    byte[] whatIfCsv(PolicySnapshot snapshot, Map<String, Object> body, PolicyWhatIf.ZoneCheck zone, boolean masked) {
+        var result = PolicyWhatIf.assess(snapshot, PolicyWhatIf.parse(body), this::whatIfAnalysis, zone, masked);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> safe = masked ? (Map<String, Object>) PolicyWhatIf.mask(result, "whatIf", names) : result;
+        return PolicyWhatIf.csv(safe, requestInstant());
+    }
+    /**
+     * The engines' answer for the what-if check. The stored snapshot reuses the Insights screen's cached analysis; the hypothetical
+     * one (the stored snapshot plus the candidate, which carries the same package id) is computed outside every cache, one analysis
+     * slot per pass like {@link #countReport}, without the object index or the usage ledger (I11 to I14 are not part of this check).
+     */
+    PolicyWhatIf.Analysis whatIfAnalysis(PolicySnapshot snapshot, boolean hypothetical) {
+        int days = unusedDays();
+        if (!hypothetical) return new PolicyWhatIf.Analysis(insightReport(snapshot, days), analysis(snapshot, days));
+        var now = requestInstant();
+        var horizon = horizon();
+        PolicyHygiene.Result hygiene = slot(() -> compute(snapshot, days, now, horizon));
+        PolicyUnionCover.Result union = slot(() -> PolicyUnionCover.analyze(snapshot, hygiene));
+        PolicyPartialShadow.Result partial = slot(() -> PolicyPartialShadow.analyze(snapshot, hygiene, union));
+        PolicyMerge.Result merge = slot(() -> PolicyMerge.analyze(snapshot));
+        PolicyReorder.Result reorder = slot(() -> PolicyReorder.analyze(snapshot, partial));
+        return new PolicyWhatIf.Analysis(PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), days, union, partial, merge, reorder), hygiene);
+    }
     /** Policy Insights Part R lane R-3: stateless interactive subset reorder and merge preview (stores nothing, caches nothing, contacts no device). */
     public PolicyResponse proposalPreview(PolicySnapshot snapshot, List<String> moveRuleIds, List<String> mergeSurvivingRuleIds,
             boolean acrossSections, int days) {
