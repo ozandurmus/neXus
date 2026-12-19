@@ -254,7 +254,12 @@ public final class PolicyPrivacy {
         if (key.equals("insightType")) return PolicyInsights.TYPES.contains(text) ? text : "UNKNOWN";
         if (key.equals("evidenceGrade")) return PolicyInsights.GRADES.contains(text) ? text : "NOT_EVALUABLE";
         if (key.equals("insightNeeds")) return PolicyInsights.NEEDS.contains(text) ? text : "NOT_RESOLVABLE";
-        if (key.equals("scheduleSubKind")) return PolicyInsights.I9_SUB_KINDS.contains(text) ? text : PolicyInsights.SCHEDULE_UNKNOWN;
+        if (key.equals("scheduleSubKind")) return PolicyInsights.I9_SUB_KINDS.contains(text) || PolicyInsights.TIMED_INVENTORY_SUB_KINDS.contains(text) ? text : PolicyInsights.SCHEDULE_UNKNOWN;
+        if (key.equals("scheduleBound")) return PolicyInsights.SCHEDULE_BOUNDS.contains(text) ? text : PolicyInsights.BOUND_UNKNOWN;
+        if (key.equals("usedByScope")) return PolicyInsights.USED_BY_PACKAGE.equals(text) ? text : "UNKNOWN";
+        if (key.equals("packageObservationStart")) {
+            try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+        }
         if (key.equals("disabledSinceState")) return PolicyInsights.I8_DISABLED_STATES.contains(text) ? text : PolicyInsights.DISABLED_UNKNOWN;
         if (key.equals("disabledSinceMarker")) return PolicyDisabledRuleFacts.validFirstCollectionMarker(text) ? text : "UNKNOWN";
         if (key.equals("coverAction")) return PolicyUnionCover.COVER_ACTIONS.contains(text) ? text : "UNKNOWN";

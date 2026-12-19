@@ -49,7 +49,7 @@ import {
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
   deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
-  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, insightGradeColor, insightParties, insightSuggestion,
+  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
@@ -333,6 +333,7 @@ export function PolicyInsightsTab({
   onOpenRecertificationHistory?: (args: { policyId: string; ruleId: string; proposalId?: string }) => void;
 }) {
   const [data, setData] = useState<PolicyInsightsPage | null>(null), [error, setError] = useState("");
+  const [extensionNoticeFor, setExtensionNoticeFor] = useState<string | null>(null);
   // Full unfiltered report insights across all pages for (policy, days), backing Action Queue sub-counts and cross-page Select-all.
   const [reportPageData, setReportPageData] = useState<PolicyInsightsPage | null>(null);
   const [allReportInsights, setAllReportInsights] = useState<PolicyInsight[]>([]);
@@ -1269,9 +1270,12 @@ export function PolicyInsightsTab({
   // Cross-page matching insights for the active queue + sub-filter across the FULL cached report (not just page 0).
   const baseMatchingQueueInsights = useMemo(() => {
     if (!activeQueueSlug) return [];
-    const matching = filterInsightsByRule(fullInsights.filter(i => matchesQueueSubFilter(i, activeQueueSlug, activeSubFilter, baseData?.collectedAt ?? null)), ruleFilter);
+    // The read-only timed inventory (bounded, open-ended) rides beside the findings, never inside the report list.
+    const pool = activeQueueSlug === "expired" && (activeSubFilter === "bounded" || activeSubFilter === "open_ended")
+      ? (baseData?.timedInventory ?? NO_INSIGHTS) : fullInsights;
+    const matching = filterInsightsByRule(pool.filter(i => matchesQueueSubFilter(i, activeQueueSlug, activeSubFilter, baseData?.collectedAt ?? null)), ruleFilter);
     return activeQueueSlug === "broad" ? sortBroadByRisk(matching) : matching;
-  }, [activeQueueSlug, fullInsights, activeSubFilter, baseData?.collectedAt, ruleFilter]);
+  }, [activeQueueSlug, fullInsights, activeSubFilter, baseData?.collectedAt, baseData?.timedInventory, ruleFilter]);
 
   const unreviewedQueueCount = useMemo(
     () => baseMatchingQueueInsights.filter(i => matchesReviewFilter(i, "unreviewed", keptIndex)).length,
@@ -1758,7 +1762,13 @@ export function PolicyInsightsTab({
           <TableCell>
             {sk === "SCHEDULE_UNKNOWN"
               ? <StatusPill dense tone="unknown" word="Not evaluated" />
-              : <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={sk === "EXPIRING_14D" ? expiringChipLabel(i9HorizonDays(insight) ?? pageHorizonDays([], data)) : "Expired · PROVEN"} />}
+              : <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={sk === "BOUNDED" ? "Bounded · read-only" : sk === "OPEN_ENDED_RECURRING" ? "Open-ended · read-only" : sk === "EXPIRING_14D" ? expiringChipLabel(i9HorizonDays(insight) ?? pageHorizonDays([], data)) : "Expired · PROVEN"} />}
+            {scheduleBoundWord(insight) && <Typography variant="caption" display="block" data-field="queueScheduleBound" sx={{ color: m3.onSurfaceVar }}>{scheduleBoundWord(insight)}</Typography>}
+            {scheduleUsedByWords(insight) && <Typography variant="caption" display="block" data-field="queueScheduleUsedBy" sx={{ color: m3.onSurfaceVar }}>{scheduleUsedByWords(insight)}</Typography>}
+            {sk !== "SCHEDULE_UNKNOWN" && (
+              <Button size="small" variant="text" data-field="requestExtension" onClick={() => setExtensionNoticeFor(insight.insightId)}>Request extension</Button>
+            )}
+            {extensionNoticeFor === insight.insightId && <Typography role="status" variant="caption" display="block" data-field="extensionNotice">{SCHEDULE_EXTENSION_NOTICE}</Typography>}
           </TableCell>
           {canPropose && <TableCell>{renderInlineControls(insight)}</TableCell>}
         </>;
@@ -1795,6 +1805,11 @@ export function PolicyInsightsTab({
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>
             <StatusPill dense tone={sk === "NOT_EVALUABLE" ? "unknown" : sk === "CONFLICT" ? "warn" : "neutral"} word={kindWord} />
+            {shadowedButHit(insight) === true && (
+              <Typography variant="caption" display="block" data-field="shadowedButHit" sx={{ color: m3.onSurfaceVar }}>
+                Shadowed but hit: the counter shows hits ({typeof c.hits === "number" ? formatCount(c.hits) : "count not returned"}); it may predate the shadow. Held for review.
+              </Typography>
+            )}
           </TableCell>
           <TableCell>{renderPeerList(peers, extraMore)}</TableCell>
           <TableCell><Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{i7Status}</Typography></TableCell>
@@ -2221,6 +2236,11 @@ export function PolicyInsightsTab({
           )}
         </Box>
 
+        {activeQueueSlug === "unused" && unusedObservationSentence(baseData) && (
+          <Box role="status" data-unused-observation sx={{ mb: 1.5, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLow }}>
+            <Typography variant="body2">{unusedObservationSentence(baseData)}</Typography>
+          </Box>
+        )}
         {activeQueueSlug === "unused" && activeSubFilter === "hits_missing" && (
           <Box role="status" data-unused-hits-missing sx={{ mb: 1.5, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLow }}>
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
