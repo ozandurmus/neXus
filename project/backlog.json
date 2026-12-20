@@ -1133,6 +1133,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_d55ac86ead71",
+      "category": "technical_debt",
+      "title": "TDB-P1: pan_configuration_collect keygen CONNECT_TIMEOUT leaves config blind (no connectTimeout, 3x retry)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
