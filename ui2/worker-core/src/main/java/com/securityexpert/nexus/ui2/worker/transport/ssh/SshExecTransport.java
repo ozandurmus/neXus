@@ -248,6 +248,7 @@ public final class SshExecTransport implements DeviceTransport {
             // The ratified WARN exception is checked and audited in the key hook before authentication.
             session.setHostKeyRepository(trustedOnlyRepository(spec.trustRuleRef(), target, trustFailure, trusted));
             configureSessionAlgorithms(session, algorithms);
+            session.setLogger(new NegotiatedAlgorithms());
             long jschStart = System.currentTimeMillis();
             session.connect((int) timeout.toMillis());
             long totalConnectElapsed = System.currentTimeMillis() - connectStartMs;
@@ -550,7 +551,9 @@ public final class SshExecTransport implements DeviceTransport {
                     sshSession.closeInteractiveShell();
                     LOG.log(System.Logger.Level.WARNING, "[SSH_EXEC_INTERACTIVE] cmd=\"{0}\" TIMED OUT after {1}ms",
                             com.securityexpert.nexus.ui2.worker.transcript.JobTranscript.safeSshCommand(spec.command()), elapsedMs);
-                    return new ExecResult.TimedOut(result.streaming());
+                    NegotiatedAlgorithms negotiated = NegotiatedAlgorithms.of(sshSession.jschSession());
+                    return new ExecResult.TimedOut(result.streaming(), new ExecResult.ReadCounters(result.bytes(),
+                            result.firstByteMs(), result.echoSeen(), negotiated.cipher(), negotiated.mac()));
                 }
                 case EMPTY -> {
                     // prompt came back with no text: a completed setting, not a timeout

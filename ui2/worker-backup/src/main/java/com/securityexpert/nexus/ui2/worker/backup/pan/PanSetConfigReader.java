@@ -146,9 +146,12 @@ public final class PanSetConfigReader {
             // TimedOut/ChannelFailed carry no output; count bytes returned to this reader, never infer partial bytes.
             int returnedBytes = show instanceof ExecResult.Completed c && c.output() != null
                     ? c.output().getBytes(StandardCharsets.UTF_8).length : 0;
+            String counters = show instanceof ExecResult.TimedOut timedOut && timedOut.counters() != null
+                    ? timedOut.counters().summary() : "";
             System.getLogger(PanSetConfigReader.class.getName()).log(System.Logger.Level.INFO,
-                    "[PAN] running-config read: outcome={0} streaming={1} returned_bytes={2} duration_ms={3} timeout_ms={4}",
-                    show.getClass().getSimpleName(), streamingTimedOut, returnedBytes, durationMs, showTimeout.toMillis());
+                    "[PAN] running-config read: outcome={0} streaming={1} returned_bytes={2} duration_ms={3} timeout_ms={4} {5}",
+                    show.getClass().getSimpleName(), streamingTimedOut, returnedBytes, durationMs, showTimeout.toMillis(),
+                    counters);
             measure(COMMANDS.get(COMMANDS.size() - 1), show);
             if (!(show instanceof ExecResult.Completed completed)) {
                 if (show instanceof ExecResult.TimedOut timedOut) {
@@ -158,7 +161,8 @@ public final class PanSetConfigReader {
                             "PAN running-config read timed out: streaming=" + timedOut.streaming()
                                     + " durationMs=" + durationMs + " timeoutMs=" + showTimeout.toMillis());
                     return new Outcome.Unavailable("show config running: TimedOut ("
-                            + (timedOut.streaming() ? "streaming" : "idle") + ", timeout=" + timeoutLabel + ")");
+                            + (timedOut.streaming() ? "streaming" : "idle") + ", timeout=" + timeoutLabel
+                            + (counters.isEmpty() ? "" : ", " + counters) + ")");
                 }
                 return new Outcome.Unavailable("show config running: " + show.getClass().getSimpleName());
             }

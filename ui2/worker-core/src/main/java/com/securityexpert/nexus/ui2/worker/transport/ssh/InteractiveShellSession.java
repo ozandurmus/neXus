@@ -101,8 +101,8 @@ final class InteractiveShellSession implements AutoCloseable {
     }
 
     /** How one command on the shell ended: only {@link Kind#TIMED_OUT} means the prompt never came back. */
-    record Result(Kind kind, String text, boolean streaming) {
-        Result(Kind kind, String text) { this(kind, text, false); }
+    record Result(Kind kind, String text, boolean streaming, long bytes, long firstByteMs, boolean echoSeen) {
+        Result(Kind kind, String text) { this(kind, text, false, 0, -1, false); }
         enum Kind { OUTPUT, EMPTY, CLI_ERROR, TIMED_OUT, NOT_SENT, CHANNEL_CLOSED, PROMPT_PENDING }
     }
 
@@ -257,7 +257,8 @@ final class InteractiveShellSession implements AutoCloseable {
             System.getLogger(InteractiveShellSession.class.getName()).log(System.Logger.Level.INFO,
                     "[SHELL] timed out raw: {0}", rawShape(raw, normalized, firstData < 0 ? -1 : firstData - started,
                             System.currentTimeMillis() - lastData));
-            return new Result(Result.Kind.TIMED_OUT, null, streamingTimedOut);
+            return new Result(Result.Kind.TIMED_OUT, null, streamingTimedOut, bytes,
+                    firstData < 0 ? -1 : firstData - started, echoSeen);
         }
 
         if (bytes > 512 * 1024) {

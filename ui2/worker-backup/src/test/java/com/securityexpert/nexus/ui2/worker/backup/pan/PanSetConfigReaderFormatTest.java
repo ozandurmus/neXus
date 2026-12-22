@@ -74,6 +74,23 @@ class PanSetConfigReaderFormatTest {
     }
 
     @Test
+    void theTimeoutReasonCarriesTheReadCountersWhenTheTransportMeasuredThem() {
+        DeviceTransport transport = mock(DeviceTransport.class);
+        TransportSession session = () -> "session-1";
+        when(transport.connect(any(), any(), any())).thenReturn(new ConnectResult.Authenticated(session));
+        when(transport.execInteractive(any(), any(), any())).thenReturn(new ExecResult.Completed("", 0));
+        when(transport.execInteractive(eq(session), eq(new ExecSpec("show config running")), any()))
+                .thenReturn(new ExecResult.TimedOut(true,
+                        new ExecResult.ReadCounters(3_145_728, 850, true, "aes128-gcm", "implicit")));
+
+        var outcome = assertInstanceOf(PanSetConfigReader.Outcome.Unavailable.class, new PanSetConfigReader(transport)
+                .read(new ConnectionTarget("endpoint-1", "192.0.2.10", 22), "credential-1", "test-trust"));
+
+        assertEquals("show config running: TimedOut (streaming, timeout=300s, bytes=3145728, first_byte_ms=850, "
+                + "echo=true, cipher=aes128-gcm, mac=implicit)", outcome.reason());
+    }
+
+    @Test
     void setupNonEmptyChannelFailureStopsBeforeShowConfigRunning() {
         for (String failureReason : java.util.List.of("channel closed", "cli error", "command not sent")) {
             DeviceTransport transport = mock(DeviceTransport.class);
