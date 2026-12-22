@@ -149,3 +149,18 @@ Following delivery of the §4 interactive Expert PTY shell fix in `D20261218-09`
 3. **Operational execution checklist (AIView-compliant, one execution):**
    - Confirm the deployed worker runs both `D20261218-09` (`execInteractiveStreaming`) and this `MAX_ATTEMPTS = 3` build, and verify locally via opaque UUID comparison (`MATCH` / `MISMATCH` only) that the target MDS `devices.credential_reference_id` matches working scheduled `CheckPointPolicyCollector` runs.
    - Arm `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` with the domain **`name`**, run the `cp_hitcount_retention_measurement` job once, and remove `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` (resetting it to empty) immediately after the single measurement records.
+
+---
+
+## 6. Correction 2026-12-22: attempt 3 was armed with the wrong identifier
+
+- Attempt 3 stored `UNKNOWN` / `VENDOR_ERROR`, `answerForm = NOT_JSON`, `textClass = LOGIN`, exit status class `ZERO`, `1080 ms`.
+- It was armed with `CpChangedOnlyDomains.TRIAL_DOMAIN`, not with a domain name. That value is Overwatch's own internal domain
+  reference (`policy_collection_domain.domain_ref`), **not a vendor uid** and not a name, so the management server could not have
+  known it. The operator missed §5, which already required the domain `name`.
+- Consequently attempt 3 says nothing about whether `show-global-properties` accepts `-d` with a domain name or uid: both remain
+  `UNKNOWN`. The `<DOMAIN uid>` label in §1-§3 describes how the placeholder was read at the time; it does not prove that any
+  attempt was given a vendor uid. Which value attempts 1 and 2 were given is not established here (`UNKNOWN`).
+- Remedy (PO 2026-12-22, "Addendum 2026-12-22 (fourth attempt)" of the decision record): one more attempt (cap `4`), and a
+  UUID-shaped setting value is refused before any session opens, so an internal reference or uid cannot be armed again.
+

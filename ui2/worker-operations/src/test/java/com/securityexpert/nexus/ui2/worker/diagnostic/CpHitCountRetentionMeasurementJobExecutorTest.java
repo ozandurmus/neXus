@@ -61,11 +61,11 @@ import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
  * device contact; synthetic names and addresses only (FW-TANGO-04, 192.0.2.x). It proves the domain setting is checked before any
  * session opens, that bare non-PTY {@code exec} is never called for {@code mgmt_cli}, that exactly the one approved literal is sent
  * once on {@link DeviceTransport#execInteractiveStreaming} inside {@link JobTranscriptScope#withoutRecording} with a 16 MiB sink
- * bound and no retry, that at most three attempts run (each further attempt only after readable non-OK prior attempts), and that nothing
+ * bound and no retry, that at most four attempts run (each further attempt only after readable non-OK prior attempts), and that nothing
  * but the projection is stored.
  */
 class CpHitCountRetentionMeasurementJobExecutorTest {
-    private static final String DOMAIN = "00000000-0000-4000-8000-0000000000d1";
+    private static final String DOMAIN = "FW-TANGO-CMA-01";
     private static final String LITERAL = "mgmt_cli -r true -d '" + DOMAIN + "' -f json show-global-properties";
     private static final String ANSWER = "{\"uid\": \"CANARY-VALUE-02\", \"name\": \"FW-TANGO-04\", \"remote-access\": {\"a\": \"192.0.2.77\"},"
             + " \"hit-count\": {\"enable-hit-count\": true, \"keep-hit-count-data-up-to\": \"6 months\"}}";
@@ -218,6 +218,19 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     }
 
     @Test
+    void aUuidShapedSettingIsInvalidAndNothingIsContacted() {
+        for (String uid : new String[] {"00000000-0000-4000-8000-0000000000d1", "00000000-0000-4000-8000-0000000000D1"}) {
+            Harness h = new Harness();
+            h.run(uid);
+            assertEquals(0, h.channel.connects, uid);
+            assertTrue(h.channel.commands.isEmpty());
+            assertTrue(h.measurements.rows.isEmpty());
+            assertEquals("REJECTED", h.finalState);
+            assertEquals("CP_RETENTION_MEASUREMENT_SETTING_INVALID", h.finalReason);
+        }
+    }
+
+    @Test
     void anEnabledSettingSendsExactlyTheOneApprovedLiteralOnceOnInteractiveShellAndStoresOnlyTheProjection() {
         Harness h = new Harness();
         h.run(DOMAIN);
@@ -364,7 +377,7 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
                 + "\"failureShape\":{\"answerForm\":\"EMPTY\",\"exitStatusClass\":\"ZERO\",\"lineCountBucket\":\"0\"}}");
         h.measurements.existing.add("{\"status\":\"UNKNOWN\",\"outcome\":\"VENDOR_ERROR\",\"elapsedMs\":168,\"sizeBucket\":\"<4KiB\"}");
         h.run(DOMAIN);
-        assertEquals(3, CpHitCountRetentionMeasurement.MAX_ATTEMPTS);
+        assertEquals(4, CpHitCountRetentionMeasurement.MAX_ATTEMPTS);
         assertEquals(CpHitCountRetentionMeasurement.MAX_ATTEMPTS, h.measurements.lastLimit);
         assertEquals(1, h.channel.connects);
         assertEquals(List.of(LITERAL), h.channel.commands, "the same literal, once, no retry");
@@ -375,10 +388,24 @@ class CpHitCountRetentionMeasurementJobExecutorTest {
     }
 
     @Test
-    void aFourthAttemptIsNeverAllowed() {
+    void aFourthAttemptIsAllowedAfterThreeNonOkAttemptsAndRecordsItsOwnProjection() {
+        Harness h = new Harness();
+        for (int i = 0; i < 3; i++) h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
+        h.run(DOMAIN);
+        assertEquals(4, CpHitCountRetentionMeasurement.MAX_ATTEMPTS);
+        assertEquals(CpHitCountRetentionMeasurement.MAX_ATTEMPTS, h.measurements.lastLimit);
+        assertEquals(1, h.channel.connects);
+        assertEquals(List.of(LITERAL), h.channel.commands, "the same literal, once, no retry");
+        assertEquals("COMPLETED", h.finalState);
+        assertEquals(1, h.measurements.rows.size());
+    }
+
+    @Test
+    void aFifthAttemptIsNeverAllowed() {
         for (String latest : List.of("{\"outcome\":\"VENDOR_ERROR\"}", "{\"status\":\"MEASURED\",\"outcome\":\"OK\"}")) {
             Harness h = new Harness();
             h.measurements.existing.add(latest);
+            h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
             h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
             h.measurements.existing.add("{\"outcome\":\"VENDOR_ERROR\"}");
             h.run(DOMAIN);

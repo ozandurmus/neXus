@@ -106,3 +106,32 @@ PTY shell. The in-contract transport fix (`DeviceTransport.execInteractiveStream
 | B3 | **Domain setting and immediate removal.** For the one execution, the operator sets `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` (matching the domain `name` form passed to `-d` by `CheckPointPolicyCollector`; see `docs/design/ROOT_CAUSE_CP_RETENTION_EMPTY_ANSWER_2026_12_18.md` section 5) and removes `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` (resetting it to empty) right after the measurement records, returning the worker immediately to its fail-closed default (`CP_RETENTION_MEASUREMENT_NOT_ALLOWED`). |
 
 **Not changed.** No device command literal, capability gate row, timeout, retry rule, migration, or UI changes.
+
+## Addendum 2026-12-22 (fourth attempt)
+
+**Status: RATIFIED - PO DECISION (poll answer, 2026-12-22).** Recorded by the engineering lane. It amends D5, A1, A4 and B1 only.
+
+**Why.** Attempt 3 stored `UNKNOWN` / `VENDOR_ERROR` with `answerForm = NOT_JSON`, `textClass = LOGIN`, exit status class `ZERO`,
+`1080 ms`. It was armed with `CpChangedOnlyDomains.TRIAL_DOMAIN`. That value is Overwatch's own internal domain reference
+(`policy_collection_domain.domain_ref`), not a vendor uid and not a domain name, so the management server could not have known
+it. Section 5 of `docs/design/ROOT_CAUSE_CP_RETENTION_EMPTY_ANSWER_2026_12_18.md` had already required the domain **name**; the
+operator missed it.
+
+**The Product Owner's answer (verbatim, with English rendering).**
+
+| Question (as asked) | Answer | English rendering |
+|---|---|---|
+| "Saklama süresini nasıl öğrenelim: SmartConsole'dan bakarım / Dördüncü deneme" | "Dördüncü deneme" | "How shall we learn the retention period: I look it up in SmartConsole / A fourth attempt" - "A fourth attempt." |
+
+**Decisions.**
+
+| # | Decision |
+|---|---|
+| C1 | **One more attempt (cap 4).** `CpHitCountRetentionMeasurement.MAX_ATTEMPTS` is raised from `3` to `4`. Every other guard stays: a further attempt runs only when every recorded prior attempt stored a readable non-`OK` outcome; a fifth attempt is refused before any SSH session opens. |
+| C2 | **Same command literal and gate, one execution.** `mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties`, the same `MEASUREMENT_ONLY` gate row, the same 30 s timeout and transport. One job, one session, one command, no retry. |
+| C3 | **Domain name only.** A UUID-shaped `UI2_CP_RETENTION_MEASURE_DOMAIN_ID` value counts as invalid: nothing runs and no SSH session opens (`CP_RETENTION_MEASUREMENT_SETTING_INVALID`). This also refuses the vendor uid form. The accepted pattern is otherwise unchanged. No real domain name is written into the repository. |
+| C4 | **Immediate removal.** The setting is removed right after the measurement records. |
+
+**Not changed.** No device command literal, capability gate row, timeout, retry rule, migration or UI change. The gate row's
+`max_frequency` text still says "exactly one" measurement; the attempt cap is authorized by these addenda, and aligning the
+registry text needs a reserved migration and a fixture change that this lane does not make.

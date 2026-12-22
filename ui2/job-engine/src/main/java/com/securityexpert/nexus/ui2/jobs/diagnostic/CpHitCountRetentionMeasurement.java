@@ -25,7 +25,7 @@ import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
  * Empty or unset setting (the default) means nothing runs and nothing is contacted.</p>
  *
  * <p>No literal other than the one built by {@link #command} is accepted; there is no retry and no second command in a job. At most
- * {@link #MAX_ATTEMPTS} jobs ever send it (PO 2026-12-18).</p>
+ * {@link #MAX_ATTEMPTS} jobs ever send it (PO 2026-12-18, PO 2026-12-22).</p>
  */
 public final class CpHitCountRetentionMeasurement {
     private CpHitCountRetentionMeasurement() {}
@@ -49,18 +49,22 @@ public final class CpHitCountRetentionMeasurement {
     public static final String DOMAIN_SETTING = "UI2_CP_RETENTION_MEASURE_DOMAIN_ID";
     /**
      * At most this many recorded attempts, ever; each further attempt runs only when every recorded attempt stored a readable
-     * non-OK outcome (PO 2026-12-18 addenda of PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md).
+     * non-OK outcome (PO 2026-12-18 and 2026-12-22 addenda of PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md).
      * Each attempt is one job: one session, one command, no retry.
      */
-    public static final int MAX_ATTEMPTS = 3;
+    public static final int MAX_ATTEMPTS = 4;
     /**
      * A domain id is an opaque uid-shaped token; no quote, space or shell character can reach the command. Kept as is on
      * 2026-12-18: the {@code mgmt_cli} help text ({@code -d}/{@code --domain}: "Name, uid or IP-address" of the domain) does not
      * show that the uid form is refused, so why the first attempt was refused is UNKNOWN until the masked failure shape says so.
      * The repository's policy and discovery reads pass the domain name; a name made only of letters, digits and hyphens, 8-64
      * characters, already fits this pattern and is placed into the command exactly as written (never normalised).
+     * A UUID-shaped value also fits the pattern but is refused by {@link #validDomainId} (PO 2026-12-22: domain name only).
      */
     public static final Pattern DOMAIN_ID = Pattern.compile("[0-9A-Za-z-]{8,64}");
+    /** The 8-4-4-4-12 hex shape of a uid or of Overwatch's own domain reference: never a domain name here. */
+    private static final Pattern UUID_SHAPE =
+            Pattern.compile("[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}");
 
     public static CanonicalCommandKey key() {
         return new CanonicalCommandKey(VENDOR, PLATFORM_ROLE_SCOPE, SHELL_CONTEXT, TRANSPORT_KIND, TEMPLATE);
@@ -68,7 +72,7 @@ public final class CpHitCountRetentionMeasurement {
 
     /** True when {@code domainId} may be placed into the command. */
     public static boolean validDomainId(String domainId) {
-        return domainId != null && DOMAIN_ID.matcher(domainId).matches();
+        return domainId != null && DOMAIN_ID.matcher(domainId).matches() && !UUID_SHAPE.matcher(domainId).matches();
     }
 
     /** The one command for one domain id; empty when the id is outside the safe form. */
