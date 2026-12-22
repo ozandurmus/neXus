@@ -30,10 +30,15 @@ final class PolicyCleanupGate {
             NO_COUNTER = "NO_COUNTER", TARGET_NOT_ANSWERED = "TARGET_NOT_ANSWERED", UNREADABLE_LAST_HIT = "UNREADABLE_LAST_HIT",
             COUNTER_RESET_POSSIBLE = "COUNTER_RESET_POSSIBLE", COUNT_DECREASED = "COUNT_DECREASED", RE_ENABLED = "RE_ENABLED",
             SHADOWED_BUT_HIT = "SHADOWED_BUT_HIT";
+    /** Consolidation (design 6.7): the new rule's state, a member disabled too early, and a group held by another member. */
+    static final String MERGED_RULE_NOT_OBSERVED = "MERGED_RULE_NOT_OBSERVED", MERGED_RULE_DRIFTED = "MERGED_RULE_DRIFTED",
+            MERGED_RULE_AMBIGUOUS = "MERGED_RULE_AMBIGUOUS", MERGED_RULE_CHANGED = "MERGED_RULE_CHANGED",
+            ALREADY_DISABLED = "ALREADY_DISABLED", GROUP_HELD = "GROUP_HELD";
 
     static final List<String> REASONS = List.of(NOT_OBSERVED_YET, DRIFTED, ALREADY_REMOVED, RULE_AMBIGUOUS, INCOMPLETE_COLLECTION,
             WAITING_PERIOD, NO_OBSERVATION_PIN, CHANGED_SINCE_OBSERVATION, CHANGED_BEYOND_DISABLE, OBJECTS_HASH_UNKNOWN, NEW_HITS,
-            NO_COUNTER, TARGET_NOT_ANSWERED, UNREADABLE_LAST_HIT, COUNTER_RESET_POSSIBLE, COUNT_DECREASED, RE_ENABLED, SHADOWED_BUT_HIT);
+            NO_COUNTER, TARGET_NOT_ANSWERED, UNREADABLE_LAST_HIT, COUNTER_RESET_POSSIBLE, COUNT_DECREASED, RE_ENABLED, SHADOWED_BUT_HIT,
+            MERGED_RULE_NOT_OBSERVED, MERGED_RULE_DRIFTED, MERGED_RULE_AMBIGUOUS, MERGED_RULE_CHANGED, ALREADY_DISABLED, GROUP_HELD);
 
     private PolicyCleanupGate() {
     }
@@ -115,6 +120,66 @@ final class PolicyCleanupGate {
             note[0] = COUNT_DECREASED;
         }
         return new Check("NO_NEW_HITS", PASS, null);
+    }
+
+    /**
+     * The state of the merged rule of a consolidation group: {@code reason} is null when it is observed, present, enabled
+     * and unchanged, else one of the closed MERGED_RULE words; {@code observedAt} is the collection that first showed it.
+     */
+    record Merged(Instant observedAt, String reason) {
+    }
+
+    /**
+     * Gate 1 to 2 of a consolidation (design 6.7): the new rule observed, the waiting days passed, the member unchanged,
+     * still enabled and without new hits since the collection that showed the new rule.
+     */
+    static Result evaluateMember(Merged merged, int waitDays, Pin pin, String approvedRuleHash, String approvedObjectsHash,
+            Current current) {
+        List<Check> checks = new ArrayList<>();
+        Instant earliest = merged.observedAt() == null ? null : merged.observedAt().plus(Duration.ofDays(waitDays));
+        if (!current.complete() || current.collectedAt() == null) {
+            checks.add(new Check("OBSERVED", UNKNOWN, INCOMPLETE_COLLECTION));
+            return result(checks, null, earliest);
+        }
+        if (!current.present()) {
+            checks.add(new Check("EXPECTED_STATE", HOLD, ALREADY_REMOVED));
+            return result(checks, null, earliest);
+        }
+        if (current.ambiguous()) {
+            checks.add(new Check("UNCHANGED", UNKNOWN, RULE_AMBIGUOUS));
+            return result(checks, null, earliest);
+        }
+        if (merged.observedAt() == null) {
+            checks.add(new Check("OBSERVED", HOLD, merged.reason() == null ? MERGED_RULE_NOT_OBSERVED : merged.reason()));
+            return result(checks, null, earliest);
+        }
+        checks.add(merged.reason() == null ? new Check("OBSERVED", PASS, null) : new Check("OBSERVED", HOLD, merged.reason()));
+        checks.add(current.collectedAt().isBefore(earliest) ? new Check("WAITED", HOLD, WAITING_PERIOD) : new Check("WAITED", PASS, null));
+        if (Boolean.FALSE.equals(current.enabled())) {
+            checks.add(new Check("EXPECTED_STATE", HOLD, ALREADY_DISABLED));
+            return result(checks, null, earliest);
+        }
+        checks.add(unchanged(new Pin(approvedRuleHash, approvedObjectsHash, false, null, null), current));
+        String[] note = new String[1];
+        checks.add(noNewHits(merged.observedAt(), pin, current, note));
+        checks.add(current.enabled() == null ? new Check("EXPECTED_STATE", UNKNOWN, CHANGED_SINCE_OBSERVATION)
+                : new Check("EXPECTED_STATE", PASS, null));
+        return result(checks, note[0], earliest);
+    }
+
+    /** Gate 2 to 3 also needs the merged rule still present, enabled and unchanged. */
+    static Result withMergedRule(Result result, String mergedReason) {
+        if (mergedReason == null) return result;
+        List<Check> checks = new ArrayList<>(result.checks());
+        checks.add(new Check("MERGED_RULE", HOLD, mergedReason));
+        return result(checks, result.note(), result.earliestNextStage());
+    }
+
+    /** A passing member of a group in which another member is held: a group moves as a whole. */
+    static Result groupHeld(Result result) {
+        List<Check> checks = new ArrayList<>(result.checks());
+        checks.add(new Check("GROUP", HOLD, GROUP_HELD));
+        return result(checks, result.note(), result.earliestNextStage());
     }
 
     /**

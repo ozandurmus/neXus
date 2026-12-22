@@ -10,7 +10,7 @@ import Typography from "@mui/material/Typography";
 import type { ApiError } from "../../auth/apiClient";
 import {
   approveCleanupStage, closeCleanupRun, generateCleanupReport, getCleanupRun, listCleanupRuns, startCleanupRun,
-  type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupOption, type CleanupRunAnswer,
+  type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupGroup, type CleanupOption, type CleanupRunAnswer,
   type CleanupRunDetail, type CleanupRunList,
 } from "./policyCleanupRunApi";
 import { SCHEDULE_EXTENSION_NOTICE } from "./policyInsightActions";
@@ -21,12 +21,16 @@ export const CLEANUP_ROWS_SHOWN = 200;
 const FLOW_WORDS: Record<CleanupFlow, string> = {
   UNUSED: "Unused rules (disable, wait, delete)", LONG_DISABLED: "Long-disabled rules (delete)",
   TIMED: "Timed rules (expired: disable, wait, delete)", SHADOWED: "Shadowed rules (delete, disable or move above)",
+  CONSOLIDATION: "Rule consolidation (merge, disable, delete)",
 };
+/** Flows that are offered by an age in days. */
+const hasThreshold = (flow: CleanupFlow) => flow !== "SHADOWED" && flow !== "CONSOLIDATION";
 const OPTION_WORDS: Record<CleanupOption, string> = {
   DISABLE_RULE: "Disable, then delete", DELETE_RULE: "Delete now", REORDER_RULE: "Move above", KEEP_WITH_REASON: "Keep (with reason)",
 };
 const THRESHOLD_LABEL: Record<CleanupFlow, string> = {
   UNUSED: "Unused for at least (days)", LONG_DISABLED: "Disabled for at least (days)", TIMED: "Expiring within (days)", SHADOWED: "",
+  CONSOLIDATION: "",
 };
 const SUB_KINDS = ["EXPIRED", "EXPIRING_14D", "BOUNDED", "OPEN_ENDED_RECURRING", "SCHEDULE_UNKNOWN"];
 const subKindWords = (subKind: string, days: number | null) => ({
@@ -58,6 +62,11 @@ const EXCLUDED_WORDS: Record<string, string> = {
   TIMED_RULE: "timed rules", UNDER_OBSERVATION: "still under observation", OBSERVATION_UNKNOWN: "observation unknown",
   NO_COUNTER: "no hit counter returned", DISABLED_RULE: "disabled rules", YOUNGER_THAN_THRESHOLD: "disabled for fewer days",
   DISABLED_SINCE_UNKNOWN: "disabled-since unknown", NOT_EVALUABLE: "rules whose shadowing could not be decided",
+  TIME_NOT_COLLECTED: "rules whose time column was not collected", NEGATED_CELL: "rules with a negated cell",
+  NOT_READABLE: "rules that could not be read", EFFECT_NOT_ESTABLISHED: "rules whose full effect is unknown",
+  APPLY_LAYER: "apply-layer rules", STATE_UNKNOWN: "rules of unknown state",
+  CROSSING_NOT_PROVEN: "groups whose placement is not proven", MEMBER_ALREADY_COVERED: "groups with an already covered rule",
+  BUDGET: "groups not evaluated (work limit)",
 };
 
 const words = (code: string | null | undefined) => (code ? code.replace(/_/g, " ").toLowerCase() : "unknown");
@@ -105,7 +114,7 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
   const minimum = flow === "UNUSED" ? defaults?.minimumUnusedDays ?? 90 : 1;
   const flowOff = flow === "LONG_DISABLED" && defaults?.disabledCleanupEnabled === false;
   const maximum = flow === "TIMED" ? 90 : 3650;
-  const thresholdFits = flow === "SHADOWED" || (Number.isInteger(threshold) && threshold >= minimum && threshold <= maximum);
+  const thresholdFits = !hasThreshold(flow) || (Number.isInteger(threshold) && threshold >= minimum && threshold <= maximum);
   const startable = !flowOff && thresholdFits && Number.isInteger(wait) && wait >= 1 && wait <= 90;
 
   return (
@@ -138,8 +147,9 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
             <MenuItem value="LONG_DISABLED">{FLOW_WORDS.LONG_DISABLED}</MenuItem>
             <MenuItem value="TIMED">{FLOW_WORDS.TIMED}</MenuItem>
             <MenuItem value="SHADOWED">{FLOW_WORDS.SHADOWED}</MenuItem>
+            <MenuItem value="CONSOLIDATION">{FLOW_WORDS.CONSOLIDATION}</MenuItem>
           </TextField>
-          {flow !== "SHADOWED" && (
+          {hasThreshold(flow) && (
             <TextField size="small" type="number" label={THRESHOLD_LABEL[flow]}
               value={thresholdText || String(threshold)} onChange={(e) => setThresholdText(e.target.value)}
               helperText={`${minimum} to ${maximum}`} />
@@ -149,7 +159,7 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
               onChange={(e) => setWaitText(e.target.value)} helperText="1 to 90" />
           )}
           <Button variant="outlined" disabled={busy || !startable} data-start-cleanup-run
-            onClick={() => void act(() => startCleanupRun(policyId, { flow, ...(flow === "SHADOWED" ? {} : { thresholdDays: threshold }), waitDays: wait }))}>Start run</Button>
+            onClick={() => void act(() => startCleanupRun(policyId, { flow, ...(hasThreshold(flow) ? { thresholdDays: threshold } : {}), waitDays: wait }))}>Start run</Button>
           {flowOff && <Typography variant="body2" role="status">Cleanup of long-disabled rules is switched off in the policy settings.</Typography>}
         </Stack>
       )}
@@ -182,6 +192,7 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
         </Typography>
       )}
       {run.candidates && <CandidateStage run={run} candidates={run.candidates} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
+      {run.groups && <GroupStage run={run} groups={run.groups} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.gate && !closed && <GateStage run={run} gate={run.gate} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.steps.map((s) => s.summary?.movePreview && (
         <Typography key={`preview-${s.seq}`} variant="caption" display="block" data-cleanup-move-preview>
@@ -308,10 +319,79 @@ function CandidateStage({ run, candidates, mayApprove, busy, act }: { run: Clean
   );
 }
 
+const listWords = (values: string[] | undefined) => {
+  if (!values || values.length === 0) return "-";
+  return values.length > 10 ? `${values.slice(0, 10).join(", ")} +${values.length - 10} more` : values.join(", ");
+};
+
+function GroupStage({ run, groups, mayApprove, busy, act }: { run: CleanupRunDetail; groups: CleanupGroup[]; mayApprove: boolean; busy: boolean; act: Act }) {
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [dropped, setDropped] = useState<Set<string>>(() => new Set());
+  const [names, setNames] = useState<Record<string, string>>({});
+  const total = run.groupsTotal ?? groups.length;
+  const chosen = groups.filter((g) => picked.has(g.groupId));
+  const tooSmall = chosen.some((g) => g.members.filter((m) => !dropped.has(m.ruleId)).length < 2);
+  return (
+    <Box sx={{ mt: 1 }} data-cleanup-groups>
+      {total === 0 && <Typography variant="body2">No group of rules can be merged in the latest stored collection.</Typography>}
+      {total > 0 && (
+        <Typography variant="caption" display="block">
+          Stage 1 writes one new rule above the top-most member; the members stay enabled. A group without a member is checked again.
+        </Typography>
+      )}
+      {groups.map((g, index) => (
+        <Box key={g.groupId} data-cleanup-group={index + 1} sx={{ my: 1 }}>
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <Checkbox size="small" checked={picked.has(g.groupId)} disabled={!mayApprove} inputProps={{ "aria-label": `Select group ${index + 1}` }}
+              onChange={(e) => setPicked((prev) => { const next = new Set(prev); if (e.target.checked) next.add(g.groupId); else next.delete(g.groupId); return next; })} />
+            <Typography variant="body2">
+              {g.groupSize} rules can merge · {words(g.differingCell)} differs · {g.placement === "ADJACENT" ? "adjacent" : `${g.crossedRules} crossed rules proven`}
+            </Typography>
+          </Stack>
+          <Typography variant="caption" display="block">
+            New rule: source {listWords(g.mergedSource)}{g.mergedUsers.length > 0 ? ` · users ${listWords(g.mergedUsers)}` : ""}
+            {" "}· destination {listWords(g.mergedDestination)} · service {listWords(g.mergedService)} · comment {g.mergedComment || "-"}
+          </Typography>
+          {g.members.slice(0, CLEANUP_ROWS_SHOWN).map((m) => (
+            <Stack key={m.ruleId} direction="row" gap={1} alignItems="center" flexWrap="wrap">
+              <Checkbox size="small" checked={!dropped.has(m.ruleId)} disabled={!mayApprove} inputProps={{ "aria-label": `Keep rule ${m.number} in group ${index + 1}` }}
+                onChange={(e) => setDropped((prev) => { const next = new Set(prev); if (e.target.checked) next.delete(m.ruleId); else next.add(m.ruleId); return next; })} />
+              <Typography variant="caption">
+                #{m.number} {m.ruleName || "(no name)"} · source {listWords(m.source)} · destination {listWords(m.destination)} · service {listWords(m.service)}
+              </Typography>
+            </Stack>
+          ))}
+          {g.members.length > CLEANUP_ROWS_SHOWN && <Typography variant="caption">+{g.members.length - CLEANUP_ROWS_SHOWN} more members</Typography>}
+          {mayApprove && picked.has(g.groupId) && (
+            <TextField size="small" label={`New rule name of group ${index + 1}`} value={names[g.groupId] ?? g.mergedRuleName ?? ""} sx={{ minWidth: 320 }}
+              onChange={(e) => setNames((prev) => ({ ...prev, [g.groupId]: e.target.value }))}
+              helperText={g.nameCollision ? "Warning: another rule already has the proposed name" : "Vendor length limits are not established"} />
+          )}
+        </Box>
+      ))}
+      {total > groups.length && <Typography variant="body2" data-cleanup-more>+{total - groups.length} more groups are not listed; only listed groups can be approved here.</Typography>}
+      {mayApprove && total > 0 && (
+        <Button sx={{ mt: 1 }} variant="contained" disabled={busy || chosen.length === 0 || tooSmall}
+          onClick={() => void act(() => approveCleanupStage(run.runId, {
+            stage: 1,
+            groups: chosen.map((g) => {
+              const drops = g.members.filter((m) => dropped.has(m.ruleId)).map((m) => m.ruleId);
+              return { groupId: g.groupId, ...(drops.length ? { dropRuleIds: drops } : {}), ...(g.groupId in names ? { name: names[g.groupId] } : {}) };
+            }),
+          }))}>
+          Approve stage 1 ({chosen.length} groups)
+        </Button>
+      )}
+    </Box>
+  );
+}
+
 function GateStage({ run, gate, mayApprove, busy, act }: { run: CleanupRunDetail; gate: CleanupGateRow[]; mayApprove: boolean; busy: boolean; act: Act }) {
   const [left, setLeft] = useState<Set<string>>(() => new Set());
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [overriding, setOverriding] = useState<Set<string>>(() => new Set());
+  const stage = run.gateStage ?? 2;
+  const action = run.flow === "CONSOLIDATION" && stage === 2 ? "disable" : "delete";
   const shown = gate.slice(0, CLEANUP_ROWS_SHOWN);
   const passing = gate.filter((g) => g.result === "PASS" && !left.has(g.itemId)).length;
   const overridden = gate.filter((g) => overriding.has(g.itemId));
@@ -319,10 +399,13 @@ function GateStage({ run, gate, mayApprove, busy, act }: { run: CleanupRunDetail
   const toggle = (set: Set<string>, id: string, on: boolean) => { const next = new Set(set); if (on) next.add(id); else next.delete(id); return next; };
   return (
     <Box sx={{ mt: 1 }} data-cleanup-gate>
-      <Typography variant="body2">Stage 2 gate: a held rule is left out unless you override it with a reason.</Typography>
+      <Typography variant="body2">Stage {stage} gate: a held rule is left out unless you override it with a reason.</Typography>
+      {run.flow === "CONSOLIDATION" && (
+        <Typography variant="caption" display="block">A group moves as a whole. Stage 3 is prepared without a new selection when every rule passes.</Typography>
+      )}
       {shown.map((g) => (
         <Stack key={g.itemId} direction="row" gap={1} alignItems="center" flexWrap="wrap" data-cleanup-gate-row={g.number}>
-          <Typography variant="body2" sx={{ minWidth: 240 }}>#{g.number} {g.ruleName || "(no name)"}</Typography>
+          <Typography variant="body2" sx={{ minWidth: 240 }}>{g.group ? `Group ${g.group} · ` : ""}#{g.number} {g.ruleName || "(no name)"}</Typography>
           <Typography variant="body2" data-cleanup-gate-result={g.result}>{g.result}{g.reason ? `: ${words(g.reason)}` : ""}</Typography>
           <Typography variant="caption">
             {hitsWords(g.hits, g.lastHit)}{g.note ? ` · ${words(g.note)}` : ""}{g.earliestNextStage ? ` · earliest next stage ${day(g.earliestNextStage)}` : ""}
@@ -347,11 +430,11 @@ function GateStage({ run, gate, mayApprove, busy, act }: { run: CleanupRunDetail
       {mayApprove && (
         <Button sx={{ mt: 1 }} variant="contained" disabled={busy || reasonMissing || passing + overridden.length === 0}
           onClick={() => void act(() => approveCleanupStage(run.runId, {
-            stage: 2,
+            stage,
             overrides: overridden.map((g) => ({ itemId: g.itemId, reason: overrides[g.itemId] })),
             excludeItemIds: [...left],
           }))}>
-          Approve stage 2: delete {passing + overridden.length} rules
+          Approve stage {stage}: {action} {passing + overridden.length} rules
         </Button>
       )}
     </Box>

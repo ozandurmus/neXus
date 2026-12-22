@@ -458,7 +458,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     }
 
     private static Section mergeShapeSection(List<Row> rows) {
-        List<Row> merges = rows.stream().filter(r -> "MERGE_RULES".equals(r.optionCode)).toList();
+        // A consolidation group of a cleanup run has no pair shape: its new rule is in the cleanup run section.
+        List<Row> merges = rows.stream().filter(r -> "MERGE_RULES".equals(r.optionCode) && !r.consolidationGroup).toList();
         if (merges.isEmpty()) return null;
         List<List<Cell>> cells = new ArrayList<>();
         for (Row r : merges.stream().limit(MAX_ORDER_ROWS).toList()) {
@@ -553,6 +554,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 objectsHash = "Not pinned", reason = "-", observation = "Not applicable", after = "";
         String optionCode = "", effectCode = "", type = "";
         Map<String, Object> shape;
+        boolean consolidationGroup;
         Map<String, Object> mergeObservation;
     }
 
@@ -586,6 +588,10 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             if ("REORDER_RULE".equals(r.optionCode)) {
                 r.after = target == null ? "Placed above its target rule (the target rule is UNKNOWN in the latest stored snapshot)"
                         : "Placed directly above rule #" + numberText(target.get("number")) + targetText(target);
+            } else if ("MERGE_RULES".equals(r.optionCode) && Boolean.TRUE.equals(item.get("consolidationGroup"))) {
+                r.consolidationGroup = true;
+                r.after = "Member of a consolidation group: one new rule is written above the top-most member and this rule "
+                        + "stays enabled (see the cleanup run section)";
             } else if ("MERGE_RULES".equals(r.optionCode)) {
                 r.shape = item.get("mergeShape") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
                 r.mergeObservation = item.get("mergeObservation") instanceof Map<?, ?> mo ? (Map<String, Object>) mo : null;

@@ -33,11 +33,12 @@ final class PolicyCleanupReportSection {
             case "UNUSED" -> "Unused rules (disable, wait, delete)";
             case "TIMED" -> "Timed rules (expired: disable, wait, delete)";
             case "SHADOWED" -> "Shadowed rules (delete, disable then delete, or move above)";
+            case "CONSOLIDATION" -> "Rule consolidation (write the merged rule, disable the members, delete them)";
             default -> "Long-disabled rules (delete)";
         })));
         header.add(kv("Stage", Cell.text(stage + " of " + number(run.get("stageCount")))));
         header.add(kv("Run state", text(run.get("runState"))));
-        if (!"SHADOWED".equals(flow)) {
+        if (!"SHADOWED".equals(flow) && !"CONSOLIDATION".equals(flow)) {
             header.add(kv("TIMED".equals(flow) ? "Expiring horizon (days)" : "Threshold (days)", text(run.get("thresholdDays"))));
         }
         header.add(kv("Waiting period between stages (days)", text(run.get("waitDays"))));
@@ -69,6 +70,11 @@ final class PolicyCleanupReportSection {
         List<Table> tables = new ArrayList<>();
         tables.add(new Table("cleanup_run", "Cleanup run", ReportBuilder.columns("field", "Field", "value", "Value"), header, ""));
         tables.add(evidenceTable(flow, run, items));
+        boolean consolidation = "CONSOLIDATION".equals(flow);
+        if (consolidation) {
+            tables.add(groupTable(run));
+            tables.add(memberTable(run));
+        }
         if (stage > 1) {
             Map<?, ?> observations = run.get("previousObservations") instanceof Map<?, ?> m ? m : Map.of();
             List<List<Cell>> gate = new ArrayList<>();
@@ -83,6 +89,13 @@ final class PolicyCleanupReportSection {
                     "No gate result is recorded."));
         }
         List<String> notes = new ArrayList<>();
+        if (consolidation) {
+            notes.add(UNION_PROOF);
+            notes.add(VENDOR_LIMITS);
+            notes.add(stage == 1 ? "Rollback: disable or delete the new rule; the members are still enabled."
+                    : stage == 2 ? "Rollback: re-enable the members and disable the new rule."
+                            : "Rollback: restore the members from the member definitions of this report and the earlier ones.");
+        }
         if (run.get("statement") instanceof String statement) notes.add(statement);
         return new Section("cleanup_run", "Cleanup run", List.of(), List.of(), tables, notes);
     }
@@ -121,6 +134,53 @@ final class PolicyCleanupReportSection {
         }
         return new Table("cleanup_run_counters", "Evidence of the selection", ReportBuilder.columns(columns.toArray(String[]::new)),
                 rows, "No counter evidence is recorded for this stage.");
+    }
+
+    private static final String UNION_PROOF = "Each new rule matches exactly the union of its members and nothing more: the members "
+            + "differ in one cell only, which holds the union of their references, and every other cell and setting is theirs. "
+            + "Placement ADJACENT: no enabled rule lies between the members. Placement CROSSING_PROVEN: every enabled rule a "
+            + "member moves past has the same effect or cannot match the same traffic.";
+    private static final String VENDOR_LIMITS = "Vendor field limit not established (UNKNOWN); the full value is shown and "
+            + "never truncated.";
+
+    private static Table groupTable(Map<String, Object> run) {
+        List<List<Cell>> rows = new ArrayList<>();
+        for (Map<?, ?> g : maps(run.get("groups"))) {
+            rows.add(List.of(text(g.get("group")), text(g.get("groupSize")), text(g.get("differingCell")),
+                    text(g.get("placement")), text(g.get("mergedRuleName")), listed(g.get("mergedSource")),
+                    listed(g.get("mergedUsers")), listed(g.get("mergedDestination")), listed(g.get("mergedService")),
+                    listed(g.get("mergedApplication")), text(g.get("action")), optional(g.get("mergedComment")),
+                    optional(g.get("mergedDescription")), listed(g.get("mergedTags")), text(g.get("newRuleObservation"))));
+        }
+        return new Table("cleanup_run_groups", "New rules (each directly above its top-most member)", ReportBuilder.columns(
+                "group", "Group", "size", "Members", "cell", "Differing cell", "placement", "Placement", "name", "New rule name",
+                "source", "Source", "users", "Users", "destination", "Destination", "service", "Service", "application",
+                "Application", "action", "Action", "comment", "Comment", "description", "Description", "tags", "Tags", "observed",
+                "New rule observation"), rows, "No group is recorded.");
+    }
+
+    private static Table memberTable(Map<String, Object> run) {
+        List<List<Cell>> rows = new ArrayList<>();
+        for (Map<?, ?> g : maps(run.get("groups"))) {
+            for (Map<?, ?> m : maps(g.get("members"))) {
+                rows.add(List.of(text(g.get("group")), text(m.get("number")), text(m.get("ruleName")), listed(m.get("source")),
+                        listed(m.get("users")), listed(m.get("destination")), listed(m.get("service")),
+                        listed(m.get("application")), text(m.get("action")), optional(m.get("comment"))));
+            }
+        }
+        return new Table("cleanup_run_members", "Member definitions", ReportBuilder.columns("group", "Group", "number", "Rule #",
+                "rule", "Rule", "source", "Source", "users", "Users", "destination", "Destination", "service", "Service",
+                "application", "Application", "action", "Action", "comment", "Comment"), rows,
+                "The member definitions are not readable in the latest stored collection.");
+    }
+
+    private static Cell listed(Object value) {
+        return value instanceof List<?> list && !list.isEmpty()
+                ? Cell.text(list.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", "))) : Cell.text("-");
+    }
+
+    private static Cell optional(Object value) {
+        return Cell.text(value == null || "".equals(value) ? "-" : String.valueOf(value));
     }
 
     /** "#3, #5 +2 more": rule numbers only, never names. */

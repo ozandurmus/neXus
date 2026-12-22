@@ -829,7 +829,8 @@ public class PolicyProposalService {
             row.put("driftReason", expectedRule != null && !expectedRule.equals(version.ruleHash()) ? "RULE_CHANGED" : "OBJECTS_CHANGED");
             stale.add(row);
         }
-        if ("MERGE_RULES".equals(option) && target != null) {
+        // A consolidation group is verified as a whole by its cleanup run, never pair by pair.
+        if ("MERGE_RULES".equals(option) && target != null && !evidence.contains(PolicyProposalObservation.CONSOLIDATION_GROUP)) {
             evidence = PolicyProposalObservation.combineEvidenceWithMergePins(
                     evidence,
                     PolicyProposalObservation.mergePinTokens(
@@ -891,7 +892,9 @@ public class PolicyProposalService {
                 : null;
         for (ItemRow i : proposal.items()) {
             Map<String, Object> row = itemView(i);
-            if ("MERGE_RULES".equals(i.optionKind())) {
+            if ("MERGE_RULES".equals(i.optionKind()) && i.evidenceCodes().contains(PolicyProposalObservation.CONSOLIDATION_GROUP)) {
+                row.put("consolidationGroup", true);
+            } else if ("MERGE_RULES".equals(i.optionKind())) {
                 row.put("mergeShape", mergeShape(shapeIndex, proposal, i));
                 if (approved) {
                     attachMergeObservation(row, shapeIndex, proposal, i, baselineKeys);

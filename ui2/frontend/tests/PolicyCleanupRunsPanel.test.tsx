@@ -98,3 +98,30 @@ it("holds a shadowed rule that still shows hits until a reason is given", async 
   await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual(
     { stage: 1, selections: [{ ruleId: "r3", option: "DELETE_RULE", reason: "confirmed with the rule owner" }] }));
 });
+
+const member = (n: number) => ({ ruleId: `r${n}`, number: n, ruleName: `RULE-TANGO-${n}`, source: ["OBJ-SRC"], destination: ["OBJ-DST"],
+  service: [`SVC-${n}`], application: ["Any"], users: [], action: "Accept", comment: "CHG-100" });
+
+it("approves a ticked consolidation group without a dropped member and with the edited name", async () => {
+  const group = { groupId: "g1", differingCell: "service", groupSize: 3, placement: "ADJACENT", crossedRules: 0, mergedRuleName: "RULE-TANGO-NEW",
+    mergedComment: "CHG-100", mergedSource: ["OBJ-SRC"], mergedDestination: ["OBJ-DST"], mergedService: ["SVC-1", "SVC-2", "SVC-3"], mergedUsers: [],
+    members: [member(1), member(2), member(3)] };
+  const fetchMock = mount(detail({ flow: "CONSOLIDATION", thresholdDays: null, stageCount: 3, groups: [group], groupsTotal: 3 }));
+  await open();
+  expect(await screen.findByText(/3 rules can merge · service differs · adjacent/)).toBeInTheDocument();
+  expect(screen.getByText(/\+2 more groups are not listed/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select group 1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Keep rule 3 in group 1" }));
+  fireEvent.change(screen.getByLabelText("New rule name of group 1"), { target: { value: "RULE-TANGO-MERGED" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 groups)" }));
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, groups: [{ groupId: "g1", dropRuleIds: ["r3"], name: "RULE-TANGO-MERGED" }] }));
+});
+
+it("disables the members of a passing group in stage 2", async () => {
+  const gate = [1, 2].map((n) => ({ itemId: `i${n}`, group: 1, number: n, ruleName: `RULE-TANGO-${n}`, result: "PASS", reason: null, note: null,
+    earliestNextStage: null, overridable: true, hits: 0, lastHit: null }));
+  const fetchMock = mount(detail({ flow: "CONSOLIDATION", thresholdDays: null, stageCount: 3, runState: "STAGE_APPROVED", phase: "GATE_READY", gateStage: 2, gate }));
+  await open();
+  fireEvent.click(await screen.findByRole("button", { name: "Approve stage 2: disable 2 rules" }));
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 2, overrides: [], excludeItemIds: [] }));
+});

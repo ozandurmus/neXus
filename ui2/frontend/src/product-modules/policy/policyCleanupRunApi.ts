@@ -5,7 +5,7 @@
  */
 import { call } from "../../auth/apiClient";
 
-export type CleanupFlow = "UNUSED" | "LONG_DISABLED" | "TIMED" | "SHADOWED";
+export type CleanupFlow = "UNUSED" | "LONG_DISABLED" | "TIMED" | "SHADOWED" | "CONSOLIDATION";
 export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "REORDER_RULE" | "KEEP_WITH_REASON";
 
 export interface CleanupRunHeader {
@@ -44,8 +44,40 @@ export interface CleanupCandidate {
   readonly moveTargetNumber?: number | null;
 }
 
+/** One member of a consolidation group, by object name. */
+export interface CleanupGroupMember {
+  readonly ruleId: string;
+  readonly number: number;
+  readonly ruleName: string | null;
+  readonly source: string[];
+  readonly destination: string[];
+  readonly service: string[];
+  readonly application: string[];
+  readonly users: string[];
+  readonly action: string | null;
+  readonly comment: string | null;
+}
+
+export interface CleanupGroup {
+  readonly groupId: string;
+  readonly differingCell: string;
+  readonly groupSize: number;
+  readonly placement: string;
+  readonly crossedRules: number;
+  readonly mergedRuleName: string | null;
+  readonly mergedComment: string | null;
+  readonly mergedSource: string[];
+  readonly mergedDestination: string[];
+  readonly mergedService: string[];
+  readonly mergedUsers: string[];
+  readonly nameCollision?: boolean;
+  readonly members: CleanupGroupMember[];
+}
+
 export interface CleanupGateRow {
   readonly itemId: string;
+  /** The consolidation group of the rule; a group moves as a whole. */
+  readonly group?: number;
   readonly number: number;
   readonly ruleName: string | null;
   readonly result: "PASS" | "HOLD" | "UNKNOWN";
@@ -80,6 +112,10 @@ export interface CleanupRunDetail extends CleanupRunHeader {
   readonly candidatesTotal?: number;
   readonly excluded?: Record<string, number>;
   readonly gate?: CleanupGateRow[];
+  /** The stage the gate stands in front of. */
+  readonly gateStage?: number;
+  readonly groups?: CleanupGroup[];
+  readonly groupsTotal?: number;
 }
 
 export interface CleanupRunDefaults {
