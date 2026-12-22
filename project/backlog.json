@@ -1151,6 +1151,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_ec4d4cc9ebb3",
+      "category": "technical_debt",
+      "title": "TDB-P1: PAN firewall backup stores nothing when the SSH sign-in for the CLI config is refused after the XML API succeeded; reason is discarded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
