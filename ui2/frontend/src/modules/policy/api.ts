@@ -405,6 +405,97 @@ export async function downloadPolicyWhatIf(id: string, body: PolicyWhatIfRequest
   return response.blob();
 }
 
+// ---- Policy Insights cleanup step 6 (Flow 12, Q33): read-only rule ordering recommendations ----------------------
+export interface RuleOrderingCitation {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface RuleOrderingRecommendation {
+  category: "UNSHADOW_PARTIAL" | "HIGH_HIT_PROMOTE" | "UNKNOWN";
+  result: "SAFE" | "SAFE_INSPECTION_CHANGES" | "UNKNOWN";
+  equivalence: "EQUIVALENT" | "CHANGES" | "NOT_PROVEN" | "UNKNOWN";
+  grade: "PROVEN";
+  ruleId: string;
+  ruleNumber: number;
+  ruleLabel: string;
+  targetRuleId: string;
+  targetRuleNumber: number;
+  targetRuleLabel: string;
+  positionsUp: number;
+  ruleHits: number | null;
+  targetHits: number | null;
+  hitDelta: number | null;
+  citationIds: string[];
+  reason: "SPECIFIC_BEFORE_GENERAL" | "HIGHER_HIT_COUNT_BELOW_LOWER" | "UNKNOWN";
+  crossedCount: number;
+  changedRules: number;
+}
+
+export interface RuleOrderingBlocked {
+  category: "UNSHADOW_PARTIAL" | "HIGH_HIT_PROMOTE" | "UNKNOWN";
+  blocker: "UNSAFE_DIFFERENT_EFFECT" | "ANCHOR_BLOCKED" | "CROSSES_SECTION" | "NOT_PROVEN" | "UNKNOWN";
+  ruleId: string;
+  ruleNumber: number;
+  ruleLabel: string;
+  targetRuleId: string;
+  targetRuleNumber: number;
+  targetRuleLabel: string;
+  ruleHits: number | null;
+  targetHits: number | null;
+  hitDelta: number | null;
+  citationIds: string[];
+}
+
+export interface PolicyRuleOrderingCounts {
+  recommended: number;
+  safe: number;
+  safeInspectionChanges: number;
+  unshadowPartial: number;
+  highHitPromote: number;
+  blocked: number;
+  excludedDisabled: number;
+  excludedScheduled: number;
+  excludedNoHits: number;
+  excludedZeroHits: number;
+  excludedTopOrNoLower: number;
+  excludedInherited: number;
+}
+
+export interface PolicyRuleOrderingResult {
+  flow: string;
+  mode: string;
+  supported: boolean;
+  vendor: string;
+  packageId: string | null;
+  collectedAt: string | null;
+  snapshotComplete: boolean;
+  researchRef: string;
+  disclaimer: string;
+  vendorCitations: RuleOrderingCitation[];
+  caveats: string[];
+  counts: PolicyRuleOrderingCounts;
+  recommendations: RuleOrderingRecommendation[];
+  moreRecommendations: number;
+  blocked: RuleOrderingBlocked[];
+  moreBlocked: number;
+  digest: string | null;
+}
+
+/** Read-only Flow 12 rule-ordering recommendations; stores nothing, contacts no device. */
+export const fetchPolicyRuleOrdering = (id: string) =>
+  call<{ ruleOrdering: PolicyRuleOrderingResult }>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rule-ordering`, "GET");
+
+/** POL-01 Report.0 CSV export of Flow 12 rule-ordering recommendations. */
+export async function downloadPolicyRuleOrdering(id: string): Promise<Blob> {
+  const response = await fetchWithTimeout(`/api/v2/policy/policies/${encodeURIComponent(id)}/rule-ordering?format=csv`, {
+    method: "GET", credentials: "include",
+  }, 60_000);
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Rule-ordering report export failed" })) } satisfies ApiError;
+  return response.blob();
+}
+
 // ---- Durable Policy Insights change proposals (Part R, lanes R-4/R-5; zero device contact) -----------------------
 export type ProposalState = "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED" | "WITHDRAWN" | "UNKNOWN";
 
