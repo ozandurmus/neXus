@@ -1142,6 +1142,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_6427f46aed4e",
+      "category": "technical_debt",
+      "title": "TDB-P1: PAN backup drops the endpoint port (always 443); keygen CONNECT_REFUSED leaves affected firewalls without backup",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
