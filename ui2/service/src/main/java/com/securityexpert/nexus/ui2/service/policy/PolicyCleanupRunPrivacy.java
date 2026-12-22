@@ -23,13 +23,13 @@ final class PolicyCleanupRunPrivacy {
     private static final Pattern WORD = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
     private static final Pattern LABEL = Pattern.compile("(Reprint of )?Report\\.[0-9]|Final report");
     private static final Set<String> ID_KEYS = Set.of("runId", "correlationId", "policyId", "ruleId", "itemId", "previousItemId",
-            "proposalId", "reportRunId");
+            "proposalId", "reportRunId", "moveTargetRuleId");
     private static final Set<String> TIME_KEYS = Set.of("snapshotCollectedAt", "countersCollectedAt", "createdAt", "closedAt",
             "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt",
-            "earliestNextStage", "observedDisabledSince");
+            "earliestNextStage", "observedDisabledSince", "scheduleEnd");
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
-            "observation");
+            "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict");
     private static final Set<String> ACTOR_KEYS = Set.of("createdBy", "closedBy", "actor");
 
     private PolicyCleanupRunPrivacy() {

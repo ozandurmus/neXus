@@ -28,11 +28,12 @@ final class PolicyCleanupGate {
             NO_OBSERVATION_PIN = "NO_OBSERVATION_PIN", CHANGED_SINCE_OBSERVATION = "CHANGED_SINCE_OBSERVATION",
             CHANGED_BEYOND_DISABLE = "CHANGED_BEYOND_DISABLE", OBJECTS_HASH_UNKNOWN = "OBJECTS_HASH_UNKNOWN", NEW_HITS = "NEW_HITS",
             NO_COUNTER = "NO_COUNTER", TARGET_NOT_ANSWERED = "TARGET_NOT_ANSWERED", UNREADABLE_LAST_HIT = "UNREADABLE_LAST_HIT",
-            COUNTER_RESET_POSSIBLE = "COUNTER_RESET_POSSIBLE", COUNT_DECREASED = "COUNT_DECREASED", RE_ENABLED = "RE_ENABLED";
+            COUNTER_RESET_POSSIBLE = "COUNTER_RESET_POSSIBLE", COUNT_DECREASED = "COUNT_DECREASED", RE_ENABLED = "RE_ENABLED",
+            SHADOWED_BUT_HIT = "SHADOWED_BUT_HIT";
 
     static final List<String> REASONS = List.of(NOT_OBSERVED_YET, DRIFTED, ALREADY_REMOVED, RULE_AMBIGUOUS, INCOMPLETE_COLLECTION,
             WAITING_PERIOD, NO_OBSERVATION_PIN, CHANGED_SINCE_OBSERVATION, CHANGED_BEYOND_DISABLE, OBJECTS_HASH_UNKNOWN, NEW_HITS,
-            NO_COUNTER, TARGET_NOT_ANSWERED, UNREADABLE_LAST_HIT, COUNTER_RESET_POSSIBLE, COUNT_DECREASED, RE_ENABLED);
+            NO_COUNTER, TARGET_NOT_ANSWERED, UNREADABLE_LAST_HIT, COUNTER_RESET_POSSIBLE, COUNT_DECREASED, RE_ENABLED, SHADOWED_BUT_HIT);
 
     private PolicyCleanupGate() {
     }
@@ -114,6 +115,26 @@ final class PolicyCleanupGate {
             note[0] = COUNT_DECREASED;
         }
         return new Check("NO_NEW_HITS", PASS, null);
+    }
+
+    /**
+     * A fully shadowed rule cannot be hit in stored intent (design 5.3, Q20). A hit after the collection the rule was selected
+     * on holds it, ahead of every other reason: stored intent and the gateway disagree.
+     */
+    static Result shadowedButHit(Result result, Long selectedHits, Instant selectedAt, Current current) {
+        boolean hit = selectedHits != null && current.hits() != null && current.hits() > selectedHits;
+        if (!hit && selectedAt != null && current.lastHit() != null) {
+            try {
+                hit = Instant.parse(current.lastHit()).isAfter(selectedAt);
+            } catch (RuntimeException unreadable) {
+                hit = false; // already UNKNOWN through the no-new-hits check
+            }
+        }
+        if (!hit) return result;
+        List<Check> checks = new ArrayList<>();
+        checks.add(new Check("SHADOWED_BUT_HIT", HOLD, SHADOWED_BUT_HIT));
+        checks.addAll(result.checks());
+        return result(checks, result.note(), result.earliestNextStage());
     }
 
     /** A hold wins over an unknown; an item passes only when every check passed. */

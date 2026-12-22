@@ -11,7 +11,7 @@ import com.securityexpert.nexus.ui2.service.report.ReportDocument.Table;
 
 /**
  * The "Cleanup run" section of a POL-01 proposal report (design POLICY_INSIGHTS_CLEANUP_WORKFLOWS_DESIGN_2026_12_18.md sections
- * 3 and 16 step 7): where the report stands in its run, the link to the previous report, the counter evidence the selection was
+ * 3 and 16 steps 7 and 8): where the report stands in its run, the link to the previous report, the counter evidence the selection was
  * made on, the previous stage's gate result per rule, what happens next and the fixed statement that nothing was changed by
  * Overwatch. A value that was not recorded is printed as UNKNOWN.
  */
@@ -28,11 +28,18 @@ final class PolicyCleanupReportSection {
         List<List<Cell>> header = new ArrayList<>();
         header.add(kv("Run", text(run.get("runId"))));
         header.add(kv("Report in the run", text(run.get("label"))));
-        header.add(kv("Flow", Cell.text("UNUSED".equals(run.get("flow")) ? "Unused rules (disable, wait, delete)"
-                : "Long-disabled rules (delete)")));
+        String flow = String.valueOf(run.get("flow"));
+        header.add(kv("Flow", Cell.text(switch (flow) {
+            case "UNUSED" -> "Unused rules (disable, wait, delete)";
+            case "TIMED" -> "Timed rules (expired: disable, wait, delete)";
+            case "SHADOWED" -> "Shadowed rules (delete, disable then delete, or move above)";
+            default -> "Long-disabled rules (delete)";
+        })));
         header.add(kv("Stage", Cell.text(stage + " of " + number(run.get("stageCount")))));
         header.add(kv("Run state", text(run.get("runState"))));
-        header.add(kv("Threshold (days)", text(run.get("thresholdDays"))));
+        if (!"SHADOWED".equals(flow)) {
+            header.add(kv("TIMED".equals(flow) ? "Expiring horizon (days)" : "Threshold (days)", text(run.get("thresholdDays"))));
+        }
         header.add(kv("Waiting period between stages (days)", text(run.get("waitDays"))));
         header.add(kv("Evidence of the selection collected at (UTC)", text(run.get("evidenceCollectedAt"))));
         if (run.get("previousReport") instanceof Map<?, ?> previous) {
@@ -48,6 +55,12 @@ final class PolicyCleanupReportSection {
         count(header, run, "held", "Rules held by the gate");
         count(header, run, "excluded", "Rules left out by the operator");
         count(header, run, "overridden", "Gate holds overridden with a reason");
+        count(header, run, "expiringListed", "Rules expiring within the horizon when selected");
+        count(header, run, "scheduleUnknownListed", "Rules with an unknown schedule when selected");
+        if (run.get("movePreview") instanceof Map<?, ?> preview) {
+            header.add(kv("Stacked preview of the partly shadowed moves", Cell.text(text(preview.get("packageVerdict")).text()
+                    + "; " + number(preview.get("moves")) + " moves, " + number(preview.get("notProven")) + " not proven when stacked")));
+        }
         header.add(kv("What happens next", Cell.text(Boolean.TRUE.equals(run.get("hasNextStage"))
                 ? "After the next complete collection shows this stage applied, and at least " + number(run.get("waitDays"))
                         + " days later, the next stage passes its gate."
@@ -55,18 +68,7 @@ final class PolicyCleanupReportSection {
 
         List<Table> tables = new ArrayList<>();
         tables.add(new Table("cleanup_run", "Cleanup run", ReportBuilder.columns("field", "Field", "value", "Value"), header, ""));
-        List<List<Cell>> counters = new ArrayList<>();
-        for (Map<?, ?> row : maps(run.get("counters"))) {
-            Map<?, ?> item = items.getOrDefault(String.valueOf(row.get("itemId")), Map.of());
-            counters.add(List.of(text(item.get("number")), text(item.get("ruleName")), text(row.get("hits")),
-                    text(row.get("lastHit")), text(row.get("hitSource")), text(row.get("hitsCollectedAt")),
-                    text(row.get("logWord")), text(row.get("observedDays")),
-                    text(row.get("disabledSinceState")), text(row.get("observedDisabledDays"))));
-        }
-        tables.add(new Table("cleanup_run_counters", "Evidence of the selection", ReportBuilder.columns("number", "Rule #",
-                "rule", "Rule", "hits", "Hits", "lastHit", "Last hit", "source", "Counter source", "collected", "Counter collected",
-                "logs", "Traffic logs", "observed", "Observed days", "disabledState", "Disabled since", "disabledDays",
-                "Disabled days"), counters, "No counter evidence is recorded for this stage."));
+        tables.add(evidenceTable(flow, run, items));
         if (stage > 1) {
             Map<?, ?> observations = run.get("previousObservations") instanceof Map<?, ?> m ? m : Map.of();
             List<List<Cell>> gate = new ArrayList<>();
@@ -83,6 +85,51 @@ final class PolicyCleanupReportSection {
         List<String> notes = new ArrayList<>();
         if (run.get("statement") instanceof String statement) notes.add(statement);
         return new Section("cleanup_run", "Cleanup run", List.of(), List.of(), tables, notes);
+    }
+
+    private static Table evidenceTable(String flow, Map<String, Object> run, Map<String, Map<?, ?>> items) {
+        List<List<Cell>> rows = new ArrayList<>();
+        for (Map<?, ?> row : maps(run.get("counters"))) {
+            Map<?, ?> item = items.getOrDefault(String.valueOf(row.get("itemId")), Map.of());
+            List<Cell> cells = new ArrayList<>(List.of(text(item.get("number")), text(item.get("ruleName"))));
+            switch (flow) {
+                case "TIMED" -> cells.addAll(List.of(text(row.get("scheduleSubKind")), text(row.get("scheduleEnd")),
+                        text(row.get("usedByRules"))));
+                case "SHADOWED" -> cells.addAll(List.of(text(row.get("category")), Cell.text(covering(row)),
+                        row.get("moveTargetNumber") == null ? Cell.text("-") : text(row.get("moveTargetNumber"))));
+                default -> {
+                }
+            }
+            cells.addAll(List.of(text(row.get("hits")), text(row.get("lastHit")), text(row.get("hitSource")),
+                    text(row.get("hitsCollectedAt"))));
+            if ("UNUSED".equals(flow) || "LONG_DISABLED".equals(flow)) {
+                cells.addAll(List.of(text(row.get("logWord")), text(row.get("observedDays")), text(row.get("disabledSinceState")),
+                        text(row.get("observedDisabledDays"))));
+            }
+            rows.add(cells);
+        }
+        List<String> columns = new ArrayList<>(List.of("number", "Rule #", "rule", "Rule"));
+        if ("TIMED".equals(flow)) {
+            columns.addAll(List.of("schedule", "Schedule", "ends", "Schedule ends (UTC)", "usedBy", "Schedule used by (rules)"));
+        } else if ("SHADOWED".equals(flow)) {
+            columns.addAll(List.of("finding", "Finding", "covering", "Covering rules", "target", "Move above rule #"));
+        }
+        columns.addAll(List.of("hits", "Hits", "lastHit", "Last hit", "source", "Counter source", "collected", "Counter collected"));
+        if ("UNUSED".equals(flow) || "LONG_DISABLED".equals(flow)) {
+            columns.addAll(List.of("logs", "Traffic logs", "observed", "Observed days", "disabledState", "Disabled since",
+                    "disabledDays", "Disabled days"));
+        }
+        return new Table("cleanup_run_counters", "Evidence of the selection", ReportBuilder.columns(columns.toArray(String[]::new)),
+                rows, "No counter evidence is recorded for this stage.");
+    }
+
+    /** "#3, #5 +2 more": rule numbers only, never names. */
+    private static String covering(Map<?, ?> row) {
+        if (!(row.get("covering") instanceof List<?> list) || list.isEmpty()) return UNKNOWN;
+        String listed = list.stream().map(n -> number(n) > 0 ? "#" + number(n) : "#" + UNKNOWN)
+                .collect(java.util.stream.Collectors.joining(", "));
+        long more = number(row.get("moreCovering"));
+        return more > 0 ? listed + " +" + more + " more" : listed;
     }
 
     private static void count(List<List<Cell>> header, Map<String, Object> run, String key, String label) {

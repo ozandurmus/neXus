@@ -38,19 +38,28 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService.Refusal
 /**
  * The Policy Insights cleanup runs (design POLICY_INSIGHTS_CLEANUP_WORKFLOWS_DESIGN_2026_12_18.md sections 3 and 16 step 7):
  * Scope, Selection, Action, Report, observation, the stage gate and the final report, for Flow 1 (unused rules: disable, wait,
- * delete) and Flow 7 (long-disabled rules: one delete stage). Every stage is approved as an ordinary change proposal; the run
+ * delete), Flow 7 (long-disabled rules: one delete stage), Flow 6 (timed rules: expired disable, wait, delete) and Flow 2
+ * (shadowed rules: delete, disable then delete, or move above) of section 16 step 8. Every stage is approved as an ordinary change proposal; the run
  * links the proposals and the report digests. <b>W0: nothing here contacts a device</b>: an administrator applies each plan by
  * hand and a later policy collection verifies it. Candidates come from the insights the screen already shows.
  */
 public class PolicyCleanupRunService {
     public static final String FLOW_UNUSED = "UNUSED";
     public static final String FLOW_LONG_DISABLED = "LONG_DISABLED";
+    public static final String FLOW_TIMED = "TIMED";
+    public static final String FLOW_SHADOWED = "SHADOWED";
+    private static final List<String> FLOWS = List.of(FLOW_UNUSED, FLOW_LONG_DISABLED, FLOW_TIMED, FLOW_SHADOWED);
     public static final String OBSERVE_ACTOR = "system:policy-cleanup-observer";
     public static final String W0_STATEMENT = "Overwatch has not changed any firewall or management server. The administrator "
             + "applies this plan; Overwatch verifies it from the next complete policy collection.";
     static final int MAX_THRESHOLD_DAYS = 3650;
 
-    private static final String DISABLE = "DISABLE_RULE", DELETE = "DELETE_RULE", KEEP = "KEEP_WITH_REASON";
+    private static final String DISABLE = "DISABLE_RULE", DELETE = "DELETE_RULE", KEEP = "KEEP_WITH_REASON", MOVE = "REORDER_RULE";
+    private static final String REDUNDANT = "REDUNDANT", CONFLICT = "CONFLICT", PARTIAL = "PARTIAL";
+    static final String SHADOWED_BUT_HIT = PolicyCleanupGate.SHADOWED_BUT_HIT;
+    static final int MAX_COVERING = 10;
+    static final int MAX_EXPIRING_HORIZON_DAYS = 90;
+    private static final int NO_THRESHOLD = 1;
     private static final String SEEN_IN_LOGS = "SEEN_IN_LOGS", NOT_SEEN_IN_LOGS = "NOT_SEEN_IN_LOGS", LOGS_UNKNOWN = "LOGS_UNKNOWN";
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PolicyCleanupRunService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -65,6 +74,9 @@ public class PolicyCleanupRunService {
         Map<String, String> logWords(String policyId, List<String> ruleIds);
 
         int unusedDays();
+
+        /** The installation's expiring horizon in days (1 to 90): the default scope of a timed-rule run. */
+        int expiringHorizonDays();
     }
 
     /** One report link of the chain, as the report service produced it. */
@@ -107,6 +119,7 @@ public class PolicyCleanupRunService {
         defaults.put("waitDays", cleanup.waitDays());
         defaults.put("disabledCleanupEnabled", cleanup.disabledEnabled());
         defaults.put("disabledCleanupDays", cleanup.disabledDays());
+        defaults.put("expiringHorizonDays", evidence.expiringHorizonDays());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("cleanupRuns", rows);
         body.put("cleanupRunDefaults", defaults);
@@ -128,16 +141,22 @@ public class PolicyCleanupRunService {
     public Answer create(String actor, String policyId, Map<String, Object> body) {
         if (!validId(policyId)) return fail(400, "CLEANUP_POLICY_INVALID", "The policy id is not valid.");
         Object flowValue = body == null ? null : body.get("flow");
-        if (!FLOW_UNUSED.equals(flowValue) && !FLOW_LONG_DISABLED.equals(flowValue)) {
-            return fail(400, "CLEANUP_FLOW_INVALID", "The flow is UNUSED or LONG_DISABLED.");
+        if (!(flowValue instanceof String flow) || !FLOWS.contains(flow)) {
+            return fail(400, "CLEANUP_FLOW_INVALID", "The flow is UNUSED, LONG_DISABLED, TIMED or SHADOWED.");
         }
-        String flow = (String) flowValue;
         PolicyScheduleSettingsService.Cleanup cleanup = settings.get();
         if (FLOW_LONG_DISABLED.equals(flow) && !cleanup.disabledEnabled()) return flowDisabled();
-        Integer threshold = integer(body.get("thresholdDays"),
-                FLOW_UNUSED.equals(flow) ? defaultUnusedThreshold() : cleanup.disabledDays());
-        if (threshold == null || threshold < 1 || threshold > MAX_THRESHOLD_DAYS) {
-            return fail(400, "CLEANUP_THRESHOLD_INVALID", "The threshold is 1 to " + MAX_THRESHOLD_DAYS + " days.");
+        // A shadowed-rule run has no age threshold; the column stores a fixed value that is never shown.
+        int threshold = NO_THRESHOLD;
+        if (!FLOW_SHADOWED.equals(flow)) {
+            boolean timed = FLOW_TIMED.equals(flow);
+            int maximum = timed ? MAX_EXPIRING_HORIZON_DAYS : MAX_THRESHOLD_DAYS;
+            Integer asked = integer(body.get("thresholdDays"), timed ? evidence.expiringHorizonDays()
+                    : FLOW_UNUSED.equals(flow) ? defaultUnusedThreshold() : cleanup.disabledDays());
+            if (asked == null || asked < 1 || asked > maximum) {
+                return fail(400, "CLEANUP_THRESHOLD_INVALID", "The threshold is 1 to " + maximum + " days.");
+            }
+            threshold = asked;
         }
         if (FLOW_UNUSED.equals(flow) && threshold < PolicyInsights.UNUSED_MINIMUM_DAYS) {
             return fail(400, "THRESHOLD_BELOW_MINIMUM", "Unused rules are offered only after at least "
@@ -207,6 +226,8 @@ public class PolicyCleanupRunService {
         }
         List<Map<String, Object>> items = new ArrayList<>();
         Map<String, Candidate> chosen = new LinkedHashMap<>();
+        List<String> previewMoves = new ArrayList<>();
+        int overridden = 0;
         for (Object value : selections) {
             if (!(value instanceof Map<?, ?> selection) || !(selection.get("ruleId") instanceof String ruleId)) {
                 return fail(400, "CLEANUP_SELECTION_INVALID", "Every selection names a rule and an option.");
@@ -216,13 +237,46 @@ public class PolicyCleanupRunService {
                 return fail(409, "CANDIDATE_NOT_OFFERED", "A selected rule is not offered by the latest stored collection, or is selected twice.");
             }
             String option = selection.get("option") instanceof String s ? s : c.defaultOption();
-            if (!c.options().contains(option)) return fail(400, "CLEANUP_SELECTION_INVALID", "That option is not offered for this flow.");
-            boolean unused = FLOW_UNUSED.equals(run.header().flow());
-            String effect = KEEP.equals(option) || !unused ? "NO_BEHAVIOUR_CHANGE" : "BEHAVIOUR_MAY_CHANGE";
-            items.add(item(ruleId, unused ? "unused" : "disabled", unused ? "I10" : "I8", c.grade(),
-                    List.of(unused ? "CLEANUP_UNUSED" : "CLEANUP_LONG_DISABLED"), option, effect, c.warnings(), selection.get("reason")));
+            if (!c.options().contains(option)) return fail(400, "CLEANUP_SELECTION_INVALID", "That option is not offered for this rule.");
+            String flow = run.header().flow();
+            List<String> codes = new ArrayList<>(List.of(flowCode(flow)));
+            // Q20: a rule that is shadowed but still counts hits is held; the operator may include it with a reason.
+            if (c.warnings().contains(SHADOWED_BUT_HIT) && !KEEP.equals(option)) {
+                if (!(selection.get("reason") instanceof String reason) || reason.strip().length() < 10) {
+                    return fail(400, "OVERRIDE_REASON_REQUIRED",
+                            "A shadowed rule that still shows hits needs a reason of 10 to 2000 characters.");
+                }
+                codes.add("GATE_OVERRIDE");
+                overridden++;
+            }
+            Map<String, Object> item = item(ruleId, queue(flow), c.type(), c.grade(), codes, option, effect(flow, c, option),
+                    c.warnings(), selection.get("reason"));
+            if (MOVE.equals(option)) {
+                item.put("targetRuleId", c.targetRuleId());
+                if (PARTIAL.equals(c.evidence().get("category"))) previewMoves.add(ruleId);
+            }
+            items.add(item);
         }
-        Answer approved = propose(actor, run, 1, items, body.get("changeTicketRef"));
+        Map<String, Object> movePreview = previewMoves.isEmpty() ? null : stackedPreview(latest.get(), previewMoves);
+        Map<String, Object> more = new LinkedHashMap<>();
+        if (movePreview != null) {
+            @SuppressWarnings("unchecked")
+            Set<String> unproven = (Set<String>) movePreview.remove("unprovenRuleIds");
+            for (Map<String, Object> item : items) {
+                if (!unproven.contains(item.get("ruleId"))) continue;
+                List<String> warnings = new ArrayList<>(chosen.get((String) item.get("ruleId")).warnings());
+                warnings.add("STACKED_MOVE_NOT_PROVEN");
+                item.put("policyWarnings", warnings);
+                item.put("changeEffect", "BEHAVIOUR_MAY_CHANGE");
+            }
+            // The package word is only claimed when the moves are the whole change of the stage.
+            if (items.stream().allMatch(i -> MOVE.equals(i.get("optionKind")) || KEEP.equals(i.get("optionKind")))
+                    && previewMoves.size() == items.stream().filter(i -> MOVE.equals(i.get("optionKind"))).count()
+                    && Set.of("EQUIVALENT", "CHANGES", "NOT_PROVEN").contains(movePreview.get("packageVerdict"))) {
+                more.put("packageEquivalence", movePreview.get("packageVerdict"));
+            }
+        }
+        Answer approved = propose(actor, run, 1, items, body.get("changeTicketRef"), more);
         if (!approved.isOk()) return approved;
         Map<String, ItemView> stored = storedItems(approved.body());
         List<Object> facts = new ArrayList<>();
@@ -242,6 +296,12 @@ public class PolicyCleanupRunService {
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("options", options);
         plan.put("notSelected", candidates.rows().size() - chosen.size());
+        if (overridden > 0) plan.put("overridden", overridden);
+        if (movePreview != null) plan.put("movePreview", movePreview);
+        if (FLOW_TIMED.equals(run.header().flow())) {
+            plan.put("expiringListed", subKindCount(candidates, PolicyInsights.EXPIRING_14D));
+            plan.put("scheduleUnknownListed", subKindCount(candidates, PolicyInsights.SCHEDULE_UNKNOWN));
+        }
         return appendStage(actor, run, 1, approved, selection, plan);
     }
 
@@ -292,9 +352,9 @@ public class PolicyCleanupRunService {
                 continue;
             }
             List<String> warnings = pass ? List.of() : List.of("GATE_OVERRIDE", g.result().reason());
-            items.add(item(g.ruleId(), "unused", "I10", g.item().evidenceGrade(),
-                    List.of("CLEANUP_UNUSED", pass ? "GATE_PASS" : "GATE_OVERRIDE"), DELETE, "NO_BEHAVIOUR_CHANGE", warnings,
-                    pass ? null : overrides.get(id)));
+            items.add(item(g.ruleId(), g.item().findingQueue(), g.item().insightType(), g.item().evidenceGrade(),
+                    List.of(flowCode(run.header().flow()), pass ? "GATE_PASS" : "GATE_OVERRIDE"), DELETE, "NO_BEHAVIOUR_CHANGE",
+                    warnings, pass ? null : overrides.get(id)));
             chosen.put(g.ruleId(), g);
         }
         if (!gateIds.containsAll(overrides.keySet())) {
@@ -303,7 +363,7 @@ public class PolicyCleanupRunService {
         if (items.isEmpty()) {
             return fail(409, "NOTHING_TO_APPROVE", "No rule passes the gate and none is overridden; nothing to approve.");
         }
-        Answer approved = propose(actor, run, 2, items, body.get("changeTicketRef"));
+        Answer approved = propose(actor, run, 2, items, body.get("changeTicketRef"), Map.of());
         if (!approved.isOk()) return approved;
         Map<String, ItemView> stored = storedItems(approved.body());
         Map<String, String> newIds = new HashMap<>();
@@ -349,9 +409,10 @@ public class PolicyCleanupRunService {
         return ok(wrap(detail(saved.get())));
     }
 
-    private Answer propose(String actor, Run run, int stage, List<Map<String, Object>> items, Object ticket) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("title", "Cleanup run: " + (FLOW_UNUSED.equals(run.header().flow()) ? "unused rules" : "long-disabled rules")
+    private Answer propose(String actor, Run run, int stage, List<Map<String, Object>> items, Object ticket,
+            Map<String, Object> more) {
+        Map<String, Object> body = new LinkedHashMap<>(more);
+        body.put("title", "Cleanup run: " + title(run.header().flow())
                 + ", stage " + stage + " of " + stageCount(run.header().flow()));
         if (ticket != null && !"".equals(ticket)) body.put("changeTicketRef", ticket);
         body.put("items", items);
@@ -401,9 +462,9 @@ public class PolicyCleanupRunService {
             return new Target(null, new Refusal(409, "RUN_NOT_CLOSED", "The final report is made when the run is closed."));
         }
         if (number == 0) {
-            boolean unused = FLOW_UNUSED.equals(run.header().flow());
-            return new Target(new ReportTarget(0, isFinal, run.header().policyId(), null, unused ? "unused" : "disabled",
-                    unused ? run.header().thresholdDays() : null), null);
+            String flow = run.header().flow();
+            return new Target(new ReportTarget(0, isFinal, run.header().policyId(), null, queue(flow),
+                    FLOW_UNUSED.equals(flow) ? run.header().thresholdDays() : null), null);
         }
         Optional<StepRow> action = action(run, number);
         if (action.isEmpty()) {
@@ -454,7 +515,7 @@ public class PolicyCleanupRunService {
         block.put("stage", stage);
         block.put("stageCount", stageCount(h.flow()));
         block.put("label", isFinal ? "Final report" : reprint ? "Reprint of Report." + stage : "Report." + stage);
-        block.put("thresholdDays", h.thresholdDays());
+        block.put("thresholdDays", threshold(h));
         block.put("waitDays", h.waitDays());
         StepRow previous = null;
         for (StepRow s : run.steps()) {
@@ -473,7 +534,8 @@ public class PolicyCleanupRunService {
         block.put("counters", selection.getOrDefault("items", List.of()));
         block.put("gate", selection.getOrDefault("gate", List.of()));
         Map<String, Object> plan = stepDetail(run, PolicyCleanupRunRepository.KIND_ACTION, stage);
-        for (String key : List.of("notSelected", "held", "excluded", "overridden")) {
+        for (String key : List.of("notSelected", "held", "excluded", "overridden", "expiringListed", "scheduleUnknownListed",
+                "movePreview")) {
             if (plan.containsKey(key)) block.put(key, plan.get(key));
         }
         if (stage > 1) {
@@ -482,7 +544,9 @@ public class PolicyCleanupRunService {
                     .ifPresent(p -> p.items().forEach(i -> observed.put(i.itemId(), i.itemObservation())));
             block.put("previousObservations", observed);
         }
-        block.put("hasNextStage", stage < stageCount(h.flow()) && !closed(h));
+        // A next stage exists only when this stage disables something.
+        Object disables = plan.get("options") instanceof Map<?, ?> options ? options.get(DISABLE) : null;
+        block.put("hasNextStage", stage < stageCount(h.flow()) && !closed(h) && number(disables) > 0);
         block.put("statement", W0_STATEMENT);
         return Optional.of(block);
     }
@@ -521,8 +585,9 @@ public class PolicyCleanupRunService {
                 for (ItemRow item : proposal.get().items()) {
                     boolean disabled = PolicyProposalRepository.DISABLE_OBSERVED.equals(item.itemObservation());
                     boolean removed = PolicyProposalRepository.REMOVAL_OBSERVED.equals(item.itemObservation());
+                    boolean moved = PolicyProposalRepository.REORDER_OBSERVED.equals(item.itemObservation());
                     String key = item.itemId() + "|" + item.itemObservation();
-                    if (!disabled && !removed || recorded.contains(key)) continue;
+                    if (!disabled && !removed && !moved || recorded.contains(key)) continue;
                     Map<String, Object> pin = new LinkedHashMap<>();
                     pin.put("itemId", item.itemId());
                     pin.put("observation", item.itemObservation());
@@ -576,6 +641,8 @@ public class PolicyCleanupRunService {
             if (DISABLE.equals(item.optionKind())) needsDelete = true;
             else if (DELETE.equals(item.optionKind())
                     && !PolicyProposalRepository.REMOVAL_OBSERVED.equals(item.itemObservation())) return false;
+            else if (MOVE.equals(item.optionKind())
+                    && !PolicyProposalRepository.REORDER_OBSERVED.equals(item.itemObservation())) return false;
         }
         if (!needsDelete) return true;
         Optional<StepRow> second = action(run, 2);
@@ -597,6 +664,12 @@ public class PolicyCleanupRunService {
         Index index = Index.of(latest);
         Map<String, Map<String, Object>> pins = pins(run);
         Instant collectedAt = instant(latest.metadata().collectedAt());
+        Map<String, Object> selection = stepDetail(run, PolicyCleanupRunRepository.KIND_SELECTION, 1);
+        Instant selectedAt = instant((String) selection.get("collectedAt"));
+        Map<Object, Map<?, ?>> selected = new HashMap<>();
+        if (selection.get("items") instanceof List<?> rows) {
+            for (Object value : rows) if (value instanceof Map<?, ?> row) selected.put(row.get("itemId"), row);
+        }
         List<Gated> out = new ArrayList<>();
         for (ItemRow item : proposal.get().items()) {
             if (!DISABLE.equals(item.optionKind())) continue;
@@ -620,8 +693,12 @@ public class PolicyCleanupRunService {
             // The first observation time is the one the waiting period counts from.
             Instant observedAt = stored == null ? item.observedAt() : instant((String) stored.get("observedAt"));
             String observation = stored == null ? item.itemObservation() : PolicyProposalRepository.DISABLE_OBSERVED;
-            out.add(new Gated(item, current == null || current.ambiguous() ? null : current.rule().id(), current,
-                    PolicyCleanupGate.evaluate(observation, observedAt, run.header().waitDays(), pin, now)));
+            PolicyCleanupGate.Result result = PolicyCleanupGate.evaluate(observation, observedAt, run.header().waitDays(), pin, now);
+            Map<?, ?> facts = selected.get(item.itemId());
+            if (FLOW_SHADOWED.equals(run.header().flow()) && facts != null && !PARTIAL.equals(facts.get("category"))) {
+                result = PolicyCleanupGate.shadowedButHit(result, longValue(facts.get("hits")), selectedAt, now);
+            }
+            out.add(new Gated(item, current == null || current.ambiguous() ? null : current.rule().id(), current, result));
         }
         return out;
     }
@@ -644,8 +721,12 @@ public class PolicyCleanupRunService {
 
     // ----------------------------------------------------------- candidates
 
-    private record Candidate(String ruleId, int number, String ruleName, String grade, List<String> options, String defaultOption,
-            boolean preselected, List<String> warnings, Map<String, Object> evidence) {
+    private record Candidate(String ruleId, int number, String ruleName, String type, String grade, List<String> options,
+            String defaultOption, boolean preselected, List<String> warnings, Map<String, Object> evidence) {
+        String targetRuleId() {
+            return (String) evidence.get("moveTargetRuleId");
+        }
+
         Map<String, Object> view() {
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("ruleId", ruleId);
@@ -672,6 +753,8 @@ public class PolicyCleanupRunService {
     }
 
     private Candidates candidates(PolicySnapshot snapshot, String policyId, String flow, int thresholdDays) {
+        if (FLOW_TIMED.equals(flow)) return timedCandidates(snapshot, thresholdDays);
+        if (FLOW_SHADOWED.equals(flow)) return shadowedCandidates(snapshot);
         boolean unused = FLOW_UNUSED.equals(flow);
         PolicyInsights.Report report = evidence.insights(snapshot, unused ? thresholdDays : evidence.unusedDays());
         Map<String, Rule> rules = new HashMap<>();
@@ -709,8 +792,8 @@ public class PolicyCleanupRunService {
                 if ("CP".equals(snapshot.metadata().vendor()) && !SEEN_IN_LOGS.equals(log)) warnings.add("CP_LOG_RETENTION");
                 Instant at = instant(counter.get("hitsCollectedAt") instanceof String s ? s : null);
                 if (at != null && (counters == null || at.isBefore(counters))) counters = at;
-                rows.add(new Candidate(rule.id(), ref.number(), ref.name(), insight.grade(), List.of(DISABLE, DELETE, KEEP), DISABLE,
-                        preselected, List.copyOf(warnings), facts));
+                rows.add(new Candidate(rule.id(), ref.number(), ref.name(), "I10", insight.grade(), List.of(DISABLE, DELETE, KEEP),
+                        DISABLE, preselected, List.copyOf(warnings), facts));
                 continue;
             }
             Object state = counter.get("disabledSinceState");
@@ -734,7 +817,7 @@ public class PolicyCleanupRunService {
                 facts.put(key, counter.get(key));
             }
             facts.put("lastModifier", counter.get("actorName"));
-            rows.add(new Candidate(rule.id(), ref.number(), ref.name(), insight.grade(), List.of(DELETE, KEEP), DELETE,
+            rows.add(new Candidate(rule.id(), ref.number(), ref.name(), "I8", insight.grade(), List.of(DELETE, KEEP), DELETE,
                     preselected, List.copyOf(warnings), facts));
         }
         if (unused) {
@@ -750,6 +833,227 @@ public class PolicyCleanupRunService {
         }
         rows.sort(java.util.Comparator.comparingInt(Candidate::number).thenComparing(Candidate::ruleId));
         return new Candidates(rows, excluded, counters);
+    }
+
+    /** The display order of a timed run: what is ready for cleanup first, what cannot be read last. */
+    private static final List<String> TIMED_ORDER = List.of(PolicyInsights.EXPIRED, PolicyInsights.EXPIRING_14D,
+            PolicyInsights.BOUNDED, PolicyInsights.OPEN_ENDED, PolicyInsights.SCHEDULE_UNKNOWN);
+
+    /**
+     * Flow 6: the timed rules of the Expired queue and its read-only inventory. Only an expired rule is pre-selected. The run's
+     * own horizon decides which rules that have not ended yet are "expiring"; the end date is the stored schedule's.
+     */
+    private Candidates timedCandidates(PolicySnapshot snapshot, int horizonDays) {
+        PolicyInsights.Report report = evidence.insights(snapshot, evidence.unusedDays());
+        Map<String, Rule> rules = rulesById(snapshot);
+        Instant horizon = clock.instant().plus(java.time.Duration.ofDays(horizonDays));
+        List<PolicyInsights.Insight> found = new ArrayList<>(report.insights());
+        found.addAll(report.timedInventory());
+        Map<String, Candidate> byRule = new LinkedHashMap<>();
+        Set<String> disabled = new LinkedHashSet<>();
+        Instant counters = null;
+        for (PolicyInsights.Insight insight : found) {
+            if (!"I9".equals(insight.type()) || insight.rules().isEmpty()) continue;
+            var ref = insight.rules().get(0);
+            Rule rule = rules.get(ref.ruleId());
+            if (rule == null) continue;
+            if (Boolean.FALSE.equals(rule.enabled())) {
+                disabled.add(rule.id());
+                continue;
+            }
+            Map<String, Object> counter = insight.counter();
+            String subKind = String.valueOf(counter.get("scheduleSubKind"));
+            Instant end = instant(counter.get("scheduleEnd") instanceof String s ? s : null);
+            if (end != null && (PolicyInsights.BOUNDED.equals(subKind) || PolicyInsights.EXPIRING_14D.equals(subKind))) {
+                subKind = end.isAfter(horizon) ? PolicyInsights.BOUNDED : PolicyInsights.EXPIRING_14D;
+            }
+            Map<String, Object> facts = new LinkedHashMap<>();
+            facts.put("scheduleSubKind", subKind);
+            for (String key : List.of("scheduleBound", "scheduleEnd", "timezoneKnown", "expiryMarginHours", "usedByRules", "hits",
+                    "lastHit", "hitSource", "hitsCollectedAt")) {
+                facts.put(key, counter.get(key));
+            }
+            Instant at = instant(counter.get("hitsCollectedAt") instanceof String s ? s : null);
+            if (at != null && (counters == null || at.isBefore(counters))) counters = at;
+            boolean expired = PolicyInsights.EXPIRED.equals(subKind);
+            List<String> warnings = switch (subKind) {
+                case PolicyInsights.EXPIRED -> List.of();
+                case PolicyInsights.EXPIRING_14D -> List.of("SCHEDULE_NOT_ENDED");
+                case PolicyInsights.SCHEDULE_UNKNOWN -> List.of("SCHEDULE_UNKNOWN");
+                default -> List.of("SCHEDULE_ACTIVE");
+            };
+            Candidate candidate = new Candidate(rule.id(), ref.number(), ref.name(), "I9", insight.grade(), List.of(DISABLE, DELETE, KEEP),
+                    expired ? DISABLE : KEEP, expired, warnings, facts);
+            Candidate first = byRule.get(rule.id());
+            if (first == null || TIMED_ORDER.indexOf(subKind) < TIMED_ORDER.indexOf(first.evidence().get("scheduleSubKind"))) {
+                byRule.put(rule.id(), candidate);
+            }
+        }
+        List<Candidate> rows = new ArrayList<>(byRule.values());
+        rows.sort(java.util.Comparator.<Candidate>comparingInt(c -> TIMED_ORDER.indexOf(c.evidence().get("scheduleSubKind")))
+                .thenComparingInt(Candidate::number).thenComparing(Candidate::ruleId));
+        Map<String, Integer> excluded = new LinkedHashMap<>();
+        excluded.put("DISABLED_RULE", disabled.size());
+        return new Candidates(rows, excluded, counters);
+    }
+
+    /**
+     * Flow 2: the proven rows of the Shadowed queue (I1, I2, I3 fully shadowed; I4 partly). Delete now is the default for a
+     * redundant rule, disable then delete for a conflict or a partial shadow. Move above defaults to the first covering rule; a
+     * partly shadowed rule is offered a move only where the engine proved one (I7).
+     */
+    private Candidates shadowedCandidates(PolicySnapshot snapshot) {
+        PolicyInsights.Report report = evidence.insights(snapshot, evidence.unusedDays());
+        Map<String, Rule> rules = rulesById(snapshot);
+        Map<String, PolicyInsights.Insight> moves = new HashMap<>();
+        for (PolicyInsights.Insight i : report.insights()) {
+            if ("I7".equals(i.type()) && PolicyInsights.PROVEN.equals(i.grade()) && i.rules().size() > 1) {
+                moves.put(i.rules().get(0).ruleId(), i);
+            }
+        }
+        Map<String, Candidate> byRule = new LinkedHashMap<>();
+        Set<String> disabled = new LinkedHashSet<>();
+        Set<String> notEvaluable = new LinkedHashSet<>();
+        Instant counters = null;
+        // Report order is I1, I2, I3, I4: the first finding of a rule wins.
+        for (PolicyInsights.Insight insight : report.insights()) {
+            if (!Set.of("I1", "I2", "I3", "I4").contains(insight.type()) || insight.rules().isEmpty()) continue;
+            var ref = insight.rules().get(0);
+            Rule rule = rules.get(ref.ruleId());
+            if (rule == null || byRule.containsKey(ref.ruleId())) continue;
+            if (Boolean.FALSE.equals(rule.enabled())) {
+                disabled.add(rule.id());
+                continue;
+            }
+            if (!PolicyInsights.PROVEN.equals(insight.grade())) {
+                notEvaluable.add(rule.id());
+                continue;
+            }
+            String category = switch (insight.type()) {
+                case "I1" -> REDUNDANT;
+                case "I2" -> CONFLICT;
+                case "I4" -> PARTIAL;
+                default -> PolicyUnionCover.DIFFERENT.equals(insight.counter().get("coverAction"))
+                        || PolicyUnionCover.INLINE_LAYER.equals(insight.counter().get("coverAction")) ? CONFLICT : REDUNDANT;
+            };
+            var covering = insight.rules().stream().skip(1).toList();
+            Map<String, Object> facts = new LinkedHashMap<>();
+            facts.put("category", category);
+            facts.put("covering", covering.stream().limit(MAX_COVERING).map(PolicyInsights.RuleRef::number).toList());
+            int unlisted = Math.max(0, covering.size() - MAX_COVERING)
+                    + (insight.counter().get("moreOverlapping") instanceof Number n ? n.intValue() : 0);
+            facts.put("moreCovering", unlisted);
+            PolicySnapshot.HitCounts h = rule.hitCounts();
+            facts.put("hits", h == null ? null : h.hits());
+            facts.put("lastHit", h == null ? null : h.lastHit());
+            facts.put("hitSource", h == null ? null : h.source());
+            facts.put("hitsCollectedAt", h == null ? null : h.collectedAt());
+            Instant at = instant(h == null ? null : h.collectedAt());
+            if (at != null && (counters == null || at.isBefore(counters))) counters = at;
+            PolicyInsights.RuleRef target = null;
+            if (PARTIAL.equals(category)) {
+                PolicyInsights.Insight move = moves.get(rule.id());
+                if (move != null) {
+                    target = move.rules().get(1);
+                    facts.put("moveResult", move.counter().get("reorderResult"));
+                }
+            } else {
+                target = covering.stream().filter(c -> rules.containsKey(c.ruleId()))
+                        .min(java.util.Comparator.comparingInt(PolicyInsights.RuleRef::number)).orElse(null);
+            }
+            List<String> options = new ArrayList<>(List.of(DELETE, DISABLE));
+            if (target != null) {
+                facts.put("moveTargetRuleId", target.ruleId());
+                facts.put("moveTargetNumber", target.number());
+                options.add(MOVE);
+            }
+            options.add(KEEP);
+            List<String> warnings = new ArrayList<>();
+            if (CONFLICT.equals(category)) warnings.add("CONFLICT_INTENT");
+            if (PARTIAL.equals(category)) warnings.add("PARTIAL_OVERLAP");
+            // A fully shadowed rule cannot be hit in stored intent; a partly shadowed one can.
+            if (!PARTIAL.equals(category) && h != null && h.hits() != null && h.hits() > 0) warnings.add(SHADOWED_BUT_HIT);
+            byRule.put(rule.id(), new Candidate(rule.id(), ref.number(), ref.name(), insight.type(), insight.grade(),
+                    List.copyOf(options), REDUNDANT.equals(category) ? DELETE : DISABLE,
+                    REDUNDANT.equals(category) && !warnings.contains(SHADOWED_BUT_HIT), List.copyOf(warnings), facts));
+        }
+        List<Candidate> rows = new ArrayList<>(byRule.values());
+        rows.sort(java.util.Comparator.comparingInt(Candidate::number).thenComparing(Candidate::ruleId));
+        notEvaluable.removeAll(byRule.keySet());
+        Map<String, Integer> excluded = new LinkedHashMap<>();
+        excluded.put("NOT_EVALUABLE", notEvaluable.size());
+        excluded.put("DISABLED_RULE", disabled.size());
+        return new Candidates(rows, excluded, counters);
+    }
+
+    /** The existing stacked preview over the ticked partly-shadowed moves: each accepted move is applied before the next. */
+    private static Map<String, Object> stackedPreview(PolicySnapshot snapshot, List<String> ruleIds) {
+        Map<String, Object> fields = PolicyProposalView.computePreview(snapshot, ruleIds, List.of(), false).fields();
+        Set<String> unproven = new LinkedHashSet<>(ruleIds);
+        if (fields.get("steps") instanceof List<?> steps) {
+            for (Object value : steps) {
+                if (value instanceof Map<?, ?> step && Boolean.TRUE.equals(step.get("accepted"))
+                        && step.get("subject") instanceof Map<?, ?> subject) {
+                    unproven.remove(subject.get("ruleId"));
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("packageVerdict", fields.get("packageVerdict"));
+        out.put("moves", ruleIds.size());
+        out.put("notProven", unproven.size());
+        out.put("unprovenRuleIds", unproven);
+        return out;
+    }
+
+    private static Map<String, Rule> rulesById(PolicySnapshot snapshot) {
+        Map<String, Rule> rules = new HashMap<>();
+        for (Section section : snapshot.sections()) for (Rule rule : section.rules()) rules.put(rule.id(), rule);
+        return rules;
+    }
+
+    private static int subKindCount(Candidates candidates, String subKind) {
+        return (int) candidates.rows().stream().filter(c -> subKind.equals(c.evidence().get("scheduleSubKind"))).count();
+    }
+
+    private static String queue(String flow) {
+        return switch (flow) {
+            case FLOW_UNUSED -> "unused";
+            case FLOW_TIMED -> "expired";
+            case FLOW_SHADOWED -> "shadowed";
+            default -> "disabled";
+        };
+    }
+
+    private static String flowCode(String flow) {
+        return "CLEANUP_" + flow;
+    }
+
+    private static String title(String flow) {
+        return switch (flow) {
+            case FLOW_UNUSED -> "unused rules";
+            case FLOW_TIMED -> "timed rules";
+            case FLOW_SHADOWED -> "shadowed rules";
+            default -> "long-disabled rules";
+        };
+    }
+
+    private static String effect(String flow, Candidate c, String option) {
+        if (KEEP.equals(option)) return "NO_BEHAVIOUR_CHANGE";
+        return switch (flow) {
+            case FLOW_UNUSED -> "BEHAVIOUR_MAY_CHANGE";
+            // An expired rule matches no new session in stored intent; any other schedule still may.
+            case FLOW_TIMED -> PolicyInsights.EXPIRED.equals(c.evidence().get("scheduleSubKind"))
+                    ? "NO_BEHAVIOUR_CHANGE" : "BEHAVIOUR_MAY_CHANGE";
+            case FLOW_SHADOWED -> {
+                Object category = c.evidence().get("category");
+                if (!MOVE.equals(option)) yield PARTIAL.equals(category) ? "BEHAVIOUR_MAY_CHANGE" : "NO_BEHAVIOUR_CHANGE";
+                if (CONFLICT.equals(category)) yield "BEHAVIOUR_MAY_CHANGE";
+                yield PARTIAL.equals(category) && PolicyReorder.SAFE.equals(c.evidence().get("moveResult"))
+                        ? "NO_BEHAVIOUR_CHANGE" : "VERDICT_SAFE_INSPECTION_CHANGES";
+            }
+            default -> "NO_BEHAVIOUR_CHANGE";
+        };
     }
 
     private static boolean timed(PolicySnapshot snapshot, Rule rule) {
@@ -844,6 +1148,10 @@ public class PolicyCleanupRunService {
         return v;
     }
 
+    private static Integer threshold(RunRow h) {
+        return FLOW_SHADOWED.equals(h.flow()) ? null : h.thresholdDays();
+    }
+
     private static Map<String, Object> headerView(RunRow h) {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("runId", h.runId());
@@ -851,7 +1159,7 @@ public class PolicyCleanupRunService {
         v.put("policyId", h.policyId());
         v.put("vendor", h.vendor());
         v.put("flow", h.flow());
-        v.put("thresholdDays", h.thresholdDays());
+        v.put("thresholdDays", threshold(h));
         v.put("waitDays", h.waitDays());
         v.put("snapshotCollectedAt", iso(h.snapshotCollectedAt()));
         v.put("countersCollectedAt", iso(h.countersCollectedAt()));
@@ -921,7 +1229,7 @@ public class PolicyCleanupRunService {
     }
 
     private static int stageCount(String flow) {
-        return FLOW_UNUSED.equals(flow) ? 2 : 1;
+        return FLOW_LONG_DISABLED.equals(flow) ? 1 : 2;
     }
 
     private static int lastStage(Run run) {

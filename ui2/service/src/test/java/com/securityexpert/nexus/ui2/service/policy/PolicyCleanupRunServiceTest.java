@@ -73,6 +73,11 @@ class PolicyCleanupRunServiceTest {
             public int unusedDays() {
                 return 90;
             }
+
+            @Override
+            public int expiringHorizonDays() {
+                return 14;
+            }
         };
     }
 
