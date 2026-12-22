@@ -33,7 +33,7 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
 /**
  * The {@code cp_hitcount_retention_measurement} job (PO approval 2026-12-16, poll answer B; decision record
  * PO_DECISION_RECORD_2026_12_16_PAN_CONFIG_LOG_BACKFILL_AND_CP_RETENTION_MEASUREMENT.md D5/D6; gate proposal
- * CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 2-3): ONE read-only command, at most {@value CpHitCountRetentionMeasurement#MAX_ATTEMPTS} times in total (each further attempt only after readable non-OK prior attempts, PO 2026-12-18), on ONE domain of one
+ * CP_HITCOUNT_RETENTION_READ_COMMAND_GATE_PROPOSAL_2026_12_16.md sections 2-3): ONE read-only command, at most {@value CpHitCountRetentionMeasurement#MAX_ATTEMPTS} times in total (each further attempt only after readable non-OK prior attempts, PO 2026-12-18 and 2026-12-22), on ONE domain of one
  * Check Point Multi-Domain management server, over the existing trusted SSH transport and the management credential of the
  * policy collection.
  *
@@ -41,7 +41,7 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
  *   <li><b>Before any session opens</b>: the device is an enrolled, enabled {@code check_point} management server with an SSH
  *       endpoint, the server setting {@value CpHitCountRetentionMeasurement#DOMAIN_SETTING} names exactly the domain id of the
  *       job, at most {@value CpHitCountRetentionMeasurement#MAX_ATTEMPTS} attempts are ever recorded and each further attempt runs only when every prior recorded attempt was non-OK (PO 2026-12-16 once, widened by the
- *       PO 2026-12-18 addenda to at most three attempts), and the MEASUREMENT_ONLY gate row resolves. Otherwise the
+ *       PO 2026-12-18 and 2026-12-22 addenda to at most four attempts), and the MEASUREMENT_ONLY gate row resolves. Otherwise the
  *       job is rejected and nothing is contacted.</li>
  *   <li>One session, one command, no retry; the gate is resolved again right before the command is sent and the step is
  *       ledgered like every device step; a recorded attempt is never replayed.</li>
@@ -109,7 +109,7 @@ public final class CpHitCountRetentionMeasurementJobExecutor {
             reject(jobId, epoch, "CP_RETENTION_MEASUREMENT_GATE_NOT_KNOWN");
             return;
         }
-        // At most MAX_ATTEMPTS attempts in total, each further attempt only when every prior recorded attempt was non-OK (PO 2026-12-18 addenda);
+        // At most MAX_ATTEMPTS attempts in total, each further attempt only when every prior recorded attempt was non-OK (PO 2026-12-18 and 2026-12-22 addenda);
         // a job that sent nothing records nothing and uses up nothing.
         Optional<String> spent = attemptsSpent();
         if (spent.isPresent()) {

@@ -19,7 +19,8 @@ import com.securityexpert.nexus.ui2.platform.ActionClass;
 
 /** The one-time Check Point retention measurement: exact literal, one domain by setting, MEASUREMENT_ONLY-only resolver. */
 class CpHitCountRetentionMeasurementTest {
-    private static final String DOMAIN = "00000000-0000-4000-8000-0000000000d1";
+    private static final String DOMAIN = "FW-TANGO-CMA-01";
+    private static final String UID_SHAPED = "00000000-0000-4000-8000-0000000000d1";
 
     private static List<GateRow> fixture() {
         return GateRegistryFixtureLoader.loadFromStream(CpHitCountRetentionMeasurementTest.class.getClassLoader()
@@ -43,16 +44,28 @@ class CpHitCountRetentionMeasurementTest {
 
     @Test
     void theLiteralIsExactlyTheApprovedOneWithTheDomainSubstituted() {
-        assertEquals(3, CpHitCountRetentionMeasurement.MAX_ATTEMPTS);
+        assertEquals(4, CpHitCountRetentionMeasurement.MAX_ATTEMPTS);
         assertEquals("mgmt_cli -r true -d '<DOMAIN>' -f json show-global-properties", CpHitCountRetentionMeasurement.TEMPLATE);
         assertEquals(Optional.of("mgmt_cli -r true -d '" + DOMAIN + "' -f json show-global-properties"),
                 CpHitCountRetentionMeasurement.command(DOMAIN));
-        assertEquals(Optional.of("mgmt_cli -r true -d 'FW-TANGO-DOMAIN-01' -f json show-global-properties"),
-                CpHitCountRetentionMeasurement.command("FW-TANGO-DOMAIN-01"));
         for (String bad : new String[] {null, "", " ", "short", DOMAIN + " ", " " + DOMAIN, DOMAIN + "'", "a'b-12345678", DOMAIN + ";id",
                 "x".repeat(65), "domain with space", DOMAIN + "\n", "$(id)-1234567"}) {
             assertTrue(CpHitCountRetentionMeasurement.command(bad).isEmpty(), String.valueOf(bad));
         }
+    }
+
+    @Test
+    void aUuidShapedValueIsNeverADomainName() {
+        GateRegistryPort gates = registry(fixture());
+        for (String uid : new String[] {UID_SHAPED, UID_SHAPED.toUpperCase(), "  " + UID_SHAPED + " "}) {
+            assertFalse(CpHitCountRetentionMeasurement.validDomainId(uid.strip()), uid);
+            assertTrue(CpHitCountRetentionMeasurement.command(uid.strip()).isEmpty(), uid);
+            Settings settings = new Settings(uid);
+            assertTrue(settings.invalid(), uid);
+            assertEquals(Optional.empty(), settings.allowedDomain(), uid);
+            assertTrue(CpHitCountRetentionMeasurement.issuable(uid.strip(), settings, gates).isEmpty(), uid);
+        }
+        assertTrue(CpHitCountRetentionMeasurement.validDomainId(UID_SHAPED + "-x"), "only the exact uid shape is refused");
     }
 
     @Test
@@ -86,8 +99,8 @@ class CpHitCountRetentionMeasurementTest {
         GateRegistryPort gates = registry(fixture());
         Settings on = new Settings(DOMAIN);
         assertTrue(CpHitCountRetentionMeasurement.issuable(DOMAIN, on, gates).isPresent());
-        assertTrue(CpHitCountRetentionMeasurement.issuable("00000000-0000-4000-8000-0000000000d2", on, gates).isEmpty());
-        assertTrue(CpHitCountRetentionMeasurement.issuable(DOMAIN.toUpperCase(), on, gates).isEmpty(), "identifiers are opaque: no case folding");
+        assertTrue(CpHitCountRetentionMeasurement.issuable("FW-TANGO-CMA-02", on, gates).isEmpty());
+        assertTrue(CpHitCountRetentionMeasurement.issuable(DOMAIN.toLowerCase(), on, gates).isEmpty(), "identifiers are opaque: no case folding");
         assertTrue(CpHitCountRetentionMeasurement.issuable(null, on, gates).isEmpty());
     }
 
