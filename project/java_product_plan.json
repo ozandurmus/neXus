@@ -469,6 +469,7 @@
     "support_bundle_collection_s3_s8": "java_feature",
     "nightly_e2e_fails_on_legitimate_platform_status_warning": "agent_operations",
     "advisory_fetch_cisa_kev_ingest_refused_during_deploy_overlap": "java_debt",
+    "advisory_fetch_checkpoint_no_documents_named": "java_debt",
     "trivy_cache_pvc_enable_attended": "agent_operations",
     "deploy_scan_parallelism": "agent_operations",
     "failover_four_eyes_enforcement_verify_before_scc_handover": "java_debt",
