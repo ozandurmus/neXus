@@ -2239,6 +2239,33 @@ public final class PolicyQueryService {
         PolicyReorder.Result reorder = slot(() -> PolicyReorder.analyze(snapshot, partial));
         return new PolicyWhatIf.Analysis(PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), days, union, partial, merge, reorder), hygiene);
     }
+    /**
+     * Policy Insights cleanup step 6 (Flow 12, Q33): read-only rule-ordering recommendations combining collected hit counts,
+     * cited official vendor guidance and I7 crossed-rule equivalence checks. Reuses the cached analysis; stores nothing.
+     */
+    PolicyResponse ruleOrdering(PolicySnapshot snapshot, boolean masked) {
+        var result = computeRuleOrdering(snapshot);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ruleOrdering", result);
+        return new PolicyResponse(out);
+    }
+    /** The same recommendations as the POL-01 Report.0 CSV export; a masked caller gets the masked projection. */
+    byte[] ruleOrderingCsv(PolicySnapshot snapshot, boolean masked) {
+        var result = computeRuleOrdering(snapshot);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> safe = masked ? (Map<String, Object>) PolicyRuleOrdering.mask(result, names) : result;
+        return PolicyRuleOrdering.csv(safe, requestInstant());
+    }
+    private Map<String, Object> computeRuleOrdering(PolicySnapshot snapshot) {
+        int days = unusedDays();
+        var now = requestInstant();
+        var horizon = horizon();
+        PolicyHygiene.Result hygiene = slot(() -> compute(snapshot, days, now, horizon));
+        PolicyUnionCover.Result union = slot(() -> PolicyUnionCover.analyze(snapshot, hygiene));
+        PolicyPartialShadow.Result partial = slot(() -> PolicyPartialShadow.analyze(snapshot, hygiene, union));
+        PolicyReorder.Result reorder = slot(() -> PolicyReorder.analyze(snapshot, partial));
+        return PolicyRuleOrdering.assess(snapshot, reorder);
+    }
     /** Policy Insights Part R lane R-3: stateless interactive subset reorder and merge preview (stores nothing, caches nothing, contacts no device). */
     public PolicyResponse proposalPreview(PolicySnapshot snapshot, List<String> moveRuleIds, List<String> mergeSurvivingRuleIds,
             boolean acrossSections, int days) {

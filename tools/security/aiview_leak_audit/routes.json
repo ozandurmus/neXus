@@ -150,6 +150,7 @@
   "/api/v2/policy/policies/synthetic-ref/offline-analyses",
   "/api/v2/policy/policies/synthetic-ref/proposal",
   "/api/v2/policy/policies/synthetic-ref/proposals",
+  "/api/v2/policy/policies/synthetic-ref/rule-ordering",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-coverage",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-ledger",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-ledger/calendar",

@@ -58,6 +58,8 @@ public final class PolicyPrivacy {
         if (key.equals("narrowTo")) return Map.of();
         // The pre-change what-if check (PolicyWhatIf, cleanup step 5): rebuilt from closed words, ids, counts and pseudonymised labels.
         if (key.equals("whatIf")) return PolicyWhatIf.mask(value, key, names);
+        // The rule-ordering recommendation (PolicyRuleOrdering, cleanup step 6): rebuilt from closed words, counts and pseudonymised labels.
+        if (key.equals("ruleOrdering")) return PolicyRuleOrdering.mask(value, names);
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names, ips) : List.of();
         if (key.equals("consolidation")) return maskConsolidation(value, names, ips);
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
