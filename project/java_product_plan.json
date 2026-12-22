@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "tdb_cp_gateway_backup_stuck_requested": "java_debt",
     "policy_change_investigation__s1c_screen": "java_feature",
     "policy_change_investigation__s2_schema": "java_feature",
     "policy_change_investigation__s2b_modifier_context": "java_feature",
