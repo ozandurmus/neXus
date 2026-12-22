@@ -864,7 +864,8 @@
     "policy_insights_cleanup__s13_w1_trialed_script_promotion": "java_feature",
     "policy_insights_schedule_extend_future": "java_feature",
     "tdb_recurring_d55ac86ead71": "java_debt",
-    "tdb_recurring_6427f46aed4e": "java_debt"
+    "tdb_recurring_6427f46aed4e": "java_debt",
+    "tdb_recurring_d8bcdbf1af5d": "java_debt"
   },
   "converted_lessons": [
     {

@@ -1151,6 +1151,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_d8bcdbf1af5d",
+      "category": "technical_debt",
+      "title": "TDB-P2: Panorama CLI running-config read still streaming at the fixed timeout; backup stored partial",
+      "status": "planned",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }
