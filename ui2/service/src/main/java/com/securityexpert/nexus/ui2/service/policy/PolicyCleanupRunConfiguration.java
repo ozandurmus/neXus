@@ -34,11 +34,12 @@ public class PolicyCleanupRunConfiguration {
     public PolicyCleanupRunService policyCleanupRunService(PolicyCleanupRunRepository runs, PolicyProposalService proposals,
             PolicyProposalRepository ledger, PolicyQueryService policies, ObjectProvider<RouRuleLedgerView> traffic,
             PolicyScheduleSettingsService settings) {
-        return new PolicyCleanupRunService(runs, proposals, ledger, evidence(policies, traffic), settings::cleanup,
+        return new PolicyCleanupRunService(runs, proposals, ledger, evidence(policies, traffic, settings), settings::cleanup,
                 Clock.systemUTC());
     }
 
-    private static PolicyCleanupRunService.Evidence evidence(PolicyQueryService policies, ObjectProvider<RouRuleLedgerView> traffic) {
+    private static PolicyCleanupRunService.Evidence evidence(PolicyQueryService policies, ObjectProvider<RouRuleLedgerView> traffic,
+            PolicyScheduleSettingsService settings) {
         return new PolicyCleanupRunService.Evidence() {
             @Override
             public Optional<PolicySnapshot> find(String policyId) {
@@ -72,6 +73,11 @@ public class PolicyCleanupRunConfiguration {
             @Override
             public int unusedDays() {
                 return policies.unusedDays();
+            }
+
+            @Override
+            public int expiringHorizonDays() {
+                return (int) settings.expiringHorizon().toDays();
             }
         };
     }

@@ -3,10 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { CLEANUP_ROWS_SHOWN, PolicyCleanupRunsPanel } from "../src/product-modules/policy/PolicyCleanupRunsPanel";
+import { SCHEDULE_EXTENSION_NOTICE } from "../src/product-modules/policy/policyInsightActions";
 
 const RUN = "aaaaaaaa-2222-4333-8444-555555555555";
 const header = { runId: RUN, flow: "UNUSED", runState: "OPEN", thresholdDays: 90, waitDays: 7, createdAt: "2026-12-01T10:00:00Z", createdBy: "USR-1" };
-const defaults = { unusedThresholdDays: 180, minimumUnusedDays: 90, waitDays: 7, disabledCleanupEnabled: false, disabledCleanupDays: 90 };
+const defaults = { unusedThresholdDays: 180, minimumUnusedDays: 90, waitDays: 7, disabledCleanupEnabled: false, disabledCleanupDays: 90, expiringHorizonDays: 14 };
 const statement = "Overwatch has not changed any firewall or management server.";
 const candidate = (n: number, extra: object = {}) => ({ ruleId: `r${n}`, number: n, ruleName: `RULE-TANGO-${n}`, options: ["DISABLE_RULE", "DELETE_RULE", "KEEP_WITH_REASON"],
   defaultOption: "DISABLE_RULE", preselected: true, warnings: [], hits: 0, lastHit: null, observedDays: 120, logWord: "LOGS_UNKNOWN", ...extra });
@@ -67,4 +68,33 @@ it("is read-only for a session that may not write", async () => {
   await open();
   expect(await screen.findByText(/RULE-TANGO-1/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Approve stage|Start run|Cancel run|Generate/ })).toBeNull();
+});
+
+it("lists timed rules by schedule and answers an extension request with the future-release notice", async () => {
+  const timed = (n: number, scheduleSubKind: string, extra: object = {}) => candidate(n, { scheduleSubKind, scheduleEnd: "2026-11-20T00:00:00Z",
+    timezoneKnown: false, usedByRules: 2, defaultOption: "DISABLE_RULE", ...extra });
+  const fetchMock = mount(detail({ flow: "TIMED", thresholdDays: 14, candidatesTotal: 2,
+    candidates: [timed(1, "EXPIRED"), timed(2, "EXPIRING_14D", { preselected: false, warnings: ["SCHEDULE_NOT_ENDED"] })] }));
+  await open();
+  expect(await screen.findByText(/1 expired · 1 expiring within 14 days/)).toBeInTheDocument();
+  expect(screen.getByText(/Schedule has not ended yet/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Request extension for rule 1" }));
+  expect(screen.getByText(SCHEDULE_EXTENSION_NOTICE)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 rules)" }));
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ ruleId: "r1", option: "DISABLE_RULE" }] }));
+});
+
+it("holds a shadowed rule that still shows hits until a reason is given", async () => {
+  const fetchMock = mount(detail({ flow: "SHADOWED", thresholdDays: null, candidatesTotal: 1,
+    candidates: [candidate(3, { preselected: false, warnings: ["SHADOWED_BUT_HIT"], hits: 4, category: "REDUNDANT", covering: [1, 2], moreCovering: 3,
+      moveTargetNumber: 1, options: ["DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "KEEP_WITH_REASON"], defaultOption: "DELETE_RULE" })] }));
+  await open();
+  expect(await screen.findByText(/covered by #1, #2 \+3 more/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select rule 3" }));
+  const approve = screen.getByRole("button", { name: "Approve stage 1 (1 rules)" });
+  expect(approve).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Reason for rule 3"), { target: { value: "confirmed with the rule owner" } });
+  fireEvent.click(approve);
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual(
+    { stage: 1, selections: [{ ruleId: "r3", option: "DELETE_RULE", reason: "confirmed with the rule owner" }] }));
 });

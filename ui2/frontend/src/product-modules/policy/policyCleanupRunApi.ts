@@ -5,14 +5,15 @@
  */
 import { call } from "../../auth/apiClient";
 
-export type CleanupFlow = "UNUSED" | "LONG_DISABLED";
-export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "KEEP_WITH_REASON";
+export type CleanupFlow = "UNUSED" | "LONG_DISABLED" | "TIMED" | "SHADOWED";
+export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "REORDER_RULE" | "KEEP_WITH_REASON";
 
 export interface CleanupRunHeader {
   readonly runId: string;
   readonly flow: CleanupFlow;
   readonly runState: string;
-  readonly thresholdDays: number;
+  /** Null for a flow without an age threshold (shadowed rules). */
+  readonly thresholdDays: number | null;
   readonly waitDays: number;
   readonly createdAt: string | null;
   readonly createdBy: string;
@@ -33,6 +34,14 @@ export interface CleanupCandidate {
   readonly logWord?: string | null;
   readonly disabledSinceState?: string | null;
   readonly observedDisabledDays?: number | null;
+  readonly scheduleSubKind?: string | null;
+  readonly scheduleEnd?: string | null;
+  readonly timezoneKnown?: boolean | null;
+  readonly usedByRules?: number | null;
+  readonly category?: string | null;
+  readonly covering?: number[];
+  readonly moreCovering?: number;
+  readonly moveTargetNumber?: number | null;
 }
 
 export interface CleanupGateRow {
@@ -56,6 +65,7 @@ export interface CleanupStep {
   readonly reportRunId: string | null;
   readonly reportSha256: string | null;
   readonly occurredAt: string | null;
+  readonly summary?: { readonly movePreview?: { readonly packageVerdict: string; readonly moves: number; readonly notProven: number } };
 }
 
 export interface CleanupRunDetail extends CleanupRunHeader {
@@ -78,6 +88,7 @@ export interface CleanupRunDefaults {
   readonly waitDays: number;
   readonly disabledCleanupEnabled: boolean;
   readonly disabledCleanupDays: number;
+  readonly expiringHorizonDays: number;
 }
 
 export interface CleanupRunList {
@@ -99,7 +110,7 @@ const run = (runId: string) => `/api/v2/policy/cleanup-runs/${encodeURIComponent
 const runsOf = (policyId: string) => `/api/v2/policy/policies/${encodeURIComponent(policyId)}/cleanup-runs`;
 
 export const listCleanupRuns = (policyId: string) => call<CleanupRunList>(runsOf(policyId), "GET");
-export const startCleanupRun = (policyId: string, body: { flow: CleanupFlow; thresholdDays: number; waitDays: number }) =>
+export const startCleanupRun = (policyId: string, body: { flow: CleanupFlow; thresholdDays?: number; waitDays: number }) =>
   call<CleanupRunAnswer>(runsOf(policyId), "POST", body);
 export const getCleanupRun = (runId: string) => call<CleanupRunAnswer>(run(runId), "GET");
 export const approveCleanupStage = (runId: string, body: unknown) => call<CleanupRunAnswer>(`${run(runId)}/approve-stage`, "POST", body);

@@ -134,6 +134,36 @@ class PolicyCleanupRunLedgerPostgresTest {
     }
 
     @Test
+    void theTimedAndShadowedFlowsAreStored() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_cleanup_flows")) {
+            fixture.runFlyway();
+            var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var repo = new JooqPolicyCleanupRunRepository(tx);
+            for (String flow : List.of("TIMED", "SHADOWED")) {
+                String runId = UUID.randomUUID().toString();
+                Run created = repo.create(ACTOR, header(runId, flow, 14),
+                        List.of(step(runId, PolicyCleanupRunRepository.KIND_SCOPE, null, null, null)));
+                assertEquals(flow, created.header().flow());
+            }
+            String unknown = UUID.randomUUID().toString();
+            assertThrows(RuntimeException.class, () -> repo.create(ACTOR, header(unknown, "OTHER", 14),
+                    List.of(step(unknown, PolicyCleanupRunRepository.KIND_SCOPE, null, null, null))));
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var st = db.createStatement()) {
+                    String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory()
+                            .resolve("V414__policy_cleanup_run_timed_shadowed_flows.sql"));
+                    st.execute(sql);
+                    st.execute(sql);
+                } finally {
+                    db.rollback();
+                    db.setAutoCommit(true);
+                }
+            }
+        }
+    }
+
+    @Test
     void theCleanupSettingsRoundTripAndDefault() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_cleanup_settings")) {
             fixture.runFlyway();

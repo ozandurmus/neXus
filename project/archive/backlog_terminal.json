@@ -846,6 +846,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s08_timed_and_shadowed_runs",
+      "category": "product",
+      "title": "PI cleanup S8: Flow 6 expired timed & Flow 2 shadowed W0 cleanup runs",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

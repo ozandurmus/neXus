@@ -13,12 +13,27 @@ import {
   type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupOption, type CleanupRunAnswer,
   type CleanupRunDetail, type CleanupRunList,
 } from "./policyCleanupRunApi";
+import { SCHEDULE_EXTENSION_NOTICE } from "./policyInsightActions";
 
 /** The most rules one screen lists; the rest is counted ("+N more"), never silently dropped. */
 export const CLEANUP_ROWS_SHOWN = 200;
 
-const FLOW_WORDS: Record<CleanupFlow, string> = { UNUSED: "Unused rules (disable, wait, delete)", LONG_DISABLED: "Long-disabled rules (delete)" };
-const OPTION_WORDS: Record<CleanupOption, string> = { DISABLE_RULE: "Disable, then delete", DELETE_RULE: "Delete now", KEEP_WITH_REASON: "Keep (with reason)" };
+const FLOW_WORDS: Record<CleanupFlow, string> = {
+  UNUSED: "Unused rules (disable, wait, delete)", LONG_DISABLED: "Long-disabled rules (delete)",
+  TIMED: "Timed rules (expired: disable, wait, delete)", SHADOWED: "Shadowed rules (delete, disable or move above)",
+};
+const OPTION_WORDS: Record<CleanupOption, string> = {
+  DISABLE_RULE: "Disable, then delete", DELETE_RULE: "Delete now", REORDER_RULE: "Move above", KEEP_WITH_REASON: "Keep (with reason)",
+};
+const THRESHOLD_LABEL: Record<CleanupFlow, string> = {
+  UNUSED: "Unused for at least (days)", LONG_DISABLED: "Disabled for at least (days)", TIMED: "Expiring within (days)", SHADOWED: "",
+};
+const SUB_KINDS = ["EXPIRED", "EXPIRING_14D", "BOUNDED", "OPEN_ENDED_RECURRING", "SCHEDULE_UNKNOWN"];
+const subKindWords = (subKind: string, days: number | null) => ({
+  EXPIRED: "Expired", EXPIRING_14D: `Expiring within ${days ?? "UNKNOWN"} days`, BOUNDED: `Ends after more than ${days ?? "UNKNOWN"} days`,
+  OPEN_ENDED_RECURRING: "Open-ended recurring", SCHEDULE_UNKNOWN: "Schedule unknown",
+} as Record<string, string>)[subKind] ?? words(subKind);
+const CATEGORY_WORDS: Record<string, string> = { REDUNDANT: "Redundant", CONFLICT: "Conflict", PARTIAL: "Partly shadowed" };
 const PHASE_WORDS: Record<string, string> = {
   SELECTION: "Choose the rules of stage 1",
   WAITING_OBSERVATION: "Waiting for a complete policy collection to show the change",
@@ -32,11 +47,17 @@ const WARNING_WORDS: Record<string, string> = {
   SEEN_IN_LOGS: "Seen in traffic logs",
   CP_LOG_RETENTION: "Traffic logs may not cover the whole period",
   FIRST_COLLECTION: "Disabled since before the first collection",
+  SCHEDULE_NOT_ENDED: "Schedule has not ended yet: disabling or deleting changes behaviour immediately",
+  SCHEDULE_ACTIVE: "Schedule is active or upcoming: disabling or deleting changes behaviour",
+  SCHEDULE_UNKNOWN: "The schedule could not be read",
+  CONFLICT_INTENT: "The rule expresses an intent that was never enforced",
+  PARTIAL_OVERLAP: "Removing it changes behaviour for the part no earlier rule covers",
+  SHADOWED_BUT_HIT: "Shadowed but hit: held unless you give a reason",
 };
 const EXCLUDED_WORDS: Record<string, string> = {
   TIMED_RULE: "timed rules", UNDER_OBSERVATION: "still under observation", OBSERVATION_UNKNOWN: "observation unknown",
   NO_COUNTER: "no hit counter returned", DISABLED_RULE: "disabled rules", YOUNGER_THAN_THRESHOLD: "disabled for fewer days",
-  DISABLED_SINCE_UNKNOWN: "disabled-since unknown",
+  DISABLED_SINCE_UNKNOWN: "disabled-since unknown", NOT_EVALUABLE: "rules whose shadowing could not be decided",
 };
 
 const words = (code: string | null | undefined) => (code ? code.replace(/_/g, " ").toLowerCase() : "unknown");
@@ -78,11 +99,14 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
   };
 
   const defaults = list?.cleanupRunDefaults;
-  const threshold = Number(thresholdText || (flow === "UNUSED" ? defaults?.unusedThresholdDays : defaults?.disabledCleanupDays));
+  const threshold = Number(thresholdText || (flow === "UNUSED" ? defaults?.unusedThresholdDays
+    : flow === "TIMED" ? defaults?.expiringHorizonDays : defaults?.disabledCleanupDays));
   const wait = Number(waitText || defaults?.waitDays);
   const minimum = flow === "UNUSED" ? defaults?.minimumUnusedDays ?? 90 : 1;
   const flowOff = flow === "LONG_DISABLED" && defaults?.disabledCleanupEnabled === false;
-  const startable = !flowOff && Number.isInteger(threshold) && threshold >= minimum && threshold <= 3650 && Number.isInteger(wait) && wait >= 1 && wait <= 90;
+  const maximum = flow === "TIMED" ? 90 : 3650;
+  const thresholdFits = flow === "SHADOWED" || (Number.isInteger(threshold) && threshold >= minimum && threshold <= maximum);
+  const startable = !flowOff && thresholdFits && Number.isInteger(wait) && wait >= 1 && wait <= 90;
 
   return (
     <Box data-cleanup-runs sx={{ mb: 2, p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
@@ -99,7 +123,7 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
           {list.cleanupRuns.map((r) => (
             <Stack key={r.runId} direction="row" gap={1} alignItems="center" flexWrap="wrap">
               <Typography variant="body2">
-                {FLOW_WORDS[r.flow] ?? words(r.flow)} · {words(r.runState)} · over {r.thresholdDays} days · started {day(r.createdAt)}
+                {FLOW_WORDS[r.flow] ?? words(r.flow)} · {words(r.runState)}{thresholdWords(r.flow, r.thresholdDays)} · started {day(r.createdAt)}
               </Typography>
               <Button size="small" data-open-cleanup-run={r.runId} disabled={busy} onClick={() => void act(() => getCleanupRun(r.runId))}>Open</Button>
             </Stack>
@@ -112,16 +136,20 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
             onChange={(e) => { setFlow(e.target.value as CleanupFlow); setThresholdText(""); }}>
             <MenuItem value="UNUSED">{FLOW_WORDS.UNUSED}</MenuItem>
             <MenuItem value="LONG_DISABLED">{FLOW_WORDS.LONG_DISABLED}</MenuItem>
+            <MenuItem value="TIMED">{FLOW_WORDS.TIMED}</MenuItem>
+            <MenuItem value="SHADOWED">{FLOW_WORDS.SHADOWED}</MenuItem>
           </TextField>
-          <TextField size="small" type="number" label={flow === "UNUSED" ? "Unused for at least (days)" : "Disabled for at least (days)"}
-            value={thresholdText || String(threshold)} onChange={(e) => setThresholdText(e.target.value)}
-            helperText={`${minimum} to 3650`} />
-          {flow === "UNUSED" && (
+          {flow !== "SHADOWED" && (
+            <TextField size="small" type="number" label={THRESHOLD_LABEL[flow]}
+              value={thresholdText || String(threshold)} onChange={(e) => setThresholdText(e.target.value)}
+              helperText={`${minimum} to ${maximum}`} />
+          )}
+          {flow !== "LONG_DISABLED" && (
             <TextField size="small" type="number" label="Wait between stages (days)" value={waitText || String(wait)}
               onChange={(e) => setWaitText(e.target.value)} helperText="1 to 90" />
           )}
           <Button variant="outlined" disabled={busy || !startable} data-start-cleanup-run
-            onClick={() => void act(() => startCleanupRun(policyId, { flow, thresholdDays: threshold, waitDays: wait }))}>Start run</Button>
+            onClick={() => void act(() => startCleanupRun(policyId, { flow, ...(flow === "SHADOWED" ? {} : { thresholdDays: threshold }), waitDays: wait }))}>Start run</Button>
           {flowOff && <Typography variant="body2" role="status">Cleanup of long-disabled rules is switched off in the policy settings.</Typography>}
         </Stack>
       )}
@@ -141,7 +169,7 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
     <Box data-cleanup-run={run.runId} sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: "divider" }}>
       <Typography variant="subtitle2">{FLOW_WORDS[run.flow] ?? words(run.flow)}: {PHASE_WORDS[run.phase] ?? words(run.phase)}</Typography>
       <Typography variant="caption" display="block">
-        Over {run.thresholdDays} days · wait {run.waitDays} days · evidence collected {day(run.evidenceCollectedAt)}
+        Wait {run.waitDays} days{thresholdWords(run.flow, run.thresholdDays)} · evidence collected {day(run.evidenceCollectedAt)}
         {run.evidenceComplete === false ? " (collection incomplete: nothing is concluded from it)" : ""}
       </Typography>
       <Typography variant="body2" data-cleanup-statement>{run.statement}</Typography>
@@ -155,6 +183,12 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
       )}
       {run.candidates && <CandidateStage run={run} candidates={run.candidates} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.gate && !closed && <GateStage run={run} gate={run.gate} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
+      {run.steps.map((s) => s.summary?.movePreview && (
+        <Typography key={`preview-${s.seq}`} variant="caption" display="block" data-cleanup-move-preview>
+          Stacked preview of the partly shadowed moves: {words(s.summary.movePreview.packageVerdict)} · {s.summary.movePreview.moves} moves,
+          {" "}{s.summary.movePreview.notProven} not proven when stacked
+        </Typography>
+      ))}
       <Box sx={{ mt: 1 }}>
         {reports.map((s) => (
           <Typography key={s.seq} variant="caption" display="block">
@@ -187,20 +221,49 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
 
 type Act = (work: () => Promise<CleanupRunAnswer>) => Promise<void>;
 
+const thresholdWords = (flow: CleanupFlow, days: number | null) =>
+  days == null ? "" : flow === "TIMED" ? ` · expiring horizon ${days} days` : ` · over ${days} days`;
+
+function evidenceWords(run: CleanupRunDetail, c: CleanupCandidate): string {
+  switch (run.flow) {
+    case "UNUSED":
+      return `${hitsWords(c.hits, c.lastHit)} · observed ${c.observedDays ?? "UNKNOWN"} days · logs ${words(c.logWord)}`;
+    case "TIMED":
+      return `${subKindWords(c.scheduleSubKind ?? "", run.thresholdDays)} · ends ${c.scheduleEnd ? day(c.scheduleEnd) : "UNKNOWN"}`
+        + `${c.timezoneKnown === false ? " (time zone unknown: 26 h margin)" : ""} · schedule used by ${c.usedByRules ?? "UNKNOWN"} rules`
+        + ` · ${hitsWords(c.hits, c.lastHit)}`;
+    case "SHADOWED": {
+      const covering = (c.covering ?? []).map((n) => `#${n || "UNKNOWN"}`).join(", ") || "UNKNOWN";
+      return `${CATEGORY_WORDS[c.category ?? ""] ?? words(c.category)} · covered by ${covering}`
+        + `${c.moreCovering ? ` +${c.moreCovering} more` : ""} · ${hitsWords(c.hits, c.lastHit)}`;
+    }
+    default:
+      return c.disabledSinceState === "OBSERVED" ? `disabled ${c.observedDisabledDays ?? "UNKNOWN"} days` : "disabled-since not observed";
+  }
+}
+
 function CandidateStage({ run, candidates, mayApprove, busy, act }: { run: CleanupRunDetail; candidates: CleanupCandidate[]; mayApprove: boolean; busy: boolean; act: Act }) {
   const shown = candidates.slice(0, CLEANUP_ROWS_SHOWN);
   const [picked, setPicked] = useState<Set<string>>(() => new Set(shown.filter((c) => c.preselected).map((c) => c.ruleId)));
   const [options, setOptions] = useState<Record<string, CleanupOption>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [extendFor, setExtendFor] = useState<string | null>(null);
   const total = run.candidatesTotal ?? candidates.length;
+  const held = new Set(candidates.filter((c) => c.warnings.includes("SHADOWED_BUT_HIT")).map((c) => c.ruleId));
+  const needsReason = (ruleId: string, option: CleanupOption) => option === "KEEP_WITH_REASON" || held.has(ruleId);
   const selections = shown.filter((c) => picked.has(c.ruleId)).map((c) => {
     const option = options[c.ruleId] ?? c.defaultOption;
-    return { ruleId: c.ruleId, option, ...(option === "KEEP_WITH_REASON" ? { reason: reasons[c.ruleId] ?? "" } : {}) };
+    return { ruleId: c.ruleId, option, ...(needsReason(c.ruleId, option) ? { reason: reasons[c.ruleId] ?? "" } : {}) };
   });
-  const reasonMissing = selections.some((s) => s.option === "KEEP_WITH_REASON" && (s.reason ?? "").trim().length < 10);
+  const reasonMissing = selections.some((s) => needsReason(s.ruleId, s.option) && (s.reason ?? "").trim().length < 10);
   return (
     <Box sx={{ mt: 1 }}>
       {total === 0 && <Typography variant="body2">No rule is offered by the latest stored collection.</Typography>}
+      {run.flow === "TIMED" && total > 0 && (
+        <Typography variant="caption" display="block" data-cleanup-subkinds>
+          Listed timed rules by schedule: {SUB_KINDS.map((k) => `${candidates.filter((c) => c.scheduleSubKind === k).length} ${subKindWords(k, run.thresholdDays).toLowerCase()}`).join(" · ")}
+        </Typography>
+      )}
       {shown.map((c) => {
         const option = options[c.ruleId] ?? c.defaultOption;
         return (
@@ -210,20 +273,27 @@ function CandidateStage({ run, candidates, mayApprove, busy, act }: { run: Clean
               onChange={(e) => setPicked((prev) => { const next = new Set(prev); if (e.target.checked) next.add(c.ruleId); else next.delete(c.ruleId); return next; })} />
             <Typography variant="body2" sx={{ minWidth: 240 }}>#{c.number} {c.ruleName || "(no name)"}</Typography>
             <Typography variant="caption">
-              {run.flow === "UNUSED"
-                ? `${hitsWords(c.hits, c.lastHit)} · observed ${c.observedDays ?? "UNKNOWN"} days · logs ${words(c.logWord)}`
-                : c.disabledSinceState === "OBSERVED" ? `disabled ${c.observedDisabledDays ?? "UNKNOWN"} days` : "disabled-since not observed"}
+              {evidenceWords(run, c)}
               {c.warnings.map((w) => ` · ${WARNING_WORDS[w] ?? words(w)}`).join("")}
             </Typography>
             <TextField select size="small" value={option} disabled={!mayApprove} sx={{ minWidth: 200 }} inputProps={{ "aria-label": `Option for rule ${c.number}` }}
               onChange={(e) => setOptions((prev) => ({ ...prev, [c.ruleId]: e.target.value as CleanupOption }))}>
-              {c.options.map((o) => <MenuItem key={o} value={o}>{OPTION_WORDS[o] ?? words(o)}</MenuItem>)}
+              {c.options.map((o) => (
+                <MenuItem key={o} value={o}>
+                  {OPTION_WORDS[o] ?? words(o)}{o === "REORDER_RULE" ? ` rule #${c.moveTargetNumber || "UNKNOWN"}` : ""}
+                </MenuItem>
+              ))}
             </TextField>
-            {option === "KEEP_WITH_REASON" && picked.has(c.ruleId) && (
+            {needsReason(c.ruleId, option) && picked.has(c.ruleId) && (
               <TextField size="small" label={`Reason for rule ${c.number}`} value={reasons[c.ruleId] ?? ""}
                 onChange={(e) => setReasons((prev) => ({ ...prev, [c.ruleId]: e.target.value }))} helperText="At least 10 characters" />
             )}
             {option === "DELETE_RULE" && run.flow === "UNUSED" && <Typography variant="caption" color="warning.main">Warning: deleted without the disable stage.</Typography>}
+            {option === "REORDER_RULE" && c.category === "CONFLICT" && <Typography variant="caption" color="warning.main">Warning: moving it above changes behaviour.</Typography>}
+            {run.flow === "TIMED" && c.scheduleSubKind !== "SCHEDULE_UNKNOWN" && (
+              <Button size="small" variant="text" onClick={() => setExtendFor(c.ruleId)} aria-label={`Request extension for rule ${c.number}`}>Request extension</Button>
+            )}
+            {extendFor === c.ruleId && <Typography role="status" variant="caption">{SCHEDULE_EXTENSION_NOTICE}</Typography>}
           </Stack>
         );
       })}

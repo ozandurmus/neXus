@@ -30,7 +30,7 @@ final class PolicyCleanupRunCli {
             new Command("policy-cleanup-run-get", "GET", "/cleanup-runs/{id}", "runId", false, false,
                     "one cleanup run: phase, candidates or gate results, steps and the report chain"),
             new Command("policy-cleanup-run-start", "POST", "/policies/{id}/cleanup-runs", "policyId", true, true,
-                    "policy_proposal_write: start a run; body: flow UNUSED|LONG_DISABLED, thresholdDays (unused: at least 90), waitDays 1-90"),
+                    "policy_proposal_write: start a run; body: flow UNUSED|LONG_DISABLED|TIMED|SHADOWED, thresholdDays (unused: at least 90; timed: expiring horizon 1-90; none for shadowed), waitDays 1-90"),
             new Command("policy-cleanup-run-approve-stage", "POST", "/cleanup-runs/{id}/approve-stage", "runId", true, true,
                     "policy_proposal_approve (security_admin): body: stage 1 with selections[] (ruleId, option, reason), or stage 2 with "
                             + "overrides[] (itemId, reason) and excludeItemIds[]; optional changeTicketRef, format, projection"),
