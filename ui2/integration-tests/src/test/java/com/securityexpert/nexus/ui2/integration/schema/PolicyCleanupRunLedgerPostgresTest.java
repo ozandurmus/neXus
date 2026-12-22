@@ -164,6 +164,31 @@ class PolicyCleanupRunLedgerPostgresTest {
     }
 
     @Test
+    void theConsolidationFlowIsStoredAndItsMigrationRepeats() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_cleanup_consolidation")) {
+            fixture.runFlyway();
+            var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var repo = new JooqPolicyCleanupRunRepository(tx);
+            String runId = UUID.randomUUID().toString();
+            Run created = repo.create(ACTOR, header(runId, "CONSOLIDATION", 1),
+                    List.of(step(runId, PolicyCleanupRunRepository.KIND_SCOPE, null, null, null)));
+            assertEquals("CONSOLIDATION", created.header().flow());
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var st = db.createStatement()) {
+                    String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory()
+                            .resolve("V415__policy_cleanup_run_consolidation_flow.sql"));
+                    st.execute(sql);
+                    st.execute(sql);
+                } finally {
+                    db.rollback();
+                    db.setAutoCommit(true);
+                }
+            }
+        }
+    }
+
+    @Test
     void theCleanupSettingsRoundTripAndDefault() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_cleanup_settings")) {
             fixture.runFlyway();

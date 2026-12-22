@@ -23,13 +23,21 @@ final class PolicyCleanupRunPrivacy {
     private static final Pattern WORD = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
     private static final Pattern LABEL = Pattern.compile("(Reprint of )?Report\\.[0-9]|Final report");
     private static final Set<String> ID_KEYS = Set.of("runId", "correlationId", "policyId", "ruleId", "itemId", "previousItemId",
-            "proposalId", "reportRunId", "moveTargetRuleId");
+            "proposalId", "reportRunId", "moveTargetRuleId", "groupId");
     private static final Set<String> TIME_KEYS = Set.of("snapshotCollectedAt", "countersCollectedAt", "createdAt", "closedAt",
             "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt",
             "earliestNextStage", "observedDisabledSince", "scheduleEnd");
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
-            "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict");
+            "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict", "placement",
+            "newRuleObservation");
+    /** The cells of a consolidation group by object name; {@code users} are identities. */
+    private static final Set<String> OBJECT_KEYS = Set.of("source", "destination", "service", "application", "mergedSource",
+            "mergedDestination", "mergedService", "mergedApplication");
+    private static final Set<String> USER_KEYS = Set.of("users", "mergedUsers");
+    private static final Set<String> TEXT_KEYS = Set.of("comment", "mergedComment", "mergedDescription");
+    private static final Set<String> CELL_WORDS = Set.of("source", "destination", "service", "source-user");
+    private static final Pattern PLAIN = Pattern.compile("[A-Za-z _-]{1,40}");
     private static final Set<String> ACTOR_KEYS = Set.of("createdBy", "closedBy", "actor");
 
     private PolicyCleanupRunPrivacy() {
@@ -61,6 +69,14 @@ final class PolicyCleanupRunPrivacy {
         if (key.equals("ruleName")) return "UNKNOWN".equals(text) ? text : names.maskPolicyName("rule", text);
         if (key.equals("lastModifier")) return names.maskPolicyName("last-modifier", text);
         if (key.equals("closeReason")) return "reason present";
+        if (OBJECT_KEYS.contains(key) || USER_KEYS.contains(key)) {
+            if (text.equals("UNKNOWN") || text.equalsIgnoreCase("any")) return text;
+            return USER_KEYS.contains(key) ? names.identityTokens().user(text.strip()) : names.maskPolicyName("object", text);
+        }
+        if (TEXT_KEYS.contains(key)) return "text present";
+        if (key.equals("mergedRuleName")) return names.maskPolicyName("rule", text);
+        if (key.equals("differingCell")) return CELL_WORDS.contains(text) ? text : WITHHELD;
+        if (key.equals("action") || key.equals("log")) return PLAIN.matcher(text).matches() ? text : WITHHELD;
         if (ACTOR_KEYS.contains(key)) {
             return text.startsWith("USR-") || text.startsWith("system:") ? text : names.identityTokens().user(text.strip());
         }

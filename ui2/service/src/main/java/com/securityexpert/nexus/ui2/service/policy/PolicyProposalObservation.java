@@ -88,6 +88,104 @@ public final class PolicyProposalObservation {
     private PolicyProposalObservation() {
     }
 
+    /**
+     * The evidence code of an item that belongs to a k-rule consolidation group of a cleanup run (design 6.7). Its new rule is
+     * observed by the run ({@link #matchGroupRule}); the two-rule pair reading never applies to it, so it is left as recorded.
+     */
+    static final String CONSOLIDATION_GROUP = "CONSOLIDATION_GROUP";
+
+    /** What the planned merged rule must look like: section, cells with their objects, and action with settings; hashes only. */
+    record GroupPins(String sectionHash, String cellsHash, String settingsHash) {
+    }
+
+    /** {@code observation}: CREATED_OBSERVED, NOT_OBSERVED_YET, AMBIGUOUS or DRIFTED (with a closed {@code driftReason}). */
+    record GroupMatch(String observation, Section section, Rule rule, String driftReason) {
+    }
+
+    /**
+     * The pins of the merged rule of {@code members} (top-most first) that differ in {@code dim} ({@code source},
+     * {@code destination}, {@code service} or {@code source-user}); empty when they cannot be established, so a rule could
+     * never be verified later.
+     */
+    static Optional<GroupPins> groupPins(PolicySnapshot snapshot, Section section, List<Rule> members, String dim) {
+        Rule top = members.get(0);
+        LinkedHashSet<String> union = new LinkedHashSet<>();
+        for (Rule r : members) {
+            union.addAll(switch (dim) {
+                case "source" -> r.source().refs();
+                case "destination" -> r.destination().refs();
+                case "service" -> r.service().refs();
+                default -> r.extras().getOrDefault(dim, List.of());
+            });
+        }
+        Map<String, List<String>> extras = new LinkedHashMap<>(top.extras());
+        LinkedHashSet<String> tags = new LinkedHashSet<>();
+        for (Rule r : members) tags.addAll(r.extras().getOrDefault("tag", List.of()));
+        if (!tags.isEmpty()) extras.put("tag", List.copyOf(tags));
+        Cell changed = new Cell(List.copyOf(union), false);
+        if ("source-user".equals(dim)) extras.put(dim, List.copyOf(union));
+        Rule expected = new Rule(top.id(), top.uuid(), top.number(), top.name(), Boolean.TRUE,
+                "source".equals(dim) ? changed : top.source(), "destination".equals(dim) ? changed : top.destination(),
+                "service".equals(dim) ? changed : top.service(), top.application(), top.action(), top.log(), top.comment(),
+                extras, top.hitCounts());
+        String sectionHash = s12SectionHash48(snapshot.metadata().vendor(), section, top);
+        String cells = s12CellsAndObjectsHash48(snapshot, expected);
+        String settings = s12ActionAndSettingsHash48(snapshot.metadata().vendor(), expected);
+        return sectionHash == null || cells == null || settings == null ? Optional.empty()
+                : Optional.of(new GroupPins(sectionHash, cells, settings));
+    }
+
+    /** The digest a run stores instead of a history rule key (a key may hold operator text). */
+    static String ruleKeyDigest(String key) {
+        return keyDigest(key, POS_HEX_LEN);
+    }
+
+    /**
+     * Finds the newly created merged rule by content, fail closed (design 6.8, k members): a rule absent from the stage's
+     * pinned snapshot, in the planned section, directly above the top-most member (disabled rules between are ignored), with
+     * the planned cells by reference and the planned action and settings.
+     */
+    static GroupMatch matchGroupRule(PolicySnapshot snapshot, String topKeyDigest, Set<String> baselineKeyDigests, GroupPins pins) {
+        String vendor = snapshot.metadata().vendor();
+        List<GroupMatch> all = new ArrayList<>();
+        int atTop = 0;
+        String nearMiss = null;
+        for (Section section : snapshot.sections()) {
+            List<Rule> rules = section.rules();
+            for (int i = 0; i < rules.size(); i++) {
+                Rule rule = rules.get(i);
+                if (baselineKeyDigests.contains(ruleKeyDigest(PolicyDisabledRuleFacts.historyRuleKey(section, rule)))) continue;
+                boolean above = false;
+                for (int j = i + 1; j < rules.size(); j++) {
+                    Rule next = rules.get(j);
+                    if (ruleKeyDigest(PolicyDisabledRuleFacts.historyRuleKey(section, next)).equals(topKeyDigest)) {
+                        above = true;
+                        break;
+                    }
+                    if (!Boolean.FALSE.equals(next.enabled())) break;
+                }
+                boolean inSection = pins.sectionHash().equals(s12SectionHash48(vendor, section, rule));
+                boolean cells = pins.cellsHash().equals(s12CellsAndObjectsHash48(snapshot, rule));
+                boolean settings = pins.settingsHash().equals(s12ActionAndSettingsHash48(vendor, rule));
+                if (cells && settings) {
+                    all.add(new GroupMatch(CREATED_OBSERVED, section, rule, null));
+                    if (above && inSection) atTop++;
+                } else if (above && cells) {
+                    nearMiss = SETTING_DIFFERS;
+                } else if (above && settings) {
+                    nearMiss = CELL_DIFFERS;
+                }
+            }
+        }
+        if (all.size() > 1) return new GroupMatch(AMBIGUOUS, null, null, null);
+        if (all.size() == 1) {
+            return atTop == 1 ? all.get(0)
+                    : new GroupMatch(PolicyProposalRepository.DRIFTED, null, null, POSITION_DIFFERS);
+        }
+        return nearMiss == null ? new GroupMatch(NOT_OBSERVED_YET, null, null, null)
+                : new GroupMatch(PolicyProposalRepository.DRIFTED, null, null, nearMiss);
+    }
+
     /** Passive observation of one member rule of a 2-rule S12 merge proposal. */
     public record MemberObservation(String ruleKey, String ruleId, int ruleNumber, String memberObservation) {
         public MemberObservation {
@@ -304,6 +402,8 @@ public final class PolicyProposalObservation {
             }
             if (identityChanged) {
                 nextObs[i] = evaluateIdentityChanged(item);
+            } else if ("MERGE_RULES".equals(item.optionKind()) && item.evidenceCodes().contains(CONSOLIDATION_GROUP)) {
+                nextObs[i] = item.itemObservation();
             } else if ("MERGE_RULES".equals(item.optionKind())) {
                 if (isStickyTerminal(item)) {
                     nextObs[i] = item.itemObservation();
@@ -364,7 +464,8 @@ public final class PolicyProposalObservation {
      */
     public static Optional<MergeObservation> observeMergeItem(PolicySnapshot snapshot, Proposal proposal, ItemRow item,
             Set<String> knownBaselineKeys) {
-        if (snapshot == null || proposal == null || item == null || !"MERGE_RULES".equals(item.optionKind())) {
+        if (snapshot == null || proposal == null || item == null || !"MERGE_RULES".equals(item.optionKind())
+                || item.evidenceCodes().contains(CONSOLIDATION_GROUP)) {
             return Optional.empty();
         }
         HeaderRow header = proposal.header();

@@ -855,6 +855,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s09_consolidation_lifecycle_b_run",
+      "category": "product",
+      "title": "PI cleanup S9: Flow 3 Lifecycle B (write, 7d disable, 7d delete) W0 run",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -87,7 +87,16 @@ final class PolicyConsolidation {
 
     static Result analyze(PolicySnapshot snapshot) { return analyze(snapshot, TOTAL_WORK, RULE_WORK); }
 
+    /** As above with the rules an operator dropped: they are no members, and stay rules the others have to cross. */
+    static Result analyzeWithout(PolicySnapshot snapshot, Set<String> droppedRuleIds) {
+        return analyze(snapshot, TOTAL_WORK, RULE_WORK, droppedRuleIds);
+    }
+
     static Result analyze(PolicySnapshot snapshot, int workLimit, int ruleLimit) {
+        return analyze(snapshot, workLimit, ruleLimit, Set.of());
+    }
+
+    private static Result analyze(PolicySnapshot snapshot, int workLimit, int ruleLimit, Set<String> droppedRuleIds) {
         var meta = snapshot.metadata();
         if (!PolicyUnionCover.SUPPORTED_VENDORS.contains(meta.vendor())) return empty(UNSUPPORTED_VENDOR);
         if (!snapshot.failures().isEmpty() || !snapshot.ruleComplete()) return empty(INCOMPLETE);
@@ -113,6 +122,7 @@ final class PolicyConsolidation {
                 evaluated++;
                 String why = exclusion(snapshot, section, rule, resolver, budget, ruleLimit, vendor);
                 if (why != null) { excluded.merge(why, 1, Integer::sum); continue; }
+                if (droppedRuleIds.contains(rule.id())) continue;
                 candidates.add(new Candidate(rule, section, i, identityBased(snapshot, vendor, rule),
                     List.of(rule.source(), rule.destination(), rule.service(), rule.application())));
             }

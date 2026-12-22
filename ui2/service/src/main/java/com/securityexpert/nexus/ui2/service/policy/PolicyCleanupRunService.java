@@ -27,6 +27,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyCleanupRunRepositor
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCleanupRunRepository.StepRow;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository.ItemRow;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository.ObservedItem;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository.Proposal;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
@@ -39,7 +40,9 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService.Refusal
  * The Policy Insights cleanup runs (design POLICY_INSIGHTS_CLEANUP_WORKFLOWS_DESIGN_2026_12_18.md sections 3 and 16 step 7):
  * Scope, Selection, Action, Report, observation, the stage gate and the final report, for Flow 1 (unused rules: disable, wait,
  * delete), Flow 7 (long-disabled rules: one delete stage), Flow 6 (timed rules: expired disable, wait, delete) and Flow 2
- * (shadowed rules: delete, disable then delete, or move above) of section 16 step 8. Every stage is approved as an ordinary change proposal; the run
+ * (shadowed rules: delete, disable then delete, or move above) of section 16 step 8, and Flow 3 (consolidation, Lifecycle B:
+ * write the merged rule above the members, watch their hits, disable them, watch again, delete them; section 6.7 and step 9).
+ * Every stage is approved as an ordinary change proposal; the run
  * links the proposals and the report digests. <b>W0: nothing here contacts a device</b>: an administrator applies each plan by
  * hand and a later policy collection verifies it. Candidates come from the insights the screen already shows.
  */
@@ -48,13 +51,16 @@ public class PolicyCleanupRunService {
     public static final String FLOW_LONG_DISABLED = "LONG_DISABLED";
     public static final String FLOW_TIMED = "TIMED";
     public static final String FLOW_SHADOWED = "SHADOWED";
-    private static final List<String> FLOWS = List.of(FLOW_UNUSED, FLOW_LONG_DISABLED, FLOW_TIMED, FLOW_SHADOWED);
+    public static final String FLOW_CONSOLIDATION = "CONSOLIDATION";
+    private static final List<String> FLOWS = List.of(FLOW_UNUSED, FLOW_LONG_DISABLED, FLOW_TIMED, FLOW_SHADOWED,
+            FLOW_CONSOLIDATION);
     public static final String OBSERVE_ACTOR = "system:policy-cleanup-observer";
     public static final String W0_STATEMENT = "Overwatch has not changed any firewall or management server. The administrator "
             + "applies this plan; Overwatch verifies it from the next complete policy collection.";
     static final int MAX_THRESHOLD_DAYS = 3650;
 
-    private static final String DISABLE = "DISABLE_RULE", DELETE = "DELETE_RULE", KEEP = "KEEP_WITH_REASON", MOVE = "REORDER_RULE";
+    private static final String DISABLE = "DISABLE_RULE", DELETE = "DELETE_RULE", KEEP = "KEEP_WITH_REASON", MOVE = "REORDER_RULE",
+            MERGE = "MERGE_RULES";
     private static final String REDUNDANT = "REDUNDANT", CONFLICT = "CONFLICT", PARTIAL = "PARTIAL";
     static final String SHADOWED_BUT_HIT = PolicyCleanupGate.SHADOWED_BUT_HIT;
     static final int MAX_COVERING = 10;
@@ -142,13 +148,13 @@ public class PolicyCleanupRunService {
         if (!validId(policyId)) return fail(400, "CLEANUP_POLICY_INVALID", "The policy id is not valid.");
         Object flowValue = body == null ? null : body.get("flow");
         if (!(flowValue instanceof String flow) || !FLOWS.contains(flow)) {
-            return fail(400, "CLEANUP_FLOW_INVALID", "The flow is UNUSED, LONG_DISABLED, TIMED or SHADOWED.");
+            return fail(400, "CLEANUP_FLOW_INVALID", "The flow is UNUSED, LONG_DISABLED, TIMED, SHADOWED or CONSOLIDATION.");
         }
         PolicyScheduleSettingsService.Cleanup cleanup = settings.get();
         if (FLOW_LONG_DISABLED.equals(flow) && !cleanup.disabledEnabled()) return flowDisabled();
-        // A shadowed-rule run has no age threshold; the column stores a fixed value that is never shown.
+        // A shadowed-rule or consolidation run has no age threshold; the column stores a fixed value that is never shown.
         int threshold = NO_THRESHOLD;
-        if (!FLOW_SHADOWED.equals(flow)) {
+        if (hasThreshold(flow)) {
             boolean timed = FLOW_TIMED.equals(flow);
             int maximum = timed ? MAX_EXPIRING_HORIZON_DAYS : MAX_THRESHOLD_DAYS;
             Integer asked = integer(body.get("thresholdDays"), timed ? evidence.expiringHorizonDays()
@@ -175,14 +181,15 @@ public class PolicyCleanupRunService {
         if (!snapshot.ruleComplete() || collectedAt == null) {
             return fail(409, "SNAPSHOT_NOT_COMPLETE", "The stored policy snapshot is not complete; a cleanup run needs a complete snapshot.");
         }
-        Candidates candidates = candidates(snapshot, policyId, flow, threshold);
+        Candidates candidates = FLOW_CONSOLIDATION.equals(flow) ? PolicyCleanupConsolidation.summary(snapshot)
+                : candidates(snapshot, policyId, flow, threshold);
         Instant now = clock.instant();
         String runId = UUID.randomUUID().toString();
         RunRow header = new RunRow(runId, UUID.randomUUID().toString(), flow, policyId, meta.sourceId(), meta.containerId(),
                 meta.vendor(), threshold, wait, collectedAt, true, sha256(versionLines(snapshot)), candidates.countersCollectedAt(),
                 PolicyCleanupRunRepository.OPEN, null, actor, now, now, null, null);
         Map<String, Object> scope = new LinkedHashMap<>();
-        scope.put("candidates", candidates.rows().size());
+        scope.put("candidates", candidates.offered());
         scope.put("excluded", candidates.excluded());
         scope.put("collectedAt", collectedAt.toString());
         Run created = runs.create(actor, header,
@@ -191,8 +198,8 @@ public class PolicyCleanupRunService {
     }
 
     /**
-     * Approves one stage: stage 1 from the eligible candidates of the latest collection, stage 2 (unused rules only) from the
-     * rules stage 1 disabled, through the gate. A held item is left out unless the operator overrides it with a reason.
+     * Approves one stage: stage 1 from the eligible candidates of the latest collection, a later stage from the rules of the
+     * stage before, through the gate. A held item is left out unless the operator overrides it with a reason.
      */
     public Answer approveStage(String actor, String runId, Map<String, Object> body) {
         synchronized (locks.computeIfAbsent(runId == null ? "" : runId, k -> new Object())) {
@@ -208,7 +215,10 @@ public class PolicyCleanupRunService {
             if (FLOW_LONG_DISABLED.equals(run.header().flow()) && !settings.get().disabledEnabled()) return flowDisabled();
             // What the latest collection showed is recorded before the gate is read, so the gate never waits for the poll.
             if (stage > 1 && observe(runId)) run = load(runId).orElse(run);
-            return stage == 1 ? approveFirst(actor, run, body) : approveDelete(actor, run, body);
+            if (FLOW_CONSOLIDATION.equals(run.header().flow())) {
+                return stage == 1 ? approveMerge(actor, run, body) : approveGated(actor, run, stage, body);
+            }
+            return stage == 1 ? approveFirst(actor, run, body) : approveGated(actor, run, stage, body);
         }
     }
 
@@ -305,12 +315,68 @@ public class PolicyCleanupRunService {
         return appendStage(actor, run, 1, approved, selection, plan);
     }
 
-    private Answer approveDelete(String actor, Run run, Map<String, Object> body) {
+    /**
+     * Stage 1 of a consolidation: the ticked groups of the latest collection (a group may lose members and may get another
+     * name). Every member is recorded as a merge item; the plan writes one new rule above the top-most member and leaves the
+     * members enabled.
+     */
+    private Answer approveMerge(String actor, Run run, Map<String, Object> body) {
         Optional<PolicySnapshot> latest = evidence.find(run.header().policyId());
         if (latest.isEmpty() || !latest.get().ruleComplete()) {
             return fail(409, "SNAPSHOT_NOT_COMPLETE", "The latest stored policy snapshot is not complete; an approval needs a complete snapshot.");
         }
-        List<Gated> gate = gate(run, latest.get());
+        PolicyCleanupConsolidation.Selection selection = PolicyCleanupConsolidation.select(latest.get(), body.get("groups"));
+        if (selection.code() != null) return fail(selection.status(), selection.code(), selection.message());
+        if (selection.items().size() > PolicyProposalService.MAX_ITEMS) {
+            return fail(400, "CLEANUP_SELECTION_INVALID", "A stage holds at most " + PolicyProposalService.MAX_ITEMS + " rules.");
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (PolicyCleanupConsolidation.Member member : selection.items()) {
+            List<String> codes = List.of(flowCode(run.header().flow()), PolicyProposalObservation.CONSOLIDATION_GROUP,
+                    "GROUP_" + member.group());
+            Map<String, Object> item = item(member.rule().id(), "reorder", "I5", PolicyInsights.PROVEN, codes, MERGE,
+                    "NO_BEHAVIOUR_CHANGE", member.warnings(), member.newName());
+            item.put("targetRuleId", member.targetRuleId());
+            if (member.differingCell() != null) item.put("differingCell", member.differingCell());
+            items.add(item);
+        }
+        Answer approved = propose(actor, run, 1, items, body.get("changeTicketRef"), Map.of());
+        if (!approved.isOk()) return approved;
+        Map<String, ItemView> stored = storedItems(approved.body());
+        List<Object> facts = new ArrayList<>();
+        for (PolicyCleanupConsolidation.Member member : selection.items()) {
+            ItemView item = stored.get(member.rule().id());
+            if (item == null) continue;
+            Map<String, Object> fact = counterFacts(new Current(null, member.rule(), false));
+            fact.put("itemId", item.itemId());
+            fact.put("option", item.option());
+            facts.add(fact);
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("items", facts);
+        detail.put("groups", selection.groups().stream().map(g -> {
+            Map<String, Object> row = new LinkedHashMap<>(g.stored());
+            row.put("itemIds", g.memberRuleIds().stream().map(id -> stored.get(id).itemId()).toList());
+            return row;
+        }).toList());
+        detail.put("baselineKeys", selection.baselineKeys());
+        detail.put("collectedAt", latest.get().metadata().collectedAt());
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("options", Map.of(MERGE, items.size()));
+        plan.put("groups", selection.groups().size());
+        plan.put("notSelected", selection.offered() - selection.groups().size());
+        return appendStage(actor, run, 1, approved, detail, plan);
+    }
+
+    private Answer approveGated(String actor, Run run, int stage, Map<String, Object> body) {
+        Optional<PolicySnapshot> latest = evidence.find(run.header().policyId());
+        if (latest.isEmpty() || !latest.get().ruleComplete()) {
+            return fail(409, "SNAPSHOT_NOT_COMPLETE", "The latest stored policy snapshot is not complete; an approval needs a complete snapshot.");
+        }
+        boolean consolidation = FLOW_CONSOLIDATION.equals(run.header().flow());
+        // A consolidation disables in stage 2 and deletes in stage 3; every other flow deletes in stage 2.
+        String kind = consolidation && stage == 2 ? DISABLE : DELETE;
+        List<Gated> gate = gate(run, latest.get(), stage);
         Map<String, Object> overrides = new HashMap<>();
         if (body.get("overrides") instanceof List<?> list) {
             for (Object value : list) {
@@ -322,6 +388,15 @@ public class PolicyCleanupRunService {
             }
         }
         Set<Object> excluded = new LinkedHashSet<>(body.get("excludeItemIds") instanceof List<?> list ? list : List.of());
+        // A consolidation group moves as a whole: one left-out or held member leaves the whole group out.
+        Set<Integer> leftGroups = new LinkedHashSet<>(), heldGroups = new LinkedHashSet<>();
+        for (Gated g : gate) {
+            if (g.group() == null) continue;
+            if (excluded.contains(g.item().itemId())) leftGroups.add(g.group());
+            boolean passes = PolicyCleanupGate.PASS.equals(g.result().result())
+                    || PolicyCleanupGate.GROUP_HELD.equals(g.result().reason()) || overrides.containsKey(g.item().itemId());
+            if (!passes || g.ruleId() == null) heldGroups.add(g.group());
+        }
         List<Map<String, Object>> items = new ArrayList<>();
         Map<String, Gated> chosen = new LinkedHashMap<>();
         List<Object> results = new ArrayList<>();
@@ -336,10 +411,13 @@ public class PolicyCleanupRunService {
             if (override && gone) {
                 return fail(409, "CANDIDATE_NOT_OFFERED", "A rule that is no longer in the policy has nothing to delete.");
             }
-            boolean include = !gone && !excluded.contains(id) && (pass || override);
+            if (PolicyCleanupGate.GROUP_HELD.equals(g.result().reason()) && !heldGroups.contains(g.group())) override = true;
+            boolean include = !gone && !excluded.contains(id) && (pass || override) && !leftGroups.contains(g.group())
+                    && !heldGroups.contains(g.group());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("previousItemId", id);
             row.put("number", g.item().storedRuleNumber());
+            if (g.group() != null) row.put("group", g.group());
             row.put("result", g.result().result());
             if (g.result().reason() != null) row.put("reason", g.result().reason());
             row.put("included", include);
@@ -347,13 +425,13 @@ public class PolicyCleanupRunService {
             results.add(row);
             if (!include) {
                 if (gone) continue;
-                if (excluded.contains(id)) left++;
+                if (excluded.contains(id) || leftGroups.contains(g.group())) left++;
                 else held++;
                 continue;
             }
             List<String> warnings = pass ? List.of() : List.of("GATE_OVERRIDE", g.result().reason());
             items.add(item(g.ruleId(), g.item().findingQueue(), g.item().insightType(), g.item().evidenceGrade(),
-                    List.of(flowCode(run.header().flow()), pass ? "GATE_PASS" : "GATE_OVERRIDE"), DELETE, "NO_BEHAVIOUR_CHANGE",
+                    List.of(flowCode(run.header().flow()), pass ? "GATE_PASS" : "GATE_OVERRIDE"), kind, "NO_BEHAVIOUR_CHANGE",
                     warnings, pass ? null : overrides.get(id)));
             chosen.put(g.ruleId(), g);
         }
@@ -363,7 +441,7 @@ public class PolicyCleanupRunService {
         if (items.isEmpty()) {
             return fail(409, "NOTHING_TO_APPROVE", "No rule passes the gate and none is overridden; nothing to approve.");
         }
-        Answer approved = propose(actor, run, 2, items, body.get("changeTicketRef"), Map.of());
+        Answer approved = propose(actor, run, stage, items, body.get("changeTicketRef"), Map.of());
         if (!approved.isOk()) return approved;
         Map<String, ItemView> stored = storedItems(approved.body());
         Map<String, String> newIds = new HashMap<>();
@@ -374,7 +452,7 @@ public class PolicyCleanupRunService {
             newIds.put(g.item().itemId(), item.itemId());
             Map<String, Object> fact = counterFacts(g.current());
             fact.put("itemId", item.itemId());
-            fact.put("option", DELETE);
+            fact.put("option", kind);
             facts.add(fact);
         }
         for (Object value : results) {
@@ -388,11 +466,11 @@ public class PolicyCleanupRunService {
         selection.put("gate", results);
         selection.put("collectedAt", latest.get().metadata().collectedAt());
         Map<String, Object> plan = new LinkedHashMap<>();
-        plan.put("options", Map.of(DELETE, items.size()));
+        plan.put("options", Map.of(kind, items.size()));
         plan.put("held", held);
         plan.put("excluded", left);
         plan.put("overridden", (int) results.stream().filter(r -> Boolean.TRUE.equals(((Map<?, ?>) r).get("overridden"))).count());
-        return appendStage(actor, run, 2, approved, selection, plan);
+        return appendStage(actor, run, stage, approved, selection, plan);
     }
 
     private Answer appendStage(String actor, Run run, int stage, Answer approved, Map<String, Object> selection,
@@ -538,6 +616,7 @@ public class PolicyCleanupRunService {
                 "movePreview")) {
             if (plan.containsKey(key)) block.put(key, plan.get(key));
         }
+        if (FLOW_CONSOLIDATION.equals(h.flow())) block.put("groups", reportGroups(run));
         if (stage > 1) {
             Map<String, String> observed = new LinkedHashMap<>();
             action(run, stage - 1).flatMap(s -> ledger.find(s.proposalId()))
@@ -546,7 +625,8 @@ public class PolicyCleanupRunService {
         }
         // A next stage exists only when this stage disables something.
         Object disables = plan.get("options") instanceof Map<?, ?> options ? options.get(DISABLE) : null;
-        block.put("hasNextStage", stage < stageCount(h.flow()) && !closed(h) && number(disables) > 0);
+        boolean more = FLOW_CONSOLIDATION.equals(h.flow()) || number(disables) > 0;
+        block.put("hasNextStage", stage < stageCount(h.flow()) && !closed(h) && more);
         block.put("statement", W0_STATEMENT);
         return Optional.of(block);
     }
@@ -603,15 +683,244 @@ public class PolicyCleanupRunService {
                 steps.add(step(runId, PolicyCleanupRunRepository.KIND_OBSERVATION, action.stage(), action.proposalId(), detail,
                         OBSERVE_ACTOR, now));
             }
+            boolean consolidation = FLOW_CONSOLIDATION.equals(run.header().flow());
+            if (consolidation) {
+                Optional<StepRow> created = observeCreated(run, latest.get(), now);
+                created.ifPresent(steps::add);
+            }
             boolean done = complete(run);
-            if (steps.isEmpty() && !done) return false;
+            if (steps.isEmpty() && !done) return consolidation && readyDeletion(run, latest.get());
             if (done) {
                 steps.add(step(runId, PolicyCleanupRunRepository.KIND_CLOSE, null, null,
                         Map.of("state", PolicyCleanupRunRepository.CLOSED_COMPLETE), OBSERVE_ACTOR, now));
             }
-            return runs.append(OBSERVE_ACTOR, runId, steps, done ? PolicyCleanupRunRepository.CLOSED_COMPLETE : null, null, now)
-                    .isPresent();
+            boolean appended = runs.append(OBSERVE_ACTOR, runId, steps,
+                    done ? PolicyCleanupRunRepository.CLOSED_COMPLETE : null, null, now).isPresent();
+            if (appended && consolidation && !done) load(runId).ifPresent(r -> readyDeletion(r, latest.get()));
+            return appended;
         }
+    }
+
+    /**
+     * Q6/Q7: when gate 2 to 3 passes for every disabled member, the stage 3 delete plan is prepared without a new selection.
+     * Nothing is executed: an administrator applies it and a later collection verifies it. A held member leaves the choice to
+     * the operator.
+     */
+    private boolean readyDeletion(Run run, PolicySnapshot latest) {
+        if (closed(run.header()) || action(run, 2).isEmpty() || action(run, 3).isPresent()) return false;
+        List<Gated> gate = gate(run, latest, 3);
+        if (gate.isEmpty() || !gate.stream().allMatch(g -> PolicyCleanupGate.PASS.equals(g.result().result()))) return false;
+        Answer prepared = approveGated(OBSERVE_ACTOR, run, 3, Map.of());
+        if (!prepared.isOk()) LOG.warn("Stage 3 of a consolidation run was not prepared ({})", prepared.refusal().code());
+        return prepared.isOk();
+    }
+
+    /** Records the merged rules this collection shows for the first time, and marks their stage 1 items as observed. */
+    private Optional<StepRow> observeCreated(Run run, PolicySnapshot latest, Instant now) {
+        Optional<StepRow> action = action(run, 1);
+        Instant collectedAt = instant(latest.metadata().collectedAt());
+        Map<String, Object> selection = stepDetail(run, PolicyCleanupRunRepository.KIND_SELECTION, 1);
+        Instant selectedAt = instant((String) selection.get("collectedAt"));
+        if (action.isEmpty() || collectedAt == null || selectedAt == null || !collectedAt.isAfter(selectedAt)) return Optional.empty();
+        Optional<Proposal> proposal = ledger.find(action.get().proposalId());
+        if (proposal.isEmpty()) return Optional.empty();
+        Map<Integer, Map<String, Object>> seen = createdPins(run);
+        Index index = Index.of(latest);
+        Map<String, ItemRow> items = new HashMap<>();
+        proposal.get().items().forEach(i -> items.put(i.itemId(), i));
+        List<Object> created = new ArrayList<>();
+        Set<String> observedItems = new LinkedHashSet<>();
+        for (Map<String, Object> group : storedGroups(selection)) {
+            int number = number(group.get("group"));
+            if (seen.containsKey(number)) continue;
+            PolicyProposalObservation.GroupMatch match = match(latest, selection, group);
+            if (!PolicyProposalObservation.CREATED_OBSERVED.equals(match.observation())) continue;
+            RuleVersion version = RuleVersion.compute(latest, match.section(), match.rule());
+            Map<String, Object> pin = new LinkedHashMap<>();
+            pin.put("group", number);
+            pin.put("observation", match.observation());
+            pin.put("observedAt", collectedAt.toString());
+            pin.put("ruleKey", PolicyProposalObservation.ruleKeyDigest(
+                    PolicyDisabledRuleFacts.historyRuleKey(match.section(), match.rule())));
+            pin.put("ruleHash", version.ruleHash());
+            pin.put("objectsHash", version.objectsHash());
+            pin.put("number", match.rule().number());
+            List<Object> members = new ArrayList<>();
+            for (String itemId : itemIds(group)) {
+                ItemRow item = items.get(itemId);
+                Current current = item == null ? null : index.byKey.get(item.ruleKey());
+                if (current == null || current.ambiguous()) continue;
+                Map<String, Object> member = counterFacts(current);
+                member.put("itemId", itemId);
+                members.add(member);
+                observedItems.add(itemId);
+            }
+            pin.put("members", members);
+            created.add(pin);
+        }
+        if (created.isEmpty()) return Optional.empty();
+        List<ObservedItem> marks = proposal.get().items().stream().map(i -> observedItems.contains(i.itemId())
+                ? new ObservedItem(i.itemId(), PolicyProposalRepository.MERGE_OBSERVED, collectedAt)
+                : new ObservedItem(i.itemId(), i.itemObservation(), i.observedAt())).toList();
+        boolean all = marks.stream().allMatch(m -> PolicyProposalRepository.MERGE_OBSERVED.equals(m.itemObservation()));
+        ledger.recordObservation(OBSERVE_ACTOR, proposal.get().header().proposalId(),
+                all ? PolicyProposalRepository.OBSERVED_COMPLETE : PolicyProposalRepository.OBSERVED_PARTIAL, marks, collectedAt, now);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("created", created);
+        detail.put("collectedAt", latest.metadata().collectedAt());
+        return Optional.of(step(run.header().runId(), PolicyCleanupRunRepository.KIND_OBSERVATION, 1, action.get().proposalId(),
+                detail, OBSERVE_ACTOR, now));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> storedGroups(Map<String, Object> selection) {
+        return selection.get("groups") instanceof List<?> groups ? (List<Map<String, Object>>) groups : List.of();
+    }
+
+    private static List<String> itemIds(Map<String, Object> group) {
+        return group.get("itemIds") instanceof List<?> ids ? ids.stream().map(String::valueOf).toList() : List.of();
+    }
+
+    private static PolicyProposalObservation.GroupMatch match(PolicySnapshot latest, Map<String, Object> selection,
+            Map<String, Object> group) {
+        Set<String> baseline = new LinkedHashSet<>();
+        if (selection.get("baselineKeys") instanceof List<?> keys) keys.forEach(k -> baseline.add(String.valueOf(k)));
+        return PolicyProposalObservation.matchGroupRule(latest, (String) group.get("topKey"), baseline,
+                new PolicyProposalObservation.GroupPins((String) group.get("sectionHash"), (String) group.get("cellsHash"),
+                        (String) group.get("settingsHash")));
+    }
+
+    /** The first observation of each group's merged rule, by group number. */
+    private static Map<Integer, Map<String, Object>> createdPins(Run run) {
+        Map<Integer, Map<String, Object>> out = new LinkedHashMap<>();
+        for (StepRow s : run.steps()) {
+            if (!PolicyCleanupRunRepository.KIND_OBSERVATION.equals(s.kind())) continue;
+            if (!(detailOf(s).get("created") instanceof List<?> created)) continue;
+            for (Object value : created) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> pin = (Map<String, Object>) value;
+                out.putIfAbsent(number(pin.get("group")), pin);
+            }
+        }
+        return out;
+    }
+
+    /** The merged rule of one group as the latest snapshot has it: null when present, enabled and unchanged. */
+    private static String mergedReason(PolicySnapshot latest, Map<String, Object> selection, Map<String, Object> group,
+            Map<String, Object> pin) {
+        if (pin == null) {
+            return switch (match(latest, selection, group).observation()) {
+                case PolicyProposalObservation.AMBIGUOUS -> PolicyCleanupGate.MERGED_RULE_AMBIGUOUS;
+                case PolicyProposalRepository.DRIFTED -> PolicyCleanupGate.MERGED_RULE_DRIFTED;
+                default -> PolicyCleanupGate.MERGED_RULE_NOT_OBSERVED;
+            };
+        }
+        for (Section section : latest.sections()) {
+            for (Rule rule : section.rules()) {
+                if (!PolicyProposalObservation.ruleKeyDigest(PolicyDisabledRuleFacts.historyRuleKey(section, rule))
+                        .equals(pin.get("ruleKey"))) continue;
+                RuleVersion version = RuleVersion.compute(latest, section, rule);
+                return Boolean.TRUE.equals(rule.enabled()) && version.ruleHash().equals(pin.get("ruleHash"))
+                        && version.objectsHash().equals(pin.get("objectsHash")) ? null : PolicyCleanupGate.MERGED_RULE_CHANGED;
+            }
+        }
+        return PolicyCleanupGate.MERGED_RULE_CHANGED;
+    }
+
+    /** Gate 1 to 2 for every member of every group; a group with one held member holds all of them. */
+    private List<Gated> memberGate(Run run, PolicySnapshot latest) {
+        Optional<Proposal> proposal = action(run, 1).flatMap(s -> ledger.find(s.proposalId()));
+        if (proposal.isEmpty()) return List.of();
+        Map<String, ItemRow> items = new HashMap<>();
+        proposal.get().items().forEach(i -> items.put(i.itemId(), i));
+        Map<String, Object> selection = stepDetail(run, PolicyCleanupRunRepository.KIND_SELECTION, 1);
+        Map<Integer, Map<String, Object>> created = createdPins(run);
+        Index index = Index.of(latest);
+        Instant collectedAt = instant(latest.metadata().collectedAt());
+        List<Gated> out = new ArrayList<>();
+        for (Map<String, Object> group : storedGroups(selection)) {
+            int number = number(group.get("group"));
+            Map<String, Object> pin = created.get(number);
+            PolicyCleanupGate.Merged merged = new PolicyCleanupGate.Merged(
+                    pin == null ? null : instant((String) pin.get("observedAt")), mergedReason(latest, selection, group, pin));
+            Map<Object, Map<?, ?>> atObservation = new HashMap<>();
+            if (pin != null && pin.get("members") instanceof List<?> members) {
+                for (Object value : members) if (value instanceof Map<?, ?> row) atObservation.put(row.get("itemId"), row);
+            }
+            List<Gated> rows = new ArrayList<>();
+            for (String itemId : itemIds(group)) {
+                ItemRow item = items.get(itemId);
+                if (item == null) continue;
+                Current current = index.byKey.get(item.ruleKey());
+                Map<?, ?> facts = atObservation.get(itemId);
+                PolicyCleanupGate.Pin hits = facts == null ? null : new PolicyCleanupGate.Pin(null, null, false,
+                        longValue(facts.get("hits")), (String) facts.get("lastHit"));
+                PolicyCleanupGate.Result result = PolicyCleanupGate.evaluateMember(merged, run.header().waitDays(), hits,
+                        item.ruleHashHex(), item.objectsHashUnknown() ? RuleVersion.UNKNOWN : item.objectsHashHex(),
+                        currentOf(latest, collectedAt, current));
+                rows.add(new Gated(item, current == null || current.ambiguous() ? null : current.rule().id(), current, result,
+                        number));
+            }
+            out.addAll(groupAtomic(rows));
+        }
+        return out;
+    }
+
+    private static List<Gated> groupAtomic(List<Gated> rows) {
+        if (rows.stream().allMatch(g -> PolicyCleanupGate.PASS.equals(g.result().result()))) return rows;
+        return rows.stream().map(g -> PolicyCleanupGate.PASS.equals(g.result().result())
+                ? new Gated(g.item(), g.ruleId(), g.current(), PolicyCleanupGate.groupHeld(g.result()), g.group()) : g).toList();
+    }
+
+    private static PolicyCleanupGate.Current currentOf(PolicySnapshot latest, Instant collectedAt, Current current) {
+        if (current == null) {
+            return new PolicyCleanupGate.Current(latest.ruleComplete(), collectedAt, false, false, null, null, null, null, null,
+                    false, latest.metadata().vendor());
+        }
+        RuleVersion version = RuleVersion.compute(latest, current.section(), current.rule());
+        PolicySnapshot.HitCounts h = current.rule().hitCounts();
+        return new PolicyCleanupGate.Current(latest.ruleComplete(), collectedAt, true, current.ambiguous(), current.rule().enabled(),
+                version.ruleHash(), version.objectsHash(), h == null ? null : h.hits(), h == null ? null : h.lastHit(),
+                PolicyHygiene.targetMissing(latest, h), latest.metadata().vendor());
+    }
+
+    /** The groups of a consolidation run for the report: the planned rule and the member definitions of the latest snapshot. */
+    private List<Object> reportGroups(Run run) {
+        Map<String, Object> selection = stepDetail(run, PolicyCleanupRunRepository.KIND_SELECTION, 1);
+        Optional<Proposal> proposal = action(run, 1).flatMap(s -> ledger.find(s.proposalId()));
+        Optional<PolicySnapshot> latest = evidence.find(run.header().policyId());
+        if (proposal.isEmpty()) return List.of();
+        Map<String, ItemRow> items = new HashMap<>();
+        proposal.get().items().forEach(i -> items.put(i.itemId(), i));
+        Index index = latest.map(Index::of).orElse(null);
+        Map<Integer, Map<String, Object>> created = createdPins(run);
+        List<Object> out = new ArrayList<>();
+        for (Map<String, Object> group : storedGroups(selection)) {
+            List<Rule> members = new ArrayList<>();
+            String newName = null;
+            for (String itemId : itemIds(group)) {
+                ItemRow item = items.get(itemId);
+                if (item == null || index == null) continue;
+                Current current = index.byKey.get(item.ruleKey());
+                if (current != null && !current.ambiguous()) members.add(current.rule());
+                if (item.decisionReason() != null) newName = item.decisionReason();
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            // A member that is already deleted leaves the definition incomplete: nothing is reconstructed from a part.
+            if (members.size() == itemIds(group).size() && !members.isEmpty()) {
+                row.putAll(PolicyCleanupConsolidation.groupView(latest.get(), members, (String) group.get("differingCell"),
+                        newName));
+            }
+            row.put("group", group.get("group"));
+            row.put("groupSize", itemIds(group).size());
+            row.put("placement", group.get("placement"));
+            row.put("crossedRules", group.get("crossedRules"));
+            Map<String, Object> pin = created.get(number(group.get("group")));
+            row.put("newRuleObservation", pin == null ? PolicyProposalObservation.NOT_OBSERVED_YET : pin.get("observation"));
+            if (pin != null) row.put("createdRuleNumber", pin.get("number"));
+            out.add(row);
+        }
+        return out;
     }
 
     private static Map<String, Object> disabledPin(PolicySnapshot snapshot, Current current, ItemRow item) {
@@ -636,6 +945,7 @@ public class PolicyCleanupRunService {
         if (first.isEmpty()) return false;
         Optional<Proposal> one = ledger.find(first.get().proposalId());
         if (one.isEmpty()) return false;
+        if (FLOW_CONSOLIDATION.equals(run.header().flow())) return consolidationComplete(run);
         boolean needsDelete = false;
         for (ItemRow item : one.get().items()) {
             if (DISABLE.equals(item.optionKind())) needsDelete = true;
@@ -653,19 +963,50 @@ public class PolicyCleanupRunService {
                 .allMatch(i -> PolicyProposalRepository.REMOVAL_OBSERVED.equals(i.itemObservation()))).orElse(false);
     }
 
-    // ----------------------------------------------------------------- gate
-
-    private record Gated(ItemRow item, String ruleId, Current current, PolicyCleanupGate.Result result) {
+    /** Stage 3 approved, every group carried to it, and every member removal observed. */
+    private boolean consolidationComplete(Run run) {
+        Optional<StepRow> second = action(run, 2), third = action(run, 3);
+        if (second.isEmpty() || third.isEmpty()) return false;
+        for (StepRow stage : List.of(second.get(), third.get())) {
+            Map<String, Object> plan = detailOf(stage);
+            if (number(plan.get("held")) + number(plan.get("excluded")) > 0) return false;
+        }
+        return ledger.find(third.get().proposalId()).map(p -> p.items().stream()
+                .allMatch(i -> PolicyProposalRepository.REMOVAL_OBSERVED.equals(i.itemObservation()))).orElse(false);
     }
 
-    private List<Gated> gate(Run run, PolicySnapshot latest) {
-        Optional<Proposal> proposal = action(run, 1).flatMap(s -> ledger.find(s.proposalId()));
+    // ----------------------------------------------------------------- gate
+
+    /** {@code group} is the consolidation group number; null in every other flow. */
+    private record Gated(ItemRow item, String ruleId, Current current, PolicyCleanupGate.Result result, Integer group) {
+    }
+
+    /** The gate in front of {@code stage} (2, or 3 of a consolidation): one row per rule of the stage before. */
+    private List<Gated> gate(Run run, PolicySnapshot latest, int stage) {
+        boolean consolidation = FLOW_CONSOLIDATION.equals(run.header().flow());
+        if (consolidation && stage == 2) return memberGate(run, latest);
+        Optional<Proposal> proposal = action(run, stage - 1).flatMap(s -> ledger.find(s.proposalId()));
         if (proposal.isEmpty()) return List.of();
         Index index = Index.of(latest);
         Map<String, Map<String, Object>> pins = pins(run);
         Instant collectedAt = instant(latest.metadata().collectedAt());
         Map<String, Object> selection = stepDetail(run, PolicyCleanupRunRepository.KIND_SELECTION, 1);
         Instant selectedAt = instant((String) selection.get("collectedAt"));
+        Map<String, Integer> groupOfRule = new HashMap<>();
+        Map<Integer, String> mergedReasons = new HashMap<>();
+        if (consolidation) {
+            Map<Integer, Map<String, Object>> created = createdPins(run);
+            Map<String, ItemRow> first = new HashMap<>();
+            action(run, 1).flatMap(s -> ledger.find(s.proposalId()))
+                    .ifPresent(p -> p.items().forEach(i -> first.put(i.itemId(), i)));
+            for (Map<String, Object> group : storedGroups(selection)) {
+                int number = number(group.get("group"));
+                mergedReasons.put(number, mergedReason(latest, selection, group, created.get(number)));
+                for (String itemId : itemIds(group)) {
+                    if (first.containsKey(itemId)) groupOfRule.put(first.get(itemId).ruleKey(), number);
+                }
+            }
+        }
         Map<Object, Map<?, ?>> selected = new HashMap<>();
         if (selection.get("items") instanceof List<?> rows) {
             for (Object value : rows) if (value instanceof Map<?, ?> row) selected.put(row.get("itemId"), row);
@@ -698,9 +1039,14 @@ public class PolicyCleanupRunService {
             if (FLOW_SHADOWED.equals(run.header().flow()) && facts != null && !PARTIAL.equals(facts.get("category"))) {
                 result = PolicyCleanupGate.shadowedButHit(result, longValue(facts.get("hits")), selectedAt, now);
             }
-            out.add(new Gated(item, current == null || current.ambiguous() ? null : current.rule().id(), current, result));
+            Integer group = groupOfRule.get(item.ruleKey());
+            if (group != null) result = PolicyCleanupGate.withMergedRule(result, mergedReasons.get(group));
+            out.add(new Gated(item, current == null || current.ambiguous() ? null : current.rule().id(), current, result, group));
         }
-        return out;
+        if (!consolidation) return out;
+        Map<Integer, List<Gated>> groups = new LinkedHashMap<>();
+        out.forEach(g -> groups.computeIfAbsent(g.group(), k -> new ArrayList<>()).add(g));
+        return groups.values().stream().flatMap(rows -> groupAtomic(rows).stream()).toList();
     }
 
     /** The observation facts recorded so far, by {@code itemId|observation}. */
@@ -721,7 +1067,7 @@ public class PolicyCleanupRunService {
 
     // ----------------------------------------------------------- candidates
 
-    private record Candidate(String ruleId, int number, String ruleName, String type, String grade, List<String> options,
+    record Candidate(String ruleId, int number, String ruleName, String type, String grade, List<String> options,
             String defaultOption, boolean preselected, List<String> warnings, Map<String, Object> evidence) {
         String targetRuleId() {
             return (String) evidence.get("moveTargetRuleId");
@@ -749,7 +1095,10 @@ public class PolicyCleanupRunService {
         }
     }
 
-    private record Candidates(List<Candidate> rows, Map<String, Integer> excluded, Instant countersCollectedAt) {
+    record Candidates(List<Candidate> rows, Map<String, Integer> excluded, Instant countersCollectedAt, int offered) {
+        Candidates(List<Candidate> rows, Map<String, Integer> excluded, Instant countersCollectedAt) {
+            this(rows, excluded, countersCollectedAt, rows.size());
+        }
     }
 
     private Candidates candidates(PolicySnapshot snapshot, String policyId, String flow, int thresholdDays) {
@@ -1021,6 +1370,7 @@ public class PolicyCleanupRunService {
             case FLOW_UNUSED -> "unused";
             case FLOW_TIMED -> "expired";
             case FLOW_SHADOWED -> "shadowed";
+            case FLOW_CONSOLIDATION -> "reorder";
             default -> "disabled";
         };
     }
@@ -1034,6 +1384,7 @@ public class PolicyCleanupRunService {
             case FLOW_UNUSED -> "unused rules";
             case FLOW_TIMED -> "timed rules";
             case FLOW_SHADOWED -> "shadowed rules";
+            case FLOW_CONSOLIDATION -> "rule consolidation";
             default -> "long-disabled rules";
         };
     }
@@ -1102,7 +1453,9 @@ public class PolicyCleanupRunService {
             view.put("evidenceComplete", usable);
             if (action(run, 1).isEmpty()) {
                 phase = "SELECTION";
-                if (usable && !disabledOff) {
+                if (usable && FLOW_CONSOLIDATION.equals(h.flow())) {
+                    view.putAll(PolicyCleanupConsolidation.selectionView(latest.get()));
+                } else if (usable && !disabledOff) {
                     Candidates candidates = candidates(latest.get(), h.policyId(), h.flow(), h.thresholdDays());
                     view.put("candidates", candidates.rows().stream().limit(PolicyProposalService.MAX_ITEMS).map(Candidate::view).toList());
                     view.put("candidatesTotal", candidates.rows().size());
@@ -1110,11 +1463,14 @@ public class PolicyCleanupRunService {
                 }
             } else {
                 phase = "WAITING_OBSERVATION";
-                if (action(run, 2).isEmpty() && stageCount(h.flow()) == 2 && latest.isPresent()) {
-                    List<Gated> gate = gate(run, latest.get());
+                int next = lastStage(run) + 1;
+                if (next <= stageCount(h.flow()) && latest.isPresent()) {
+                    List<Gated> gate = gate(run, latest.get(), next);
                     if (!gate.isEmpty()) {
+                        view.put("gateStage", next);
                         view.put("gate", gate.stream().map(g -> gateView(g)).toList());
-                        boolean unobserved = gate.stream().anyMatch(g -> PolicyCleanupGate.NOT_OBSERVED_YET.equals(g.result().reason()));
+                        boolean unobserved = gate.stream().anyMatch(g -> PolicyCleanupGate.NOT_OBSERVED_YET.equals(g.result().reason())
+                                || PolicyCleanupGate.MERGED_RULE_NOT_OBSERVED.equals(g.result().reason()));
                         boolean waiting = gate.stream().anyMatch(g -> g.result().checks().stream()
                                 .anyMatch(c -> PolicyCleanupGate.WAITING_PERIOD.equals(c.reason())));
                         phase = !usable || unobserved ? "WAITING_OBSERVATION" : waiting ? "WAITING_PERIOD" : "GATE_READY";
@@ -1130,6 +1486,7 @@ public class PolicyCleanupRunService {
     private static Map<String, Object> gateView(Gated g) {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("itemId", g.item().itemId());
+        if (g.group() != null) v.put("group", g.group());
         v.put("number", g.item().storedRuleNumber());
         v.put("ruleName", g.item().storedRuleName());
         v.put("result", g.result().result());
@@ -1148,8 +1505,12 @@ public class PolicyCleanupRunService {
         return v;
     }
 
+    private static boolean hasThreshold(String flow) {
+        return !FLOW_SHADOWED.equals(flow) && !FLOW_CONSOLIDATION.equals(flow);
+    }
+
     private static Integer threshold(RunRow h) {
-        return FLOW_SHADOWED.equals(h.flow()) ? null : h.thresholdDays();
+        return hasThreshold(h.flow()) ? h.thresholdDays() : null;
     }
 
     private static Map<String, Object> headerView(RunRow h) {
@@ -1229,7 +1590,7 @@ public class PolicyCleanupRunService {
     }
 
     private static int stageCount(String flow) {
-        return FLOW_LONG_DISABLED.equals(flow) ? 1 : 2;
+        return FLOW_CONSOLIDATION.equals(flow) ? 3 : FLOW_LONG_DISABLED.equals(flow) ? 1 : 2;
     }
 
     private static int lastStage(Run run) {
