@@ -1495,6 +1495,9 @@ public final class PolicyQueryService {
             : samples.build(snapshot, insight.rules(), now));
         return Optional.of(new PolicyResponse(body));
     }
+    /** Cleanup runs (step 7) offer candidates from the same analysis the Insights screen reads. */
+    PolicyInsights.Report cleanupInsights(PolicySnapshot snapshot, int days) { return insightReport(snapshot, days); }
+
     private PolicyInsights.Report insightReport(PolicySnapshot snapshot, int requestedDays) {
         // Cleanup Q19: the unused window is never below 90 days, whatever a pill or the setting says.
         int days = Math.max(PolicyInsights.UNUSED_MINIMUM_DAYS, requestedDays);

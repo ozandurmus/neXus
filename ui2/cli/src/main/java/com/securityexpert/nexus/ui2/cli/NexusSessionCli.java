@@ -170,8 +170,8 @@ final class NexusSessionCli {
         System.out.println("  change-feed-settings                           Changes screen settings: stale-read window, default range, longest range, failed-read look-back");
         System.out.println("  change-feed-settings-set <key>=N|default ...   security_admin (audited), any subset: stale_after_hours 6-720 (default 48), default_range_hours 1-168 (24),");
         System.out.println("                                                 max_range_days 1-31 (31), failure_lookback_days 1-31 (7); the default range may not exceed the longest range");
-        System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14), after how many days without a hit a rule counts as unused (1 to 3650, default 180), after how many hours a stored policy snapshot counts as stale (1 to 168, default 24) and after how many days as old (1 to 90, default 7), and how many object definitions the policy history keeps per change (1 to 2000, default 200)");
-        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default   security_admin (audited); any subset of the five keys; default sets 14 days, 180 days, 24 hours, 7 days and 200 objects; old (days x 24) must exceed stale (hours)");
+        System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14), after how many days without a hit a rule counts as unused (1 to 3650, default 180), after how many hours a stored policy snapshot counts as stale (1 to 168, default 24) and after how many days as old (1 to 90, default 7), how many object definitions the policy history keeps per change (1 to 2000, default 200), the waiting days between cleanup run stages (1 to 90, default 7), whether long-disabled rule cleanup is on (default on) and after how many disabled days a rule is offered (1 to 3650, default 90)");
+        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default disabled_cleanup_days=N|default   security_admin (audited); any subset of the eight keys; default sets 14 days, 180 days, 24 hours, 7 days, 200 objects, a 7 day cleanup waiting period, long-disabled cleanup on and 90 disabled days; old (days x 24) must exceed stale (hours)");
         OverviewAttentionSettingsCli.printUsage();
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
@@ -241,6 +241,7 @@ final class NexusSessionCli {
         PathTopologyCli.printUsage();
         PolicyCli.printUsage();
         PolicyProposalCli.printUsage();
+        PolicyCleanupRunCli.printUsage();
         RuleUsageLedgerCli.printUsage();
         PolicyOpsCli.printUsage();
         ComplianceCli.printUsage();
@@ -487,7 +488,7 @@ final class NexusSessionCli {
                 case "overview-attention-settings", "overview-attention-settings-set" -> new OverviewAttentionSettingsCli(this).run(args);
                 case "policy-schedule-settings" -> print(call("GET", POLICY_SCHEDULE_SETTINGS, null));
                 case "policy-schedule-settings-set" -> {
-                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default");
+                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default disabled_cleanup_days=N|default");
                     yield print(call("PUT", POLICY_SCHEDULE_SETTINGS, policyScheduleSettingsBody(args)));
                 }
                 case "snmp-polling" -> print(call("GET", SNMP_POLLING, null));
@@ -641,6 +642,8 @@ final class NexusSessionCli {
                     if (policyScreens != -1) yield policyScreens;
                     int policyProposals = new PolicyProposalCli(this).run(args);
                     if (policyProposals != -1) yield policyProposals;
+                    int cleanupRuns = new PolicyCleanupRunCli(this).run(args);
+                    if (cleanupRuns != -1) yield cleanupRuns;
                     int ledger = new RuleUsageLedgerCli(this).run(args);
                     if (ledger != -1) yield ledger;
                     int compliance = new ComplianceCli(this).run(args);
@@ -1294,19 +1297,22 @@ final class NexusSessionCli {
     static final int POLICY_SNAPSHOT_STALE_DEFAULT_HOURS = 24, POLICY_SNAPSHOT_OLD_DEFAULT_DAYS = 7;
     /** The default per-change object cap of the policy history the service declares ({@code history_object_cap_default}). */
     static final int POLICY_HISTORY_OBJECT_CAP_DEFAULT = 200;
+    /** The cleanup run defaults the service declares: the waiting days between stages and the long-disabled threshold. */
+    static final int POLICY_CLEANUP_WAIT_DEFAULT_DAYS = 7, POLICY_DISABLED_CLEANUP_DEFAULT_DAYS = 90;
 
     /**
      * {@code policy-schedule-settings-set expiring_horizon_days=N|default unused_days=N|default snapshot_stale_hours=N|default
-     * snapshot_old_days=N|default history_object_cap=N|default}: any subset of the five keys, each once; a run of digits is a JSON number, {@code default}
-     * sends the default (14 days, 180 days, 24 hours, 7 days, 200 objects), any other value is sent as a string and refused by the service
+     * snapshot_old_days=N|default history_object_cap=N|default cleanup_wait_days=N|default disabled_cleanup_enabled=true|false|default
+     * disabled_cleanup_days=N|default}: any subset of the eight keys, each once; a run of digits is a JSON number, {@code default}
+     * sends the default (14 days, 180 days, 24 hours, 7 days, 200 objects, 7 days, true, 90 days), any other value is sent as a string and refused by the service
      * with the allowed range in its words (1 to 90, 1 to 3650, 1 to 168, 1 to 90 and 1 to 2000). Any other key, a repeated key or no key is
      * usage, never a call.
      */
-    private static final java.util.Set<String> POLICY_SCHEDULE_KEYS = java.util.Set.of("expiring_horizon_days", "unused_days", "snapshot_stale_hours", "snapshot_old_days", "history_object_cap");
+    private static final java.util.Set<String> POLICY_SCHEDULE_KEYS = java.util.Set.of("expiring_horizon_days", "unused_days", "snapshot_stale_hours", "snapshot_old_days", "history_object_cap", "cleanup_wait_days", "disabled_cleanup_enabled", "disabled_cleanup_days");
 
     static String policyScheduleSettingsBody(String[] args) {
-        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default and/or unused_days=N|default and/or snapshot_stale_hours=N|default and/or snapshot_old_days=N|default and/or history_object_cap=N|default";
-        if (args.length < 2 || args.length > 6) throw new UsageException(usage);
+        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default and/or unused_days=N|default and/or snapshot_stale_hours=N|default and/or snapshot_old_days=N|default and/or history_object_cap=N|default and/or cleanup_wait_days=N|default and/or disabled_cleanup_enabled=true|false|default and/or disabled_cleanup_days=N|default";
+        if (args.length < 2 || args.length > 1 + POLICY_SCHEDULE_KEYS.size()) throw new UsageException(usage);
         java.util.LinkedHashMap<String, String> typed = new java.util.LinkedHashMap<>();
         for (int i = 1; i < args.length; i++) {
             int eq = args[i].indexOf('=');
@@ -1314,8 +1320,14 @@ final class NexusSessionCli {
             if (!POLICY_SCHEDULE_KEYS.contains(key)) throw new UsageException(usage + ", got: " + args[i]);
             if (typed.containsKey(key)) throw new UsageException(usage + ", " + key + " given twice");
             String value = args[i].substring(eq + 1).strip();
+            if (key.equals("disabled_cleanup_enabled")) {
+                typed.put(key, value.equals("default") ? "true" : value.equals("true") || value.equals("false") ? value : "\"" + escape(value) + "\"");
+                continue;
+            }
             int fallback = switch (key) {
                 case "unused_days" -> POLICY_UNUSED_DEFAULT_DAYS;
+                case "cleanup_wait_days" -> POLICY_CLEANUP_WAIT_DEFAULT_DAYS;
+                case "disabled_cleanup_days" -> POLICY_DISABLED_CLEANUP_DEFAULT_DAYS;
                 case "snapshot_stale_hours" -> POLICY_SNAPSHOT_STALE_DEFAULT_HOURS;
                 case "snapshot_old_days" -> POLICY_SNAPSHOT_OLD_DEFAULT_DAYS;
                 case "history_object_cap" -> POLICY_HISTORY_OBJECT_CAP_DEFAULT;

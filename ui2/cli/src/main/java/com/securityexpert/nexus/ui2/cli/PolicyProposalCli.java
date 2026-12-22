@@ -110,7 +110,7 @@ final class PolicyProposalCli {
     }
 
     /** A JSON argument, or {@code @file}; read locally and sent as given, the server validates it. */
-    private static String body(String argument, String usage) throws IOException {
+    static String body(String argument, String usage) throws IOException {
         if (argument.startsWith("@")) {
             Path file = Path.of(argument.substring(1));
             if (!Files.isRegularFile(file)) throw new IllegalArgumentException("no such file: " + file + "; usage: " + usage);

@@ -20,6 +20,8 @@ zone_matrix_settings	policy	OWNED	service
 policy_change_proposal	policy	OWNED	service	
 policy_change_proposal_event	policy	OWNED	service	
 policy_change_proposal_item	policy	OWNED	service	
+policy_cleanup_run	policy	OWNED	service	
+policy_cleanup_run_step	policy	OWNED	service	
 change_feed_settings	policy	OWNED	service	
 policy_schedule_settings	policy	OWNED	service	
 overview_attention_settings	policy	OWNED	service	unit by package only (persistence/changes); Home screen thresholds, service code only

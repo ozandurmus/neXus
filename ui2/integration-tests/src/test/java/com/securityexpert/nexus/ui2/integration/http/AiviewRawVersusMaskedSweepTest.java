@@ -619,10 +619,13 @@ class AiviewRawVersusMaskedSweepTest {
                 exec(c, "insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) "
                         + "values (?, '2026-11-20T10:00:00Z'::timestamptz, ?::jsonb, ?::jsonb)",
                         e.policyId(), JSON.writeValueAsString(metadata), JSON.writeValueAsString(snapshot));
+                // The change views read the last 30 days of the vendor change time by default, so the change time is relative
+                // to the run: a fixed date ages out of the window and the views then answer 200 with no seeded row.
                 exec(c, "insert into policy_rule_history(policy_id, rule_key, rule_id, identity_fallback, change_type, "
                         + "collected_at, changed_on, changed_by, changes) values (?, ?, ?, false, 'modified', now(), "
-                        + "'2026-11-20T09:00:00Z', ?, ?::jsonb)",
-                        e.policyId(), e.ruleId(), e.ruleId(), e.principal(),
+                        + "?, ?, ?::jsonb)",
+                        e.policyId(), e.ruleId(), e.ruleId(), Instant.now().minus(1, ChronoUnit.DAYS)
+                                .truncatedTo(ChronoUnit.SECONDS).toString(), e.principal(),
                         JSON.writeValueAsString(List.of(Map.of("field", "name", "before", "old-" + tag(), "after", e.ruleName()))));
 
                 // A static-route preview on the cluster (the unit is the cluster), requested by the administrator.

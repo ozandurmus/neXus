@@ -178,6 +178,9 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("actor_fingerprint", "audit log and notification text only (security_admin)"),
             Map.entry("asa_show_failover_this_host", "diagnostic catalogue title, not data"),
             Map.entry("changedBy", "security_admin screens only"),
+            // Cleanup runs (cleanup step 7): the run header is a policy body projected by PolicyCleanupRunPrivacy
+            Map.entry("createdBy", "PolicyCleanupRunPrivacy tokenises it (policy bodies)"),
+            Map.entry("closedBy", "PolicyCleanupRunPrivacy tokenises it (policy bodies)"),
             Map.entry("changed_by", "ScheduledJobSwitches passes the principal function (masked for aiview)"),
             Map.entry("created_by", "PacketAnalysisController and TopologyView omit it when masked"),
             Map.entry("deleted_by", "SupportBundleController omits it (with requested_by, reason, case_ref) for the replay viewer"),

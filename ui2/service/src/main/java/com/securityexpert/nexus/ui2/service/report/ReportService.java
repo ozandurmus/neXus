@@ -182,6 +182,45 @@ public final class ReportService {
 
     public RunRow submit(String actor, boolean replayViewer, ReportTemplate template, ReportParameters parameters,
             ProjectionMode requested, ReportFormat format) {
+        Queued queued = queue(actor, replayViewer, template, parameters, requested, format);
+        try {
+            executor.submit(() -> execute(queued.row(), template, parameters, queued.mode(), format, queued.caller()));
+        } catch (ReportExecutor.Busy busy) {
+            throw busy(queued.row(), actor, busy);
+        }
+        return runs.find(queued.row().runId()).orElse(queued.row());
+    }
+
+    /** A file built on the caller's thread: its run row and the SHA-256 of the file, null when the build failed. */
+    public record Generated(RunRow run, String sha256) {
+    }
+
+    /**
+     * As {@link #submit}, built before the call returns, for a caller that records the file's digest (the report chain of a
+     * policy cleanup run). Same checks, same run row, same audit.
+     */
+    public Generated generateNow(String actor, boolean replayViewer, ReportTemplate template, ReportParameters parameters,
+            ProjectionMode requested, ReportFormat format) {
+        Queued queued = queue(actor, replayViewer, template, parameters, requested, format);
+        String sha256;
+        try {
+            sha256 = executor.runNow(() -> execute(queued.row(), template, parameters, queued.mode(), format, queued.caller()));
+        } catch (ReportExecutor.Busy busy) {
+            throw busy(queued.row(), actor, busy);
+        }
+        return new Generated(runs.find(queued.row().runId()).orElse(queued.row()), sha256);
+    }
+
+    private record Queued(RunRow row, ProjectionMode mode, ReportBuilder.Caller caller) {
+    }
+
+    private Refusal busy(RunRow row, String actor, ReportExecutor.Busy busy) {
+        runs.markFailed(row.runId(), "REPORTS_BUSY", "{}", actor);
+        return new Refusal(503, "REPORTS_BUSY", busy.getMessage());
+    }
+
+    private Queued queue(String actor, boolean replayViewer, ReportTemplate template, ReportParameters parameters,
+            ProjectionMode requested, ReportFormat format) {
         if (format == ReportFormat.JSON || !template.fileFormats().contains(format)) {
             throw new Refusal(400, "INVALID_FORMAT", "This report is generated as "
                     + String.join(" or ", template.fileFormatsOrdered().stream().map(Enum::name).toList()));
@@ -200,13 +239,7 @@ public final class ReportService {
         RunRow row = new RunRow(UUID.randomUUID(), template.id(), "QUEUED", mode.name(), format.name(),
                 json(parameters.asMap()), "{}", null, null, null, actor, now, null, now.plus(settings.retention()));
         runs.insertQueued(row);
-        try {
-            executor.submit(() -> execute(row, template, parameters, mode, format, caller));
-        } catch (ReportExecutor.Busy busy) {
-            runs.markFailed(row.runId(), "REPORTS_BUSY", "{}", actor);
-            throw new Refusal(503, "REPORTS_BUSY", busy.getMessage());
-        }
-        return runs.find(row.runId()).orElse(row);
+        return new Queued(row, mode, caller);
     }
 
     /** ACI-01 only: an unknown assessment id is refused with its named reason before a run row exists. */
@@ -239,8 +272,11 @@ public final class ReportService {
                 : PolicyProposalReportBuilder.policyNotFound();
     }
 
-    /** One file build; every failure ends the run FAILED with a code (the terminal transition is the audit row). */
-    void execute(RunRow row, ReportTemplate template, ReportParameters parameters, ProjectionMode mode, ReportFormat format,
+    /**
+     * One file build; every failure ends the run FAILED with a code (the terminal transition is the audit row). Returns the
+     * SHA-256 of the stored file, or null.
+     */
+    String execute(RunRow row, ReportTemplate template, ReportParameters parameters, ProjectionMode mode, ReportFormat format,
             ReportBuilder.Caller caller) {
         String dataAsOf = "{}";
         try {
@@ -257,6 +293,7 @@ public final class ReportService {
                 dataAsOf = ReportJson.withArtefact(dataAsOf, fileName(row, format), manifest.plaintextSha256());
             }
             runs.markSucceeded(row.runId(), manifest, dataAsOf, row.requestedBy());
+            return manifest.plaintextSha256();
         } catch (ReportRenderer.TooLarge e) {
             fail(row, "REPORT_TOO_LARGE", dataAsOf);
         } catch (ReportArtefactWriter.StoreUnavailable e) {
@@ -277,6 +314,7 @@ public final class ReportService {
             LOG.log(Level.WARNING, "[REPORTS] building run " + row.runId() + " failed", e);
             fail(row, "BUILD_FAILED", dataAsOf);
         }
+        return null;
     }
 
     private void fail(RunRow row, String code, String dataAsOf) {

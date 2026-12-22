@@ -1,6 +1,6 @@
 # Policy Insights S4: insight counts per package per complete collection -- storage contract
 
-Status: FROZEN -- PO APPROVED 2026-12-17 (poll, verbatim: "Hepsini kabul et, dondur ve geliştir": every recommendation Q1-Q14 of section 14 is accepted). Implementation authority for `policy_insights_p3__s4_count_storage_build`. Supersedes `POLICY_INSIGHTS_COUNT_HISTORY_STORAGE_CONTRACT_DRAFT_2026_12_10.md` (the grain not chosen in Q1). The file name keeps `_DRAFT`, as frozen records in this directory do (for example `RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md`), so no link changes.
+Status: FROZEN -- PO APPROVED 2026-12-17 (poll, verbatim: "Hepsini kabul et, dondur ve geliştir": every recommendation Q1-Q14 of section 14 is accepted). Implementation authority for `policy_insights_p3__s4_count_storage_build`. Supersedes `POLICY_INSIGHTS_COUNT_HISTORY_STORAGE_CONTRACT_DRAFT_2026_12_10.md` (the grain not chosen in Q1; the superseded draft is not authority). The file name keeps `_DRAFT`, as frozen records in this directory do (for example `RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md`), so no link changes.
 
 Date: 2026-12-16. Backlog: the build is `policy_insights_p3__s4_count_storage_build`; the consumers are
 `policy_insights_p3__s5_fleet_insights_overview` (S5) and `policy_insights_p3__s6_package_trend` (S6); PO order

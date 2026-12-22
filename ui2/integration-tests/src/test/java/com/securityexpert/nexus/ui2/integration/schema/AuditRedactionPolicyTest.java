@@ -457,6 +457,8 @@ class AuditRedactionPolicyTest {
             // policy_schedule_settings (V360, V364, snapshot freshness): the singleton row; the horizon, the unused and the snapshot old thresholds in days, the stale threshold in hours, a timestamp, the opaque actor fingerprint
             "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.history_object_cap", "policy_schedule_settings.settings_id",
             "policy_schedule_settings.snapshot_old_days", "policy_schedule_settings.snapshot_stale_hours",
+            "policy_schedule_settings.cleanup_wait_days", "policy_schedule_settings.disabled_cleanup_enabled",
+            "policy_schedule_settings.disabled_cleanup_days",
             "policy_schedule_settings.unused_days", "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
             // event_trigger_timing_setting (V367): the singleton row; eight whole numbers (minutes after local midnight, seconds, counts), a
             // timestamp; the reason and the actor fingerprint are tier-2 redacted
@@ -507,6 +509,13 @@ class AuditRedactionPolicyTest {
             "policy_change_proposal.proposal_digest", "policy_change_proposal.created_at", "policy_change_proposal.submitted_at",
             "policy_change_proposal.approved_at", "policy_change_proposal.rejected_at", "policy_change_proposal.withdrawn_at",
             "policy_change_proposal.supersedes_proposal_id",
+            // policy_cleanup_run (V413): ids, the closed flow, vendor and state words, the thresholds, the snapshot pin and times.
+            "policy_cleanup_run.run_id", "policy_cleanup_run.correlation_id", "policy_cleanup_run.product_module",
+            "policy_cleanup_run.flow", "policy_cleanup_run.policy_id", "policy_cleanup_run.source_id",
+            "policy_cleanup_run.container_id", "policy_cleanup_run.vendor", "policy_cleanup_run.threshold_days",
+            "policy_cleanup_run.wait_days", "policy_cleanup_run.snapshot_collected_at", "policy_cleanup_run.snapshot_complete",
+            "policy_cleanup_run.snapshot_sha256", "policy_cleanup_run.counters_collected_at", "policy_cleanup_run.state",
+            "policy_cleanup_run.created_at", "policy_cleanup_run.updated_at", "policy_cleanup_run.closed_at",
             // rou_ledger_upload and rou_ledger_gateway_alias (V286): ids, scope, dates, closed words, counts and opaque device ids;
             // the query label, digest, actors and the gateway log value are tier-2 redacted
             "rou_ledger_upload.upload_id", "rou_ledger_upload.scope", "rou_ledger_upload.day", "rou_ledger_upload.gateway_set",
@@ -1039,6 +1048,7 @@ class AuditRedactionPolicyTest {
             "policy_change_proposal.rejected_by", 2, "policy_change_proposal.withdrawn_by", 2, "policy_change_proposal.title", 2,
             "policy_change_proposal.summary_note", 2, "policy_change_proposal.change_ticket_ref", 2,
             "policy_change_proposal.rejection_reason", 2,
+            "policy_cleanup_run.created_by", 2, "policy_cleanup_run.closed_by", 2, "policy_cleanup_run.close_reason", 2,
             // V304: the cohort scope's closed words, classified in the policy (tier 2) rather than in the presentation register
             "log_finding_suppression.scope", 2, "log_finding_suppression.cohort_vendor", 2, "log_finding_suppression.cohort_source_key", 2,
             "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,

@@ -115,11 +115,23 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
          */
         Optional<Map<String, Object>> facts(String policyId, int days, Set<String> types, int cap);
 
+        /** The cleanup run block of a proposal that is a stage of a run (unmasked); empty otherwise. */
+        default Optional<Map<String, Object>> cleanupRun(String proposalId) {
+            return Optional.empty();
+        }
+
         /** The screen route's projection for a masked view (the aiview projection of the Policy screens). */
         Map<String, Object> masked(Map<String, Object> body);
 
         /** Production source over the policy services. */
         static Source of(PolicyProposalService proposals, PolicyQueryService policies) {
+            return of(proposals, policies, proposalId -> Optional.empty());
+        }
+
+        /** As above, with the cleanup runs that link proposals into stages. */
+        static Source of(PolicyProposalService proposals, PolicyQueryService policies,
+                java.util.function.Function<String, Optional<Map<String, Object>>> cleanupRuns) {
+            Objects.requireNonNull(cleanupRuns, "cleanupRuns");
             Objects.requireNonNull(proposals, "proposals");
             Objects.requireNonNull(policies, "policies");
             return new Source() {
@@ -141,6 +153,11 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 @Override
                 public Optional<Map<String, Object>> facts(String policyId, int days, Set<String> types, int cap) {
                     return policies.find(policyId).map(s -> policies.reportFacts(s, days, types, cap));
+                }
+
+                @Override
+                public Optional<Map<String, Object>> cleanupRun(String proposalId) {
+                    return cleanupRuns.apply(proposalId);
                 }
 
                 @Override
@@ -233,6 +250,11 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             if (order != null) sections.add(order);
             Section shape = mergeShapeSection(rows);
             if (shape != null) sections.add(shape);
+            Map<String, Object> run = source.cleanupRun(p.proposalId()).orElse(null);
+            if (run != null) {
+                if (masked) run = map(source.masked(Map.of("cleanupRun", run)).get("cleanupRun"));
+                sections.add(PolicyCleanupReportSection.section(run, proposal));
+            }
         }
         return ReportBuilder.document(ctx, List.of(plane), notices, sections);
     }
@@ -773,6 +795,11 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         if (Boolean.TRUE.equals(complete)) return "COMPLETE";
         if (Boolean.FALSE.equals(complete)) return "INCOMPLETE";
         return UNKNOWN;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> map(Object value) {
+        return (Map<String, Object>) value;
     }
 
     private static String presence(String text) {

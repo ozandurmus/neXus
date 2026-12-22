@@ -837,6 +837,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s07_run_ledger_unused_and_disabled",
+      "category": "product",
+      "title": "PI cleanup S7: cleanup run ledger, SHA-256 chain, Flows 1 & 7 W0 runs",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -54,6 +54,18 @@ export interface PolicyScheduleSettingsView {
   history_object_cap_default?: number;
   history_object_cap_min?: number;
   history_object_cap_max?: number;
+  /** Cleanup runs (V413): waiting days between stages (1 to 90, default 7). Absent from an older server. */
+  cleanup_wait_days?: number;
+  cleanup_wait_default_days?: number;
+  cleanup_wait_min_days?: number;
+  cleanup_wait_max_days?: number;
+  /** Whether cleanup of long-disabled rules is offered (default on). */
+  disabled_cleanup_enabled?: boolean;
+  /** After how many disabled days a rule is offered (1 to 3650, default 90). */
+  disabled_cleanup_days?: number;
+  disabled_cleanup_default_days?: number;
+  disabled_cleanup_min_days?: number;
+  disabled_cleanup_max_days?: number;
   updated_at: string | null;
   /** The caller's own write permission, decided by the server. */
   can_write: boolean;
@@ -63,9 +75,10 @@ export const POLICY_SCHEDULE_SETTINGS_PATH = "/api/v2/policy/schedule-settings";
 
 export const getPolicyScheduleSettings = () => call<PolicyScheduleSettingsView>(POLICY_SCHEDULE_SETTINGS_PATH, "GET");
 
-/** Any subset of the five keys; a key that is absent is left as it is. */
+/** Any subset of the eight keys; a key that is absent is left as it is. */
 export interface PolicyScheduleSettingsChange {
   expiring_horizon_days?: number; unused_days?: number; snapshot_stale_hours?: number; snapshot_old_days?: number; history_object_cap?: number;
+  cleanup_wait_days?: number; disabled_cleanup_enabled?: boolean; disabled_cleanup_days?: number;
 }
 
 /** The cross rule of the two freshness thresholds: old (days x 24) is greater than stale (hours). */
