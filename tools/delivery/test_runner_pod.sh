@@ -187,7 +187,7 @@ if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   chmod 0700 "$py_tmp"
   chmod g-s "$py_tmp" 2>/dev/null || true
   printf '[safe]\n\tdirectory = *\n' > "$scratch/gitconfig"
-  py_unset=(-u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
+  py_unset=(-u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
   pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
   if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
     at=@

@@ -29,6 +29,7 @@ import { PolicyReportButtons } from "./PolicyReportButtons";
 import type { PolicyReportTarget } from "./policyReportRun";
 import { BasketDrawerPanel, ChangeListPanel, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
+import { PolicyCleanupRunsPanel } from "./PolicyCleanupRunsPanel";
 import { PolicyWhatIfPanel } from "./PolicyWhatIfPanel";
 import { PolicyRuleOrderingPanel } from "./PolicyRuleOrderingPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
@@ -392,6 +393,8 @@ export function PolicyInsightsTab({
   const [driftPrompt, setDriftPrompt] = useState<ActiveDriftPrompt | null>(null);
   const [editingDraft, setEditingDraft] = useState<EditingDraftState | null>(null);
   const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState(false);
+  // Cleanup runs are read only when the operator opens them.
+  const [cleanupRunsOpen, setCleanupRunsOpen] = useState(false);
   const [drawerProposalId, setDrawerProposalId] = useState<string | null>(null);
   const [loadingDrawerDetail, setLoadingDrawerDetail] = useState(false);
   const proposalDetailsRef = useRef<Map<string, StoredProposalDetail>>(new Map());
@@ -2094,6 +2097,9 @@ export function PolicyInsightsTab({
       </Box>
 
       <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap" sx={{ mb: 1 }}>
+        <Button size="small" variant="outlined" data-toggle-cleanup-runs aria-expanded={cleanupRunsOpen} onClick={() => setCleanupRunsOpen((open) => !open)}>
+          Cleanup runs
+        </Button>
         <Button
           size="small"
           variant="outlined"
@@ -2103,6 +2109,8 @@ export function PolicyInsightsTab({
           Saved proposals drawer ({formatCount(storedProposals.length)})
         </Button>
       </Stack>
+
+      {cleanupRunsOpen && <PolicyCleanupRunsPanel policyId={policy} />}
 
       {mayWrite && !legacyMigrated && (changes.length > 0 || legacyClientDrafts.length > 0) && (
         <LegacyChangeListImportBanner

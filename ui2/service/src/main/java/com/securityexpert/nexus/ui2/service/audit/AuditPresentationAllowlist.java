@@ -412,8 +412,13 @@ public final class AuditPresentationAllowlist {
             // V386: the relay heartbeat window and the reconnect grace are two whole numbers of minutes (not secret).
             // V389: the DEGRADED lookback is one whole number of days (not secret).
             Map.entry("event_trigger_silence_setting", Set.of("degraded_lookback_days", "heartbeat_window_minutes", "reconnect_grace_minutes", "silence_days", "singleton", "updated_at")),
-            // V360 / V364 / V381 / V409 (policy schedule settings): the singleton row holds the horizon, the unused and the snapshot old thresholds in days, the snapshot stale threshold in hours, the history object cap (a count), a timestamp and the writer's opaque fingerprint.
-            Map.entry("policy_schedule_settings", Set.of("expiring_horizon_days", "history_object_cap", "settings_id", "snapshot_old_days", "snapshot_stale_hours", "unused_days", "updated_at", "updated_by")),
+            // V360 / V364 / V381 / V409 / V413 (policy schedule settings): the singleton row holds the horizon, the unused and the snapshot old thresholds in days, the snapshot stale threshold in hours, the history object cap (a count), the cleanup waiting period and disabled-rule threshold in days with its on/off flag, a timestamp and the writer's opaque fingerprint.
+            Map.entry("policy_schedule_settings", Set.of("cleanup_wait_days", "disabled_cleanup_days", "disabled_cleanup_enabled", "expiring_horizon_days", "history_object_cap", "settings_id", "snapshot_old_days", "snapshot_stale_hours", "unused_days", "updated_at", "updated_by")),
+            // V413: a cleanup run header: UUIDs and the opaque policy, source and container ids, closed flow/vendor/state words, day counts,
+            // times and the snapshot digest; the actors and the operator's close reason are tier-2 redacted.
+            Map.entry("policy_cleanup_run", Set.of("closed_at", "container_id", "correlation_id", "counters_collected_at", "created_at",
+                    "flow", "policy_id", "product_module", "run_id", "snapshot_collected_at", "snapshot_complete", "snapshot_sha256",
+                    "source_id", "state", "threshold_days", "updated_at", "vendor", "wait_days")),
             // V367 (event trigger timing): the singleton row holds eight whole numbers (minutes after local midnight, seconds, counts), a
             // timestamp and the writer's opaque fingerprint; reason and actor are tier-2 redacted.
             Map.entry("event_trigger_timing_setting", Set.of("blackout_end_minute", "blackout_start_minute", "fleet_hourly_cap",

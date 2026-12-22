@@ -216,6 +216,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("policy_change_proposal_item", "V344: one rule decision of a proposal with its rule and objects hash pin; written in the "
                     + "same audited transaction as its policy_change_proposal header (trg_audit_policy_change_proposal records every "
                     + "transition), replaced only while the header is DRAFT and frozen by a guard trigger afterwards; holds no address"),
+            Map.entry("policy_cleanup_run_step", "V413: the append-only step chain of a cleanup run; written in the same audited "
+                    + "transaction as its policy_cleanup_run header (trg_audit_policy_cleanup_run records every write)"),
             Map.entry("policy_change_proposal_event", "V344: the append-only ledger of the lifecycle events of a proposal (closed event "
                     + "word, actor, digest, snapshot time); inserted in the same audited transaction as the header change it records, "
                     + "insert-only by a guard trigger, so an audit row per event would only copy the ledger"),

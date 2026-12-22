@@ -5,7 +5,7 @@ Implementation corrections found while freezing are listed in section 17; none c
 
 Decisions: `docs/design/PO_DECISION_RECORD_2026_12_16_POLICY_CHANGE_INVESTIGATION.md` (RATIFIED: PCI-1, PCI-2, PCI-3;
 second round PCI-Q1..PCI-Q8).
-Inputs (unaltered external consultation output): `POLICY_CHANGE_INVESTIGATION_BRIEF_2026_12_16.md`,
+Inputs (unaltered external consultation output; evidence only, not authority): `POLICY_CHANGE_INVESTIGATION_BRIEF_2026_12_16.md`,
 `POLICY_CHANGE_INVESTIGATION_CARBON_REVIEW_BRIEF_2026_12_16.md`, `POLICY_CHANGE_INVESTIGATION_DESIGN_FABLE_2026_12_16.md`,
 `POLICY_CHANGE_INVESTIGATION_REVIEW_CARBON_2026_12_16.md`.
 Related FROZEN/RATIFIED authority: `REPORTS_R1_CONTRACT.md` (FROZEN), `UI2_0_B1_02A_AUDIT_REDACTION_CONTRACT.md`,

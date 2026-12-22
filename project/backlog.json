@@ -1063,15 +1063,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_cleanup__s07_run_ledger_unused_and_disabled",
-      "category": "product",
-      "title": "PI cleanup S7: cleanup run ledger, SHA-256 chain, Flows 1 & 7 W0 runs",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_cleanup__s08_timed_and_shadowed_runs",
       "category": "product",
       "title": "PI cleanup S8: Flow 6 expired timed & Flow 2 shadowed W0 cleanup runs",

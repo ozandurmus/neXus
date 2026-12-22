@@ -1,0 +1,74 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+
+/**
+ * The aiview projection of the cleanup run bodies and of the report block: a closed table. Numbers and booleans pass; a string
+ * passes only when its key and its shape are known (ids, digests, times, closed words, Overwatch's own fixed sentences); rule
+ * names and principals become pseudonyms, a close reason reads "reason present", and anything else is withheld.
+ */
+final class PolicyCleanupRunPrivacy {
+    static final String WITHHELD = "Withheld in AIView";
+
+    private static final Pattern ID = Pattern.compile("[A-Za-z0-9._:|-]{1,200}");
+    private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern TIME = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9:.]{1,18}(Z|[+-][0-9:]{2,6})?)?");
+    private static final Pattern WORD = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
+    private static final Pattern LABEL = Pattern.compile("(Reprint of )?Report\\.[0-9]|Final report");
+    private static final Set<String> ID_KEYS = Set.of("runId", "correlationId", "policyId", "ruleId", "itemId", "previousItemId",
+            "proposalId", "reportRunId");
+    private static final Set<String> TIME_KEYS = Set.of("snapshotCollectedAt", "countersCollectedAt", "createdAt", "closedAt",
+            "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt",
+            "earliestNextStage", "observedDisabledSince");
+    private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
+            "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
+            "observation");
+    private static final Set<String> ACTOR_KEYS = Set.of("createdBy", "closedBy", "actor");
+
+    private PolicyCleanupRunPrivacy() {
+    }
+
+    static Object mask(Object value, String key, TopologyNamePseudonymizer names) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            // previousObservations is keyed by item id; its values are closed observation words.
+            boolean observations = "previousObservations".equals(key);
+            map.forEach((k, v) -> out.put(String.valueOf(k),
+                    observations ? word(v) : mask(v, String.valueOf(k), names)));
+            return out;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> out = new ArrayList<>(list.size());
+            for (Object item : list) out.add(mask(item, key, names));
+            return out;
+        }
+        if (!(value instanceof String text)) return value;
+        if (text.isEmpty()) return text;
+        if (ID_KEYS.contains(key)) return ID.matcher(text).matches() ? text : WITHHELD;
+        if (key.equals("sha256") || key.equals("reportSha256")) return DIGEST.matcher(text).matches() ? text : WITHHELD;
+        if (TIME_KEYS.contains(key)) return TIME.matcher(text).matches() ? text : WITHHELD;
+        if (WORD_KEYS.contains(key)) return word(text);
+        if (key.equals("hitSource")) return text.equals("device") || text.equals("mds") ? text : WITHHELD;
+        if (key.equals("label")) return LABEL.matcher(text).matches() ? text : WITHHELD;
+        if (key.equals("statement")) return PolicyCleanupRunService.W0_STATEMENT.equals(text) ? text : WITHHELD;
+        if (key.equals("ruleName")) return "UNKNOWN".equals(text) ? text : names.maskPolicyName("rule", text);
+        if (key.equals("lastModifier")) return names.maskPolicyName("last-modifier", text);
+        if (key.equals("closeReason")) return "reason present";
+        if (ACTOR_KEYS.contains(key)) {
+            return text.startsWith("USR-") || text.startsWith("system:") ? text : names.identityTokens().user(text.strip());
+        }
+        return WITHHELD;
+    }
+
+    private static Object word(Object value) {
+        if (!(value instanceof String text)) return value;
+        return WORD.matcher(text).matches() ? text : WITHHELD;
+    }
+}

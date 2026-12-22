@@ -23,6 +23,7 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.CutoverPathTargets;
 import com.securityexpert.nexus.ui2.service.policy.CutoverAssessmentService;
 import com.securityexpert.nexus.ui2.service.policy.CutoverFlowRetention;
+import com.securityexpert.nexus.ui2.service.policy.PolicyCleanupRunService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.report.CutoverImpactReportBuilder;
@@ -64,6 +65,7 @@ public class ReportConfiguration {
             ObjectProvider<ZoneMatrixRepository> zoneMatrixVersions, ObjectProvider<CutoverAssessmentService> cutover,
             ObjectProvider<CutoverPathTargets> cutoverPaths, ObjectProvider<CutoverFlowRetention> cutoverRetention,
             ObjectProvider<PolicyProposalService> policyProposals, ObjectProvider<PolicyQueryService> policyQueries,
+            ObjectProvider<PolicyCleanupRunService> policyCleanupRuns,
             TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker addresses,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess, RbacEvaluator rbac,
@@ -77,7 +79,8 @@ public class ReportConfiguration {
                                 cutoverRetention.getIfAvailable(), names, addresses))
                         .withAdminAccounts(new com.securityexpert.nexus.ui2.persistence.device.configuration
                                 .JooqDeviceAdminAccountRepository(transactionBoundary))
-                        .withPolicyProposals(policyProposalSource(policyProposals.getIfAvailable(), policyQueries.getIfAvailable())),
+                        .withPolicyProposals(policyProposalSource(policyProposals.getIfAvailable(), policyQueries.getIfAvailable(),
+                                policyCleanupRuns.getIfAvailable())),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC(),
@@ -100,8 +103,15 @@ public class ReportConfiguration {
 
     /** The POL-01 source when both policy services are present; {@code null} otherwise (the build then fails closed). */
     static PolicyProposalReportBuilder.Source policyProposalSource(PolicyProposalService proposals, PolicyQueryService policies) {
+        return policyProposalSource(proposals, policies, null);
+    }
+
+    /** As above; without the cleanup run service a proposal report simply carries no cleanup run block. */
+    static PolicyProposalReportBuilder.Source policyProposalSource(PolicyProposalService proposals, PolicyQueryService policies,
+            PolicyCleanupRunService cleanupRuns) {
         if (proposals == null || policies == null) return null;
-        return PolicyProposalReportBuilder.Source.of(proposals, policies);
+        return cleanupRuns == null ? PolicyProposalReportBuilder.Source.of(proposals, policies)
+                : PolicyProposalReportBuilder.Source.of(proposals, policies, cleanupRuns::reportBlock);
     }
 
     /** The ACI-01 source when every cutover bean is present; {@code null} otherwise (the build then fails closed). */

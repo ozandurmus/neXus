@@ -23,10 +23,11 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRep
  * default 180), after how many hours a stored policy snapshot counts as "stale" (1 to 168, default 24) and after how many days
  * as "old" (1 to 90, default 7). The fifth, {@code history_object_cap} (1 to 2000, default 200, V409), is how many object rows the policy
  * history trigger stores per change (contract 2026-12-16 section 10.3); the trigger reads it itself at capture time, so this service
- * only validates and stores it. The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
+ * only validates and stores it. The cleanup run settings (stage wait days, long-disabled switch and days; {@link #cleanup()}) are
+ * stored here too. The evaluation side reads {@link #expiringHorizon()}, {@link #unusedDays()} and
  * {@link #snapshotFreshness()}: the stored values cached for 60 seconds against the injected clock, the defaults on any read
  * failure, so a policy read never fails because of these settings. The write side validates the whole body (any subset of the
- * five keys, at least one, and the cross rule that "old" lies after "stale") before anything is stored; the same values are a
+ * eight keys, at least one, and the cross rule that "old" lies after "stale") before anything is stored; the same values are a
  * no-op (no write, no audit row). "Expired" (the end has passed, including the 26 hour margin for an unknown time zone) never depends on the horizon.
  */
 @Service
@@ -36,6 +37,13 @@ public class PolicyScheduleSettingsService {
     public static final String FRESHNESS_ORDER = "POLICY_SCHEDULE_SETTINGS_FRESHNESS_ORDER";
     public static final String KEY = "expiring_horizon_days", UNUSED_KEY = "unused_days";
     public static final String STALE_KEY = "snapshot_stale_hours", OLD_KEY = "snapshot_old_days", CAP_KEY = "history_object_cap";
+    /** V413 cleanup workflow settings (Q5, Q27): the gate waiting days, the Flow 7 switch and its minimum disabled age. */
+    public static final String WAIT_KEY = "cleanup_wait_days", DISABLED_ON_KEY = "disabled_cleanup_enabled",
+            DISABLED_DAYS_KEY = "disabled_cleanup_days";
+    static final String WAIT_RANGE_WORDS = "a whole number of days from "
+            + PolicyScheduleSettingsRepository.MIN_CLEANUP_WAIT_DAYS + " to " + PolicyScheduleSettingsRepository.MAX_CLEANUP_WAIT_DAYS;
+    static final String DISABLED_DAYS_RANGE_WORDS = "a whole number of days from "
+            + PolicyScheduleSettingsRepository.MIN_DISABLED_CLEANUP_DAYS + " to " + PolicyScheduleSettingsRepository.MAX_DISABLED_CLEANUP_DAYS;
     static final Duration CACHE = Duration.ofSeconds(60);
     static final String RANGE_WORDS = "a whole number of days from "
             + PolicyScheduleSettingsRepository.MIN_EXPIRING_HORIZON_DAYS + " to " + PolicyScheduleSettingsRepository.MAX_EXPIRING_HORIZON_DAYS;
@@ -59,6 +67,13 @@ public class PolicyScheduleSettingsService {
         public boolean isOk() { return refusal == null; }
     }
 
+    /** The V413 cleanup settings the run service reads: the stored values, the defaults on any read failure. */
+    public record Cleanup(int waitDays, boolean disabledEnabled, int disabledDays) {
+        public static final Cleanup DEFAULTS = new Cleanup(PolicyScheduleSettingsRepository.DEFAULT_CLEANUP_WAIT_DAYS,
+                PolicyScheduleSettingsRepository.DEFAULT_DISABLED_CLEANUP_ENABLED,
+                PolicyScheduleSettingsRepository.DEFAULT_DISABLED_CLEANUP_DAYS);
+    }
+
     /** The stored row as the service reads it; a test replaces the repository with these two operations. */
     interface Store {
         Settings read();
@@ -67,6 +82,11 @@ public class PolicyScheduleSettingsService {
         default Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays,
                 Integer historyObjectCap) {
             return write(actorFingerprint, expiringHorizonDays, unusedDays, snapshotStaleHours, snapshotOldDays);
+        }
+        /** With the V413 cleanup settings; a store that does not know them ignores them. */
+        default Settings write(String actorFingerprint, Integer expiringHorizonDays, Integer unusedDays, Integer snapshotStaleHours, Integer snapshotOldDays,
+                Integer historyObjectCap, PolicyScheduleSettingsRepository.CleanupValues cleanup) {
+            return write(actorFingerprint, expiringHorizonDays, unusedDays, snapshotStaleHours, snapshotOldDays, historyObjectCap);
         }
     }
 
@@ -89,6 +109,10 @@ public class PolicyScheduleSettingsService {
             }
             @Override public Settings write(String actor, Integer expiring, Integer unused, Integer stale, Integer old, Integer cap) {
                 return repository.write(actor, expiring, unused, stale, old, cap);
+            }
+            @Override public Settings write(String actor, Integer expiring, Integer unused, Integer stale, Integer old, Integer cap,
+                    PolicyScheduleSettingsRepository.CleanupValues cleanup) {
+                return repository.write(actor, expiring, unused, stale, old, cap, cleanup);
             }
         }, clock);
     }
@@ -115,6 +139,23 @@ public class PolicyScheduleSettingsService {
      * (the same cache as the horizon), the defaults (24 h, 7 d) on any read failure or implausible pair; never throws.
      */
     public SnapshotFreshness snapshotFreshness() { return current().freshness(); }
+
+    /** The cleanup settings as stored now (not cached: a changed Flow 7 switch applies at once); the defaults on any read failure. */
+    public Cleanup cleanup() {
+        try {
+            return cleanupOf(store.read());
+        } catch (RuntimeException unreadable) {
+            return Cleanup.DEFAULTS;
+        }
+    }
+
+    private static Cleanup cleanupOf(Settings stored) {
+        var c = stored.cleanup();
+        if (c == null) return Cleanup.DEFAULTS;
+        return new Cleanup(c.waitDays() != null && waitInRange(c.waitDays()) ? c.waitDays() : Cleanup.DEFAULTS.waitDays(),
+                c.disabledEnabled() == null ? Cleanup.DEFAULTS.disabledEnabled() : c.disabledEnabled(),
+                c.disabledDays() != null && disabledDaysInRange(c.disabledDays()) ? c.disabledDays() : Cleanup.DEFAULTS.disabledDays());
+    }
 
     private Cached current() {
         Instant now = clock.instant();
@@ -179,6 +220,17 @@ public class PolicyScheduleSettingsService {
         body.put("history_object_cap_default", PolicyScheduleSettingsRepository.DEFAULT_HISTORY_OBJECT_CAP);
         body.put("history_object_cap_min", PolicyScheduleSettingsRepository.MIN_HISTORY_OBJECT_CAP);
         body.put("history_object_cap_max", PolicyScheduleSettingsRepository.MAX_HISTORY_OBJECT_CAP);
+        Cleanup cleanup = cleanupOf(stored);
+        body.put(WAIT_KEY, cleanup.waitDays());
+        body.put("cleanup_wait_default_days", PolicyScheduleSettingsRepository.DEFAULT_CLEANUP_WAIT_DAYS);
+        body.put("cleanup_wait_min_days", PolicyScheduleSettingsRepository.MIN_CLEANUP_WAIT_DAYS);
+        body.put("cleanup_wait_max_days", PolicyScheduleSettingsRepository.MAX_CLEANUP_WAIT_DAYS);
+        body.put(DISABLED_ON_KEY, cleanup.disabledEnabled());
+        body.put("disabled_cleanup_enabled_default", PolicyScheduleSettingsRepository.DEFAULT_DISABLED_CLEANUP_ENABLED);
+        body.put(DISABLED_DAYS_KEY, cleanup.disabledDays());
+        body.put("disabled_cleanup_default_days", PolicyScheduleSettingsRepository.DEFAULT_DISABLED_CLEANUP_DAYS);
+        body.put("disabled_cleanup_min_days", PolicyScheduleSettingsRepository.MIN_DISABLED_CLEANUP_DAYS);
+        body.put("disabled_cleanup_max_days", PolicyScheduleSettingsRepository.MAX_DISABLED_CLEANUP_DAYS);
         body.put("updated_at", stored.updatedAt() == null ? null : stored.updatedAt().toString());
         body.put("can_write", canWrite);
         return body;
@@ -191,11 +243,13 @@ public class PolicyScheduleSettingsService {
         if (body == null || body.isEmpty()) {
             return refused(400, INVALID, "The body names no setting; send any of {\"" + KEY + "\": N} (" + RANGE_WORDS + "), {\"" + UNUSED_KEY + "\": N} ("
                     + UNUSED_RANGE_WORDS + "), {\"" + STALE_KEY + "\": N} (" + STALE_RANGE_WORDS + ") and {\"" + OLD_KEY + "\": N} ("
-                    + OLD_RANGE_WORDS + ") and {\"" + CAP_KEY + "\": N} (" + CAP_RANGE_WORDS + ").",
-                    List.of(KEY + ", " + UNUSED_KEY + ", " + STALE_KEY + ", " + OLD_KEY + " or " + CAP_KEY + ": at least one is required"));
+                    + OLD_RANGE_WORDS + "), {\"" + CAP_KEY + "\": N} (" + CAP_RANGE_WORDS + "), or one of " + WAIT_KEY + ", " + DISABLED_ON_KEY
+                    + " and " + DISABLED_DAYS_KEY + " for cleanup runs.",
+                    List.of(KEY + ", " + UNUSED_KEY + ", " + STALE_KEY + ", " + OLD_KEY + ", " + CAP_KEY + ", " + WAIT_KEY + ", " + DISABLED_ON_KEY
+                            + " or " + DISABLED_DAYS_KEY + ": at least one is required"));
         }
         for (String key : body.keySet()) {
-            if (!Set.of(KEY, UNUSED_KEY, STALE_KEY, OLD_KEY, CAP_KEY).contains(key)) {
+            if (!Set.of(KEY, UNUSED_KEY, STALE_KEY, OLD_KEY, CAP_KEY, WAIT_KEY, DISABLED_ON_KEY, DISABLED_DAYS_KEY).contains(key)) {
                 return refused(400, INVALID, "Nothing was changed: " + key + " is not a policy schedule setting.", List.of(key + ": not a policy schedule setting"));
             }
         }
@@ -222,6 +276,23 @@ public class PolicyScheduleSettingsService {
             cap = whole(body.get(CAP_KEY));
             if (cap == null || !capInRange(cap)) { problems.add(CAP_KEY + ": must be " + CAP_RANGE_WORDS); cap = null; }
         }
+        Integer wait = null, disabledDays = null;
+        Boolean disabledOn = null;
+        if (body.containsKey(WAIT_KEY)) {
+            wait = whole(body.get(WAIT_KEY));
+            if (wait == null || !waitInRange(wait)) { problems.add(WAIT_KEY + ": must be " + WAIT_RANGE_WORDS); wait = null; }
+        }
+        if (body.containsKey(DISABLED_ON_KEY)) {
+            if (body.get(DISABLED_ON_KEY) instanceof Boolean on) disabledOn = on;
+            else problems.add(DISABLED_ON_KEY + ": must be true or false");
+        }
+        if (body.containsKey(DISABLED_DAYS_KEY)) {
+            disabledDays = whole(body.get(DISABLED_DAYS_KEY));
+            if (disabledDays == null || !disabledDaysInRange(disabledDays)) {
+                problems.add(DISABLED_DAYS_KEY + ": must be " + DISABLED_DAYS_RANGE_WORDS);
+                disabledDays = null;
+            }
+        }
         if (!problems.isEmpty()) {
             return refused(400, INVALID, "Nothing was changed: " + String.join("; ", problems) + ".", problems);
         }
@@ -244,10 +315,15 @@ public class PolicyScheduleSettingsService {
                 && (unused == null || current.unusedDays() == unused)
                 && (stale == null || current.snapshotStaleHours() == stale)
                 && (old == null || current.snapshotOldDays() == old)
-                && (cap == null || current.historyObjectCap() == cap)) {
+                && (cap == null || current.historyObjectCap() == cap)
+                && (wait == null || cleanupOf(current).waitDays() == wait)
+                && (disabledOn == null || cleanupOf(current).disabledEnabled() == disabledOn)
+                && (disabledDays == null || cleanupOf(current).disabledDays() == disabledDays)) {
             return new Result(view(current, true), null);
         }
-        Settings stored = store.write(actorFingerprint, horizon, unused, stale, old, cap);
+        var cleanup = new PolicyScheduleSettingsRepository.CleanupValues(wait, disabledOn, disabledDays);
+        Settings stored = cleanup.isEmpty() ? store.write(actorFingerprint, horizon, unused, stale, old, cap)
+                : store.write(actorFingerprint, horizon, unused, stale, old, cap, cleanup);
         cached = null;
         return new Result(view(stored, true), null);
     }
@@ -282,6 +358,15 @@ public class PolicyScheduleSettingsService {
 
     private static boolean capInRange(int objects) {
         return objects >= PolicyScheduleSettingsRepository.MIN_HISTORY_OBJECT_CAP && objects <= PolicyScheduleSettingsRepository.MAX_HISTORY_OBJECT_CAP;
+    }
+
+    private static boolean waitInRange(int days) {
+        return days >= PolicyScheduleSettingsRepository.MIN_CLEANUP_WAIT_DAYS && days <= PolicyScheduleSettingsRepository.MAX_CLEANUP_WAIT_DAYS;
+    }
+
+    private static boolean disabledDaysInRange(int days) {
+        return days >= PolicyScheduleSettingsRepository.MIN_DISABLED_CLEANUP_DAYS
+                && days <= PolicyScheduleSettingsRepository.MAX_DISABLED_CLEANUP_DAYS;
     }
 
     private static boolean oldInRange(int days) {

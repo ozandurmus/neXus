@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -47,6 +49,18 @@ function capOf(view: PolicyScheduleSettingsView) {
   };
 }
 const objectsWords = (n: number) => `${n} ${n === 1 ? "object" : "objects"}`;
+
+export const POLICY_CLEANUP_EXPLANATION =
+  "Policy Insights cleanup runs: how many days a disabled rule must be observed before the next stage is reviewed, and whether rules disabled for a long time are offered for deletion, and after how many days. A cleanup run never changes a device.";
+
+/** The cleanup run settings of an answer; a server that does not carry them shows the shipped defaults. */
+function cleanupOf(view: PolicyScheduleSettingsView) {
+  return {
+    wait: view.cleanup_wait_days ?? 7, waitMin: view.cleanup_wait_min_days ?? 1, waitMax: view.cleanup_wait_max_days ?? 90,
+    enabled: view.disabled_cleanup_enabled ?? true,
+    days: view.disabled_cleanup_days ?? 90, daysMin: view.disabled_cleanup_min_days ?? 1, daysMax: view.disabled_cleanup_max_days ?? 3650,
+  };
+}
 
 /** "12 hours", "1 hour". */
 const hoursWords = (hours: number) => `${hours} ${hours === 1 ? "hour" : "hours"}`;
@@ -104,6 +118,8 @@ export function PolicyScheduleSettingsPanel() {
   const [view, setView] = useState<PolicyScheduleSettingsView | null>(null);
   const [text, setText] = useState(""), [unusedText, setUnusedText] = useState("");
   const [staleText, setStaleText] = useState(""), [oldText, setOldText] = useState(""), [capText, setCapText] = useState("");
+  const [waitText, setWaitText] = useState(""), [disabledDaysText, setDisabledDaysText] = useState("");
+  const [disabledOn, setDisabledOn] = useState(true);
   const [restricted, setRestricted] = useState(false);
   const [loadError, setLoadError] = useState<{ message: string; code: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -114,6 +130,7 @@ export function PolicyScheduleSettingsPanel() {
     setLoadError(null);
     getPolicyScheduleSettings().then((s) => { setView(s); setText(String(s.expiring_horizon_days)); setUnusedText(String(s.unused_days));
       const f = freshnessOf(s); setStaleText(String(f.staleHours)); setOldText(String(f.oldDays)); setCapText(String(capOf(s).value));
+      const c = cleanupOf(s); setWaitText(String(c.wait)); setDisabledDaysText(String(c.days)); setDisabledOn(c.enabled);
     }).catch((e) => {
       if (isRestricted(e)) { setRestricted(true); return; }
       setLoadError(problemsOf(e));
@@ -147,8 +164,15 @@ export function PolicyScheduleSettingsPanel() {
   const cap = capOf(view);
   const capValue = parsed(capText, cap.min, cap.max);
   const capChanged = capValue !== null && capValue !== cap.value;
+  const cleanup = cleanupOf(view);
+  const waitDays = parsed(waitText, cleanup.waitMin, cleanup.waitMax);
+  const disabledDays = parsed(disabledDaysText, cleanup.daysMin, cleanup.daysMax);
+  const waitChanged = waitDays !== null && waitDays !== cleanup.wait;
+  const disabledDaysChanged = disabledDays !== null && disabledDays !== cleanup.days;
+  const disabledOnChanged = disabledOn !== cleanup.enabled;
   const canSave = days !== null && unusedDays !== null && staleHours !== null && oldDays !== null && capValue !== null && !orderBroken
-    && (horizonChanged || unusedChanged || staleChanged || oldChanged || capChanged);
+    && waitDays !== null && disabledDays !== null
+    && (horizonChanged || unusedChanged || staleChanged || oldChanged || capChanged || waitChanged || disabledDaysChanged || disabledOnChanged);
   const persist = async (change: PolicyScheduleSettingsChange) => {
     setBusy(true);
     setNotice(null);
@@ -162,6 +186,10 @@ export function PolicyScheduleSettingsPanel() {
       setStaleText(String(nextFresh.staleHours));
       setOldText(String(nextFresh.oldDays));
       setCapText(String(capOf(next).value));
+      const nextCleanup = cleanupOf(next);
+      setWaitText(String(nextCleanup.wait));
+      setDisabledDaysText(String(nextCleanup.days));
+      setDisabledOn(nextCleanup.enabled);
       const saved = [
         ...(change.expiring_horizon_days !== undefined ? [`Schedules ending within ${horizonDaysWords(next.expiring_horizon_days)} are shown as expiring.`] : []),
         ...(change.unused_days !== undefined ? [`Rules with no hit for ${horizonDaysWords(next.unused_days)} are shown as unused.`] : []),
@@ -169,6 +197,9 @@ export function PolicyScheduleSettingsPanel() {
           ? [`Snapshots older than ${hoursWords(nextFresh.staleHours)} are shown as stale and older than ${horizonDaysWords(nextFresh.oldDays)} as old.`] : []),
         ...(change.history_object_cap !== undefined
           ? [`Policy history stores up to ${objectsWords(capOf(next).value)} per change, from the next capture on.`] : []),
+        ...(change.cleanup_wait_days !== undefined ? [`Cleanup runs wait ${horizonDaysWords(nextCleanup.wait)} between stages.`] : []),
+        ...(change.disabled_cleanup_enabled !== undefined || change.disabled_cleanup_days !== undefined
+          ? [nextCleanup.enabled ? `Rules disabled for ${horizonDaysWords(nextCleanup.days)} are offered for cleanup.` : "Cleanup of long-disabled rules is off."] : []),
       ];
       setNotice(`Saved. ${saved.join(" ")} Screens pick the new value up within a minute.`);
     } catch (e) {
@@ -217,6 +248,13 @@ export function PolicyScheduleSettingsPanel() {
         <Typography variant="body1" data-testid="policy-history-cap-current">
           History objects stored per change: <strong>{objectsWords(cap.value)}</strong>
           {cap.value === cap.fallback ? " (the default)" : ` (the default is ${objectsWords(cap.fallback)})`}
+        </Typography>
+        <Box>
+          <Typography variant="body2" color="text.secondary" data-testid="policy-cleanup-explanation">{POLICY_CLEANUP_EXPLANATION}</Typography>
+        </Box>
+        <Typography variant="body1" data-testid="policy-cleanup-current">
+          Cleanup stage wait: <strong>{horizonDaysWords(cleanup.wait)}</strong>{" · "}long-disabled cleanup:{" "}
+          <strong>{cleanup.enabled ? `on, after ${horizonDaysWords(cleanup.days)}` : "off"}</strong>
         </Typography>
         <Typography variant="caption" color="text.secondary" data-testid="policy-schedule-last-changed">
           {view.updated_at ? <>Last changed <Timestamp at={view.updated_at} /></> : "Never changed: the default applies."}
@@ -283,14 +321,32 @@ export function PolicyScheduleSettingsPanel() {
               Use the default {objectsWords(cap.fallback)}
             </M3Button>
           </Stack>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "flex-start" }}>
+            <TextField label="Cleanup stage wait (days)" type="number" size="small" value={waitText}
+              onChange={(e) => { setWaitText(e.target.value); setNotice(null); setSaveError(null); }}
+              inputProps={{ min: cleanup.waitMin, max: cleanup.waitMax, step: 1 }}
+              error={waitDays === null}
+              helperText={waitDays === null ? `Enter a whole number of days from ${cleanup.waitMin} to ${cleanup.waitMax}.` : `Days between stages: ${cleanup.waitMin} to ${cleanup.waitMax}`}
+              sx={{ width: { sm: 240 } }} />
+            <TextField label="Long-disabled threshold (days)" type="number" size="small" value={disabledDaysText}
+              onChange={(e) => { setDisabledDaysText(e.target.value); setNotice(null); setSaveError(null); }}
+              inputProps={{ min: cleanup.daysMin, max: cleanup.daysMax, step: 1 }}
+              error={disabledDays === null}
+              helperText={disabledDays === null ? `Enter a whole number of days from ${cleanup.daysMin} to ${cleanup.daysMax}.` : `Days disabled: ${cleanup.daysMin} to ${cleanup.daysMax}`}
+              sx={{ width: { sm: 240 } }} />
+            <FormControlLabel label="Offer long-disabled rules for cleanup"
+              control={<Checkbox checked={disabledOn} onChange={(e) => { setDisabledOn(e.target.checked); setNotice(null); setSaveError(null); }} />} />
+          </Stack>
           <Box>
             <M3Button emphasis="filled" disabled={busy || !canSave}
               onClick={() => {
-                if (days === null || unusedDays === null || staleHours === null || oldDays === null || capValue === null) return;
+                if (days === null || unusedDays === null || staleHours === null || oldDays === null || capValue === null || waitDays === null || disabledDays === null) return;
                 void persist({
                   ...(horizonChanged ? { expiring_horizon_days: days } : {}), ...(unusedChanged ? { unused_days: unusedDays } : {}),
                   ...(staleChanged ? { snapshot_stale_hours: staleHours } : {}), ...(oldChanged ? { snapshot_old_days: oldDays } : {}),
                   ...(capChanged ? { history_object_cap: capValue } : {}),
+                  ...(waitChanged ? { cleanup_wait_days: waitDays } : {}), ...(disabledDaysChanged ? { disabled_cleanup_days: disabledDays } : {}),
+                  ...(disabledOnChanged ? { disabled_cleanup_enabled: disabledOn } : {}),
                 });
               }}>
               {busy ? "Saving…" : "Save"}

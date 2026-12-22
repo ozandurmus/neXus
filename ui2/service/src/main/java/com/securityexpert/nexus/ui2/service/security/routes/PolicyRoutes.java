@@ -112,6 +112,13 @@ public final class PolicyRoutes {
             // records and their approval ledger. A gate route carries one wildcard, so the policy id appears only on the list, the
             // create and the one-click Propose & Approve; every step of one proposal is addressed by its proposal id alone. The
             // controller re-checks the roles, so the root identity and the aiview persona are refused there too.
+            // Cleanup runs (cleanup step 7): reads are policy_read; a stage approval is the proposal approval.
+            Map.entry("GET /api/v2/policy/policies/*/cleanup-runs", ActionRegistry.POLICY_READ),
+            Map.entry("POST /api/v2/policy/policies/*/cleanup-runs", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("GET /api/v2/policy/cleanup-runs/*", ActionRegistry.POLICY_READ),
+            Map.entry("POST /api/v2/policy/cleanup-runs/*/approve-stage", ActionRegistry.POLICY_PROPOSAL_APPROVE),
+            Map.entry("POST /api/v2/policy/cleanup-runs/*/reports", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("POST /api/v2/policy/cleanup-runs/*/close", ActionRegistry.POLICY_PROPOSAL_WRITE),
             Map.entry("GET /api/v2/policy/policies/*/proposals", ActionRegistry.POLICY_READ),
             Map.entry("POST /api/v2/policy/policies/*/proposals", ActionRegistry.POLICY_PROPOSAL_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/proposals/propose-and-approve", ActionRegistry.POLICY_PROPOSAL_APPROVE),
