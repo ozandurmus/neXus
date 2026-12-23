@@ -70,10 +70,10 @@ public final class AdvisorySources {
      * A-2026-11-13), in fetch order. Each is a fixed document; the first one is the source's start document.
      */
     public static final List<String> CHECKPOINT_JUMBO_PAGES = List.of(
-            "/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html",
-            "/documents/Jumbo_HFA/R82/All_Resolved_Issues.html",
-            "/documents/Jumbo_HFA/R82.10/All_Resolved_Issues.html",
-            "/documents/Jumbo_HFA/R82.20/All_Resolved_Issues.html");
+            "/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html",
+            "/documents/Jumbo_HFA/R82/Jumbo/Jumbo_Maintrain/R82/All_Resolved_Issues.html",
+            "/documents/Jumbo_HFA/R82.10/Jumbo/Jumbo_Maintrain/R82.10/All_Resolved_Issues.html",
+            "/documents/Jumbo_HFA/R82.20/Jumbo/Jumbo_Maintrain/R82.20/All_Resolved_Issues.html");
     /** The CVE records of the CVE Program's public list, by the fixed layout of that list. */
     public static final String CVELIST_HOST = "raw.githubusercontent.com";
     public static final String CVELIST_PREFIX = "/CVEProject/cvelistV5/main/cves/";

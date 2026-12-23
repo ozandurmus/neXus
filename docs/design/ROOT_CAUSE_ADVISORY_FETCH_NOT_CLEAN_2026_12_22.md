@@ -1,6 +1,9 @@
 # Root cause: the nightly advisory fetch ends NOT_CLEAN
 
-**Status:** DRAFT (analysis only; PO standing rule 2026-12-16; no fix implemented).
+**Status:** DRAFT analysis; fix implemented and automated-validated 2026-12-23 (PO approved), real environment not yet
+checked. **Cause (2026-12-23):** H1, Check Point moved the four pages on 2026-12-17; the four addresses now read
+`/documents/Jumbo_HFA/<v>/Jumbo/Jumbo_Maintrain/<v>/All_Resolved_Issues.html`. The text below is the analysis as
+written on 2026-12-22.
 **Date:** 2026-12-22. **Backlog:** `advisory_fetch_checkpoint_no_documents_named`.
 
 ## Summary

@@ -312,9 +312,15 @@ class AdvisoryFetchTest {
             assertTrue(AdvisorySources.allowed(AdvisorySources.CHECKPOINT, URI.create(SC1 + path)), path);
         }
         assertTrue(AdvisorySources.allowed(AdvisorySources.CHECKPOINT, URI.create(CVELIST + "2026/85xxx/CVE-2026-85103.json")));
+        // The addresses the vendor moved away from on 2026-12-17 are no longer requested.
+        for (String train : List.of("R81.20", "R82", "R82.10", "R82.20")) {
+            URI old = URI.create(SC1 + "/documents/Jumbo_HFA/" + train + "/All_Resolved_Issues.html");
+            assertFalse(AdvisorySources.allowed(AdvisorySources.CHECKPOINT, old), old.toString());
+        }
         for (String refused : List.of(
-                SC1 + "/documents/Jumbo_HFA/R81.10/All_Resolved_Issues.html",
-                SC1 + "/documents/Jumbo_HFA/R82/All_Resolved_Issues.html?take=1",
+                SC1 + "/documents/Jumbo_HFA/R82/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html",
+                SC1 + "/documents/Jumbo_HFA/R81.10/Jumbo/Jumbo_Maintrain/R81.10/All_Resolved_Issues.html",
+                SC1 + "/documents/Jumbo_HFA/R82/Jumbo/Jumbo_Maintrain/R82/All_Resolved_Issues.html?take=1",
                 SC1 + "/documents/",
                 "https://support.checkpoint.com/results/sk/sk185114",
                 "https://iapi-services-ucs.checkpoint.com/public/api/support-center-mms/api/securityAdvisories/getAllActive",

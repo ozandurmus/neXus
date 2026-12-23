@@ -256,11 +256,15 @@ Plain public `GET` requests from a workstation, without cookies or estate data, 
   2024). None uses `lessThan`, `versionType` or `changes`. `references[]` is the sk article. Listing records by
   assigner needs CNA credentials, so the record of a CVE is reached only through its id.
 
+**Address correction C-2026-12-23 (PO approved).** Check Point moved the four resolved-issues pages on 2026-12-17.
+Only the path in the A.2 table changed; hosts, trains and rules are as before. The old paths are no longer requested
+or accepted.
+
 ### A.2 Source (section 2)
 
 | Source key | Hosts | Documents | Notes |
 | --- | --- | --- | --- |
-| `checkpoint` | `sc1.checkpoint.com`; `raw.githubusercontent.com` | the four fixed pages `/documents/Jumbo_HFA/<train>/All_Resolved_Issues.html` for `R81.20`, `R82`, `R82.10`, `R82.20`; then, for every CVE id those pages name, `/CVEProject/cvelistV5/main/cves/<year>/<number div 1000>xxx/CVE-<year>-<number>.json` | coverage: the CVE ids the resolved-issues pages of these trains name (A.5) |
+| `checkpoint` | `sc1.checkpoint.com`; `raw.githubusercontent.com` | the four fixed pages `/documents/Jumbo_HFA/<train>/Jumbo/Jumbo_Maintrain/<train>/All_Resolved_Issues.html` (address correction C-2026-12-23) for `R81.20`, `R82`, `R82.10`, `R82.20`; then, for every CVE id those pages name, `/CVEProject/cvelistV5/main/cves/<year>/<number div 1000>xxx/CVE-<year>-<number>.json` | coverage: the CVE ids the resolved-issues pages of these trains name (A.5) |
 
 Rule 1 holds: the page addresses are constants of the build; a record address is built from a CVE id read from one of
 those pages and carries nothing about the estate. `cveawg.mitre.org` stays approved and unused (the same record is

@@ -72,7 +72,7 @@ public final class CheckPointAdvisoryParser implements AdvisoryParser {
     private static final int MAX_VERSION_TEXT = 600;
 
     private static final Pattern PAGE_URL = Pattern.compile(
-            "https://sc1\\.checkpoint\\.com/documents/Jumbo_HFA/(" + CheckPointGaiaComparator.TRAIN_TEXT + ")/All_Resolved_Issues\\.html");
+            "https://sc1\\.checkpoint\\.com/documents/Jumbo_HFA/(" + CheckPointGaiaComparator.TRAIN_TEXT + ")/Jumbo/Jumbo_Maintrain/\\1/All_Resolved_Issues\\.html");
     private static final String SECTION_MARK = "id=\"All_Resolved_Issues__Take_";
     private static final Pattern CVE = Pattern.compile("(?<![A-Za-z0-9-])CVE-[0-9]{4}-[0-9]{4,7}(?![0-9])");
     private static final Pattern CVE_ID = Pattern.compile("CVE-[0-9]{4}-[0-9]{4,10}");

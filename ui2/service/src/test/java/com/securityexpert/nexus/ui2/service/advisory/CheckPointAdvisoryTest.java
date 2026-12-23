@@ -27,7 +27,7 @@ import com.securityexpert.nexus.ui2.service.advisory.AdvisoryModel.VerdictKind;
  */
 class CheckPointAdvisoryTest {
 
-    static final String PAGE_R8120 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html";
+    static final String PAGE_R8120 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html";
     static final String RECORD = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/90xxx/CVE-2026-90001.json";
     static final String GW = AdvisoryModel.PRODUCT_CP_GATEWAY;
     static final String MGMT = AdvisoryModel.PRODUCT_CP_MANAGEMENT;
@@ -134,7 +134,7 @@ class CheckPointAdvisoryTest {
                 .getBytes(StandardCharsets.UTF_8));
         assertNull(noSections.jumboTrain(), "no take section: not this page form, nothing is replaced");
         assertEquals(1, noSections.rejected());
-        var otherTrain = parser.parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.10/All_Resolved_Issues.html",
+        var otherTrain = parser.parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.10/Jumbo/Jumbo_Maintrain/R81.10/All_Resolved_Issues.html",
                 page(section(1, row("a", "b", "Resolved CVE-2026-90001"))));
         assertNull(otherTrain.jumboTrain());
         var badRow = parser.parse(PAGE_R8120, page(section(5, "<tr class=\"- topic/row\"><td>only</td><td>Resolved CVE-2026-90001</td></tr>")));

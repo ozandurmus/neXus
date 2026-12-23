@@ -29,7 +29,7 @@ class CheckPointFailClosedTest {
 
     private static final Instant NOW = Instant.parse("2026-11-14T12:00:00Z");
     private static final String RUN = "run-checkpoint-0001";
-    private static final String PAGE = "https://sc1.checkpoint.com/documents/Jumbo_HFA/%s/All_Resolved_Issues.html";
+    private static final String PAGE = "https://sc1.checkpoint.com/documents/Jumbo_HFA/%1$s/Jumbo/Jumbo_Maintrain/%1$s/All_Resolved_Issues.html";
     private static final String RECORDS = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/90xxx/";
 
     private final AdvisoryCore core = new DefaultAdvisoryCore(List.of(new CheckPointAdvisoryParser()));
