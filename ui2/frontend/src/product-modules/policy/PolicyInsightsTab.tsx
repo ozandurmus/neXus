@@ -53,7 +53,7 @@ import {
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
   deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
-  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, insightGradeColor, insightParties, insightSuggestion,
+  allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, unusedRowSentences, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
@@ -1841,6 +1841,10 @@ export function PolicyInsightsTab({
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
           <TableCell>
             <Typography variant="body2">Hits: {hits} · Last hit: {lastHit}</Typography>
+            {unusedRowSentences(insight).map(sentence => <Typography key={sentence} variant="caption" display="block" data-field="unusedBasis"
+              sx={{ color: m3.onSurfaceVar }}>{sentence}</Typography>)}
+            {typeof c.createdAt === "string" && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Rule created {formatStamp(c.createdAt)}</Typography>}
+            {typeof c.modifiedAt === "string" && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Rule last changed {formatStamp(c.modifiedAt)}</Typography>}
           </TableCell>
           <TableCell>
             <Typography variant="caption" display="block">{sourceWord}</Typography>

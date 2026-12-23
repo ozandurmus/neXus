@@ -88,7 +88,7 @@ it("shows the counter evidence of a zero-hit insight as the manager returned it 
   const region = await screen.findByRole("dialog", { name: "Insight detail" });
   const counter = await within(region).findByLabelText("Counter evidence");
   expect(counter).toHaveTextContent("Hits: 0");
-  expect(counter).toHaveTextContent("Values and dates are exactly as the manager returned them; unused means no hit within 90 days by the manager's last-hit date, or zero hits and no last-hit date.");
+  expect(counter).toHaveTextContent("Values and dates are exactly as the management server returned them. A rule is unused when its last hit is older than 90 days, or when no hit is recorded and a date or Overwatch's watch days show the rule is that old.");
   expect(counter).not.toHaveTextContent(/window unknown|window start/i);
   expect(within(region).queryByRole("note")).toBeNull();
   expect(region).toHaveTextContent("Nothing raises this");

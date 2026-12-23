@@ -68,7 +68,7 @@ describe("unused is judged from the manager's own counter", () => {
     const card = queueCardSummaries(rows, page(rows), 180).find(c => c.slug === "unused")!;
     expect(card.breakdown).toBe("by the manager's last-hit date · +10 no counter returned");
     expect(`${card.breakdown} ${card.whatItCounts}`).not.toMatch(/INDICATED|window|not proven|unknown/i);
-    expect(card.whatItCounts).toContain("zero hits and no last-hit date counts as unused");
+    expect(card.whatItCounts).toContain("older than 180 d, or no hit recorded");
     const none = { ...page([]), counts: { ...page([]).counts!, hitsCollected: 0, hitsMissing: 412 } };
     const empty = queueCardSummaries([], none, 180).find(c => c.slug === "unused")!;
     expect(empty.count).toBeNull();

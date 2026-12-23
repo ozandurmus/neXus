@@ -24,8 +24,10 @@ public final class PolicyInsightCounts {
     /**
      * Version of the counting rules (which sub-kinds and reason codes exist, how a report becomes rows). A trend never joins two versions
      * silently; a change here makes every current collection due again under the new version.
+     * Version 2 (PO 2026-12-23): I10 is offered on the vendor's last-hit date or a vendor rule date, not only after Overwatch's own
+     * observation days, so the unused counts of version 1 mean something else.
      */
-    public static final int DEFINITION_VERSION = 1;
+    public static final int DEFINITION_VERSION = 2;
 
     /** Engine sentence or word -> closed reason code; one constant (contract U3), enumerated from source. */
     static final Map<String, String> REASON_CODES = reasonCodes();

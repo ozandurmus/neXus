@@ -751,17 +751,20 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         }
 
         /**
-         * The Q19 gate in one sentence, or null when the stored facts carry none: the minimum window, the days the package has been
-         * observed at collection time (UNKNOWN when it cannot be proven) and the three rule counts, each saying what it counts.
+         * The Unused gate in short sentences, or null when the stored facts carry none: how many rules each proof offers and how
+         * many are held, each count saying what it counts (PO 2026-12-23: the management server's dates decide first).
          */
         String unusedObservationSentence() {
             if (m == null || !(m.get("unusedObservation") instanceof Map<?, ?> o)) return null;
-            Object required = o.get("requiredDays");
+            long window = o.get("requiredDays") instanceof Number r ? r.longValue() : 90;
             Object observed = o.get("packageObservedDays");
-            return "Rules are offered only after " + (required instanceof Number r ? r.longValue() : 90) + " observed days (at least 90); package observed "
-                    + (observed instanceof Number d ? d.longValue() + " days" : "UNKNOWN days") + " at the snapshot; rules offered "
-                    + countText(o.get("offered")) + ", held back as under observation " + countText(o.get("underObservation"))
-                    + ", held back because the observed days cannot be proven " + countText(o.get("unproven")) + ".";
+            return "Unused window: " + window + " days. Offered: " + countText(o.get("offeredByLastHit"))
+                    + " rules whose last hit on the management server is older than the window; " + countText(o.get("offeredByVendorDate"))
+                    + " rules with no hit recorded whose vendor rule date is older than the window; " + countText(o.get("offeredByObservation"))
+                    + " rules with no hit recorded and no such date that Overwatch has watched for the window. Held: "
+                    + countText(o.get("underObservation")) + " rules with no hit recorded and no such date, watched for fewer days; "
+                    + countText(o.get("unproven")) + " such rules whose watched days cannot be read. Package watched: "
+                    + (observed instanceof Number d ? d.longValue() + " days" : "UNKNOWN days") + " at the snapshot.";
         }
 
         private static String countText(Object v) {

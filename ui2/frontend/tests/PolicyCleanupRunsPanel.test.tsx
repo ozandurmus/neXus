@@ -35,10 +35,27 @@ it("approves only the selected rules; a rule seen in logs is warned about and no
     excluded: { TIMED_RULE: 1, UNDER_OBSERVATION: 3 } }));
   await open();
   expect(await screen.findByText(/Seen in traffic logs/)).toBeInTheDocument();
-  expect(screen.getByText(/1 timed rules · 3 still under observation/)).toBeInTheDocument();
+  expect(screen.getByText(/1 timed rules · 3 with no hit recorded, no date showing the age and watched for too few days/)).toBeInTheDocument();
   expect(screen.getByText(statement)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 rules)" }));
   await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ ruleId: "r1", option: "DISABLE_RULE" }] }));
+});
+
+it("lists rules with no hit as their own sub-list, not pre-selected, and says why each rule is offered", async () => {
+  mount(detail({ vendor: "CP", candidatesTotal: 2, candidates: [
+    candidate(1, { preselected: false, hits: 0, lastHit: null, warnings: ["NO_HIT_RECORDED"], unusedBasis: "VENDOR_RULE_MODIFIED", modifiedAt: "2025-01-05T00:00:00Z" }),
+    candidate(2, { hits: 4, lastHit: "2025-02-01T00:00:00Z", unusedBasis: "VENDOR_LAST_HIT" }),
+  ] }));
+  await open();
+  const heading = await waitFor(() => { const el = document.querySelector("[data-cleanup-no-hit]"); expect(el).not.toBeNull(); return el!; });
+  expect(heading).toHaveTextContent("No hit recorded by the management server. Never pre-selected. Not proven: that the counter was never reset, or that the server keeps hit data for the whole window");
+  expect(heading).toHaveTextContent("1 of the listed rules.");
+  // The rule with a last hit comes first, the sub-list after it.
+  expect([...document.querySelectorAll("[data-cleanup-candidate]")].map(e => e.getAttribute("data-cleanup-candidate"))).toEqual(["2", "1"]);
+  expect(screen.getByText(/offered: last hit older than the window/)).toBeInTheDocument();
+  expect(screen.getByText(/offered: rule last changed/)).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select rule 1" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select rule 2" })).toBeChecked();
 });
 
 it("caps the list and counts the rest", async () => {

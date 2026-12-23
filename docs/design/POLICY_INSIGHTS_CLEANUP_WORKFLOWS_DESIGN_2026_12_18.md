@@ -311,6 +311,11 @@ action exists.
 
 ### 4.2 Missing
 
+> **Amended 2026-12-23** (`PO_DECISION_RECORD_2026_12_23_UNUSED_RULE_VENDOR_LAST_HIT.md`): the observation gate below
+> now applies only to a rule with no hit recorded and no vendor date proving its age. A rule with a vendor last-hit date
+> older than `X` is offered without any observation days. The 90-day minimum of `X` stays. The text below is the
+> 2026-12-18 record.
+
 - A two-stage job: disable now, delete after the waiting period, with the gate of 3.4 (ratified Q18). Today one proposal
   holds one option per rule, so disable-then-delete needs two proposals that nothing links.
 - **90-day minimum cleanup window and observation gate (ratified Q19, replacing a warn-only age check):**

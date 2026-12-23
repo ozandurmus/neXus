@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -59,6 +59,7 @@ const WARNING_WORDS: Record<string, string> = {
   SEEN_IN_LOGS: "Seen in traffic logs",
   CP_LOG_RETENTION: "Traffic logs may not cover the whole period",
   FIRST_COLLECTION: "Disabled since before the first collection",
+  NO_HIT_RECORDED: "No hit recorded by the management server, never pre-selected",
   SCHEDULE_NOT_ENDED: "Schedule has not ended yet: disabling or deleting changes behaviour immediately",
   SCHEDULE_ACTIVE: "Schedule is active or upcoming: disabling or deleting changes behaviour",
   SCHEDULE_UNKNOWN: "The schedule could not be read",
@@ -67,7 +68,9 @@ const WARNING_WORDS: Record<string, string> = {
   SHADOWED_BUT_HIT: "Shadowed but hit: held unless you give a reason",
 };
 const EXCLUDED_WORDS: Record<string, string> = {
-  TIMED_RULE: "timed rules", UNDER_OBSERVATION: "still under observation", OBSERVATION_UNKNOWN: "observation unknown",
+  TIMED_RULE: "timed rules",
+  UNDER_OBSERVATION: "with no hit recorded, no date showing the age and watched for too few days",
+  OBSERVATION_UNKNOWN: "with no hit recorded, no date showing the age and unreadable watch days",
   NO_COUNTER: "no hit counter returned", DISABLED_RULE: "disabled rules", YOUNGER_THAN_THRESHOLD: "disabled for fewer days",
   DISABLED_SINCE_UNKNOWN: "disabled-since unknown", NOT_EVALUABLE: "rules whose shadowing could not be decided",
   TIME_NOT_COLLECTED: "rules whose time column was not collected", NEGATED_CELL: "rules with a negated cell",
@@ -327,10 +330,25 @@ function VendorScript({ run, stage }: { run: CleanupRunDetail; stage: number }) 
 const thresholdWords = (flow: CleanupFlow, days: number | null) =>
   days == null ? "" : flow === "TIMED" ? ` · expiring horizon ${days} days` : ` · over ${days} days`;
 
+/** Why an Unused candidate is offered, from the stored closed word and dates (PO 2026-12-23). */
+function offeredWords(c: CleanupCandidate): string {
+  switch (c.unusedBasis) {
+    case "VENDOR_LAST_HIT": return "offered: last hit older than the window";
+    case "VENDOR_RULE_CREATED": return `offered: rule created ${c.createdAt ? day(c.createdAt) : "UNKNOWN"}`;
+    case "VENDOR_RULE_MODIFIED": return `offered: rule last changed ${c.modifiedAt ? day(c.modifiedAt) : "UNKNOWN"}`;
+    case "OVERWATCH_OBSERVED": return `offered: watched ${c.observedDays ?? "UNKNOWN"} days`;
+    default: return "offered: reason not recorded";
+  }
+}
+/** What a rule with no hit recorded does not prove; Check Point also keeps hit data only for a retention period that is not known. */
+export const noHitSubListWords = (vendor: string) =>
+  "No hit recorded by the management server. Never pre-selected. Not proven: that the counter was never reset"
+  + (vendor === "CP" ? ", or that the server keeps hit data for the whole window (its retention period is not known)." : ".");
+
 function evidenceWords(run: CleanupRunDetail, c: CleanupCandidate): string {
   switch (run.flow) {
     case "UNUSED":
-      return `${hitsWords(c.hits, c.lastHit)} · observed ${c.observedDays ?? "UNKNOWN"} days · logs ${words(c.logWord)}`;
+      return `${hitsWords(c.hits, c.lastHit)} · ${offeredWords(c)} · logs ${words(c.logWord)}`;
     case "TIMED":
       return `${subKindWords(c.scheduleSubKind ?? "", run.thresholdDays)} · ends ${c.scheduleEnd ? day(c.scheduleEnd) : "UNKNOWN"}`
         + `${c.timezoneKnown === false ? " (time zone unknown: 26 h margin)" : ""} · schedule used by ${c.usedByRules ?? "UNKNOWN"} rules`
@@ -352,6 +370,11 @@ function CandidateStage({ run, candidates, mayApprove, busy, act }: { run: Clean
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [extendFor, setExtendFor] = useState<string | null>(null);
   const total = run.candidatesTotal ?? candidates.length;
+  // PO 2026-12-23: rules with no hit recorded are their own sub-list, after the rules with an old last hit.
+  const noHit = (c: CleanupCandidate) => c.warnings.includes("NO_HIT_RECORDED");
+  const ordered = [...shown.filter((c) => !noHit(c)), ...shown.filter(noHit)];
+  const noHitCount = shown.filter(noHit).length;
+  const firstNoHit = ordered.find(noHit)?.ruleId;
   const held = new Set(candidates.filter((c) => c.warnings.includes("SHADOWED_BUT_HIT")).map((c) => c.ruleId));
   const needsReason = (ruleId: string, option: CleanupOption) => option === "KEEP_WITH_REASON" || held.has(ruleId);
   const selections = shown.filter((c) => picked.has(c.ruleId)).map((c) => {
@@ -367,10 +390,14 @@ function CandidateStage({ run, candidates, mayApprove, busy, act }: { run: Clean
           Listed timed rules by schedule: {SUB_KINDS.map((k) => `${candidates.filter((c) => c.scheduleSubKind === k).length} ${subKindWords(k, run.thresholdDays).toLowerCase()}`).join(" · ")}
         </Typography>
       )}
-      {shown.map((c) => {
+      {ordered.map((c) => {
         const option = options[c.ruleId] ?? c.defaultOption;
         return (
-          <Stack key={c.ruleId} direction="row" gap={1} alignItems="center" flexWrap="wrap" data-cleanup-candidate={c.number}>
+          <Fragment key={c.ruleId}>
+          {c.ruleId === firstNoHit && <Typography variant="subtitle2" data-cleanup-no-hit sx={{ mt: 1 }}>
+            {noHitSubListWords(run.vendor ?? "")} {noHitCount} of the listed rules.
+          </Typography>}
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-cleanup-candidate={c.number}>
             <Checkbox size="small" checked={picked.has(c.ruleId)} disabled={!mayApprove}
               inputProps={{ "aria-label": `Select rule ${c.number}` }}
               onChange={(e) => setPicked((prev) => { const next = new Set(prev); if (e.target.checked) next.add(c.ruleId); else next.delete(c.ruleId); return next; })} />
@@ -398,6 +425,7 @@ function CandidateStage({ run, candidates, mayApprove, busy, act }: { run: Clean
             )}
             {extendFor === c.ruleId && <Typography role="status" variant="caption">{SCHEDULE_EXTENSION_NOTICE}</Typography>}
           </Stack>
+          </Fragment>
         );
       })}
       {total > shown.length && <Typography variant="body2" data-cleanup-more>+{total - shown.length} more eligible rules are not listed; only listed rules can be approved here.</Typography>}

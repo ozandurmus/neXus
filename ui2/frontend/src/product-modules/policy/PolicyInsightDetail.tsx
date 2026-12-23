@@ -274,7 +274,9 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     {insight.insightType === "I10" && <Box aria-label="Counter evidence" sx={{ mt: 1 }}>
       <Typography variant="body2">Hits: {counter.hits ?? "no hit count returned"} · First hit: {counter.firstHit ? formatStamp(counter.firstHit as string) : "no date returned"} · Last hit: {counter.lastHit ? formatStamp(counter.lastHit as string) : "no date returned"}</Typography>
       <Typography variant="body2">Source: {counter.hitSource === "mds" ? "management server" : counter.hitSource === "device" ? "firewalls (summed over every target)" : "not recorded"} · Collected: {counter.hitsCollectedAt ? formatStamp(counter.hitsCollectedAt as string) : "not recorded"}</Typography>
-      <Typography variant="body2">Values and dates are exactly as the manager returned them; unused means no hit within {typeof counter.thresholdDays === "number" ? `${counter.thresholdDays} days` : "the threshold"} by the manager's last-hit date, or zero hits and no last-hit date.</Typography>
+      {typeof counter.createdAt === "string" && <Typography variant="body2">Rule created on the firewalls: {formatStamp(counter.createdAt as string)}</Typography>}
+      {typeof counter.modifiedAt === "string" && <Typography variant="body2">Rule last changed: {formatStamp(counter.modifiedAt as string)}</Typography>}
+      <Typography variant="body2">Values and dates are exactly as the management server returned them. A rule is unused when its last hit is older than {typeof counter.thresholdDays === "number" ? `${counter.thresholdDays} days` : "the window"}, or when no hit is recorded and a date or Overwatch's watch days show the rule is that old.</Typography>
     </Box>}
     {insight.insightType === "I3" && <Box aria-label="Union cover evidence" sx={{ mt: 1 }}>
       {typeof counter.coveringRules === "number" && <Typography variant="body2">Covered together by {counter.coveringRules} earlier rules of the same layer. {COVER_ACTION_WORDS[String(counter.coverAction)] ?? "Action relation UNKNOWN."}</Typography>}
