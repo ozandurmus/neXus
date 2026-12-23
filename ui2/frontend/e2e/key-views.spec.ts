@@ -128,3 +128,14 @@ test("aiview: a listed backup job transcript GET is forbidden with HTTP 403", { 
   expect(result.status, "aiview must receive 403 even for a real listed backup job").toBe(403);
   await safety.checkpoint();
 });
+
+test("Devices: the direct address of a device shows its tabs", { tag: ["@mod-inventory", "@module-devices"] }, async ({ page, safety }) => {
+  await visit(page, "screen=inventory", "Devices");
+  const list = await browserGet<{ devices: { device_id: string }[] }>(page, "/devices");
+  expect(list.status).toBe(200);
+  expect(list.body.devices.length, "At least one device is required").toBeGreaterThan(0);
+  try { await page.goto(`/m/inventory/devices/${encodeURIComponent(list.body.devices[0].device_id)}`); }
+  catch { throw new Error("Screen navigation failed (URL withheld)"); }
+  await expect(page.getByRole("tablist", { name: "Device detail" })).toBeVisible();
+  await safety.checkpoint();
+});

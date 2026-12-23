@@ -60,7 +60,6 @@ const SupportBundlesScreen = lazyNamed(() => import("./product-modules/operation
 const SupportBundlesPreview = lazyNamed(() => import("./preview/SupportBundlesPreview"), "SupportBundlesPreview");
 const ReportsScreen = lazyNamed(() => import("./app-shell/reports/ReportsScreen"), "ReportsScreen");
 const AdministrationScreen = lazyNamed(() => import("./app-shell/admin/AdministrationScreen"), "AdministrationScreen");
-const DeviceWorkspaceScreen = lazyNamed(() => import("./product-modules/inventory/manifest"), "DeviceWorkspaceScreen");
 const LazyCpFailoverPanel = lazyNamed(() => import("./product-modules/operations/manifest"), "CpFailoverPanel");
 registerClusterFailoverPanel(LazyCpFailoverPanel);
 const OverviewPreview = lazyNamed(() => import("./preview/OverviewPreview"), "OverviewPreview");
@@ -246,8 +245,6 @@ export function App({
   const search = resolved.search;
   const screen = resolved.screen;
   const preview = resolved.preview;
-  const deviceId = resolved.deviceWorkspaceId ?? "";
-  const isDeviceWorkspace = deviceId !== "";
   const routeOwner = resolved.owner;
 
   const hasExplicitEntitlements = session !== null && session.entitledModules !== undefined;
@@ -280,8 +277,6 @@ export function App({
         search={search}
         screen={screen}
         preview={preview}
-        isDeviceWorkspace={isDeviceWorkspace}
-        deviceId={deviceId}
         routeOwner={routeOwner}
         moduleAccessDenied={moduleAccessDenied}
         Product={Product}
@@ -296,8 +291,6 @@ function AppViewport({
   search,
   screen,
   preview,
-  isDeviceWorkspace,
-  deviceId,
   routeOwner,
   moduleAccessDenied,
   Product,
@@ -307,8 +300,6 @@ function AppViewport({
   readonly search: string;
   readonly screen: ScreenId;
   readonly preview: boolean;
-  readonly isDeviceWorkspace: boolean;
-  readonly deviceId: string;
   readonly routeOwner: ProductModuleId;
   readonly moduleAccessDenied: boolean;
   readonly Product: ComponentType;
@@ -319,7 +310,7 @@ function AppViewport({
   const railId = activeRailItemId(screen, search, session, pathname);
   const leafId = activeLeafId(screen, search, pathname);
   const subContextItems =
-    !wallMode && !isDeviceWorkspace && !preview && !moduleAccessDenied
+    !wallMode && !preview && !moduleAccessDenied
       ? subContextItemsFor(railId, session)
       : [];
   const activeFromOwner: Exclude<ProductModuleId, "change"> = routeOwner === "change" ? "shell" : routeOwner;
@@ -331,10 +322,10 @@ function AppViewport({
         handleInAppLinkClick(e);
       }}
     >
-      {!isDeviceWorkspace && wallMode ? null : <NavigationRail active={screen} />}
+      {wallMode ? null : <NavigationRail active={screen} />}
       <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         {wallMode ? <WallBar /> : null}
-        {!isDeviceWorkspace && preview && <PreviewBanner />}
+        {preview && <PreviewBanner />}
         {!wallMode && !preview && (
           <CrossModuleReturnBar search={search} currentOwner={activeFromOwner} session={session} />
         )}
@@ -359,12 +350,6 @@ function AppViewport({
                 nextStep="Use the module switcher or return to Home to open an entitled module."
               />
             </ScreenRoot>
-          ) : isDeviceWorkspace ? (
-            <PanelErrorBoundary label="device workspace" resetKey={deviceId}>
-              <Suspense fallback={<ScreenFallback />}>
-                <DeviceWorkspaceScreen deviceId={deviceId} />
-              </Suspense>
-            </PanelErrorBoundary>
           ) : (
             <PanelErrorBoundary label={`screen ${screen}`} resetKey={`${screen}:${preview ? "preview" : "product"}`}>
               <Suspense fallback={<ScreenFallback />}>{preview ? <Preview /> : <Product />}</Suspense>

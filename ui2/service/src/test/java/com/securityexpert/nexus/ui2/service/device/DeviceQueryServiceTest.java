@@ -3,6 +3,8 @@ package com.securityexpert.nexus.ui2.service.device;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -10,6 +12,9 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceDraft;
@@ -202,4 +207,40 @@ class DeviceQueryServiceTest {
         assertEquals(false, DeviceQueryService.backupReceiverSupported("check_point", "management_server", Optional.of("1590")));
         assertEquals(false, DeviceQueryService.backupReceiverSupported("radware", "appliance", Optional.of("1590")));
     }
+
+    /**
+     * The frontend's device tests read {@code frontend/tests/fixtures/device-bodies.json} as the server's answer to GET /devices
+     * and GET /devices/{id}. This pins the file to what the routes really send, so a field the server does not send cannot be
+     * invented there (the direct device address crashed on two such fields, 2026-12-23).
+     */
+    @Test
+    void theFrontendFixtureIsTheBodyTheDeviceRoutesSend() throws IOException {
+        FakeDeviceRepository devices = new FakeDeviceRepository();
+        devices.summaries = List.of(
+                new DeviceSummaryRecord("device-full", "gateway", "check_point", DeviceEnrollmentState.ENROLLED,
+                        Optional.of("FW-TANGO-04"), Optional.of("model-x"), Optional.of("R81.20"), Optional.of("active"),
+                        Optional.empty(), Optional.of("COMPLETED"), Optional.empty(), Optional.empty(), Optional.empty(),
+                        Optional.empty(), Optional.empty(), false),
+                new DeviceSummaryRecord("device-bare", "gateway", "check_point", DeviceEnrollmentState.DRAFT,
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                        Optional.empty(), false));
+        devices.byId.put("device-full", new DeviceRecord("device-full", "gateway", "check_point", "manual_registration",
+                Instant.parse("2026-10-18T06:00:00Z"), false, DeviceEnrollmentState.ENROLLED, false, "cred-ref-1"));
+        devices.factsById.put("device-full", new DeviceConfirmFacts(Optional.of("FW-TANGO-04"), Optional.of("model-x"),
+                Optional.of("R81.20"), Optional.of("active"), Optional.empty(), Optional.empty(),
+                DeviceConfirmFacts.IDENTITY_MISMATCH_NONE, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), DeviceConfirmFacts.PEER_FOLLOW_NONE, Optional.empty()));
+        FakeJobRecordDao jobs = new FakeJobRecordDao();
+        jobs.mostRecentByDeviceId.put("device-full", new JobRow("job-1", "device_confirm_check_point", "device-full",
+                "CLASS_0_READ", "COMPLETED", null, 0L, null, null, "device", null));
+        DeviceRegistrationController controller =
+                new DeviceRegistrationController(null, null, new DeviceQueryService(devices, jobs));
+
+        ObjectMapper json = new ObjectMapper();
+        JsonNode fixture = json.readTree(Path.of("../frontend/tests/fixtures/device-bodies.json").toFile());
+        assertEquals(fixture.get("list"), json.readTree(json.writeValueAsString(controller.listDevices().getBody())));
+        assertEquals(fixture.get("detail"), json.readTree(json.writeValueAsString(controller.getDevice("device-full").getBody())));
+    }
+
 }

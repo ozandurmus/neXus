@@ -3,7 +3,6 @@ import type { ModuleManifest } from "../../contracts/modules";
 export { InventoryScreen } from "./InventoryScreen";
 export { ConfigurationScreen } from "./ConfigurationScreen";
 export { ComplianceScreen } from "./ComplianceScreen";
-export { DeviceWorkspaceScreen } from "./DeviceWorkspaceScreen";
 
 export const INVENTORY_MANIFEST: ModuleManifest = {
   id: "inventory",
