@@ -75,7 +75,7 @@ class PolicyInsightFleetPostgresTest {
             boolean older = i >= 10 && i < 20;
             save(snapshots, id, older ? FIRST : SECOND);
             if (i < 10) assertEquals(Written.WRITTEN, counts.write(new Header(null, id, SECOND, "mgr-s5", "dom-s5", "CP", "NOT_COUNTED", "COLLECTION_INCOMPLETE",
-                180, 14, null, 1, null), List.of()));
+                180, 14, null, PolicyInsightCounts.DEFINITION_VERSION, null), List.of()));
             else if (i >= 20 && i < 30) continue;
             else assertEquals(Written.WRITTEN, counts.write(counted(id, older ? FIRST : SECOND), rows(i)));
             if (older) save(snapshots, id, SECOND);
@@ -94,7 +94,7 @@ class PolicyInsightFleetPostgresTest {
     }
     static int i(String id) { return Integer.parseInt(id.substring(id.lastIndexOf('-') + 1)); }
     static Header counted(String id, Instant at) {
-        return new Header(null, id, at, "mgr-s5", "dom-s5", "CP", "COUNTED", null, 180, 14, LocalDate.parse(at.toString().substring(0, 10)), 1,
+        return new Header(null, id, at, "mgr-s5", "dom-s5", "CP", "COUNTED", null, 180, 14, LocalDate.parse(at.toString().substring(0, 10)), PolicyInsightCounts.DEFINITION_VERSION,
             new Facts(3, 0, 0, 0, 0, 0, 2, 1, 0, 2, 0));
     }
     static List<CountRow> rows(int i) { return List.of(new CountRow("FINDING", "I1", "PROVEN", "REDUNDANT", "NONE", "NONE", shadowed(i))); }

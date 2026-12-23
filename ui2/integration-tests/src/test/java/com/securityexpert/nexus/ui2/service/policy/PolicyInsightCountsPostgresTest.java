@@ -104,7 +104,7 @@ class PolicyInsightCountsPostgresTest {
     }
     static Facts facts() { return new Facts(3, 0, 0, 0, 0, 0, 2, 1, 0, 2, 0); }
     static Header counted(String policy, Instant at) {
-        return new Header(null, policy, at, "mgr-s4", "dom-s4", "CP", "COUNTED", null, 180, 14, LocalDate.parse(at.toString().substring(0, 10)), 1, facts());
+        return new Header(null, policy, at, "mgr-s4", "dom-s4", "CP", "COUNTED", null, 180, 14, LocalDate.parse(at.toString().substring(0, 10)), PolicyInsightCounts.DEFINITION_VERSION, facts());
     }
     static List<CountRow> rows() {
         List<CountRow> out = new ArrayList<>();
@@ -279,7 +279,7 @@ class PolicyInsightCountsPostgresTest {
         var writer = new PolicyInsightCountWriter(tx, query, new PolicyBackgroundLock());
         drain(writer);
         var repository = new PolicyInsightCountRepository(tx);
-        var first = repository.headers(policy, 1, null, 10);
+        var first = repository.headers(policy, PolicyInsightCounts.DEFINITION_VERSION, null, 10);
         assertEquals(1, first.size());
         assertEquals("NOT_COUNTED", first.get(0).countState()); assertEquals("COLLECTION_INCOMPLETE", first.get(0).notCountedReason());
         assertNull(first.get(0).facts()); assertNull(first.get(0).ledgerDay());
@@ -288,7 +288,7 @@ class PolicyInsightCountsPostgresTest {
             .orElseThrow().body()).path("countStatus").asText());
         save(snapshot(policy, "2026-12-11T12:00:00Z", List.of()));
         drain(writer);
-        var both = repository.headers(policy, 1, null, 10);
+        var both = repository.headers(policy, PolicyInsightCounts.DEFINITION_VERSION, null, 10);
         assertEquals(List.of("COUNTED", "NOT_COUNTED"), both.stream().map(Header::countState).toList(), "S4-11: the earlier header stays");
         assertEquals("CURRENT", JSON.valueToTree(new PolicyInsightCountReader(repository, settings()).read(policy, null, 50)
             .orElseThrow().body()).path("countStatus").asText());
@@ -340,9 +340,9 @@ class PolicyInsightCountsPostgresTest {
         save(snapshot(policy, "2026-12-13T06:00:00Z", List.of()));
         var at = Instant.parse("2026-12-13T06:00:00Z");
         var repository = new PolicyInsightCountRepository(tx);
-        assertThrows(RuntimeException.class, () -> repository.write(new Header(null, policy, at, null, null, "CP", "COUNTED", null, 180, 14, null, 1, null), List.of()));
+        assertThrows(RuntimeException.class, () -> repository.write(new Header(null, policy, at, null, null, "CP", "COUNTED", null, 180, 14, null, PolicyInsightCounts.DEFINITION_VERSION, null), List.of()));
         assertThrows(RuntimeException.class, () -> repository.write(new Header(null, policy, at, null, null, "CP", "NOT_COUNTED", "ENGINE_FAILED", 180, 14,
-            LocalDate.parse("2026-12-13"), 1, facts()), List.of()));
+            LocalDate.parse("2026-12-13"), PolicyInsightCounts.DEFINITION_VERSION, facts()), List.of()));
         assertThrows(RuntimeException.class, () -> repository.write(counted(policy, at),
             List.of(new CountRow("FINDING", "I1", "PROVEN", "REDUNDANT", "NONE", "NONE", 0))));
         assertThrows(RuntimeException.class, () -> repository.write(counted(policy, at),
