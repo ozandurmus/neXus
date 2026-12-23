@@ -11,8 +11,8 @@ import { m3 } from "../../theme/m3Theme";
 
 export const RISKY_LISTS: readonly { id: RiskyList; title: string; mark: string; rule: string }[] = [
   { id: "ANY_SOURCE", title: "Any source", mark: "Any source",
-    rule: "The source cell is Any. A negated cell, a rule limited to users and an access role are not Any." },
-  { id: "ANY_DESTINATION", title: "Any destination", mark: "Any destination", rule: "The destination cell is Any. A negated cell is not Any." },
+    rule: "The source cell is Any or covers every IPv4 address. A negated cell, a rule limited to users and an access role are not Any." },
+  { id: "ANY_DESTINATION", title: "Any destination", mark: "Any destination", rule: "The destination cell is Any or covers every IPv4 address. A negated cell is not Any." },
   { id: "ANY_SERVICE", title: "Any service", mark: "Any service", rule: "The service cell is Any. application-default is not Any." },
   { id: "ANY_ALL", title: "Any source, destination and service", mark: "Any source, destination and service",
     rule: "Source, destination and service are all Any." },
@@ -114,7 +114,7 @@ export function PolicyRiskyRules({ policy, days, openRule }: { policy: string; d
       <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
         {formatCount(data.assessed ?? 0)} rules read. Each rule is read on its own cells.
         {data.vendor === "CP" ? " An inline layer's parent rule may narrow a rule further." : ""}
-        {data.vendor === "ASA" ? " any4 and any6 cover one IP family and are not counted as Any." : ""}
+        {data.vendor === "ASA" ? " any4 (and any 0.0.0.0/0 cell) is listed under Any source and Any destination; any6 alone is not." : ""}
         {data.notAssessed ? ` ${formatCount(data.notAssessed)} more rules are not assessed because their enabled state or action is unknown.` : ""}
       </Typography>
       {data.complete === false && <Typography role="status" variant="body2" data-risky-incomplete>

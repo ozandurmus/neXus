@@ -129,6 +129,9 @@ export interface RecertificationSeamInfo {
 }
 
 export interface PolicyInsight {
+  /** Broad scope rows only (I6, I13, I14): the subject rule's action in the vendor's own word and its class. */
+  readonly action?: string;
+  readonly actionClass?: "ALLOW" | "DENY" | "OTHER";
   insightId: string; insightType: InsightType; evidenceGrade: InsightGrade; insightScope: "package" | "domain";
   rules: InsightRuleRef[]; objectIds: string[];
   raiseTo: { evidenceGrade: InsightGrade; insightNeeds: InsightNeeds };

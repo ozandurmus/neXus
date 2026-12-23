@@ -393,6 +393,7 @@ public final class PolicyPrivacy {
                 "FGT firewall policy", "FGT implicit", "FGT NAT", "FGT not evaluated").contains(text) ? text : names.maskDomainName(text);
         if (key.equals("type") || key.equals("status") || key.equals("vendor") || key.equals("action") || key.equals("syncStatus") || key.equals("policyKind"))
             return ENUMS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("actionClass")) return PolicyNormalization.ACTION_CLASSES.contains(text) ? text : "OTHER";
         // FortiGate logtraffic values (a fixed CLI vocabulary): all, utm, disable.
         if (key.equals("log")) return ENUMS.contains(text) || Set.of("all", "utm", "disable").contains(text)
                 || text.matches("start=(yes|no|UNKNOWN), end=(yes|no|UNKNOWN)") ? text : "UNKNOWN";

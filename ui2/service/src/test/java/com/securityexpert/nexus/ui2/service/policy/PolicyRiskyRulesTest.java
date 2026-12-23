@@ -152,8 +152,8 @@ class PolicyRiskyRulesTest {
         var asa = snapshot("ASA", new Section("s1", "ACL", "ASA access-group", null, List.of(
             rule(1, "any4", "host", "wide", "permit", true, Map.of()),
             rule(2, "any", "any", "https", "permit", true, Map.of("security-group", List.of("SGT-TEST"))))));
-        // IPv4-only any4 is not the any object.
-        assertEquals(List.of(), members(asa, "ANY_SOURCE"));
+        // any4 is open to every IPv4 address, so it is listed with Any.
+        assertEquals(List.of("r1"), members(asa, "ANY_SOURCE"));
         assertEquals(List.of("r2"), unread(asa, "ANY_SOURCE"));
         assertEquals(List.of("r2"), unread(asa, "ANY_DESTINATION"));
         assertEquals("[21,23,80]", body(asa, "HIGH_RISK_SERVICE", "MEMBERS", "", false).path("rows").get(0).path("riskyPorts").toString());
@@ -163,6 +163,23 @@ class PolicyRiskyRulesTest {
         assertEquals(List.of(), members(cp, "ANY_SOURCE"));
         assertEquals(List.of(), unread(cp, "ANY_SOURCE"));
         assertEquals(List.of("r1"), unread(cp, "HIGH_RISK_SERVICE"));
+    }
+
+    @Test void aCellCoveringAllOfIpv4IsListedAsAnyWhileAny6AndANegatedCellAreNot() {
+        String any6 = PolicySnapshot.ref("p1", "literal", "any6");
+        var objects = objects();
+        objects.put(any6, new PolicyObject(any6, "any6", "address", List.of(), List.of(), "UNSUPPORTED"));
+        objects.put("zero", object("zero", "network", "RESOLVED", List.of(), "ip-netmask: 0.0.0.0/0"));
+        objects.put("zerogroup", object("zerogroup", "group", "RESOLVED", List.of("host", "zero")));
+        var negated = new Rule("r5", "u5", 5, "RULE-TEST-5", true, new Cell(List.of("any4"), true), cell("host"), cell("https"),
+            new Cell(List.of(), false), "permit", "", "", Map.of());
+        var asa = new PolicySnapshot(snapshot("ASA").metadata(), List.of(new Section("s1", "ACL", "ASA access-group", null, List.of(
+            rule(1, "any4", "host", "https", "permit", true, Map.of()), rule(2, "host", "zero", "https", "permit", true, Map.of()),
+            rule(3, "zerogroup", "any4", "https", "permit", true, Map.of()), rule(4, any6, any6, "https", "permit", true, Map.of()),
+            negated, rule(6, "any4", "any4", "any", "permit", true, Map.of())))), objects);
+        assertEquals(List.of("r1", "r3", "r6"), sorted(members(asa, "ANY_SOURCE")));
+        assertEquals(List.of("r2", "r3", "r6"), sorted(members(asa, "ANY_DESTINATION")));
+        assertEquals(List.of("r6"), members(asa, "ANY_ALL"));
     }
 
     @Test void anUnsupportedVendorSaysSoAndShowsNoCounts() {

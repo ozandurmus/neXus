@@ -83,6 +83,9 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         return PROPOSAL_ID.equals(proposalId) ? Optional.of(proposalBody()) : Optional.empty();
     }
 
+    /** Broad queue rows with their rule action class, listed after the fixed findings (action filter test). */
+    final List<Map<String, Object>> broad = new java.util.ArrayList<>();
+
     @Override
     public Optional<Map<String, Object>> facts(String policyId, int days, Set<String> types, int cap) {
         lastFactsDays = days;
@@ -128,7 +131,8 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
             insights.add(insight("i-3", "I9", "NOT_EVALUABLE", rule("r-3", 9, RULE_NAME_3, "subject"),
                     List.of("schedule evidence not collected")));
         }
-        body.put("total", insightsTotal);
+        if (cap > 0) insights.addAll(broad);
+        body.put("total", types.contains("I6") ? broad.size() : insightsTotal);
         body.put("insights", insights.stream().filter(i -> types.isEmpty() || types.contains(i.get("insightType")))
                 .limit(Math.max(0, cap)).toList());
         return Optional.of(body);
@@ -147,6 +151,13 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         rule.put("name", name);
         rule.put("insightRole", role);
         return rule;
+    }
+
+    void addBroad(String id, String actionClass, int number) {
+        Map<String, Object> row = new java.util.LinkedHashMap<>(insight(id, "I6", "PROVEN",
+                rule("r-" + number, number, "RULE-ALPHA-" + number, "subject"), List.of("Any destination")));
+        row.put("actionClass", actionClass);
+        broad.add(row);
     }
 
     private static Map<String, Object> insight(String id, String type, String grade, Map<String, Object> rule, List<String> evidence) {

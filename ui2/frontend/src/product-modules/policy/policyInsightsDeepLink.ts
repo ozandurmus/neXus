@@ -37,6 +37,21 @@ export function notEvaluableSubFilter(queue: ActionQueueSlug): string {
   return queue === "expired" ? "schedule_unknown" : queue === "unused" ? "hits_missing" : "not_evaluable";
 }
 
+/** The Broad scope queue's rule action filter; `?broadAction=` carries it, anything unknown is "all". */
+export type BroadActionFilter = "all" | "allow" | "deny" | "other";
+export const BROAD_ACTION_FILTERS: readonly { readonly id: BroadActionFilter; readonly label: string }[] = [
+  { id: "all", label: "All" }, { id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }, { id: "other", label: "Other" },
+];
+export function parseBroadAction(value: string | null | undefined): BroadActionFilter {
+  const word = typeof value === "string" ? value.trim() : "";
+  return BROAD_ACTION_FILTERS.find(f => f.id === word)?.id ?? "all";
+}
+
+/** The class the server gave the row's rule; a row without one is Other, never Allow or Deny. */
+export function broadActionOf(insight: PolicyInsight): Exclude<BroadActionFilter, "all"> {
+  return insight.actionClass === "ALLOW" ? "allow" : insight.actionClass === "DENY" ? "deny" : "other";
+}
+
 /** `?insightRule=` -> an opaque rule key, or "" when absent or blank. Never normalised (identifiers are opaque). */
 export function parseInsightRuleKey(value: string | null | undefined): string {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : "";
