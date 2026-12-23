@@ -34,8 +34,8 @@ class FixRuleDecisionTest {
     private static final Instant NOW = Instant.parse("2026-11-13T12:00:00Z");
     private static final String GATEWAY = "checkpoint:gaia-gateway";
     private static final String MANAGEMENT = "checkpoint:gaia-management";
-    private static final String PAGE_R8120 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html";
-    private static final String PAGE_R82 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R82/All_Resolved_Issues.html";
+    private static final String PAGE_R8120 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html";
+    private static final String PAGE_R82 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R82/Jumbo/Jumbo_Maintrain/R82/All_Resolved_Issues.html";
     private static final String RECORDS = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/90xxx/";
     private static final String THIRD = "checkpoint:CVE-2026-90002";
     private static final String ACTOR = "a1b2c3d4e5f6";

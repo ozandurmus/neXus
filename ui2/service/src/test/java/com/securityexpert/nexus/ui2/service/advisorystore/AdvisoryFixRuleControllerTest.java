@@ -63,7 +63,7 @@ class AdvisoryFixRuleControllerTest {
         String page = "<section class=\"- topic/section section\" id=\"All_Resolved_Issues__Take_166\"><h2>Take 166</h2><table><tbody>"
                 + "<tr class=\"- topic/row\"><td><p>PRJ-1</p></td><td><p>Gaia OS</p></td><td><p>UPDATE: A component was updated to fix CVE-2026-90002.</p></td></tr>"
                 + "</tbody></table></section>";
-        ingest.ingest("checkpoint", "run-1", "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html", page.getBytes(StandardCharsets.UTF_8));
+        ingest.ingest("checkpoint", "run-1", "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html", page.getBytes(StandardCharsets.UTF_8));
         ingest.ingest("checkpoint", "run-1", "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/90xxx/CVE-2026-90002.json",
                 ("{\"cveMetadata\":{\"cveId\":\"CVE-2026-90002\",\"assignerShortName\":\"someoneelse\",\"state\":\"PUBLISHED\",\"datePublished\":\"2026-10-01T00:00:00Z\"},"
                         + "\"containers\":{\"cna\":{\"title\":\"Synthetic\",\"affected\":[],\"references\":[]}}}").getBytes(StandardCharsets.UTF_8));

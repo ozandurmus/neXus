@@ -157,7 +157,7 @@ class CheckPointAdvisoryParserTest {
         String shortRow = "<tr class=\"- topic/row\"><td><p>" + cveLink("CVE-2099-0002") + "</p></td>"
                 + "<td><p>Security Gateway</p></td></tr>";
         byte[] doc = page(section(120, shortRow));
-        var result = new CheckPointAdvisoryParser().parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html",
+        var result = new CheckPointAdvisoryParser().parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html",
                 doc);
         assertTrue(result.jumboStatements().isEmpty());
         assertEquals(1, result.rejected());
@@ -167,7 +167,7 @@ class CheckPointAdvisoryParserTest {
     void aPageWithoutAnyTakeSectionIsRejectedWholesale() {
         byte[] doc = ("<html><body><table><tr>" + row(cveLink("CVE-2099-0003"), "Security Gateway", "UPDATE: synthetic.")
                 + "</tr></table></body></html>").getBytes(StandardCharsets.UTF_8);
-        var result = new CheckPointAdvisoryParser().parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html",
+        var result = new CheckPointAdvisoryParser().parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html",
                 doc);
         assertTrue(result.jumboStatements().isEmpty());
         assertEquals(1, result.rejected());

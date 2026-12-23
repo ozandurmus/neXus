@@ -891,6 +891,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "advisory_fetch_checkpoint_no_documents_named",
+      "category": "advisories",
+      "title": "Advisory fetch: Check Point pages yield no CVE id (NO_DOCUMENTS_NAMED), nightly Job NOT_CLEAN and Check Point advisories ageing; see docs/design/ROOT_CAUSE_ADVISORY_FETCH_NOT_CLEAN_2026_12_22.md",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "advisory intake",
+      "note": ""
     }
   ]
 }

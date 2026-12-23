@@ -32,8 +32,8 @@ class CheckPointAdvisoryFlowTest {
 
     private static final Instant NOW = Instant.parse("2026-11-13T12:00:00Z");
     private static final String RUN = "run-checkpoint-0001";
-    private static final String PAGE_R8120 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html";
-    private static final String PAGE_R82 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R82/All_Resolved_Issues.html";
+    private static final String PAGE_R8120 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html";
+    private static final String PAGE_R82 = "https://sc1.checkpoint.com/documents/Jumbo_HFA/R82/Jumbo/Jumbo_Maintrain/R82/All_Resolved_Issues.html";
     private static final String RECORDS = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/2026/90xxx/";
 
     private final AdvisoryCore core = new DefaultAdvisoryCore(List.of(new CheckPointAdvisoryParser()));
@@ -168,8 +168,9 @@ class CheckPointAdvisoryFlowTest {
     @Test
     void theIngestAcceptsOnlyTheCheckPointPagesAndTheCveList() {
         assertTrue(AdvisorySources.documentUrlAllowed("checkpoint", PAGE_R82));
+        assertFalse(AdvisorySources.documentUrlAllowed("checkpoint", "https://sc1.checkpoint.com/documents/Jumbo_HFA/R82/All_Resolved_Issues.html"));
         assertTrue(AdvisorySources.documentUrlAllowed("checkpoint", RECORDS + "CVE-2026-90001.json"));
-        assertFalse(AdvisorySources.documentUrlAllowed("checkpoint", "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.10/All_Resolved_Issues.html"));
+        assertFalse(AdvisorySources.documentUrlAllowed("checkpoint", "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.10/Jumbo/Jumbo_Maintrain/R81.10/All_Resolved_Issues.html"));
         assertFalse(AdvisorySources.documentUrlAllowed("checkpoint", "https://raw.githubusercontent.com/other/repo/main/cves/x.json"));
         assertFalse(AdvisorySources.documentUrlAllowed("paloalto", RECORDS + "CVE-2026-90001.json"));
         assertTrue(AdvisorySources.linkAllowed("checkpoint", "https://support.checkpoint.com/results/sk/sk9100001"));

@@ -404,11 +404,11 @@ class AiviewUnseededPlanesSweepTest {
         exec(c, "insert into checkpoint_jumbo_statement(train, take, cve_id, kind, product_text, sk_ref, evidence, "
                 + "source_url, content_sha256) values ('R81.20', 120, 'CVE-2026-99002', 'FIX', 'Security Gateway', "
                 + "'sk999999', 'Resolved CVE-2026-99002. Refer to sk999999.', "
-                + "'https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html', ?)",
+                + "'https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html', ?)",
                 "c".repeat(64));
         exec(c, "insert into checkpoint_jumbo_page_load(train, loaded_at, statements, source_url, content_sha256) "
                 + "values ('R81.20', now(), 1, "
-                + "'https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html', ?)",
+                + "'https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html', ?)",
                 "c".repeat(64));
 
         exec(c, "insert into advisory(advisory_id, source, title, severity, cvss_score, cve_ids, published_on, "

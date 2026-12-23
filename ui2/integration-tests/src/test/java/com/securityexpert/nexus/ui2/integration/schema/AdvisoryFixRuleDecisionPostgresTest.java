@@ -42,7 +42,7 @@ class AdvisoryFixRuleDecisionPostgresTest {
 
     private static StoredJumboStatement statement(int take, String evidence) {
         return new StoredJumboStatement("R81.20", take, "CVE-2026-90002", "FIX", "Gaia OS", null, evidence,
-                "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html", "0".repeat(64));
+                "https://sc1.checkpoint.com/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html", "0".repeat(64));
     }
 
     private static Map<String, List<ProductRule>> rules(int take) {

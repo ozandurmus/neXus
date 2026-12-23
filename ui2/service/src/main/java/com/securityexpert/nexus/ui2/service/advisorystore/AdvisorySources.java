@@ -46,8 +46,10 @@ public final class AdvisorySources {
                     List.of("/sites/default/files/feeds/known_exploited_vulnerabilities.json"), Set.of("www.cisa.gov")),
             // Amendment A-2026-11-13: the Jumbo resolved-issues pages, then the CVE records they name.
             "checkpoint", new Spec("checkpoint", "sc1.checkpoint.com",
-                    List.of("/documents/Jumbo_HFA/R81.20/All_Resolved_Issues.html", "/documents/Jumbo_HFA/R82/All_Resolved_Issues.html",
-                            "/documents/Jumbo_HFA/R82.10/All_Resolved_Issues.html", "/documents/Jumbo_HFA/R82.20/All_Resolved_Issues.html"),
+                    List.of("/documents/Jumbo_HFA/R81.20/Jumbo/Jumbo_Maintrain/R81.20/All_Resolved_Issues.html",
+                            "/documents/Jumbo_HFA/R82/Jumbo/Jumbo_Maintrain/R82/All_Resolved_Issues.html",
+                            "/documents/Jumbo_HFA/R82.10/Jumbo/Jumbo_Maintrain/R82.10/All_Resolved_Issues.html",
+                            "/documents/Jumbo_HFA/R82.20/Jumbo/Jumbo_Maintrain/R82.20/All_Resolved_Issues.html"),
                     Set.of("sc1.checkpoint.com", "support.checkpoint.com", "raw.githubusercontent.com"),
                     Map.of("raw.githubusercontent.com", List.of("/CVEProject/cvelistV5/main/cves/"))));
 

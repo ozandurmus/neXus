@@ -468,7 +468,7 @@ the fix rule itself from the vendor's official pages and shows it with the sourc
 
 | Vendor | What neXus reads to build the proposal |
 |---|---|
-| Check Point | the CVE record (names the sk article); the Jumbo release notes of each version (`sc1.checkpoint.com/documents/Jumbo_HFA/<version>/All_Resolved_Issues.html`: one table per take with ID, product, description; a security fix names its CVE and sk article), where the lowest take that lists the CVE is the fixing take; the sk185114 table for the Live Patch package take and date |
+| Check Point | the CVE record (names the sk article); the Jumbo release notes of each version (`sc1.checkpoint.com/documents/Jumbo_HFA/<version>/Jumbo/Jumbo_Maintrain/<version>/All_Resolved_Issues.html`, moved 2026-12-17: one table per take with ID, product, description; a security fix names its CVE and sk article), where the lowest take that lists the CVE is the fixing take; the sk185114 table for the Live Patch package take and date |
 | Cisco | the CSAF file; if it lacks the first fixed release, the advisory page's fixed-release table |
 | Infoblox, Broadcom, Radware | the CVE record and NVD ranges; the vendor advisory page where it is public (section 4.6 and U6) |
 

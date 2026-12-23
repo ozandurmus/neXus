@@ -35,7 +35,7 @@ class CheckPointSamplesTest {
             if (!Files.exists(page)) {
                 continue;
             }
-            var result = parser.parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/" + train + "/All_Resolved_Issues.html",
+            var result = parser.parse("https://sc1.checkpoint.com/documents/Jumbo_HFA/" + train + "/Jumbo/Jumbo_Maintrain/" + train + "/All_Resolved_Issues.html",
                     Files.readAllBytes(page));
             assertEquals(train, result.jumboTrain(), train);
             Map<String, Long> kinds = result.jumboStatements().stream().collect(Collectors.groupingBy(AdvisoryModel.JumboStatement::kind,
