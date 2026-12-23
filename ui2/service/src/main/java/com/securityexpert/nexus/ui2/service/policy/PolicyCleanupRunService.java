@@ -621,6 +621,71 @@ public class PolicyCleanupRunService {
     public record Target(ReportTarget target, Refusal refusal) {
     }
 
+    // -------------------------------------------------------- vendor script
+
+    /**
+     * Step 12: the Check Point {@code mgmt_cli} script of the latest approved stage of an open run, checked against the
+     * latest stored collection ({@link PolicyCleanupVendorScript}). The text carries rule and object names, so only a caller
+     * who may see them gets it (the controller decides). Nothing is stored and nothing is run.
+     */
+    public Answer vendorScript(String runId, Object stage) {
+        Optional<Run> found = load(runId);
+        if (found.isEmpty()) return notFound();
+        Run run = found.get();
+        RunRow h = run.header();
+        if (!PolicyCleanupVendorScript.VENDOR.equals(h.vendor())) {
+            return fail(409, "VENDOR_SCRIPT_NOT_AVAILABLE",
+                    "A script is generated for Check Point only; other vendors have no documentation research record yet.");
+        }
+        Integer number = integer(stage, null);
+        if (number == null || number < 1 || number > stageCount(h.flow())) {
+            return fail(400, "CLEANUP_STAGE_INVALID", "No such stage in this flow.");
+        }
+        Optional<StepRow> action = action(run, number);
+        if (closed(h) || action.isEmpty() || number != lastStage(run)) {
+            return fail(409, "STAGE_NOT_APPROVED", "A script is made for the latest approved stage of an open run.");
+        }
+        Optional<Proposal> proposal = ledger.find(action.get().proposalId());
+        if (proposal.isEmpty() || !PolicyProposalRepository.APPROVED.equals(proposal.get().header().state())) {
+            return fail(409, "STAGE_NOT_APPROVED", "The plan of this stage is not an approved proposal.");
+        }
+        boolean objectItems = proposal.get().items().stream().anyMatch(i -> i.ruleKey().startsWith("object:"));
+        boolean ruleItems = proposal.get().items().stream().anyMatch(i -> !i.ruleKey().startsWith("object:"));
+        Optional<PolicyCleanupObjects.Scope> scope = objectItems
+                ? evidence.objectScope(proposal.get().header().vendor(), proposal.get().header().sourceId(),
+                        proposal.get().header().containerId())
+                : Optional.empty();
+        if (objectItems && scope.filter(PolicyCleanupObjects.Scope::complete).isEmpty()
+                || ruleItems && evidence.find(proposal.get().header().policyId()).filter(PolicySnapshot::ruleComplete).isEmpty()) {
+            return fail(409, "SNAPSHOT_NOT_COMPLETE", "A script needs a complete latest collection to check the plan against.");
+        }
+        Map<String, Map<String, Object>> facts = new HashMap<>();
+        if (stepDetail(run, PolicyCleanupRunRepository.KIND_SELECTION, number).get("items") instanceof List<?> rows) {
+            for (Object value : rows) {
+                if (!(value instanceof Map<?, ?> row) || !(row.get("itemId") instanceof String itemId)) continue;
+                Map<String, Object> fact = new LinkedHashMap<>();
+                row.forEach((key, v) -> fact.put(String.valueOf(key), v));
+                facts.put(itemId, fact);
+            }
+        }
+        PolicyCleanupVendorScript.Script script = PolicyCleanupVendorScript.generate(new PolicyCleanupVendorScript.Input(
+                h.runId(), number, proposal.get(), evidence::find, scope, facts));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("fileName", "cleanup-run-" + h.runId() + "-stage-" + number + "-cp.sh");
+        body.put("script", script.text());
+        body.put("sha256", sha256(script.text()));
+        body.put("commandCount", script.commandCount());
+        body.put("keptCount", script.kept());
+        body.put("omitted", script.omitted().stream().map(o -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("number", o.number());
+            row.put("option", o.option());
+            row.put("reason", o.reason());
+            return row;
+        }).toList());
+        return ok(body);
+    }
+
     /**
      * Records a generated report as the next link of the chain. A stage that already has its report keeps the first one (the new
      * file is a reprint and is not recorded). Returns true when a link was recorded.

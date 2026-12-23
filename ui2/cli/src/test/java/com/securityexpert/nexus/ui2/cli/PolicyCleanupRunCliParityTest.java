@@ -40,6 +40,7 @@ class PolicyCleanupRunCliParityTest {
         table.put("GET /cleanup-runs/{id}", new String[] {"policy-cleanup-run-get", RUN});
         table.put("POST /cleanup-runs/{id}/approve-stage", new String[] {"policy-cleanup-run-approve-stage", RUN, BODY, "--yes"});
         table.put("POST /cleanup-runs/{id}/reports", new String[] {"policy-cleanup-run-report", RUN, BODY, "--yes"});
+        table.put("POST /cleanup-runs/{id}/vendor-script", new String[] {"policy-cleanup-run-vendor-script", RUN, BODY, "--yes"});
         table.put("POST /cleanup-runs/{id}/close", new String[] {"policy-cleanup-run-close", RUN, BODY, "--yes"});
         return table;
     }

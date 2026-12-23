@@ -9,9 +9,9 @@ import Typography from "@mui/material/Typography";
 
 import type { ApiError } from "../../auth/apiClient";
 import {
-  approveCleanupStage, closeCleanupRun, generateCleanupReport, getCleanupRun, listCleanupRuns, startCleanupRun,
+  approveCleanupStage, closeCleanupRun, generateCleanupReport, getCleanupRun, getCleanupVendorScript, listCleanupRuns, startCleanupRun,
   type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupGroup, type CleanupOption, type CleanupRunAnswer,
-  type CleanupRunDetail, type CleanupRunList,
+  type CleanupRunDetail, type CleanupRunList, type CleanupVendorScript,
 } from "./policyCleanupRunApi";
 import { isLogFlow, LogRunStage } from "./PolicyCleanupLogStages";
 import { isObjectFlow, ObjectRunStages } from "./PolicyCleanupObjectStages";
@@ -249,6 +249,7 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
           </Stack>
         )}
       </Box>
+      {answer.may_write && !closed && approvedStages.length > 0 && <VendorScript run={run} stage={Math.max(...approvedStages)} />}
       {answer.may_write && !closed && (
         <Stack direction="row" gap={1} flexWrap="wrap" alignItems="flex-start" sx={{ mt: 1 }}>
           <TextField size="small" label="Reason to close or cancel" value={reason} onChange={(e) => setReason(e.target.value)} sx={{ minWidth: 320 }}
@@ -263,6 +264,65 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
 }
 
 type Act = (work: () => Promise<CleanupRunAnswer>) => Promise<void>;
+
+const OMITTED_WORDS: Record<string, string> = {
+  NEW_RULE_NOT_SCRIPTED: "a new rule is written by hand from the report",
+  NOT_IN_COLLECTION: "not found in the latest collection",
+  CHANGED_SINCE_APPROVAL: "changed since the approval (it may already be applied)",
+  NOT_AN_ACCESS_RULE: "not an access rule",
+  RULE_UID_UNKNOWN: "rule identifier unknown",
+  LAYER_UNKNOWN: "layer unknown",
+  VALUE_NOT_SAFE_TO_QUOTE: "a name holds a quote, backslash or control character",
+  OBJECT_NAME_AMBIGUOUS: "the object name is not unique",
+  LAST_MEMBER: "the last member of a cell is never removed",
+  OBJECT_TYPE_NOT_SUPPORTED: "object type without a documented command",
+  REFERENCE_NOT_SUPPORTED: "a reference the script cannot replace",
+  AFTER_AN_OMITTED_MOVE: "a move that follows a left-out move",
+  OPTION_NOT_SUPPORTED: "no command for this choice",
+};
+
+/** The Check Point script of the latest approved stage: a file to download. Nothing is run by Overwatch. */
+function VendorScript({ run, stage }: { run: CleanupRunDetail; stage: number }) {
+  const [made, setMade] = useState<CleanupVendorScript | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (run.vendor !== "CP") {
+    return <Typography variant="caption" display="block">No vendor script: one is generated for Check Point only.</Typography>;
+  }
+  const download = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await getCleanupVendorScript(run.runId, stage);
+      setMade(result);
+      const url = URL.createObjectURL(new Blob([result.script], { type: "text/plain" })), link = document.createElement("a");
+      link.href = url; link.download = result.fileName; link.click(); URL.revokeObjectURL(url);
+    } catch (e) {
+      setMade(null);
+      setError(errorWords(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Box data-cleanup-vendor-script sx={{ mt: 1 }}>
+      <Button size="small" variant="outlined" disabled={busy} onClick={() => void download()}>Download Check Point script (stage {stage})</Button>
+      <Typography variant="caption" display="block">You run it by hand with your own login. Overwatch never runs it; it does not publish or install.</Typography>
+      {error && <Typography role="alert" variant="body2" color="error">{error}</Typography>}
+      {made && (
+        <Typography variant="caption" display="block" role="status">
+          {made.commandCount} commands · {made.omitted.length} items not in the script · SHA-256 {made.sha256.slice(0, 12)}…
+        </Typography>
+      )}
+      {made?.omitted.slice(0, CLEANUP_ROWS_SHOWN).map((o, i) => (
+        <Typography key={`${o.number}-${i}`} variant="caption" display="block" color="warning.main">
+          Not in the script: #{o.number} ({OPTION_WORDS[o.option as CleanupOption] ?? words(o.option)}): {OMITTED_WORDS[o.reason] ?? words(o.reason)}
+        </Typography>
+      ))}
+      {made && made.omitted.length > CLEANUP_ROWS_SHOWN && <Typography variant="caption">+{made.omitted.length - CLEANUP_ROWS_SHOWN} more</Typography>}
+    </Box>
+  );
+}
 
 const thresholdWords = (flow: CleanupFlow, days: number | null) =>
   days == null ? "" : flow === "TIMED" ? ` · expiring horizon ${days} days` : ` · over ${days} days`;
