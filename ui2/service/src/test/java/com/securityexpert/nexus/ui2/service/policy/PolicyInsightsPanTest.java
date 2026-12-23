@@ -274,6 +274,20 @@ class PolicyInsightsPanTest {
         return rule.withHitCounts(new HitCounts(hits, null, null, "device", NOW.toString(), null, members).withLevel());
     }
 
+    @Test void paloAltoUnusedAnswersCarryNoCheckPointCaveat() {
+        var snapshot = withTargets(panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            counted(panRule("all", 1, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", Map.of()), 0L,
+                List.of(member("dev-fw-01", 0L), member("dev-fw-02", 0L))))), TWO_MEMBERS);
+        var body = json(query.insights(snapshot, 0, "I10", "", 90).body());
+        assertEquals(1, body.path("total").asInt());
+        assertFalse(body.has("cpUnusedCaveat"));
+        var detail = json(query.insightDetail(snapshot, body.path("insights").get(0).path("insightId").asText(), 90).orElseThrow().body());
+        assertFalse(detail.has("cpUnusedCaveat"));
+        var csv = new String(query.insightsCsv(snapshot, "I10", "", 90, false), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(csv.contains("\"I10\""), csv);
+        assertFalse(csv.contains("Check Point") || csv.contains("retention"), csv);
+    }
+
     @Test void zeroHitsNeedEveryTargetAndAMissingTargetIsANamedReasonNeverAZero() {
         var stored = withTargets(panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
             counted(panRule("all", 1, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", Map.of()), 0L, List.of(member("dev-fw-01", 0L), member("dev-fw-02", 0L))),

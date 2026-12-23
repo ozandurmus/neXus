@@ -179,6 +179,42 @@ class PolicyInsightsQueryTest {
         assertEquals("LOGS", waiting.path("reasonClass").asText());
         assertEquals(1, waiting.path("rules").asInt());
     }
+    // ---- what a zero hit count proves on Check Point (PO 2026-12-16 D2): word for word from the decision record ----
+
+    static final String CP_SILENT_ZERO = "Check Point hit counts total only supported gateways with Hit Count enabled; a zero means no match on "
+        + "those gateways, and gateways with Hit Count disabled, unsupported gateways, or documented vendor hit-count defects also report zero.";
+    static final String CP_RETENTION_UNKNOWN = "Management hit-count retention is not known (Check Point default is 3 months); hits older than "
+        + "the management retention period are not reported by the manager.";
+
+    @Test void checkPointUnusedAnswersCarryTheTwoCaveatSentencesAlsoWhenMasked() {
+        var snapshot = csvSnapshot("RULE-ALPHA-02");
+        var expected = json(List.of(CP_SILENT_ZERO, CP_RETENTION_UNKNOWN));
+        for (String type : List.of("", "I10")) {
+            var body = query.insights(snapshot, 0, type, "", 90).body();
+            assertEquals(expected, json(body).path("cpUnusedCaveat"), "list, type " + type);
+            assertEquals(expected, masked(body).path("cpUnusedCaveat"), "aiview list, type " + type);
+        }
+        assertFalse(json(query.insights(snapshot, 0, "I1", "", 90).body()).has("cpUnusedCaveat"), "a list without unused rules carries none");
+        var unused = json(query.insights(snapshot, 0, "I10", "", 90).body()).path("insights").get(0).path("insightId").asText();
+        var detail = query.insightDetail(snapshot, unused, 90).orElseThrow().body();
+        assertEquals(expected, json(detail).path("cpUnusedCaveat"));
+        assertEquals(expected, masked(detail).path("cpUnusedCaveat"));
+        var other = json(query.insights(snapshot, 0, "I1", "", 90).body()).path("insights").get(0).path("insightId").asText();
+        assertFalse(json(query.insightDetail(snapshot, other, 90).orElseThrow().body()).has("cpUnusedCaveat"));
+        assertEquals("Withheld in AIView", PolicyPrivacy.mask("OBJ-RULE-" + "planted", "cpUnusedCaveat", names, ips), "only the two fixed sentences pass");
+    }
+
+    @Test void theCsvCaveatsCellOfACheckPointUnusedRowCarriesTheTwoSentences() {
+        var snapshot = csvSnapshot("RULE-ALPHA-02");
+        for (boolean masked : List.of(false, true)) {
+            var rows = lines(csv(snapshot, "", "", masked)).stream().skip(1).toList();
+            var unused = rows.stream().filter(row -> row.contains(",\"I10\",")).toList();
+            assertEquals(1, unused.size());
+            assertTrue(unused.get(0).contains(CP_SILENT_ZERO + " " + CP_RETENTION_UNKNOWN), unused.get(0));
+            assertTrue(rows.stream().filter(row -> !row.contains(",\"I10\",")).noneMatch(row -> row.contains("Hit Count") || row.contains("retention")));
+        }
+    }
+
     // ---- the insight list as CSV (design section 8 item 2) ----
     static com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule renamed(com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule r, String name) {
         return new com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule(r.id(), r.uuid(), r.number(), name, r.enabled(), r.source(), r.destination(), r.service(),

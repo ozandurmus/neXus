@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
+import { InsightDetail } from "../src/product-modules/policy/PolicyInsightDetail";
 import { CHANGE_LIST_NOTICE, OVERLAP_NOT_COMPUTED, TYPE_LABEL, TYPE_SUGGESTION, changeItem, changeListCsv, changeListKey, changeListText, coverReasons, gradeWarning, insightHeadline, loadChangeList, overlapRegionText, saveChangeList, suggestedActions,
   withChange, withoutChange } from "../src/product-modules/policy/policyInsightActions";
 import { downloadText } from "../src/ui-kit/csv";
@@ -519,4 +520,22 @@ it("shows an I6 detail with the stored reasons, the raise-to wording, the review
   expect(dialog.textContent ?? "").not.toMatch(/\bremove\b/i);
   expect(TYPE_SUGGESTION.I6).toBe("Review: this rule allows a very wide range. Narrowing it needs the traffic it really carries; nothing here proves it can be narrowed or removed. No command is generated.");
   expect(TYPE_LABEL.I6).toBe("Overly broad");
+});
+
+it("shows the Check Point unused-rule notice in the detail of an I10 insight only", async () => {
+  mount([i10, i1], [d10, d1]);
+  const dialog = await openPanel("I10");
+  const notice = dialog.querySelector("[data-cp-unused-caveat]");
+  expect(notice).toHaveTextContent("a zero means no match on those gateways");
+  expect(notice).toHaveTextContent("Management hit-count retention is not known (Check Point default is 3 months)");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close detail" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect((await openPanel("I1")).querySelector("[data-cp-unused-caveat]")).toBeNull();
+});
+it("shows no Check Point notice in the I10 detail of a Palo Alto package", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(d10), { status: 200 })));
+  render(<ThemeProvider theme={m3Theme}><InsightDetail policy="p1" vendor="PAN" insightId={ids.I10} days={90} openRule={vi.fn()} openObject={vi.fn()}
+    planned={undefined} changeCount={0} addChange={vi.fn()} removeChange={vi.fn()} showChanges={vi.fn()} close={vi.fn()} /></ThemeProvider>);
+  await screen.findByLabelText("Counter evidence");
+  expect(document.querySelector("[data-cp-unused-caveat]")).toBeNull();
 });

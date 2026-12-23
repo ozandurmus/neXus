@@ -1386,6 +1386,9 @@ public final class PolicyQueryService {
         body.put("merge", map(report.merge())); body.put("safeReorder", map(report.safeReorder()));
         body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
         if (report.panObjects() != null) body.put("panObjects", panObjectsView(report.panObjects()));
+        if (PolicyCpUnusedCaveat.applies(snapshot.metadata().vendor()) && (type.isEmpty() || "I10".equals(type))) {
+            body.put(PolicyCpUnusedCaveat.FIELD, PolicyCpUnusedCaveat.SENTENCES);
+        }
         PolicyRecertificationBridge bridge = this.recertification;
         Map<String, PolicyRecertificationBridge.RuleBadge> recertBadges = bridge == PolicyRecertificationBridge.UNWIRED
                 ? Map.of()
@@ -1487,6 +1490,9 @@ public final class PolicyQueryService {
         body.put("ruleObjects", referencedObjects(snapshot, involved));
         body.put("days", days); body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
         body.put("schedulesAsOf", analysisInstant(snapshot));
+        if (PolicyCpUnusedCaveat.applies(snapshot.metadata().vendor()) && "I10".equals(insight.type())) {
+            body.put(PolicyCpUnusedCaveat.FIELD, PolicyCpUnusedCaveat.SENTENCES);
+        }
         body.put("recertification", bridge.seamView());
         // The newest recorded change of each rule the insight names: stored history, one read (S9). Not a cause of the finding.
         body.put("changeTrace", changeTrace == null ? PolicyInsightChangeTrace.unknown()
@@ -2065,6 +2071,7 @@ public final class PolicyQueryService {
      * "Evidence collected", say for a Palo Alto I11 or I12 row which scope the object is defined in ("Shared", the device group name
      * the list carries, or "UNKNOWN") and when that scope was collected (ISO instant; empty when absent); both are empty for every
      * other row. An I11 row's Caveats cell ends with the where-used evidence gaps its counter names (contract PANINV-14).
+     * A Check Point I10 row's Caveats cell ends with the two sentences of {@link PolicyCpUnusedCaveat}.
      * An unsupported package answers the header row only, never invented rows. The last three columns, "Seen in logs state",
      * "Seen in logs last day (UTC)" and "Covered log days", carry the usage ledger's log evidence of an I10 row's rule (closed
      * state word, UTC day, covered-day count; {@link #insightsCsv(PolicySnapshot, String, String, int, boolean, java.util.function.Function)});
@@ -2113,7 +2120,7 @@ public final class PolicyQueryService {
                 Map<?, ?> counter = row.get("counter") instanceof Map<?, ?> m ? m : Map.of();
                 var fields = Arrays.asList(row.get("insightId"), row.get("insightType"), row.get("evidenceGrade"), raise.get("evidenceGrade"), raise.get("insightNeeds"),
                     row.get("insightScope"), joinField(rules, "number"), ruleNames(rules, comments), joinField(rules, "ruleId"), joinField(rules, "insightRole"),
-                    joinList(row.get("objectIds")), caveatsCell(String.valueOf(row.get("insightType")), row.get("insightCaveats"), counter), joinList(row.get("evidence")),
+                    joinList(row.get("objectIds")), caveatsCell(snapshot.metadata().vendor(), String.valueOf(row.get("insightType")), row.get("insightCaveats"), counter), joinList(row.get("evidence")),
                     PolicyInsights.scheduleStateWord(String.valueOf(row.get("insightType")), counter), PolicyInsights.scheduleEndWord(String.valueOf(row.get("insightType")), counter),
                     objectScopeWord(String.valueOf(row.get("insightType")), counter), evidenceCollectedWord(String.valueOf(row.get("insightType")), counter),
                     insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 0), insightLedgerCell(String.valueOf(row.get("insightType")), ledgerId, entries, 1),
@@ -2199,8 +2206,12 @@ public final class PolicyQueryService {
     }
     private static boolean panObjectInsight(String insightType) { return "I11".equals(insightType) || "I12".equals(insightType); }
     /** The Caveats cell: the insight's caveats, and for an I11 row the where-used evidence gaps its counter names (the sentence the screen shows when none is named, never silence). */
-    private static String caveatsCell(String insightType, Object caveats, Map<?, ?> counter) {
+    private static String caveatsCell(String vendor, String insightType, Object caveats, Map<?, ?> counter) {
         String cell = joinList(caveats);
+        if ("I10".equals(insightType) && PolicyCpUnusedCaveat.applies(vendor)) {
+            String sentences = String.join(" ", PolicyCpUnusedCaveat.SENTENCES);
+            return cell.isEmpty() ? sentences : cell + "; " + sentences;
+        }
         if (!"I11".equals(insightType)) return cell;
         String reasons = joinList(counter.get("usageReasons"));
         if (reasons.isEmpty()) reasons = "Where-used evidence is incomplete.";

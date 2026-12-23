@@ -90,6 +90,9 @@ public final class PolicyPrivacy {
         if (key.equals("mergesNote")) return value == null ? null
                 : value instanceof String note && note.matches("\\+[0-9]+ more") ? note : "UNKNOWN";
         if (value == null || value instanceof Boolean || value instanceof Number) return value;
+        // The two fixed Check Point unused-rule sentences (PolicyCpUnusedCaveat); any other text under that key is withheld.
+        if (key.equals(PolicyCpUnusedCaveat.FIELD) && value instanceof String sentence)
+            return PolicyCpUnusedCaveat.SENTENCES.contains(sentence) ? sentence : "Withheld in AIView";
         if (key.equals("changes") && value instanceof List<?> changes) return changes.stream().map(change -> {
             if (!(change instanceof Map<?, ?> row)) return Map.of();
             String field = String.valueOf(row.get("field"));

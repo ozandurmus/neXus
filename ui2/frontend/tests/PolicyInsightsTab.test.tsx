@@ -90,7 +90,9 @@ it("shows the counter evidence of a zero-hit insight as the manager returned it 
   expect(counter).toHaveTextContent("Hits: 0");
   expect(counter).toHaveTextContent("Values and dates are exactly as the management server returned them. A rule is unused when its last hit is older than 90 days, or when no hit is recorded and a date or Overwatch's watch days show the rule is that old.");
   expect(counter).not.toHaveTextContent(/window unknown|window start/i);
-  expect(within(region).queryByRole("note")).toBeNull();
+  // The one note of a Check Point I10 detail is the zero-hit notice, never the install-state caveat.
+  expect(within(region).getByRole("note")).toHaveAttribute("data-cp-unused-caveat");
+  expect(region).not.toHaveTextContent(INSTALL_CAVEAT);
   expect(region).toHaveTextContent("Nothing raises this");
 });
 it("asks the service for the chosen type and grade and starts again from the first page", async () => {

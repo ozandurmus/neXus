@@ -27,7 +27,7 @@ import {
 import { downloadText } from "../../ui-kit/csv";
 import { PolicyReportButtons } from "./PolicyReportButtons";
 import type { PolicyReportTarget } from "./policyReportRun";
-import { BasketDrawerPanel, ChangeListPanel, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
+import { BasketDrawerPanel, ChangeListPanel, CpUnusedCaveatNotice, InsightDetail, UsageGapsNote, type BasketProposalMeta } from "./PolicyInsightDetail";
 import { PolicyProposalPanel, PolicySubsetProposalPreview } from "./PolicyProposalPanel";
 import { PolicyCleanupRunsPanel } from "./PolicyCleanupRunsPanel";
 import { PolicyWhatIfPanel } from "./PolicyWhatIfPanel";
@@ -47,7 +47,7 @@ import { defaultSubsetSelection, orderedSubsetIds } from "./policyProposalModel"
 import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import {
-  ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, CP_ZERO_HIT_CAVEAT, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
+  ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
   OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
   buildProposalWriteRequest, buildRecertificationCleanupCampaignHref, buildRecertificationHistoryHref,
   bulkSetBasketOption, changeItem, changeListCsv, changeListText,
@@ -2231,6 +2231,7 @@ export function PolicyInsightsTab({
                 inputProps={{ min: 1, max: 36500 }} sx={{ width: 190 }} />
             )}
           </Stack>}
+          {activeQueueSlug === "unused" && (baseData?.vendor ?? data.vendor) === "CP" && <CpUnusedCaveatNotice />}
 
           {/* 1-click sub-filter chips + Review state filter (Unreviewed default vs Kept with reason (M)) */}
           <Stack direction="row" gap={1.5} alignItems="center" justifyContent="space-between" flexWrap="wrap" sx={{ mt: 1 }}>
@@ -2269,9 +2270,6 @@ export function PolicyInsightsTab({
               </Button>;
             })}
           </Stack>}
-
-          {activeQueueSlug === "unused" && (baseData?.vendor ?? data.vendor) === "CP" &&
-            <Typography variant="caption" data-unused-cp-caveat sx={{ display: "block", mt: 1, color: m3.onSurfaceVar }}>{CP_ZERO_HIT_CAVEAT}</Typography>}
 
           {/* One-click POL-01 report of this queue as the stored snapshot has it (Lane R-6): PDF, CSV and Excel. */}
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} data-queue-report-toolbar>

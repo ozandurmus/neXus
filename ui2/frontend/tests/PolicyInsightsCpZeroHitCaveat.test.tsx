@@ -3,10 +3,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
-import { CP_ZERO_HIT_CAVEAT } from "../src/product-modules/policy/policyInsightActions";
 import type { PolicyInsightCounts, PolicyInsightsPage } from "../src/auth/adminApi";
 
-/** Policy Insights Unused queue: the Check Point zero-hit and retention caveat shows for Check Point only. Synthetic names only. */
+/** Policy Insights Unused queue: the Check Point zero-hit and retention notice shows for Check Point only. Synthetic names only. */
+// Word for word from PO_DECISION_RECORD_2026_12_16_S7_HITCOUNT_AND_ACCOUNTS.md section 1.2.
+const SILENT_ZERO = "Check Point hit counts total only supported gateways with Hit Count enabled; a zero means no match on those gateways, and gateways with Hit Count disabled, unsupported gateways, or documented vendor hit-count defects also report zero.";
+const RETENTION_UNKNOWN = "Management hit-count retention is not known (Check Point default is 3 months); hits older than the management retention period are not reported by the manager.";
 const counts: PolicyInsightCounts = {
   rules: 8, decided: 5, upToWithLogs: 6, logResolvable: 1, collectionResolvable: 0, notResolvable: 2,
   notReadable: 2, waiting: 0, notDecidable: [], waitingRules: [],
@@ -26,12 +28,17 @@ async function openUnused(vendor: string) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.localStorage.clear(); });
 
-it("shows the zero-hit and retention caveat on the Unused queue of a Check Point package", async () => {
+it("shows the two ratified sentences below the threshold pills on a Check Point package, with no way to dismiss them", async () => {
   await openUnused("CP");
-  expect(document.querySelector("[data-unused-cp-caveat]")).toHaveTextContent(CP_ZERO_HIT_CAVEAT);
+  const notice = document.querySelector<HTMLElement>("[data-cp-unused-caveat]")!;
+  expect(Array.from(notice.children, line => line.textContent)).toEqual([SILENT_ZERO, RETENTION_UNKNOWN]);
+  expect(notice.querySelector("button")).toBeNull();
+  const pills = screen.getByRole("group", { name: "Unused threshold pills" });
+  expect(pills.parentElement!.nextElementSibling).toBe(notice);
 });
 
-it("shows no Check Point caveat on the Unused queue of a Palo Alto package", async () => {
+it("shows no Check Point notice on the Unused queue of a Palo Alto package", async () => {
   await openUnused("PAN");
-  expect(document.querySelector("[data-unused-cp-caveat]")).toBeNull();
+  expect(screen.getByRole("group", { name: "Unused threshold pills" })).toBeInTheDocument();
+  expect(document.querySelector("[data-cp-unused-caveat]")).toBeNull();
 });
