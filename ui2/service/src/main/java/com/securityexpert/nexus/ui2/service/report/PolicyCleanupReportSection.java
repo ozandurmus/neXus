@@ -24,7 +24,10 @@ final class PolicyCleanupReportSection {
     static Section section(Map<String, Object> run, Map<String, Object> proposal) {
         Map<String, Map<?, ?>> items = new HashMap<>();
         for (Map<?, ?> item : maps(proposal.get("items"))) items.put(String.valueOf(item.get("itemId")), item);
-        if (String.valueOf(run.get("flow")).endsWith("_OBJECTS")) return objectSection(run);
+        if (String.valueOf(run.get("flow")).endsWith("_OBJECTS")
+                || "LOG_FINDINGS".equals(run.get("flow")) && PolicyObjectProposalReport.handles(proposal)) {
+            return objectSection(run);
+        }
         int stage = (int) number(run.get("stage"));
         List<List<Cell>> header = new ArrayList<>();
         header.add(kv("Run", text(run.get("runId"))));
@@ -35,11 +38,17 @@ final class PolicyCleanupReportSection {
             case "TIMED" -> "Timed rules (expired: disable, wait, delete)";
             case "SHADOWED" -> "Shadowed rules (delete, disable then delete, or move above)";
             case "CONSOLIDATION" -> "Rule consolidation (write the merged rule, disable the members, delete them)";
+            case "LOG_FINDINGS" -> "Unused members from logs (remove, then delete the unreferenced objects)";
+            case "NARROWING" -> "Catch-all narrowing (write the narrower rule, disable the broad rule, delete it)";
             default -> "Long-disabled rules (delete)";
         })));
         header.add(kv("Stage", Cell.text(stage + " of " + number(run.get("stageCount")))));
         header.add(kv("Run state", text(run.get("runState"))));
-        if (!"SHADOWED".equals(flow) && !"CONSOLIDATION".equals(flow)) {
+        if ("LOG_FINDINGS".equals(flow)) {
+            header.add(kv("Covered log window", Cell.text(text(run.get("windowFrom")).text() + " to "
+                    + text(run.get("windowTo")).text())));
+        }
+        if (!"SHADOWED".equals(flow) && !"CONSOLIDATION".equals(flow) && !"LOG_FINDINGS".equals(flow) && !"NARROWING".equals(flow)) {
             header.add(kv("TIMED".equals(flow) ? "Expiring horizon (days)" : "Threshold (days)", text(run.get("thresholdDays"))));
         }
         header.add(kv("Waiting period between stages (days)", text(run.get("waitDays"))));
@@ -71,6 +80,8 @@ final class PolicyCleanupReportSection {
         List<Table> tables = new ArrayList<>();
         tables.add(new Table("cleanup_run", "Cleanup run", ReportBuilder.columns("field", "Field", "value", "Value"), header, ""));
         tables.add(evidenceTable(flow, run, items));
+        if ("LOG_FINDINGS".equals(flow)) tables.add(removalTable(run));
+        if ("NARROWING".equals(flow)) tables.add(narrowTable(run));
         boolean consolidation = "CONSOLIDATION".equals(flow);
         if (consolidation) {
             tables.add(groupTable(run));
@@ -97,20 +108,55 @@ final class PolicyCleanupReportSection {
                     : stage == 2 ? "Rollback: re-enable the members and disable the new rule."
                             : "Rollback: restore the members from the member definitions of this report and the earlier ones.");
         }
+        if ("LOG_FINDINGS".equals(flow) || "NARROWING".equals(flow)) notes.add(NOT_PROOF);
+        if ("NARROWING".equals(flow)) {
+            notes.add(stage == 1 ? "Rollback: disable or delete the narrower rule; the broad rule is still enabled."
+                    : stage == 2 ? "Rollback: re-enable the broad rule."
+                            : "Rollback: restore the broad rule from the definition of the earlier reports.");
+        }
         if (run.get("statement") instanceof String statement) notes.add(statement);
         return new Section("cleanup_run", "Cleanup run", List.of(), List.of(), tables, notes);
+    }
+
+    /** The contract wording of every log-backed finding (ledger amendment section 12). */
+    private static final String NOT_PROOF = "Not seen in the covered period. This is not proof that the object is unused.";
+
+    private static Table removalTable(Map<String, Object> run) {
+        List<List<Cell>> rows = new ArrayList<>();
+        for (Map<?, ?> row : maps(run.get("memberRemovals"))) {
+            rows.add(List.of(text(row.get("number")), text(row.get("ruleName")), text(row.get("cell")), text(row.get("memberName")),
+                    text(row.get("notSeenCoveredDays"))));
+        }
+        return new Table("cleanup_run_members_removed", "Members to remove from rule cells", ReportBuilder.columns("number",
+                "Rule #", "rule", "Rule", "cell", "Cell", "member", "Member", "days", "Covered days not seen"), rows,
+                "No member removal is recorded.");
+    }
+
+    private static Table narrowTable(Map<String, Object> run) {
+        List<List<Cell>> rows = new ArrayList<>();
+        for (Map<?, ?> row : maps(run.get("narrowRules"))) {
+            rows.add(List.of(text(row.get("number")), text(row.get("ruleName")), listed(row.get("source")),
+                    listed(row.get("destination")), listed(row.get("service")), optional(row.get("plannedEntries")),
+                    text(row.get("action")), optional(row.get("comment")), text(row.get("newRuleObservation"))));
+        }
+        return new Table("cleanup_run_narrow", "New narrower rules (each directly above its broad rule)", ReportBuilder.columns(
+                "number", "Broad rule #", "rule", "Broad rule", "source", "Source objects", "destination", "Destination objects",
+                "service", "Service objects", "entries", "Listed addresses and ports to add", "action", "Action", "comment",
+                "Comment to carry", "observed", "New rule observation"), rows, "No narrower rule is recorded.");
     }
 
     /** The run section of the two object flows: counts per stage, the references to replace, the gate and the limits. */
     private static Section objectSection(Map<String, Object> run) {
         boolean duplicates = "DUPLICATE_OBJECTS".equals(run.get("flow"));
+        boolean logs = "LOG_FINDINGS".equals(run.get("flow"));
         int stage = (int) number(run.get("stage"));
         List<List<Cell>> header = new ArrayList<>();
         header.add(kv("Run", text(run.get("runId"))));
         header.add(kv("Report in the run", text(run.get("label"))));
         header.add(kv("Flow", Cell.text(duplicates ? "Duplicate objects (replace the references, then delete)"
-                : "Unused objects (delete; released members follow in the next stage)")));
-        header.add(kv("Stage", Cell.text(duplicates ? stage + " of 2" : String.valueOf(stage))));
+                : logs ? "Unused members from logs (delete the unreferenced objects)"
+                        : "Unused objects (delete; released members follow in the next stage)")));
+        header.add(kv("Stage", Cell.text(duplicates || logs ? stage + " of 2" : String.valueOf(stage))));
         header.add(kv("Run state", text(run.get("runState"))));
         header.add(kv("Object scope", Cell.text(text(run.get("scopeKind")).text() + " " + text(run.get("scopeName")).text())));
         header.add(kv("Evidence of the selection collected at (UTC)", text(run.get("evidenceCollectedAt"))));

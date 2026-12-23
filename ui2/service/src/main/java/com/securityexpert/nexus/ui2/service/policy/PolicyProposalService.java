@@ -44,8 +44,11 @@ public class PolicyProposalService {
     public static final String OBSERVE_ACTOR = "system:policy-proposal-observer";
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PolicyProposalService.class);
     private static final Set<String> QUEUES = Set.of("expired", "disabled", "shadowed", "unused", "broad", "reorder");
-    private static final Set<String> INSIGHT_TYPES = Set.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I13");
-    private static final Set<String> OPTIONS = Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON");
+    private static final Set<String> INSIGHT_TYPES = Set.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I13", "I14");
+    private static final Set<String> OPTIONS = Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON",
+            "REMOVE_MEMBER", "NARROW_RULE");
+    /** Written only by a cleanup run, which pins what a later collection must show (and holds the usage-ledger gate, D8). */
+    private static final Set<String> RUN_ONLY = Set.of("REMOVE_MEMBER", "NARROW_RULE", "I14");
     private static final Set<String> EFFECTS = Set.of("NO_BEHAVIOUR_CHANGE", "VERDICT_SAFE_INSPECTION_CHANGES", "BEHAVIOUR_MAY_CHANGE",
             "RETENTION_NOTE");
     private static final Set<String> EQUIVALENCE = Set.of("EQUIVALENT", "CHANGES", "NOT_PROVEN", "MIXED_NON_EQUIVALENT");
@@ -190,7 +193,16 @@ public class PolicyProposalService {
 
     /** One-click Propose &amp; Approve: the proposal is stored and approved in one audited transaction; no drift is possible inside it. */
     public Answer proposeAndApprove(String actor, String policyId, Map<String, Object> body) {
-        Built built = build(policyId, body, null);
+        return proposeAndApprove(actor, policyId, body, false);
+    }
+
+    /** The same for a stage of a cleanup run, the only writer of the run-only words. */
+    Answer proposeAndApproveForRun(String actor, String policyId, Map<String, Object> body) {
+        return proposeAndApprove(actor, policyId, body, true);
+    }
+
+    private Answer proposeAndApprove(String actor, String policyId, Map<String, Object> body, boolean fromRun) {
+        Built built = build(policyId, body, null, fromRun);
         if (built.refusal != null) return new Answer(null, built.refusal);
         if (!built.snapshot.ruleComplete()) {
             return fail(409, "SNAPSHOT_NOT_COMPLETE", "The stored policy snapshot is not complete; an approval needs a complete snapshot.");
@@ -663,6 +675,10 @@ public class PolicyProposalService {
     }
 
     private Built build(String policyId, Map<String, Object> body, String supersedes) {
+        return build(policyId, body, supersedes, false);
+    }
+
+    private Built build(String policyId, Map<String, Object> body, String supersedes, boolean fromRun) {
         Built built = new Built();
         if (!validId(policyId)) {
             built.refusal = new Refusal(400, "PROPOSAL_POLICY_INVALID", "The policy id is not valid.");
@@ -740,6 +756,11 @@ public class PolicyProposalService {
                 return built;
             }
             ItemRow row = parsed.row();
+            if (!fromRun && (RUN_ONLY.contains(row.optionKind()) || RUN_ONLY.contains(row.insightType()))) {
+                built.refusal = new Refusal(400, "PROPOSAL_ITEM_INVALID",
+                        "Item " + step + ": removing a member or narrowing a rule is planned through a cleanup run.");
+                return built;
+            }
             if (!seenRules.add(row.ruleKey())) {
                 built.refusal = new Refusal(400, "PROPOSAL_DUPLICATE_RULE", "A rule may appear once in a proposal (item " + step + ").");
                 return built;

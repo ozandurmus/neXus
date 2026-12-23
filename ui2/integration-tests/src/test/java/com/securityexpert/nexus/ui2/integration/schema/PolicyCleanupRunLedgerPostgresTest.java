@@ -237,6 +237,48 @@ class PolicyCleanupRunLedgerPostgresTest {
         }
     }
 
+    @Test
+    void theLogFlowsAndMemberDecisionsAreStoredAndTheMigrationRepeats() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_cleanup_logs")) {
+            fixture.runFlyway();
+            var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var repo = new JooqPolicyCleanupRunRepository(tx);
+            for (String flow : List.of("LOG_FINDINGS", "NARROWING")) {
+                String runId = UUID.randomUUID().toString();
+                Run created = repo.create(ACTOR, header(runId, flow, 1),
+                        List.of(step(runId, PolicyCleanupRunRepository.KIND_SCOPE, null, null, null)));
+                assertEquals(flow, created.header().flow());
+            }
+
+            var ledger = new JooqPolicyProposalRepository(tx);
+            String proposalId = UUID.randomUUID().toString();
+            var approved = ledger.createApproved(ACTOR, objectHeader(proposalId),
+                    List.of(broadItem(proposalId, 1, "I13", "REMOVE_MEMBER"), broadItem(proposalId, 2, "I14", "NARROW_RULE")),
+                    p -> DIGEST, AT);
+            assertEquals(PolicyProposalRepository.APPROVED, approved.header().state());
+
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var st = db.createStatement()) {
+                    String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory()
+                            .resolve("V417__policy_cleanup_run_log_flows.sql"));
+                    st.execute(sql);
+                    st.execute(sql);
+                } finally {
+                    db.rollback();
+                    db.setAutoCommit(true);
+                }
+            }
+        }
+    }
+
+    private static ItemRow broadItem(String proposalId, int order, String insightType, String option) {
+        return new ItemRow(UUID.randomUUID().toString(), proposalId, order, "rule:synthetic-" + order, "synthetic-" + order, "",
+                false, order, "OBJ-RULE-0" + order, "", 1, DIGEST, DIGEST, false, "broad", insightType, "SUPPORTED",
+                List.of("CLEANUP_LOG_FINDINGS"), option, null, null, null, "BEHAVIOUR_MAY_CHANGE", List.of(), null,
+                PolicyProposalRepository.ITEM_PENDING, null);
+    }
+
     private static HeaderRow objectHeader(String proposalId) {
         return new HeaderRow(proposalId, UUID.randomUUID().toString(), "object-scope-1", "source-1", "container-1", "CP",
                 "Synthetic object cleanup", null, null, AT, true, DIGEST, null, false, "NOT_PROVEN", PolicyProposalRepository.DRAFT,

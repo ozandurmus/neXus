@@ -176,3 +176,33 @@ it("holds a duplicate that is still referenced until it is overridden with a rea
   await waitFor(() => expect(sent(fetchMock, "/approve-stage"))
     .toEqual({ stage: 2, overrides: [{ itemId: "i1", reason: "checked with the object owner" }], excludeItemIds: [] }));
 });
+
+it("removes only the ticked unseen members, and choosing an object ticks its removals", async () => {
+  const unseen = (memberId: string, memberName: string) => ({ memberId, memberName, cell: "source", notSeenCoveredDays: 90, coveredDays: 90 });
+  const fetchMock = mount(detail({ flow: "LOG_FINDINGS", thresholdDays: null, candidatesTotal: 1,
+    logCandidates: [{ ruleId: "r1", number: 1, ruleName: "RULE-TANGO-1", members: [unseen("m1", "FW-TANGO-01"), unseen("m2", "FW-TANGO-02")] }],
+    logObjects: [{ objectId: "m2", objectName: "FW-TANGO-02", memberIds: ["m2"], ruleCount: 1 }] }));
+  await open();
+  expect(await screen.findByText(/This is not proof that the object is unused/)).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Remove FW-TANGO-01 from rule 1" })).not.toBeChecked();
+  const object = screen.getByRole("checkbox", { name: "Delete object FW-TANGO-02" });
+  await waitFor(() => expect(object).toBeEnabled());
+  fireEvent.click(object);
+  fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 rules)" }));
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage"))
+    .toEqual({ stage: 1, selections: [{ ruleId: "r1", option: "REMOVE_MEMBER", memberIds: ["m2"] }], objectIds: ["m2"] }));
+});
+
+it("narrows only the ticked broad rules", async () => {
+  const fetchMock = mount(detail({ flow: "NARROWING", thresholdDays: null, stageCount: 3, candidatesTotal: 1,
+    narrowCandidates: [{ ruleId: "r7", number: 7, ruleName: "RULE-TANGO-7", observedDays: 90,
+      cells: [{ cell: "source", currentEntries: 1, objectNames: [], entries: ["192.0.2.0/24"] }] }] }));
+  await open();
+  const pick = await screen.findByRole("checkbox", { name: "Narrow rule 7" });
+  expect(pick).not.toBeChecked();
+  expect(screen.getByText(/observed 90 days · source: 192\.0\.2\.0\/24/)).toBeInTheDocument();
+  await waitFor(() => expect(pick).toBeEnabled());
+  fireEvent.click(pick);
+  fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 rules)" }));
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ ruleId: "r7", option: "NARROW_RULE" }] }));
+});

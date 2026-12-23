@@ -873,6 +873,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s11_splunk_member_and_narrowing_runs",
+      "category": "product",
+      "title": "PI cleanup S11: Flow 5 Splunk member removal & Flow 9b I14 narrowing W0",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

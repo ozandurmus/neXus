@@ -62,7 +62,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             "disabled", Set.of("I8"),
             "shadowed", Set.of("I1", "I2", "I3", "I4"),
             "unused", Set.of("I10"),
-            "broad", Set.of("I6", "I13"),
+            "broad", Set.of("I6", "I13", "I14"),
             "reorder", Set.of("I7", "I5"),
             "all", Set.of());
 
@@ -73,11 +73,13 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             Map.entry("I4", "Partly shadowed"), Map.entry("I5", "Merge candidate"), Map.entry("I6", "Broad rule"),
             Map.entry("I7", "Reorder candidate"), Map.entry("I8", "Disabled rule"), Map.entry("I9", "Time-limited rule"),
             Map.entry("I10", "Zero or old hits"), Map.entry("I11", "Unused object"), Map.entry("I12", "Duplicate objects"),
-            Map.entry("I13", "Unused cell member"));
+            Map.entry("I13", "Unused cell member"),
+            Map.entry("I14", "Observed narrower"));
     private static final List<String> OPTIONS = List.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES",
-            "KEEP_WITH_REASON");
+            "KEEP_WITH_REASON", "REMOVE_MEMBER", "NARROW_RULE");
     private static final Map<String, String> OPTION_LABEL = Map.of("DELETE_RULE", "Delete", "DISABLE_RULE", "Disable",
-            "REORDER_RULE", "Reorder", "MERGE_RULES", "Merge", "KEEP_WITH_REASON", "Keep (with reason)");
+            "REORDER_RULE", "Reorder", "MERGE_RULES", "Merge", "KEEP_WITH_REASON", "Keep (with reason)",
+            "REMOVE_MEMBER", "Remove member", "NARROW_RULE", "Narrow (new rule above)");
     private static final List<String> EFFECTS = List.of("NO_BEHAVIOUR_CHANGE", "VERDICT_SAFE_INSPECTION_CHANGES",
             "BEHAVIOUR_MAY_CHANGE", "RETENTION_NOTE");
     private static final Map<String, String> EFFECT_LABEL = Map.of("NO_BEHAVIOUR_CHANGE", "No behaviour change",
@@ -89,7 +91,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             "KEPT_VALID", "KEPT_INVALIDATED", "DRIFTED");
     private static final Map<String, String> ITEM_OBSERVATION_MEANING = Map.of(
             "PENDING", "awaiting a newer completed policy collection or management change",
-            "REMOVAL_OBSERVED", "rule key absent in a completed post-approval snapshot",
+            "REMOVAL_OBSERVED", "rule key, or the planned cell member, absent in a completed post-approval snapshot",
             "DISABLE_OBSERVED", "rule observed with enabled = false in a completed post-approval snapshot",
             "REORDER_OBSERVED", "rule observed above its target rule in the same layer in a completed post-approval snapshot",
             "MERGE_OBSERVED", "new merged rule created above disabled members (CREATED_OBSERVED + DISABLE_OBSERVED), or surviving rule cell widened to the union, in a completed post-approval snapshot",
@@ -595,6 +597,11 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             if ("REORDER_RULE".equals(r.optionCode)) {
                 r.after = target == null ? "Placed above its target rule (the target rule is UNKNOWN in the latest stored snapshot)"
                         : "Placed directly above rule #" + numberText(target.get("number")) + targetText(target);
+            } else if ("REMOVE_MEMBER".equals(r.optionCode)) {
+                r.after = "The listed members are removed from the rule's cells (see the cleanup run section)";
+            } else if ("NARROW_RULE".equals(r.optionCode)) {
+                r.after = "A narrower rule is written directly above this rule, which stays enabled as a logged catch-all "
+                        + "(see the cleanup run section)";
             } else if ("MERGE_RULES".equals(r.optionCode) && Boolean.TRUE.equals(item.get("consolidationGroup"))) {
                 r.consolidationGroup = true;
                 r.after = "Member of a consolidation group: one new rule is written above the top-most member and this rule "

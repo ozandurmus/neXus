@@ -2,6 +2,8 @@ package com.securityexpert.nexus.ui2.service.policy;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,6 +32,9 @@ final class PolicyCleanupGate {
             NO_COUNTER = "NO_COUNTER", TARGET_NOT_ANSWERED = "TARGET_NOT_ANSWERED", UNREADABLE_LAST_HIT = "UNREADABLE_LAST_HIT",
             COUNTER_RESET_POSSIBLE = "COUNTER_RESET_POSSIBLE", COUNT_DECREASED = "COUNT_DECREASED", RE_ENABLED = "RE_ENABLED",
             SHADOWED_BUT_HIT = "SHADOWED_BUT_HIT";
+    /** Log-backed runs (steps 11): flows the usage ledger saw after the change, or logs that cannot show their absence. */
+    static final String NEW_LOGGED_FLOWS = "NEW_LOGGED_FLOWS", LOGS_UNKNOWN = "LOGS_UNKNOWN",
+            LOGS_NOT_COVERING_WAIT = "LOGS_NOT_COVERING_WAIT", STILL_REFERENCED = "STILL_REFERENCED";
     /** Consolidation (design 6.7): the new rule's state, a member disabled too early, and a group held by another member. */
     static final String MERGED_RULE_NOT_OBSERVED = "MERGED_RULE_NOT_OBSERVED", MERGED_RULE_DRIFTED = "MERGED_RULE_DRIFTED",
             MERGED_RULE_AMBIGUOUS = "MERGED_RULE_AMBIGUOUS", MERGED_RULE_CHANGED = "MERGED_RULE_CHANGED",
@@ -38,7 +43,8 @@ final class PolicyCleanupGate {
     static final List<String> REASONS = List.of(NOT_OBSERVED_YET, DRIFTED, ALREADY_REMOVED, RULE_AMBIGUOUS, INCOMPLETE_COLLECTION,
             WAITING_PERIOD, NO_OBSERVATION_PIN, CHANGED_SINCE_OBSERVATION, CHANGED_BEYOND_DISABLE, OBJECTS_HASH_UNKNOWN, NEW_HITS,
             NO_COUNTER, TARGET_NOT_ANSWERED, UNREADABLE_LAST_HIT, COUNTER_RESET_POSSIBLE, COUNT_DECREASED, RE_ENABLED, SHADOWED_BUT_HIT,
-            MERGED_RULE_NOT_OBSERVED, MERGED_RULE_DRIFTED, MERGED_RULE_AMBIGUOUS, MERGED_RULE_CHANGED, ALREADY_DISABLED, GROUP_HELD);
+            MERGED_RULE_NOT_OBSERVED, MERGED_RULE_DRIFTED, MERGED_RULE_AMBIGUOUS, MERGED_RULE_CHANGED, ALREADY_DISABLED, GROUP_HELD,
+            NEW_LOGGED_FLOWS, LOGS_UNKNOWN, LOGS_NOT_COVERING_WAIT, STILL_REFERENCED);
 
     private PolicyCleanupGate() {
     }
@@ -172,6 +178,32 @@ final class PolicyCleanupGate {
         if (mergedReason == null) return result;
         List<Check> checks = new ArrayList<>(result.checks());
         checks.add(new Check("MERGED_RULE", HOLD, mergedReason));
+        return result(checks, result.note(), result.earliestNextStage());
+    }
+
+    /** What the usage ledger holds about the broad rule: null lastSeen means no flow on any stored day. */
+    record Traffic(Instant lastSeen, LocalDate coveredThrough) {
+    }
+
+    /**
+     * Zero newly logged flows on the rule kept as a catch-all (Q31). Flows after the observing collection hold; a ledger that
+     * cannot be read, or does not cover a day after the waiting period, proves nothing and is UNKNOWN.
+     */
+    static Result withTraffic(Result result, Traffic traffic, Instant observedAt) {
+        if (observedAt == null || result.earliestNextStage() == null) return result;
+        Check check;
+        if (traffic == null) {
+            check = new Check("NO_NEW_LOGGED_FLOWS", UNKNOWN, LOGS_UNKNOWN);
+        } else if (traffic.lastSeen() != null && traffic.lastSeen().isAfter(observedAt)) {
+            check = new Check("NO_NEW_LOGGED_FLOWS", HOLD, NEW_LOGGED_FLOWS);
+        } else if (traffic.coveredThrough() == null
+                || traffic.coveredThrough().isBefore(LocalDate.ofInstant(result.earliestNextStage(), ZoneOffset.UTC))) {
+            check = new Check("NO_NEW_LOGGED_FLOWS", UNKNOWN, LOGS_NOT_COVERING_WAIT);
+        } else {
+            check = new Check("NO_NEW_LOGGED_FLOWS", PASS, null);
+        }
+        List<Check> checks = new ArrayList<>(result.checks());
+        checks.add(check);
         return result(checks, result.note(), result.earliestNextStage());
     }
 

@@ -31,7 +31,7 @@ public final class PolicyPrivacy {
             Map.entry("itemObservation", Set.of("PENDING", "DISABLE_OBSERVED", "REMOVAL_OBSERVED", "REORDER_OBSERVED", "MERGE_OBSERVED", "DRIFTED", "KEPT_VALID", "KEPT_INVALIDATED", "REPLACE_OBSERVED")),
             Map.entry("newRuleObservation", PolicyProposalObservation.MERGE_NEW_RULE_OBSERVATIONS),
             Map.entry("memberObservation", PolicyProposalObservation.MERGE_MEMBER_OBSERVATIONS),
-            Map.entry("optionKind", Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON", "REMOVE_OBJECT", "CONSOLIDATE_OBJECT")),
+            Map.entry("optionKind", Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON", "REMOVE_OBJECT", "CONSOLIDATE_OBJECT", "REMOVE_MEMBER", "NARROW_RULE")),
             Map.entry("changeEffect", Set.of("NO_BEHAVIOUR_CHANGE", "VERDICT_SAFE_INSPECTION_CHANGES", "BEHAVIOUR_MAY_CHANGE", "RETENTION_NOTE")),
             Map.entry("findingQueue", Set.of("expired", "disabled", "shadowed", "unused", "broad", "reorder", "objects")),
             Map.entry("packageEquivalence", Set.of("EQUIVALENT", "CHANGES", "NOT_PROVEN", "MIXED_NON_EQUIVALENT")),

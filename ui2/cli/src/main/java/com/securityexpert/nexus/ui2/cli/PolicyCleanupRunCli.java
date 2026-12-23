@@ -30,10 +30,10 @@ final class PolicyCleanupRunCli {
             new Command("policy-cleanup-run-get", "GET", "/cleanup-runs/{id}", "runId", false, false,
                     "one cleanup run: phase, candidates or gate results, steps and the report chain"),
             new Command("policy-cleanup-run-start", "POST", "/policies/{id}/cleanup-runs", "policyId", true, true,
-                    "policy_proposal_write: start a run; body: flow UNUSED|LONG_DISABLED|TIMED|SHADOWED|CONSOLIDATION|UNUSED_OBJECTS|DUPLICATE_OBJECTS, thresholdDays (unused: at least 90; timed: expiring horizon 1-90; none for the other flows), waitDays 1-90, scopeRef (Palo Alto object flows)"),
+                    "policy_proposal_write: start a run; body: flow UNUSED|LONG_DISABLED|TIMED|SHADOWED|CONSOLIDATION|UNUSED_OBJECTS|DUPLICATE_OBJECTS|LOG_FINDINGS|NARROWING, thresholdDays (unused: at least 90; timed: expiring horizon 1-90; none for the other flows), waitDays 1-90, scopeRef (Palo Alto object flows)"),
             new Command("policy-cleanup-run-approve-stage", "POST", "/cleanup-runs/{id}/approve-stage", "runId", true, true,
                     "policy_proposal_approve (security_admin): body: stage 1 with selections[] (ruleId, option, reason) or, for a "
-                            + "consolidation, groups[] (groupId, dropRuleIds[], name) or, for objects, selections[] (objectId, option, reason) or clusters[] (clusterId, canonicalId, dropObjectIds[], option, reason); stage 2 (consolidation also 3) with "
+                            + "consolidation, groups[] (groupId, dropRuleIds[], name) or, for LOG_FINDINGS, selections[] (ruleId, option REMOVE_MEMBER|KEEP_WITH_REASON, memberIds[], reason) with objectIds[] or, for NARROWING, selections[] (ruleId, option NARROW_RULE|KEEP_WITH_REASON, reason) or, for objects, selections[] (objectId, option, reason) or clusters[] (clusterId, canonicalId, dropObjectIds[], option, reason); stage 2 (consolidation also 3) with "
                             + "overrides[] (itemId, reason) and excludeItemIds[]; optional changeTicketRef, format, projection"),
             new Command("policy-cleanup-run-report", "POST", "/cleanup-runs/{id}/reports", "runId", true, true,
                     "policy_proposal_write: generate a stage report; body: stage 0|1|2|3|\"final\", format PDF|XLSX|CSV, projection RAW|MASKED"),

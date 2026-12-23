@@ -496,7 +496,7 @@ final class PolicyCleanupObjectFlows {
         return PolicyCleanupRunService.ok(PolicyCleanupRunService.wrap(view(saved.get())));
     }
 
-    private static ItemRow item(String proposalId, int order, Scope scope, Obj object, String insight, String grade,
+    static ItemRow item(String proposalId, int order, Scope scope, Obj object, String insight, String grade,
             List<String> codes, String option, Obj target, List<String> warnings, String reason) {
         String name = object.name().length() > 500 ? object.name().substring(0, 500) : object.name();
         return new ItemRow(UUID.randomUUID().toString(), proposalId, order, "object:" + object.id(), object.id(), "", false, order,
@@ -510,7 +510,7 @@ final class PolicyCleanupObjectFlows {
     }
 
     /** What a step stores about one object: ids, closed words and counts, never a name or a value. */
-    private static Map<String, Object> fact(ItemRow item, Scope scope, Obj object) {
+    static Map<String, Object> fact(ItemRow item, Scope scope, Obj object) {
         Map<String, Object> fact = new LinkedHashMap<>();
         fact.put("itemId", item.itemId());
         fact.put("objectId", object.id());

@@ -13,6 +13,7 @@ import {
   type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupGroup, type CleanupOption, type CleanupRunAnswer,
   type CleanupRunDetail, type CleanupRunList,
 } from "./policyCleanupRunApi";
+import { isLogFlow, LogRunStage } from "./PolicyCleanupLogStages";
 import { isObjectFlow, ObjectRunStages } from "./PolicyCleanupObjectStages";
 import { SCHEDULE_EXTENSION_NOTICE } from "./policyInsightActions";
 
@@ -25,16 +26,19 @@ const FLOW_WORDS: Record<CleanupFlow, string> = {
   CONSOLIDATION: "Rule consolidation (merge, disable, delete)",
   UNUSED_OBJECTS: "Unused objects (delete, then released members)",
   DUPLICATE_OBJECTS: "Duplicate objects (replace, then delete)",
+  LOG_FINDINGS: "Unused members from logs (remove, then delete objects)",
+  NARROWING: "Catch-all narrowing from logs (narrower rule, disable, delete)",
 };
 /** Flows that are offered by an age in days. */
-const hasThreshold = (flow: CleanupFlow) => flow !== "SHADOWED" && flow !== "CONSOLIDATION" && !isObjectFlow(flow);
+const hasThreshold = (flow: CleanupFlow) => flow !== "SHADOWED" && flow !== "CONSOLIDATION" && !isObjectFlow(flow) && !isLogFlow(flow);
 const OPTION_WORDS: Record<CleanupOption, string> = {
   REMOVE_OBJECT: "Delete the object", CONSOLIDATE_OBJECT: "Replace and delete",
+  REMOVE_MEMBER: "Remove members", NARROW_RULE: "Write a narrower rule above",
   DISABLE_RULE: "Disable, then delete", DELETE_RULE: "Delete now", REORDER_RULE: "Move above", KEEP_WITH_REASON: "Keep (with reason)",
 };
 const THRESHOLD_LABEL: Record<CleanupFlow, string> = {
   UNUSED: "Unused for at least (days)", LONG_DISABLED: "Disabled for at least (days)", TIMED: "Expiring within (days)", SHADOWED: "",
-  CONSOLIDATION: "", UNUSED_OBJECTS: "", DUPLICATE_OBJECTS: "",
+  CONSOLIDATION: "", UNUSED_OBJECTS: "", DUPLICATE_OBJECTS: "", LOG_FINDINGS: "", NARROWING: "",
 };
 const SUB_KINDS = ["EXPIRED", "EXPIRING_14D", "BOUNDED", "OPEN_ENDED_RECURRING", "SCHEDULE_UNKNOWN"];
 const subKindWords = (subKind: string, days: number | null) => ({
@@ -71,6 +75,8 @@ const EXCLUDED_WORDS: Record<string, string> = {
   APPLY_LAYER: "apply-layer rules", STATE_UNKNOWN: "rules of unknown state",
   CROSSING_NOT_PROVEN: "groups whose placement is not proven", MEMBER_ALREADY_COVERED: "groups with an already covered rule",
   BUDGET: "groups not evaluated (work limit)",
+  LAST_MEMBER: "cells where every member is unseen (the last member is never removed)",
+  OBJECT_NOT_OFFERED: "objects with a reference that cannot be removed",
 };
 
 const words = (code: string | null | undefined) => (code ? code.replace(/_/g, " ").toLowerCase() : "unknown");
@@ -118,10 +124,11 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
     : flow === "TIMED" ? defaults?.expiringHorizonDays : defaults?.disabledCleanupDays));
   const wait = Number(waitText || defaults?.waitDays);
   const minimum = flow === "UNUSED" ? defaults?.minimumUnusedDays ?? 90 : 1;
+  const narrowingLocked = flow === "NARROWING" && defaults?.narrowingAvailable !== true;
   const flowOff = flow === "LONG_DISABLED" && defaults?.disabledCleanupEnabled === false;
   const maximum = flow === "TIMED" ? 90 : 3650;
   const thresholdFits = !hasThreshold(flow) || (Number.isInteger(threshold) && threshold >= minimum && threshold <= maximum);
-  const startable = !flowOff && thresholdFits && Number.isInteger(wait) && wait >= 1 && wait <= 90;
+  const startable = !flowOff && !narrowingLocked && thresholdFits && Number.isInteger(wait) && wait >= 1 && wait <= 90;
 
   return (
     <Box data-cleanup-runs sx={{ mb: 2, p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
@@ -156,6 +163,8 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
             <MenuItem value="CONSOLIDATION">{FLOW_WORDS.CONSOLIDATION}</MenuItem>
             <MenuItem value="UNUSED_OBJECTS">{FLOW_WORDS.UNUSED_OBJECTS}</MenuItem>
             <MenuItem value="DUPLICATE_OBJECTS">{FLOW_WORDS.DUPLICATE_OBJECTS}</MenuItem>
+            <MenuItem value="LOG_FINDINGS">{FLOW_WORDS.LOG_FINDINGS}</MenuItem>
+            <MenuItem value="NARROWING">{FLOW_WORDS.NARROWING}</MenuItem>
           </TextField>
           {isObjectFlow(flow) && scopes.length > 1 && (
             <TextField select size="small" label="Object scope" value={scopeRef} sx={{ minWidth: 220 }} SelectProps={{ displayEmpty: true }}
@@ -178,6 +187,9 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
               flow, ...(hasThreshold(flow) ? { thresholdDays: threshold } : {}), waitDays: wait,
               ...(isObjectFlow(flow) && scopeRef ? { scopeRef } : {}),
             }))}>Start run</Button>
+          {narrowingLocked && (
+            <Typography variant="body2" role="status">Narrowing is offered only after the usage ledger is validated in the real environment.</Typography>
+          )}
           {flowOff && <Typography variant="body2" role="status">Cleanup of long-disabled rules is switched off in the policy settings.</Typography>}
         </Stack>
       )}
@@ -210,6 +222,7 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
         </Typography>
       )}
       {run.candidates && <CandidateStage run={run} candidates={run.candidates} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
+      {isLogFlow(run.flow) && !closed && <LogRunStage run={run} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.groups && <GroupStage run={run} groups={run.groups} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.gate && !closed && !isObjectFlow(run.flow) && <GateStage run={run} gate={run.gate} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {isObjectFlow(run.flow) && <ObjectRunStages run={run} closed={closed} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
@@ -410,7 +423,8 @@ function GateStage({ run, gate, mayApprove, busy, act }: { run: CleanupRunDetail
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [overriding, setOverriding] = useState<Set<string>>(() => new Set());
   const stage = run.gateStage ?? 2;
-  const action = run.flow === "CONSOLIDATION" && stage === 2 ? "disable" : "delete";
+  const objects = run.flow === "LOG_FINDINGS";
+  const action = (run.flow === "CONSOLIDATION" || run.flow === "NARROWING") && stage === 2 ? "disable" : "delete";
   const shown = gate.slice(0, CLEANUP_ROWS_SHOWN);
   const passing = gate.filter((g) => g.result === "PASS" && !left.has(g.itemId)).length;
   const overridden = gate.filter((g) => overriding.has(g.itemId));
@@ -424,10 +438,10 @@ function GateStage({ run, gate, mayApprove, busy, act }: { run: CleanupRunDetail
       )}
       {shown.map((g) => (
         <Stack key={g.itemId} direction="row" gap={1} alignItems="center" flexWrap="wrap" data-cleanup-gate-row={g.number}>
-          <Typography variant="body2" sx={{ minWidth: 240 }}>{g.group ? `Group ${g.group} · ` : ""}#{g.number} {g.ruleName || "(no name)"}</Typography>
+          <Typography variant="body2" sx={{ minWidth: 240 }}>{g.group ? `Group ${g.group} · ` : ""}#{g.number} {(objects ? g.objectName : g.ruleName) || "(no name)"}</Typography>
           <Typography variant="body2" data-cleanup-gate-result={g.result}>{g.result}{g.reason ? `: ${words(g.reason)}` : ""}</Typography>
           <Typography variant="caption">
-            {hitsWords(g.hits, g.lastHit)}{g.note ? ` · ${words(g.note)}` : ""}{g.earliestNextStage ? ` · earliest next stage ${day(g.earliestNextStage)}` : ""}
+            {objects ? "" : hitsWords(g.hits, g.lastHit)}{g.note ? ` · ${words(g.note)}` : ""}{g.earliestNextStage ? ` · earliest next stage ${day(g.earliestNextStage)}` : ""}
           </Typography>
           {mayApprove && g.result === "PASS" && (
             <Checkbox size="small" checked={!left.has(g.itemId)} inputProps={{ "aria-label": `Include rule ${g.number}` }}
@@ -453,7 +467,7 @@ function GateStage({ run, gate, mayApprove, busy, act }: { run: CleanupRunDetail
             overrides: overridden.map((g) => ({ itemId: g.itemId, reason: overrides[g.itemId] })),
             excludeItemIds: [...left],
           }))}>
-          Approve stage {stage}: {action} {passing + overridden.length} rules
+          Approve stage {stage}: {action} {passing + overridden.length} {objects ? "objects" : "rules"}
         </Button>
       )}
     </Box>
