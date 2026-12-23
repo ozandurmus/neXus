@@ -72,7 +72,8 @@ read of a first measurement (it also proves the shell, prompt and pager handling
 
 For each row, the one PO-approved measurement produces, and the agent reports, only:
 
-- outcome class: `OK` / `NOT_JSON` / `ERROR_TEXT` / `REFUSED` / `TIMEOUT` / `CHANNEL_FAILED`;
+- outcome class: `OK` / `NOT_JSON` / `EMPTY` (a JSON row answered with nothing; meaning not proven; added 2026-12-23) / `ERROR_TEXT` / `REFUSED` / `TIMEOUT` / `CHANNEL_FAILED`;
+- JSON rows (added 2026-12-23): how the answer was read, as fixed words and counts only (`jsonForm`, `joinedLines`, `fullWidthLines`);
 - elapsed milliseconds; output size bucket (< 4 KiB, < 64 KiB, < 1 MiB, larger); line count; pager prompts answered;
 - for JSON: the set of field names (keys) and table names, and row counts per table — no values;
 - presence booleans: any key or line containing `auth`, `key`, `pass`, `secret` (a `true` withdraws the row);

@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Row;
 import com.securityexpert.nexus.ui2.jobs.transport.StreamedInteractiveResult;
 import com.securityexpert.nexus.ui2.jobs.transport.StreamedInteractiveResult.Kind;
+import com.securityexpert.nexus.ui2.worker.transport.ssh.ScriptedShellStream;
 
 /**
  * The sanitized Nexus measurement projection (gate proposal section 3) over synthetic NX-OS answers only (FW-TANGO-04 style
@@ -173,7 +174,7 @@ class NexusMeasurementProjectionTest {
                 Optional.empty()).get("outcome"));
         assertEquals("NOT_JSON", NexusMeasurementProjection.project(Row.N14, completed("{\"a\": 1} trailing", 0),
                 "{\"a\": 1} trailing", 5, Optional.empty()).get("outcome"), "one JSON value, nothing after it");
-        assertEquals("NOT_JSON", NexusMeasurementProjection.project(Row.N14, completed("", 0), "", 5, Optional.empty()).get("outcome"));
+        assertEquals("EMPTY", NexusMeasurementProjection.project(Row.N14, completed("", 0), "", 5, Optional.empty()).get("outcome"));
         assertEquals("ERROR_TEXT", NexusMeasurementProjection.project(Row.N8, completed("% Feature not enabled", 0),
                 "% Feature not enabled", 5, Optional.empty()).get("outcome"));
         assertEquals("ERROR_TEXT", NexusMeasurementProjection.project(Row.N7, completed("Error: synthetic", 0), "Error: synthetic", 5,
@@ -201,6 +202,110 @@ class NexusMeasurementProjectionTest {
         assertEquals(208, projection.get("pagerPrompts"));
         assertEquals(5000L, projection.get("lineCount"));
         assertEquals("GE_1_MIB", projection.get("sizeBucket"));
+    }
+
+    // ------------------------------------------------------------------ lines the terminal broke
+
+    private static final int WIDTH = NexusMeasurementProjection.TERMINAL_COLUMNS;
+    private static final String VALUE_MARK = "FW-TANGO-04";
+
+    /**
+     * One synthetic JSON object of about 70 KB on one line, with the first {@code place} moved so that the break after the
+     * first {@code WIDTH} columns falls {@code offset} characters into it.
+     */
+    static String longJson(String place, int offset) {
+        String head = "{\"TABLE_og\":{\"ROW_og\":[{\"pad\":\"";
+        String mid = "\"},";
+        String pad = "x".repeat(WIDTH - head.length() - mid.length() - offset);
+        StringBuilder out = new StringBuilder(head).append(pad).append(mid).append(place);
+        while (out.length() < 70_000) out.append(",{\"name\":\"" + VALUE_MARK + " grp\",\"seq\":1234567}");
+        return out.append("]}}").toString();
+    }
+
+    static String broken(String oneLine) {
+        StringBuilder out = new StringBuilder();
+        for (int at = 0; at < oneLine.length(); at += WIDTH) {
+            if (at > 0) out.append('\n');
+            out.append(oneLine, at, Math.min(oneLine.length(), at + WIDTH));
+        }
+        return out.toString();
+    }
+
+    private static Map<String, Object> read(String answer) {
+        return NexusMeasurementProjection.project(Row.N10, completed(answer, 0), answer, 5, Optional.empty());
+    }
+
+    private static void assertForm(String form, String outcome, int joined, boolean fullWidth, Map<String, Object> projection) {
+        assertEquals(form, projection.get("jsonForm"));
+        assertEquals(outcome, projection.get("outcome"));
+        assertEquals(joined, projection.get("joinedLines"));
+        assertEquals(fullWidth, projection.get("fullWidthLines"));
+    }
+
+    @Test
+    void aLongObjectBrokenAtTheTerminalWidthIsRejoined() throws Exception {
+        String place = "{\"name\":\"ab cd\",\"seq\":9876543}";
+        // inside a string, inside a number, at the blank inside a string (both sides of it), between two tokens
+        for (int offset : new int[] {place.indexOf("ab cd") + 1, place.indexOf("9876543") + 3, place.indexOf(' '),
+                place.indexOf(' ') + 1, place.indexOf(",\"seq\"") + 1}) {
+            String oneLine = longJson(place, offset);
+            String answer = broken(oneLine);
+            int lines = answer.split("\n").length;
+            assertTrue(oneLine.length() >= 70_000 && lines == 18, "lines " + lines);
+            Map<String, Object> projection = read(answer);
+            boolean betweenTokens = offset == place.indexOf(",\"seq\"") + 1;
+            // A break between two tokens is still one valid value, unless a later break falls inside a token.
+            assertEquals("OK", projection.get("outcome"), "offset " + offset);
+            if (!betweenTokens) assertForm("REJOINED", "OK", lines, true, projection);
+            assertEquals(json(read(oneLine)), json(projection), "same key names and row counts as unbroken, offset " + offset);
+            assertFalse(render(projection).contains(VALUE_MARK));
+        }
+    }
+
+    @Test
+    void theFormSaysWhyAnAnswerIsNotOneObjectAndNeverHoldsAValue() throws Exception {
+        String whole = broken(longJson("{}", 0));
+        Map<String, Object> cut = read(whole.substring(0, whole.length() - 100));
+        assertForm("CUT_OFF", "NOT_JSON", 18, true, cut);
+        assertFalse(cut.containsKey("json"), "no partial result");
+        assertForm("CUT_OFF", "NOT_JSON", 0, false, read("{\"name\":\"" + VALUE_MARK));
+        Map<String, Object> two = read("{\"a\":\"" + VALUE_MARK + "\"}\n{\"a\":2}");
+        assertForm("MULTIPLE_VALUES", "NOT_JSON", 2, false, two);
+        Map<String, Object> error = read("Cannot show " + VALUE_MARK);
+        assertForm("NOT_JSON_TEXT", "NOT_JSON", 0, false, error);
+        Map<String, Object> trailing = read("{\"a\":1}\n" + VALUE_MARK);
+        assertForm("NOT_JSON_TEXT", "NOT_JSON", 2, false, trailing);
+        assertForm("NOT_JSON_TEXT", "NOT_JSON", 2, false, read("{\"a\":1,,\n\"b\":2}"));
+        assertForm("EMPTY", "EMPTY", 0, false, read(""));
+        Map<String, Object> pretty = read("{\n  \"a\": \"" + VALUE_MARK + "\",\n  \"b\": [1, 2]\n}");
+        assertForm("SINGLE_LINE", "OK", 0, false, pretty);
+        for (Map<String, Object> projection : List.of(cut, two, error, trailing, pretty))
+            assertFalse(render(projection).contains("TANGO"), "no value");
+        assertFalse(NexusMeasurementProjection.project(Row.N7, completed("text", 0), "text", 1, Optional.empty())
+                .containsKey("jsonForm"), "a text row is not read as JSON");
+    }
+
+    @Test
+    void aSecretWordBrokenAcrossTwoLinesStillWithdrawsTheRow() {
+        assertEquals("WITHDRAWN", read("{\"a\":\"pas\ns" + "word\"}").get("rowState"));
+    }
+
+    @Test
+    void anAnswerBrokenByTheTerminalIsReadThroughTheStreamingSession() throws Exception {
+        String place = "{\"name\":\"ab cd\",\"seq\":1}";
+        for (int offset : new int[] {place.indexOf(' '), place.indexOf(' ') + 1}) {
+            String oneLine = longJson(place, offset);
+            String prompt = "sw-tango-04#";
+            String terminal = Row.N10.literal() + "\r\n" + broken(oneLine).replace("\n", "\r\n") + "\r\n" + prompt;
+            StringBuilder held = new StringBuilder();
+            var result = ScriptedShellStream.run(Row.N10.literal(), terminal, prompt, line -> {
+                if (held.length() > 0) held.append('\n');
+                held.append(line);
+            });
+            assertEquals(broken(oneLine), held.toString(), "no character is lost at a break, blanks included");
+            assertForm("REJOINED", "OK", 18, true,
+                    NexusMeasurementProjection.project(Row.N10, result, held.toString(), 5, Optional.empty()));
+        }
     }
 
     // ------------------------------------------------------------------ identity rows
