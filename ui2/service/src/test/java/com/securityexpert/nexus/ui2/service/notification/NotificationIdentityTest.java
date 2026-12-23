@@ -74,6 +74,12 @@ class NotificationIdentityTest {
                         new String[] { "c:" + RAW_ID + ":CTRL-1", "PASS" }, new String[] { "h:" + RAW_ID, "reachable" });
             } else if (sql.contains("from devices where observed_hostname is not null")) {
                 result = rows(create, new String[] { "device_id", "observed_hostname" }, new String[] { RAW_ID, RAW_HOST });
+            } else if (sql.contains("from ssh_host_key_observation o")) {
+                result = rows(create, new String[] { "observation_id", "status", "first_seen", "last_seen",
+                        "connection_allowed", "job_id", "device_id", "observed_hostname", "device_name", "announced",
+                        "accept_id" },
+                        new String[] { "obs-1", "OPEN", AT, AT, "true", "job-9", NOHOST_ID, null, NOHOST_ID, null, "0" },
+                        new String[] { "obs-2", "OPEN", AT, AT, "false", "job-8", RAW_ID, RAW_HOST, RAW_HOST, null, "0" });
             } else if (sql.contains("from audit_log")) {
                 result = rows(create, new String[] { "audit_id", "action_id", "row_pk", "occurred_at" },
                         sql.contains("local_login_failure")
@@ -108,11 +114,6 @@ class NotificationIdentityTest {
                             new String[] { "job-3", RAW_ID, "FAILED", "connection timed out " + RAW_IP, AT, RAW_HOST, RAW_HOST },
                             new String[] { "job-2", RAW_ID, "FAILED", "transport refused", "2026-09-27 09:59:00", RAW_HOST, RAW_HOST },
                             new String[] { "job-1", RAW_ID, "FAILED", "connection failed", "2026-09-27 09:58:00", RAW_HOST, RAW_HOST });
-                } else if (sql.contains("host key mismatch")) {
-                    result = rows(create, new String[] { "job_id", "finished_at", "device_name", "observed_hostname",
-                            "target_device_id" },
-                            new String[] { "job-9", AT, NOHOST_ID, null, NOHOST_ID },
-                            new String[] { "job-8", AT, RAW_HOST, RAW_HOST, RAW_ID });
                 } else {
                     result = rows(create, new String[] { "job_id", "job_type", "terminal_reason", "finished_at", "device_name",
                             "observed_hostname", "target_device_id" },
@@ -167,7 +168,7 @@ class NotificationIdentityTest {
         NotificationMailRouter.Batch health = NotificationMailRouter.collect(fixture(), "device_health", 10, FROM, identity);
         assertEquals("unreachable", health.state().get("h:" + RAW_ID), "state keys keep the opaque device id");
         assertTrue(health.lines().stream().anyMatch(l -> l.contains("unreachable after three transport failures")));
-        assertTrue(health.lines().stream().anyMatch(l -> l.contains("SSH host key mismatch")));
+        assertTrue(health.lines().stream().anyMatch(l -> l.contains("SSH host key changed, connection refused")));
         assertEquals("FAIL", NotificationMailRouter.collect(fixture(), "compliance_regression", 10, FROM, identity)
                 .state().get("c:" + RAW_ID + ":CTRL-1"));
         assertEquals(14, NotificationMailRouter.collect(fixture(), "admin_event", 10, FROM, identity).audit());

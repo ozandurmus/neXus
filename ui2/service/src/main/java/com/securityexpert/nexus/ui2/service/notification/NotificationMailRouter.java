@@ -424,20 +424,7 @@ final class NotificationMailRouter {
                     List<Record> recent = byDevice.computeIfAbsent(device, unused -> new ArrayList<>());
                     if (recent.size() < 3) recent.add(r);
                 }
-                for (Record r : dsl.fetch("select j.job_id, j.finished_at, "
-                        + "coalesce(d.observed_hostname, j.target_device_id) as device_name, d.observed_hostname as observed_hostname, "
-                        + "j.target_device_id as target_device_id from jobs j "
-                        + "left join devices d on d.device_id = j.target_device_id "
-                        + "where j.finished_at > {0} and j.state = 'FAILED' "
-                        + "and j.terminal_reason ilike '%host key mismatch%' order by j.finished_at, j.job_id",
-                        Timestamp.from(from))) {
-                    Instant finishedAt = at(r, "finished_at");
-                    String device = safe(identity.device(r, "target_device_id"));
-                    String ref = "/operations/jobs/" + r.get("job_id", String.class);
-                    lines.add(finishedAt + "  " + device + "  SSH host key mismatch  " + ref);
-                    structuredRows.add(List.of(finishedAt.toString(), device, "SSH host key mismatch", safe(ref)));
-                    newestTime = max(newestTime, finishedAt);
-                }
+                hostKeyChanges(dsl, identity, lines, structuredRows, state);
                 for (Record r : dsl.fetch("select job_id, finished_at from jobs where finished_at > {0} "
                         + "and terminal_reason ilike '%certificate changed%' order by finished_at, job_id", Timestamp.from(from))) {
                     Instant finishedAt = at(r, "finished_at");
@@ -479,6 +466,45 @@ final class NotificationMailRouter {
         return new Batch(lines, structuredRows, newestAudit, newestTime, state);
     }
 
+    /** {@code notification_state} key prefix of an announced host key observation. */
+    static final String HOST_KEY_STATE_PREFIX = "hostkey:";
+
+    /**
+     * One line per changed SSH host key, from the observation the trust decision wrote, whether the job completed or failed.
+     * There is no time cursor: an observation is announced once, recorded in {@code notification_state} only after the mail
+     * was accepted, so a restart or a failed send neither repeats nor loses it. Later sightings ({@code seen_count}) add
+     * nothing. A key that was accepted and then re-opened the same observation is announced again: the stored value is the
+     * audit id of the acceptance that preceded the announcement (0 when there was none).
+     */
+    private static void hostKeyChanges(DSLContext dsl, NotificationIdentity identity, List<String> lines,
+            List<List<String>> structuredRows, Map<String, String> state) {
+        for (Record r : dsl.fetch("select o.observation_id, o.status, o.first_seen, o.last_seen, o.connection_allowed, "
+                + "j.job_id, coalesce(o.device_id, j.target_device_id) as device_id, d.observed_hostname, "
+                + "coalesce(d.observed_hostname, o.device_id, j.target_device_id) as device_name, s.value as announced, "
+                + "coalesce((select max(a.audit_id) from audit_log a where a.table_name = 'ssh_host_key_observation' "
+                + "and a.row_pk = o.observation_id and a.action_id = 'ssh_host_key_accept' "
+                + "and a.after_state ->> 'status' = 'ACCEPTED'), 0) as accept_id "
+                + "from ssh_host_key_observation o left join jobs j on j.job_id = o.last_job_id "
+                + "left join devices d on d.device_id = coalesce(o.device_id, j.target_device_id) "
+                + "left join notification_state s on s.key = {0} || o.observation_id "
+                + "where s.value is null or o.status <> 'ACCEPTED' order by o.first_seen, o.observation_id",
+                HOST_KEY_STATE_PREFIX)) {
+            String announced = r.get("announced", String.class);
+            long acceptId = r.get("accept_id", Long.class);
+            if (announced != null && acceptId <= Long.parseLong(announced)) continue;
+            Instant seenAt = at(r, announced == null ? "first_seen" : "last_seen");
+            String deviceId = r.get("device_id", String.class);
+            String device = deviceId == null ? "device unknown" : safe(identity.device(r, "device_id"));
+            String event = "SSH host key changed, connection "
+                    + (Boolean.TRUE.equals(r.get("connection_allowed", Boolean.class)) ? "allowed" : "refused");
+            String jobId = r.get("job_id", String.class);
+            String ref = jobId == null ? "" : "/operations/jobs/" + jobId;
+            lines.add(seenAt + "  " + device + "  " + event + (ref.isEmpty() ? "" : "  " + ref));
+            structuredRows.add(List.of(seenAt.toString(), device, event, safe(ref)));
+            state.put(HOST_KEY_STATE_PREFIX + r.get("observation_id", String.class), Long.toString(acceptId));
+        }
+    }
+
     private static Map<String, String> states(DSLContext dsl, String prefix) {
         Map<String, String> out = new HashMap<>();
         for (Record r : dsl.fetch("select key, value from notification_state where key like {0}", prefix + "%")) {
@@ -510,7 +536,8 @@ final class NotificationMailRouter {
     private static boolean transportFailure(String reason) {
         if (reason == null) return false;
         String value = reason.toLowerCase(java.util.Locale.ROOT);
-        return value.contains("connect") || value.contains("transport") || value.contains("timed out")
-                || value.contains("host key mismatch");
+        // A host key refusal is not a reachability failure: the device answered (its warning is the observation line).
+        if (value.contains("host_key") || value.contains("host key")) return false;
+        return value.contains("connect") || value.contains("transport") || value.contains("timed out");
     }
 }
