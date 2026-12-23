@@ -43,6 +43,7 @@ import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateRow;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
@@ -58,7 +59,7 @@ import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMateria
 import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolver;
 
 /**
- * The F5 and APIC measurement jobs over the real pinned HTTPS channels against a loopback TLS stub (no device contact): the
+ * The F5, APIC and Citrix ADC measurement jobs over the real pinned HTTPS channels against a loopback TLS stub (no device contact): the
  * certificate is pinned before a credential leaves, the same certificate is accepted again, a changed one is refused before the
  * request, the requests arrive byte for byte and only those the setting names, nothing is redirected or retried, and no secret
  * reaches a log or a stored row. The pin store is an in-memory stand-in with the existing repository's answers.
@@ -214,6 +215,108 @@ class PinnedMeasurementChannelTest {
                 new ApicCommandMeasurementJobExecutor(leases, attempts, devices, new PinnedApicRestChannel(trust, credentials),
                         gates, measurements, new ApicCommandMeasurement.Settings(allowed))
                         .execute("job-1", 1, "device-1", stub.host(), stub.port(), "credential-ref"));
+    }
+
+    private Job citrix(String allowed) {
+        return job("citrix_adc", "gateway", (leases, attempts, devices, gates, measurements) ->
+                new CitrixAdcCommandMeasurementJobExecutor(leases, attempts, devices,
+                        new PinnedCitrixAdcRestChannel(trust, credentials), gates, measurements,
+                        new CitrixAdcCommandMeasurement.Settings(allowed))
+                        .execute("job-1", 1, "device-1", stub.host(), stub.port(), "credential-ref"));
+    }
+
+    private static LoopbackTlsStub.Response status(int status, Map<String, String> headers, String body) {
+        return new LoopbackTlsStub.Response(status, headers, body, body.getBytes(StandardCharsets.UTF_8).length);
+    }
+
+    private static LoopbackTlsStub.Response citrixAnswer(LoopbackTlsStub.Request request) {
+        if (request.line().contains("/config/login")) {
+            return status(201, Map.of("Set-Cookie", "NITRO_AUTH_TOKEN=" + TOKEN + "; path=/nitro/v1"),
+                    "{\"errorcode\":0,\"message\":\"Done\",\"severity\":\"NONE\"}");
+        }
+        if (request.line().contains("/config/logout")) return status(201, Map.of(), "");
+        return LoopbackTlsStub.Response.json("{\"errorcode\":0,\"message\":\"Done\",\"severity\":\"NONE\","
+                + "\"lbvserver\":[{\"name\":\"FW-TANGO-04-vs\",\"ipv46\":\"192.0.2.80\",\"port\":443}]}");
+    }
+
+    @Test
+    void citrixSendsTheNamedLiteralsOnlyAndLogsOut() throws Exception {
+        stub.answer = PinnedMeasurementChannelTest::citrixAnswer;
+        Job run = citrix("N0a,N9,N0b");
+        assertEquals("COMPLETED", run.state, String.valueOf(run.reason));
+        assertEquals("CITRIX_MEASUREMENT_RECORDED", run.reason);
+        assertEquals(List.of("POST /nitro/v1/config/login HTTP/1.1",
+                "GET /nitro/v1/config/lbvserver?attrs=name,ipv46,ippattern,ipmask,range,ipset,port,servicetype,td,m,curstate,"
+                        + "backupvserver,listenpolicy,netprofile HTTP/1.1",
+                "POST /nitro/v1/config/logout HTTP/1.1"), lines(), "byte for byte, the named rows only");
+        assertEquals("FIRST_USE after 0", decisions.get(0));
+        var login = stub.requests.get(0);
+        assertEquals(Map.of("login", Map.of("username", USER, "password", PASSWORD)), JSON.readValue(login.body(), Map.class));
+        assertEquals("application/json", login.headers().get("content-type"));
+        assertFalse(login.headers().containsKey("authorization"));
+        assertFalse(login.headers().containsKey("cookie"));
+        for (var later : stub.requests.subList(1, 3)) {
+            assertEquals("NITRO_AUTH_TOKEN=" + TOKEN, later.headers().get("cookie"));
+        }
+        assertEquals("{\"logout\":{}}", stub.requests.get(2).body());
+        assertEquals("application/json", stub.requests.get(2).headers().get("content-type"));
+        assertEquals("OK", run.rows.get("citrix_measure_n9").get("outcome"));
+        assertEquals(1, run.rows.get("citrix_measure_n9").get("itemCount"));
+        assertEquals("OK", run.rows.get("citrix_measure_n0b").get("outcome"));
+        assertEquals(3, run.rows.size(), "no row for anything the setting does not name");
+        for (String stored : run.stored) {
+            assertFalse(stored.contains("FW-TANGO-04") || stored.contains("192.0.2."), "no value of the answer is stored");
+        }
+    }
+
+    @Test
+    void citrixLogsOutAfterAFailedReadADroppedConnectionAndARefusedSessionThatSetACookie() {
+        stub.answer = request -> request.line().startsWith("GET ") ? status(500, Map.of(), "{}") : citrixAnswer(request);
+        Job failed = citrix("N0a,N9,N0b");
+        assertEquals("HTTP_5XX", failed.rows.get("citrix_measure_n9").get("outcome"));
+        assertEquals("POST /nitro/v1/config/logout HTTP/1.1", lines().get(2));
+        assertEquals(3, stub.requests.size());
+
+        stub.requests.clear();
+        stub.answer = request -> request.line().startsWith("GET ") ? null : citrixAnswer(request);
+        Job dropped = citrix("N0a,N9,N0b");
+        assertEquals("CHANNEL_FAILED", dropped.rows.get("citrix_measure_n9").get("outcome"));
+        assertEquals(3, stub.requests.size(), "login, the one read, logout: each once");
+
+        stub.requests.clear();
+        stub.answer = request -> request.line().contains("/config/login")
+                ? status(201, Map.of("Set-Cookie", "NITRO_AUTH_TOKEN=" + TOKEN), "{\"errorcode\":354}") : citrixAnswer(request);
+        Job refused = citrix("N0a,N9,N0b");
+        assertEquals("FAILED", refused.state);
+        assertEquals("SESSION_START_FAILED", refused.reason);
+        assertEquals(List.of("POST /nitro/v1/config/login HTTP/1.1", "POST /nitro/v1/config/logout HTTP/1.1"), lines());
+        assertEquals("NOT_SENT", refused.rows.get("citrix_measure_n9").get("rowState"));
+
+        stub.requests.clear();
+        stub.answer = request -> status(401, Map.of(), "{\"errorcode\":354}");
+        Job unauthorized = citrix("N0a,N9,N0b");
+        assertEquals("AUTH_FAILED", unauthorized.reason);
+        assertEquals(1, stub.requests.size(), "no session, so nothing to log out and no second attempt");
+        assertEquals("NOT_SENT", unauthorized.rows.get("citrix_measure_n0b").get("rowState"));
+    }
+
+    @Test
+    void citrixRefusesAChangedCertificateBeforeTheLoginAndOpensNoConnectionWithAnEmptySetting() {
+        assertEquals("CITRIX_MEASUREMENT_NOT_ALLOWED", citrix("").reason);
+        assertEquals("CITRIX_MEASUREMENT_SETTING_INVALID", citrix("N0a,N9").reason);
+        assertTrue(decisions.isEmpty() && stub.requests.isEmpty());
+
+        stub.answer = PinnedMeasurementChannelTest::citrixAnswer;
+        citrix("N0a,N0b");
+        int sent = stub.requests.size();
+        stub.present(second);
+        Job changed = citrix("N0a,N9,N0b");
+        assertEquals("FAILED", changed.state);
+        assertEquals("CERTIFICATE_CHANGED", changed.reason);
+        assertEquals(sent, stub.requests.size(), "refused in the handshake: no login, no credential, no logout");
+        assertEquals(false, changed.rows.get("citrix_measure_n0a").get("commandSent"));
+        assertEquals("NOT_SENT", changed.rows.get("citrix_measure_n9").get("rowState"));
+        assertEquals("NOT_SENT", changed.rows.get("citrix_measure_n0b").get("rowState"));
     }
 
     private static LoopbackTlsStub.Response f5Answer(LoopbackTlsStub.Request request) {

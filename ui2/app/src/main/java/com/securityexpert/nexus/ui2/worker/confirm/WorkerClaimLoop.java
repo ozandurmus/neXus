@@ -63,6 +63,7 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY,
+            com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY,
             ConfirmCapabilityIds.DEVICE_CONFIRM_CHECK_POINT, ConfirmCapabilityIds.DEVICE_CONFIRM_PALO_ALTO,
@@ -261,6 +262,12 @@ public final class WorkerClaimLoop {
             com.securityexpert.nexus.ui2.worker.diagnostic.F5BigIpCommandMeasurementJobExecutor executor) {
         this.f5CommandMeasurementExecutor=executor; return this;
     }
+    private com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor citrixAdcCommandMeasurementExecutor;
+    /** Citrix ADC read-only request measurement (PO 2026-12-23, V421): every row off until the server setting names it. */
+    public WorkerClaimLoop withCitrixAdcCommandMeasurement(
+            com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor executor) {
+        this.citrixAdcCommandMeasurementExecutor=executor; return this;
+    }
     private com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor nexusCommandMeasurementExecutor;
     /** Cisco Nexus read-only command measurement (PO 2026-12-16, V396): every row off until the server setting names it. */
     public WorkerClaimLoop withNexusCommandMeasurement(
@@ -455,6 +462,7 @@ public final class WorkerClaimLoop {
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.CAPABILITY)
+            || capability.equals(com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.pathvalidation.PathValidation.CAPABILITY)
             || capability.equals(com.securityexpert.nexus.ui2.jobs.staticroute.StaticRoutePreview.CAPABILITY) ? "DIAGNOSTIC" : "INVENTORY";
     }
@@ -828,6 +836,16 @@ public final class WorkerClaimLoop {
                         com.securityexpert.nexus.ui2.jobs.JobState.REJECTED,"system:worker","f5_measurement_claim_check","EXECUTOR_UNAVAILABLE");
                 } else {
                     f5CommandMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
+                        hostOf(endpoint.addressRef()),httpsPortOf(endpoint.addressRef()),device.credentialReferenceId());
+                }
+                return true;
+            }
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY.equals(job.capabilityId())) {
+                if (citrixAdcCommandMeasurementExecutor == null) {
+                    leaseRepository.transitionState(claimed.jobId(),claimed.leaseEpoch(),com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,
+                        com.securityexpert.nexus.ui2.jobs.JobState.REJECTED,"system:worker","citrix_measurement_claim_check","EXECUTOR_UNAVAILABLE");
+                } else {
+                    citrixAdcCommandMeasurementExecutor.execute(claimed.jobId(),claimed.leaseEpoch(),job.targetDeviceId(),
                         hostOf(endpoint.addressRef()),httpsPortOf(endpoint.addressRef()),device.credentialReferenceId());
                 }
                 return true;

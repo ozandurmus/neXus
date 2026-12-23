@@ -77,6 +77,7 @@ const VENDOR_LABEL: Record<Vendor, string> = {
   cisco_asa: "Cisco ASA",
   fortinet: "Fortinet",
   pulse_secure: "Pulse Secure",
+  citrix_adc: "Citrix ADC (NetScaler)",
 };
 
 /** V64: vendors reached over HTTPS -- an appliance role, a password credential; Radware also an export passphrase. */
@@ -174,7 +175,7 @@ export function AddDeviceDialogTrigger() {
   );
 }
 
-type Phase = "form" | "submitting" | "confirming" | "terminal";
+type Phase = "form" | "submitting" | "confirming" | "terminal" | "registered";
 type DiscoveryPhase = "form" | "starting" | "polling" | "failed" | "candidates" | "importing" | "done";
 
 /**
@@ -403,13 +404,14 @@ function AddDeviceDialogContent({ onClose, initialMode = "single" }: { readonly 
       setPhase("submitting");
       try {
         const effectiveRole: DeviceRole = (vendor === "radware" && radwareKind === "cyber_controller") || vendor === "bluecoat" ? "management_server"
-          : HTTPS_VENDORS.has(vendor) ? "appliance" : vendor === "cisco_asa" ? "gateway"
+          : HTTPS_VENDORS.has(vendor) ? "appliance" : vendor === "cisco_asa" || vendor === "citrix_adc" ? "gateway"
             : vendor === "fortinet" ? (fortiKind === "fortimanager" ? "management_server" : "gateway") : role;
         const result = await addDeviceSingle(trimmedAddress, effectiveRole, vendor, credentialId,
           defensePro || (pulseSecure && passphraseCredentialId) ? passphraseCredentialId : undefined);
         setDeviceId(result.device_id);
         setActiveJobId(result.job_id);
-        setPhase("confirming");
+        // No job means no enrollment check exists for this vendor: there is nothing to wait for.
+        setPhase(result.job_id ? "confirming" : "registered");
       } catch (err) {
         const apiErr = err as ApiError;
         if (apiErr.status === 422) {
@@ -648,6 +650,10 @@ function AddDeviceDialogContent({ onClose, initialMode = "single" }: { readonly 
               // CISCO_ASA_CONTRACT.md: a firewall over SSH with a privilege-15 account.
               <TextField label="Role" size="small" fullWidth disabled value="Security device"
                 helperText="SSH with a privilege-15 account. Backup: configuration text, then the ASA archive over SCP (ssh scopy enabled)." />
+            ) : vendor === "citrix_adc" ? (
+              // PO 2026-12-23: registration and a read-only test reading only; a load balancer in the data path.
+              <TextField label="Role" size="small" fullWidth disabled value="Security device"
+                helperText="HTTPS with a local read-only account. Registered as a draft: nothing is collected yet." />
             ) : vendor === "fortinet" ? (
               <TextField label="Fortinet device" select size="small" fullWidth value={fortiKind}
                 onChange={(e) => setFortiKind(e.target.value as "fortigate" | "fortimanager")}
@@ -692,6 +698,7 @@ function AddDeviceDialogContent({ onClose, initialMode = "single" }: { readonly 
               <MenuItem value="bluecoat">Blue Coat Management Center (HTTPS, port 8082)</MenuItem>
               <MenuItem value="cisco_asa">Cisco ASA (SSH)</MenuItem>
               <MenuItem value="pulse_secure">Pulse Secure / Ivanti Connect Secure (HTTPS)</MenuItem>
+              <MenuItem value="citrix_adc">Citrix ADC (NetScaler) (HTTPS)</MenuItem>
               <MenuItem value="fortinet">Fortinet (FortiGate / FortiManager)</MenuItem>
             </TextField>
             {vendor === "radware" && (
@@ -742,6 +749,15 @@ function AddDeviceDialogContent({ onClose, initialMode = "single" }: { readonly 
             <OnboardingSteps flow={detail?.onboarding ?? null} confirmState={detail?.job?.state ?? "REQUESTED"} />
             <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
               {address} · the flow continues on the server if you close this window.
+            </Typography>
+          </Stack>
+        )}
+
+        {mode === "single" && phase === "registered" && (
+          <Stack spacing={1.5} sx={{ py: 2 }}>
+            <Typography variant="body1" role="status">Registered as a draft</Typography>
+            <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+              {address} · there is no enrollment check for {VENDOR_LABEL[vendor]} yet, so nothing runs on the device.
             </Typography>
           </Stack>
         )}
@@ -1003,9 +1019,9 @@ function AddDeviceDialogContent({ onClose, initialMode = "single" }: { readonly 
           disabled={dialogBusy}
           sx={{ textTransform: "none", color: m3.primary }}
         >
-          {phase === "terminal" || discoveryPhase === "done" ? "Close" : "Cancel"}
+          {phase === "terminal" || phase === "registered" || discoveryPhase === "done" ? "Close" : "Cancel"}
         </Button>
-        {mode === "single" && phase !== "terminal" && (
+        {mode === "single" && phase !== "terminal" && phase !== "registered" && (
           <M3Button deviceJob emphasis="filled" onClick={handleSubmit} disabled={!canSubmit}>
             Enrol
           </M3Button>

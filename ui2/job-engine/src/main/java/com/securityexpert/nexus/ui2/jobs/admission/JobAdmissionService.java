@@ -32,7 +32,7 @@ import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunSnapshot;
  *   <li><b>Target device is enrolled and not disabled</b> ({@link
  *       DeviceEnrollmentReadPort}, F6) -- refuses {@code DEVICE_NOT_FOUND},
  *       {@code DEVICE_DRAFT}, or {@code DEVICE_DISABLED}. The two {@code DRAFT} exceptions are the enrollment confirm
- *       (EC-J1) and, through {@link #submitTopologyMeasurement} only, the three topology measurements. Re-checked again
+ *       (EC-J1) and, through {@link #submitTopologyMeasurement} only, the four topology measurements. Re-checked again
  *       at claim time (F6's second enforcement point) because a device can
  *       be disabled, or degrade, between admission and claim.</li>
  *   <li><b>Idempotency</b> (C2 §2.3) -- a client-supplied key that already
@@ -89,9 +89,9 @@ public final class JobAdmissionService {
     }
 
     /**
-     * The admission of one of the three topology measurement jobs (PO 2026-12-23, successor of EC-J1): every check of
+     * The admission of one of the four topology measurement jobs (PO 2026-12-23, successor of EC-J1): every check of
      * {@link #submit}, except that a not disabled {@code DRAFT} device of the capability's own vendor is a target ({@link
-     * TopologyMeasurementTargets}). Only the three measurement services call it, and only for a security_admin's request;
+     * TopologyMeasurementTargets}). Only the four measurement services call it, and only for a security_admin's request;
      * {@link #submit} keeps refusing {@code DRAFT} for these capabilities too. Admission writes nothing on the device row.
      */
     public AdmissionResult submitTopologyMeasurement(String capabilityId, String targetDeviceId, String clientIdempotencyKey,

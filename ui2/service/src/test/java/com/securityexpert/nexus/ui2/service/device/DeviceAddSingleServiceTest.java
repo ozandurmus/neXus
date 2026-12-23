@@ -340,6 +340,40 @@ class DeviceAddSingleServiceTest {
     }
 
     @Test
+    void citrixAdcIsRegisteredDraftOverHttpsAsAGatewayWithNoConfirmJob() {
+        // PO 2026-12-23: vendor token citrix_adc, read-only over NITRO, api_password credential by reference. No Citrix confirm
+        // exists, so the unit stays DRAFT and no job is admitted, exactly like f5_bigip; nothing is contacted.
+        FakeDeviceRepository devices = new FakeDeviceRepository();
+        DeviceRegistrationService registrationService =
+                new DeviceRegistrationService(devices, new FakeCredentialReferenceRepository());
+        InMemoryJobAdmissionRepository jobs = new InMemoryJobAdmissionRepository();
+        JobAdmissionService jobAdmissionService = new JobAdmissionService(confirmCapabilityRegistry(), readPortOver(devices), jobs);
+        DeviceAddSingleService service =
+                new DeviceAddSingleService(new DirectTransactionBoundary(), registrationService, jobAdmissionService, devices);
+
+        DeviceAddSingleService.Outcome outcome =
+                service.addSingle(ACTOR, "gateway", "198.51.100.50", "citrix_adc", CREDENTIAL_REF);
+
+        DeviceAddSingleService.Outcome.Admitted admitted = assertInstanceOf(DeviceAddSingleService.Outcome.Admitted.class, outcome);
+        assertEquals(null, admitted.jobId(), "no confirm job for Citrix ADC");
+        assertEquals(1, devices.registered.size());
+        assertEquals("https", devices.registered.get(0).transportKind());
+        assertEquals("citrix_adc", devices.registered.get(0).vendorHint());
+        assertEquals("gateway", devices.registered.get(0).role());
+        assertEquals(CREDENTIAL_REF, devices.registered.get(0).credentialReferenceId());
+        assertTrue(jobs.jobsByIdempotencyKey.isEmpty(), "nothing admitted against the DRAFT device");
+        assertEquals(DeviceAddSingleService.REASON_CONFIRM_NOT_AVAILABLE,
+                assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                        service.retryConfirm(admitted.deviceId(), ACTOR)).reasonCode());
+        for (String role : new String[] {"management_server", "appliance"}) {
+            assertEquals(DeviceRegistrationService.REASON_VENDOR_HINT_INVALID,
+                    assertInstanceOf(DeviceAddSingleService.Outcome.ValidationFailed.class,
+                            service.addSingle(ACTOR, role, "198.51.100.51", "citrix_adc", CREDENTIAL_REF)).reasonCode(),
+                    "a Citrix ADC is a data-path load balancer: role gateway only");
+        }
+    }
+
+    @Test
     void emptyObjectBodyWithNullVendorIsRefusedNotAnException() {
         FakeDeviceRepository devices = new FakeDeviceRepository();
         DeviceRegistrationService registrationService =

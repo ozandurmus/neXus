@@ -189,6 +189,30 @@ describe("AddDeviceDialog", () => {
     })).toBe(false);
   });
 
+  it("registers a Citrix ADC as a gateway draft and waits for no enrollment job", async () => {
+    const fetchMock = routedFetch({
+      "/credentials": CREDENTIALS_ROUTE,
+      "/session/status": { body: { csrf_token: "test-csrf" } },
+      "/devices/add-single": { body: { device_id: "dev-1", job_id: null, enrollment_state: "DRAFT" } },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(withTheme(<AddDeviceDialogTrigger />));
+    await openDialogAndFillAddress("192.0.2.50");
+
+    fireEvent.mouseDown(screen.getByLabelText("Vendor"));
+    fireEvent.click(await screen.findByRole("option", { name: "Citrix ADC (NetScaler) (HTTPS)" }));
+    expect(screen.getByDisplayValue("Security device")).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enrol" })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "Enrol" }));
+
+    expect(await screen.findByText("Registered as a draft")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enrol" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Close" })).not.toBeDisabled());
+    const added = fetchMock.mock.calls.find(([input]) => String(input).split("?")[0] === "/devices/add-single");
+    expect(JSON.parse(String(added?.[1]?.body))).toMatchObject({ role: "gateway", vendor: "citrix_adc" });
+    expect(fetchMock.mock.calls.some(([input]) => String(input).split("?")[0] === "/devices/dev-1")).toBe(false);
+  });
+
   it("keeps polling after a timed-out device read and reaches the terminal phase", async () => {
     let deviceReads = 0;
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {

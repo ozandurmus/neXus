@@ -1108,7 +1108,8 @@ export function deleteCredential(credentialId: string): Promise<{ credential_id:
 
 export interface AddDeviceSingleResult {
   readonly device_id: string;
-  readonly job_id: string;
+  /** Null for a vendor with no enrollment check: the device is registered DRAFT and no job runs. */
+  readonly job_id: string | null;
   readonly enrollment_state: "DRAFT";
 }
 
