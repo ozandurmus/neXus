@@ -22,7 +22,7 @@ import { ScreenHeader, ListDetail, EmptyPanel, ScreenRoot } from "../../ui-kit/S
 import { Icon } from "../../ui-kit/Icon";
 import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
 import { SelectField } from "../../ui-kit/SelectField";
-import { PLANE_ADMIN, PLANE_COLLECT, planeGranted } from "../../app-shell/actionAccess";
+import { PLANE_ADMIN, PLANE_COLLECT, planeGranted, useRoleAllows } from "../../app-shell/actionAccess";
 import { formatCount, joinDot } from "../../ui-kit/format";
 import { plural } from "../../ui-kit/plural";
 import { MONO, m3 } from "../../theme/m3Theme";
@@ -33,7 +33,7 @@ import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { useListSearch } from "../../ui-kit/listSearch";
 import { usePreferenceFlag } from "../../ui-kit/preference";
 import { useSession } from "../../auth/SessionContext";
-import { requestBulkInventoryCollect, requestBulkConfigurationCollect, listConfigurations, getOverview, listDevices, getManagementTree, getLogFindingChips, type ApiError, type DeviceSummary, type ClusterInventory, type ManagementTree, type ManagementTreeNode, type LogFindingChipData } from "../../auth/adminApi";
+import { requestBulkInventoryCollect, requestBulkConfigurationCollect, deleteDevice, listConfigurations, getOverview, listDevices, getManagementTree, getLogFindingChips, type ApiError, type DeviceSummary, type ClusterInventory, type ManagementTree, type ManagementTreeNode, type LogFindingChipData } from "../../auth/adminApi";
 import { LogFindingChip } from "./LogFindingChip";
 import { LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_VALUES, LOG_FILTER_WORDS, clusterLogChip, deviceMatchesLogFilter, logCsvCells, logFilterCounts, logFilterFromUrl, normalizeLogChipsAnswer, type LogFilter } from "./logFindingsModel";
 import { deviceNameLabel, enrollmentStateLabel, enrollmentStateTone } from "../../shared-domain/deviceCopy";
@@ -1091,6 +1091,11 @@ export function matchesForm(device: Pick<DeviceSummary, "cluster_member_ref" | "
 }
 
 /** The Inventory screen: the Labels page at its own address (`/m/inventory/labels`), else the devices and their lifecycle view. */
+function linkedDeviceIdOf(pathname: string): string | null {
+  const match = /^\/m\/inventory\/devices\/([^/]+)\/?$/.exec(pathname);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export function InventoryScreen() {
   const pathname = useLocationPathname();
   const search = useLocationSearch();
@@ -1188,7 +1193,16 @@ function DevicesScreen() {
   }, [hasSystemLogDevices, canReadLogFindings]);
   // Cross-screen links (global search, cluster context strip): preselect a cluster or a device once the list is in.
   const [pendingClusterRef, setPendingClusterRef] = useState<string | null>(() => urlParam("cluster_ref"));
-  const [pendingDeviceId, setPendingDeviceId] = useState<string | null>(() => urlParam("device_id"));
+  // `/m/inventory/devices/<device_id>` (links, bookmarks, mails) is this same screen with that device open.
+  const linkedDeviceId = linkedDeviceIdOf(useLocationPathname());
+  const [pendingDeviceId, setPendingDeviceId] = useState<string | null>(
+    () => urlParam("device_id") ?? linkedDeviceIdOf(window.location.pathname));
+  useEffect(() => { if (linkedDeviceId) setPendingDeviceId(linkedDeviceId); }, [linkedDeviceId]);
+  // The device a link asked for, once it was looked up in the list; `missingDeviceId` when the list does not hold it.
+  const [appliedDeviceId, setAppliedDeviceId] = useState<string | null>(null);
+  const [missingDeviceId, setMissingDeviceId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const canDelete = useRoleAllows(PLANE_ADMIN);
   useUrlParamSync("cluster_ref", useCallback((value: string | null) => { if (value) setPendingClusterRef(value); }, []));
   useUrlParamSync("device_id", useCallback((value: string | null) => { if (value) setPendingDeviceId(value); }, []));
   // Overview links (OVERVIEW_EXCEPTION_SCREEN_CONTRACT §4.2): inventory evidence age bucket and hotfix level.
@@ -1330,9 +1344,34 @@ function DevicesScreen() {
         setSelectedDevice(found);
         setSelectedCluster(null);
       }
+      setAppliedDeviceId(pendingDeviceId);
+      setMissingDeviceId(found ? null : pendingDeviceId);
       setPendingDeviceId(null);
     }
   }, [devices, pendingClusterRef, pendingDeviceId]);
+
+  // Once the reader moves off the linked device, the address stops naming it (a reload must not bring it back).
+  useEffect(() => {
+    if (!linkedDeviceId || appliedDeviceId !== linkedDeviceId || selectedDevice?.device_id === linkedDeviceId) return;
+    if (missingDeviceId === linkedDeviceId && !selectedDevice && !selectedCluster) return;
+    setAppliedDeviceId(null);
+    setDeleteError(null);
+    navigateTo(`/m/inventory/devices${window.location.search}`, "replace");
+  }, [linkedDeviceId, appliedDeviceId, missingDeviceId, selectedDevice, selectedCluster]);
+
+  const onDeleteLinked = async (deviceId: string) => {
+    if (!window.confirm("Delete this device and all of its collected records? This cannot be undone.")) return;
+    setDeleteError(null);
+    try {
+      await deleteDevice(deviceId);
+      setSelectedDevice(null);
+      refresh();
+    } catch (err) {
+      const message = describeApiError(err);
+      setDeleteError(message === "BACKUP_DISPOSITION_REQUIRED"
+        ? "This device has backups. Delete it in Administration, which asks what to do with them." : message);
+    }
+  };
 
   const formCounts = {
     standalone: devices?.filter((d) => matchesForm(d, "standalone")).length ?? 0,
@@ -1639,7 +1678,9 @@ function DevicesScreen() {
       {objectOpen
         // An open object gets the room (post-release review 2026-10-18, R13: tab content within ~420 px at 1440 × 900):
         // the title, its count, the way back to the landing and the five fleet controls share one 40 px row.
-        ? <CompactScreenHeader title="Devices" subtitle={subtitle} actions={actions}
+        ? <CompactScreenHeader title="Devices" subtitle={subtitle} actions={canDelete && linkedDeviceId && selectedDevice?.device_id === linkedDeviceId
+            ? <>{actions}<M3Button emphasis="outlined" onClick={() => void onDeleteLinked(linkedDeviceId)}>Delete Device</M3Button></>
+            : actions}
             back={<M3Button emphasis="text" onClick={closeObject}>← Fleet summary</M3Button>} />
         : <ScreenHeader title="Devices" subtitle={subtitle} actions={
             <Box data-testid="devices-header-actions" sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap", "& .MuiButton-root": { height: 34, px: 1.5, borderRadius: "8px", fontSize: 13 } }}>
@@ -1652,6 +1693,11 @@ function DevicesScreen() {
             Bulk collect admitted {bulkResult.admitted} of {bulkResult.enrolled_devices} enrolled devices.
             {bulkResult.refused > 0 && ` (${bulkResult.refused} refused.)`} View Operations &gt; Jobs for progress.
           </Typography>
+        </Box>
+      )}
+      {deleteError && (
+        <Box sx={{ px: 3, pb: 2 }}>
+          <Typography variant="body2" color="error" role="status">Delete failed: {deleteError}</Typography>
         </Box>
       )}
       <ListDetail
@@ -1732,6 +1778,8 @@ function DevicesScreen() {
                     : undefined}
                 />
               </Stack>
+            ) : missingDeviceId && linkedDeviceId === missingDeviceId ? (
+              <EmptyPanel title="Device not found" body="The device this address names is not in the device list. It may have been deleted." />
             ) : (devices?.length ?? 0) === 0 ? (
               <EmptyPanel
                 title="No device to show"
