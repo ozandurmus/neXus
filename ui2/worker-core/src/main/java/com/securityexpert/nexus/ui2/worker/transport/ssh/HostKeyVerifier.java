@@ -50,6 +50,10 @@ public final class HostKeyVerifier {
             return expected.get().equals(presentedFingerprint) ? Decision.MATCH : Decision.MISMATCH;
         }
         if (trustRuleResolver.allowTrustOnFirstUse(ref, host, port)) {
+            // PO 2026-12-23: a key recorded under another algorithm makes this a changed key, never a first use.
+            if (trustRuleResolver.recordedUnderOtherAlgorithm(ref, host, port, algorithm).isPresent()) {
+                return Decision.MISMATCH;
+            }
             boolean recorded;
             try {
                 recorded = trustRuleResolver.recordTrustOnFirstUse(host, port, algorithm, presentedFingerprint);
