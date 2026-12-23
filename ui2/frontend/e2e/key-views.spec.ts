@@ -28,6 +28,25 @@ test("Inventory: opens a device and every available detail tab including Interfa
   }
 });
 
+test("Inventory: device list rows contain their content", { tag: ["@mod-inventory", "@module-devices"] }, async ({ page, safety }) => {
+  await visit(page, "screen=inventory", "Devices");
+  const rows = page.getByTestId("device-list-column").locator('[data-row="cluster"], [data-row="device"], [data-row="manager-head"]');
+  await expect(rows.first()).toBeVisible();
+  await safety.checkpoint(); // the log chips are read after the list: measure with them on the rows
+  for (const width of [1280, 900]) {
+    await page.setViewportSize({ width, height: 720 });
+    // A count only: a failure never prints a row's text.
+    const outside = await rows.evaluateAll((elements) => elements.filter((row) => {
+      const box = row.getBoundingClientRect();
+      return Array.from(row.querySelectorAll("*")).some((child) => {
+        const r = child.getBoundingClientRect();
+        return r.height > 0 && (r.top < box.top - 1 || r.bottom > box.bottom + 1 || r.left < box.left - 1 || r.right > box.right + 1);
+      });
+    }).length);
+    expect(outside, `Device list rows with content outside the row at ${width} px`).toBe(0);
+  }
+});
+
 test("Inventory: Check Point failover units use the device list's VS names", { tag: ["@mod-inventory", "@mod-operations", "@module-devices", "@module-operations"] }, async ({ page, safety }) => {
   await visit(page, "screen=inventory", "Devices");
   const devices = await browserGet<{ devices: DeviceSummary[] }>(page, "/devices");

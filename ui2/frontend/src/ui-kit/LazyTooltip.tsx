@@ -1,5 +1,32 @@
-import { cloneElement, useEffect, useRef, useState, type ReactElement, type Ref, type SyntheticEvent } from "react";
+import { cloneElement, createContext, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode, type Ref, type SyntheticEvent } from "react";
 import Tooltip, { type TooltipProps } from "@mui/material/Tooltip";
+
+const NativeTitleContext = createContext(false);
+
+/**
+ * Hints below this provider are the browser's own `title`, not a MUI Tooltip: for a dense scrolling list (the device
+ * list, PO 2026-12-23). The browser shows at most one, drops it when the pointer leaves or the list scrolls, and it
+ * never stays open over the neighbouring rows. A title that is not a string keeps the MUI Tooltip.
+ */
+export function NativeTitles({ children }: { readonly children: ReactNode }) {
+  return <NativeTitleContext.Provider value={true}>{children}</NativeTitleContext.Provider>;
+}
+
+/** The child with the string hint as its `title` (and, unless it names itself, its `aria-label`, as MUI does). */
+function withNativeTitle(child: ReactElement<Record<string, unknown>>, title: string): ReactElement {
+  if (!title) return child;
+  return cloneElement(child, {
+    ...(child.props.title === undefined ? { title } : {}),
+    ...(child.props["aria-label"] === undefined ? { "aria-label": title } : {}),
+  });
+}
+
+/** A plain MUI Tooltip that becomes the native `title` inside {@link NativeTitles}; for a child that stays mounted. */
+export function HintTooltip(props: TooltipProps) {
+  const native = useContext(NativeTitleContext);
+  if (native && typeof props.title === "string") return withNativeTitle(props.children as ReactElement<Record<string, unknown>>, props.title);
+  return <Tooltip {...props} />;
+}
 
 /**
  * A MUI Tooltip that is built on first pointer contact.
@@ -21,6 +48,7 @@ type Contact = "mouseover" | "touchstart";
 
 export function LazyTooltip(props: TooltipProps) {
   const { title, children, describeChild } = props;
+  const native = useContext(NativeTitleContext);
   const [armed, setArmed] = useState<Contact | null>(null);
   const node = useRef<HTMLElement | null>(null);
   const child = children as ReactElement<Record<string, unknown> & { ref?: Ref<HTMLElement> }>;
@@ -47,6 +75,7 @@ export function LazyTooltip(props: TooltipProps) {
     else if (childRef && typeof childRef === "object") (childRef as { current: HTMLElement | null }).current = value;
   };
 
+  if (native && typeof title === "string") return withNativeTitle(child, title);
   if (describeChild) return <Tooltip {...props} />;
   const own = child.props;
   const once = (handler: unknown) => (typeof handler === "function" ? (event: SyntheticEvent) => { if (!replaying.current) handler(event); } : undefined);

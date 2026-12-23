@@ -1,6 +1,6 @@
 import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
-import Tooltip from "@mui/material/Tooltip";
+import { HintTooltip } from "../ui-kit/LazyTooltip";
 import { m3 } from "../theme/m3Theme";
 import { jobTypeLabel } from "../ui-kit/presenters";
 
@@ -45,17 +45,17 @@ export function JobStatusIndicator({
 
   if (normalized === "EXECUTING") {
     return (
-      <Tooltip title={`In progress: ${label} is running...`} arrow>
+      <HintTooltip title={`In progress: ${label} is running...`} arrow>
         <Box sx={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: dimension, height: dimension }}>
           <CircularProgress size={size === "small" ? 13 : 16} thickness={5} sx={{ color: m3.primary }} />
         </Box>
-      </Tooltip>
+      </HintTooltip>
     );
   }
 
   if (normalized === "CLAIMED" || normalized === "REQUESTED") {
     return (
-      <Tooltip title={`Queued in worker: ${label} waiting to execute`} arrow>
+      <HintTooltip title={`Queued in worker: ${label} waiting to execute`} arrow>
         <Box
           component="span"
           sx={{
@@ -74,14 +74,14 @@ export function JobStatusIndicator({
         >
           ⏱
         </Box>
-      </Tooltip>
+      </HintTooltip>
     );
   }
 
   if (normalized === "FAILED" || normalized === "REJECTED") {
     const reasonText = terminalReason ? `: ${terminalReason}` : "";
     return (
-      <Tooltip title={`Failed${reasonText}`} arrow>
+      <HintTooltip title={`Failed${reasonText}`} arrow>
         <Box
           component="span"
           sx={{
@@ -101,7 +101,7 @@ export function JobStatusIndicator({
         >
           ⚠
         </Box>
-      </Tooltip>
+      </HintTooltip>
     );
   }
 
