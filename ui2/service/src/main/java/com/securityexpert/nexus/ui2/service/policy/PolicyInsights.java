@@ -1015,6 +1015,15 @@ public final class PolicyInsights {
             SUPPORTED, NONE, List.of(), List.of(finding.get().evidence()), counter));
     }
 
+    /** The I11 grade of one domain-index row: PROVEN, INDICATED, or null when the object is not an unused candidate. */
+    static String unusedObjectGrade(Map<String, Object> row) {
+        if (Boolean.TRUE.equals(row.get("unused"))) return PROVEN;
+        boolean noReference = number(row.get("ruleCount")) + number(row.get("groupCount")) == 0;
+        return row.get("unused") == null && noReference && "RESOLVED".equals(row.get("status"))
+                && !Set.of("any", "unresolved", "tag", "dynamic-object").contains(String.valueOf(row.get("type")))
+                && !Boolean.TRUE.equals(row.get("managementInUse")) ? INDICATED : null;
+    }
+
     /**
      * I11 and I12 over the package's domain. An unused object is PROVEN only when the management's own unused-object report
      * says so and no stored reference contradicts it ({@link PolicyDomainIndex}: {@code unused} is TRUE only then); an object
@@ -1022,11 +1031,10 @@ public final class PolicyInsights {
      */
     private static void objects(Metadata meta, PolicyDomainIndex index, List<Insight> out) {
         for (var row : index.objects) {
-            String uid = String.valueOf(row.get("uid")), type = String.valueOf(row.get("type"));
-            boolean reported = Boolean.TRUE.equals(row.get("unused"));
-            boolean noReference = number(row.get("ruleCount")) + number(row.get("groupCount")) == 0;
-            if (!reported && !(row.get("unused") == null && noReference && "RESOLVED".equals(row.get("status"))
-                    && !Set.of("any", "unresolved", "tag", "dynamic-object").contains(type) && !Boolean.TRUE.equals(row.get("managementInUse")))) continue;
+            String uid = String.valueOf(row.get("uid"));
+            String grade = unusedObjectGrade(row);
+            if (grade == null) continue;
+            boolean reported = PROVEN.equals(grade);
             @SuppressWarnings("unchecked") var reasons = (List<String>) row.get("usageReasons");
             out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I11", uid), "I11", reported ? PROVEN : INDICATED, "domain", List.of(), List.of(uid),
                 PROVEN, reported ? NONE : VENDOR_REPORT, reported ? List.of(INSTALL_STATE_NOT_VERIFIED) : List.of(), List.of(),

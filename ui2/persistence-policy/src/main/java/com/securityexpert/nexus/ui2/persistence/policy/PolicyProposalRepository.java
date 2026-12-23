@@ -31,6 +31,8 @@ public interface PolicyProposalRepository {
     String REMOVAL_OBSERVED = "REMOVAL_OBSERVED";
     String REORDER_OBSERVED = "REORDER_OBSERVED";
     String MERGE_OBSERVED = "MERGE_OBSERVED";
+    /** A duplicate object with no collected reference left; its removal is a later step. */
+    String REPLACE_OBSERVED = "REPLACE_OBSERVED";
     String DRIFTED = "DRIFTED";
     String KEPT_VALID = "KEPT_VALID";
     String KEPT_INVALIDATED = "KEPT_INVALIDATED";

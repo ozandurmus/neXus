@@ -75,7 +75,7 @@ final class PanObjectInsights {
         };
     }
     /** An address selector may resolve to an external list or a region when no address of the name exists. */
-    private static List<String> keysFor(String family, String name) {
+    static List<String> keysFor(String family, String name) {
         return family.equals("address") ? List.of("address:" + name, "external-list:" + name, "region:" + name) : List.of(family + ":" + name);
     }
 
@@ -165,6 +165,42 @@ final class PanObjectInsights {
             if (scope.collectedAt() != null && (oldest == null || scope.collectedAt().isBefore(oldest))) oldest = scope.collectedAt();
         }
         return new Result(List.copyOf(summaries), List.copyOf(unused), notEvaluable, List.copyOf(duplicates), named, oldest);
+    }
+
+    /** The chain of a scope, Shared first and the scope itself last. */
+    static List<String> chain(Source source, String ref) {
+        List<String> out = new ArrayList<>(tree(source).ancestorsOrSelf(ref));
+        Collections.reverse(out);
+        return out;
+    }
+
+    /** The scope and every descendant of it: the scopes whose rules and groups can use its objects. */
+    static List<String> subtree(Source source, String ref) {
+        return tree(source).subtreeOrSelf(ref);
+    }
+
+    /** Null when every scope that can reference an object of {@code ref} is current evidence; otherwise the closed reason. */
+    static String scopeGate(Source source, String ref) {
+        Tree tree = tree(source);
+        Scope scope = tree.scopes.get(ref);
+        return scope == null ? SCOPE_FAILED : gate(source, tree, scope, tree.reach(ref));
+    }
+
+    /** True when the item's family and name is also defined in another scope of its chain or below (cross-scope override). */
+    static boolean definedElsewhere(Source source, String ref, PanScopeItem item) {
+        for (String other : tree(source).reach(ref)) {
+            if (other.equals(ref)) continue;
+            for (PanScopeItem defined : source.items().getOrDefault(other, List.of())) {
+                if (defined.family().equals(item.family()) && defined.name().equals(item.name())) return true;
+            }
+        }
+        return false;
+    }
+
+    private static Tree tree(Source source) {
+        Map<String, Scope> scopes = new LinkedHashMap<>();
+        for (Scope scope : source.scopes()) scopes.put(scope.ref(), scope);
+        return new Tree(scopes);
     }
 
     /** Scopes that could reference or define-over an object of scope S: S, its ancestors and all its descendants. */

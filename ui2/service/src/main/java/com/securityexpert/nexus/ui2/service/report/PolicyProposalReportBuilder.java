@@ -58,6 +58,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     /** The insight types of each queue (the Insights screen's own queue membership); {@code all} is every type. */
     public static final Map<String, Set<String>> QUEUE_TYPES = Map.of(
             "expired", Set.of("I9"),
+            "objects", Set.of("I11", "I12"),
             "disabled", Set.of("I8"),
             "shadowed", Set.of("I1", "I2", "I3", "I4"),
             "unused", Set.of("I10"),
@@ -65,7 +66,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             "reorder", Set.of("I7", "I5"),
             "all", Set.of());
 
-    private static final Map<String, String> QUEUE_LABEL = Map.of("expired", "Expired", "disabled", "Disabled",
+    private static final Map<String, String> QUEUE_LABEL = Map.of("objects", "Unused and duplicate objects", "expired", "Expired", "disabled", "Disabled",
             "shadowed", "Shadowed", "unused", "Unused", "broad", "Broad", "reorder", "Reorder and merge", "all", "All insights");
     private static final Map<String, String> TYPE_LABEL = Map.ofEntries(Map.entry("I1", "Redundant (shadowed)"),
             Map.entry("I2", "Conflicting (shadowed)"), Map.entry("I3", "Covered by earlier rules together"),
@@ -206,6 +207,12 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             proposal = source.proposal(p.proposalId()).orElseThrow(PolicyProposalReportBuilder::proposalNotFound);
             policyId = str(proposal, "policyId");
             if (masked) proposal = source.masked(proposal);
+            // An object proposal of a cleanup run has no package snapshot and no rule: it has its own board.
+            if (PolicyObjectProposalReport.handles(proposal)) {
+                Map<String, Object> run = source.cleanupRun(p.proposalId()).orElse(null);
+                if (run != null && masked) run = map(source.masked(Map.of("cleanupRun", run)).get("cleanupRun"));
+                return PolicyObjectProposalReport.build(ctx, proposal, run);
+            }
         } else {
             policyId = p.policyId();
             queue = p.findingQueue();

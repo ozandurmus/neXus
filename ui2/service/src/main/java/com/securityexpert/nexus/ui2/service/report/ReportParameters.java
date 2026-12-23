@@ -88,7 +88,7 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public static final String FINDING_QUEUE = "finding_queue";
     public static final String UNUSED_DAYS = "unused_days";
     /** The closed POL-01 finding queues: the six Insights Action Queues and every insight of the policy. */
-    public static final List<String> FINDING_QUEUES = List.of("expired", "disabled", "shadowed", "unused", "broad", "reorder", "all");
+    public static final List<String> FINDING_QUEUES = List.of("expired", "disabled", "shadowed", "unused", "broad", "reorder", "objects", "all");
     /**
      * The last-resort Unused queue threshold (PO Q-R1, 2026-12-07: 180 days). The installation setting is the default
      * (PO D3, 2026-12-09); this number is used only where no setting can be read.

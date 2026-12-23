@@ -24,6 +24,7 @@ final class PolicyCleanupReportSection {
     static Section section(Map<String, Object> run, Map<String, Object> proposal) {
         Map<String, Map<?, ?>> items = new HashMap<>();
         for (Map<?, ?> item : maps(proposal.get("items"))) items.put(String.valueOf(item.get("itemId")), item);
+        if (String.valueOf(run.get("flow")).endsWith("_OBJECTS")) return objectSection(run);
         int stage = (int) number(run.get("stage"));
         List<List<Cell>> header = new ArrayList<>();
         header.add(kv("Run", text(run.get("runId"))));
@@ -96,6 +97,89 @@ final class PolicyCleanupReportSection {
                     : stage == 2 ? "Rollback: re-enable the members and disable the new rule."
                             : "Rollback: restore the members from the member definitions of this report and the earlier ones.");
         }
+        if (run.get("statement") instanceof String statement) notes.add(statement);
+        return new Section("cleanup_run", "Cleanup run", List.of(), List.of(), tables, notes);
+    }
+
+    /** The run section of the two object flows: counts per stage, the references to replace, the gate and the limits. */
+    private static Section objectSection(Map<String, Object> run) {
+        boolean duplicates = "DUPLICATE_OBJECTS".equals(run.get("flow"));
+        int stage = (int) number(run.get("stage"));
+        List<List<Cell>> header = new ArrayList<>();
+        header.add(kv("Run", text(run.get("runId"))));
+        header.add(kv("Report in the run", text(run.get("label"))));
+        header.add(kv("Flow", Cell.text(duplicates ? "Duplicate objects (replace the references, then delete)"
+                : "Unused objects (delete; released members follow in the next stage)")));
+        header.add(kv("Stage", Cell.text(duplicates ? stage + " of 2" : String.valueOf(stage))));
+        header.add(kv("Run state", text(run.get("runState"))));
+        header.add(kv("Object scope", Cell.text(text(run.get("scopeKind")).text() + " " + text(run.get("scopeName")).text())));
+        header.add(kv("Evidence of the selection collected at (UTC)", text(run.get("evidenceCollectedAt"))));
+        header.add(kv("Objects in the scope when the run started", text(run.get("objectCountBefore"))));
+        header.add(kv("Objects in the scope in the latest collection", text(run.get("objectCount"))));
+        if (run.get("previousReport") instanceof Map<?, ?> previous) {
+            header.add(kv("Previous report", text(previous.get("reportRunId"))));
+            header.add(kv("Previous report generated at (UTC)", text(previous.get("generatedAt"))));
+            header.add(kv(Boolean.TRUE.equals(previous.get("expired"))
+                    ? "Previous report expired; recorded digest (SHA-256)" : "Previous report digest (SHA-256)",
+                    text(previous.get("sha256"))));
+        } else {
+            header.add(kv("Previous report", Cell.text("None recorded")));
+        }
+        count(header, run, "notSelected", duplicates ? "Sets or objects not selected" : "Offered objects not selected");
+        count(header, run, "held", "Objects held by the gate");
+        count(header, run, "excluded", "Objects left out by the operator");
+        count(header, run, "overridden", "Gate holds overridden with a reason");
+        header.add(kv("What happens next", Cell.text(Boolean.TRUE.equals(run.get("hasNextStage"))
+                ? duplicates ? "After a newer complete collection shows no reference to a duplicate, it can be deleted."
+                        : "After a newer complete collection shows the removals, members they released are offered in a next stage."
+                : "The next complete collection verifies this stage.")));
+
+        List<List<Cell>> removed = new ArrayList<>();
+        for (Map<?, ?> row : maps(run.get("removedByStage"))) {
+            removed.add(List.of(text(row.get("stage")), text(row.get("selected")), text(row.get("removed")), text(row.get("kept"))));
+        }
+        List<List<Cell>> objects = new ArrayList<>();
+        List<List<Cell>> references = new ArrayList<>();
+        for (Map<?, ?> row : maps(run.get("objects"))) {
+            objects.add(List.of(text(row.get("number")), text(row.get("objectName")), text(row.get("objectType")),
+                    text(row.get("grade")), text(row.get("option")), text(row.get("observation")),
+                    row.get("canonicalName") == null ? Cell.text("-") : text(row.get("canonicalName")),
+                    text(row.get("ruleCount")), text(row.get("groupCount"))));
+            for (Map<?, ?> ref : maps(row.get("references"))) {
+                boolean group = ref.get("groupName") != null;
+                references.add(List.of(text(row.get("objectName")), Cell.text(group ? "Group member" : "Rule cell"),
+                        group ? text(ref.get("groupName")) : text(ref.get("policyName")),
+                        group ? Cell.text("-") : text(ref.get("number")), group ? Cell.text("-") : text(ref.get("ruleName")),
+                        group ? Cell.text("-") : text(ref.get("cell"))));
+            }
+        }
+        List<Table> tables = new ArrayList<>();
+        tables.add(new Table("cleanup_run", "Cleanup run", ReportBuilder.columns("field", "Field", "value", "Value"), header, ""));
+        tables.add(new Table("cleanup_run_removed", "Removed per stage", ReportBuilder.columns("stage", "Stage", "selected",
+                "Objects in the stage", "removed", "Removal observed", "kept", "Kept with a reason"), removed, "No stage yet."));
+        tables.add(new Table("cleanup_run_objects", "Objects of this stage", ReportBuilder.columns("number", "#", "object",
+                "Object", "type", "Type", "grade", "Evidence grade", "option", "Option", "observation", "Observation",
+                "canonical", "Canonical object", "rules", "Rules naming it", "groups", "Groups holding it"), objects,
+                "No object is recorded."));
+        if (duplicates) {
+            tables.add(new Table("cleanup_run_references", "Collected references to replace", ReportBuilder.columns("object",
+                    "Duplicate object", "kind", "Kind", "where", "Policy or group", "number", "Rule #", "rule", "Rule", "cell",
+                    "Cell"), references, "No collected reference is recorded for this stage."));
+        }
+        if (duplicates && stage > 1) {
+            List<List<Cell>> gate = new ArrayList<>();
+            for (Map<?, ?> row : maps(run.get("gate"))) {
+                gate.add(List.of(text(row.get("number")), text(row.get("result")),
+                        row.get("reason") == null ? Cell.text("-") : text(row.get("reason")),
+                        Cell.text(Boolean.TRUE.equals(row.get("overridden")) ? "Included by override"
+                                : Boolean.TRUE.equals(row.get("included")) ? "Included" : "Not included")));
+            }
+            tables.add(new Table("cleanup_run_gate", "Gate after the replacement", ReportBuilder.columns("number", "#", "gate",
+                    "Gate", "reason", "Gate reason", "plan", "In this plan"), gate, "No gate result is recorded."));
+        }
+        List<String> notes = new ArrayList<>();
+        if (run.get("uncounted") instanceof List<?> uncounted) uncounted.forEach(u -> notes.add("Not counted: " + u));
+        if (run.get("manualCheck") instanceof String manual) notes.add(manual);
         if (run.get("statement") instanceof String statement) notes.add(statement);
         return new Section("cleanup_run", "Cleanup run", List.of(), List.of(), tables, notes);
     }
