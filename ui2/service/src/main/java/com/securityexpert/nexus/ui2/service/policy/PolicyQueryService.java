@@ -1495,6 +1495,65 @@ public final class PolicyQueryService {
             : samples.build(snapshot, insight.rules(), now));
         return Optional.of(new PolicyResponse(body));
     }
+    /**
+     * The "Risky rules" lists of one stored package (PO 2026-12-23; {@link PolicyRiskyRules}): the six counts and one page of
+     * the asked list. {@code masked} only decides which names {@code query} is matched against, so a masked caller cannot
+     * probe real names; the response itself is projected like every other one.
+     */
+    public PolicyResponse riskyRules(PolicySnapshot snapshot, String list, String state, int page, String query, int days, boolean masked) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        String vendor = snapshot.metadata().vendor();
+        body.put("vendor", vendor);
+        if (!PolicyRiskyRules.VENDORS.contains(vendor)) { body.put("supported", false); return new PolicyResponse(body); }
+        var risky = risky(snapshot, days);
+        var rows = riskyRows(risky, list, state, query, masked);
+        var shownRows = rows.stream().skip((long) page * PolicyRiskyRules.PAGE_SIZE).limit(PolicyRiskyRules.PAGE_SIZE).toList();
+        body.put("supported", true);
+        body.put("collectedAt", snapshot.metadata().collectedAt());
+        body.put("complete", snapshot.ruleComplete());
+        body.put("assessed", risky.result().assessed());
+        body.put("notAssessed", risky.result().notAssessed());
+        body.put("lists", risky.result().counts());
+        body.put("riskList", list);
+        body.put("riskState", state);
+        body.put("page", page);
+        body.put("pageSize", PolicyRiskyRules.PAGE_SIZE);
+        body.put("total", rows.size());
+        body.put("rows", shownRows.stream().map(PolicyRiskyRules::row).toList());
+        body.put("objects", referencedObjects(risky.snapshot(), shownRows.stream().map(PolicyRiskyRules.Entry::rule).toList()));
+        return new PolicyResponse(body);
+    }
+    /** The whole asked list (every page, the same text filter) as CSV; a masked caller gets the AIView projection of the rows. */
+    public byte[] riskyRulesCsv(PolicySnapshot snapshot, String list, String state, String query, int days, boolean masked) {
+        if (!PolicyRiskyRules.VENDORS.contains(snapshot.metadata().vendor())) return PolicyRiskyRules.csv(List.of(), List.of());
+        var risky = risky(snapshot, days);
+        var rows = riskyRows(risky, list, state, query, masked);
+        Map<String, Object> wrapper = new LinkedHashMap<>();
+        wrapper.put("rows", rows.stream().map(PolicyRiskyRules::row).toList());
+        wrapper.put("objects", referencedObjects(risky.snapshot(), rows.stream().map(PolicyRiskyRules.Entry::rule).toList()));
+        Map<?, ?> safe = masked ? (Map<?, ?>) PolicyPrivacy.mask(wrapper, "", names, ips) : wrapper;
+        return PolicyRiskyRules.csv((List<?>) safe.get("rows"), (List<?>) safe.get("objects"));
+    }
+    /** The snapshot with the objects the permissiveness verdict read, and what the risky lists say about it. */
+    private record Risky(PolicySnapshot snapshot, PolicyRiskyRules.Result result) {}
+    private Risky risky(PolicySnapshot snapshot, int requestedDays) {
+        int days = Math.max(PolicyInsights.UNUSED_MINIMUM_DAYS, requestedDays);
+        var hygiene = analysis(snapshot, days);
+        var joined = new PolicySnapshot(snapshot.metadata(), snapshot.sections(), joinedObjects(snapshot, hygiene), snapshot.failures());
+        // The ranking points order rules with the same number of marks; only a ranked (I6) rule of CP or PAN has them.
+        Map<String, Integer> points = new HashMap<>();
+        if (PolicyInsights.VENDORS.contains(snapshot.metadata().vendor()))
+            for (var ranked : broadRanking(snapshot, insightReport(snapshot, days)).byInsight().values())
+                if (ranked.ruleId() != null) points.merge(ranked.ruleId(), ranked.points(), Math::max);
+        return new Risky(joined, PolicyRiskyRules.evaluate(joined, hygiene.rules(), points));
+    }
+    private List<PolicyRiskyRules.Entry> riskyRows(Risky risky, String list, String state, String query, boolean masked) {
+        var entries = risky.result().list(list, state);
+        if (query.isBlank()) return entries;
+        PolicySnapshot shown = masked
+            ? mapper.convertValue(PolicyPrivacy.mask(map(risky.snapshot()), "", names, ips), PolicySnapshot.class) : risky.snapshot();
+        return PolicyRiskyRules.filter(entries, query, shown);
+    }
     /** Cleanup runs (step 7) offer candidates from the same analysis the Insights screen reads. */
     PolicyInsights.Report cleanupInsights(PolicySnapshot snapshot, int days) { return insightReport(snapshot, days); }
 

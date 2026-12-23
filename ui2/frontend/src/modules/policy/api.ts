@@ -257,6 +257,31 @@ export async function downloadPolicyInsights(id: string, type: string, grade: st
   return response.blob();
 }
 
+export type RiskyList = "ANY_SOURCE" | "ANY_DESTINATION" | "ANY_SERVICE" | "ANY_ALL" | "BROAD_ACCESS" | "HIGH_RISK_SERVICE";
+export type RiskyState = "MEMBERS" | "NOT_EVALUABLE";
+/** One rule of a risky-rules list; `source-user` carries the stored user or group criteria of every vendor. */
+export interface RiskyRuleRow {
+  ruleId: string; number: number; name: string; sectionName?: string;
+  source: PolicyCell; destination: PolicyCell; service: PolicyCell; application: PolicyCell;
+  "source-user": string[]; riskMarks: RiskyList[]; riskUnknown: RiskyList[]; riskyPorts: number[];
+  hits: number | null; lastHit: string | null;
+}
+export interface RiskyRulesPage {
+  vendor: string; supported: boolean; collectedAt?: string; complete?: boolean; assessed?: number; notAssessed?: number;
+  lists?: { id: RiskyList; count: number; notEvaluable: number }[];
+  riskList?: RiskyList; riskState?: RiskyState; page?: number; pageSize?: number; total?: number;
+  rows?: RiskyRuleRow[]; objects?: PolicyObject[];
+}
+export const getPolicyRiskyRules = (id: string, list: RiskyList, state: RiskyState, page: number, q: string, days: number) =>
+  call<RiskyRulesPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/risky-rules?${new URLSearchParams({ list, state, page: String(page), q, days: String(days) })}`, "GET");
+
+/** One whole risky-rules list (every page, the same text filter) as CSV. */
+export async function downloadPolicyRiskyRules(id: string, list: RiskyList, state: RiskyState, q: string, days: number) {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/risky-rules.csv?${new URLSearchParams({ list, state, q, days: String(days) })}`, { credentials: "include" });
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Risky rules export failed" })) } satisfies ApiError;
+  return response.blob();
+}
+
 export interface ProposalRuleRef { ruleId: string; ruleName: string; ruleNumber: number }
 
 /** A section a step leaves or enters: the opaque section reference and its title (masked for a masked caller). */
@@ -761,6 +786,8 @@ export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2
 /** One queue card of one package in the fleet overview: a stored count, or null (UNKNOWN) with its closed reason; never a zero for a count nobody made. */
 export interface PolicyInsightFleetCard {
   findingQueue: string; count: number | null; notEvaluableCount: number | null;
+  /** How many of `notEvaluableCount` are rows the queue lists (the rest are engine totals with no row per rule); an older service sends none. */
+  notEvaluableRows?: number | null;
   /** Why `count` is null: NOT_COUNTED_YET, COLLECTION_INCOMPLETE, ENGINE_FAILED, NOT_EVALUABLE_FOR_PACKAGE or NO_COUNTER_RETURNED (a word this build does not know is shown as the word). */
   unknownReason: string | null;
 }

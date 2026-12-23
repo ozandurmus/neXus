@@ -88,8 +88,13 @@ public final class F5MeasurementProjection {
         projection.put("commandSent", true);
         projection.put("elapsedMs", Math.max(0L, elapsedMs));
         if (!(exchange instanceof F5RestChannel.Exchange.Answered answered)) {
-            Outcome outcome = exchange instanceof F5RestChannel.Exchange.Failed failed && failed.failure() != null
-                    ? Outcome.valueOf(failed.failure().name()) : Outcome.CHANNEL_FAILED;
+            F5RestChannel.Failure failure = exchange instanceof F5RestChannel.Exchange.Failed failed ? failed.failure() : null;
+            Outcome outcome = failure == null ? Outcome.CHANNEL_FAILED : failure == F5RestChannel.Failure.CERTIFICATE_CHANGED
+                    ? Outcome.TLS_REFUSED : Outcome.valueOf(failure.name());
+            if (failure == F5RestChannel.Failure.CERTIFICATE_CHANGED) {
+                projection.put("commandSent", false);
+                projection.put("reason", failure.name());
+            }
             projection.put("outcome", outcome.name());
             projection.put("rowState", "MEASURED");
             return new Projected(projection, null);

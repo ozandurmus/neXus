@@ -134,6 +134,20 @@ class PolicyInsightFleetReaderTest {
         assertTrue(row(body, "pkg-b").path("snapshotCollectedAt").isNull(), "no counted collection, so no time of one");
     }
 
+    @Test void s5_aCardSaysHowManyOfItsNotEvaluableItemsAreRowsAndEngineTotalsAreNotAmongThem() {
+        var store = new FakeStore();
+        store.pkg("pkg-a", NOW_COLLECTION);
+        store.counted("pkg-a", NOW_COLLECTION, FACTS, shadow(2),
+            new CountRow("FINDING", "I3", "NOT_EVALUABLE", "NONE", "NONE", "NONE", 3),
+            new CountRow("NOT_EVALUABLE", "I1", "NOT_EVALUABLE", "NONE", "SHADOW_NOT_READABLE", "RULES", 4),
+            new CountRow("FINDING", "I9", "PROVEN", "SCHEDULE_UNKNOWN", "NONE", "NONE", 2));
+        var a = row(read(store, "shadowed", 0, 50), "pkg-a");
+        assertEquals(7, card(a, "shadowed").path("notEvaluableCount").asInt(-1));
+        assertEquals(3, card(a, "shadowed").path("notEvaluableRows").asInt(-1), "the engine's not-readable total has no row per rule");
+        assertEquals(2, card(a, "expired").path("notEvaluableRows").asInt(-1), "Expired lists its schedule-unknown rows");
+        assertEquals(0, card(a, "disabled").path("notEvaluableRows").asInt(-1));
+    }
+
     @Test void s5_statusWordsFollowTheNewestHeaderAndTheNewestCountedHeader() {
         var store = new FakeStore();
         for (String id : List.of("cur", "old", "inc", "fail", "none")) store.pkg(id, NOW_COLLECTION);

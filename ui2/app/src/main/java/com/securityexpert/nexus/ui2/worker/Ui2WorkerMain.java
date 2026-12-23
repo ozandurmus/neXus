@@ -493,12 +493,15 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
+        // F5 BIG-IP and APIC measurement (PO 2026-12-23): HTTPS on the endpoint's pinned certificate; a changed one is refused.
+        var measurementCertificateTrust = new com.securityexpert.nexus.ui2.persistence.https.HttpsCertificateTrustRepository(transactionBoundary);
+        com.securityexpert.nexus.ui2.worker.transport.https.HttpsDeviceClient.CertificateObserver measurementPin =
+                (target, certificate) -> measurementCertificateTrust.observe(target.host(), target.port(), certificate);
         // F5 BIG-IP read-only request measurement (PO 2026-12-17, V408): the MEASUREMENT_ONLY rows, each only while
-        // UI2_F5_MEASURE_ALLOWED names it (empty by default: nothing runs). No channel exists yet: 2026-11-14 Q4 requires the bank-CA
-        // chain validation, which this build does not have, so the job is refused before any contact.
+        // UI2_F5_MEASURE_ALLOWED names it (empty by default: nothing runs).
         var f5CommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.F5BigIpCommandMeasurementJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository,
-                com.securityexpert.nexus.ui2.worker.diagnostic.F5RestChannel.NOT_AVAILABLE, gateRegistry,
+                new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedF5RestChannel(measurementPin, panCredentialResolver), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Settings.fromEnvironment());
         // One-time Check Point hit-count retention measurement (PO 2026-12-16, V404): one MEASUREMENT_ONLY command on one domain, only
@@ -508,11 +511,10 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.Settings.fromEnvironment());
         // Cisco ACI APIC read-only request measurement (PO 2026-12-17, V410): the MEASUREMENT_ONLY rows, each only while
-        // UI2_APIC_MEASURE_ALLOWED names it (empty by default: nothing runs). No channel exists yet: 2026-11-14 Q4 requires the bank-CA
-        // chain validation, which this build does not have, so the job is refused before any contact.
+        // UI2_APIC_MEASURE_ALLOWED names it (empty by default: nothing runs).
         var apicCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.ApicCommandMeasurementJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository,
-                com.securityexpert.nexus.ui2.worker.diagnostic.ApicRestChannel.NOT_AVAILABLE, gateRegistry,
+                new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedApicRestChannel(measurementPin, panCredentialResolver), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.Settings.fromEnvironment());
         // Path analysis stage A6: the approved vendor matchers for one computed hop (V188), trusted SSH or the PAN API key.

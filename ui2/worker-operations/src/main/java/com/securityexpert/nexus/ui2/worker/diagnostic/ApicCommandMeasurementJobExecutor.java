@@ -27,11 +27,12 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementR
  * one security_admin-started measurement of the enabled APIC rows against one APIC endpoint, over the {@link ApicRestChannel}.
  *
  * <ul>
+ *   <li><b>Certificate</b>: the endpoint's pinned certificate (2026-12-23). A changed one is refused in the handshake, before
+ *       the request; the job ends {@code CERTIFICATE_CHANGED}, the token is dropped and nothing further is sent.</li>
  *   <li><b>Before any contact</b>: the device is an enrolled, enabled {@code cisco_apic} management server with an HTTPS
  *       endpoint, the server setting {@value ApicCommandMeasurement#ALLOWED_SETTING} enables at least A0a, every enabled row
- *       resolves to its own MEASUREMENT_ONLY gate, and the channel is available (bank-CA trust, 2026-11-14 Q4). Otherwise the job
- *       is rejected and nothing is contacted. This build wires {@link ApicRestChannel#NOT_AVAILABLE}, so every job is rejected
- *       {@code APIC_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE} at that point.</li>
+ *       resolves to its own MEASUREMENT_ONLY gate, and the channel is available. Otherwise the job is rejected and nothing is
+ *       contacted.</li>
  *   <li>One session per run: A0a first; a failed or withdrawn A0a sends nothing else and the enabled rows are recorded
  *       {@code NOT_ISSUED}. A0b, when enabled, is sent last in a {@code finally} path while a session is held. A0c, when enabled
  *       (AQ-3 option a), is sent before a request once half of the login answer's {@code refreshTimeoutSeconds} has elapsed; a
@@ -50,6 +51,7 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementR
  */
 public final class ApicCommandMeasurementJobExecutor {
     static final String ACTOR = "system:worker";
+    static final String CERTIFICATE_CHANGED = ApicRestChannel.Failure.CERTIFICATE_CHANGED.name();
 
     /** Waits between two request starts (gate item 6, at most 2 requests per second). */
     @FunctionalInterface
@@ -158,7 +160,7 @@ public final class ApicCommandMeasurementJobExecutor {
                 return;
             }
         }
-        // 2026-11-14 Q4: the chain is validated against the bank CA, refused before A0a sends a credential. No such channel: no run.
+        // A channel that cannot prove the endpoint sends nothing (2026-12-23: the certificate pin).
         if (channel == null || !channel.available()) {
             reject(jobId, epoch, "APIC_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE");
             return;
@@ -220,7 +222,8 @@ public final class ApicCommandMeasurementJobExecutor {
             throw notRecorded;
         }
         if (!session.started()) {
-            run.stopReason = "WITHDRAWN".equals(session.projection().get("rowState")) ? "SESSION_START_WITHDRAWN"
+            run.stopReason = certificateChanged(session.projection()) ? CERTIFICATE_CHANGED
+                    : "WITHDRAWN".equals(session.projection().get("rowState")) ? "SESSION_START_WITHDRAWN"
                     : String.valueOf(session.projection().get("outcome"));
             return false;
         }
@@ -248,7 +251,10 @@ public final class ApicCommandMeasurementJobExecutor {
         run.refreshCount++;
         run.lastRefresh = session.projection();
         if (!session.started()) {
-            run.stopReason = "SESSION_EXPIRED";
+            boolean changed = certificateChanged(session.projection());
+            // A changed certificate: the token is dropped, so A0b opens no connection either.
+            if (changed) run.wipe();
+            run.stopReason = changed ? CERTIFICATE_CHANGED : "SESSION_EXPIRED";
             return false;
         }
         Arrays.fill(current, '\0');
@@ -276,6 +282,11 @@ public final class ApicCommandMeasurementJobExecutor {
             char[] token = run.token;
             ApicRestChannel.Exchange exchange = send(() -> channel.get(run.target, requestTarget, token, timeout(),
                     ApicCommandMeasurement.RESPONSE_CAP_BYTES));
+            if (exchange instanceof ApicRestChannel.Exchange.Failed failed
+                    && failed.failure() == ApicRestChannel.Failure.CERTIFICATE_CHANGED) {
+                run.stopReason = CERTIFICATE_CHANGED;
+                run.wipe();
+            }
             ApicMeasurementProjection.Read.Next next;
             try {
                 next = read.page(page, exchange, run.elapsedMs(sent));
@@ -324,9 +335,14 @@ public final class ApicCommandMeasurementJobExecutor {
         }
         projection.put("refreshCount", run.refreshCount);
         projection.put("runWallMs", run.elapsedMs(run.started));
-        // CT-A1: the outcome is recorded and ignored; the run's result does not depend on it.
+        // CT-A1: the outcome is recorded and ignored; the run's result does not depend on it -- a changed certificate apart.
+        if (certificateChanged(projection) && run.stopReason == null) run.stopReason = CERTIFICATE_CHANGED;
         afterRequest(run, projection);
         record(run, Row.A0B, projection);
+    }
+
+    private static boolean certificateChanged(Map<String, Object> projection) {
+        return CERTIFICATE_CHANGED.equals(projection.get("reason"));
     }
 
     private interface Request {

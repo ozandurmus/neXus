@@ -120,7 +120,7 @@ const INSIGHT_QUEUES: Readonly<Record<string, ActionQueueSlug>> = { expired: "ex
 function CountLink({ count, queue, policyId, label }: { readonly count: number | undefined; readonly queue: ActionQueueSlug; readonly policyId: string | null; readonly label: string }) {
   const cell = fleetCountCell(count, queue, policyId);
   if (!cell.href) return <span title={cell.reason}>{cell.text}</span>;
-  return <a href={cell.href} onClick={event => event.stopPropagation()} aria-label={`${cell.text} ${label}: ${OPEN_IN_INSIGHTS}`} title={OPEN_IN_INSIGHTS}
+  return <a href={cell.href} aria-label={`${cell.text} ${label}: ${OPEN_IN_INSIGHTS}`} title={OPEN_IN_INSIGHTS}
     style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>{cell.text}</a>;
 }
 
@@ -129,7 +129,7 @@ const INSIGHT_QUEUE_OF_OWNED: Readonly<Record<string, ActionQueueSlug | undefine
 /** "In Insights": a link to the package's queue (or its overview) when the container is one package, plain words otherwise. */
 function InInsights({ queue, policyId }: { readonly queue: ActionQueueSlug | undefined; readonly policyId: string | null }) {
   if (!policyId) return <span>{IN_INSIGHTS_WORD}</span>;
-  return <a href={insightsLink(policyId, queue ? { queue } : {})} onClick={event => event.stopPropagation()} aria-label={`${IN_INSIGHTS_WORD}: ${OPEN_IN_INSIGHTS}`}
+  return <a href={insightsLink(policyId, queue ? { queue } : {})} aria-label={`${IN_INSIGHTS_WORD}: ${OPEN_IN_INSIGHTS}`}
     style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>{IN_INSIGHTS_WORD}</a>;
 }
 
@@ -204,7 +204,9 @@ export function PolicyHygieneSummaryTable({ summary, open, policyIdOf }: {
         </TableRow></TableHead>
         <TableBody>
           {summary.containers.map(row => (
-            <TableRow key={`${row.sourceId}/${row.containerId}`} hover={!!open} onClick={open ? () => open(row.containerId, row.sourceId) : undefined} sx={open ? { cursor: "pointer" } : undefined}>
+            // A count link keeps bubbling (the app shell navigates in place); the row only skips its own open for it.
+            <TableRow key={`${row.sourceId}/${row.containerId}`} hover={!!open} sx={open ? { cursor: "pointer" } : undefined}
+              onClick={open ? event => { if (!(event.target as Element).closest("a[href]")) open(row.containerId, row.sourceId); } : undefined}>
               <TableCell sx={cell}>
                 {row.containerName}
                 <Typography component="span" variant="caption" sx={{ display: "block", color: "text.secondary" }}>{row.sourceName}</Typography>

@@ -129,7 +129,12 @@ class F5MeasurementProjectionTest {
         assertEquals("GE_16_MIB", over.get("sizeBucket"));
         for (F5RestChannel.Failure failure : F5RestChannel.Failure.values()) {
             var p = F5MeasurementProjection.project(Row.F2, new F5RestChannel.Exchange.Failed(failure), 1).projection();
-            assertEquals(failure.name(), p.get("outcome"));
+            boolean changed = failure == F5RestChannel.Failure.CERTIFICATE_CHANGED;
+            assertEquals(changed ? "TLS_REFUSED" : failure.name(), p.get("outcome"));
+            if (changed) {
+                assertEquals("CERTIFICATE_CHANGED", p.get("reason"));
+                assertEquals(false, p.get("commandSent"));
+            }
             assertFalse(p.containsKey("httpStatus"));
         }
         assertEquals("LT_64_KIB", F5MeasurementProjection.sizeBucket(5000, false));

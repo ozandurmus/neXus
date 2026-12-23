@@ -1088,6 +1088,7 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
         { id: "high_permissiveness", label: "High permissiveness (I6)", count: countFor("high_permissiveness"), whatItCounts: "high-permissiveness rules" },
         { id: "unused_members", label: "Unused cell members (I13)", count: countFor("unused_members"), whatItCounts: "unused cell-member findings" },
         { id: "observed_narrower", label: "Observed narrower (I14)", count: countFor("observed_narrower"), whatItCounts: "observed-narrower findings (a narrowing proposal from the ledger's observed values)" },
+        ...(countFor("not_evaluable") === 0 ? [] : [{ id: "not_evaluable", label: "Not evaluable", count: countFor("not_evaluable"), whatItCounts: "broad-scope findings with incomplete evidence" }]),
       ];
     case "reorder":
       return [

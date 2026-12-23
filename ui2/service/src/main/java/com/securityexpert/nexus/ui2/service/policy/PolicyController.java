@@ -72,6 +72,33 @@ public final class PolicyController {
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(withHorizon(policies.insights(s, page, type, grade, days))))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
+    /** The "Risky rules" lists of one package (PO 2026-12-23): the six counts and one page of one list (read-only, stored evidence only). */
+    @GetMapping("/api/v2/policy/policies/{id}/risky-rules")
+    public ResponseEntity<?> riskyRules(@PathVariable String id, @RequestParam(defaultValue = "ANY_SOURCE") String list,
+            @RequestParam(defaultValue = "MEMBERS") String state, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "") String q, @RequestParam(name = "days", required = false) Integer requestedDays,
+            HttpServletRequest request) {
+        int days = unusedDays(requestedDays);
+        if (page < 0 || !validRisky(list, state, q, days))
+            return error(HttpStatus.BAD_REQUEST);
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.riskyRules(s, list, state, page, q, days, masked)))
+            .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+    }
+    /** One risky-rules list as CSV; the body is masked here for AIView because it is not a projected JSON response. */
+    @GetMapping("/api/v2/policy/policies/{id}/risky-rules.csv")
+    public ResponseEntity<?> riskyRulesCsv(@PathVariable String id, @RequestParam(defaultValue = "ANY_SOURCE") String list,
+            @RequestParam(defaultValue = "MEMBERS") String state, @RequestParam(defaultValue = "") String q,
+            @RequestParam(name = "days", required = false) Integer requestedDays, HttpServletRequest request) {
+        int days = unusedDays(requestedDays);
+        if (!validRisky(list, state, q, days))
+            return error(HttpStatus.BAD_REQUEST);
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-risky-rules.csv")
+            .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+            .body(policies.riskyRulesCsv(s, list, state, q, days, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+    }
     /** The stored insight counts read (Policy Insights S4); absent only where a test builds the controller without it (the route is then 503). */
     private volatile PolicyInsightCountReader insightCounts;
 
@@ -219,6 +246,9 @@ public final class PolicyController {
         if (requested != null) return requested;
         int stored = policies.unusedDays();
         return stored >= 1 && stored <= 3650 ? stored : 90;
+    }
+    private static boolean validRisky(String list, String state, String q, int days) {
+        return PolicyRiskyRules.LISTS.contains(list) && PolicyRiskyRules.STATES.contains(state) && q.length() <= 1000 && days >= 1 && days <= 36500;
     }
     private static boolean validInsight(String type, String grade, int days) {
         return (type.isEmpty() || PolicyInsights.TYPES.contains(type)) && (grade.isEmpty() || PolicyInsights.GRADES.contains(grade)) && days >= 1 && days <= 36500;

@@ -416,7 +416,7 @@ class ApicCommandMeasurementJobExecutorTest {
     void unexpectedContentDiscardsTheRowStopsTheRunAndStillEndsTheSession() throws Exception {
         for (String body : List.of(
                 "{\"totalCount\":\"1\",\"imdata\":[{\"moCount\":{\"attributes\":{\"count\":\"3\"}}}]}",
-                "{\"totalCount\":\"1\",\"imdata\":[{\"fvESg\":{\"attributes\":{\"count\":\"3\",\"owner" + "Key\":\"\"}}}]}")) {
+                "{\"totalCount\":\"1\",\"imdata\":[{\"fvESg\":{\"attributes\":{\"count\":\"3\",\"shared" + "Key\":\"\"}}}]}")) {
             var h = new Harness();
             h.channel.answer = target -> answer(200, body);
             h.run("A0a,A15,A1,A2,A0b");

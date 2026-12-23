@@ -168,6 +168,27 @@ final class PolicyRuleMetrics {
         reasons.addAll(gaps);
         return permissiveness(!known ? "Unknown" : score >= 4 ? "High" : score >= 1 ? "Medium" : "Low", List.copyOf(reasons), score);
     }
+    /** The gaps after which a cell may still stand for "any": a reference whose identity is not established. */
+    private static final Set<String> UNREAD_FOR_ANY = Set.of(BUDGET, NOT_COLLECTED, APPLICATION_NOT_COLLECTED, SERVICE_NOT_COLLECTED,
+        PRECEDENCE, EXCLUSION, EMPTY_GROUP, EMPTY_SELECTOR, CYCLE);
+    /**
+     * The Any test of the permissiveness verdict for one cell alone: {@code TRUE} when the cell holds an {@code any} object
+     * (directly or through a group), {@code FALSE} when it does not (a negated cell is never Any; a named object whose
+     * values are not expanded is a named selection), {@code null} when a reference cannot be resolved, so that Any can
+     * neither be shown nor excluded. {@code field} is source, destination or service.
+     */
+    static Boolean anyCell(Cell cell, String field, Map<String, PolicyObject> objects, String vendor) {
+        if (cell.negated()) return false;
+        if (cell.refs().isEmpty()) return null;
+        Set<String> reasons = new HashSet<>(), gaps = new HashSet<>();
+        int[] budget = {RULE_BUDGET};
+        for (String id : cell.refs()) {
+            if (budget[0] <= 0) { gaps.add(BUDGET); break; }
+            breadth(id, field, objects, reasons, gaps, new HashSet<>(), budget, "PAN".equals(vendor));
+        }
+        if (reasons.contains("Any " + field)) return true;
+        return gaps.stream().anyMatch(UNREAD_FOR_ANY::contains) ? null : false;
+    }
     private static boolean fail(Set<String> gaps, String reason) { gaps.add(reason); return false; }
     private static boolean breadth(String id, String field, Map<String, PolicyObject> objects, Set<String> reasons, Set<String> gaps,
             Set<String> path, int[] budget, boolean pan) {

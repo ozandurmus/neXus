@@ -34,6 +34,7 @@ import { PolicyWhatIfPanel } from "./PolicyWhatIfPanel";
 import { PolicyRuleOrderingPanel } from "./PolicyRuleOrderingPanel";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightTrend } from "./PolicyInsightTrend";
+import { PolicyRiskyRules } from "./PolicyRiskyRules";
 import {
   LegacyChangeListImportBanner,
   PolicySavedProposalsDrawer,
@@ -63,7 +64,7 @@ import {
   type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsReviewFilter,
   type InsightsViewSlug, type OptionKind, type SuggestedAction,
 } from "./policyInsightActions";
-import { filterInsightsByRule, ruleFilterEmptyWords } from "./policyInsightsDeepLink";
+import { filterInsightsByRule, notEvaluableSubFilter, ruleFilterEmptyWords, type InsightsShow } from "./policyInsightsDeepLink";
 import { LEDGER_UNAVAILABLE, hasRuleLedger, ledgerDate, ruleLedgerWords, type LedgerTone } from "./ruleLedgerWords";
 import { useRuleLedger } from "./useRuleLedger";
 import { DEFAULT_THRESHOLD_NOTE, useUnusedDays, type UnusedDaysSetting } from "./unusedDaysSetting";
@@ -86,6 +87,8 @@ const NO_INSIGHTS: PolicyInsight[] = [];
 
 export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14"];
 export const INSIGHT_GRADES: readonly InsightGrade[] = ["PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"];
+/** Why a queue's list and the count that linked to it can differ, said once under the queue's heading. */
+export const QUEUE_COUNT_NOTE = "A count in an all-packages table was stored when the package was last counted; this list is read from the current collection and opens on unreviewed rows (rows kept with a reason are under Kept), so the two can differ.";
 const reasonClassWords = { LOGS: "traffic logs could decide", COLLECTION: "a new collection could decide", NOT_RESOLVABLE: "nothing in this design can decide" } as const;
 
 export interface PackageNumbers {
@@ -316,6 +319,7 @@ export function PolicyInsightsTab({
   openObject = () => {},
   initialQueue = "all",
   initialRuleKey = "",
+  initialShow = "",
   onQueueChange,
   onRuleKeyChange,
   onEnrollCleanupCampaign,
@@ -328,6 +332,7 @@ export function PolicyInsightsTab({
   /** Deep links (design 2026-11-24 section 8): the queue and the one rule the tab opens on, from the address; the tab reports changes back so the address follows. */
   initialQueue?: InsightsViewSlug;
   initialRuleKey?: string;
+  initialShow?: InsightsShow;
   onQueueChange?: (queue: InsightsViewSlug) => void;
   onRuleKeyChange?: (ruleKey: string) => void;
   /** Lane R-7 seam: invoked when Rule Recertification cleanup campaign enrollment is triggered from an undecided finding. */
@@ -347,14 +352,18 @@ export function PolicyInsightsTab({
   const [ruleFilter, setRuleFilterState] = useState(initialRuleKey);
   const setRuleFilter = useCallback((next: string) => { setRuleFilterState(next); onRuleKeyChange?.(next); }, [onRuleKeyChange]);
   const [reviewFilter, setReviewFilter] = useState<InsightsReviewFilter>("unreviewed");
-  const [subFilters, setSubFilters] = useState<Record<ActionQueueSlug, string>>({
+  const [subFilters, setSubFilters] = useState<Record<ActionQueueSlug, string>>(() => ({
     expired: defaultSubFilter("expired"),
     disabled: defaultSubFilter("disabled"),
     shadowed: defaultSubFilter("shadowed"),
     unused: defaultSubFilter("unused"),
     broad: defaultSubFilter("broad"),
     reorder: defaultSubFilter("reorder"),
-  });
+    ...(initialShow === "not_evaluable" && initialQueue !== "all" && initialQueue !== "proposals" ? { [initialQueue]: notEvaluableSubFilter(initialQueue) } : {}),
+  }));
+  // Opened from a link: once the rows are there, the list the link asked for is brought into view (it sits below the overview).
+  const arrival = useRef<HTMLDivElement | null>(null);
+  const arrivalPending = useRef(initialQueue !== "all" || initialRuleKey !== "");
   const [queuePage, setQueuePage] = useState(0);
   // Which part of the loaded report the All insights view opens: every row, the object findings (I11, I12), or the findings that could not be evaluated.
   const [allScope, setAllScope] = useState<"" | "objects" | "ne">("");
@@ -1953,6 +1962,12 @@ export function PolicyInsightsTab({
   const selectedDetailRuleKey = selectedDetailInsight ? ruleKeyOf(selectedDetailInsight) : null;
   const selectedDetailSub = selectedDetailInsight ? primaryRuleRef(selectedDetailInsight) : null;
 
+  useEffect(() => {
+    if (!arrivalPending.current || !data || !arrival.current) return;
+    arrivalPending.current = false;
+    arrival.current.scrollIntoView?.({ block: "start" });
+  });
+
   return <Box role="tabpanel" aria-label="Insights">
     {data && !data.supported
       ? <Typography variant="body2" data-insights-intro="not-evaluated">Insights are not evaluated for {vendorWord(data.vendor)} policies in this phase. Nothing below is a result of nothing found.</Typography>
@@ -1961,7 +1976,8 @@ export function PolicyInsightsTab({
     {!data && !error && validDays && <Typography role="status">Loading insights…</Typography>}
     {data && !data.supported && <Typography role="status" data-insights-supported="false" sx={{ my: 2 }}>
       Insights are available for Check Point and Palo Alto packages in this phase; this package's vendor is not covered, so the Insights catalogue shows nothing; this is not a result of "nothing found". The findings below are the stored-policy findings for this vendor, from the one engine that covers it.</Typography>}
-    {data && !data.supported && <PolicyHygieneTab policy={policy} vendor={data.vendor} openRule={openRule} openObject={openObject} />}
+    {data && !data.supported && <PolicyRiskyRules policy={policy} days={validDays ? days : setting.days} openRule={openRule} />}
+    {data && !data.supported && <Box ref={arrival}><PolicyHygieneTab policy={policy} vendor={data.vendor} openRule={openRule} openObject={openObject} initialClass={activeQueueSlug ?? ""} /></Box>}
     {data && data.supported && data.counts && <>
       <PackageOverview counts={data.counts} complete={data.complete} collectedAt={data.collectedAt} />
       <PolicyInsightTrend policy={policy} />
@@ -1988,6 +2004,7 @@ export function PolicyInsightsTab({
           ? ` · not evaluated: ${data.safeReorder.notEvaluable.map(r => `${n(r.rules)} ${r.reorderReason}`).join(", ")}` : ""}</Typography>}
       <NotEvaluableBlock rows={notEvaluable} />
       {data.panObjects && <PanObjectsBlock panObjects={data.panObjects} />}
+      <PolicyRiskyRules policy={policy} days={validDays ? days : setting.days} openRule={openRule} />
 
       {ruleFilter !== "" && <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 1 }} data-rule-filter>
         <Chip size="small" color="primary" label={`Rule ${ruleFilterName}`} title="The insights below are only the ones about this rule. Remove the filter to see the whole package."
@@ -2161,7 +2178,7 @@ export function PolicyInsightsTab({
 
       {activeQueueSlug && activeQueueCard && <>
         {/* Every queue header prints what its count counts, snapshot evidence age, and its NOT_EVALUABLE count and reason. */}
-        <Box role="region" aria-label="Active queue summary" data-queue-header={activeQueueSlug}
+        <Box ref={arrival} role="region" aria-label="Active queue summary" data-queue-header={activeQueueSlug}
           sx={{ mb: 1.5, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
             <Typography variant="body2" sx={{ fontWeight: 600 }}>{activeQueueCard.title}: {activeQueueCard.whatItCounts}</Typography>
@@ -2175,6 +2192,11 @@ export function PolicyInsightsTab({
             )}
             <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{activeQueueCard.notEvaluable.text}</Typography>
           </Stack>
+          <Typography variant="caption" data-queue-count-note sx={{ display: "block", mt: 0.5, color: m3.onSurfaceVar }}>{QUEUE_COUNT_NOTE}</Typography>
+          {activeSubFilter === notEvaluableSubFilter(activeQueueSlug) && !loadingRemainingPages && (activeQueueCard.notEvaluable.count ?? 0) > baseMatchingQueueInsights.length &&
+            <Typography variant="caption" data-not-evaluable-rows-note sx={{ display: "block", mt: 0.5, color: m3.onSurfaceVar }}>
+              {formatCount(baseMatchingQueueInsights.length)} of the {formatCount(activeQueueCard.notEvaluable.count ?? 0)} not-evaluable items are rows below; the analysis reports the rest as totals, without a row per rule.
+            </Typography>}
 
           {activeQueueSlug === "unused" && <Stack direction="row" gap={1.5} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
             <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Unused threshold:</Typography>
@@ -2196,7 +2218,7 @@ export function PolicyInsightsTab({
                 const selectedSub = opt.id === activeSubFilter;
                 return <Button key={opt.id} size="small" variant={selectedSub ? "contained" : "outlined"}
                   data-subfilter={opt.id} aria-pressed={selectedSub}
-                  onClick={() => { setSubFilters(prev => ({ ...prev, [activeQueueSlug]: opt.id })); setQueuePage(0); }}
+                  onClick={() => { setSubFilters(prev => ({ ...prev, [activeQueueSlug]: opt.id })); setQueuePage(0); onQueueChange?.(activeQueueSlug); }}
                   sx={{ minHeight: 30, textTransform: "none", fontSize: 12.5 }}>
                   {opt.label} · {opt.count === null ? "UNKNOWN" : formatCount(opt.count)}
                 </Button>;
@@ -2263,7 +2285,8 @@ export function PolicyInsightsTab({
           </Box>
         )}
 
-        {matchingQueueInsights.length === 0 && !(activeQueueSlug === "unused" && activeSubFilter === "hits_missing") && (
+        {loadingRemainingPages && <Typography role="status" data-queue-loading sx={{ my: 2 }}>Loading the rest of the report… this list is not complete yet.</Typography>}
+        {matchingQueueInsights.length === 0 && !loadingRemainingPages && !(activeQueueSlug === "unused" && activeSubFilter === "hits_missing") && (
           <Typography role="status" data-rule-filter-empty={ruleFilter !== "" ? "true" : undefined} sx={{ my: 2 }}>{ruleFilter !== "" ? ruleFilterEmptyWords(data.complete) : "No insight matches this queue and sub-filter."}</Typography>
         )}
 
@@ -2352,7 +2375,7 @@ export function PolicyInsightsTab({
       </>}
 
       {activeView === "all" && <>
-        <Box role="region" aria-label="All insights summary" data-queue-header="all"
+        <Box ref={arrival} role="region" aria-label="All insights summary" data-queue-header="all"
           sx={{ mb: 1.5, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
           <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-queue-not-evaluable>

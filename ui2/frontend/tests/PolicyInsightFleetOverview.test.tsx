@@ -110,7 +110,8 @@ it("prints UNKNOWN with its reason for a count nobody made, never 0, and prints 
   expect(unused.querySelector("a")).toBeNull();
   const zero = alpha.querySelector('[data-queue="shadowed"]') as HTMLElement;
   expect(zero).toHaveTextContent("0");
-  expect(zero.querySelector("a")).not.toBeNull();
+  // A zero has no rules to open, so it is plain text.
+  expect(zero.querySelector("a")).toBeNull();
   const never = rowOf(t, "PKG-NEVER");
   for (const slug of ACTION_QUEUE_ORDER) {
     const cell = never.querySelector(`[data-queue="${slug}"]`) as HTMLElement;
@@ -135,6 +136,24 @@ it("each count links to the package's Insights tab on that queue, and a not-eval
   }
   expect(row.querySelector('[data-queue="shadowed"]')).toHaveTextContent("+5 not evaluable");
   expect(row.querySelector('[data-queue="expired"]')).not.toHaveTextContent("not evaluable");
+  // No row count from the service: the remainder has nothing to open and stays plain text.
+  expect(row.querySelector('[data-queue="shadowed"]')!.querySelectorAll("a")).toHaveLength(1);
+});
+
+it("'+N not evaluable' opens its rows when the queue can list some, and stays plain text when it can list none", async () => {
+  const withNe = pkg("p-ne", "PKG-WITH-NE", "CURRENT", CURRENT_AT, { disabled: 0, shadowed: 7, unused: 3 });
+  withNe.cards[1] = { ...withNe.cards[1], notEvaluableCount: 2, notEvaluableRows: 2 };
+  withNe.cards[2] = { ...withNe.cards[2], notEvaluableCount: 5, notEvaluableRows: 3 };
+  withNe.cards[3] = { ...withNe.cards[3], notEvaluableCount: 4, notEvaluableRows: 0 };
+  stubFleet(answer([withNe]));
+  mount();
+  const row = rowOf(await table(), "PKG-WITH-NE");
+  const cell = (slug: string) => row.querySelector(`[data-queue="${slug}"]`) as HTMLElement;
+  const hrefs = (slug: string) => [...cell(slug).querySelectorAll("a")].map(a => a.getAttribute("href"));
+  expect(hrefs("disabled")).toEqual([insightsLink("p-ne", { queue: "disabled", show: "not_evaluable" })]);
+  expect(hrefs("shadowed")).toEqual([insightsLink("p-ne", { queue: "shadowed" }), "?screen=policy&tab=insights&policy_id=p-ne&queue=shadowed&insightShow=not_evaluable"]);
+  expect(hrefs("unused")).toEqual([insightsLink("p-ne", { queue: "unused" })]);
+  expect(cell("unused")).toHaveTextContent("+4 not evaluable");
 });
 
 it("prints '+N more' and pages forward and back with the page index, nothing summed", async () => {

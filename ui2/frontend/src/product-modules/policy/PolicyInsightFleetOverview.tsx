@@ -84,11 +84,17 @@ function CountCell({ row, queue, selected }: { readonly row: PolicyInsightFleetP
     return <TableCell align="right" sx={cell} data-queue={queue} title={`UNKNOWN: ${reason}`}>UNKNOWN</TableCell>;
   }
   const more = typeof card.notEvaluableCount === "number" && card.notEvaluableCount > 0 ? card.notEvaluableCount : 0;
+  // Only rows the queue can list make "+N" a link; engine totals without a row per rule stay plain text.
+  const listable = more > 0 && typeof card.notEvaluableRows === "number" && card.notEvaluableRows > 0;
+  const linkStyle = { color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 } as const;
   return (
     <TableCell align="right" sx={cell} data-queue={queue}>
-      <a href={insightsLink(row.policyId, { queue })} aria-label={`${card.count} ${title}: ${OPEN_IN_INSIGHTS}`} title={`${OPEN_IN_INSIGHTS}: ${title}`}
-        style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}>{card.count}</a>
-      {more > 0 && <Typography component="span" variant="caption" sx={{ display: "block", color: "text.secondary", fontWeight: 400, whiteSpace: "nowrap" }}>+{more} not evaluable</Typography>}
+      {card.count === 0 ? card.count
+        : <a href={insightsLink(row.policyId, { queue })} aria-label={`${card.count} ${title}: ${OPEN_IN_INSIGHTS}`} title={`${OPEN_IN_INSIGHTS}: ${title}`}
+          style={linkStyle}>{card.count}</a>}
+      {more > 0 && <Typography component="span" variant="caption" sx={{ display: "block", color: "text.secondary", fontWeight: 400, whiteSpace: "nowrap" }}>
+        {listable ? <a href={insightsLink(row.policyId, { queue, show: "not_evaluable" })} aria-label={`+${more} not evaluable ${title}: ${OPEN_IN_INSIGHTS}`}
+          title={`${OPEN_IN_INSIGHTS}: ${title}, not evaluable`} style={linkStyle}>+{more} not evaluable</a> : <>+{more} not evaluable</>}</Typography>}
     </TableCell>
   );
 }

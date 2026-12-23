@@ -4,19 +4,14 @@ import java.time.Duration;
 
 /**
  * The iControl REST channel the F5 BIG-IP measurement sends its rows over (docs/design/F5_BIGIP_COMMAND_GATE_PROPOSAL_2026_12_16.md
- * section 2, gate item 3). A port, not a client: this build ships no implementation, so every worker is wired with
- * {@link #NOT_AVAILABLE} and the measurement job is refused before any contact.
+ * section 2, gate item 3). The worker is wired with {@link PinnedF5RestChannel}: trust is the endpoint's pinned certificate
+ * (PO_DECISION_RECORD_2026_12_23_F5_APIC_CERTIFICATE_PINNING.md, amending 2026-11-14 Q4 for this vendor; bank-CA validation may
+ * replace it later). {@link #NOT_AVAILABLE} is the refusing channel.
  *
- * <p>Why there is none yet: PO_DECISION_RECORD_2026_11_14_TOPOLOGY_SOURCES.md (RATIFIED) Q4 requires the BIG-IP certificate chain to
- * be validated against the bank CA installed by security_admin, with the certificate naming the endpoint, and the connection
- * refused <b>before</b> F0a sends a credential. The existing HTTPS device client trusts by endpoint pinning (trust on first use),
- * which Q4 rules out, and the bank-CA trust manager is a T2 precondition of the proposal (section 4) that does not exist. An
- * implementation is a later build with its own review.</p>
- *
- * <p>Contract for that implementation:</p>
+ * <p>Contract for an implementation:</p>
  * <ul>
- *   <li>{@link #available()} is true only when the bank-CA trust for the target is installed; a TLS failure is
- *       {@link Failure#TLS_REFUSED} and nothing is sent.</li>
+ *   <li>{@link #available()} is true only when the channel has a way to prove the endpoint; a changed pinned certificate is
+ *       {@link Failure#CERTIFICATE_CHANGED}, any other TLS failure {@link Failure#TLS_REFUSED}, and no request is sent.</li>
  *   <li>{@link #login} sends exactly the F0a literal: {@code POST} of the given path, header {@code Content-Type:
  *       application/json}, body {@code F5BigIpCommandMeasurement.LOGIN_BODY_TEMPLATE} with {@code <USER>} and {@code <SECRET>}
  *       filled in memory from the credential-store reference (kind {@code api_password}).</li>
@@ -35,7 +30,7 @@ public interface F5RestChannel {
     }
 
     /** How a request failed before an HTTP answer was read. */
-    enum Failure { TIMEOUT, TLS_REFUSED, CHANNEL_FAILED }
+    enum Failure { TIMEOUT, TLS_REFUSED, CERTIFICATE_CHANGED, CHANNEL_FAILED }
 
     /** The result of one request. */
     sealed interface Exchange {
@@ -58,7 +53,7 @@ public interface F5RestChannel {
         }
     }
 
-    /** True only when this worker can reach the target with the bank-CA chain validation of Q4. */
+    /** True only when this worker can prove the endpoint it talks to (the certificate pin). */
     boolean available();
 
     /** F0a: the session start; the credential is resolved and filled by the channel, never by the caller. */
@@ -67,16 +62,16 @@ public interface F5RestChannel {
     /** A read row: {@code GET} of the path and query, byte for byte, with the run's one token. */
     Exchange get(Target target, String pathAndQuery, char[] token, Duration timeout, int maxBytes);
 
-    /** The only channel this build has: not available, sends nothing. */
+    /** Not available, sends nothing. */
     F5RestChannel NOT_AVAILABLE = new F5RestChannel() {
         @Override public boolean available() { return false; }
 
         @Override public Exchange login(Target target, String path, String credentialReferenceId, Duration timeout, int maxBytes) {
-            throw new IllegalStateException("F5 REST channel not available: bank-CA trust is not installed");
+            throw new IllegalStateException("F5 REST channel not available");
         }
 
         @Override public Exchange get(Target target, String pathAndQuery, char[] token, Duration timeout, int maxBytes) {
-            throw new IllegalStateException("F5 REST channel not available: bank-CA trust is not installed");
+            throw new IllegalStateException("F5 REST channel not available");
         }
     };
 }

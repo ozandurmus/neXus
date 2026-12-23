@@ -288,6 +288,17 @@ public final class PolicyInsightCounts {
         return List.copyOf(out);
     }
 
+    /**
+     * Of a card's "+N not evaluable", the number that are rows the queue's list shows: stored findings of grade NOT_EVALUABLE (Expired: the
+     * schedule-unknown rows). The rest are engine totals with no row per rule, so nothing can list them.
+     */
+    public static int listableNotEvaluable(List<CountRow> rows, String queue) {
+        Set<String> types = QUEUE_TYPES.get(queue);
+        return "expired".equals(queue)
+            ? findings(rows, r -> types.contains(r.insightType()) && SCHEDULE_UNKNOWN.equals(r.subKind()))
+            : findings(rows, r -> types.contains(r.insightType()) && ne(r));
+    }
+
     private static Card card(String queue, int rowCount, int neCount, boolean whole, Map<String, Integer> breakdown) {
         return new Card(queue, whole ? null : rowCount, rowCount, whole && neCount == 0 ? null : neCount, whole, breakdown);
     }

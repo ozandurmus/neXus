@@ -18,7 +18,7 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * and the opaque device id; the rows that run are the ones the server setting {@value F5BigIpCommandMeasurement#ALLOWED_SETTING}
  * names, never anything the client sends. The controller admits it for a security_admin only (never the aiview persona). The
  * setting is checked here so an empty setting is refused at once; the worker checks it again, authoritatively, before any
- * contact, together with the bank-CA channel (2026-11-14 Q4), which this build does not have. The projections are read through
+ * contact; the channel trusts the endpoint's pinned certificate (PO 2026-12-23). The projections are read through
  * {@code GET /api/v2/diagnostics/system-log-measurements?vendor=f5_bigip}. No UI.
  */
 @Service
