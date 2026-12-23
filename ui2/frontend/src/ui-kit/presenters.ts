@@ -44,6 +44,7 @@ const VENDOR_LABELS: Readonly<Record<string, string>> = {
   radware: "Radware",
   pulse_secure: "Pulse Secure",
   nexus: "Nexus",
+  citrix_adc: "Citrix ADC (NetScaler)",
 };
 
 export type VendorBadgeKind = "cp" | "vsx" | "pan" | "asa" | "ftnt" | "rdw" | "bc" | "ibx" | "pls" | "unknown";

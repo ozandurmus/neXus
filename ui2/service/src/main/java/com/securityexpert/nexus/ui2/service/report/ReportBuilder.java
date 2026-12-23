@@ -101,6 +101,6 @@ public interface ReportBuilder {
     static String vendorLabel(String vendor) {
         return Map.of("check_point", "Check Point", "palo_alto", "Palo Alto", "fortinet", "Fortinet",
                 "cisco_asa", "Cisco ASA", "infoblox", "Infoblox", "radware", "Radware", "pulse_secure", "Pulse Secure",
-                "bluecoat", "Symantec ProxySG").getOrDefault(vendor == null ? "" : vendor, vendor == null ? "UNKNOWN" : vendor);
+                "bluecoat", "Symantec ProxySG", "citrix_adc", "Citrix ADC (NetScaler)").getOrDefault(vendor == null ? "" : vendor, vendor == null ? "UNKNOWN" : vendor);
     }
 }

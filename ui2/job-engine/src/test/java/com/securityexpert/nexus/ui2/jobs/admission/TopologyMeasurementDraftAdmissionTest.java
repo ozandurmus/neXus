@@ -22,7 +22,7 @@ import com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentSnapshot;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 
 /**
- * PO 2026-12-23, the successor of EC-J1: exactly the three topology measurements are admissible against a not disabled DRAFT
+ * PO 2026-12-23, the successor of EC-J1: exactly the four topology measurements are admissible against a not disabled DRAFT
  * device of their own vendor, and only through {@link JobAdmissionService#submitTopologyMeasurement}. Synthetic ids only.
  */
 class TopologyMeasurementDraftAdmissionTest {
@@ -30,7 +30,8 @@ class TopologyMeasurementDraftAdmissionTest {
     private static final Map<String, String> MEASUREMENTS = Map.of(
             "nexus_command_measurement", "cisco_nxos",
             "f5_bigip_command_measurement", "f5_bigip",
-            "apic_command_measurement", "cisco_apic");
+            "apic_command_measurement", "cisco_apic",
+            "citrix_adc_command_measurement", "citrix_adc");
 
     /** The other capabilities of the diagnostics module (V410, ui2_job_module). */
     private static final List<String> OTHER_DIAGNOSTICS = List.of("diagnostic_read", "fmg_interface_detail",
@@ -38,7 +39,7 @@ class TopologyMeasurementDraftAdmissionTest {
             "path_validation", "static_route_preview", "cp_support_bundle", "pan_support_bundle", "asa_support_bundle",
             "fgt_support_bundle", "cp_hitcount_retention_measurement");
 
-    private static final List<String> VENDORS = List.of("cisco_nxos", "f5_bigip", "cisco_apic");
+    private static final List<String> VENDORS = List.of("cisco_nxos", "f5_bigip", "cisco_apic", "citrix_adc");
 
     /** The placeholder shape the composition root registers these jobs with. */
     private static Capability placeholder(String capabilityId) {
@@ -92,7 +93,7 @@ class TopologyMeasurementDraftAdmissionTest {
         MEASUREMENTS.forEach((capability, vendor) -> assertInstanceOf(AdmissionResult.Admitted.class,
                 admission(vendor, DeviceEnrollmentState.DRAFT, false)
                         .submitTopologyMeasurement(capability, "device-1", null, "actor", "action"), capability));
-        assertEquals(3, repository.created.size());
+        assertEquals(4, repository.created.size());
     }
 
     @Test
@@ -118,7 +119,7 @@ class TopologyMeasurementDraftAdmissionTest {
     }
 
     @Test
-    void theGeneralSubmitKeepsRefusingDraftForTheThreeMeasurements() {
+    void theGeneralSubmitKeepsRefusingDraftForTheFourMeasurements() {
         MEASUREMENTS.forEach((capability, vendor) -> assertEquals("DEVICE_NOT_ELIGIBLE",
                 code(admission(vendor, DeviceEnrollmentState.DRAFT, false)
                         .submit(capability, "device-1", null, "actor", "action")), capability));

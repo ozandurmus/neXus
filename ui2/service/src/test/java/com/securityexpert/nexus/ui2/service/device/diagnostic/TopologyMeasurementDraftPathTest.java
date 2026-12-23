@@ -32,6 +32,7 @@ import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionRepository;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.jobs.device.PersistenceDeviceEnrollmentReadPort;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement;
+import com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
@@ -44,7 +45,7 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /**
- * PO 2026-12-23: the typed intent of the three topology measurements against a DRAFT device, through the controller, the real
+ * PO 2026-12-23: the typed intent of the four topology measurements against a DRAFT device, through the controller, the real
  * measurement service, the real admission service and the persisted enrollment port. A security_admin's request creates one job;
  * any other role's creates none. Synthetic ids and documentation addresses only.
  */
@@ -55,7 +56,8 @@ class TopologyMeasurementDraftPathTest {
     private static final List<Source> SOURCES = List.of(
             new Source(NexusCommandMeasurement.CAPABILITY, "cisco_nxos", "gateway", "ssh_exec"),
             new Source(F5BigIpCommandMeasurement.CAPABILITY, "f5_bigip", "gateway", "https"),
-            new Source(ApicCommandMeasurement.CAPABILITY, "cisco_apic", "management_server", "https"));
+            new Source(ApicCommandMeasurement.CAPABILITY, "cisco_apic", "management_server", "https"),
+            new Source(CitrixAdcCommandMeasurement.CAPABILITY, "citrix_adc", "gateway", "https"));
 
     private static Capability placeholder(String capabilityId) {
         CapabilityStep connect = new CapabilityStep(StepKind.CONNECT, "not_applicable", null, false,
@@ -83,6 +85,8 @@ class TopologyMeasurementDraftPathTest {
         controller.setF5Measurement(new F5MeasurementService(devices, admission, new F5BigIpCommandMeasurement.Settings("F0a")));
         controller.setApicMeasurement(new ApicMeasurementService(devices, admission,
                 new ApicCommandMeasurement.Settings("A0a")));
+        controller.setCitrixAdcMeasurement(new CitrixAdcMeasurementService(devices, admission,
+                new CitrixAdcCommandMeasurement.Settings("N0a,N0b")));
         return controller;
     }
 

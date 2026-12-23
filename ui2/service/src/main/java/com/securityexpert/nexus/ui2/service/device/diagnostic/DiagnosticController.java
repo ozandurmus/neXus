@@ -66,6 +66,14 @@ public final class DiagnosticController {
         this.apicMeasurement = apicMeasurement;
     }
 
+    /** Citrix ADC command measurement (PO 2026-12-23); absent in a context without it, then the typed intent is refused. */
+    private CitrixAdcMeasurementService citrixAdcMeasurement;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCitrixAdcMeasurement(CitrixAdcMeasurementService citrixAdcMeasurement) {
+        this.citrixAdcMeasurement = citrixAdcMeasurement;
+    }
+
     @GetMapping("/api/v2/diagnostics/targets")
     public ResponseEntity<?> targets(HttpServletRequest request) {
         requireReadAccess(request);
@@ -120,6 +128,9 @@ public final class DiagnosticController {
             }
             if (com.securityexpert.nexus.ui2.jobs.diagnostic.ApicCommandMeasurement.CAPABILITY.equals(request.get("job_type"))) {
                 return apicMeasurement(request, servletRequest);
+            }
+            if (com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.CAPABILITY.equals(request.get("job_type"))) {
+                return citrixAdcMeasurement(request, servletRequest);
             }
             return nexusMeasurement(request, servletRequest);
         }
@@ -250,6 +261,27 @@ public final class DiagnosticController {
         }
         String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
         return admitted(f5Measurement.submit(deviceId, (String) request.get("request_id"), actor));
+    }
+
+    /**
+     * Typed intent {@code {"job_type": "citrix_adc_command_measurement", "device_id": "<opaque id>", "request_id": "<uuid>"?}}:
+     * one Citrix ADC request measurement (PO 2026-12-23, CITRIX_ADC_COMMAND_GATE_PROPOSAL_2026_12_23.md). Started by a
+     * security_admin only, like the F5 one; no request, row, path or literal is accepted from the client.
+     */
+    private ResponseEntity<?> citrixAdcMeasurement(Map<String, Object> request, HttpServletRequest servletRequest) {
+        if (!Set.of("job_type", "device_id", "request_id").containsAll(request.keySet())
+                || !(request.get("device_id") instanceof String deviceId)
+                || (request.containsKey("request_id") && !(request.get("request_id") instanceof String))) {
+            return ResponseEntity.badRequest().body(Map.of("code", "INVALID_DIAGNOSTIC_REQUEST"));
+        }
+        if (isMasked(servletRequest) || !isAdministrator(servletRequest)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("code", "CITRIX_MEASUREMENT_NOT_PERMITTED"));
+        }
+        if (citrixAdcMeasurement == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "CITRIX_MEASUREMENT_UNAVAILABLE"));
+        }
+        String actor = (String) servletRequest.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        return admitted(citrixAdcMeasurement.submit(deviceId, (String) request.get("request_id"), actor));
     }
 
     private static ResponseEntity<?> admitted(AdmissionResult result) {

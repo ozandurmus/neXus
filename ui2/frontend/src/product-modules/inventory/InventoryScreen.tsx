@@ -77,6 +77,7 @@ const VENDOR_LABEL: Record<string, string> = {
   radware: "Radware",
   cisco_asa: "Cisco ASA",
   pulse_secure: "Pulse Secure",
+  citrix_adc: "Citrix ADC (NetScaler)",
 };
 
 export function vendorLabel(vendorHint: string): string {

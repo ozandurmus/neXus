@@ -504,6 +504,13 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedF5RestChannel(measurementPin, panCredentialResolver), gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Settings.fromEnvironment());
+        // Citrix ADC read-only request measurement (PO 2026-12-23, V421): the MEASUREMENT_ONLY rows, each only while
+        // UI2_CITRIX_ADC_MEASURE_ALLOWED names it (empty by default: nothing runs); pinned certificate as for F5 and APIC.
+        var citrixAdcCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CitrixAdcCommandMeasurementJobExecutor(
+                leaseRepository, attemptRepository, deviceRepository,
+                new com.securityexpert.nexus.ui2.worker.diagnostic.PinnedCitrixAdcRestChannel(measurementPin, panCredentialResolver), gateRegistry,
+                new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
+                com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.Settings.fromEnvironment());
         // One-time Check Point hit-count retention measurement (PO 2026-12-16, V404): one MEASUREMENT_ONLY command on one domain, only
         // while UI2_CP_RETENTION_MEASURE_DOMAIN_ID names it (empty by default: nothing runs); the projection only is stored.
         var cpHitCountRetentionExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CpHitCountRetentionMeasurementJobExecutor(
@@ -607,6 +614,7 @@ public final class Ui2WorkerMain {
                     .withCpSpikeLayoutReview(cpSpikeLayoutReviewExecutor)
                     .withNexusCommandMeasurement(nexusCommandMeasurementExecutor)
                     .withF5CommandMeasurement(f5CommandMeasurementExecutor)
+                    .withCitrixAdcCommandMeasurement(citrixAdcCommandMeasurementExecutor)
                     .withCpHitCountRetentionMeasurement(cpHitCountRetentionExecutor)
                     .withApicCommandMeasurement(apicCommandMeasurementExecutor)
                     .withCredentialCanary(credentialCanaryExecutor)

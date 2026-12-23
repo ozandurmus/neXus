@@ -11,7 +11,7 @@ import { DEVICES_STALE_MS, call, invalidateDevicesAfter, readSharedCache } from 
  * knows about. `job.state` is a C2 job state machine -- callers must treat
  * an unrecognized value as `OUTCOME_UNKNOWN`-shaped rather than throwing.
  */
-export type Vendor = "check_point" | "palo_alto" | "infoblox" | "radware" | "bluecoat" | "cisco_asa" | "fortinet" | "pulse_secure";
+export type Vendor = "check_point" | "palo_alto" | "infoblox" | "radware" | "bluecoat" | "cisco_asa" | "fortinet" | "pulse_secure" | "citrix_adc";
 
 export interface JobView {
   readonly job_id: string;
