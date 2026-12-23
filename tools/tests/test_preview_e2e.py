@@ -95,6 +95,18 @@ def test_preview_forces_failover_mutation_disabled_without_changing_source(entry
     assert source == before
 
 
+def test_preview_never_claims_the_live_pods_syslog_host_port():
+    source = template("deploy/ui2/50-service-deployment.yaml", "Deployment")
+    before = copy.deepcopy(source)
+    live = [p for c in source["spec"]["template"]["spec"]["containers"] for p in c.get("ports", [])]
+    assert any("hostPort" in p for p in live)
+    candidate = preview.workload_manifest(source, IMAGE, "192.0.2.10", ENDPOINTS)
+    ports = [p for c in candidate["spec"]["template"]["spec"]["containers"] for p in c.get("ports", [])]
+    assert len(ports) == len(live)
+    assert all("hostPort" not in p for p in ports)
+    assert source == before
+
+
 @pytest.mark.parametrize("size,expected", [(None, "32Gi"), ("48Gi", "48Gi")])
 def test_database_data_capacity_is_configurable_and_isolated(monkeypatch, size, expected):
     if size is None:

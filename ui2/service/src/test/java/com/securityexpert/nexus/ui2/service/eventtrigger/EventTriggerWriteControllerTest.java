@@ -202,6 +202,19 @@ class EventTriggerWriteControllerTest {
     }
 
     @Test
+    void theVendorOfASourceIsTakenFromTheBodyAndAnUnknownOneIsItsClosedWord() {
+        var c = controller(true);
+        assertEquals(201, c.addSource(map("sourceId", "pan-src-1", "vendor", "PALO_ALTO", "sourceAddress", "192.0.2.30",
+                "reason", REASON), admin()).getStatusCode().value());
+        assertEquals("PALO_ALTO", receiverStore.sources.get(0).vendor());
+        assertRefusal(c.addSource(map("sourceId", "x-src-1", "vendor", "JUNOS", "sourceAddress", "192.0.2.31",
+                "reason", REASON), admin()), 400, "VENDOR_INVALID");
+        assertRefusal(c.addSource(map("sourceId", "x-src-1", "vendor", 7, "sourceAddress", "192.0.2.31",
+                "reason", REASON), admin()), 400, "BODY_INVALID");
+        assertEquals(1, receiverStore.sources.size());
+    }
+
+    @Test
     void theKillSwitchChangesOneRowAndAnswersWithTheStatusObject() {
         var c = controller(true);
         var on = c.setKillSwitch(map("level", "GLOBAL", "key", "GLOBAL", "enabled", true, "reason", REASON), admin());

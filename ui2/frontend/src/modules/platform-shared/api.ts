@@ -1589,6 +1589,8 @@ export interface EventTriggerStatusSourceRow {
   readonly livenessHealthy: boolean;
   readonly lastEventAt: string | null;
   readonly lastHeartbeatAt: string | null;
+  /** When the newest frame of this source arrived, whatever became of it (in memory, since the service started); absent on an older server. */
+  readonly lastReceivedAt?: string | null;
   /** Optional label of the domain the source belongs to; absent on an older server. */
   readonly domainLabel?: string | null;
   /** Events counted per word since the pod started (in memory, not stored); a null or missing record is not measured, never zero. */
@@ -1714,6 +1716,8 @@ export interface EventTriggerReceiverPut {
 
 export interface EventTriggerSourcePost {
   readonly sourceId: string;
+  /** CHECK_POINT, PALO_ALTO, PANORAMA, FORTIGATE, FORTIMANAGER or CISCO_ASA; absent = CHECK_POINT. */
+  readonly vendor?: string;
   readonly sourceAddress: string;
   readonly domainLabel: string | null;
   readonly reason: string;

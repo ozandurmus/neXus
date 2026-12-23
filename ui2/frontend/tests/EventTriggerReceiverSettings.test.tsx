@@ -169,6 +169,25 @@ describe("Event trigger sources (read side)", () => {
   });
 });
 
+describe("Event trigger sources: the last received frame", () => {
+  it("shows the age, 'none since the pod started', 'not measured' or the not-reported word, never one for another", () => {
+    const base = status().sources[0];
+    render(withTheme(<EventTriggerStatusBody data={status({ sources: [
+      { ...base, vendor: "PALO_ALTO", lastReceivedAt: "2026-12-01T11:58:00Z" },
+      { ...base, sourceRef: "EVSRC-TANGO-05", lastReceivedAt: null },
+      { ...base, sourceRef: "EVSRC-TANGO-06", lastReceivedAt: null, countsSinceStart: null },
+      { ...base, sourceRef: "EVSRC-TANGO-07" },
+    ] })} now={NOW} />));
+    const cell = (i: number) => within(screen.getByTestId(`event-trigger-source-${i}`)).getByTestId("source-last-received");
+    expect(cell(0)).toHaveTextContent("2 min ago");
+    expect(screen.getByTestId("event-trigger-source-0")).toHaveTextContent("Palo Alto firewall");
+    expect(cell(1)).toHaveTextContent("none since the pod started");
+    expect(cell(2)).toHaveTextContent("not measured");
+    expect(cell(3)).not.toHaveTextContent("none since the pod started");
+    expect(cell(3)).not.toHaveTextContent("not measured");
+  });
+});
+
 describe("read-only sessions see no write control", () => {
   it.each([
     ["mayWrite false", receiver({ mayWrite: false })],
@@ -256,6 +275,36 @@ describe("security_admin writes (mayWrite true)", () => {
     await clickEnabled("Save receiver");
     await waitFor(() => expect(server.writeCalls()).toHaveLength(1));
     expect(server.writeCalls()[0].body).toMatchObject({ port: 514 });
+  });
+
+  it("a port the cluster does not expose warns in the dialog and on the card, 5514 does not", async () => {
+    await renderAdmin();
+    expect(screen.queryByTestId("receiver-port-exposure")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit receiver" }));
+    await screen.findByRole("dialog");
+    typeInto("Port", "5514");
+    expect(screen.queryByTestId("receiver-dialog-port-exposure")).toBeNull();
+    typeInto("Port", "6514");
+    expect(screen.getByTestId("receiver-dialog-port-exposure")).toHaveTextContent("The cluster exposes UDP and TCP 5514 only");
+  });
+
+  it("a stored port other than 5514 says it on the card", () => {
+    render(withTheme(<EventTriggerStatusBody data={status({ receiver: receiver({ configured: { transport: "UDP", port: 6514 } }) })} now={NOW} />));
+    expect(screen.getByTestId("receiver-port-exposure")).toHaveTextContent("The cluster exposes UDP and TCP 5514 only");
+  });
+
+  it("enrolls a firewall of another vendor with its vendor word", async () => {
+    const server = await renderAdmin({}, { "POST /api/v2/event-trigger/sources": { status: 201, body: { source: {} } } });
+    fireEvent.click(screen.getByRole("button", { name: "Enroll source" }));
+    await screen.findByRole("dialog");
+    fireEvent.change(screen.getByLabelText("Vendor"), { target: { value: "FORTIGATE" } });
+    typeInto("Source id", "EVSRC-TANGO-11");
+    typeInto("Source address", "192.0.2.11");
+    typeInto("Reason", REASON);
+    await clickEnabled("Enroll");
+    await waitFor(() => expect(server.writeCalls()).toHaveLength(1));
+    expect(server.writeCalls()[0].body).toEqual({ sourceId: "EVSRC-TANGO-11", sourceAddress: "192.0.2.11", vendor: "FORTIGATE",
+      domainLabel: null, reason: REASON });
   });
 
   it("a server 400 shows its message and code as sent, keeps the dialog open and changes nothing", async () => {

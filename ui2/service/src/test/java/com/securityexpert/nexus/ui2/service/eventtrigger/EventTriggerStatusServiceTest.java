@@ -460,6 +460,24 @@ class EventTriggerStatusServiceTest {
     }
 
     @Test
+    void theLastReceivedTimeIsPerSourceInBothViewsAndStaysNullWhenNothingArrived() {
+        Instant received = NOW.minus(Duration.ofMinutes(4));
+        SourceStatus heard = new SourceStatus("src-1", "PALO_ALTO", Transport.UDP_LEGACY, null, null, false, null,
+                ExporterHealth.NOT_MONITORED, null, null, null, null, null, "UDP", null, received);
+        SourceStatus silent = new SourceStatus("src-2", "CISCO_ASA", Transport.UDP_LEGACY, null, null, false, null,
+                ExporterHealth.NOT_MONITORED, null, null, null, null, null, "UDP");
+        var source = fake(List.of(heard, silent), List.of(), Optional.empty());
+
+        var open = service(() -> ALL_ON, source).status(false);
+        assertThat(open.sources()).extracting(EventTriggerStatusResponse.SourceRow::lastReceivedAt)
+                .containsExactlyInAnyOrder(received, null);
+        var masked = service(() -> ALL_ON, source).status(true);
+        assertThat(masked.sources()).extracting(EventTriggerStatusResponse.SourceRow::lastReceivedAt)
+                .containsExactlyInAnyOrder(received, null);
+        assertThat(masked.sources()).allSatisfy(row -> assertThat(row.sourceRef()).startsWith("EVSRC-"));
+    }
+
+    @Test
     void theOutcomeWindowPassesThroughAndTheMaskedViewCarriesTheSameCounts() {
         EventTriggerStatusSource.OutcomeWindow window = new EventTriggerStatusSource.OutcomeWindow(
                 14, Map.of("ACCEPTED", 0L, "NOT_ALLOWLISTED", 9L), true, NOW.minus(Duration.ofHours(1)));

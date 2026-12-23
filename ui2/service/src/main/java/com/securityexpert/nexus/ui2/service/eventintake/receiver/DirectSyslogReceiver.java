@@ -5,7 +5,6 @@ import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventAllowl
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.UnenrolledTrafficCounter;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.UnenrolledTrafficCounter.AddressClass;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.WireSpeedShedder;
@@ -26,15 +25,16 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * The per-frame pipeline of the direct (plain UDP/TCP) Check Point syslog feed
- * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md} section 2).
+ * The per-frame pipeline of the direct (plain UDP/TCP) syslog feed
+ * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md} section 2, extended to four vendors by
+ * {@code PO_DECISION_RECORD_2026_12_23_SYSLOG_FEED_FOUR_VENDORS.md}).
  *
  * <p>Order, each step fail-closed: frame size cap ({@value #MAX_FRAME_BYTES} bytes) &rarr; sender
- * address must be an enrolled {@code CHECK_POINT} source, else {@link ReceiveOutcome#UNKNOWN_SOURCE}
+ * address must be an enrolled source, else {@link ReceiveOutcome#UNKNOWN_SOURCE}
  * &rarr; per-source and global rate cap ({@link WireSpeedShedder}) &rarr; the closed
- * {@link SyslogEventAllowlistParser} (Check Point operations 7, 39/41 and 40; 8 and every other
- * operation refused; outcome {@code UNKNOWN} unless an explicit field proves it) &rarr; vendor must be
- * {@code CHECK_POINT} &rarr; keyed dedupe &rarr; one {@link DirectSyslogIntakeRecord} handed to the
+ * {@link SyslogEventAllowlistParser} (only the allowlisted change ids of each vendor; traffic, threat and
+ * every other message refused; outcome {@code UNKNOWN} unless an explicit field proves it) &rarr; the parsed
+ * vendor must be the enrolled source's ({@link SourceVendor#accepts}) &rarr; keyed dedupe &rarr; one {@link DirectSyslogIntakeRecord} handed to the
  * {@link IntakeSink}.</p>
  *
  * <p>No raw frame, sender address, host name or free text leaves this class: the record and every
@@ -198,7 +198,7 @@ public final class DirectSyslogReceiver {
             }
             slotHeld = true;
             try {
-                pending = parse(sourceId, frame, now);
+                pending = parse(source.get(), frame, now);
                 if (pending.outcome != null) {
                     slotHeld = false;
                     shedder.releaseQueueSlot();
@@ -349,7 +349,8 @@ public final class DirectSyslogReceiver {
         }
     }
 
-    private Pending parse(String sourceId, byte[] frame, Instant now) {
+    private Pending parse(EnrolledSyslogSource source, byte[] frame, Instant now) {
+        String sourceId = source.sourceId();
         SyslogEventParseResult parsed = parser.parse(frame);
         switch (parsed.disposition()) {
             case OVERSIZE:
@@ -365,7 +366,7 @@ public final class DirectSyslogReceiver {
             default:
                 return Pending.done(ReceiveOutcome.UNPARSABLE);
         }
-        if (parsed.vendor() != Vendor.CHECK_POINT) {
+        if (!source.vendor().accepts(parsed.vendor(), parsed.eventClass())) {
             return Pending.done(ReceiveOutcome.VENDOR_MISMATCH);
         }
         EventClass eventClass = parsed.eventClass();
@@ -377,7 +378,7 @@ public final class DirectSyslogReceiver {
             return Pending.done(ReceiveOutcome.DUPLICATE);
         }
         return new Pending(null,
-                new DirectSyslogIntakeRecord(sourceId, Vendor.CHECK_POINT, eventClass, eventOutcome, dedupeKey, now),
+                new DirectSyslogIntakeRecord(sourceId, source.vendor(), eventClass, eventOutcome, dedupeKey, now),
                 dedupeKey);
     }
 

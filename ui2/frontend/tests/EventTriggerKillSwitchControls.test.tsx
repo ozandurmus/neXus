@@ -142,3 +142,16 @@ describe("Event trigger kill-switch controls: halt a switch that is on", () => {
     expect(screen.getByTestId("kill-switch-halt-sources-more")).toHaveTextContent("+3 more (use the CLI verb event-trigger-kill-switch)");
   });
 });
+
+describe("Event trigger kill-switch controls: record-only vendors", () => {
+  it("lists no vendor switch as on for a vendor without a trigger and says its events are recorded only", () => {
+    render(withTheme(<EventTriggerKillSwitchControls killSwitch={ON}
+      sources={[source(SRC_1, "CHECK_POINT"), source(SRC_2, "PALO_ALTO"), source(SRC_3, "CISCO_ASA")]} />));
+    expect(screen.getByRole("button", { name: "Halt vendor CHECK_POINT" })).toBeInTheDocument();
+    expect(screen.queryByTestId("kill-switch-halt-vendor-PALO_ALTO")).toBeNull();
+    expect(screen.queryByTestId("kill-switch-halt-vendor-CISCO_ASA")).toBeNull();
+    expect(screen.getByTestId("kill-switch-record-only-vendors")).toHaveTextContent(
+      "No trigger exists for Palo Alto firewall, Cisco ASA: their events are recorded and start no collection");
+    expect(screen.getByTestId("kill-switch-halt-section")).toHaveTextContent("1 vendors and 3 sources are on");
+  });
+});

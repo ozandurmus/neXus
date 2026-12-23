@@ -52,8 +52,14 @@ public final class DurableDirectSyslogIntakeSink implements IntakeSink {
         return stored.duplicate() ? RecordResult.DUPLICATE : RecordResult.RECORDED;
     }
 
-    /** Open only when the global, the vendor and the source switch are all explicitly ON; anything else is closed. */
+    /**
+     * Open only when the global, the vendor and the source switch are all explicitly ON; anything else is closed. A source
+     * whose vendor has no trigger ({@link SourceVendor#mayMoveTriggerScope}) is always closed: its event is recorded only.
+     */
     private KillSwitchState killSwitchFor(DirectSyslogIntakeRecord intakeRecord) {
+        if (!intakeRecord.vendor().mayMoveTriggerScope()) {
+            return CLOSED;
+        }
         EventTriggerKillSwitch.Decision decision = EventTriggerKillSwitch.evaluate(
                 killSwitchSettings, Checkpoint.NEW_SUBMISSION, intakeRecord.vendor().name(), intakeRecord.sourceId());
         return decision.isPermitted() ? KillSwitchState.ALL_OPEN : CLOSED;

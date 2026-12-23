@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink.RecordResult;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 
 class InMemoryCountingIntakeSinkTest {
 
@@ -22,9 +21,9 @@ class InMemoryCountingIntakeSinkTest {
         Instant early = Instant.parse("2026-12-05T10:00:00Z");
         Instant late = Instant.parse("2026-12-05T10:05:00Z");
         assertEquals(RecordResult.RECORDED, sink.record(
-                new DirectSyslogIntakeRecord("cp-src-1", Vendor.CHECK_POINT, eventClass, EventOutcome.UNKNOWN, null, late)));
+                new DirectSyslogIntakeRecord("cp-src-1", SourceVendor.CHECK_POINT, eventClass, EventOutcome.UNKNOWN, null, late)));
         assertEquals(RecordResult.RECORDED, sink.record(
-                new DirectSyslogIntakeRecord("cp-src-1", Vendor.CHECK_POINT, eventClass, EventOutcome.UNKNOWN, null, early)));
+                new DirectSyslogIntakeRecord("cp-src-1", SourceVendor.CHECK_POINT, eventClass, EventOutcome.UNKNOWN, null, early)));
         var totals = sink.totalsFor("cp-src-1");
         assertEquals(2L, totals.recorded());
         assertEquals(late, totals.lastReceivedAt());

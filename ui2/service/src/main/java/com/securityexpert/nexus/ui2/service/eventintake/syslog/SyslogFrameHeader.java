@@ -3,6 +3,8 @@ package com.securityexpert.nexus.ui2.service.eventintake.syslog;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Validated RFC 5424 or RFC 3164 syslog frame header metadata.
@@ -33,6 +35,10 @@ public record SyslogFrameHeader(
             "Jan", "Feb", "Mar", "Apr", "May", "Jun",
             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     );
+
+    /** {@code [:] [Mmm dd [yyyy] hh:mm:ss [TZ]] [:] %ASA-} with bounded blank runs; group 1 is the timestamp. */
+    private static final Pattern ASA_WITHOUT_HOSTNAME = Pattern.compile(
+            ":? {0,2}([A-Z][a-z]{2} {1,2}[0-9]{1,2}(?: [0-9]{4})? [0-9]{2}:[0-9]{2}:[0-9]{2})?(?: [A-Z]{2,5})? {0,2}:? {0,2}(?=%ASA-)");
 
     public enum Format {
         RFC5424,
@@ -97,7 +103,35 @@ public record SyslogFrameHeader(
         if (firstAfterPri >= '1' && firstAfterPri <= '9') {
             return parseRfc5424(frame, afterPri, pri);
         }
-        return parseRfc3164(frame, afterPri, pri);
+        Optional<ParsedFrame> rfc3164 = parseRfc3164(frame, afterPri, pri);
+        return rfc3164.isPresent() ? rfc3164 : parseVendorWithoutHeader(frame, afterPri, pri);
+    }
+
+    /**
+     * The two forms a vendor sends with a valid {@code PRI} and no RFC 3164 header (RFC 3164 section 4.3.3: the rest is
+     * content): FortiOS / FortiManager key-value lines that start with {@code date=}, and Cisco ASA lines whose
+     * {@code %ASA-} id follows the {@code PRI} directly or after its own timestamp with no host name. Nothing else is
+     * accepted without a header.
+     */
+    private static Optional<ParsedFrame> parseVendorWithoutHeader(String frame, int pos, int pri) {
+        String timestamp = null;
+        String body;
+        if (frame.startsWith("date=", pos)) {
+            body = frame.substring(pos);
+        } else {
+            Matcher asa = ASA_WITHOUT_HOSTNAME.matcher(frame);
+            asa.region(pos, frame.length());
+            if (!asa.lookingAt()) {
+                return Optional.empty();
+            }
+            timestamp = asa.group(1);
+            if (timestamp != null && !RFC3164_MONTHS.contains(timestamp.substring(0, 3))) {
+                return Optional.empty();
+            }
+            body = frame.substring(asa.end());
+        }
+        SyslogFrameHeader header = new SyslogFrameHeader(Format.RFC3164, pri, pri / 8, pri % 8, timestamp);
+        return Optional.of(new ParsedFrame(header, "", body));
     }
 
     private static Optional<ParsedFrame> parseRfc5424(String frame, int pos, int pri) {

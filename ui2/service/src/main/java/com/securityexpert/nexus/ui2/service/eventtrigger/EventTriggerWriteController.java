@@ -23,7 +23,7 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
  * Operations &gt; Event trigger writes ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md} sections 2 and
- * 2.1): the receiver's transport and port, the enrolled Check Point sources and the kill switch. Every route is
+ * 2.1): the receiver's transport and port, the enrolled sources and the kill switch. Every route is
  * {@code security_admin} only (never aiview, never a machine session), audited with the actor and a reason of 8 to 500
  * characters, and starts nothing: a stored setting only changes what the receiver listens on, and receiving an event only
  * records and counts it. An error carries a closed code and a fixed sentence, never the input.
@@ -45,6 +45,7 @@ public final class EventTriggerWriteController {
             Map.entry("REASON_TOO_SHORT", "The reason must be at least 8 characters."),
             Map.entry("REASON_TOO_LONG", "The reason must be at most 500 characters."),
             Map.entry("SOURCE_ID_INVALID", "The source id must be an opaque id of letters, digits and . _ : - and never an address."),
+            Map.entry("VENDOR_INVALID", "The vendor must be CHECK_POINT, PALO_ALTO, PANORAMA, FORTIGATE, FORTIMANAGER or CISCO_ASA."),
             Map.entry("SOURCE_ADDRESS_INVALID", "The source address must be one IPv4 or IPv6 host address."),
             Map.entry("DOMAIN_LABEL_INVALID", "The domain label must be at most 128 characters without control characters."),
             Map.entry("SOURCE_ID_DUPLICATE", "A source with this id is already enrolled."),
@@ -86,12 +87,13 @@ public final class EventTriggerWriteController {
             HttpServletRequest request) {
         if (!guard.mayWrite(request, ActionRegistry.EVENT_TRIGGER_SOURCE_ADD)) return notPermitted();
         if (body == null || !textOrAbsent(body.get("sourceId")) || !textOrAbsent(body.get("sourceAddress"))
-                || !textOrAbsent(body.get("domainLabel")) || !textOrAbsent(body.get("reason"))) {
+                || !textOrAbsent(body.get("vendor")) || !textOrAbsent(body.get("domainLabel")) || !textOrAbsent(body.get("reason"))) {
             return error(HttpStatus.BAD_REQUEST, BODY_INVALID);
         }
         String sourceId = (String) body.get("sourceId");
         Result<EventIntakeReceiverService.StoredSource> result = receivers.addSource(EventTriggerWriteGuard.actor(request),
-                sourceId, (String) body.get("sourceAddress"), (String) body.get("domainLabel"), (String) body.get("reason"));
+                sourceId, (String) body.get("vendor"), (String) body.get("sourceAddress"), (String) body.get("domainLabel"),
+                (String) body.get("reason"));
         if (!result.ok()) return refused(result.refusal());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("source", status.sourceRow(sourceId, false).orElse(null));

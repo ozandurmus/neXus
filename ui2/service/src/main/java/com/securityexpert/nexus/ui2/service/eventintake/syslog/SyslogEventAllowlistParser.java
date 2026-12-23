@@ -120,6 +120,7 @@ public final class SyslogEventAllowlistParser {
             "opaque_emitter_key", "result", "status", "operation_status", "event_outcome");
 
     private static final int MAX_PAN_CSV_COLUMNS = 32;
+    private static final Pattern PAN_ACTION_FLAGS = Pattern.compile("0x[0-9A-Fa-f]{1,16}");
 
     /**
      * Parses a raw syslog frame according to the closed allowlist contract.
@@ -565,7 +566,7 @@ public final class SyslogEventAllowlistParser {
             return SyslogEventParseResult.notEvaluable(header, "INVALID_OPAQUE_TARGET_ID");
         }
 
-        String seqno = cols.size() > 16 ? emptyToNull(cols.get(16)) : null;
+        String seqno = panCsvSequenceNumber(cols);
         if (!isValidOptionalDedupeToken(seqno)) {
             return SyslogEventParseResult.unparsable(header, "INVALID_VENDOR_DEDUPE_TOKEN");
         }
@@ -579,6 +580,19 @@ public final class SyslogEventAllowlistParser {
         return SyslogEventParseResult.accepted(
                 header, Vendor.PALO_ALTO, eventClass, outcome,
                 targetId, emitterKey, eventTime, seqno);
+    }
+
+    /**
+     * The sequence number of a CSV Config log. The vendor's field list puts it at column 16, after the two change-detail
+     * columns, and also says those two exist in custom formats only: without them it is column 14 and column 16 holds a
+     * device-group level, which every commit of one firewall shares (it would merge different commits as duplicates).
+     * The action-flags column ({@code 0x...}) that follows the sequence number decides which layout a line has.
+     */
+    private static String panCsvSequenceNumber(List<String> cols) {
+        if (cols.size() > 15 && PAN_ACTION_FLAGS.matcher(cols.get(15)).matches()) {
+            return emptyToNull(cols.get(14));
+        }
+        return cols.size() > 16 ? emptyToNull(cols.get(16)) : null;
     }
 
     private static SyslogEventParseResult extractPaloAltoKv(

@@ -16,11 +16,11 @@ import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeReceiver
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeReceiverStore.SourceRow;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiverRuntime;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.EnrolledSyslogSource;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.SourceVendor;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.SyslogListenerSettings;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 
 /**
- * The stored setting and the enrolled sources of the direct Check Point syslog receiver, and the live receiver that follows
+ * The stored setting and the enrolled sources of the direct syslog receiver, and the live receiver that follows
  * them ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md} sections 2 and 2.1).
  *
  * <p>Every write is audited with the actor and a reason of {@value #REASON_MIN} to {@value #REASON_MAX} characters (the store
@@ -53,6 +53,7 @@ public final class EventIntakeReceiverService {
         REASON_TOO_SHORT,
         REASON_TOO_LONG,
         SOURCE_ID_INVALID,
+        VENDOR_INVALID,
         SOURCE_ADDRESS_INVALID,
         DOMAIN_LABEL_INVALID,
         SOURCE_ID_DUPLICATE,
@@ -180,22 +181,35 @@ public final class EventIntakeReceiverService {
         }
     }
 
-    /** Enrolls one Check Point source and applies the new source list to the live receiver at once. */
+    /** {@link #addSource(String, String, String, String, String, String)} for a Check Point source. */
     public Result<StoredSource> addSource(String actorFingerprint, String sourceId, String sourceAddress, String domainLabel,
             String reasonInput) {
+        return addSource(actorFingerprint, sourceId, null, sourceAddress, domainLabel, reasonInput);
+    }
+
+    /**
+     * Enrolls one source and applies the new source list to the live receiver at once.
+     *
+     * @param vendorInput a {@link SourceVendor} word; {@code null} or blank = {@code CHECK_POINT} (callers before 2026-12-23)
+     */
+    public Result<StoredSource> addSource(String actorFingerprint, String sourceId, String vendorInput, String sourceAddress,
+            String domainLabel, String reasonInput) {
         Refusal reasonRefusal = reasonRefusal(reasonInput);
         if (reasonRefusal != null) return Result.refused(reasonRefusal);
+        SourceVendor vendor = vendorInput == null || vendorInput.isBlank()
+                ? SourceVendor.CHECK_POINT : SourceVendor.fromWord(vendorInput.strip().toUpperCase(java.util.Locale.ROOT));
+        if (vendor == null) return Result.refused(Refusal.VENDOR_INVALID);
         InetAddress address = parseLiteralAddress(sourceAddress);
         // The id is checked against a stand-in unicast address first, so an id refusal never reads as an address refusal.
         try {
-            new EnrolledSyslogSource(sourceId, Vendor.CHECK_POINT, InetAddress.getLoopbackAddress(), null);
+            new EnrolledSyslogSource(sourceId, vendor, InetAddress.getLoopbackAddress(), null);
         } catch (IllegalArgumentException | NullPointerException invalidId) {
             return Result.refused(Refusal.SOURCE_ID_INVALID);
         }
         EnrolledSyslogSource candidate;
         try {
             if (address == null) return Result.refused(Refusal.SOURCE_ADDRESS_INVALID);
-            candidate = new EnrolledSyslogSource(sourceId, Vendor.CHECK_POINT, address, null);
+            candidate = new EnrolledSyslogSource(sourceId, vendor, address, null);
         } catch (IllegalArgumentException invalidAddress) {
             return Result.refused(Refusal.SOURCE_ADDRESS_INVALID);
         }
@@ -205,7 +219,8 @@ public final class EventIntakeReceiverService {
             return Result.refused(Refusal.DOMAIN_LABEL_INVALID);
         }
         try {
-            SourceRow row = store.addSource(actorFingerprint, candidate.sourceId(), address.getHostAddress(), label, reasonInput.strip());
+            SourceRow row = store.addSource(actorFingerprint, candidate.sourceId(), vendor.name(), address.getHostAddress(), label,
+                    reasonInput.strip());
             sync();
             return new Result<>(new StoredSource(row.sourceId(), row.vendor(), address, row.domainLabel()), null, List.of());
         } catch (DuplicateSourceException duplicate) {
@@ -297,8 +312,10 @@ public final class EventIntakeReceiverService {
         List<EnrolledSyslogSource> enrolled = new ArrayList<>(sources.size());
         for (StoredSource source : sources) {
             try {
-                enrolled.add(new EnrolledSyslogSource(source.sourceId(), Vendor.CHECK_POINT, source.sourceAddress(), source.domainLabel()));
-            } catch (IllegalArgumentException invalidStored) {
+                // A stored word this image does not know leaves the source out (its sender is then refused as unknown).
+                SourceVendor vendor = SourceVendor.fromWord(source.vendor());
+                enrolled.add(new EnrolledSyslogSource(source.sourceId(), vendor, source.sourceAddress(), source.domainLabel()));
+            } catch (IllegalArgumentException | NullPointerException invalidStored) {
                 LOG.log(Level.WARNING, "[EVENT_INTAKE_RECEIVER] a stored source is invalid; source skipped");
             }
         }

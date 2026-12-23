@@ -405,6 +405,24 @@ export function eventTriggerVendorLabel(vendor: string | null | undefined): stri
   return vendorLabel(canonical);
 }
 
+/** The source kinds that can be enrolled (`SourceVendor` on the server); a manager is a source of its own. */
+export const EVENT_SOURCE_VENDORS: ReadonlyArray<readonly [string, string]> = [
+  ["CHECK_POINT", "Check Point management"],
+  ["PALO_ALTO", "Palo Alto firewall"],
+  ["PANORAMA", "Panorama"],
+  ["FORTIGATE", "FortiGate"],
+  ["FORTIMANAGER", "FortiManager"],
+  ["CISCO_ASA", "Cisco ASA"],
+];
+
+export function eventSourceVendorLabel(vendor: string | null | undefined): string {
+  const known = EVENT_SOURCE_VENDORS.find(([key]) => key === (vendor ?? "").trim());
+  return known ? known[1] : eventTriggerVendorLabel(vendor);
+}
+
+/** Source kinds whose events are recorded only: no vendor switch exists for them and no event of theirs starts a collection. */
+export const RECORD_ONLY_SOURCE_VENDORS: readonly string[] = ["PALO_ALTO", "PANORAMA", "FORTIGATE", "FORTIMANAGER", "CISCO_ASA"];
+
 const UNIT_KIND_LABELS: Readonly<Record<UnitKind, string>> = {
   DOMAIN: "Domain",
   DEVICE_GROUP: "Device group",
@@ -593,6 +611,17 @@ export function describeReceiverSetting(setting: ReceiverSettingLike | null | un
 export function receiverWarningLines(receiver: ReceiverLike | null | undefined): readonly string[] {
   const warnings = Array.isArray(receiver?.warnings) ? receiver!.warnings : [];
   return warnings.map((w) => (w === "PRIVILEGED_PORT" ? PRIVILEGED_PORT_WARNING : `Receiver warning: ${w}`));
+}
+
+/** The one syslog port the cluster exposes (UDP and TCP), `deploy/ui2/50-service-deployment.yaml`. */
+export const EXPOSED_SYSLOG_PORT = 5514;
+
+export const UNEXPOSED_PORT_WARNING =
+  `The cluster exposes UDP and TCP ${EXPOSED_SYSLOG_PORT} only: a listener on another port receives nothing from outside the cluster. Saving is still allowed.`;
+
+/** `null` when `port` is the exposed one or not set; otherwise the warning. */
+export function unexposedPortWarning(port: number | null | undefined): string | null {
+  return typeof port === "number" && port !== EXPOSED_SYSLOG_PORT ? UNEXPOSED_PORT_WARNING : null;
 }
 
 /** `null` when the port text is a valid port; otherwise the one reason it cannot be sent. */

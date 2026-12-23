@@ -46,6 +46,11 @@ FORBIDDEN_CONSTRUCT = re.compile(
     r"|hostPort|privileged: true|NodePort|LoadBalancer|:latest"
 )
 
+# The one exception to OS-5: the direct syslog intake of the service pod (PO record 2026-12-02 section 2.1,
+# PO_DECISION_RECORD_2026_12_23_SYSLOG_FEED_FOUR_VENDORS.md). Exactly these two lines, in this one file.
+SYSLOG_HOST_PORT_FILE = "50-service-deployment.yaml"
+SYSLOG_HOST_PORT_LINE = re.compile(r"^ +hostPort: 5514$", re.MULTILINE)
+
 
 def load_documents(text: str) -> list[dict]:
     """Parse manifests with the repository's existing YAML dependency."""
@@ -303,8 +308,23 @@ def test_no_host_container_tool_in_the_containerfile():
 @pytest.mark.parametrize("path", _manifest_files())
 def test_no_forbidden_construct_appears(path: Path):
     """OS-2, OS-3, OS-4, OS-5, OS-9, OS-10 — §11 check 4."""
-    match = FORBIDDEN_CONSTRUCT.search(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    if path == MANIFEST_DIR / SYSLOG_HOST_PORT_FILE:
+        text = SYSLOG_HOST_PORT_LINE.sub("", text)
+    match = FORBIDDEN_CONSTRUCT.search(text)
     assert match is None, f"{path.name}: forbidden construct {match.group(0)!r}"
+
+
+def test_the_only_host_ports_are_the_service_syslog_intake():
+    """UDP and TCP 5514 of the service container, so the sender address reaches the source allowlist unchanged."""
+    found = [(path.name, owner, container["name"], port["hostPort"], port["containerPort"], port.get("protocol", "TCP"))
+             for path, owner, spec in _pod_specs()
+             for container in spec.get("containers", []) + spec.get("initContainers", [])
+             for port in container.get("ports", []) if "hostPort" in port]
+    assert sorted(found) == [
+        (SYSLOG_HOST_PORT_FILE, "Deployment/ui2-service", "service", 5514, 5514, "TCP"),
+        (SYSLOG_HOST_PORT_FILE, "Deployment/ui2-service", "service", 5514, 5514, "UDP"),
+    ]
 
 
 # OS-3a (amendment 2026-09-24): the only hostPath is a vendor push inbox.

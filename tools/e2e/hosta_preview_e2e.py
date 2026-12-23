@@ -555,6 +555,9 @@ def workload_manifest(template, image, db_ip, endpoints):
     result["spec"]["template"] = dict(metadata=dict(labels=labels), spec=pod_spec(template))
     for container in result["spec"]["template"]["spec"]["containers"]:
         container["image"] = image
+        # A host port belongs to the live pod on this node: the preview must neither claim it nor receive device traffic.
+        for port in container.get("ports", []):
+            port.pop("hostPort", None)
         replacements = {"UI2_DB_HOST": db_ip, "UI2_DB_PORT": "5432", "UI2_DB_NAME": "ui2",
                         "UI2_DB_URL": f"jdbc:postgresql://{db_ip}:5432/ui2",
                         "UI2_SCHEDULING_ENABLED": "false", "UI2_SESSION_COOKIE_SECURE": "false",

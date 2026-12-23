@@ -35,7 +35,7 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSourc
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProfile.Transport;
 
 /**
- * The operator status of the direct Check Point syslog feed: the live receiver state and each enrolled source with when it last
+ * The operator status of the direct syslog feed: the live receiver state and each enrolled source with when it last
  * sent an accepted event and what was counted since this pod started
  * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md}).
  *
@@ -132,7 +132,8 @@ public final class DirectSyslogEventTriggerStatusSource implements EventTriggerS
                     counts,
                     durable(summaries, stored.sourceId()),
                     transportWord,
-                    window == null ? null : window.outcomesOf(stored.sourceId())));
+                    window == null ? null : window.outcomesOf(stored.sourceId()),
+                    counters == null ? null : counters.lastFrameAt()));
         }
         return rows;
     }

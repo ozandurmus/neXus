@@ -7,7 +7,6 @@ import com.securityexpert.nexus.ui2.service.eventintake.receiver.SyslogListenerM
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.SyslogListenerSettings.Transport;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.EventDedupeKeyHasher;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventAllowlistParser;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.WireSpeedShedder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +46,7 @@ class SyslogListenerManagerTest {
     @BeforeEach
     void setUp() {
         loopback = InetAddress.getLoopbackAddress();
-        EnrolledSyslogSource source = new EnrolledSyslogSource("cp-src-loop", Vendor.CHECK_POINT, loopback, null);
+        EnrolledSyslogSource source = new EnrolledSyslogSource("cp-src-loop", SourceVendor.CHECK_POINT, loopback, null);
         byte[] key = new byte[EventDedupeKeyHasher.REQUIRED_KEY_LENGTH_BYTES];
         new SecureRandom().nextBytes(key);
         WireSpeedShedder shedder = new WireSpeedShedder(Clock.systemUTC(), WireSpeedShedder.Config.defaults());

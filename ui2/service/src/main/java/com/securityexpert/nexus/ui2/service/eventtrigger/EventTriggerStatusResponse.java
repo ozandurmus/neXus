@@ -102,7 +102,27 @@ public record EventTriggerStatusResponse(
             Long eventsStoredTotal24h,
             Scope scope,
             String livenessWindowNote,
-            EventTriggerStatusSource.OutcomeWindow outcomeWindow) {
+            EventTriggerStatusSource.OutcomeWindow outcomeWindow,
+            Instant lastReceivedAt) {
+
+        /** A source row without a received-frame time. */
+        public SourceRow(
+                String sourceRef,
+                String vendor,
+                String transport,
+                String livenessState,
+                boolean livenessHealthy,
+                Instant lastEventAt,
+                Instant lastHeartbeatAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart,
+                Long eventsStoredTotal24h,
+                Scope scope,
+                String livenessWindowNote,
+                EventTriggerStatusSource.OutcomeWindow outcomeWindow) {
+            this(sourceRef, vendor, transport, livenessState, livenessHealthy, lastEventAt, lastHeartbeatAt, domainLabel,
+                    countsSinceStart, eventsStoredTotal24h, scope, livenessWindowNote, outcomeWindow, null);
+        }
 
         /** A source row without an outcome window (not measured). */
         public SourceRow(
