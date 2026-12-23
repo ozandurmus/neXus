@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
@@ -8,7 +8,7 @@ import { LogFindingsPanel } from "../src/product-modules/inventory/LogFindingsPa
 import { findingTimeLine } from "../src/product-modules/inventory/logFindingTimes";
 import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer } from "../src/auth/adminApi";
 
-/** The finding card's time line: first raised, last updated, reviewed. Masked synthetic state only (FW-TANGO-04). */
+/** A finding's time line: first raised, last updated, reviewed. Masked synthetic state only (FW-TANGO-04). */
 const DEVICE = "FW-TANGO-04";
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
 afterEach(() => vi.unstubAllGlobals());
@@ -77,14 +77,23 @@ describe("findingTimeLine", () => {
   });
 });
 
-describe("the finding card", () => {
+/** Opens every closed row of the findings table; an opened row shows its newest occurrence. */
+async function openRows() {
+  await screen.findAllByTestId("log-finding-row");
+  for (const row of screen.getAllByTestId("log-finding-row")) {
+    if (row.getAttribute("data-open") === "false") fireEvent.click(within(row).getByTestId("log-finding-what"));
+  }
+}
+const openTechnical = () => screen.getAllByRole("button", { name: /Technical details/ }).forEach((b) => fireEvent.click(b));
+
+describe("the finding detail", () => {
   const coverage: LogCoverageAnswer = {
     ...envelope, device_id: DEVICE, window_days: 7,
     summary: { windows_total: 1, windows_evaluated: 1, by_state: {}, counts: "recorded windows" },
     sources: [{ source_key: "cp_messages", windows_total: 1, windows_evaluated: 1, by_state: {}, counts: "recorded windows" }], windows: [],
   };
 
-  it("shows the time line under the counts line of every card", async () => {
+  it("shows the time line in the technical details of every opened finding, after its counts", async () => {
     const answer: LogFindingsAnswer = {
       ...envelope, device_id: DEVICE, days: 7, truncated: false,
       findings: [finding(), finding({ finding_id: "b".repeat(32), marker_id: "hw.mce", key_token: "", review_state: "ACKNOWLEDGED", review_at: "2026-11-25T08:30:00Z" })],
@@ -98,7 +107,8 @@ describe("the finding card", () => {
       <ThemeProvider theme={m3Theme}>
         <JobWindowContext.Provider value={{ open: true, label: null }}><LogFindingsPanel deviceId={DEVICE} /></JobWindowContext.Provider>
       </ThemeProvider>);
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
+    openTechnical();
     const lines = screen.getAllByTestId("finding-times");
     expect(lines.length).toBe(2);
     expect(lines[0].textContent).toBe("First raised 2026-11-24 08:00 GMT+3 · last updated 2026-11-25 11:30 GMT+3");

@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipCaption, chipCoverageText, findingHistoryLabel, historyWords, silentDayCount, groupByIncident, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
+  chipCaption, chipCoverageText, findingHistoryLabel, historyWords, silentDayCount, incidentHeader, worstIncidentSeverity, chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, findingsOverflow, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer,  windowReason, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
 } from "../src/product-modules/inventory/logFindingsModel";
+import { incidentsOf } from "../src/product-modules/inventory/logFindingsRows";
 
 const summary = (total: number, evaluated: number) => ({ windows_total: total, windows_evaluated: evaluated, by_state: {}, counts: "recorded windows" });
 const chip = (over: Partial<LogFindingChipData> = {}): LogFindingChipData => ({
@@ -583,25 +584,26 @@ describe("Devices log filter", () => {
 });
 
 describe("incident groups (design 3.4 rule 2, section 9)", () => {
-  const ids = (groups: readonly (readonly LogFinding[])[]) => groups.map((g) => g.map((x) => x.finding_id));
   const at = (c: string, over: Partial<LogFinding> = {}) => finding({ finding_id: c.repeat(32), ...over });
 
-  it("groups by the stored group id: a group sits at its first member and members keep their order", () => {
-    const list = [at("a", { incident_group: "g1" }), at("b", { incident_group: "g2" }), at("c", { incident_group: "g1" }), at("d", { incident_group: "g1" })];
-    expect(ids(groupByIncident(list))).toEqual([["a", "c", "d"].map((c) => c.repeat(32)), ["b".repeat(32)]]);
+  const sizes = (list: readonly LogFinding[]) => incidentsOf(list).map((i) => i.members.map((x) => x.finding_id[0]));
+
+  it("groups two or more findings by the stored group id, numbered newest first; a lone finding is no incident", () => {
+    const list = [at("a", { incident_group: "g1", window_end: "2026-11-23T01:00:00" }), at("b", { incident_group: "g2" }), at("c", { incident_group: "g1", window_end: "2026-11-23T02:00:00" }),
+      at("d", { incident_group: "g3", window_end: "2026-11-24T02:00:00" }), at("e", { incident_group: "g3", window_end: "2026-11-24T03:00:00" })];
+    expect(sizes(list)).toEqual([["d", "e"], ["a", "c"]]);
+    expect(incidentsOf(list).map((i) => i.number)).toEqual([1, 2]);
   });
 
   it("never merges two different ids, even when they look alike", () => {
-    const groups = groupByIncident([at("a", { incident_group: "0123456789abcdef" }), at("b", { incident_group: "0123456789ABCDEF" }), at("c", { incident_group: "0123456789abcdef " })]);
-    expect(groups.map((g) => g.length)).toEqual([1, 1, 1]);
+    expect(sizes([at("a", { incident_group: "0123456789abcdef" }), at("b", { incident_group: "0123456789ABCDEF" }), at("c", { incident_group: "0123456789abcdef " })])).toEqual([]);
   });
 
-  it("makes a finding with an empty or missing id its own group, and never groups under the empty string", () => {
+  it("never groups under an empty or missing id", () => {
     const missing = at("c");
     delete (missing as { incident_group?: string }).incident_group;
-    const groups = groupByIncident([at("a", { incident_group: "" }), at("b", { incident_group: "" }), missing, at("d", { incident_group: "" })]);
-    expect(groups.map((g) => g.length)).toEqual([1, 1, 1, 1]);
-    expect(groupByIncident([])).toEqual([]);
+    expect(sizes([at("a", { incident_group: "" }), at("b", { incident_group: "" }), missing, at("d", { incident_group: "" })])).toEqual([]);
+    expect(incidentsOf([])).toEqual([]);
   });
 
   it("words the header with the count shown, the earliest start, the latest end and the worst severity, never the id", () => {

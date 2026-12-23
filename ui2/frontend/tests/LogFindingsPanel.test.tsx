@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
@@ -8,7 +8,9 @@ import { SessionContext } from "../src/auth/SessionContext";
 import { InventoryScreen } from "../src/product-modules/inventory/InventoryScreen";
 import { LogFindingChip } from "../src/product-modules/inventory/LogFindingChip";
 import { LogFindingsPanel, chipFromAnswers } from "../src/product-modules/inventory/LogFindingsPanel";
+import { serverToday } from "../src/product-modules/inventory/logFindingsTimelineModel";
 import { formatStamp } from "../src/ui-kit/time";
+import { logFindingsFixture } from "../e2e/logFindingsFixture";
 import { downloadText } from "../src/ui-kit/csv";
 import type { LogCoverageAnswer, LogDeviceTemplate, LogDeviceTemplatesAnswer, LogFinding, LogScenarioCard, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
 
@@ -69,6 +71,14 @@ const view = () => render(
   </ThemeProvider>);
 const headline = () => screen.getByTestId("log-findings-headline");
 const notRead = () => screen.getByTestId("log-findings-not-read").textContent;
+/** Opens every closed row of the findings table; an opened row shows its newest occurrence. */
+async function openRows() {
+  await screen.findAllByTestId("log-finding-row");
+  for (const row of screen.getAllByTestId("log-finding-row")) {
+    if (row.getAttribute("data-open") === "false") fireEvent.click(within(row).getByTestId("log-finding-what"));
+  }
+}
+const openTechnical = () => screen.getAllByRole("button", { name: /Technical details/ }).forEach((b) => fireEvent.click(b));
 /** "What was checked" is closed by default; this opens it and returns its text. */
 const openChecked = () => {
   fireEvent.click(screen.getByRole("button", { name: /What was checked/ }));
@@ -81,7 +91,10 @@ describe("LogFindingsPanel", () => {
   it("shows the trigger case: the CE burst as an ATTENTION finding with its slot token, counts, history label and coverage", async () => {
     stub(findings([finding(), finding({ finding_id: "b".repeat(32), marker_id: "hw.mce", key_token: "", evidence_pointers: [] })]), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
+    openTechnical();
+    expect(screen.getAllByTestId("log-finding-row")).toHaveLength(2);
+    expect(screen.getAllByText("Memory error corrected by the hardware (EDAC CE)").length).toBeGreaterThan(0);
     expect(screen.getAllByText("45 lines on 2026-11-24, 00:30 to 04:54 (device-local)").length).toBe(2);
     expect(screen.getAllByText("history under 7 days").length).toBe(2);
     expect(screen.getAllByText("ATTENTION").length).toBeGreaterThan(0);
@@ -98,7 +111,7 @@ describe("LogFindingsPanel", () => {
     const young = { ...summary(2, 2, { NOT_EVALUABLE: 2 }), history_days_least: 4, history_days_counts: "days with an indexed chunk" };
     stub(findings([finding()]), { ...coverage(2, 2, { NOT_EVALUABLE: 2 }), summary: young });
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     expect(notRead()).toContain("Still learning what is normal (history 4 of 7 days).");
     expect(screen.getAllByText("history 1 days").length).toBeGreaterThan(0);
   });
@@ -106,7 +119,7 @@ describe("LogFindingsPanel", () => {
   it("prints no history words for an older server without the key", async () => {
     stub(findings([finding({ counts: { ...finding().counts, history_days: undefined as never } })]), coverage(2, 2, { NOT_EVALUABLE: 2 }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     expect(notRead()).not.toContain("history");
     expect(screen.queryByText(/^history \d+ days$/)).toBeNull();
   });
@@ -121,7 +134,12 @@ describe("LogFindingsPanel", () => {
     const notEvaluated: LogScenarioCard = { ...card, card_id: "card.disk", name: "Disk I/O errors or read-only filesystem", state: "NOT_EVALUATED", severity: null, severity_rule: null, labels: [], evidence: [], action_text: null, reason: "COVERAGE_GAP", review_state: "OPEN" };
     stub(findings([finding()], { cards: [card, notEvaluated] }), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
+    const toggle = screen.getByRole("button", { name: /Scenario cards \(2\)/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("NOT CHECKED Disk I/O errors or read-only filesystem");
+    expect(screen.queryByTestId("log-finding-card")).toBeNull();
+    fireEvent.click(toggle);
     const cards = screen.getAllByTestId("log-finding-card");
     expect(cards).toHaveLength(2);
     const first = cards[0];
@@ -135,8 +153,7 @@ describe("LogFindingsPanel", () => {
     expect(cards[1].textContent).toContain("not a statement that there is no problem");
     expect(cards[1].getAttribute("data-state")).toBe("NOT_EVALUATED");
     // above the findings table
-    const firstFinding = document.getElementById(`log-finding-${"a".repeat(32)}`) as HTMLElement;
-    expect(screen.getByTestId("log-finding-cards").compareDocumentPosition(firstFinding) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId("log-finding-cards").compareDocumentPosition(screen.getByTestId("log-findings-table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(document.body.textContent?.toLowerCase()).not.toMatch(/\b(healthy|all clear)\b/);
   });
 
@@ -153,7 +170,8 @@ describe("LogFindingsPanel", () => {
     };
     stub(findings([finding()], { cards: [base, old] }), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
+    fireEvent.click(screen.getByRole("button", { name: /Scenario cards \(2\)/ }));
     const cards = screen.getAllByTestId("log-finding-card");
     expect(cards[0].textContent).toContain("Threshold changed: raised at an operator threshold, not the design default");
     expect(cards[0].textContent).toContain("5 or more corrected memory errors (CE) on one slot-label token in one device-local day");
@@ -166,12 +184,12 @@ describe("LogFindingsPanel", () => {
   it("shows no cards block for a server without cards, and says when the card read was bounded", async () => {
     stub(findings([finding()]), coverage(4, 4));
     const first = view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     expect(screen.queryByTestId("log-finding-cards")).toBeNull();
     first.unmount();
     stub(findings([finding()], { cards: [], cards_complete: false }), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     expect(screen.getByTestId("log-finding-cards-incomplete").textContent).toContain("may be missing");
   });
 
@@ -181,7 +199,7 @@ describe("LogFindingsPanel", () => {
       finding({ finding_id: "c".repeat(32), marker_id: "hw.mce", key_token: "", evidence_pointers: [], evidence_state: "UNKNOWN" }),
     ]), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     openChecked();
     expect(screen.getByTestId("log-findings-kept").textContent).toBe("Kept: findings 180 days, event counts 30 days then daily");
     expect(screen.getByTestId("finding-evidence-expired").textContent).toBe("Evidence expired; the counts above are kept");
@@ -195,18 +213,18 @@ describe("LogFindingsPanel", () => {
     retentionKept = "Kept: findings 365 days, event counts 45 days then daily";
     stub(findings([finding()]), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     openChecked();
     await waitFor(() => expect(screen.getByTestId("log-findings-kept").textContent).toBe("Kept: findings 365 days, event counts 45 days then daily"));
   });
 
-  it("orders the page: headline, findings, timeline, what was checked (closed), message patterns", async () => {
+  it("orders the page: headline, timeline, findings, what was checked (closed), message patterns", async () => {
     stub(findings([finding()]), { ...coverage(1, 1), boot_anchors: [] });
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     const parts = [
-      headline(), screen.getByTestId("log-findings-not-read"), document.getElementById(`log-finding-${"a".repeat(32)}`) as HTMLElement,
-      screen.getByTestId("log-findings-timeline"), screen.getByTestId("log-what-was-checked"), screen.getByTestId("device-templates"),
+      headline(), screen.getByTestId("log-findings-not-read"), screen.getByTestId("log-findings-timeline"),
+      screen.getByTestId("log-findings-table"), screen.getByTestId("log-what-was-checked"), screen.getByTestId("device-templates"),
     ];
     for (let i = 1; i < parts.length; i++) {
       expect(parts[i - 1].compareDocumentPosition(parts[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -226,7 +244,7 @@ describe("LogFindingsPanel", () => {
       finding({ finding_id: "b".repeat(32), marker_id: "hw.edac.ue", key_token: "", severity: "CRITICAL", incident_group: "g2" }),
     ]), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ue");
+    await openRows();
     const ids = [...document.querySelectorAll("[data-finding][id]")].map((e) => e.getAttribute("data-finding"));
     expect(ids).toEqual(["b".repeat(32), "a".repeat(32)]);
     expect(headline().textContent).toBe("2 open findings in the last 7 days: 1 CRITICAL, 1 ATTENTION.");
@@ -368,7 +386,8 @@ describe("LogFindingsPanel", () => {
     const ack = vi.fn(() => json({ error: "LOG_FINDING_ACK_NOT_PERMITTED" }, 403));
     stub(findings([finding()]), coverage(4, 4), ack);
     view();
-    const button = await screen.findByRole("button", { name: /^Acknowledge$/ });
+    await openRows();
+    const button = screen.getByRole("button", { name: /^Acknowledge$/ });
     fireEvent.click(button);
     const target189 = await screen.findByRole("button", { name: "Confirm acknowledgement" });
     await waitFor(() => expect(target189).toBeEnabled());
@@ -380,7 +399,8 @@ describe("LogFindingsPanel", () => {
   });
 
   async function openDialog() {
-    fireEvent.click(await screen.findByRole("button", { name: /^Acknowledge$/ }));
+    await openRows();
+    fireEvent.click(screen.getByRole("button", { name: /^Acknowledge$/ }));
     return screen.findByRole("textbox", { name: "Acknowledgement note" }) as Promise<HTMLTextAreaElement>;
   }
 
@@ -438,7 +458,8 @@ describe("LogFindingsPanel", () => {
       finding({ finding_id: "c".repeat(32), marker_id: "kern.oops", key_token: "", review_state: "OPEN", acknowledgement: null }),
     ]), coverage(4, 4));
     view();
-    const lines = await screen.findAllByTestId("finding-acknowledgement");
+    await openRows();
+    const lines = screen.getAllByTestId("finding-acknowledgement");
     expect(lines).toHaveLength(2);
     expect(lines[0].querySelector("p")?.textContent).toBe(`Acknowledged ${formatStamp(at)} by Masked actor (SN-0123456789)`);
     const note = screen.getAllByTestId("finding-acknowledgement-note");
@@ -452,14 +473,14 @@ describe("LogFindingsPanel", () => {
   it("shows no acknowledgement line for an acknowledged finding whose acknowledgement could not be read", async () => {
     stub(findings([finding({ review_state: "ACKNOWLEDGED", acknowledgement: null })]), coverage(4, 4));
     view();
-    await screen.findAllByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     expect(screen.queryByTestId("finding-acknowledgement")).toBeNull();
   });
 
   it("offers no acknowledge button for an INFO or an already acknowledged finding", async () => {
     stub(findings([finding({ severity: "INFO" }), finding({ finding_id: "c".repeat(32), review_state: "ACKNOWLEDGED" })]), coverage(4, 4));
     view();
-    await screen.findAllByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     expect(screen.queryByRole("button", { name: /Acknowledge/ })).toBeNull();
   });
 
@@ -526,7 +547,8 @@ describe("LogFindingsPanel", () => {
     stub(findings([spikeAndRare, silenceFinding], { phase: "P2", layers: ["A", "B"], p2_enabled: true }), coverage(4, 4));
     view();
 
-    await screen.findByText("FLEET_RARE");
+    await openRows();
+    openTechnical();
     expect(screen.getByText("FLEET_RARE")).toBeTruthy();
     expect(screen.getByText("RATE_SPIKE")).toBeTruthy();
     expect(screen.getByText("NEW_ON_DEVICE")).toBeTruthy();
@@ -570,7 +592,9 @@ describe("expected window findings", () => {
       <ThemeProvider theme={m3Theme}>
         <JobWindowContext.Provider value={{ open: true, label: null }}><LogFindingsPanel deviceId={DEVICE} /></JobWindowContext.Provider>
       </ThemeProvider>);
-    const reason = await screen.findByTestId("finding-expected-window");
+    await openRows();
+    openTechnical();
+    const reason = screen.getByTestId("finding-expected-window");
     expect(reason.textContent).toBe("expected: Overwatch ran a failover on this device in this window");
     expect(screen.getByText("expected window")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Acknowledge/ })).toBeNull();
@@ -875,7 +899,8 @@ describe("finding cards: the four versions", () => {
       }),
     ], { phase: "P2", layers: ["A", "B"], p2_enabled: true }), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
+    openTechnical();
     const lines = screen.getAllByTestId("finding-versions").map((n) => n.textContent);
     expect(lines).toHaveLength(2);
     expect(lines).toContain("Versions: masking logmask-v8 · markers markers-p1-1 · config p1-config-1 · catalog unknown · normaliser unknown");
@@ -1017,19 +1042,19 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   it("keeps the default selection on today's one request: no second read, and the caption says the rest reads 7 days", async () => {
     const urls = stubLists(findings([finding()]), findings([]));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     expect(urls).toEqual([`/api/v2/log-findings?device_id=${DEVICE}&days=7`]);
     expect(screen.getByTestId("log-list-caption").textContent).toContain("always shows the last 7 days");
     pick("log-list-days", "30");
     pick("log-list-days", "7");
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     expect(urls.filter((u) => !u.endsWith("&days=7")).length).toBe(1);
   });
 
   it("reads one second answer for 30 days + CRITICAL + ACKNOWLEDGED with exactly those query values, and the headline and the timeline stay on the 7-day answer", async () => {
     const urls = stubLists(findings([finding()]), findings([older()], { days: 30 }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "30");
     pick("log-list-severity", "CRITICAL");
     pick("log-list-state", "ACKNOWLEDGED");
@@ -1037,6 +1062,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     expect(urls).toContain(`/api/v2/log-findings?device_id=${DEVICE}&days=30&severity=CRITICAL&state=ACKNOWLEDGED`);
     // each change reads once; the final read carries all three values
     expect(urls[urls.length - 1]).toBe(`/api/v2/log-findings?device_id=${DEVICE}&days=30&severity=CRITICAL&state=ACKNOWLEDGED`);
+    await openRows();
     expect(document.getElementById(`log-finding-${"d".repeat(32)}`)).not.toBeNull();
     expect(document.getElementById(`log-finding-${"a".repeat(32)}`)).toBeNull();
     // the headline is still the 7-day answer: one open ATTENTION finding
@@ -1046,7 +1072,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   it("shows 'Reading log findings…' while the list loads and the UNKNOWN sentence when it fails, keeping the headline", async () => {
     stubLists(findings([finding()]), 500);
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-severity", "CRITICAL");
     expect(screen.getByTestId("log-findings-list-loading").textContent).toBe("Reading log findings…");
     const unknown = await screen.findByTestId("log-findings-list-unknown");
@@ -1059,7 +1085,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   it("says what an empty successful list counted: the window and the filters", async () => {
     stubLists(findings([finding()]), findings([], { days: 90 }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "90");
     pick("log-list-state", "CLOSED");
     const empty = await screen.findByTestId("log-findings-list-empty");
@@ -1070,7 +1096,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   it("names the cut of a truncated list (the server's note and the count shown) and the export title says it is not everything", async () => {
     stubLists(findings([finding()]), findings([older(), older({ finding_id: "e".repeat(32) })], { days: 180, truncated: true, truncated_note: "More findings exist than the list cap." }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "180");
     const note = await screen.findByTestId("log-findings-list-truncated");
     expect(note.textContent).toContain("More findings exist than the list cap.");
@@ -1083,7 +1109,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
       days: 180, truncated: true, total_matching: 14, overflow_total: 12, overflow_by_severity: { ATTENTION: 12 },
     }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "180");
     const overflow = await screen.findByTestId("log-findings-overflow");
     expect(overflow.textContent).toBe("+12 more ATTENTION");
@@ -1096,7 +1122,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
       days: 180, truncated: true, total_matching: 17, overflow_total: 15, overflow_by_severity: { CRITICAL: 3, ATTENTION: 12 },
     }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "180");
     const overflow = await screen.findByTestId("log-findings-overflow");
     expect(overflow.textContent).toBe("+3 more CRITICAL, +12 more ATTENTION: CRITICAL findings are among the ones not listed");
@@ -1114,7 +1140,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   it("says the left-out count is UNKNOWN when the server could not read it", async () => {
     stubLists(findings([finding()]), findings([older()], { days: 180, truncated: true, overflow_total: null, overflow_by_severity: null }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "180");
     const unknown = await screen.findByTestId("log-findings-overflow");
     expect(unknown.textContent).toBe("the count of the findings left out is UNKNOWN");
@@ -1125,7 +1151,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   it("prints no overflow line for a complete list", async () => {
     stubLists(findings([finding()]), findings([older()], { days: 180, truncated: false, total_matching: 1, overflow_total: 0, overflow_by_severity: {} }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "180");
     await screen.findByTestId("log-findings-list-counts");
     expect(screen.queryByTestId("log-findings-overflow")).toBeNull();
@@ -1137,7 +1163,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     vi.setSystemTime(new Date("2026-12-12T10:00:00Z"));
     stubLists(findings([finding()]), findings([older(), older({ finding_id: "e".repeat(32), severity: "UNKNOWN", marker_id: "" })], { days: 30 }));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await screen.findAllByTestId("log-finding-row");
     pick("log-list-days", "30");
     const button = await screen.findByTestId("log-findings-list-export");
     expect(button.getAttribute("title")).toBe("Exports the 2 rows shown as CSV");
@@ -1162,64 +1188,57 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   });
 });
 
-describe("Log findings list: one incident under one header (design 3.4 rule 2, section 9)", () => {
+describe("Log findings table: an incident is a tag with a filter, not a wrapper (PO 2026-12-23)", () => {
   const GROUP = "grp-zq7-incident";
   const inc = (c: string, over: Partial<LogFinding> = {}) => finding({ finding_id: c.repeat(32), incident_group: GROUP, ...over });
   const attention = () => inc("a", { window_start: "2026-11-24T00:30:00", window_end: "2026-11-24T04:54:00" });
   const critical = () => inc("b", { marker_id: "hw.mce", key_token: "", severity: "CRITICAL", severity_rule: "ANY_UE", window_start: "2026-11-24T02:10:00", window_end: "2026-11-24T06:20:00" });
-  const order = () => Array.from(document.querySelectorAll("[data-finding]")).map((e) => e.getAttribute("data-finding"));
+  const lone = () => finding({ finding_id: "c".repeat(32), incident_group: "grp-other", marker_id: "kern.oops", key_token: "" });
+  const tags = () => screen.queryAllByTestId("log-incident-tag").map((t) => t.textContent);
 
-  it("shows two findings of one group under one header with the earliest start, the latest end and the worse severity; the id is never shown", async () => {
-    stub(findings([attention(), critical()]), coverage(4, 4));
+  it("tags the rows of one incident, filters to it with the earliest start, latest end and worst severity, and clears; the id is never shown", async () => {
+    stub(findings([attention(), lone(), critical()]), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
-    const headers = screen.getAllByTestId("log-incident-header");
-    expect(headers).toHaveLength(1);
-    expect(headers[0].textContent).toBe("Incident: 2 findings, 2026-11-24 00:30 to 2026-11-24 06:20 (device-local), worst severity CRITICAL");
-    const group = screen.getByTestId("log-incident-group");
-    expect(group.querySelectorAll("[data-finding]")).toHaveLength(2);
-    expect(document.body.innerHTML).not.toContain(GROUP);
+    await screen.findAllByTestId("log-finding-row");
+    expect(tags()).toEqual(["Incident 1", "Incident 1"]);
+    expect(screen.queryByTestId("log-incident-header")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("log-incident-tag")[0]);
+    expect(screen.getByTestId("log-incident-header").textContent).toBe("Incident: 2 findings, 2026-11-24 00:30 to 2026-11-24 06:20 (device-local), worst severity CRITICAL");
+    expect(screen.getAllByTestId("log-finding-row")).toHaveLength(2);
+    // the tag opens nothing: it only filters
+    expect(screen.queryByTestId("log-finding-detail")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all findings" }));
+    expect(screen.getAllByTestId("log-finding-row")).toHaveLength(3);
+    fireEvent.change(screen.getByTestId("log-list-incident"), { target: { value: GROUP } });
+    expect(screen.getAllByTestId("log-finding-row")).toHaveLength(2);
+    expect(document.body.textContent).not.toContain(GROUP);
     expect(document.body.textContent).not.toMatch(/whole incident/);
   });
 
-  it("renders a lone finding exactly as before, with no header, and keeps a different group separate", async () => {
-    stub(findings([attention(), finding({ finding_id: "c".repeat(32), incident_group: "grp-other" })]), coverage(4, 4));
+  it("tags nothing for a lone finding, a different group or an empty group id (an older server)", async () => {
+    stub(findings([{ ...attention(), incident_group: "" }, { ...critical(), incident_group: "" }, lone()]), coverage(4, 4));
     view();
-    await screen.findAllByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
-    expect(screen.queryByTestId("log-incident-header")).toBeNull();
-    expect(screen.queryByTestId("log-incident-group")).toBeNull();
-    expect(order()).toHaveLength(2);
+    await screen.findAllByTestId("log-finding-row");
+    expect(tags()).toEqual([]);
+    expect(screen.queryByTestId("log-list-incident")).toBeNull();
   });
 
-  it("never groups findings with an empty or missing group id (an older server)", async () => {
-    const { incident_group: omitted, ...rest } = { ...attention(), finding_id: "d".repeat(32) };
-    void omitted;
-    const missing = rest as unknown as LogFinding;
-    stub(findings([{ ...attention(), incident_group: "" }, { ...critical(), incident_group: "" }, missing]), coverage(4, 4));
-    view();
-    await screen.findAllByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
-    expect(screen.queryByTestId("log-incident-header")).toBeNull();
-    expect(order()).toHaveLength(3);
-  });
-
-  it("counts only the findings shown: a member hidden by the suppressed toggle leaves a single card without a header, and showing it brings the header back", async () => {
+  it("counts only the findings shown: a member hidden by the suppressed toggle leaves no incident, and showing it brings the tag back", async () => {
     stub(findings([attention(), { ...critical(), review_state: "SUPPRESSED" }]), coverage(4, 4));
     view();
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
-    expect(screen.queryByTestId("log-incident-header")).toBeNull();
-    expect(order()).toEqual(["a".repeat(32)]);
+    await screen.findAllByTestId("log-finding-row");
+    expect(tags()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Show suppressed" }));
-    expect((await screen.findByTestId("log-incident-header")).textContent).toContain("Incident: 2 findings");
+    expect(tags()).toEqual(["Incident 1", "Incident 1"]);
     fireEvent.click(screen.getByRole("button", { name: "Hide suppressed" }));
-    await waitFor(() => expect(screen.queryByTestId("log-incident-header")).toBeNull());
+    await waitFor(() => expect(tags()).toEqual([]));
   });
 
-  it("keeps the CSV rows and their order as the list came, although the cards of one group sit together", async () => {
-    const lone = finding({ finding_id: "c".repeat(32), incident_group: "grp-other", marker_id: "kern.oops", key_token: "" });
-    stub(findings([attention(), lone, critical()]), coverage(4, 4));
+  it("keeps the CSV rows and their order as the list came, although the table is ordered worst first", async () => {
+    stub(findings([attention(), lone(), critical()]), coverage(4, 4));
     view();
-    await screen.findByTestId("log-incident-header");
-    expect(order()).toEqual(["a".repeat(32), "b".repeat(32), "c".repeat(32)]);
+    await screen.findAllByTestId("log-finding-row");
+    expect(screen.getAllByTestId("log-finding-row").map((r) => r.getAttribute("data-severity"))).toEqual(["CRITICAL", "ATTENTION", "ATTENTION"]);
     fireEvent.click(screen.getByTestId("log-findings-list-export"));
     const text = String(vi.mocked(downloadText).mock.calls[0][1]);
     const at = (c: string) => text.indexOf(c.repeat(32));
@@ -1228,5 +1247,83 @@ describe("Log findings list: one incident under one header (design 3.4 rule 2, s
     expect(at("c")).toBeLessThan(at("b"));
     expect(text.trim().split("\r\n")).toHaveLength(4);
     expect(text).not.toContain(GROUP);
+  });
+});
+
+describe("Log findings table: the 33-finding case (PO 2026-12-23)", () => {
+  const answer = () => findings(logFindingsFixture("2026-11-24"));
+
+  it("shows ten rows for 33 findings of ten kinds, all closed, with no technical line on the page", async () => {
+    stub(answer(), coverage(4, 4));
+    view();
+    const list = await screen.findAllByTestId("log-finding-row");
+    expect(list).toHaveLength(10);
+    expect(list.map((r) => r.getAttribute("data-occurrences")).map(Number).reduce((a, b) => a + b, 0)).toBe(33);
+    expect(list.every((r) => r.getAttribute("data-open") === "false")).toBe(true);
+    expect(list[0].getAttribute("data-severity")).toBe("CRITICAL");
+    expect(screen.getByRole("button", { name: /PAN-OS system log reported a critical event, type general/ })).toBeTruthy();
+    expect(screen.queryByTestId("log-finding-detail")).toBeNull();
+    expect(screen.queryByTestId("finding-score")).toBeNull();
+    expect(screen.queryByTestId("finding-versions")).toBeNull();
+    expect(headline().textContent).toContain("33 open findings in the last 7 days");
+  });
+
+  it("opens a row to its occurrences, shows one of them, and keeps score, versions and pointer in closed technical details", async () => {
+    stub(answer(), coverage(4, 4));
+    view();
+    const list = await screen.findAllByTestId("log-finding-row");
+    const row = list.find((r) => r.textContent?.includes("type general") && r.getAttribute("data-severity") === "CRITICAL") as HTMLElement;
+    fireEvent.click(row);
+    const occurrences = screen.getAllByTestId("log-finding-occurrence");
+    expect(occurrences).toHaveLength(8);
+    expect(screen.getAllByTestId("log-finding-detail")).toHaveLength(1);
+    expect(screen.queryByTestId("finding-score")).toBeNull();
+    openTechnical();
+    expect(screen.getByTestId("finding-score")).toBeTruthy();
+    expect(screen.getByTestId("finding-versions")).toBeTruthy();
+    expect(screen.getByTestId("finding-pointer").textContent).toContain("chunk ");
+    const second = occurrences[1].getAttribute("data-finding") as string;
+    fireEvent.click(within(occurrences[1]).getAllByRole("button")[0]);
+    expect(screen.getByTestId("log-finding-detail").getAttribute("data-finding")).toBe(second);
+  });
+
+  it("acknowledges all occurrences of a row one by one after a confirmation, and says which failed", async () => {
+    const calls: string[] = [];
+    let refuse = true;
+    const ack = vi.fn(() => Promise.resolve(new Response("{}", { status: 200 })));
+    stub(answer(), coverage(4, 4), ack);
+    const base = fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/acknowledge")) {
+        calls.push(url);
+        return refuse && calls.length === 2 ? json({ error: "LOG_FINDING_ACK_NOT_PERMITTED" }, 403) : json({ ...envelope, finding: finding() });
+      }
+      return base(url, init);
+    }));
+    view();
+    const list = await screen.findAllByTestId("log-finding-row");
+    const row = list.find((r) => r.getAttribute("data-occurrences") === "7") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Acknowledge all 7" }));
+    expect(calls).toEqual([]);
+    const dialog = screen.getByTestId("log-finding-ack-all-dialog");
+    expect(within(dialog).getByTestId("log-finding-ack-all-list").children).toHaveLength(7);
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge 7" }));
+    const failed = await screen.findByTestId("log-finding-ack-all-failed");
+    expect(calls).toHaveLength(7);
+    expect(failed.textContent).toContain("Acknowledged 6 of 7. 1 failed and stays open:");
+    expect(failed.textContent).toContain("LOG_FINDING_ACK_NOT_PERMITTED");
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry the 1 failed" }));
+    await waitFor(() => expect(screen.queryByTestId("log-finding-ack-all-dialog")).toBeNull());
+    expect(calls).toHaveLength(8);
+    expect(calls[7]).toBe(calls[1]);
+  });
+
+  it("opens the row of a finding when its timeline bar is pressed", async () => {
+    stub(findings([finding({ window_day: serverToday(), window_start: `${serverToday()}T00:30:00`, window_end: `${serverToday()}T04:54:00` })]), coverage(4, 4));
+    view();
+    await screen.findAllByTestId("log-finding-row");
+    fireEvent.click(screen.getByTestId("timeline-bar"));
+    expect(screen.getByTestId("log-finding-detail").getAttribute("data-finding")).toBe("a".repeat(32));
   });
 });

@@ -16,11 +16,12 @@ import {
  * derived by the server from the stored layer A findings and names them; removing a card removes no finding. A card that
  * could not be proven says "not evaluated" with its reason and is never worded as healthy.
  */
-function goToFinding(id: string) {
+/** Without an opener of the caller's own: scroll to the finding when it is on the page. */
+function scrollToCardFinding(id: string) {
   document.getElementById(`log-finding-${id}`)?.scrollIntoView?.({ block: "nearest" });
 }
 
-function Card({ card }: { readonly card: LogScenarioCard }) {
+function Card({ card, goToFinding }: { readonly card: LogScenarioCard; readonly goToFinding: (id: string) => void }) {
   const notEvaluated = notEvaluatedLine(card);
   const rule = severityRuleLine(card);
   const threshold = thresholdLine(card);
@@ -72,13 +73,15 @@ function Card({ card }: { readonly card: LogScenarioCard }) {
   );
 }
 
-export function LogFindingCards({ cards, complete }: { readonly cards: readonly LogScenarioCard[]; readonly complete?: boolean }) {
+export function LogFindingCards({ cards, complete, onOpenFinding = scrollToCardFinding }: {
+  readonly cards: readonly LogScenarioCard[]; readonly complete?: boolean; readonly onOpenFinding?: (id: string) => void;
+}) {
   const note = incompleteNote({ cards_complete: complete });
   if (cards.length === 0 && !note) return null;
   return (
     <Stack spacing={1} data-testid="log-finding-cards">
       <Typography component="h4" sx={{ fontSize: 14, fontWeight: 650 }}>{`Scenario cards (${cards.length})`}</Typography>
-      {cards.map((c) => <Card key={cardKey(c)} card={c} />)}
+      {cards.map((c) => <Card key={cardKey(c)} card={c} goToFinding={onOpenFinding} />)}
       {note && <Typography data-testid="log-finding-cards-incomplete" variant="caption">{note}</Typography>}
     </Stack>
   );
