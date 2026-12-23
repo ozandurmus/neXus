@@ -266,8 +266,8 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
       const counter = insight.counter ?? {};
       const hits = typeof counter.hits === "number" ? counter.hits : null, last = typeof counter.lastHit === "string" ? counter.lastHit : null;
       const collected = typeof counter.hitsCollectedAt === "string" ? ` (collected ${formatTimestamp(counter.hitsCollectedAt)})` : "";
-      if (last) return `${Subject} has had no hit within the unused threshold: the manager's last hit is ${formatTimestamp(last)}${collected}.`;
-      return `${Subject} has had no hit: the manager reports ${hits === null ? "no hit count" : `${formatCount(hits)} ${hits === 1 ? "hit" : "hits"}`} and no last-hit date${collected}.`;
+      if (last) return `${Subject} has had no hit within the unused window: the management server's last hit is ${formatTimestamp(last)}${collected}.`;
+      return `${Subject}: no hit is recorded by the management server, which reports ${hits === null ? "no hit count" : `${formatCount(hits)} ${hits === 1 ? "hit" : "hits"}`} and no last-hit date${collected}.`;
     }
     case "I11": {
       const object = names.length === 1 ? `Object ${names[0]}` : "This object";
@@ -725,17 +725,29 @@ export const SCHEDULE_EXTENSION_NOTICE =
 export const shadowedButHit = (insight: PolicyInsight): boolean | null =>
   (insight.insightType === "I1" || insight.insightType === "I2") && typeof insight.counter?.shadowedButHit === "boolean" ? insight.counter.shadowedButHit : null;
 /**
- * Q19: the Unused observation gate in one sentence, from the page's own numbers, or null when the page carries none. Every number says
- * what it counts; an unprovable package age reads UNKNOWN, never zero.
+ * Why Unused rules are offered or held, in short sentences from the page's own numbers, or null when the page carries none. Every
+ * number says what it counts; an unprovable package age reads UNKNOWN, never zero. The management server's own dates decide first
+ * (PO 2026-12-23); Overwatch's watch days matter only for a rule with no hit recorded and no vendor date.
  */
 export function unusedObservationSentence(page: PolicyInsightsPage | null): string | null {
   const o = page?.unusedObservation;
   if (!o) return null;
+  const days = o.requiredDays;
+  const rules = (n: number) => `${n} ${n === 1 ? "rule" : "rules"}`;
+  const offered = `${rules(o.offered)} offered for cleanup: ${o.offeredByLastHit ?? "UNKNOWN"} because the last hit on the management server is older than ${days} days, `
+    + `${o.offeredByVendorDate ?? "UNKNOWN"} with no hit recorded because a management server date shows the rule is older than ${days} days, `
+    + `${o.offeredByObservation ?? "UNKNOWN"} with no hit recorded and no such date because Overwatch has watched them for ${days} days.`;
+  const held = o.underObservation + o.unproven;
   const age = typeof o.packageObservedDays === "number" ? `${o.packageObservedDays} days` : "UNKNOWN days";
-  const unreadable = o.readable === false ? " The stored history could not be read, so no rule is offered." : "";
-  return `A rule is offered for Unused cleanup only after ${o.requiredDays} observed days (the window is never below 90). The package has been observed ${age} at the snapshot. `
-    + `${o.offered} ${o.offered === 1 ? "rule is" : "rules are"} offered, ${o.underObservation} held back as under observation, ${o.unproven} held back because the observed days cannot be proven.${unreadable}`;
+  const holding = held === 0 ? "No rule is held."
+    : `${rules(held)} held: no hit is recorded and no management server date shows the age. ${o.underObservation} watched for fewer than ${days} days, `
+      + `${o.unproven} whose watched days cannot be read (package watched ${age} at the snapshot).`;
+  const unreadable = o.readable === false ? " The stored watch history could not be read." : "";
+  return `Unused window: ${days} days. ${offered} ${holding}${unreadable}`;
 }
+/** The fixed sentences an Unused row adds to its counter: why it is offered and, with no hit, what that does not prove. */
+export const unusedRowSentences = (insight: PolicyInsight): string[] =>
+  insight.evidence.filter(e => e.startsWith("Offered:") || e.startsWith("No hit recorded by the management server."));
 export interface I9ScheduleStateWords { state: string; end: string | null; zone: string | null; evaluated: string }
 /**
  * What an I9 insight says about its schedule, in words and never as its wire name: the state (Ended / Expiring within N days /
@@ -1075,9 +1087,9 @@ export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly Po
       );
       const noHitsAtAll = (pageData?.counts?.hitsCollected ?? 0) === 0 && hitsMissing > 0;
       return [
-        { id: "all_unused", label: "All unused", count: noHitsAtAll ? null : countFor("all_unused"), whatItCounts: "rules with no hit within the threshold by the manager's last-hit date" },
+        { id: "all_unused", label: "All unused", count: noHitsAtAll ? null : countFor("all_unused"), whatItCounts: "rules offered as unused: an old last hit, or no hit recorded" },
         { id: "old_last_hit", label: "Last hit older than the threshold", count: noHitsAtAll ? null : countFor("old_last_hit"), whatItCounts: "rules whose last-hit date, as the manager reports it, is older than the threshold" },
-        { id: "zero_hits", label: "Zero hits, no last-hit date", count: noHitsAtAll ? null : countFor("zero_hits"), whatItCounts: "rules the manager reports with zero hits and no last-hit date" },
+        { id: "zero_hits", label: "No hit recorded", count: noHitsAtAll ? null : countFor("zero_hits"), whatItCounts: "rules with zero hits and no last-hit date on the management server, a separate list that is never pre-selected" },
         { id: "hits_missing", label: "No counter returned", count: hitsMissing, whatItCounts: "rules for which the manager returned no counter" },
       ];
     }
@@ -1330,7 +1342,7 @@ export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageDa
         : `by the manager's last-hit date · +${formatCount(unusedNe.count ?? 0)} no counter returned`,
       whatItCounts: noHitsCollected
         ? `The manager returned no counter for ${formatCount(unusedNe.count ?? 0)} enabled security rules, so no rule is judged unused`
-        : `${formatCount(i10Actionable.length)} ${i10Actionable.length === 1 ? "rule" : "rules"} with no hit in ${days} d by the manager's last-hit date (zero hits and no last-hit date counts as unused; of ${formatCount(pageData?.counts?.hitsCollected ?? 0)} rules with a counter from the manager; +${formatCount(unusedNe.count ?? 0)} no counter returned)`,
+        : `${formatCount(i10Actionable.length)} ${i10Actionable.length === 1 ? "rule" : "rules"} offered as unused: a last hit on the management server older than ${days} d, or no hit recorded (of ${formatCount(pageData?.counts?.hitsCollected ?? 0)} rules with a counter from the manager; +${formatCount(unusedNe.count ?? 0)} no counter returned)`,
       notEvaluable: unusedNe,
     },
     {

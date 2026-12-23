@@ -95,14 +95,18 @@ describe("timed-rule inventory sub-filters", () => {
 
 describe("Unused observation gate words and the shadowed-but-hit flag", () => {
   it("prints the window, the package age and what each count counts; an unprovable age reads UNKNOWN, never zero", () => {
-    const base = { requiredDays: 90, packageObservedDays: 120, packageObservationStart: "2026-08-03T00:00:00Z", offered: 4, underObservation: 1, unproven: 0, readable: true };
+    const base = { requiredDays: 90, packageObservedDays: 120, packageObservationStart: "2026-08-03T00:00:00Z", offered: 4, underObservation: 1, unproven: 0, readable: true,
+      offeredByLastHit: 2, offeredByVendorDate: 1, offeredByObservation: 1 };
     const text = unusedObservationSentence(page({ unusedObservation: base }));
-    expect(text).toContain("only after 90 observed days");
-    expect(text).toContain("observed 120 days at the snapshot");
-    expect(text).toContain("4 rules are offered, 1 held back as under observation, 0 held back because the observed days cannot be proven");
+    expect(text).toContain("Unused window: 90 days. 4 rules offered for cleanup: 2 because the last hit on the management server is older than 90 days");
+    expect(text).toContain("1 with no hit recorded because a management server date shows the rule is older than 90 days");
+    expect(text).toContain("1 with no hit recorded and no such date because Overwatch has watched them for 90 days.");
+    expect(text).toContain("1 rule held: no hit is recorded and no management server date shows the age. 1 watched for fewer than 90 days");
+    expect(text).toContain("package watched 120 days at the snapshot");
+    expect(unusedObservationSentence(page({ unusedObservation: { ...base, underObservation: 0 } }))).toContain("No rule is held.");
     const unknown = unusedObservationSentence(page({ unusedObservation: { ...base, packageObservedDays: null, readable: false } }));
-    expect(unknown).toContain("observed UNKNOWN days");
-    expect(unknown).toContain("no rule is offered");
+    expect(unknown).toContain("package watched UNKNOWN days");
+    expect(unknown).toContain("The stored watch history could not be read.");
     expect(unusedObservationSentence(page({ unusedObservation: null }))).toBeNull();
     expect(unusedObservationSentence(null)).toBeNull();
   });

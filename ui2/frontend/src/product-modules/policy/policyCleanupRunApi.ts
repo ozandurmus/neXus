@@ -35,6 +35,9 @@ export interface CleanupCandidate {
   readonly hits?: number | null;
   readonly lastHit?: string | null;
   readonly observedDays?: number | null;
+  readonly unusedBasis?: string | null;
+  readonly createdAt?: string | null;
+  readonly modifiedAt?: string | null;
   readonly logWord?: string | null;
   readonly disabledSinceState?: string | null;
   readonly observedDisabledDays?: number | null;

@@ -217,10 +217,12 @@ export interface PolicyInsightsPage {
   /** The floor of the Unused window in days (90); absent from an older service. */
   minimumUnusedDays?: number;
 }
-/** What the three rule counts of the Unused observation gate count: offered, held back as under observation, held back as unproven. */
+/** The Unused gate's rule counts: offered (and by what proof), held back as under observation, held back as unproven. */
 export interface PolicyUnusedObservation {
   requiredDays: number; packageObservedDays: number | null; packageObservationStart: string | null;
   offered: number; underObservation: number; unproven: number; readable: boolean;
+  /** Absent from an older service. */
+  offeredByLastHit?: number; offeredByVendorDate?: number; offeredByObservation?: number;
 }
 
 /** One involved rule's newest recorded change (Policy Insights S9), or the closed reason there is none. Closed words; no rule text. */

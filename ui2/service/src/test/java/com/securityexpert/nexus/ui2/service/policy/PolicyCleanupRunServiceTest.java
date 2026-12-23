@@ -138,7 +138,8 @@ class PolicyCleanupRunServiceTest {
         String runId = start("UNUSED");
         var candidates = list(run(service.get(runId)), "candidates");
         assertEquals(List.of("r-idle", "r-logged"), candidates.stream().map(c -> c.get("ruleId")).toList());
-        assertEquals(true, candidates.get(0).get("preselected"));
+        assertEquals(false, candidates.get(0).get("preselected"), "a rule with no hit recorded is never pre-selected (PO 2026-12-23)");
+        assertTrue(((List<?>) candidates.get(0).get("warnings")).contains("NO_HIT_RECORDED"));
         assertEquals(false, candidates.get(1).get("preselected"), "a rule seen in traffic logs is warned about, not pre-selected");
         assertEquals("DISABLE_RULE", candidates.get(0).get("defaultOption"));
 
@@ -162,6 +163,19 @@ class PolicyCleanupRunServiceTest {
         observe();
         assertEquals("CLOSED_COMPLETE", run(service.get(runId)).get("runState"));
         assertEquals("Final report", service.reportBlock(lastProposal(runId)).orElseThrow().get("label"));
+    }
+
+    @Test
+    void aRuleWithAnOldLastHitIsPreSelectedAndSaysWhyItIsOffered() {
+        String last = START.minus(Duration.ofDays(400)).toString();
+        current = collected(0, unused("r-nohit", 1), withHits(cp("r-old", 2, "Accept", "net", "any"), 3L, last), busy());
+        var candidates = list(run(service.get(start("UNUSED"))), "candidates");
+        assertEquals(List.of("r-nohit", "r-old"), candidates.stream().map(c -> c.get("ruleId")).toList());
+        assertEquals(false, candidates.get(0).get("preselected"));
+        assertEquals(true, candidates.get(1).get("preselected"));
+        assertEquals("VENDOR_LAST_HIT", candidates.get(1).get("unusedBasis"));
+        assertEquals(last, candidates.get(1).get("lastHit"));
+        assertFalse(((List<?>) candidates.get(1).get("warnings")).contains("NO_HIT_RECORDED"));
     }
 
     private String lastProposal(String runId) {

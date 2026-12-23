@@ -245,8 +245,12 @@ final class PolicyCleanupReportSection {
             }
             cells.addAll(List.of(text(row.get("hits")), text(row.get("lastHit")), text(row.get("hitSource")),
                     text(row.get("hitsCollectedAt"))));
+            if ("UNUSED".equals(flow)) cells.add(Cell.text(offeredBecause(row)));
             if ("UNUSED".equals(flow) || "LONG_DISABLED".equals(flow)) {
-                cells.addAll(List.of(text(row.get("logWord")), text(row.get("observedDays")), text(row.get("disabledSinceState")),
+                // A rule offered on a vendor date needs no Overwatch observation: the cell says so instead of reading as a gap.
+                Cell observed = row.get("observedDays") == null && String.valueOf(row.get("unusedBasis")).startsWith("VENDOR_")
+                        ? Cell.text("not needed") : text(row.get("observedDays"));
+                cells.addAll(List.of(text(row.get("logWord")), observed, text(row.get("disabledSinceState")),
                         text(row.get("observedDisabledDays"))));
             }
             rows.add(cells);
@@ -258,12 +262,30 @@ final class PolicyCleanupReportSection {
             columns.addAll(List.of("finding", "Finding", "covering", "Covering rules", "target", "Move above rule #"));
         }
         columns.addAll(List.of("hits", "Hits", "lastHit", "Last hit", "source", "Counter source", "collected", "Counter collected"));
+        if ("UNUSED".equals(flow)) columns.addAll(List.of("why", "Why offered"));
         if ("UNUSED".equals(flow) || "LONG_DISABLED".equals(flow)) {
             columns.addAll(List.of("logs", "Traffic logs", "observed", "Observed days", "disabledState", "Disabled since",
                     "disabledDays", "Disabled days"));
         }
         return new Table("cleanup_run_counters", "Evidence of the selection", ReportBuilder.columns(columns.toArray(String[]::new)),
                 rows, "No counter evidence is recorded for this stage.");
+    }
+
+    /**
+     * Why an Unused rule was offered (PO 2026-12-23), from the stored closed word and dates; a rule with no hit says so and says
+     * what that does not prove. UNKNOWN for a selection stored before the word existed.
+     */
+    private static String offeredBecause(Map<?, ?> row) {
+        String basis = String.valueOf(row.get("unusedBasis"));
+        String why = switch (basis) {
+            case "VENDOR_LAST_HIT" -> "Last hit on the management server is older than the window";
+            case "VENDOR_RULE_CREATED" -> "Rule created " + row.get("createdAt") + ", older than the window";
+            case "VENDOR_RULE_MODIFIED" -> "Rule last changed " + row.get("modifiedAt") + ", older than the window";
+            case "OVERWATCH_OBSERVED" -> "Watched by Overwatch for " + row.get("observedDays") + " days";
+            default -> "UNKNOWN";
+        };
+        if (row.get("lastHit") != null) return why;
+        return "No hit recorded by the management server (not proven: no counter reset, hit data kept for the whole window). " + why;
     }
 
     private static final String UNION_PROOF = "Each new rule matches exactly the union of its members and nothing more: the members "

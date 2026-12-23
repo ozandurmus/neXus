@@ -70,6 +70,8 @@ public class PolicyCleanupRunService {
     static final int MAX_COVERING = 10;
     static final int MAX_EXPIRING_HORIZON_DAYS = 90;
     private static final int NO_THRESHOLD = 1;
+    /** A warning word of an Unused candidate: zero hits and no last-hit date, never pre-selected (PO 2026-12-23). */
+    private static final String NO_HIT_RECORDED = "NO_HIT_RECORDED";
     private static final String SEEN_IN_LOGS = "SEEN_IN_LOGS", NOT_SEEN_IN_LOGS = "NOT_SEEN_IN_LOGS", LOGS_UNKNOWN = "LOGS_UNKNOWN";
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PolicyCleanupRunService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -213,8 +215,8 @@ public class PolicyCleanupRunService {
             threshold = asked;
         }
         if (FLOW_UNUSED.equals(flow) && threshold < PolicyInsights.UNUSED_MINIMUM_DAYS) {
-            return fail(400, "THRESHOLD_BELOW_MINIMUM", "Unused rules are offered only after at least "
-                    + PolicyInsights.UNUSED_MINIMUM_DAYS + " observed days.");
+            return fail(400, "THRESHOLD_BELOW_MINIMUM", "The unused window is at least "
+                    + PolicyInsights.UNUSED_MINIMUM_DAYS + " days.");
         }
         Integer wait = integer(body.get("waitDays"), cleanup.waitDays());
         if (wait == null || wait < 1 || wait > 90) return fail(400, "CLEANUP_WAIT_INVALID", "The waiting period is 1 to 90 days.");
@@ -1281,8 +1283,14 @@ public class PolicyCleanupRunService {
                     timed++;
                     continue;
                 }
-                for (String key : List.of("hits", "lastHit", "hitSource", "hitsCollectedAt", "observedDays")) {
+                for (String key : List.of("hits", "lastHit", "hitSource", "hitsCollectedAt", "observedDays", "unusedBasis", "createdAt",
+                        "modifiedAt")) {
                     facts.put(key, counter.get(key));
+                }
+                // PO 2026-12-23: a rule with no hit recorded is its own sub-list and is never pre-selected.
+                if (noHit(facts)) {
+                    warnings.add(NO_HIT_RECORDED);
+                    preselected = false;
                 }
                 String log = logs.getOrDefault(rule.id(), LOGS_UNKNOWN);
                 facts.put("logWord", log);
@@ -1332,8 +1340,13 @@ public class PolicyCleanupRunService {
             excluded.put("YOUNGER_THAN_THRESHOLD", younger);
             excluded.put("DISABLED_SINCE_UNKNOWN", unknownAge);
         }
+        // Rule order: the screen splits the listed rules into its two sub-lists, so the list cap never hides one group behind the other.
         rows.sort(java.util.Comparator.comparingInt(Candidate::number).thenComparing(Candidate::ruleId));
         return new Candidates(rows, excluded, counters);
+    }
+
+    private static boolean noHit(Map<String, Object> facts) {
+        return !(facts.get("lastHit") instanceof String last) || last.isBlank();
     }
 
     /** The display order of a timed run: what is ready for cleanup first, what cannot be read last. */

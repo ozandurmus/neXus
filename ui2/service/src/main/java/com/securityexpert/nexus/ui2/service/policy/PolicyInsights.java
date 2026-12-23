@@ -72,11 +72,26 @@ public final class PolicyInsights {
     public static final Set<String> SCHEDULE_BOUNDS = Set.of(BOUND_ONE_TIME, BOUND_HOURS, BOUND_OPEN, BOUND_UNKNOWN);
     /** The one scope a shared-schedule reference count has today: the rules of the package itself ({@code counter.usedByScope}). */
     public static final String USED_BY_PACKAGE = "PACKAGE";
-    /** Q19: the unused-rule window never goes below this many days, and a package or rule is offered only after this many observed days. */
+    /** Q19: the unused-rule window never goes below this many days. */
     public static final int UNUSED_MINIMUM_DAYS = 90;
-    /** Why a rule with an unused counter is not offered (Q19): fixed words, the day counts travel in the observation summary. */
-    static final String UNUSED_UNDER_OBSERVATION = "Overwatch has observed the package or the rule for fewer days than the unused window; the rule is not offered for cleanup yet.",
-        UNUSED_OBSERVATION_UNPROVEN = "The days Overwatch has observed the package or the rule cannot be proven from stored history; the rule is not offered for cleanup.",
+    /**
+     * PO 2026-12-23 (decision record 2026-12-23, amending Q19): why an unused rule is offered, closed words
+     * ({@code counter.unusedBasis}). The management server's own last-hit date decides; a rule with no hit needs a vendor date that
+     * proves its age, else Overwatch's own observation. Absent only when no history store is wired (unit tests).
+     */
+    public static final String BASIS_LAST_HIT = "VENDOR_LAST_HIT", BASIS_RULE_CREATED = "VENDOR_RULE_CREATED",
+        BASIS_RULE_MODIFIED = "VENDOR_RULE_MODIFIED", BASIS_OBSERVED = "OVERWATCH_OBSERVED";
+    public static final Set<String> UNUSED_BASES = Set.of(BASIS_LAST_HIT, BASIS_RULE_CREATED, BASIS_RULE_MODIFIED, BASIS_OBSERVED);
+    /** The fixed I10 sentences: why the rule is offered, and for a rule with no hit what that does not prove. */
+    static final String UNUSED_BY_LAST_HIT = "Offered: the last hit the management server reports is older than the unused window.",
+        UNUSED_BY_CREATION = "Offered: the rule creation date the firewalls report is older than the unused window.",
+        UNUSED_BY_MODIFICATION = "Offered: the management server reports no change of the rule within the unused window, so the rule is older than it.",
+        UNUSED_BY_OBSERVATION = "Offered: no management server date shows the age of the rule, and Overwatch has watched it for the whole unused window.",
+        NO_HIT_NOT_PROVEN = "No hit recorded by the management server. Not proven: that the counter was never reset.",
+        NO_HIT_NOT_PROVEN_CP = "No hit recorded by the management server. Not proven: that the counter was never reset, or that the server keeps hit data for the whole window (its retention period is not known).";
+    /** Why a rule with an unused counter is not offered: fixed words, the day counts travel in the observation summary. */
+    static final String UNUSED_UNDER_OBSERVATION = "No management server date shows that the rule is older than the unused window, and Overwatch has watched it for fewer days; the rule is held for now.",
+        UNUSED_OBSERVATION_UNPROVEN = "No management server date shows that the rule is older than the unused window, and the days Overwatch has watched it cannot be read; the rule is held.",
         TIMED_BOUNDED_EVIDENCE = "The schedule ends more than the expiring horizon from now.", TIMED_OPEN_EVIDENCE = "The schedule has no end date.";
     /** Closed I8 disabled-since states (Part R lane R-1, §2.2 row 2, §4.1): never an invented duration when FIRST_COLLECTION or UNKNOWN. */
     public static final String DISABLED_OBSERVED = "OBSERVED", DISABLED_FIRST_COLLECTION = "FIRST_COLLECTION", DISABLED_UNKNOWN = "UNKNOWN";
@@ -126,7 +141,8 @@ public final class PolicyInsights {
     static final String HITS_TARGET_MISSING = "Hit counts are missing for a target.";
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
     public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
-        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, UNUSED_UNDER_OBSERVATION, UNUSED_OBSERVATION_UNPROVEN, TIMED_BOUNDED_EVIDENCE, TIMED_OPEN_EVIDENCE, I11_NOT_COLLECTED, I11_LEDGER_PAN, I12_NOT_COMPARABLE,
+        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, UNUSED_UNDER_OBSERVATION, UNUSED_OBSERVATION_UNPROVEN,
+        UNUSED_BY_LAST_HIT, UNUSED_BY_CREATION, UNUSED_BY_MODIFICATION, UNUSED_BY_OBSERVATION, NO_HIT_NOT_PROVEN, NO_HIT_NOT_PROVEN_CP, TIMED_BOUNDED_EVIDENCE, TIMED_OPEN_EVIDENCE, I11_NOT_COLLECTED, I11_LEDGER_PAN, I12_NOT_COMPARABLE,
         PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
         PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, PanObjectInsights.INDICATED_EVIDENCE,
         PolicyInsightsObservedNarrower.PROPOSAL, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
@@ -233,12 +249,14 @@ public final class PolicyInsights {
             String firstCollectionAt, String disabledSinceMarker, String attributionState, String actorName, String actorReason) {}
     /** {@code notEvaluable} is empty for Check Point (P1 behaviour unchanged) and lists the Palo Alto gaps above. */
     /**
-     * The Unused observation gate in numbers (Q19): {@code requiredDays} is the window the gate used (at least 90); the three rule
-     * counts say what they count: rules with an unused counter that are offered, held back as under observation, and held back because
-     * the observation cannot be proven. {@code packageObservedDays} and {@code packageObservationStart} are null when UNKNOWN.
+     * The Unused gate in numbers (Q19 as amended 2026-12-23): {@code requiredDays} is the unused window the gate used (at least 90);
+     * every other count says what it counts: enabled security rules with an unused counter that are offered (in total, and by what
+     * proves it: the vendor's last-hit date, a vendor rule date, Overwatch's observation), held back as under observation, and held
+     * back because the observation cannot be proven. The held rules have no hit recorded and no vendor date proving their age.
+     * {@code packageObservedDays} and {@code packageObservationStart} are null when UNKNOWN.
      */
     record UnusedObservation(int requiredDays, Integer packageObservedDays, String packageObservationStart, int offered, int underObservation,
-            int unproven, boolean readable) {}
+            int unproven, boolean readable, int offeredByLastHit, int offeredByVendorDate, int offeredByObservation) {}
     record Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
             UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable,
             PanObjectInsights.Result panObjects, Map<String, Integer> byScheduleSubKind, List<Insight> timedInventory, UnusedObservation unusedObservation) {
@@ -340,8 +358,9 @@ public final class PolicyInsights {
     }
     /**
      * @param observation how long the package and each unused-counter rule have been observed ({@link PolicyObservationFacts}); when wired,
-     *                    a rule is offered as I10 only after {@code max(90, thresholdDays)} observed days (Q19), and the rest are counted
-     *                    in {@link Report#unusedObservation()} and listed as {@link NotEvaluable} rows, never dropped silently
+     *                    a rule with no last hit and no vendor date proving its age is offered as I10 only after
+     *                    {@code max(90, thresholdDays)} observed days; the rest are counted in {@link Report#unusedObservation()} and
+     *                    listed as {@link NotEvaluable} rows, never dropped silently
      */
     static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
             PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
@@ -350,7 +369,7 @@ public final class PolicyInsights {
         var meta = snapshot.metadata();
         Map<String, Integer> scheduleUse = scheduleReferenceCounts(snapshot);
         List<Insight> timedInventory = new ArrayList<>();
-        int[] unusedGate = new int[3]; // offered, under observation, unproven
+        int[] unusedGate = new int[5]; // under observation, unproven, offered by last hit, by vendor date, by observation
         Map<String, PolicyObject> scheduleObjects = hygiene.objects() != null ? hygiene.objects() : snapshot.objects();
         Map<String, DisabledFact> knownDisabled = disabledFacts == null ? Map.of() : disabledFacts;
         List<Insight> insights = new ArrayList<>();
@@ -444,8 +463,8 @@ public final class PolicyInsights {
         List<NotEvaluable> notEvaluable = new ArrayList<>();
         if (unknownBreadth[0] > 0) notEvaluable.add(new NotEvaluable("I6", I6_UNKNOWN, unknownBreadth[0], PROVEN, needsOf(reasonClass(I6_UNKNOWN))));
         if (observation.wired()) {
-            if (unusedGate[1] > 0) notEvaluable.add(new NotEvaluable("I10", UNUSED_UNDER_OBSERVATION, unusedGate[1], SUPPORTED, NEW_COLLECTION));
-            if (unusedGate[2] > 0) notEvaluable.add(new NotEvaluable("I10", UNUSED_OBSERVATION_UNPROVEN, unusedGate[2], SUPPORTED, NOT_RESOLVABLE_NEEDS));
+            if (unusedGate[0] > 0) notEvaluable.add(new NotEvaluable("I10", UNUSED_UNDER_OBSERVATION, unusedGate[0], SUPPORTED, NEW_COLLECTION));
+            if (unusedGate[1] > 0) notEvaluable.add(new NotEvaluable("I10", UNUSED_OBSERVATION_UNPROVEN, unusedGate[1], SUPPORTED, NOT_RESOLVABLE_NEEDS));
         }
         if (members.notEvaluable() != null) notEvaluable.add(new NotEvaluable("I13", members.notEvaluable(), members.notEvaluableRules(), SUPPORTED, NEW_COLLECTION));
         if (members.unreadable()) notEvaluable.add(new NotEvaluable("I13", PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE, null, SUPPORTED, NOT_RESOLVABLE_NEEDS));
@@ -466,10 +485,11 @@ public final class PolicyInsights {
             observation.wired() ? unusedObservation(meta, observation, thresholdDays, unusedGate) : null);
     }
 
-    /** The Q19 summary: the window the gate used, the package's observed days at collection time, and the three rule counts. */
+    /** The Unused gate summary: the window the gate used, the package's observed days at collection time, and the rule counts. */
     private static UnusedObservation unusedObservation(Metadata meta, PolicyObservationFacts.Result observation, int thresholdDays, int[] gate) {
         Integer packageDays = observedDays(observation.packageStart(), meta.collectedAt());
-        return new UnusedObservation(Math.max(UNUSED_MINIMUM_DAYS, thresholdDays), packageDays, observation.packageStart(), gate[0], gate[1], gate[2], observation.readable());
+        return new UnusedObservation(Math.max(UNUSED_MINIMUM_DAYS, thresholdDays), packageDays, observation.packageStart(),
+            gate[2] + gate[3] + gate[4], gate[0], gate[1], observation.readable(), gate[2], gate[3], gate[4]);
     }
 
     /** Whole days from {@code start} to {@code at} (both ISO instants), or null when either is missing, unreadable or the start is later. */
@@ -986,8 +1006,13 @@ public final class PolicyInsights {
      * I10 (PO 2026-12-09, design section 9 item 2): the hygiene {@code unused} finding, read from the counter exactly as the
      * management server returned it: the manager's last-hit date older than the threshold at collection time, or zero hits and
      * no last-hit date. No counter window is measured or guessed, so the insight is SUPPORTED (dated runtime evidence of the
-     * manager) and needs nothing more; a rule whose counter was not returned (or lacks a target, Palo Alto) has no I10 and is
-     * counted as hits missing ({@link Report#notEvaluable()}).
+     * manager); a rule whose counter was not returned (or lacks a target, Palo Alto) has no I10 and is counted as hits missing
+     * ({@link Report#notEvaluable()}).
+     *
+     * <p>What offers it (PO 2026-12-23, decision record 2026-12-23): a last-hit date needs nothing more, whatever Overwatch has
+     * observed. A rule with no last hit is offered when a vendor date proves it is at least the window old at counter collection
+     * time (Palo Alto: the newest rule creation time over the firewalls; Check Point: the rule's last change), else only after
+     * Overwatch observed it for the window (Q19).
      */
     private static void unused(PolicySnapshot snapshot, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays,
             PolicyObservationFacts.Result observation, int[] gate, List<Insight> out) {
@@ -1000,19 +1025,66 @@ public final class PolicyInsights {
         counter.put("lastHit", h == null ? null : h.lastHit()); counter.put("hitSource", a.hitSource());
         counter.put("hitsCollectedAt", a.hitsCollectedAt()); counter.put("level", h == null ? null : h.level());
         counter.put("thresholdDays", thresholdDays);
-        if (observation.wired()) {
-            // Q19: offered only after max(90, window) observed days; the age is the age of the evidence (the collection time).
-            int required = Math.max(UNUSED_MINIMUM_DAYS, thresholdDays);
+        boolean noHit = h == null || h.lastHit() == null;
+        int window = Math.max(UNUSED_MINIMUM_DAYS, thresholdDays);
+        String basis = null, why = null;
+        VendorAge age = noHit ? vendorAge(meta.vendor(), rule, window) : null;
+        if (!noHit) { gate[2]++; basis = BASIS_LAST_HIT; why = UNUSED_BY_LAST_HIT; }
+        else if (age != null) {
+            gate[3]++; basis = age.basis(); why = BASIS_RULE_CREATED.equals(basis) ? UNUSED_BY_CREATION : UNUSED_BY_MODIFICATION;
+            counter.put(BASIS_RULE_CREATED.equals(basis) ? "createdAt" : "modifiedAt", age.at());
+        } else if (observation.wired()) {
+            // Q19: no vendor date proves the age; the age Overwatch can prove is the age of the evidence (the collection time).
             Integer observed = observation.readable() ? observedDays(PolicyObservationFacts.startOf(observation, rule.id()), meta.collectedAt()) : null;
-            if (observed == null) { gate[2]++; return; }
-            if (observed < required) { gate[1]++; return; }
-            gate[0]++;
+            if (observed == null) { gate[1]++; return; }
+            if (observed < window) { gate[0]++; return; }
+            gate[4]++; basis = BASIS_OBSERVED; why = UNUSED_BY_OBSERVATION;
             counter.put("observedDays", observed);
-            counter.put("requiredObservedDays", required);
+            counter.put("requiredObservedDays", window);
         }
+        List<String> evidence = new ArrayList<>(List.of(finding.get().evidence()));
+        if (basis != null) { counter.put("unusedBasis", basis); evidence.add(why); }
+        if (noHit) evidence.add("CP".equals(meta.vendor()) ? NO_HIT_NOT_PROVEN_CP : NO_HIT_NOT_PROVEN);
         out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I10", rule.id()), "I10", SUPPORTED, "package",
             List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(),
-            SUPPORTED, NONE, List.of(), List.of(finding.get().evidence()), counter));
+            SUPPORTED, NONE, List.of(), List.copyOf(evidence), counter));
+    }
+
+    /** A vendor date that proves a rule existed for the whole unused window: which date it is and its instant. */
+    private record VendorAge(String basis, String at) {}
+
+    /**
+     * The vendor date proving that a rule is at least {@code days} old at counter collection time, or null. Palo Alto: the newest
+     * {@code rule-creation-timestamp} over the firewalls, and only when every firewall reported one (the newest of a partial set
+     * proves nothing). Check Point: the rule's {@code last-modify-time} (a rule changed that long ago existed then). Fail closed:
+     * a missing, unreadable or zone-less date proves nothing. The boundary is the one of the last-hit verdict: exactly
+     * {@code days} old counts.
+     */
+    private static VendorAge vendorAge(String vendor, Rule rule, int days) {
+        var h = rule.hitCounts();
+        if (h == null) return null;
+        String basis;
+        java.time.Instant newest = null;
+        if ("PAN".equals(vendor)) {
+            basis = BASIS_RULE_CREATED;
+            for (var firewall : h.firewalls()) {
+                var created = instant(firewall.createdAt());
+                if (created == null) return null;
+                if (newest == null || created.isAfter(newest)) newest = created;
+            }
+        } else if ("CP".equals(vendor)) {
+            basis = BASIS_RULE_MODIFIED;
+            var modified = rule.extras().getOrDefault("last-modified", List.of());
+            if (modified.size() == 1) newest = instant(modified.get(0));
+        } else return null;
+        var collected = instant(h.collectedAt());
+        if (newest == null || collected == null || newest.isAfter(collected.minus(java.time.Duration.ofDays(days)))) return null;
+        return new VendorAge(basis, newest.toString());
+    }
+
+    private static java.time.Instant instant(String value) {
+        if (value == null) return null;
+        try { return java.time.Instant.parse(value); } catch (RuntimeException unreadable) { return null; }
     }
 
     /** The I11 grade of one domain-index row: PROVEN, INDICATED, or null when the object is not an unused candidate. */

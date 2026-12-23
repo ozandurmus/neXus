@@ -127,9 +127,9 @@ it("words the headline for every insight type", () => {
   expect(insightHeadline(make("I9", "PROVEN", { evidence: ["Stored schedule has expired."] }))).toBe("Rule #3 (RULE-ALPHA-03) is limited to a schedule that has already ended.");
   expect(insightHeadline(make("I9", "PROVEN", { evidence: ["Stored schedule expires within 14 days."] }))).toBe("Rule #3 (RULE-ALPHA-03) is limited to a schedule that ends within 14 days.");
   expect(insightHeadline(make("I9", "NOT_EVALUABLE", { evidence: ["Schedule evidence is incomplete."] }))).toContain("whether its schedule has ended is UNKNOWN");
-  expect(insightHeadline(i10, d10)).toContain("Rule #3 (RULE-ALPHA-03) has had no hit: the manager reports 0 hits and no last-hit date");
+  expect(insightHeadline(i10, d10)).toContain("Rule #3 (RULE-ALPHA-03): no hit is recorded by the management server, which reports 0 hits and no last-hit date");
   expect(insightHeadline(make("I10", "SUPPORTED", { counter: { hits: 4, lastHit: "2026-01-01T00:00:00Z" } })))
-    .toContain("Rule #3 (RULE-ALPHA-03) has had no hit within the unused threshold: the manager's last hit is");
+    .toContain("Rule #3 (RULE-ALPHA-03) has had no hit within the unused window: the management server's last hit is");
   const object = { id: "o1", uid: "u1", name: "OBJ-HOST-07", type: "host" }, twin = { id: "o2", uid: "u2", name: "OBJ-HOST-09", type: "host" };
   const unused = make("I11", "PROVEN", { objectIds: ["u1"] });
   expect(insightHeadline(unused, detailOf(unused, [], [object]))).toBe("Object OBJ-HOST-07 is unused: the management's unused-object report lists it and no stored rule or group refers to it.");

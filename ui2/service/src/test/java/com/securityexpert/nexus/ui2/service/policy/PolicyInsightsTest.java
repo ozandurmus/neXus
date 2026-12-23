@@ -51,7 +51,7 @@ class PolicyInsightsTest {
         assertEquals(1, i10.size());
         assertEquals("SUPPORTED", i10.get(0).grade());
         assertEquals("SUPPORTED", i10.get(0).raiseGrade()); assertEquals(PolicyInsights.NONE, i10.get(0).needs());
-        assertEquals(List.of(PolicyHygiene.ZERO_HITS_NO_LAST_HIT), i10.get(0).evidence());
+        assertEquals(List.of(PolicyHygiene.ZERO_HITS_NO_LAST_HIT, PolicyInsights.NO_HIT_NOT_PROVEN_CP), i10.get(0).evidence());
         assertFalse(i10.get(0).counter().containsKey("windowKnown"), "no counter window is measured or guessed");
         assertEquals(90, i10.get(0).counter().get("thresholdDays"));
         assertTrue(i10.get(0).caveats().isEmpty(), "only a PROVEN insight carries the install-state caveat");
@@ -190,7 +190,8 @@ class PolicyInsightsTest {
     @Test void everyEvidenceStringAnInsightCarriesPassesTheAiviewProjection() {
         var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any"), withHits(cp("r2", 2, "Accept", "host", "any"), 0L, null)));
         for (var insight : report(snapshot).insights()) for (String evidence : insight.evidence())
-            assertTrue(PolicyHygiene.EVIDENCE.contains(evidence) || PolicyPrivacy.permissivenessReason(evidence), evidence);
+            assertTrue(PolicyHygiene.EVIDENCE.contains(evidence) || PolicyInsights.EVIDENCE.contains(evidence)
+                    || PolicyPrivacy.permissivenessReason(evidence), evidence);
     }
 
     // I11 and I12 read the domain index; the objects are synthetic documentation addresses.
