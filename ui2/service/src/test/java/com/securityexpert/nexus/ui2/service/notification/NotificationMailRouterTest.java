@@ -59,6 +59,8 @@ class NotificationMailRouterTest {
             } else if (sql.contains("from notification_state")) {
                 result = rows(create, new String[] { "key", "value" },
                         new String[] { "c:device-a:CTRL-1", "PASS" }, new String[] { "h:device-a", "reachable" });
+            } else if (sql.contains("from ssh_host_key_observation o")) {
+                result = rows(create, new String[] { "empty" });
             } else if (sql.contains("from audit_log")) {
                 result = rows(create, new String[] { "audit_id", "action_id", "row_pk", "occurred_at" },
                         sql.contains("local_login_failure") ? new String[] { "12", "local_login_failure", "synthetic-actor", AT }
@@ -93,8 +95,6 @@ class NotificationMailRouterTest {
                             new String[] { "job-3", "device-a", "FAILED", "connection timed out", AT, "FW-TANGO-04" },
                             new String[] { "job-2", "device-a", "FAILED", "transport refused", "2026-09-27 09:59:00", "FW-TANGO-04" },
                             new String[] { "job-1", "device-a", "FAILED", "connection failed", "2026-09-27 09:58:00", "FW-TANGO-04" });
-                } else if (sql.contains("host key mismatch")) {
-                    result = rows(create, new String[] { "job_id", "finished_at", "device_name" });
                 } else {
                     result = rows(create, new String[] { "job_id", "job_type", "terminal_reason", "finished_at", "device_name" },
                             new String[] { "job-4", sql.contains("partial:%") ? "cp_backup" : "inventory", "synthetic failure", AT, "FW-TANGO-04" });

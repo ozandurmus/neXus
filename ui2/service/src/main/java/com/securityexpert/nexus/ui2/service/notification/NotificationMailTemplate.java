@@ -117,7 +117,9 @@ public final class NotificationMailTemplate {
                 "/?screen=compliance", "Compliance"));
         m.put("device_health", new TypeTemplateSpec("device_health", NotificationRoute.TITLES.get("device_health"),
                 Band.AMBER,
-                "Check the network path and the SSH or TLS trust of each device before collecting again.",
+                "For a changed SSH host key, check whether the device was replaced or reinstalled, then accept the new key "
+                        + "on the device page. For an unreachable device or a changed certificate, check the network path "
+                        + "and the TLS trust before collecting again.",
                 "/?screen=operations&tab=health", "Operations > Device health"));
         m.put("security_scan", new TypeTemplateSpec("security_scan", NotificationRoute.TITLES.get("security_scan"),
                 Band.RED,
@@ -1293,11 +1295,11 @@ public final class NotificationMailTemplate {
             case "device_health" -> new NotificationMailRouter.Batch(
                     List.of(
                             t1 + "  FW-TANGO-04  unreachable after three transport failures  /operations/jobs/job-hlth-401",
-                            t2 + "  FW-BRAVO-02  SSH host key mismatch  /operations/jobs/job-hlth-402"),
+                            t2 + "  FW-BRAVO-02  SSH host key changed, connection allowed  /operations/jobs/job-hlth-402"),
                     List.of(
                             List.of(t1.toString(), "FW-TANGO-04", "unreachable after three transport failures",
                                     "/operations/jobs/job-hlth-401"),
-                            List.of(t2.toString(), "FW-BRAVO-02", "SSH host key mismatch",
+                            List.of(t2.toString(), "FW-BRAVO-02", "SSH host key changed, connection allowed",
                                     "/operations/jobs/job-hlth-402")),
                     0L, t2, Map.of());
             case "security_scan" -> {
