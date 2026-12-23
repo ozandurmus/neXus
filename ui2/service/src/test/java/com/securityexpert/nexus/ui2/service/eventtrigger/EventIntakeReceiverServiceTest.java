@@ -248,6 +248,24 @@ class EventIntakeReceiverServiceTest {
     }
 
     @Test
+    void aSourceOfEveryVendorIsEnrolledWithItsVendorWordAndAnUnknownWordIsRefused() {
+        EventIntakeReceiverService service = service(key());
+        String[] vendors = {"CHECK_POINT", "PALO_ALTO", "PANORAMA", "FORTIGATE", "FORTIMANAGER", "CISCO_ASA"};
+        for (int i = 0; i < vendors.length; i++) {
+            assertTrue(service.addSource(ADMIN, "src-" + i, vendors[i].toLowerCase(java.util.Locale.ROOT),
+                    "192.0.2." + (20 + i), null, REASON).ok(), vendors[i]);
+            assertEquals(vendors[i], store.sources.get(i).vendor());
+        }
+        assertTrue(service.addSource(ADMIN, "src-default", "  ", "192.0.2.40", null, REASON).ok());
+        assertEquals("CHECK_POINT", store.sources.get(vendors.length).vendor(), "a blank vendor stays Check Point");
+        for (String vendor : new String[] {"FORTINET", "RELAY", "JUNOS", "SECRET-MARKER-91"}) {
+            assertEquals(Refusal.VENDOR_INVALID,
+                    service.addSource(ADMIN, "src-x", vendor, "192.0.2.41", null, REASON).refusal(), vendor);
+        }
+        assertEquals(vendors.length + 1, store.sources.size());
+    }
+
+    @Test
     void removingASourceIsAuditedAndAnUnknownIdIsNotFound() {
         EventIntakeReceiverService service = service(key());
         assertTrue(service.addSource(ADMIN, "cp-src-1", "192.0.2.10", null, REASON).ok());

@@ -18,6 +18,7 @@ import {
   isPrivilegedPortText,
   portProblem,
   receiverWarningLines,
+  unexposedPortWarning,
 } from "./eventTriggerModel";
 
 type ChoiceTransport = "UDP" | "TCP" | "NONE";
@@ -48,6 +49,9 @@ function EditReceiverDialog({ receiver, onClose, onChanged }: {
       <TextField label="Port" size="small" fullWidth value={port} disabled={!listens}
         onChange={(e) => setPort(e.target.value)} inputProps={{ inputMode: "numeric" }}
         helperText={listens ? "1 to 65535" : "No port: the receiver does not listen."} />
+      {listens && portProblem(port) === null && unexposedPortWarning(Number(port.trim())) ? (
+        <Typography sx={{ ...TYPE.label, color: m3.onSurface }} data-testid="receiver-dialog-port-exposure">{unexposedPortWarning(Number(port.trim()))}</Typography>
+      ) : null}
       {listens && isPrivilegedPortText(port) ? (
         <Typography sx={{ ...TYPE.label, color: m3.onSurface }} data-testid="receiver-dialog-privileged-warning">{PRIVILEGED_PORT_WARNING}</Typography>
       ) : null}
@@ -70,6 +74,7 @@ export function EventTriggerReceiverCard({ receiver, onChanged, collapsedRateCap
   const [capsOpen, setCapsOpen] = useState(false);
   const meta = describeReceiver(receiver);
   const warnings = receiverWarningLines(receiver);
+  const exposure = unexposedPortWarning(receiver?.configured?.port);
   return (
     <Card role="region" aria-label="Event receiver" data-testid="event-trigger-receiver" data-receiver-state={meta.pillLabel}
       sx={{ p: 2, bgcolor: m3.scLowest, boxShadow: "none", border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px` }}>
@@ -88,6 +93,9 @@ export function EventTriggerReceiverCard({ receiver, onChanged, collapsedRateCap
         {warnings.map((line) => (
           <Typography key={line} sx={{ ...TYPE.label, color: m3.onSurface }} data-testid="receiver-warning">{`Warning: ${line}`}</Typography>
         ))}
+        {exposure ? (
+          <Typography sx={{ ...TYPE.label, color: m3.onSurface }} data-testid="receiver-port-exposure">{`Warning: ${exposure}`}</Typography>
+        ) : null}
         {receiver ? (
           <Stack direction="row" spacing={3} flexWrap="wrap" useFlexGap>
             <Box data-testid="receiver-configured">

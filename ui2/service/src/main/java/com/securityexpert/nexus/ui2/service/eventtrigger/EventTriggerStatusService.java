@@ -356,7 +356,8 @@ public final class EventTriggerStatusService {
                 withLookbackNote(
                         EventSourceLiveness.windowNote(status, now, windows.windows(), windows.settingUnreadable()), liveness, lookback,
                         status.outcomeWindow()),
-                status.outcomeWindow());
+                status.outcomeWindow(),
+                status.lastReceivedAt());
     }
 
     /**

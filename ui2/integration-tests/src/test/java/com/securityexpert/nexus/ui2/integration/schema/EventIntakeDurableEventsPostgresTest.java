@@ -35,9 +35,9 @@ import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogInt
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.DurableDirectSyslogIntakeSink;
 import com.securityexpert.nexus.ui2.service.eventintake.receiver.EventIntakeRetention;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.SourceVendor;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 
 /**
@@ -174,7 +174,7 @@ class EventIntakeDurableEventsPostgresTest {
                 var sink = new DurableDirectSyslogIntakeSink(e.store(), settings);
                 Instant at = T0.plusSeconds(i++);
                 assertEquals(IntakeSink.RecordResult.RECORDED, sink.record(new DirectSyslogIntakeRecord(
-                        SRC_A, Vendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.SUCCEEDED,
+                        SRC_A, SourceVendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.SUCCEEDED,
                         "hmac-sha256:" + String.format("%064x", i), at)));
             }
             try (var db = e.fixture().migrateConnection()) {
@@ -190,7 +190,7 @@ class EventIntakeDurableEventsPostgresTest {
             // The switch ON through the sink: the same sink code path debounces.
             var on = new DurableDirectSyslogIntakeSink(e.store(),
                     () -> new SettingsSnapshot(true, Map.of("CHECK_POINT", true), Map.of(SRC_B, true)));
-            on.record(new DirectSyslogIntakeRecord(SRC_B, Vendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.SUCCEEDED, null, T0));
+            on.record(new DirectSyslogIntakeRecord(SRC_B, SourceVendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.SUCCEEDED, null, T0));
             assertTrue(e.store().summaries(T0).get(SRC_B).scope().dirty());
         }
     }

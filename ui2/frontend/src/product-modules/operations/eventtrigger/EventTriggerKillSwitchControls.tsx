@@ -10,7 +10,10 @@ import { m3 } from "../../../theme/m3Theme";
 import { RADIUS, TYPE } from "../../../theme/tokens";
 import { EventTriggerWriteDialog } from "./EventTriggerWriteDialog";
 import { M3Button } from "../../../ui-kit/M3Widgets";
-import { eventTriggerVendorKey, eventTriggerVendorLabel, safeUnitDisplayName, type EventTriggerKillSwitchSummary } from "./eventTriggerModel";
+import {
+  RECORD_ONLY_SOURCE_VENDORS, eventSourceVendorLabel, eventTriggerVendorKey, eventTriggerVendorLabel, safeUnitDisplayName,
+  type EventTriggerKillSwitchSummary,
+} from "./eventTriggerModel";
 
 export const KILL_SWITCH_OFF_WORDING = "Off: nothing can start an event-triggered collection; policy is collected by the schedule only";
 export const KILL_SWITCH_ON_WORDING = "On: an event may start a read-only policy collection, subject to the vendor and source switches.";
@@ -86,9 +89,12 @@ function HaltSection({ killSwitch, sources, sourcesMore, onHalt }: {
 }) {
   const haltedVendorKeys = new Set(killSwitch.haltedVendors.map(eventTriggerVendorKey));
   const haltedSourceRefs = new Set(killSwitch.haltedSources);
-  const vendors = [...new Set(sources.map((s) => eventTriggerVendorKey(s.vendor)).filter((v) => v !== ""))].filter((v) => !haltedVendorKeys.has(v));
+  const sourceVendors = [...new Set(sources.map((s) => eventTriggerVendorKey(s.vendor)).filter((v) => v !== ""))];
+  // A record-only vendor has no vendor switch, so it is never listed as "on".
+  const recordOnly = sourceVendors.filter((v) => RECORD_ONLY_SOURCE_VENDORS.includes(v));
+  const vendors = sourceVendors.filter((v) => !RECORD_ONLY_SOURCE_VENDORS.includes(v) && !haltedVendorKeys.has(v));
   const refs = [...new Set(sources.map((s) => s.sourceRef))].filter((r) => r.trim() !== "" && !haltedSourceRefs.has(r));
-  if (vendors.length === 0 && refs.length === 0) return null;
+  if (vendors.length === 0 && refs.length === 0 && recordOnly.length === 0) return null;
   const shownVendors = vendors.slice(0, HALT_ROWS_CAP);
   const shownRefs = refs.slice(0, HALT_ROWS_CAP);
   const listsCapped = (killSwitch.haltedVendorsMore ?? 0) > 0 || (killSwitch.haltedSourcesMore ?? 0) > 0;
@@ -98,6 +104,11 @@ function HaltSection({ killSwitch, sources, sourcesMore, onHalt }: {
       <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
         {`${vendors.length} vendors and ${refs.length} sources are on, counted from the ${sources.length} enrolled event sources listed on this screen. A halt stops events of that vendor or source from starting a collection; scheduled collection continues.`}
       </Typography>
+      {recordOnly.length > 0 ? (
+        <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="kill-switch-record-only-vendors">
+          {`No trigger exists for ${recordOnly.map(eventSourceVendorLabel).join(", ")}: their events are recorded and start no collection, whatever a source switch says.`}
+        </Typography>
+      ) : null}
       {listsCapped ? (
         <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
           The halted lists above are capped by the server, so a row below may already be halted.

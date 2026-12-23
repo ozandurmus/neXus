@@ -26,7 +26,6 @@ import com.securityexpert.nexus.ui2.service.eventintake.syslog.EventDedupeKeyHas
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventAllowlistParser;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.WireSpeedShedder;
 
@@ -73,7 +72,7 @@ class DurableDirectSyslogIntakeSinkTest {
     }
 
     private static DirectSyslogIntakeRecord record() {
-        return new DirectSyslogIntakeRecord(SOURCE, Vendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.SUCCEEDED, KEY, T0);
+        return new DirectSyslogIntakeRecord(SOURCE, SourceVendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.SUCCEEDED, KEY, T0);
     }
 
     private static Supplier<SettingsSnapshot> allOn() {
@@ -90,6 +89,22 @@ class DurableDirectSyslogIntakeSinkTest {
         var event = store.events.get(0);
         assertEquals(new EventIntakeEventStore.EventRecord(SOURCE, "CHECK_POINT", "POLICY_INSTALLED", "SUCCEEDED", KEY, T0), event);
         assertEquals(List.of(KillSwitchState.ALL_OPEN, KillSwitchState.ALL_OPEN), store.switches);
+    }
+
+    @Test
+    void aVendorWithoutATriggerIsRecordedWithTheSwitchClosedEvenWhenEveryRowIsOn() {
+        FakeStore store = new FakeStore();
+        for (SourceVendor vendor : SourceVendor.values()) {
+            if (vendor == SourceVendor.CHECK_POINT) {
+                continue;
+            }
+            Supplier<SettingsSnapshot> on = () -> new SettingsSnapshot(true, Map.of(vendor.name(), true), Map.of(SOURCE, true));
+            new DurableDirectSyslogIntakeSink(store, on).record(new DirectSyslogIntakeRecord(
+                    SOURCE, vendor, EventClass.CONFIG_COMMITTED, EventOutcome.SUCCEEDED, KEY, T0));
+            assertEquals(vendor.name(), store.events.get(store.events.size() - 1).vendor());
+        }
+        assertEquals(5, store.switches.size());
+        assertTrue(store.switches.stream().noneMatch(KillSwitchState::isOpen));
     }
 
     @Test
@@ -121,7 +136,7 @@ class DurableDirectSyslogIntakeSinkTest {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         byte[] hmacKey = new byte[EventDedupeKeyHasher.REQUIRED_KEY_LENGTH_BYTES];
         new SecureRandom().nextBytes(hmacKey);
-        var source = new EnrolledSyslogSource(SOURCE, Vendor.CHECK_POINT, sender, null);
+        var source = new EnrolledSyslogSource(SOURCE, SourceVendor.CHECK_POINT, sender, null);
         var receiver = new DirectSyslogReceiver(clock,
                 address -> address.equals(sender) ? Optional.of(source) : Optional.empty(),
                 new SyslogEventAllowlistParser(), new EventDedupeKeyHasher(hmacKey),

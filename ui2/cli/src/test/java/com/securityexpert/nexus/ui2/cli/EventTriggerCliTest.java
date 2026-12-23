@@ -72,6 +72,9 @@ class EventTriggerCliTest {
             assertEquals("{\"level\":\"GLOBAL\",\"key\":\"GLOBAL\",\"enabled\":true,\"reason\":\"pilot starts\"}", bodies.get(6));
             assertEquals("{\"level\":\"EVENT_SOURCE\",\"key\":\"cp-src-1\",\"enabled\":false,\"reason\":\"source paused\"}", bodies.get(7));
             assertFalse(captured.toString(StandardCharsets.UTF_8).contains(ADDRESS), "the address is never printed back");
+
+            assertEquals(0, cli.run(new String[] {"event-trigger-source-add", "pan-src-1", "192.0.2.30", "vendor=PALO_ALTO", "reason=pilot", "firewall"}));
+            assertEquals("{\"sourceId\":\"pan-src-1\",\"sourceAddress\":\"192.0.2.30\",\"vendor\":\"PALO_ALTO\",\"domainLabel\":null,\"reason\":\"pilot firewall\"}", bodies.get(8));
         } finally {
             System.setOut(original);
             server.stop(0);

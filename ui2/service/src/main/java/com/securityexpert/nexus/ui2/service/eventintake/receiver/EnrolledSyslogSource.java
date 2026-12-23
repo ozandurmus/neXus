@@ -1,7 +1,5 @@
 package com.securityexpert.nexus.ui2.service.eventintake.receiver;
 
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
-
 import java.net.InetAddress;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -10,12 +8,12 @@ import java.util.regex.Pattern;
  * One source enrolled by a {@code security_admin} for the direct syslog feed
  * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md} section 2, control 1).
  *
- * <p>The source id is opaque (never an address). Only {@link Vendor#CHECK_POINT} may be enrolled for
- * this feed. The source address is the only join key with the wire; it and the optional domain
+ * <p>The source id is opaque (never an address). The {@link SourceVendor} says what the sender is
+ * ({@code PO_DECISION_RECORD_2026_12_23_SYSLOG_FEED_FOUR_VENDORS.md}). The source address is the only join key with the wire; it and the optional domain
  * label are masked for {@code aiview} ({@link DirectSyslogSourceView}) and never appear in
  * {@link #toString()}.</p>
  */
-public record EnrolledSyslogSource(String sourceId, Vendor vendor, InetAddress sourceAddress, String domainLabel) {
+public record EnrolledSyslogSource(String sourceId, SourceVendor vendor, InetAddress sourceAddress, String domainLabel) {
 
     public static final int MAX_DOMAIN_LABEL_LENGTH = 128;
 
@@ -27,9 +25,7 @@ public record EnrolledSyslogSource(String sourceId, Vendor vendor, InetAddress s
         if (sourceId == null || !SOURCE_ID.matcher(sourceId).matches() || IPV4_LITERAL.matcher(sourceId).matches()) {
             throw new IllegalArgumentException("sourceId must be an opaque id, never an address");
         }
-        if (vendor != Vendor.CHECK_POINT) {
-            throw new IllegalArgumentException("only CHECK_POINT sources are enrolled for the direct syslog feed");
-        }
+        Objects.requireNonNull(vendor, "vendor");
         Objects.requireNonNull(sourceAddress, "sourceAddress");
         if (sourceAddress.isAnyLocalAddress() || sourceAddress.isMulticastAddress()) {
             throw new IllegalArgumentException("sourceAddress must be one unicast sender address");

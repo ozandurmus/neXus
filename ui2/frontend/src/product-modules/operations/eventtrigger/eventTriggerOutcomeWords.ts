@@ -7,7 +7,7 @@ import type { EventTriggerStatusOutcomeWindow } from "../../../modules/platform-
  * a predicate that reads after "most were", so it names what happened to the frame.
  */
 export const OUTCOME_WORD_SENTENCES: Readonly<Record<string, string>> = {
-  ACCEPTED: "recorded as a policy-install event",
+  ACCEPTED: "recorded as a policy or configuration change event",
   DUPLICATE: "duplicates: seen before in the last 24 hours and recorded once",
   OVERSIZE: "over the 8192-byte frame cap",
   UNKNOWN_SOURCE: "from a sender that is not enrolled",
@@ -18,9 +18,9 @@ export const OUTCOME_WORD_SENTENCES: Readonly<Record<string, string>> = {
   CONNECTION_LIMIT: "refused by the connection limit",
   FRAMING_ERROR: "cut by broken TCP framing",
   UNPARSABLE: "not readable as a syslog line",
-  NOT_ALLOWLISTED: "an operation the pilot does not accept (only the allowlisted policy-install operations are accepted)",
+  NOT_ALLOWLISTED: "not an accepted policy or configuration change message (traffic, threat and other logs are dropped)",
   NOT_EVALUABLE: "an accepted operation whose event could not be evaluated",
-  VENDOR_MISMATCH: "not from a Check Point exporter",
+  VENDOR_MISMATCH: "of another vendor or source kind than the one enrolled",
   RECORD_FAILED: "refused by the store when the event was recorded",
 };
 

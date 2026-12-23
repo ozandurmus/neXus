@@ -2,7 +2,6 @@ package com.securityexpert.nexus.ui2.service.eventintake.receiver;
 
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 
 import java.time.Instant;
 import java.util.Objects;
@@ -19,7 +18,7 @@ import java.util.Objects;
  */
 public record DirectSyslogIntakeRecord(
         String sourceId,
-        Vendor vendor,
+        SourceVendor vendor,
         EventClass eventClass,
         EventOutcome eventOutcome,
         String dedupeKey,

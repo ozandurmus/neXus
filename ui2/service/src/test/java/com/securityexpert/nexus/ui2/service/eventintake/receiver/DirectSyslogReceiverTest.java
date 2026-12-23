@@ -8,7 +8,6 @@ import com.securityexpert.nexus.ui2.service.eventintake.syslog.EventDedupeKeyHas
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventAllowlistParser;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventClass;
 import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.EventOutcome;
-import com.securityexpert.nexus.ui2.service.eventintake.syslog.SyslogEventParseResult.Vendor;
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.WireSpeedShedder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,7 +55,7 @@ class DirectSyslogReceiverTest {
     void setUp() throws UnknownHostException {
         enrolledAddress = InetAddress.getByAddress(new byte[] {(byte) 192, 0, 2, 10});
         unknownAddress = InetAddress.getByAddress(new byte[] {(byte) 198, 51, 100, 7});
-        source = new EnrolledSyslogSource("cp-src-alpha", Vendor.CHECK_POINT, enrolledAddress, "DOMAIN-TANGO-04");
+        source = new EnrolledSyslogSource("cp-src-alpha", SourceVendor.CHECK_POINT, enrolledAddress, "DOMAIN-TANGO-04");
         receiver = receiver(WireSpeedShedder.Config.defaults(), intake -> {
             recorded.add(intake);
             return IntakeSink.RecordResult.RECORDED;
@@ -100,7 +99,7 @@ class DirectSyslogReceiverTest {
         assertEquals(1, recorded.size());
         DirectSyslogIntakeRecord intake = recorded.get(0);
         assertEquals("cp-src-alpha", intake.sourceId());
-        assertEquals(Vendor.CHECK_POINT, intake.vendor());
+        assertEquals(SourceVendor.CHECK_POINT, intake.vendor());
         assertNotNull(intake.eventClass());
         assertTrue(intake.dedupeKey().startsWith("hmac-sha256:"));
         assertEquals(T0, intake.receivedAt());
@@ -429,7 +428,7 @@ class DirectSyslogReceiverTest {
                 source, receiver.countersFor("cp-src-alpha"), clock.instant(), true, label -> "DOM-ROMEO-01");
         assertEquals(EventPipelineLivenessState.DEGRADED, view.liveness());
 
-        EnrolledSyslogSource other = new EnrolledSyslogSource("cp-src-bravo", Vendor.CHECK_POINT, unknownAddress, null);
+        EnrolledSyslogSource other = new EnrolledSyslogSource("cp-src-bravo", SourceVendor.CHECK_POINT, unknownAddress, null);
         DirectSyslogSourceView silent = DirectSyslogSourceView.of(
                 other, receiver.countersFor("cp-src-bravo"), clock.instant(), true, label -> "x");
         assertNull(silent.lastAcceptedAt());
@@ -439,20 +438,20 @@ class DirectSyslogReceiverTest {
     }
 
     @Test
-    void enrollmentRefusesAddressShapedIdsAndOtherVendors() {
+    void enrollmentRefusesAddressShapedIdsAndAMissingVendor() {
         assertThrows(IllegalArgumentException.class,
-                () -> new EnrolledSyslogSource("192.0.2.10", Vendor.CHECK_POINT, enrolledAddress, null));
+                () -> new EnrolledSyslogSource("192.0.2.10", SourceVendor.CHECK_POINT, enrolledAddress, null));
+        assertThrows(NullPointerException.class,
+                () -> new EnrolledSyslogSource("pan-src", null, enrolledAddress, null));
         assertThrows(IllegalArgumentException.class,
-                () -> new EnrolledSyslogSource("pan-src", Vendor.PALO_ALTO, enrolledAddress, null));
-        assertThrows(IllegalArgumentException.class,
-                () -> new EnrolledSyslogSource("cp-src", Vendor.CHECK_POINT, enrolledAddress, "x".repeat(129)));
-        assertNull(new EnrolledSyslogSource("cp-src", Vendor.CHECK_POINT, enrolledAddress, "  ").domainLabel());
+                () -> new EnrolledSyslogSource("cp-src", SourceVendor.CHECK_POINT, enrolledAddress, "x".repeat(129)));
+        assertNull(new EnrolledSyslogSource("cp-src", SourceVendor.CHECK_POINT, enrolledAddress, "  ").domainLabel());
     }
 
     @Test
     void recordRefusesAnUnkeyedDedupeValue() {
         assertThrows(IllegalArgumentException.class, () -> new DirectSyslogIntakeRecord(
-                "cp-src-alpha", Vendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.UNKNOWN, "s-1", T0));
+                "cp-src-alpha", SourceVendor.CHECK_POINT, EventClass.POLICY_INSTALLED, EventOutcome.UNKNOWN, "s-1", T0));
     }
 
     /** A settable clock for the shedder's token buckets and the dedupe window. */

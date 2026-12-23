@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The {@code event_intake_listener_setting} and {@code event_intake_source} rows (V330): the stored listener setting of the
- * direct Check Point syslog receiver and the senders enrolled for it (PO 2026-12-02 sections 2 and 2.1). Every write is one
+ * The {@code event_intake_listener_setting} and {@code event_intake_source} rows (V330, vendors widened by V419): the stored
+ * listener setting of the direct syslog receiver and the senders enrolled for it (PO 2026-12-02 sections 2 and 2.1). Every write is one
  * audited transaction (the audit trigger records the actor; the reason, the sender address and the domain label are tier-2
  * redacted). The authorisation of the caller, the value rules and the reason's length are the service's decisions; the table
  * CHECKs and keys are the backstop.
@@ -65,7 +65,7 @@ public interface EventIntakeReceiverStore {
      *
      * @throws DuplicateSourceException when the id or the address is already enrolled
      */
-    SourceRow addSource(String actorFingerprint, String sourceId, String sourceAddress, String domainLabel, String reason);
+    SourceRow addSource(String actorFingerprint, String sourceId, String vendor, String sourceAddress, String domainLabel, String reason);
 
     /**
      * Removes one source (the removal reason is written to the row first, so the audit log carries it). Returns false when no

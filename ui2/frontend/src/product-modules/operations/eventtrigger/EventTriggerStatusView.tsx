@@ -32,7 +32,7 @@ import { describeEventsStored, describeScope, NOT_REPORTED } from "./eventTrigge
 import {
   describeCounts,
   describeLiveness,
-  eventTriggerVendorLabel,
+  eventSourceVendorLabel,
   safeUnitDisplayName,
   type EventTriggerKillSwitchSummary,
   type EventTriggerProjection,
@@ -155,6 +155,14 @@ function OutcomeWindowCell({ outcomes, fallbackDays, now }: {
   );
 }
 
+/** An older server sends no key; a source with no counters is not measured; neither is ever shown as "none". */
+function LastReceivedCell({ row, now }: { readonly row: EventTriggerStatusSourceRow; readonly now?: Date }) {
+  if (row.lastReceivedAt) return <Timestamp at={row.lastReceivedAt} now={now} />;
+  const word = row.lastReceivedAt === undefined ? NOT_REPORTED
+    : row.countsSinceStart == null ? "not measured" : "none since the pod started";
+  return <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{word}</Typography>;
+}
+
 function EventsStoredCell({ value }: { readonly value: unknown }) {
   const word = describeEventsStored(value);
   return (
@@ -216,7 +224,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
           <Box sx={{ flex: 1 }}>
             <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>Event sources ({data.sources.length} shown)</Typography>
             <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
-              Pipeline liveness of each enrolled event source, with the age of its newest policy-install event and heartbeat.
+              Pipeline liveness of each enrolled event source, with the age of the newest frame received from it, of its newest recorded event and of its heartbeat.
             </Typography>
           </Box>
           {enrollButton}
@@ -229,6 +237,12 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Source</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Transport</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Pipeline liveness</TableCell>
+                <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>
+                  Last received
+                  <Typography component="span" sx={{ ...TYPE.label, display: "block", textTransform: "none", color: m3.onSurfaceVar }}>
+                    any frame, since the pod started
+                  </Typography>
+                </TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Last event</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Last heartbeat</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Domain label</TableCell>
@@ -261,7 +275,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                   <TableRow key={`${row.sourceRef}:${index}`} data-testid={`event-trigger-source-${index}`}>
                     <TableCell>
                       <Typography sx={{ ...TYPE.mono, fontWeight: 600, color: m3.onSurface }}>{safeUnitDisplayName(row.sourceRef)}</Typography>
-                      <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{eventTriggerVendorLabel(row.vendor)}</Typography>
+                      <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{eventSourceVendorLabel(row.vendor)}</Typography>
                     </TableCell>
                     <TableCell data-testid="source-transport"><Typography sx={{ ...TYPE.label, color: m3.onSurface }}>{row.transport || "UNKNOWN"}</Typography></TableCell>
                     <TableCell data-liveness-state={liveness.state}>
@@ -272,6 +286,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                           ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 320 }} data-testid="source-liveness-window">{row.livenessWindowNote}</Typography> : null}
                       </Stack>
                     </TableCell>
+                    <TableCell data-testid="source-last-received"><LastReceivedCell row={row} now={now} /></TableCell>
                     <TableCell><Timestamp at={row.lastEventAt} now={now} /></TableCell>
                     <TableCell>
                       {row.livenessState === "PASSIVE_NO_HEARTBEAT"

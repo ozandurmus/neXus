@@ -39,14 +39,14 @@ final class InMemoryEventIntakeReceiverStore implements EventIntakeReceiverStore
     }
 
     @Override
-    public SourceRow addSource(String actor, String sourceId, String address, String domainLabel, String reason) {
+    public SourceRow addSource(String actor, String sourceId, String vendor, String address, String domainLabel, String reason) {
         if (writeFailure != null) throw writeFailure;
         calls.add(String.join("|", SOURCE_ADD_ACTION, actor, sourceId, reason));
         for (SourceRow row : sources) {
             if (row.sourceId().equals(sourceId)) throw new DuplicateSourceException(DuplicateSourceException.Kind.SOURCE_ID);
             if (row.sourceAddress().equals(address)) throw new DuplicateSourceException(DuplicateSourceException.Kind.SOURCE_ADDRESS);
         }
-        SourceRow row = new SourceRow(sourceId, "CHECK_POINT", address, domainLabel, actor, AT);
+        SourceRow row = new SourceRow(sourceId, vendor, address, domainLabel, actor, AT);
         sources.add(row);
         return row;
     }

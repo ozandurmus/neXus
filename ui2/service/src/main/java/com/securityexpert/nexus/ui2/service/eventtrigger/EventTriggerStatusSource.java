@@ -102,6 +102,8 @@ public interface EventTriggerStatusSource {
      *                           derivation reads {@code transport} and never this word
      * @param outcomeWindow      what the stored hourly counters of the DEGRADED lookback say per closed outcome word; {@code null} =
      *                           not measured (no counter store wired, or it could not be read), which is UNKNOWN and never zeros
+     * @param lastReceivedAt     newest frame received from this source whatever its outcome, since this pod started (in memory);
+     *                           {@code null} = none since then, or not measured
      */
     record SourceStatus(
             String sourceId,
@@ -118,12 +120,35 @@ public interface EventTriggerStatusSource {
             Map<String, Long> countsSinceStart,
             DurableEvidence durable,
             String transportWord,
-            OutcomeWindow outcomeWindow) {
+            OutcomeWindow outcomeWindow,
+            Instant lastReceivedAt) {
 
         public SourceStatus {
             Objects.requireNonNull(sourceId, "sourceId");
             Objects.requireNonNull(exporterHealth, "exporterHealth");
             countsSinceStart = countsSinceStart == null ? null : Map.copyOf(countsSinceStart);
+        }
+
+        /** A source with no received-frame time (not measured). */
+        public SourceStatus(
+                String sourceId,
+                String vendor,
+                Transport transport,
+                Integer openSessions,
+                Instant noSessionSince,
+                boolean heartbeatConfigured,
+                Instant lastHeartbeatAt,
+                ExporterHealth exporterHealth,
+                Boolean degradedLast7d,
+                Instant lastEventAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart,
+                DurableEvidence durable,
+                String transportWord,
+                OutcomeWindow outcomeWindow) {
+            this(sourceId, vendor, transport, openSessions, noSessionSince, heartbeatConfigured, lastHeartbeatAt,
+                    exporterHealth, degradedLast7d, lastEventAt, domainLabel, countsSinceStart, durable, transportWord,
+                    outcomeWindow, null);
         }
 
         /** A source with no outcome window (not measured). */

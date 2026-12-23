@@ -60,8 +60,10 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
     }
 
     @Override
-    public SourceRow addSource(String actorFingerprint, String sourceId, String sourceAddress, String domainLabel, String reason) {
+    public SourceRow addSource(String actorFingerprint, String sourceId, String vendor, String sourceAddress, String domainLabel,
+            String reason) {
         Objects.requireNonNull(sourceId, "sourceId");
+        Objects.requireNonNull(vendor, "vendor");
         Objects.requireNonNull(sourceAddress, "sourceAddress");
         Objects.requireNonNull(reason, "reason");
         try {
@@ -74,8 +76,8 @@ public final class JooqEventIntakeReceiverRepository implements EventIntakeRecei
                 }
                 SourceRow created = source(dsl.fetchOne(
                         "insert into event_intake_source (source_id, vendor, source_address, domain_label, reason, created_by, created_at) "
-                                + "values ({0}, 'CHECK_POINT', {1}::inet, {2}, {3}, {4}, now()) returning " + SOURCE_COLUMNS,
-                        sourceId, sourceAddress, domainLabel, reason, actorFingerprint));
+                                + "values ({0}, {1}, {2}::inet, {3}, {4}, {5}, now()) returning " + SOURCE_COLUMNS,
+                        sourceId, vendor, sourceAddress, domainLabel, reason, actorFingerprint));
                 // An enrollment always starts OFF (PO record 2026-12-02 control 8): a row left behind by an earlier enrollment of
                 // the same id is turned OFF too, so a re-enrolled source never resumes a previous ON state. Nothing here sets ON.
                 dsl.execute("insert into event_trigger_settings (level, setting_key, enabled, reason, updated_by, updated_at) "

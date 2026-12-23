@@ -89,6 +89,18 @@ spec:
             # entry exposes it; the scrape server is a separate process-internal server, not the main API.
             - name: metrics
               containerPort: 9404
+            # Direct syslog intake (PO record 2026-12-02 section 2.1): plain UDP and TCP on 5514. A host port, not a Service:
+            # the node forwards to this pod without rewriting the sender's address, which the enrolled-source allowlist
+            # compares (not proven until a real datagram arrives). Nothing listens until a security_admin sets the receiver
+            # to port 5514. OpenShift restricted-v2 refuses host ports: that platform needs another exposure first.
+            - name: syslog-udp
+              containerPort: 5514
+              hostPort: 5514
+              protocol: UDP
+            - name: syslog-tcp
+              containerPort: 5514
+              hostPort: 5514
+              protocol: TCP
           env:
             - name: UI2_METRICS_ENABLED
               value: "false"

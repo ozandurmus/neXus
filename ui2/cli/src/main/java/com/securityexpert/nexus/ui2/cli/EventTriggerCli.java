@@ -10,7 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * CLI parity for the event trigger's direct Check Point syslog receiver ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md}
+ * CLI parity for the event trigger's direct syslog receiver ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md}
  * sections 2 and 2.1): each command is the same HTTP call the Operations &gt; Event trigger screen makes, with the stored session
  * cookie and CSRF token. The server owns every check (role, closed values, the reason's length, duplicates); the CLI only
  * shapes the request and prints the server's answer. The answer never carries the address of an enrolled source (the
@@ -26,7 +26,8 @@ final class EventTriggerCli {
     private static final String BASE = "/api/v2/event-trigger";
     private static final Pattern PORT = Pattern.compile("[0-9]{1,5}");
     private static final String RECEIVER_USAGE = "event-trigger-receiver transport=UDP|TCP|NONE [port=N] reason=<text>";
-    private static final String ADD_USAGE = "event-trigger-source-add <sourceId> <address> [domain=<label>] reason=<text>";
+    private static final String ADD_USAGE = "event-trigger-source-add <sourceId> <address> "
+            + "[vendor=CHECK_POINT|PALO_ALTO|PANORAMA|FORTIGATE|FORTIMANAGER|CISCO_ASA] [domain=<label>] reason=<text>";
     private static final String REMOVE_USAGE = "event-trigger-source-remove <sourceId> reason=<text>";
     private static final Pattern WHOLE_NUMBER = Pattern.compile("[0-9]{1,9}");
     private static final String[] LIMIT_KEYS = {"per_source_rate_per_sec", "per_source_burst", "global_rate_per_sec", "global_burst"};
@@ -49,14 +50,14 @@ final class EventTriggerCli {
 
     static void printUsage() {
         System.out.println("  event-trigger-status                           Operations > Event trigger: kill switch, the direct syslog receiver (setting, listening, problem), enrolled sources (last event, counts since pod start, and outcomeWindow: the stored hourly counts per outcome word of the whole DEGRADED lookback, null = not measured), unenrolled and refused traffic counts, events per submit-decision outcome in the last 24 hours (decisionOutcomes; counts only)");
-        System.out.println("  event-trigger-receiver transport=UDP|TCP|NONE [port=N] reason=<text>   security_admin: the direct Check Point syslog listener (NONE = not listening; applies at once; audited)");
+        System.out.println("  event-trigger-receiver transport=UDP|TCP|NONE [port=N] reason=<text>   security_admin: the direct syslog listener (NONE = not listening; applies at once; audited; the cluster exposes UDP and TCP 5514)");
         System.out.println("  event-trigger-limits                           Operations > Event trigger: the receiver's rate caps (per-source and global rate per second and burst): stored, in force, ceilings");
         System.out.println("  event-trigger-limits-set [per_source_rate_per_sec=N] [per_source_burst=N] [global_rate_per_sec=N] [global_burst=N] reason=<text>   security_admin: tighten the receiver's rate caps (never above the shipped values; applies at once; audited)");
         System.out.println("  event-trigger-limits-set default reason=<text>   security_admin: write the shipped values (the ceilings) back (audited)");
         System.out.println("  event-trigger-timing                           Operations > Event trigger: the timing of event-triggered collection (backup blackout and pre-window guard in minutes, debounce, cooldown, hourly caps): value in force, shipped value, bounds, source");
         System.out.println("  event-trigger-timing-set [blackout_start_minute=N] [blackout_end_minute=N] [guard_start_minute=N] [quiet_debounce_seconds=N] [max_debounce_wait_seconds=N] [unit_cooldown_seconds=N] [unit_hourly_cap=N] [fleet_hourly_cap=N] reason=<text>   security_admin: make the timing stricter (never looser than the shipped values: TIMING_LOOSENING_NEEDS_PO; applies within a minute; audited)");
         System.out.println("  event-trigger-timing-set default reason=<text>   security_admin: write the shipped timing values back (audited)");
-        System.out.println("  event-trigger-source-add <sourceId> <address> [domain=<label>] reason=<text>   security_admin: enroll a Check Point sender by its exact address (audited; its kill-switch row starts OFF)");
+        System.out.println("  event-trigger-source-add <sourceId> <address> [vendor=CHECK_POINT|PALO_ALTO|PANORAMA|FORTIGATE|FORTIMANAGER|CISCO_ASA] [domain=<label>] reason=<text>   security_admin: enroll a sender by its exact address (vendor defaults to CHECK_POINT; audited; its kill-switch row starts OFF)");
         System.out.println("  event-trigger-source-remove <sourceId> reason=<text>   security_admin: remove an enrolled source (audited)");
         System.out.println("  event-trigger-kill-switch <GLOBAL|VENDOR|EVENT_SOURCE> <key> <on|off> reason=<text>   security_admin: switch one level of the event-trigger kill switch (audited)");
     }
@@ -150,10 +151,11 @@ final class EventTriggerCli {
 
     private int sourceAdd(String[] args) throws IOException, InterruptedException {
         if (args.length < 4) throw new IllegalArgumentException("usage: " + ADD_USAGE);
-        Map<String, String> options = options(args, 3, ADD_USAGE, "domain");
+        Map<String, String> options = options(args, 3, ADD_USAGE, "vendor", "domain");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sourceId", NexusSessionCli.opaque(args[1]));
         body.put("sourceAddress", args[2]);
+        if (options.get("vendor") != null) body.put("vendor", options.get("vendor"));
         body.put("domainLabel", options.get("domain"));
         body.put("reason", options.get("reason"));
         return NexusSessionCli.print(cli.call("POST", BASE + "/sources", NexusSessionCli.json(body)));

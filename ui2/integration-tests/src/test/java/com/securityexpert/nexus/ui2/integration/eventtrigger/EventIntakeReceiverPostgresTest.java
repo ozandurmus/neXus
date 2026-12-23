@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.Optional;
 
 import org.jooq.SQLDialect;
@@ -17,9 +18,13 @@ import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.EventRecord;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.TriggerOutcome;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeReceiverStore.DuplicateSourceException;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeEventRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeReceiverRepository;
 import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSettingsRepository;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.KillSwitchState;
 
 /**
  * The receiver's stored listener setting and enrolled sources (V330) on PostgreSQL: the table CHECKs, the uniqueness, the
@@ -104,7 +109,8 @@ class EventIntakeReceiverPostgresTest {
                 assertFalse(accepted(st, SOURCE_INSERT + "('has space', 'CHECK_POINT', '192.0.2.20', NULL, 'fixture: bad id', 'f')"));
                 assertFalse(accepted(st, SOURCE_INSERT + "('', 'CHECK_POINT', '192.0.2.20', NULL, 'fixture: empty id', 'f')"));
                 assertFalse(accepted(st, SOURCE_INSERT + "('" + "x".repeat(129) + "', 'CHECK_POINT', '192.0.2.20', NULL, 'fixture: long id', 'f')"));
-                assertFalse(accepted(st, SOURCE_INSERT + "('cp-src-1', 'PALO_ALTO', '192.0.2.20', NULL, 'fixture: other vendor', 'f')"));
+                assertFalse(accepted(st, SOURCE_INSERT + "('cp-src-1', 'JUNOS', '192.0.2.20', NULL, 'fixture: unknown vendor', 'f')"));
+                assertFalse(accepted(st, SOURCE_INSERT + "('cp-src-1', 'RELAY', '192.0.2.20', NULL, 'fixture: not a source vendor', 'f')"));
                 assertFalse(accepted(st, SOURCE_INSERT + "('cp-src-1', 'CHECK_POINT', '192.0.2.0/24', NULL, 'fixture: a network, not a host', 'f')"));
                 assertFalse(accepted(st, SOURCE_INSERT + "('cp-src-1', 'CHECK_POINT', '2001:db8::/64', NULL, 'fixture: an IPv6 network', 'f')"));
                 assertFalse(accepted(st, SOURCE_INSERT + "('cp-src-1', 'CHECK_POINT', '192.0.2.20', '" + "d".repeat(129) + "', 'fixture: long label', 'f')"));
@@ -131,18 +137,18 @@ class EventIntakeReceiverPostgresTest {
             assertEquals(5514, udp.port());
             assertEquals("UDP", repository.readListener().orElseThrow().transport());
 
-            var created = repository.addSource(ADMIN, "cp-src-1", ADDRESS, LABEL, REASON);
+            var created = repository.addSource(ADMIN, "cp-src-1", "CHECK_POINT", ADDRESS, LABEL, REASON);
             assertEquals(ADDRESS, created.sourceAddress(), "the stored host address reads back without a prefix length");
             assertEquals("CHECK_POINT", created.vendor());
             assertEquals(LABEL, created.domainLabel());
             assertEquals(ADMIN, created.createdBy());
-            assertEquals("2001:db8::10", repository.addSource(ADMIN, "cp-src-6", "2001:db8::10", null, REASON).sourceAddress());
+            assertEquals("2001:db8::10", repository.addSource(ADMIN, "cp-src-6", "CHECK_POINT", "2001:db8::10", null, REASON).sourceAddress());
             assertEquals(2, repository.readSources().size());
 
             assertEquals(DuplicateSourceException.Kind.SOURCE_ID,
-                    assertThrows(DuplicateSourceException.class, () -> repository.addSource(ADMIN, "cp-src-1", "192.0.2.50", null, REASON)).kind());
+                    assertThrows(DuplicateSourceException.class, () -> repository.addSource(ADMIN, "cp-src-1", "CHECK_POINT", "192.0.2.50", null, REASON)).kind());
             assertEquals(DuplicateSourceException.Kind.SOURCE_ADDRESS,
-                    assertThrows(DuplicateSourceException.class, () -> repository.addSource(ADMIN, "cp-src-9", ADDRESS, null, REASON)).kind());
+                    assertThrows(DuplicateSourceException.class, () -> repository.addSource(ADMIN, "cp-src-9", "CHECK_POINT", ADDRESS, null, REASON)).kind());
             assertEquals(2, repository.readSources().size());
 
             // Enrollment created the source's kill-switch row, OFF.
@@ -164,7 +170,7 @@ class EventIntakeReceiverPostgresTest {
             assertEquals(null, switchState(fixture, "cp-src-9"), "an absent row stays absent");
 
             // Turned ON while enrolled again, the same id must still start OFF after a removal and a re-enrollment.
-            assertTrue(repository.addSource(ADMIN, "cp-src-1", ADDRESS, null, REASON).sourceId().equals("cp-src-1"),
+            assertTrue(repository.addSource(ADMIN, "cp-src-1", "CHECK_POINT", ADDRESS, null, REASON).sourceId().equals("cp-src-1"),
                     "an id can be enrolled again");
             assertEquals(Boolean.FALSE, switchState(fixture, "cp-src-1"), "a re-enrolled source starts OFF");
             assertEquals(4, switchAuditRows(fixture, "cp-src-1"));
@@ -180,8 +186,29 @@ class EventIntakeReceiverPostgresTest {
                 db.commit();
             }
             assertEquals(Boolean.TRUE, switchState(fixture, "cp-src-1"));
-            repository.addSource(ADMIN, "cp-src-1", ADDRESS, null, REASON);
+            repository.addSource(ADMIN, "cp-src-1", "CHECK_POINT", ADDRESS, null, REASON);
             assertEquals(Boolean.FALSE, switchState(fixture, "cp-src-1"), "enrollment never resumes a previous ON state");
+        }
+    }
+
+    /** V419: a source and its recorded event may carry any of the six source vendor words. */
+    @Test
+    void aSourceAndItsEventAreStoredForEveryVendorWord() throws Exception {
+        try (var fixture = Ui2PostgresFixture.createAndMigrate("event_intake_vendors")) {
+            var repository = repository(fixture);
+            var events = new JooqEventIntakeEventRepository(
+                    new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            String[] vendors = {"CHECK_POINT", "PALO_ALTO", "PANORAMA", "FORTIGATE", "FORTIMANAGER", "CISCO_ASA"};
+            for (int i = 0; i < vendors.length; i++) {
+                String sourceId = "src-" + i;
+                assertEquals(vendors[i],
+                        repository.addSource(ADMIN, sourceId, vendors[i], "192.0.2." + (20 + i), null, REASON).vendor());
+                var stored = events.record(new EventRecord(sourceId, vendors[i], "CONFIG_COMMITTED", "SUCCEEDED", null,
+                        Instant.parse("2026-12-23T08:00:00Z")), new KillSwitchState(false, false, false));
+                // Only a successful POLICY_INSTALLED can reach the scope; every other class is stored as evidence with this word.
+                assertEquals(TriggerOutcome.NOT_TRIGGERED_OUTCOME_UNKNOWN, stored.triggerOutcome(), vendors[i]);
+            }
+            assertEquals(vendors.length, repository.readSources().size());
         }
     }
 
@@ -190,7 +217,7 @@ class EventIntakeReceiverPostgresTest {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("event_intake_audit")) {
             var repository = repository(fixture);
             repository.writeListener(ADMIN, "TCP", 6514, REASON);
-            repository.addSource(ADMIN, "cp-src-1", ADDRESS, LABEL, REASON);
+            repository.addSource(ADMIN, "cp-src-1", "CHECK_POINT", ADDRESS, LABEL, REASON);
             repository.removeSource(ADMIN, "cp-src-1", "gateway retired from the pilot");
 
             try (Connection db = fixture.migrateConnection(); Statement st = db.createStatement()) {
