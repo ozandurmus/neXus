@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -17,12 +18,16 @@ class PolicyCleanupRunPrivacyTest {
 
     @Test
     void namesPrincipalsAndUnknownTextAreMaskedAndClosedValuesPass() {
-        Map<String, Object> run = Map.of("runId", "aaaaaaaa-2222-4333-8444-555555555555", "runState", "STAGE_APPROVED",
-                "createdBy", "actor-fingerprint-1", "closeReason", "owner of the zone said so", "createdAt", "2026-12-01T10:00:00.123456789Z",
-                "statement", PolicyCleanupRunService.W0_STATEMENT, "surprise", "PRIVATE-TEXT",
+        Map<String, Object> run = new LinkedHashMap<>(Map.of("runId", "aaaaaaaa-2222-4333-8444-555555555555", "runState",
+                "STAGE_APPROVED", "createdBy", "actor-fingerprint-1", "closeReason", "owner of the zone said so", "createdAt",
+                "2026-12-01T10:00:00.123456789Z", "statement", PolicyCleanupRunService.W0_STATEMENT, "surprise", "PRIVATE-TEXT",
                 "candidates", List.of(Map.of("ruleName", "PRIVATE-RULE-NAME", "number", 3, "lastModifier", "PRIVATE-PERSON",
                         "warnings", List.of("SEEN_IN_LOGS"), "logWord", "not a word")),
-                "previousObservations", Map.of("item-1", "DISABLE_OBSERVED"));
+                "previousObservations", Map.of("item-1", "DISABLE_OBSERVED")));
+        // What a page read adds.
+        run.put("preselectedCandidates", List.of(Map.of("ruleName", "PRIVATE-PRESELECTED", "number", 4)));
+        run.put("candidatesFilterScope", "NUMBER");
+        run.put("candidatesBySubKind", Map.of("EXPIRED", 2));
         @SuppressWarnings("unchecked")
         Map<String, Object> masked = (Map<String, Object>) PolicyCleanupRunPrivacy.mask(run, "cleanupRun", names);
         String all = masked.toString();
@@ -36,5 +41,7 @@ class PolicyCleanupRunPrivacyTest {
         assertEquals("reason present", masked.get("closeReason"));
         assertEquals(PolicyCleanupRunPrivacy.WITHHELD, masked.get("surprise"));
         assertTrue(all.contains("SEEN_IN_LOGS") && all.contains("DISABLE_OBSERVED"), all);
+        assertEquals("NUMBER", masked.get("candidatesFilterScope"));
+        assertEquals(Map.of("EXPIRED", 2), masked.get("candidatesBySubKind"));
     }
 }

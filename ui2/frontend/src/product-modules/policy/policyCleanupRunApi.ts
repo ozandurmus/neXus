@@ -194,6 +194,14 @@ export interface CleanupRunDetail extends CleanupRunHeader {
   readonly evidenceComplete?: boolean;
   readonly candidates?: CleanupCandidate[];
   readonly candidatesTotal?: number;
+  /** Set on a page read only. The sub-list and schedule counts are over all candidates, not over the page. */
+  readonly candidatesFiltered?: number;
+  readonly candidatesOffset?: number;
+  readonly candidatesFilterScope?: "NUMBER" | "NUMBER_AND_NAME";
+  readonly candidatesOldLastHit?: number;
+  readonly candidatesNoHit?: number;
+  readonly candidatesBySubKind?: Record<string, number>;
+  readonly preselectedCandidates?: CleanupCandidate[];
   readonly logCandidates?: CleanupLogCandidate[];
   readonly logObjects?: CleanupLogObject[];
   readonly narrowCandidates?: CleanupNarrowCandidate[];
@@ -250,6 +258,22 @@ export const listCleanupRuns = (policyId: string) => call<CleanupRunList>(runsOf
 export const startCleanupRun = (policyId: string, body: { flow: CleanupFlow; thresholdDays?: number; waitDays: number; scopeRef?: string }) =>
   call<CleanupRunAnswer>(runsOf(policyId), "POST", body);
 export const getCleanupRun = (runId: string) => call<CleanupRunAnswer>(run(runId), "GET");
+export interface CleanupPageQuery {
+  readonly offset: number;
+  readonly limit: number;
+  readonly q?: string;
+  readonly lastHit?: "old" | "none";
+  /** Asks for every pre-selected candidate too, also those on other pages. */
+  readonly preselected?: boolean;
+}
+/** The run with one page of its candidates. */
+export const getCleanupRunPage = (runId: string, { offset, limit, q, lastHit, preselected }: CleanupPageQuery) => {
+  const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (q) query.set("q", q);
+  if (lastHit) query.set("lastHit", lastHit);
+  if (preselected) query.set("preselected", "true");
+  return call<CleanupRunAnswer>(`${run(runId)}?${query}`, "GET");
+};
 export const approveCleanupStage = (runId: string, body: unknown) => call<CleanupRunAnswer>(`${run(runId)}/approve-stage`, "POST", body);
 export const generateCleanupReport = (runId: string, stage: number | "final") =>
   call<CleanupRunAnswer>(`${run(runId)}/reports`, "POST", { stage });

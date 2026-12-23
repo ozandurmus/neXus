@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
@@ -71,9 +72,19 @@ public final class PolicyCleanupRunController {
         return heavy.run(() -> respond(service.create(actor, policyId, body), request));
     }
 
+    /**
+     * With any of {@code offset}, {@code limit}, {@code q}, {@code lastHit} or {@code preselected} the candidates of the run are
+     * one page. In a masked view {@code q} matches rule numbers only.
+     */
     @GetMapping("/api/v2/policy/cleanup-runs/{runId}")
-    public ResponseEntity<?> one(@PathVariable String runId, HttpServletRequest request) {
-        return heavy.run(() -> respond(service.get(runId), request));
+    public ResponseEntity<?> one(@PathVariable String runId, @RequestParam(required = false) String offset,
+            @RequestParam(required = false) String limit, @RequestParam(required = false) String q,
+            @RequestParam(required = false) String lastHit, @RequestParam(required = false) String preselected,
+            HttpServletRequest request) {
+        PolicyCleanupRunService.Requested requested = PolicyCleanupRunService.Page.of(offset, limit, q, lastHit, preselected,
+                PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
+        if (requested.refusal() != null) return refuse(requested.refusal());
+        return heavy.run(() -> respond(service.get(runId, requested.page()), request));
     }
 
     @PostMapping("/api/v2/policy/cleanup-runs/{runId}/approve-stage")

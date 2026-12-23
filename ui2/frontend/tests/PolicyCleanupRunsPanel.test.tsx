@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { CLEANUP_ROWS_SHOWN, PolicyCleanupRunsPanel } from "../src/product-modules/policy/PolicyCleanupRunsPanel";
+import { PolicyCleanupRunsPanel } from "../src/product-modules/policy/PolicyCleanupRunsPanel";
 import { SCHEDULE_EXTENSION_NOTICE } from "../src/product-modules/policy/policyInsightActions";
+
+// A page of 100 rows takes longer to draw than the default wait on a loaded test pod.
+configure({ asyncUtilTimeout: 5000 });
 
 const RUN = "aaaaaaaa-2222-4333-8444-555555555555";
 const header = { runId: RUN, flow: "UNUSED", runState: "OPEN", thresholdDays: 90, waitDays: 7, createdAt: "2026-12-01T10:00:00Z", createdBy: "USR-1" };
@@ -13,10 +16,35 @@ const candidate = (n: number, extra: object = {}) => ({ ruleId: `r${n}`, number:
   defaultOption: "DISABLE_RULE", preselected: true, warnings: [], hits: 0, lastHit: null, observedDays: 120, logWord: "LOGS_UNKNOWN", ...extra });
 const detail = (extra: object) => ({ ...header, phase: "SELECTION", stageCount: 2, flowEnabled: true, statement, steps: [], ...extra });
 
-function mount(run: object, may = true) {
+type Run = { flow?: string; candidates?: ReturnType<typeof candidate>[]; [key: string]: unknown };
+/** The page the server would answer: its order, its counts over all candidates and its filters. */
+function paged(run: Run, url: string, filterScope: string) {
+  const [, search] = url.split("?");
+  if (!search || !run.candidates) return run;
+  const query = new URLSearchParams(search);
+  const noHit = (c: { warnings: string[] }) => c.warnings.includes("NO_HIT_RECORDED");
+  const unused = (run.flow ?? "UNUSED") === "UNUSED";
+  const all = unused ? [...run.candidates.filter((c) => !noHit(c)), ...run.candidates.filter(noHit)] : run.candidates;
+  const text = (query.get("q") ?? "").toLowerCase(), lastHit = query.get("lastHit");
+  const filtered = all.filter((c) => (!lastHit || noHit(c) === (lastHit === "none"))
+    && (String(c.number).includes(text) || c.ruleName.toLowerCase().includes(text)));
+  const offset = Number(query.get("offset")), limit = Number(query.get("limit"));
+  const subKinds: Record<string, number> = {};
+  for (const c of all as { scheduleSubKind?: string }[]) if (c.scheduleSubKind) subKinds[c.scheduleSubKind] = (subKinds[c.scheduleSubKind] ?? 0) + 1;
+  return {
+    ...run, candidates: filtered.slice(offset, offset + limit), candidatesTotal: all.length, candidatesFiltered: filtered.length,
+    candidatesOffset: offset, candidatesFilterScope: filterScope,
+    ...(unused ? { candidatesNoHit: all.filter(noHit).length, candidatesOldLastHit: all.length - all.filter(noHit).length } : {}),
+    ...(run.flow === "TIMED" ? { candidatesBySubKind: subKinds } : {}),
+    ...(query.get("preselected") ? { preselectedCandidates: all.filter((c) => c.preselected) } : {}),
+  };
+}
+
+function mount(run: Run, may = true, filterScope = "NUMBER_AND_NAME") {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const list = { cleanupRuns: [header], cleanupRunDefaults: defaults, cleanupRunsNote: "All stored cleanup runs of this policy.", may_write: may, may_approve: may };
-    const body = String(url).endsWith("/cleanup-runs") && (init?.method ?? "GET") === "GET" ? list : { cleanupRun: run, may_write: may, may_approve: may };
+    const body = String(url).endsWith("/cleanup-runs") && (init?.method ?? "GET") === "GET" ? list
+      : { cleanupRun: paged(run, String(url), filterScope), may_write: may, may_approve: may };
     return new Response(JSON.stringify(body), { status: 200 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -37,7 +65,7 @@ it("approves only the selected rules; a rule seen in logs is warned about and no
   expect(await screen.findByText(/Seen in traffic logs/)).toBeInTheDocument();
   expect(screen.getByText(/1 timed rules · 3 with no hit recorded, no date showing the age and watched for too few days/)).toBeInTheDocument();
   expect(screen.getByText(statement)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 rules)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Approve stage 1 (1 rules)" }));
   await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ ruleId: "r1", option: "DISABLE_RULE" }] }));
 });
 
@@ -49,7 +77,7 @@ it("lists rules with no hit as their own sub-list, not pre-selected, and says wh
   await open();
   const heading = await waitFor(() => { const el = document.querySelector("[data-cleanup-no-hit]"); expect(el).not.toBeNull(); return el!; });
   expect(heading).toHaveTextContent("No hit recorded by the management server. Never pre-selected. Not proven: that the counter was never reset, or that the server keeps hit data for the whole window");
-  expect(heading).toHaveTextContent("1 of the listed rules.");
+  expect(heading).toHaveTextContent("1 rules in all.");
   // The rule with a last hit comes first, the sub-list after it.
   expect([...document.querySelectorAll("[data-cleanup-candidate]")].map(e => e.getAttribute("data-cleanup-candidate"))).toEqual(["2", "1"]);
   expect(screen.getByText(/offered: last hit older than the window/)).toBeInTheDocument();
@@ -58,10 +86,77 @@ it("lists rules with no hit as their own sub-list, not pre-selected, and says wh
   expect(screen.getByRole("checkbox", { name: "Select rule 2" })).toBeChecked();
 });
 
-it("caps the list and counts the rest", async () => {
-  mount(detail({ candidates: Array.from({ length: CLEANUP_ROWS_SHOWN }, (_, i) => candidate(i + 1)), candidatesTotal: CLEANUP_ROWS_SHOWN + 5 }));
+/** 3,431 rules: the first 3,000 have an old last hit (only the first 2 and rule 2,950 pre-selected), the rest no hit. */
+const many = () => Array.from({ length: 3431 }, (_, i) => candidate(i + 1, i < 3000
+  ? { preselected: i < 2 || i === 2949 }
+  : { preselected: false, warnings: ["NO_HIT_RECORDED"] }));
+// A page holds 100 rows: label and text queries, role queries are slow on a DOM of that size.
+const button = (text: string) => screen.getAllByText(text)[0].closest("button")!;
+const next = () => fireEvent.click(button("Next page"));
+const box = (n: number) => screen.getByLabelText(`Select rule ${n}`) as HTMLInputElement;
+const tick = async (n: number) => fireEvent.click(await screen.findByLabelText(`Select rule ${n}`));
+/** Three thousand rules make these slower than the default time limit allows on a loaded test pod. */
+const SLOW = 30_000;
+
+it("pages through every candidate and keeps the ticks of all pages for one approval", async () => {
+  const fetchMock = mount(detail({ candidates: many(), candidatesTotal: 3431 }));
   await open();
-  expect(await screen.findByText(/\+5 more eligible rules are not listed/)).toBeInTheDocument();
+  expect(await screen.findAllByText("1-100 of 3,431")).not.toHaveLength(0);
+  expect(screen.getByText("3,431 rules offered: 3,000 with an old last hit, 431 with no hit recorded.")).toBeInTheDocument();
+  expect(screen.getByText(/Rules you do not approve are not changed/)).toBeInTheDocument();
+  // The pre-selected rule of a later page is selected before that page is opened.
+  expect(screen.getByText("3 rules selected in all.")).toBeInTheDocument();
+  await tick(3);
+  next();
+  expect(await screen.findAllByText("101-200 of 3,431")).not.toHaveLength(0);
+  await tick(150);
+  next();
+  expect(await screen.findAllByText("201-300 of 3,431")).not.toHaveLength(0);
+  await tick(250);
+  fireEvent.click(button("Previous page"));
+  expect(await screen.findByLabelText("Select rule 150")).toBeChecked();
+  fireEvent.click(button("Show selected"));
+  expect(box(2950)).toBeChecked();
+  expect(document.querySelectorAll("[data-cleanup-candidate]")).toHaveLength(6);
+  fireEvent.click(button("Approve stage 1 (6 rules)"));
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage").selections.map((s: { ruleId: string }) => s.ruleId))
+    .toEqual(["r1", "r2", "r3", "r150", "r250", "r2950"]));
+}, SLOW);
+
+it("filters by text and by last hit and reaches the last page", async () => {
+  mount(detail({ candidates: many(), candidatesTotal: 3431 }));
+  await open();
+  fireEvent.change(await screen.findByLabelText("Filter by rule number or name"), { target: { value: "tango-34" } });
+  expect(await screen.findByText("43 of 3,431 rules match the filter.")).toBeInTheDocument();
+  expect(box(3431)).toBeInTheDocument();
+  expect(screen.getByText("3 rules selected in all.")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Filter by rule number or name"), { target: { value: "" } });
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: /Last hit/ }));
+  fireEvent.click(await screen.findByRole("option", { name: "No hit recorded" }));
+  expect(await screen.findAllByText("1-100 of 431")).not.toHaveLength(0);
+  for (let i = 0; i < 4; i += 1) {
+    next();
+    expect(await screen.findAllByText(`${i + 1}01-${i === 3 ? "431" : `${i + 2}00`} of 431`)).not.toHaveLength(0);
+  }
+  expect(box(3431)).toBeInTheDocument();
+  expect(button("Next page")).toBeDisabled();
+}, SLOW);
+
+it("does not approve more than 1,000 rules and says so", async () => {
+  const fetchMock = mount(detail({ candidates: Array.from({ length: 1001 }, (_, i) => candidate(i + 1)), candidatesTotal: 1001 }));
+  await open();
+  expect(await screen.findByText("One approval holds at most 1,000 rules and 1,001 are selected. Untick some to approve.")).toBeInTheDocument();
+  expect(button("Approve stage 1 (1,001 rules)")).toBeDisabled();
+  fireEvent.click(button("Keep the first 1,000 selected"));
+  fireEvent.click(button("Approve stage 1 (1,000 rules)"));
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage").selections).toHaveLength(1000));
+}, SLOW);
+
+it("searches numbers only where names are masked", async () => {
+  mount(detail({ candidates: [candidate(1)], candidatesTotal: 1 }), true, "NUMBER");
+  await open();
+  expect(await screen.findByLabelText("Filter by rule number")).toBeInTheDocument();
+  expect(screen.getByText("Rule names are masked in this view, so only numbers are searched")).toBeInTheDocument();
 });
 
 it("leaves a held rule out until it is overridden with a reason", async () => {
@@ -94,6 +189,7 @@ it("lists timed rules by schedule and answers an extension request with the futu
     candidates: [timed(1, "EXPIRED"), timed(2, "EXPIRING_14D", { preselected: false, warnings: ["SCHEDULE_NOT_ENDED"] })] }));
   await open();
   expect(await screen.findByText(/1 expired · 1 expiring within 14 days/)).toBeInTheDocument();
+  await screen.findByRole("checkbox", { name: "Select rule 1" });
   expect(screen.getByText(/Schedule has not ended yet/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Request extension for rule 1" }));
   expect(screen.getByText(SCHEDULE_EXTENSION_NOTICE)).toBeInTheDocument();
@@ -107,6 +203,7 @@ it("holds a shadowed rule that still shows hits until a reason is given", async 
       moveTargetNumber: 1, options: ["DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "KEEP_WITH_REASON"], defaultOption: "DELETE_RULE" })] }));
   await open();
   expect(await screen.findByText(/covered by #1, #2 \+3 more/)).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select rule 3" })).not.toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "Select rule 3" }));
   const approve = screen.getByRole("button", { name: "Approve stage 1 (1 rules)" });
   expect(approve).toBeDisabled();
