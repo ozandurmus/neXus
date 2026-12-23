@@ -37,6 +37,9 @@ final class PolicyCleanupRunCli {
                             + "overrides[] (itemId, reason) and excludeItemIds[]; optional changeTicketRef, format, projection"),
             new Command("policy-cleanup-run-report", "POST", "/cleanup-runs/{id}/reports", "runId", true, true,
                     "policy_proposal_write: generate a stage report; body: stage 0|1|2|3|\"final\", format PDF|XLSX|CSV, projection RAW|MASKED"),
+            new Command("policy-cleanup-run-vendor-script", "POST", "/cleanup-runs/{id}/vendor-script", "runId", true, true,
+                    "policy_proposal_write with the raw view: the Check Point mgmt_cli script of the latest approved stage; body: stage; "
+                            + "the text is printed for a person to run by hand, Overwatch never runs it"),
             new Command("policy-cleanup-run-close", "POST", "/cleanup-runs/{id}/close", "runId", true, true,
                     "policy_proposal_write: close or cancel a run; body: reason (10 to 2000; required unless every change is observed)"));
 

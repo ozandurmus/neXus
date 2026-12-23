@@ -206,3 +206,28 @@ it("narrows only the ticked broad rules", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Approve stage 1 (1 rules)" }));
   await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ ruleId: "r7", option: "NARROW_RULE" }] }));
 });
+
+it("downloads the Check Point script of the latest approved stage and lists what is not in it", async () => {
+  const run = detail({ vendor: "CP", runState: "STAGE_APPROVED", phase: "WAITING_OBSERVATION", steps: [{ seq: 1, kind: "ACTION", stage: 1 }] });
+  const script = { fileName: "cleanup.sh", script: "#!/bin/sh\n", sha256: "a".repeat(64), commandCount: 2, keptCount: 0,
+    omitted: [{ number: 7, option: "MERGE_RULES", reason: "NEW_RULE_NOT_SCRIPTED" }] };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const list = { cleanupRuns: [header], cleanupRunDefaults: defaults, cleanupRunsNote: "All stored cleanup runs of this policy.", may_write: true };
+    const body = String(url).endsWith("/vendor-script") ? script
+      : String(url).endsWith("/cleanup-runs") && (init?.method ?? "GET") === "GET" ? list : { cleanupRun: run, may_write: true };
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const saved = URL.createObjectURL, revoked = URL.revokeObjectURL;
+  URL.createObjectURL = vi.fn(() => "blob:synthetic");
+  URL.revokeObjectURL = vi.fn();
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<ThemeProvider theme={m3Theme}><PolicyCleanupRunsPanel policyId="p1" /></ThemeProvider>);
+  await open();
+  fireEvent.click(await screen.findByRole("button", { name: "Download Check Point script (stage 1)" }));
+  expect(await screen.findByText(/a new rule is written by hand/)).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("2 commands · 1 items not in the script");
+  expect(click).toHaveBeenCalled();
+  URL.createObjectURL = saved;
+  URL.revokeObjectURL = revoked;
+});

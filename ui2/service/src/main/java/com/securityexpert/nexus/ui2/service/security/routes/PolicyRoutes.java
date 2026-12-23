@@ -118,6 +118,7 @@ public final class PolicyRoutes {
             Map.entry("GET /api/v2/policy/cleanup-runs/*", ActionRegistry.POLICY_READ),
             Map.entry("POST /api/v2/policy/cleanup-runs/*/approve-stage", ActionRegistry.POLICY_PROPOSAL_APPROVE),
             Map.entry("POST /api/v2/policy/cleanup-runs/*/reports", ActionRegistry.POLICY_PROPOSAL_WRITE),
+            Map.entry("POST /api/v2/policy/cleanup-runs/*/vendor-script", ActionRegistry.POLICY_PROPOSAL_WRITE),
             Map.entry("POST /api/v2/policy/cleanup-runs/*/close", ActionRegistry.POLICY_PROPOSAL_WRITE),
             Map.entry("GET /api/v2/policy/policies/*/proposals", ActionRegistry.POLICY_READ),
             Map.entry("POST /api/v2/policy/policies/*/proposals", ActionRegistry.POLICY_PROPOSAL_WRITE),

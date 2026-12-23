@@ -1063,15 +1063,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_cleanup__s12_vendor_script_w0_export",
-      "category": "product",
-      "title": "PI cleanup S12: vendor-doc research & human-trial W0 script export",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_cleanup__s13_w1_trialed_script_promotion",
       "category": "product",
       "title": "PI cleanup S13: W1 click+approve execution of trialed script (Part W gated)",

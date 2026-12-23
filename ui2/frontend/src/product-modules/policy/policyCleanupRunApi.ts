@@ -12,6 +12,7 @@ export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "REORDER_RULE" | "K
 
 export interface CleanupRunHeader {
   readonly runId: string;
+  readonly vendor?: string;
   readonly flow: CleanupFlow;
   readonly runState: string;
   /** Null for a flow without an age threshold (shadowed rules). */
@@ -249,5 +250,16 @@ export const getCleanupRun = (runId: string) => call<CleanupRunAnswer>(run(runId
 export const approveCleanupStage = (runId: string, body: unknown) => call<CleanupRunAnswer>(`${run(runId)}/approve-stage`, "POST", body);
 export const generateCleanupReport = (runId: string, stage: number | "final") =>
   call<CleanupRunAnswer>(`${run(runId)}/reports`, "POST", { stage });
+/** The script of the latest approved stage; an administrator runs it by hand, Overwatch never does. */
+export interface CleanupVendorScript {
+  readonly fileName: string;
+  readonly script: string;
+  readonly sha256: string;
+  readonly commandCount: number;
+  readonly keptCount: number;
+  readonly omitted: { readonly number: number; readonly option: string; readonly reason: string }[];
+}
+export const getCleanupVendorScript = (runId: string, stage: number) =>
+  call<CleanupVendorScript>(`${run(runId)}/vendor-script`, "POST", { stage });
 export const closeCleanupRun = (runId: string, reason: string) =>
   call<CleanupRunAnswer>(`${run(runId)}/close`, "POST", reason.trim() ? { reason: reason.trim() } : {});

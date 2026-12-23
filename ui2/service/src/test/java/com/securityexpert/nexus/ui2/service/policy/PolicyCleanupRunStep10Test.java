@@ -290,6 +290,22 @@ class PolicyCleanupRunStep10Test {
     }
 
     @Test
+    void theScriptOfAnApprovedRemovalDeletesTheObjectAndOnlyForTheLatestStage() {
+        defs = new ArrayList<>(List.of(host("U1", "192.0.2.3")));
+        rules.put(1, List.of());
+        reportedUnused = Set.of("U1");
+        String runId = start("UNUSED_OBJECTS");
+        assertEquals("STAGE_NOT_APPROVED", service.vendorScript(runId, 1).refusal().code());
+        run(approve(runId, 1, remove("U1")));
+        var script = service.vendorScript(runId, 1);
+        assertTrue(script.isOk(), () -> String.valueOf(script.refusal()));
+        assertTrue(String.valueOf(script.body().get("script")).contains("\nmgmt_cli delete host name 'FW-TANGO-U1' -s \"$SID\"\n"));
+        assertEquals(1, script.body().get("commandCount"));
+        assertEquals("CLEANUP_STAGE_INVALID", service.vendorScript(runId, "1").refusal().code());
+        assertEquals("STAGE_NOT_APPROVED", service.vendorScript(runId, 2).refusal().code());
+    }
+
+    @Test
     void incompleteEvidenceStartsNothingAndObservesNothing() {
         defs = new ArrayList<>(List.of(host("U1", "192.0.2.3")));
         rules.put(1, List.of());

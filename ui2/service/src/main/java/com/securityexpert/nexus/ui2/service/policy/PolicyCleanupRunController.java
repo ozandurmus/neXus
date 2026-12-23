@@ -34,7 +34,7 @@ import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /**
  * The Policy Insights cleanup run routes (design POLICY_INSIGHTS_CLEANUP_WORKFLOWS_DESIGN_2026_12_18.md section 16 step 7).
- * Reads are {@code policy_read} (aiview included, masked); starting a run, generating a report and closing are
+ * Reads are {@code policy_read} (aiview included, masked); starting a run, generating a report or a vendor script and closing are
  * {@code policy_proposal_write}; approving a stage is {@code policy_proposal_approve}. Every write is decided again here, so the
  * aiview persona and the break-glass root identity are refused. A stage approval also builds that stage's POL-01 report and
  * links its digest into the run. Nothing here contacts a device.
@@ -112,6 +112,27 @@ public final class PolicyCleanupRunController {
             Answer after = service.get(runId);
             if (after.isOk()) after.body().put("report", report);
             return respond(after, request);
+        });
+    }
+
+    /**
+     * {@code {"stage": n}}: the Check Point script of that approved stage (never run by Overwatch). It carries rule and object
+     * names, so it needs the raw report view on top of the write permission; the aiview persona gets none, masked or not.
+     */
+    @PostMapping("/api/v2/policy/cleanup-runs/{runId}/vendor-script")
+    public ResponseEntity<?> vendorScript(@PathVariable String runId, @RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request) {
+        String actor = actor(request);
+        if (!may(request, actor, ActionRegistry.POLICY_PROPOSAL_WRITE)) return refuseWrite();
+        ReportService reportService = reports.getIfAvailable();
+        if (reportService == null || !reportService.mayRaw(actor, false)) {
+            return refuse(new Refusal(403, "RAW_VIEW_NOT_PERMITTED",
+                    "The script holds rule and object names; it needs the raw report view."));
+        }
+        return heavy.run(() -> {
+            Answer script = service.vendorScript(runId, body == null ? null : body.get("stage"));
+            if (!script.isOk()) return refuse(script.refusal());
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new PolicyResponse(script.body()));
         });
     }
 
