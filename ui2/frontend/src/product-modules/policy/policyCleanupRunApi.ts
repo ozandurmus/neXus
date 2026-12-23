@@ -5,8 +5,10 @@
  */
 import { call } from "../../auth/apiClient";
 
-export type CleanupFlow = "UNUSED" | "LONG_DISABLED" | "TIMED" | "SHADOWED" | "CONSOLIDATION" | "UNUSED_OBJECTS" | "DUPLICATE_OBJECTS";
-export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "REORDER_RULE" | "KEEP_WITH_REASON" | "REMOVE_OBJECT" | "CONSOLIDATE_OBJECT";
+export type CleanupFlow = "UNUSED" | "LONG_DISABLED" | "TIMED" | "SHADOWED" | "CONSOLIDATION" | "UNUSED_OBJECTS" | "DUPLICATE_OBJECTS"
+  | "LOG_FINDINGS" | "NARROWING";
+export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "REORDER_RULE" | "KEEP_WITH_REASON" | "REMOVE_OBJECT" | "CONSOLIDATE_OBJECT"
+  | "REMOVE_MEMBER" | "NARROW_RULE";
 
 export interface CleanupRunHeader {
   readonly runId: string;
@@ -81,6 +83,8 @@ export interface CleanupGateRow {
   readonly group?: number;
   readonly number: number;
   readonly ruleName: string | null;
+  /** Set instead of a rule name on the object stage of a log-findings run. */
+  readonly objectName?: string;
   readonly result: "PASS" | "HOLD" | "UNKNOWN";
   readonly reason: string | null;
   readonly note: string | null;
@@ -88,6 +92,34 @@ export interface CleanupGateRow {
   readonly overridable: boolean;
   readonly hits?: number | null;
   readonly lastHit?: string | null;
+}
+
+/** A rule with cell members the usage ledger did not see; never every member of a cell. */
+export interface CleanupLogCandidate {
+  readonly ruleId: string;
+  readonly number: number;
+  readonly ruleName: string | null;
+  readonly members: {
+    readonly memberId: string; readonly memberName: string; readonly cell: string;
+    readonly notSeenCoveredDays: number; readonly coveredDays: number;
+  }[];
+}
+
+/** An object that would be referenced nowhere after the listed member removals. */
+export interface CleanupLogObject {
+  readonly objectId: string;
+  readonly objectName: string;
+  readonly memberIds: string[];
+  readonly ruleCount: number;
+}
+
+/** A broad rule and the narrower rule the usage ledger supports above it. */
+export interface CleanupNarrowCandidate {
+  readonly ruleId: string;
+  readonly number: number;
+  readonly ruleName: string | null;
+  readonly observedDays: number | null;
+  readonly cells: { readonly cell: string; readonly currentEntries: number; readonly objectNames: string[]; readonly entries: string[] | string }[];
 }
 
 /** One object a stage of an unused-object run offers. */
@@ -158,6 +190,9 @@ export interface CleanupRunDetail extends CleanupRunHeader {
   readonly evidenceComplete?: boolean;
   readonly candidates?: CleanupCandidate[];
   readonly candidatesTotal?: number;
+  readonly logCandidates?: CleanupLogCandidate[];
+  readonly logObjects?: CleanupLogObject[];
+  readonly narrowCandidates?: CleanupNarrowCandidate[];
   readonly excluded?: Record<string, number>;
   readonly gate?: CleanupGateRow[];
   /** The stage the gate stands in front of. */
@@ -184,6 +219,8 @@ export interface CleanupRunDefaults {
   readonly disabledCleanupEnabled: boolean;
   readonly disabledCleanupDays: number;
   readonly expiringHorizonDays: number;
+  /** False until the usage ledger is validated in the real environment. */
+  readonly narrowingAvailable?: boolean;
 }
 
 export interface CleanupRunList {

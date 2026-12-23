@@ -1063,15 +1063,6 @@
       "note": ""
     },
     {
-      "id": "policy_insights_cleanup__s11_splunk_member_and_narrowing_runs",
-      "category": "product",
-      "title": "PI cleanup S11: Flow 5 Splunk member removal & Flow 9b I14 narrowing W0",
-      "status": "planned",
-      "priority": "P1",
-      "target": "",
-      "note": ""
-    },
-    {
       "id": "policy_insights_cleanup__s12_vendor_script_w0_export",
       "category": "product",
       "title": "PI cleanup S12: vendor-doc research & human-trial W0 script export",

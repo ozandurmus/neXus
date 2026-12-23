@@ -24,15 +24,16 @@ final class PolicyCleanupRunPrivacy {
     private static final Pattern LABEL = Pattern.compile("(Reprint of )?Report\\.[0-9]|Final report");
     private static final Set<String> ID_KEYS = Set.of("runId", "correlationId", "policyId", "ruleId", "itemId", "previousItemId",
             "proposalId", "reportRunId", "moveTargetRuleId", "groupId", "objectId", "clusterId", "canonicalId", "anchorPolicyId",
-            "scopeRef");
+            "scopeRef", "memberId", "memberIds", "objectIds");
     private static final Set<String> TIME_KEYS = Set.of("snapshotCollectedAt", "countersCollectedAt", "createdAt", "closedAt",
             "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt",
-            "earliestNextStage", "observedDisabledSince", "scheduleEnd");
+            "earliestNextStage", "observedDisabledSince", "scheduleEnd", "windowFrom", "windowTo");
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
             "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict", "placement",
             "newRuleObservation", "grade", "scopeKind");
-    private static final Set<String> OBJECT_NAME_KEYS = Set.of("objectName", "groupName", "canonicalName");
+    private static final Set<String> OBJECT_NAME_KEYS = Set.of("objectName", "groupName", "canonicalName", "memberName",
+            "objectNames");
     private static final Pattern OBJECT_TYPE = Pattern.compile("[a-z0-9-]{1,40}");
     /** The rule cells an object reference can sit in. */
     private static final Set<String> RULE_CELLS = Set.of("source", "destination", "service", "application", "time", "schedule",

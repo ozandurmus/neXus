@@ -402,7 +402,9 @@ public final class PolicyProposalObservation {
             }
             if (identityChanged) {
                 nextObs[i] = evaluateIdentityChanged(item);
-            } else if ("MERGE_RULES".equals(item.optionKind()) && item.evidenceCodes().contains(CONSOLIDATION_GROUP)) {
+            } else if ("NARROW_RULE".equals(item.optionKind())
+                    || "MERGE_RULES".equals(item.optionKind()) && item.evidenceCodes().contains(CONSOLIDATION_GROUP)) {
+                // Verified as a whole by the cleanup run, which knows the planned rule.
                 nextObs[i] = item.itemObservation();
             } else if ("MERGE_RULES".equals(item.optionKind())) {
                 if (isStickyTerminal(item)) {
@@ -512,7 +514,8 @@ public final class PolicyProposalObservation {
             case "DELETE_RULE" -> PolicyProposalRepository.REMOVAL_OBSERVED.equals(obs);
             case "DISABLE_RULE" -> PolicyProposalRepository.DISABLE_OBSERVED.equals(obs);
             case "REORDER_RULE" -> PolicyProposalRepository.REORDER_OBSERVED.equals(obs);
-            case "MERGE_RULES" -> PolicyProposalRepository.MERGE_OBSERVED.equals(obs);
+            case "MERGE_RULES", "NARROW_RULE" -> PolicyProposalRepository.MERGE_OBSERVED.equals(obs);
+            case "REMOVE_MEMBER" -> PolicyProposalRepository.REMOVAL_OBSERVED.equals(obs);
             case "KEEP_WITH_REASON" -> PolicyProposalRepository.KEPT_INVALIDATED.equals(obs);
             default -> false;
         };
@@ -537,6 +540,7 @@ public final class PolicyProposalObservation {
         return switch (item.optionKind()) {
             case "DELETE_RULE" -> evaluateDelete(index, item);
             case "DISABLE_RULE" -> evaluateDisable(index, item);
+            case "REMOVE_MEMBER" -> evaluateRemoveMember(index, item);
             case "MERGE_RULES" -> evaluateMergeDetailed(index, proposal, item, knownBaselineKeys).itemObservation();
             case "KEEP_WITH_REASON" -> evaluateKeep(index, item);
             default -> PolicyProposalRepository.DRIFTED;
@@ -582,6 +586,79 @@ public final class PolicyProposalObservation {
             return PolicyProposalRepository.ITEM_PENDING;
         }
         return PolicyProposalRepository.DRIFTED;
+    }
+
+    private static final List<String> MEMBER_CELLS = List.of("S", "D", "V");
+
+    /**
+     * The pins of a member removal: per touched cell the digest of the cell as approved ({@code MO_}) and as it must be
+     * afterwards ({@code MK_}), and the digest of everything else of the rule ({@code MH_}). Digests only, never an id.
+     */
+    static List<String> memberPinTokens(PolicySnapshot snapshot, Section section, Rule rule, Map<String, List<String>> removed) {
+        List<String> pins = new ArrayList<>();
+        Set<String> touched = new LinkedHashSet<>();
+        for (String cell : MEMBER_CELLS) {
+            List<String> gone = removed.get(cell);
+            if (gone == null || gone.isEmpty()) continue;
+            touched.add(cell);
+            List<String> refs = memberCell(rule, cell).refs();
+            pins.add("MO_" + cell + "_" + refsDigest(refs));
+            pins.add("MK_" + cell + "_" + refsDigest(refs.stream().filter(ref -> !gone.contains(ref)).toList()));
+        }
+        pins.add("MH_" + restDigest(snapshot, section, rule, touched));
+        return pins;
+    }
+
+    private static Cell memberCell(Rule rule, String cell) {
+        return "S".equals(cell) ? rule.source() : "D".equals(cell) ? rule.destination() : rule.service();
+    }
+
+    private static String refsDigest(List<String> refs) {
+        StringBuilder text = new StringBuilder();
+        for (String ref : new TreeSet<>(refs)) text.append(ref.length()).append('#').append(ref);
+        return sha256Hex(text.toString()).substring(0, PIN_HEX_LEN);
+    }
+
+    /** The rule version with the touched cells cleared: what a member removal must leave unchanged. */
+    private static String restDigest(PolicySnapshot snapshot, Section section, Rule rule, Set<String> touched) {
+        Cell empty = new Cell(List.of(), false);
+        Rule rest = new Rule(rule.id(), rule.uuid(), rule.number(), rule.name(), rule.enabled(),
+                touched.contains("S") ? empty : rule.source(), touched.contains("D") ? empty : rule.destination(),
+                touched.contains("V") ? empty : rule.service(), rule.application(), rule.action(), rule.log(), rule.comment(),
+                rule.extras(), rule.hitCounts());
+        return RuleVersion.compute(snapshot, section, rest).ruleHash().substring(0, PIN_HEX_LEN);
+    }
+
+    /**
+     * Observed only when every touched cell is exactly the approved cell without the removed members and nothing else of
+     * the rule moved. An emptied cell, an added member or another change is drift: what an empty cell means is unknown.
+     */
+    private static String evaluateRemoveMember(SnapshotIndex index, ItemRow item) {
+        LocatedRule located = index.byKey.get(item.ruleKey());
+        if (located == null || located.ambiguous) return PolicyProposalRepository.DRIFTED;
+        Map<String, String> pins = new HashMap<>();
+        for (String code : item.evidenceCodes()) {
+            if (code.startsWith("MO_") || code.startsWith("MK_")) pins.put(code.substring(0, 4), code.substring(5));
+            else if (code.startsWith("MH_")) pins.put("MH", code.substring(3));
+        }
+        if (!pins.containsKey("MH")) return item.itemObservation();
+        Set<String> touched = new LinkedHashSet<>();
+        boolean allRemoved = true;
+        for (String cell : MEMBER_CELLS) {
+            String kept = pins.get("MK_" + cell);
+            if (kept == null) continue;
+            touched.add(cell);
+            Cell current = memberCell(located.rule, cell);
+            String digest = refsDigest(current.refs());
+            if (current.negated() || current.refs().isEmpty()) return PolicyProposalRepository.DRIFTED;
+            if (digest.equals(kept)) continue;
+            if (!digest.equals(pins.get("MO_" + cell))) return PolicyProposalRepository.DRIFTED;
+            allRemoved = false;
+        }
+        if (touched.isEmpty() || !restDigest(index.snapshot, located.section, located.rule, touched).equals(pins.get("MH"))) {
+            return PolicyProposalRepository.DRIFTED;
+        }
+        return allRemoved ? PolicyProposalRepository.REMOVAL_OBSERVED : PolicyProposalRepository.ITEM_PENDING;
     }
 
     private static String evaluateKeep(SnapshotIndex index, ItemRow item) {
@@ -1423,7 +1500,8 @@ public final class PolicyProposalObservation {
             case "DELETE_RULE" -> PolicyProposalRepository.REMOVAL_OBSERVED.equals(obs);
             case "DISABLE_RULE" -> PolicyProposalRepository.DISABLE_OBSERVED.equals(obs);
             case "REORDER_RULE" -> PolicyProposalRepository.REORDER_OBSERVED.equals(obs);
-            case "MERGE_RULES" -> PolicyProposalRepository.MERGE_OBSERVED.equals(obs);
+            case "MERGE_RULES", "NARROW_RULE" -> PolicyProposalRepository.MERGE_OBSERVED.equals(obs);
+            case "REMOVE_MEMBER" -> PolicyProposalRepository.REMOVAL_OBSERVED.equals(obs);
             default -> false;
         };
     }

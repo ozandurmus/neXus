@@ -4,6 +4,7 @@ import { deleteOfflineAnalysis, getOfflineAnalysis, getPolicy, listOfflineAnalys
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, bindingFields, csvText, fields, gzipPreviewText, isCsvName, isGzipName, parsePreview, presetName, headerDigest, rememberMapping, rememberedMapping, required, suggestMapping, type OfflineField } from "./offlineCsv";
 import { RuleUsagePicker, type RuleChoice } from "./RuleUsagePicker";
 import { RuleUsagePolicyResult } from "./RuleUsagePolicyResult";
+import { insightsLink } from "./policyInsightsDeepLink";
 import { RuleUsageResult, ruleUsageCsv } from "./RuleUsageResult";
 import { BINDING_OUTCOME_WORDS, counted } from "./ruleUsageWords";
 import { PLANE_ADMIN, useRoleAllows } from "../../app-shell/actionAccess";
@@ -296,6 +297,7 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, po
     </Stack>
     {result && shownMode !== effective && (file !== null || mode !== "auto") && <Typography variant="body2" role="note" sx={{ mb: 1 }}>
       This stored analysis is a {shownMode === "rule" ? "One rule" : "Whole policy"} analysis and is shown as one.</Typography>}
+    {result?.policyId && <Button size="small" component="a" href={insightsLink(result.policyId, { queue: "broad" })}>Start a cleanup run from these findings</Button>}
     {result && shownMode === "rule" && <RuleUsageResult result={result} openRule={(id) => openRule(id, result.policyId)} busy={busy}
       onExport={() => downloadText("rule-object-usage.csv", ruleUsageCsv(result))} onDelete={canUpload ? () => void remove() : undefined} />}
     {result && shownMode === "policy" && <RuleUsagePolicyResult result={result} policyName={policyLabel ? policyLabel(result.policyId) : ""} openRule={(id) => openRule(id, result.policyId)} busy={busy}

@@ -33,9 +33,13 @@ public class PolicyCleanupRunConfiguration {
     @Bean
     public PolicyCleanupRunService policyCleanupRunService(PolicyCleanupRunRepository runs, PolicyProposalService proposals,
             PolicyProposalRepository ledger, PolicyQueryService policies, ObjectProvider<RouRuleLedgerView> traffic,
-            PolicyScheduleSettingsService settings) {
-        return new PolicyCleanupRunService(runs, proposals, ledger, evidence(policies, traffic, settings), settings::cleanup,
-                Clock.systemUTC());
+            PolicyScheduleSettingsService settings,
+            // D8: no observed-narrower proposal before the usage ledger's real-environment validation (L10) is recorded.
+            @Value("${ui2.policy-cleanup.usage-ledger-validated:false}") boolean ledgerValidated) {
+        PolicyCleanupRunService service = new PolicyCleanupRunService(runs, proposals, ledger,
+                evidence(policies, traffic, settings), settings::cleanup, Clock.systemUTC());
+        service.allowNarrowing(ledgerValidated);
+        return service;
     }
 
     private static PolicyCleanupRunService.Evidence evidence(PolicyQueryService policies, ObjectProvider<RouRuleLedgerView> traffic,
@@ -68,6 +72,24 @@ public class PolicyCleanupRunConfiguration {
                     LOG.warn("Traffic log evidence is not readable for a cleanup run ({})", unreadable.getClass().getSimpleName());
                 }
                 return words;
+            }
+
+            @Override
+            public Map<String, PolicyCleanupGate.Traffic> traffic(String policyId, List<String> ruleIds) {
+                Map<String, PolicyCleanupGate.Traffic> out = new HashMap<>();
+                RouRuleLedgerView view = traffic.getIfAvailable();
+                if (view == null || ruleIds.isEmpty()) return out;
+                try {
+                    for (RouRuleLedgerView.RuleLedger rule : view.rulesForPolicy(policyId, ruleIds)) {
+                        if (rule.state() == RouRuleLedgerView.State.SEEN
+                                || rule.state() == RouRuleLedgerView.State.NOT_SEEN_IN_COVERED_PERIOD) {
+                            out.put(rule.ruleId(), new PolicyCleanupGate.Traffic(rule.lastSeen(), rule.latestCoverageDay()));
+                        }
+                    }
+                } catch (RuntimeException unreadable) {
+                    LOG.warn("Traffic log evidence is not readable for a cleanup run ({})", unreadable.getClass().getSimpleName());
+                }
+                return out;
             }
 
             @Override

@@ -272,6 +272,18 @@ final class PolicyInsightsObservedNarrowerFacts {
         }
     }
 
+    /** The ranges of one stored cell in the key space of the value sets; empty when it is {@code any} or cannot be resolved. */
+    static Optional<List<Range>> cellRanges(PolicySnapshot snapshot, PolicySnapshot.Cell stored, Dimension dimension) {
+        try {
+            var resolver = new PolicyNormalization.Resolver(snapshot.objects(), new PolicyNormalization.Budget(CELL_WORK));
+            var selector = resolver.cell(stored, dimension == Dimension.SERVICE ? "service" : "address");
+            if (stored.negated() || selector.any() || !selector.tokens().isEmpty()) return Optional.empty();
+            return Optional.of(PolicyInsightsObservedNarrower.merge(new Expansion(snapshot).rangesOf(selector, dimension)));
+        } catch (RuntimeException notResolved) {
+            return Optional.empty();
+        }
+    }
+
     /**
      * The snapshot's existing objects expanded to ranges, once per family and snapshot (the reuse candidates of design 6.2 step 2),
      * and the conversion of a resolved selector to the key space of the value sets.
