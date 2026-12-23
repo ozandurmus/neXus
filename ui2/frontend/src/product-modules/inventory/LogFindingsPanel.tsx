@@ -1,4 +1,3 @@
-import { SeverityPill } from "../../ui-kit/severity";
 import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -8,31 +7,27 @@ import Typography from "@mui/material/Typography";
 
 import {
   getLogCoverage, getLogFindings, getLogRetention, getLogSuppressions, responsesAreMasked, type LogCoverageAnswer, type LogFinding,
-  type LogFindingChipData, type LogFindingReviewState, type LogFindingSeverity, type LogFindingsAnswer,
+  type LogFindingChipData, type LogFindingReviewState, type LogFindingSeverity, type LogFindingsAnswer, type LogScenarioCard,
 } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
-import { PLANE_OPERATIONS } from "../../app-shell/actionAccess";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { describeApiError } from "../../ui-kit/apiErrorText";
 import { StatePanel } from "../../ui-kit/States";
 import { downloadText } from "../../ui-kit/csv";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
-import { MONO, m3 } from "../../theme/m3Theme";
+import { m3 } from "../../theme/m3Theme";
 import { ROLE_COLORS } from "../../theme/tokens";
-import { LogFindingAcknowledgeDialog } from "./LogFindingAcknowledgeDialog";
 import { LogFindingCards } from "../../shared-domain/LogFindingCards";
 import { deviceExportTitle, deviceFindingsCsv, deviceFindingsFileName } from "../../shared-domain/logFindingsCsv";
-import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
-import { LogFindingPeerLine } from "./LogFindingPeerLine";
 import { LogDeviceTemplates } from "./LogDeviceTemplates";
+import { LogFindingsTable } from "./LogFindingsTable";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { LogWhatWasChecked } from "./LogWhatWasChecked";
-import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  acknowledgementLine, acknowledgementNote, countedFindings, expectedWindowReason, findingCounts, findingHistoryLabel, findingTitle, findingsHeadline, findingsOverflow, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount,
-  layerBStatsLine, notReadSentence, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstFirst, worstIncidentSeverity,
+  countedFindings, findingTitle, findingsHeadline, findingsOverflow, incidentHeader, notReadSentence, shadowNote, silentDayCount,
+  splitSuppressed, suppressedCountLine,
 } from "./logFindingsModel";
-import { cardsOf } from "../../shared-domain/logFindingCardsModel";
-import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
+import { findingRows, incidentsOf, type Incident } from "./logFindingsRows";
+import { cardStateWord, cardsOf, incompleteNote } from "../../shared-domain/logFindingCardsModel";
 import { sourceLabel } from "./DeviceLogsPanel";
 
 /**
@@ -43,8 +38,9 @@ import { sourceLabel } from "./DeviceLogsPanel";
  *  - Every figure says what it counts; the evidence is pointers (chunk, offset), counts and closed-vocabulary templates,
  *    never a raw log line: a line is read only through the masked log viewer.
  *  - Coverage is part of the answer: a device with an unevaluated window is UNKNOWN there, never green.
- *  - Order (amendment 2026-12-23): the headline and what was not read, the findings worst first, the timeline, "What was
- *    checked" (closed), the message patterns. A source that is not analysed is listed in that one table, never per day.
+ *  - Order (PO 2026-12-23): the headline and what was not read, the timeline, the findings as one short table (one row per
+ *    distinct finding, worst and newest first; `LogFindingsTable`), "What was checked" (closed), the message templates
+ *    (closed). A source that is not analysed is listed in "What was checked", never per day.
  *  - While the shadow period runs the findings are shown on this screen only.
  */
 
@@ -112,26 +108,41 @@ function useSelectedList(deviceId: string, selection: ListSelection, active: boo
 /** "severity CRITICAL, review state ACKNOWLEDGED" or "any severity, any review state": what a selection narrows to. */
 const selectionWords = (s: ListSelection) => `${s.severity ? `severity ${s.severity}` : "any severity"}, ${s.state ? `review state ${s.state}` : "any review state"}`;
 
-/** The "List" control row: window, severity and review state of the card list below (the chip, timeline and coverage stay on 7 days). */
-function ListControls({ selection, onChange }: { readonly selection: ListSelection; readonly onChange: (s: ListSelection) => void }) {
+const selectSx = { "& .MuiInputBase-root": { height: 32, fontSize: 13 } } as const;
+
+/** The control row of the findings table: window, severity, review state and incident. The chip and timeline stay on 7 days. */
+function ListControls({ selection, onChange, incidents, incident, onIncident }: {
+  readonly selection: ListSelection;
+  readonly onChange: (s: ListSelection) => void;
+  readonly incidents: readonly Incident[];
+  readonly incident: string;
+  readonly onIncident: (group: string) => void;
+}) {
   return (
     <Stack spacing={0.5} data-testid="log-findings-list-controls">
-      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ pt: 0.75 }}>
         <Typography component="h4" sx={{ fontSize: 14, fontWeight: 650 }}>Findings</Typography>
-        <TextField select size="small" label="Window" value={String(selection.days)} SelectProps={{ native: true }} sx={{ minWidth: 120 }}
+        <TextField select size="small" label="Window" value={String(selection.days)} SelectProps={{ native: true }} sx={{ ...selectSx, minWidth: 100 }}
           onChange={(e) => onChange({ ...selection, days: Number(e.target.value) })} inputProps={{ "data-testid": "log-list-days" }}>
           {LIST_WINDOWS.map((d) => <option key={d} value={String(d)}>{`${d} days`}</option>)}
         </TextField>
-        <TextField select size="small" label="Severity" value={selection.severity} SelectProps={{ native: true }} sx={{ minWidth: 140 }}
+        <TextField select size="small" label="Severity" value={selection.severity} InputLabelProps={{ shrink: true }} SelectProps={{ native: true }} sx={{ ...selectSx, minWidth: 110 }}
           onChange={(e) => onChange({ ...selection, severity: e.target.value as ListSelection["severity"] })} inputProps={{ "data-testid": "log-list-severity" }}>
           <option value="">any</option>
           {LIST_SEVERITIES.map((v) => <option key={v} value={v}>{v}</option>)}
         </TextField>
-        <TextField select size="small" label="Review state" value={selection.state} SelectProps={{ native: true }} sx={{ minWidth: 160 }}
+        <TextField select size="small" label="Review state" value={selection.state} InputLabelProps={{ shrink: true }} SelectProps={{ native: true }} sx={{ ...selectSx, minWidth: 130 }}
           onChange={(e) => onChange({ ...selection, state: e.target.value as ListSelection["state"] })} inputProps={{ "data-testid": "log-list-state" }}>
           <option value="">any</option>
           {LIST_STATES.map((v) => <option key={v} value={v}>{v}</option>)}
         </TextField>
+        {incidents.length > 0 && (
+          <TextField select size="small" label="Incident" value={incident} InputLabelProps={{ shrink: true }} SelectProps={{ native: true }} sx={{ ...selectSx, minWidth: 130 }}
+            onChange={(e) => onIncident(e.target.value)} inputProps={{ "data-testid": "log-list-incident" }}>
+            <option value="">all findings</option>
+            {incidents.map((i) => <option key={i.group} value={i.group}>{`Incident ${i.number} (${i.members.length} findings)`}</option>)}
+          </TextField>
+        )}
       </Stack>
       <Typography variant="caption" data-testid="log-list-caption" sx={{ color: m3.onSurfaceVar }}>
         Only the findings below follow this selection; the rest of the page always shows the last 7 days.
@@ -140,90 +151,25 @@ function ListControls({ selection, onChange }: { readonly selection: ListSelecti
   );
 }
 
-function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false }: {
-  readonly finding: LogFinding; readonly onAcknowledged: () => void; readonly clusterMember: boolean; readonly mayWrite?: boolean;
+/**
+ * The scenario cards behind one line: each card's state word (NOT CHECKED stays in sight) and name; the full cards, with
+ * their evidence and action text, open below.
+ */
+function ScenarioCards({ cards, complete, onOpenFinding }: {
+  readonly cards: readonly LogScenarioCard[]; readonly complete?: boolean; readonly onOpenFinding: (id: string) => void;
 }) {
-  const [acknowledging, setAcknowledging] = useState(false);
-  const kinds = layerBKinds(finding);
-  const stats = layerBStatsLine(finding);
+  const [open, setOpen] = useState(false);
+  const note = incompleteNote({ cards_complete: complete });
+  if (cards.length === 0) return <LogFindingCards cards={cards} complete={complete} />;
+  const names = cards.map((c) => `${cardStateWord(c)} ${c.name}`);
+  const summary = names.length > 2 ? `${names.slice(0, 2).join("; ")}; +${names.length - 2} more` : names.join("; ");
   return (
-    <Box id={`log-finding-${finding.finding_id}`} data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
-      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        <SeverityPill severity={finding.severity} dense title={severityRuleWord(finding.severity_rule)} />
-        {kinds.map((k) => <StatusChip key={k} tone="neutral" label={k} dense title={layerBKindWord(k)} />)}
-        <Typography sx={{ fontFamily: MONO, fontWeight: 650, fontSize: 13.5 }}>{findingTitle(finding)}</Typography>
-        <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{sourceLabel(finding.source_key)}</Typography>
-        {finding.review_state !== "OPEN" && <StatusChip tone="neutral" label={finding.review_state} dense />}
-      </Stack>
-      {finding.layer_b?.template_text && (
-        <Box sx={{ mt: 0.75 }}>
-          <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
-            {`Template (vocabulary form${finding.versions.catalog ? ` · catalog ${finding.versions.catalog}` : ""}${finding.versions.normaliser ? ` · ${finding.versions.normaliser}` : ""})`}
-          </Typography>
-          <Typography
-            data-testid="finding-template-text"
-            sx={{ mt: 0.25, fontFamily: MONO, fontSize: 12.5, bgcolor: m3.scLow, px: 1, py: 0.5, borderRadius: 1, overflowWrap: "anywhere" }}
-          >
-            {finding.layer_b.template_text}
-          </Typography>
-        </Box>
-      )}
-      <Typography variant="body2" sx={{ mt: 0.75 }}>{findingCounts(finding)}</Typography>
-      <Typography data-testid="finding-times" variant="caption" title={FINDING_TIMES_HINT} sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{findingTimeLine(finding)}</Typography>
-      {expectedWindowReason(finding) && (
-        <Typography data-testid="finding-expected-window" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>
-          {expectedWindowReason(finding)}
-        </Typography>
-      )}
-      {stats && (
-        <Typography data-testid="finding-layer-b-stats" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>
-          {stats}
-        </Typography>
-      )}
-      <Typography data-testid="finding-score" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>
-        {scoreLine(finding)}
-      </Typography>
-      <Typography data-testid="finding-versions" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5, fontFamily: MONO }}>
-        {versionsLine(finding)}
-      </Typography>
-      {(finding.labels.length > 0 || findingHistoryLabel(finding)) && (
-        <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
-          {finding.labels.map((l) => <StatusChip key={l} tone="neutral" label={labelWord(l)} dense />)}
-          {findingHistoryLabel(finding) && <StatusChip tone="neutral" label={findingHistoryLabel(finding) as string} dense />}
-        </Stack>
-      )}
-      <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5, fontFamily: MONO }}>
-        {finding.evidence_pointers.length === 0
-          ? "evidence: none recorded"
-          : `evidence: ${finding.evidence_pointers.length} pointer${finding.evidence_pointers.length === 1 ? "" : "s"} (chunk ${finding.evidence_pointers[0].chunk_id}, offset ${finding.evidence_pointers[0].offset})`}
-      </Typography>
-      <LogFindingEvidenceLines pointers={finding.evidence_pointers} evidenceState={finding.evidence_state} source={finding.source_key} />
-      {clusterMember && <LogFindingPeerLine findingId={finding.finding_id} />}
-      {suppressionLine(finding) && (
-        <Typography data-testid="finding-suppression" variant="body2" sx={{ mt: 0.75 }}>{suppressionLine(finding)}</Typography>
-      )}
-      {acknowledgementLine(finding) && (
-        <Box data-testid="finding-acknowledgement" sx={{ mt: 0.75 }}>
-          <Typography variant="body2">{acknowledgementLine(finding)}</Typography>
-          {acknowledgementNote(finding) && (
-            <Typography data-testid="finding-acknowledgement-note" variant="body2" sx={{ color: m3.onSurfaceVar, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-              {`Note: ${acknowledgementNote(finding)}`}
-            </Typography>
-          )}
-        </Box>
-      )}
-      {mayWrite && finding.suppression && <RevokeControl suppressionId={finding.suppression.suppression_id} onDone={onAcknowledged} />}
-      {mayWrite && finding.review_state !== "SUPPRESSED" && finding.review_state !== "CLOSED" && (
-        <SuppressControl finding={finding} onDone={onAcknowledged} />
-      )}
-      {finding.review_state === "OPEN" && finding.severity !== "INFO" && (
-        <Box sx={{ mt: 1 }}>
-          <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} onClick={() => setAcknowledging(true)}>Acknowledge</M3Button>
-          {acknowledging && (
-            <LogFindingAcknowledgeDialog finding={finding} onClose={() => setAcknowledging(false)} onAcknowledged={onAcknowledged} />
-          )}
-        </Box>
-      )}
+    <Box data-testid="log-scenario-cards">
+      <Button size="small" onClick={() => setOpen((v) => !v)} aria-expanded={open} sx={{ textTransform: "none", px: 0.5, fontWeight: 650, textAlign: "left" }}>
+        {`${open ? "▾" : "▸"} Scenario cards (${cards.length}): ${summary}`}
+      </Button>
+      {note && !open && <Typography variant="caption" sx={{ display: "block" }}>{note}</Typography>}
+      {open && <LogFindingCards cards={cards} complete={complete} onOpenFinding={onOpenFinding} />}
     </Box>
   );
 }
@@ -237,6 +183,8 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   const retention = useFetchOnMount(() => getLogRetention(), describeApiError);
   const [showSuppressed, setShowSuppressed] = useState(false);
   const [selection, setSelection] = useState<ListSelection>(DEFAULT_SELECTION);
+  const [incident, setIncident] = useState("");
+  const [focus, setFocus] = useState<{ readonly findingId: string; readonly nonce: number } | null>(null);
   const selected = !isDefaultSelection(selection);
   const selectedList = useSelectedList(deviceId, selection, selected);
 
@@ -273,15 +221,27 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   const splitList = !selected || selection.state === "";
   const overflow = list ? findingsOverflow(list) : null;
   const listShown = !list ? [] : splitList && !showSuppressed ? listSplit.open : list.findings;
+  const incidents = incidentsOf(listShown);
+  // A filter whose incident left the list (acknowledged elsewhere, another window) is no filter.
+  const filtered = incidents.find((i) => i.group === incident) ?? null;
+  const tableFindings = filtered ? filtered.members : listShown;
+  // A timeline bar or a scenario card asks for a 7-day finding: show it, whatever the table was narrowed to.
+  const openFinding = (findingId: string) => {
+    if (!tableFindings.some((x) => x.finding_id === findingId)) {
+      setIncident("");
+      setSelection(DEFAULT_SELECTION);
+    }
+    setFocus((previous) => ({ findingId, nonce: (previous?.nonce ?? 0) + 1 }));
+  };
   const exportRows = () => {
-    if (list && listShown.length > 0) {
-      downloadText(deviceFindingsFileName(new Date()), deviceFindingsCsv({ ...list, findings: listShown }, {
+    if (list && tableFindings.length > 0) {
+      downloadText(deviceFindingsFileName(new Date()), deviceFindingsCsv({ ...list, findings: tableFindings }, {
         masked: responsesAreMasked(), severity: selection.severity, reviewState: selection.state,
       }));
     }
   };
   return (
-    <Stack spacing={1.5} data-testid="log-findings-panel">
+    <Stack spacing={1} data-testid="log-findings-panel">
       <Box>
         <Stack direction="row" spacing={1.5} alignItems="baseline" flexWrap="wrap" useFlexGap>
           <Typography component="h3" sx={{ fontSize: 16, fontWeight: 650 }}>Log findings</Typography>
@@ -289,7 +249,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
             {`Last ${f.days} days · ${f.time_basis === "DEVICE_LOCAL" ? "device-local times" : f.time_basis}`}
           </Typography>
         </Stack>
-        <Typography data-testid="log-findings-headline" data-state={state} data-severity={chip.severity ?? ""} sx={{ fontSize: 18, fontWeight: 650, mt: 0.75 }}>
+        <Typography data-testid="log-findings-headline" data-state={state} data-severity={chip.severity ?? ""} sx={{ fontSize: 18, fontWeight: 650, mt: 0.25 }}>
           {findingsHeadline(f, c.summary)}
         </Typography>
         {notListed && (
@@ -301,9 +261,11 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           {`${!f.enabled && f.findings.some((x) => x.review_state === "OPEN") ? "Log detection is switched off: nothing new is being checked. " : ""}${notReadSentence(c, sourceLabel)}`}
         </Typography>
       </Box>
-      {shadow && <Typography data-testid="log-findings-shadow" variant="body2" sx={{ color: m3.onSurfaceVar }}>{shadow}</Typography>}
-      <LogFindingCards cards={cardsOf(f)} complete={f.cards_complete} />
-      <ListControls selection={selection} onChange={setSelection} />
+      <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} onOpenFinding={openFinding} />
+      {shadow && <Typography data-testid="log-findings-shadow" variant="caption" sx={{ color: m3.onSurfaceVar }}>{shadow}</Typography>}
+      <ScenarioCards cards={cardsOf(f)} complete={f.cards_complete} onOpenFinding={openFinding} />
+      <ListControls selection={selection} onChange={(next) => { setSelection(next); setIncident(""); }} incidents={incidents} incident={filtered?.group ?? ""}
+        onIncident={setIncident} />
       {selected && !list && selectedList.error === null && (
         <Typography data-testid="log-findings-list-loading" variant="body2" sx={{ color: m3.onSurfaceVar }}>Reading log findings…</Typography>
       )}
@@ -316,22 +278,11 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
         </Typography>
       )}
       {list && list.findings.length > 0 && (
-        <Stack spacing={1}>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Button variant="outlined" size="small" disabled={listShown.length === 0} onClick={exportRows} data-testid="log-findings-list-export"
-              title={deviceExportTitle({ shown: listShown.length, truncated: list.truncated })} sx={{ textTransform: "none" }}>
-              Download CSV
-            </Button>
-            {selected && <Typography variant="caption" data-testid="log-findings-list-counts" sx={{ color: m3.onSurfaceVar }}>
-              {`${list.findings.length} finding${list.findings.length === 1 ? "" : "s"} in the last ${list.days} days (${selectionWords(selection)})`}
-            </Typography>}
-          </Stack>
-          {splitList && listSplit.suppressed.length > 0 && (
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="log-findings-suppressed-summary">
-              <Typography variant="body2">{suppressedCountLine(listSplit.suppressed.length, list.days)}</Typography>
-              <M3Button emphasis="outlined" onClick={() => setShowSuppressed((v) => !v)}>
-                {showSuppressed ? "Hide suppressed" : "Show suppressed"}
-              </M3Button>
+        <Stack spacing={0.75}>
+          {filtered && (
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Typography data-testid="log-incident-header" variant="body2" sx={{ fontWeight: 650 }}>{incidentHeader(filtered.members)}</Typography>
+              <Button size="small" onClick={() => setIncident("")} sx={{ textTransform: "none" }}>Show all findings</Button>
             </Stack>
           )}
           {listShown.length === 0 && (
@@ -339,19 +290,10 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
               {`Every finding in the last ${list.days} days is suppressed (${listSplit.suppressed.length}); none is counted as open.`}
             </Typography>
           )}
-          {worstFirst(groupByIncident(listShown)).map((members) => {
-            const cards = members.map((finding) => (
-              <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={refreshAll} clusterMember={clusterMember} mayWrite={mayWrite} />
-            ));
-            if (members.length < 2) return cards;
-            return (
-              <Stack key={`incident-${members[0].finding_id}`} spacing={1} data-testid="log-incident-group" data-count={members.length}
-                sx={{ borderLeft: `3px solid ${ROLE_COLORS[severityTone(worstIncidentSeverity(members))].border}`, pl: 1.25 }}>
-                <Typography data-testid="log-incident-header" component="h4" sx={{ fontSize: 13.5, fontWeight: 650 }}>{incidentHeader(members)}</Typography>
-                {cards}
-              </Stack>
-            );
-          })}
+          {tableFindings.length > 0 && (
+            <LogFindingsTable rows={findingRows(tableFindings)} incidents={incidents} onFilterIncident={setIncident} focus={focus}
+              onChanged={refreshAll} clusterMember={clusterMember} mayWrite={mayWrite} truncated={list.truncated} />
+          )}
           {list.truncated && !selected && <Typography variant="caption">list truncated: narrow with the selection above or the CLI (log-findings)</Typography>}
           {list.truncated && selected && (
             <Typography variant="caption" data-testid="log-findings-list-truncated">
@@ -364,9 +306,25 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
               {overflow.critical ? `${overflow.text}: CRITICAL findings are among the ones not listed` : overflow.text}
             </Typography>
           )}
+          {splitList && listSplit.suppressed.length > 0 && (
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="log-findings-suppressed-summary">
+              <Typography variant="body2">{suppressedCountLine(listSplit.suppressed.length, list.days)}</Typography>
+              <M3Button emphasis="outlined" onClick={() => setShowSuppressed((v) => !v)}>
+                {showSuppressed ? "Hide suppressed" : "Show suppressed"}
+              </M3Button>
+            </Stack>
+          )}
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Button variant="outlined" size="small" disabled={tableFindings.length === 0} onClick={exportRows} data-testid="log-findings-list-export"
+              title={deviceExportTitle({ shown: tableFindings.length, truncated: list.truncated })} sx={{ textTransform: "none" }}>
+              Download CSV
+            </Button>
+            {selected && <Typography variant="caption" data-testid="log-findings-list-counts" sx={{ color: m3.onSurfaceVar }}>
+              {`${list.findings.length} finding${list.findings.length === 1 ? "" : "s"} in the last ${list.days} days (${selectionWords(selection)})`}
+            </Typography>}
+          </Stack>
         </Stack>
       )}
-      <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} />
       <LogWhatWasChecked findings={f} coverage={c} kept={retention.data?.kept} />
       <LogDeviceTemplates deviceId={deviceId} />
     </Stack>

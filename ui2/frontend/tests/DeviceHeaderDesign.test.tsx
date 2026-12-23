@@ -691,6 +691,7 @@ describe("the cluster Logs tab shows the selected member's log findings", () => 
     const m = stubFindings();
     mount(<ClusterLogsPanel members={members} allMembers={members} vendorHint="check_point" />);
     await screen.findAllByText("hw.edac.ce");
+    fireEvent.click(screen.getByTestId("log-finding-what"));
     fireEvent.click(screen.getByRole("button", { name: "Peer member" }));
     const line = await screen.findByTestId("finding-peer-line");
     expect(line.textContent).toContain("peer member FW-TANGO-05: 12 lines");

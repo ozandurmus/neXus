@@ -20,7 +20,8 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: fullMode() ? "**/*.spec.ts" : ["**/screens.spec.ts", "**/key-views.spec.ts"],
   grep: selectionGrep(),
-  testIgnore: "**/chassis-failover.spec.ts", // offline synthetic proof: run with playwright.chassis-local.config.ts
+  // Offline synthetic proofs, each run with its own local config (chassis, log findings).
+  testIgnore: ["**/chassis-failover.spec.ts", "**/log-findings.spec.ts"],
   globalSetup: "./e2e/global-setup.ts",
   fullyParallel: false,
   workers: 1,

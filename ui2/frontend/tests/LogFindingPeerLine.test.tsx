@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
@@ -98,6 +98,14 @@ describe("LogFindingPeerLine", () => {
   });
 });
 
+/** Opens every closed row of the findings table; an opened row shows its newest occurrence. */
+async function openRows() {
+  await screen.findAllByTestId("log-finding-row");
+  for (const row of screen.getAllByTestId("log-finding-row")) {
+    if (row.getAttribute("data-open") === "false") fireEvent.click(within(row).getByTestId("log-finding-what"));
+  }
+}
+
 describe("LogFindingsPanel peer button", () => {
   const finding = (): LogFinding => ({
     finding_id: ID, device_id: "FW-TANGO-04", source_key: "cp_messages", layer: "A", rule_id: "layer-a-severity", kind: "MARKER",
@@ -127,10 +135,10 @@ describe("LogFindingsPanel peer button", () => {
       <JobWindowContext.Provider value={{ open: true, label: null }}><LogFindingsPanel deviceId="FW-TANGO-04" clusterMember={clusterMember} /></JobWindowContext.Provider>
     </ThemeProvider>);
 
-  it("offers the button on a card of a cluster member, and reads the peer on a click", async () => {
+  it("offers the button in an opened finding of a cluster member, and reads the peer on a click", async () => {
     stubPanel();
     panel(true);
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     fireEvent.click(screen.getByText("Peer member"));
     await waitFor(() => expect(screen.getByTestId("finding-peer-line").textContent).toContain("peer member FW-JULIET-06: 12 lines"));
   });
@@ -138,7 +146,7 @@ describe("LogFindingsPanel peer button", () => {
   it("offers no button for a device that is no cluster member", async () => {
     stubPanel();
     panel(false);
-    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await openRows();
     expect(screen.queryByText("Peer member")).toBeNull();
   });
 });

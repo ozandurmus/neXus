@@ -23,6 +23,7 @@
     "vite.config.ts",
     "playwright.config.ts",
     "playwright.policy-local.config.ts",
+    "playwright.log-findings-local.config.ts",
     "browser-tests",
     "e2e"
   ]
