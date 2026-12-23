@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import com.securityexpert.nexus.ui2.service.policy.PolicyCpUnusedCaveat;
 import com.securityexpert.nexus.ui2.service.policy.PolicyInsights;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalObservation;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
@@ -326,8 +327,13 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         }
         Table table = new Table("header", "Header and freshness", ReportBuilder.columns("field", "Field", "value", "Value"),
                 rows, "No header.");
-        return new Section("header", "Header and freshness", List.of(), List.of(), List.of(table),
-                List.of("Times are UTC. Every age is the age of the stored evidence, not of this report."));
+        List<String> notes = new ArrayList<>();
+        notes.add("Times are UTC. Every age is the age of the stored evidence, not of this report.");
+        // PO 2026-12-16 (D2): the unused queue of a Check Point package says what a zero hit count proves.
+        if (proposal == null && "unused".equals(queue) && PolicyCpUnusedCaveat.applies(f.vendor(null))) {
+            notes.addAll(PolicyCpUnusedCaveat.SENTENCES);
+        }
+        return new Section("header", "Header and freshness", List.of(), List.of(), List.of(table), notes);
     }
 
     private static Section coverageSection(Facts f, List<Row> rows, boolean proposalMode, Instant proposalSnapshot,

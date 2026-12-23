@@ -47,6 +47,8 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
     private final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker(new byte[32]);
 
     boolean policyStored = true;
+    /** The vendor of the stored package the facts answer for. */
+    String factsVendor = "CP";
     boolean snapshotComplete = true;
     boolean ruleNameIsFormula;
     String observationState = "WAITING_COLLECTION";
@@ -91,7 +93,7 @@ final class PolicyProposalReportFixture implements PolicyProposalReportBuilder.S
         lastFactsDays = days;
         if (!POLICY_ID.equals(policyId) || !policyStored) return Optional.empty();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("vendor", "CP");
+        body.put("vendor", factsVendor);
         Map<String, Object> pkg = new LinkedHashMap<>();
         pkg.put("name", PACKAGE_NAME);
         pkg.put("sourceId", "src-1");

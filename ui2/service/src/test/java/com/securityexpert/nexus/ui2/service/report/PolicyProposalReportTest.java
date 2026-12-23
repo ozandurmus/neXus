@@ -354,6 +354,36 @@ class PolicyProposalReportTest {
     }
 
     @Test
+    void theCheckPointUnusedQueueReportSaysInItsHeaderWhatAZeroHitCountProvesInEveryFormat() throws Exception {
+        // Word for word from PO_DECISION_RECORD_2026_12_16_S7_HITCOUNT_AND_ACCOUNTS.md section 1.2.
+        List<String> sentences = List.of("Check Point hit counts total only supported gateways with Hit Count enabled; a zero means no match "
+                + "on those gateways, and gateways with Hit Count disabled, unsupported gateways, or documented vendor hit-count defects "
+                + "also report zero.",
+                "Management hit-count retention is not known (Check Point default is 3 months); hits older than the management retention "
+                + "period are not reported by the manager.");
+        for (ReportBuilder.Caller caller : List.of(RAW, MASKED)) {
+            ReportDocument doc = project(build(queue("unused", null), caller), caller == RAW ? ProjectionMode.RAW : ProjectionMode.MASKED);
+            assertTrue(headerNotes(doc).containsAll(sentences), headerNotes(doc).toString());
+            for (var format : Map.of(ReportFormat.CSV, new CsvReportRenderer(), ReportFormat.XLSX, new XlsxReportRenderer(),
+                    ReportFormat.PDF, new PdfReportRenderer()).entrySet()) {
+                String text = ReportMaskingBytesTest.scan(format.getKey(), format.getValue().render(doc)).replaceAll("\\s+", " ");
+                for (String sentence : sentences) assertTrue(text.contains(sentence), format.getKey() + " misses: " + sentence);
+            }
+        }
+        for (String other : List.of("expired", "all")) {
+            assertEquals(1, headerNotes(build(queue(other, null), RAW)).size(), other);
+        }
+        fx.factsVendor = "PAN";
+        ReportDocument paloAlto = build(queue("unused", null), RAW);
+        assertEquals(1, headerNotes(paloAlto).size(), headerNotes(paloAlto).toString());
+        assertFalse(csv(paloAlto, ProjectionMode.RAW).contains("Check Point hit counts"));
+    }
+
+    private static List<String> headerNotes(ReportDocument doc) {
+        return doc.sections().stream().filter(s -> s.id().equals("header")).findFirst().orElseThrow().notes();
+    }
+
+    @Test
     void anI9FindingPrintsItsSubKindInWordsAndNoNumberTheStoredInsightDoesNotCarry() {
         Map<String, Object> counter = new java.util.LinkedHashMap<>();
         counter.put("scheduleSubKind", "EXPIRING_14D");

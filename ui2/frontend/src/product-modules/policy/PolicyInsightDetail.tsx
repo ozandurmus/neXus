@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { getPolicyInsight, type InsightChangeTrace, type InsightChangeTraceRule, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
-import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, buildBasketItem, coverReasons,
+import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CP_UNUSED_CAVEAT_SENTENCES, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, buildBasketItem, coverReasons,
   i9ScheduleStateWords, i9SubKind, insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
   type BasketItem, type ChangeItem, type OptionKind, type SuggestedAction } from "./policyInsightActions";
 import { StatusPill } from "../../ui-kit/StatusPill";
@@ -167,6 +167,13 @@ function ActionCard({ action, insight, chosen, add }: { action: SuggestedAction;
   </Box>;
 }
 
+/** The non-dismissible Check Point unused-rule notice (queue and I10 detail); the caller shows it for Check Point only. */
+export function CpUnusedCaveatNotice() {
+  return <Box role="note" data-cp-unused-caveat sx={{ mt: 1, px: 1.25, py: 0.75, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLow }}>
+    {CP_UNUSED_CAVEAT_SENTENCES.map(sentence => <Typography key={sentence} variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{sentence}</Typography>)}
+  </Box>;
+}
+
 export interface InsightDetailProps {
   policy: string; insightId: string; days: number;
   /** The package's vendor from the list response; it picks the vendor words of the client-composed sentences. */
@@ -271,6 +278,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
       {insight.evidence.map(e => <li key={e}><Typography variant="body2">{e}</Typography></li>)}
       {insight.evidence.length === 0 && <li><Typography variant="body2">Derived from the stored object inventory and where-used counts.</Typography></li>}
     </Box>
+    {insight.insightType === "I10" && vendor === "CP" && <CpUnusedCaveatNotice />}
     {insight.insightType === "I10" && <Box aria-label="Counter evidence" sx={{ mt: 1 }}>
       <Typography variant="body2">Hits: {counter.hits ?? "no hit count returned"} · First hit: {counter.firstHit ? formatStamp(counter.firstHit as string) : "no date returned"} · Last hit: {counter.lastHit ? formatStamp(counter.lastHit as string) : "no date returned"}</Typography>
       <Typography variant="body2">Source: {counter.hitSource === "mds" ? "management server" : counter.hitSource === "device" ? "firewalls (summed over every target)" : "not recorded"} · Collected: {counter.hitsCollectedAt ? formatStamp(counter.hitsCollectedAt as string) : "not recorded"}</Typography>
