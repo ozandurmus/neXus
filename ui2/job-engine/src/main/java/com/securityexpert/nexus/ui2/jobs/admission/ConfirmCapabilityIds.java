@@ -7,7 +7,8 @@ import java.util.Set;
  * admissible against a {@code DRAFT} device: the enrollment confirm."
  * {@link JobAdmissionService} consults this closed set to grant the one
  * narrow exception EC-J1 authorizes; every other capability id keeps F4's
- * unconditional {@code DRAFT} refusal (EC-J2), unchanged. Declared here,
+ * unconditional {@code DRAFT} refusal (EC-J2), unchanged, except the three topology measurements of the 2026-12-23
+ * successor ({@link TopologyMeasurementTargets}). Declared here,
  * in {@code job-engine}, so both the admission check and a worker's own
  * claim-time re-check (mirroring the same rule) share one definition
  * rather than each re-deriving it.

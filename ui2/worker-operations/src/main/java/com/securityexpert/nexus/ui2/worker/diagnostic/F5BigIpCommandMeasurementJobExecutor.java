@@ -12,6 +12,7 @@ import java.util.function.LongSupplier;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
+import com.securityexpert.nexus.ui2.jobs.admission.TopologyMeasurementTargets;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.F5BigIpCommandMeasurement.Row;
@@ -85,7 +86,8 @@ public final class F5BigIpCommandMeasurementJobExecutor {
         Optional<DeviceRecord> device = devices.find(deviceId);
         var endpoint = devices.findEndpointByDeviceId(deviceId)
                 .filter(e -> deviceId.equals(e.deviceId()) && "https".equals(e.transportKind()));
-        if (device.isEmpty() || !device.get().permitsReadCollection()
+        if (device.isEmpty() || !TopologyMeasurementTargets.permits(F5BigIpCommandMeasurement.CAPABILITY, device.get().vendorHint(),
+                device.get().enrollmentState(), device.get().disabled())
                 || !F5BigIpCommandMeasurement.VENDOR.equals(device.get().vendorHint()) || !"gateway".equals(device.get().role())
                 || endpoint.isEmpty() || measurements == null || settings == null || host == null || credentialRef == null) {
             reject(jobId, epoch, "F5_MEASUREMENT_UNAVAILABLE");

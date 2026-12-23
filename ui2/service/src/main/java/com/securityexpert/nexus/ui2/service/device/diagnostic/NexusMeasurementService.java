@@ -53,7 +53,7 @@ public final class NexusMeasurementService {
             return new AdmissionResult.Refused(settings.allowedSettingInvalid() ? "NEXUS_MEASUREMENT_SETTING_INVALID"
                     : "NEXUS_MEASUREMENT_NOT_ALLOWED", "no Nexus row is enabled by the server setting");
         }
-        return admission.submit(NexusCommandMeasurement.CAPABILITY, deviceId, "nexus-measure:" + deviceId + ":" + request, actor,
+        return admission.submitTopologyMeasurement(NexusCommandMeasurement.CAPABILITY, deviceId, "nexus-measure:" + deviceId + ":" + request, actor,
                 ActionRegistry.FMG_DIAGNOSTIC_RUN);
     }
 }

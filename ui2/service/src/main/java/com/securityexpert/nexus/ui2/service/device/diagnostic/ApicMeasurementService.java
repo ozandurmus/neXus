@@ -54,7 +54,7 @@ public final class ApicMeasurementService {
             return new AdmissionResult.Refused(settings.allowedSettingInvalid() ? "APIC_MEASUREMENT_SETTING_INVALID"
                     : "APIC_MEASUREMENT_NOT_ALLOWED", "no APIC row is enabled by the server setting");
         }
-        return admission.submit(ApicCommandMeasurement.CAPABILITY, deviceId, "apic-measure:" + deviceId + ":" + request, actor,
+        return admission.submitTopologyMeasurement(ApicCommandMeasurement.CAPABILITY, deviceId, "apic-measure:" + deviceId + ":" + request, actor,
                 ActionRegistry.FMG_DIAGNOSTIC_RUN);
     }
 }

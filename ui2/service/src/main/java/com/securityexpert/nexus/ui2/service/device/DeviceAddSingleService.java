@@ -68,11 +68,12 @@ public final class DeviceAddSingleService {
             // Cisco Nexus (NX-OS) read-only, over the existing SSH transport with an ssh_password credential by reference
             // (PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md Q3; NEXUS_READONLY_ONBOARDING_DRAFT_2026_12_16.md).
             // No confirm capability exists yet (onboarding draft B-1 / O-2: its first-contact gate entry is not approved), so
-            // the device is registered DRAFT with no job; EC-J1 keeps every other job off a DRAFT device.
+            // the device is registered DRAFT with no job; EC-J1 keeps every job off a DRAFT device except its own measurement
+            // (PO 2026-12-23, TopologyMeasurementTargets).
             "cisco_nxos", new VendorMapping("ssh_exec", null),
             // F5 BIG-IP read-only over iControl REST (HTTPS) with an api_password credential by reference (PO 2026-12-17;
             // F5_BIGIP_COMMAND_GATE_PROPOSAL_2026_12_16.md section 2). No confirm capability exists, so the unit is registered
-            // DRAFT with no job, exactly like cisco_nxos; EC-J1 keeps every other job off a DRAFT device.
+            // DRAFT with no job, exactly like cisco_nxos; EC-J1 and its 2026-12-23 successor apply the same way.
             "f5_bigip", new VendorMapping("https", null));
 
     /** Cisco NX-OS: role gateway only (a routing switch), no confirm capability yet. */
@@ -86,8 +87,8 @@ public final class DeviceAddSingleService {
     /**
      * Cisco ACI APIC read-only over its REST API (HTTPS) with an api_password credential by reference (PO 2026-12-17;
      * ACI_APIC_COMMAND_GATE_PROPOSAL_2026_12_16.md section 1): role management_server only (a fabric controller, not in the data
-     * path). No confirm capability exists, so the controller is registered DRAFT with no job, exactly like cisco_nxos; EC-J1 keeps
-     * every other job off a DRAFT device. Kept outside VENDOR_MAPPINGS on purpose: that map is a ten-entry Map.of.
+     * path). No confirm capability exists, so the controller is registered DRAFT with no job, exactly like cisco_nxos; EC-J1 and
+     * its 2026-12-23 successor (its own measurement only) apply the same way. Kept outside VENDOR_MAPPINGS on purpose: that map is a ten-entry Map.of.
      */
     static final String APIC = "cisco_apic";
 

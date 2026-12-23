@@ -9,6 +9,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -232,14 +235,32 @@ class NexusCommandMeasurementJobExecutorTest {
     }
 
     @Test
-    void onlyAnEnrolledNexusIsMeasured() {
-        for (var target : List.of(new Harness("cisco_nxos", DeviceEnrollmentState.DRAFT), new Harness("cisco_asa",
+    void onlyAnEnrolledOrDraftNexusThatIsNotDisabledIsMeasured() {
+        var disabled = new Harness("cisco_nxos", DeviceEnrollmentState.DRAFT);
+        when(disabled.devices.find("device-1")).thenReturn(Optional.of(new DeviceRecord("device-1", "gateway", "cisco_nxos",
+                "manual", Instant.now(), false, DeviceEnrollmentState.DRAFT, true, "credential-ref")));
+        for (var target : List.of(disabled, new Harness("cisco_nxos", DeviceEnrollmentState.UNREACHABLE),
+                new Harness("cisco_asa", DeviceEnrollmentState.DRAFT), new Harness("cisco_asa",
                 DeviceEnrollmentState.ENROLLED))) {
             target.run("N10");
             assertEquals("REJECTED", target.finalState);
             assertEquals("NEXUS_MEASUREMENT_UNAVAILABLE", target.finalReason);
             assertEquals(0, target.shell.connects);
         }
+    }
+
+    /** PO 2026-12-23: a topology source stays DRAFT (it has no confirm job); its own measurement runs. */
+    @Test
+    void aDraftNexusIsMeasuredAndStaysAsItWas() {
+        var h = new Harness("cisco_nxos", DeviceEnrollmentState.DRAFT);
+        h.run("N10");
+        assertEquals("COMPLETED", h.finalState);
+        assertEquals("NEXUS_MEASUREMENT_RECORDED", h.finalReason);
+        assertEquals(List.of(Row.N10.literal()), h.shell.commands);
+        assertEquals(1, h.measurements.rows.size());
+        verify(h.devices, atLeastOnce()).find("device-1");
+        verify(h.devices, atLeastOnce()).findEndpointByDeviceId("device-1");
+        verifyNoMoreInteractions(h.devices); // the device row is only read: never enrolled, no identity written
     }
 
     // ------------------------------------------------------------------ the session
