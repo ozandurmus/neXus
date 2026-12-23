@@ -6,7 +6,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { LogFindingsTimeline } from "../src/product-modules/inventory/LogFindingsTimeline";
 import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer, LogScenarioCard } from "../src/auth/adminApi";
 
-/** The device timeline as the operator reads it: hatch and word for UNKNOWN, accessible bars and markers, no claim of health. */
+/** The device timeline as the operator reads it: one line per day, hatch and words for unread, no claim of health. */
 const TODAY = "2026-11-24";
 const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
 const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
@@ -28,48 +28,63 @@ const coverage = (over: Partial<LogCoverageAnswer> = {}): LogCoverageAnswer => (
 const view = (f: LogFinding[], c: LogCoverageAnswer) => render(
   <ThemeProvider theme={m3Theme}><LogFindingsTimeline findings={findings(f)} coverage={c} today={TODAY} /></ThemeProvider>);
 const laneOf = (day: string) => screen.getAllByTestId("timeline-lane").find((l) => l.getAttribute("data-day") === day)!;
+const countsOf = (day: string) => within(laneOf(day)).getByTestId("timeline-lane-counts").textContent;
+const track = (day: string) => within(laneOf(day)).getByTestId("timeline-track");
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("LogFindingsTimeline window reasons", () => {
-  it("keeps the cell text short and reads the reason sentence in the hover title and the accessible name", () => {
-    const sentence = "no run outcome was recorded for this source and collection job";
-    view([], coverage({ windows: [{ ...win(TODAY, "NOT_COLLECTED"), reason: "NO_RUN_RECORD", reason_sentence: sentence }] }));
-    const cell = within(laneOf(TODAY)).getByTestId("timeline-window");
-    expect(cell.textContent).toBe("NOT_COLLECTED · UNKNOWN");
-    expect(cell.getAttribute("title")).toContain(`UNKNOWN: ${sentence}`);
-    expect(cell.getAttribute("aria-label")).toContain(sentence);
-  });
-});
-
 describe("LogFindingsTimeline", () => {
-  it("draws one lane per day, newest first, with the device-local caption and the axis ticks", () => {
+  it("draws one line per day, newest first, with one legend and the axis ticks", () => {
     view([], coverage());
     expect(screen.getAllByTestId("timeline-lane").map((l) => l.getAttribute("data-day"))).toEqual(
       ["2026-11-24", "2026-11-23", "2026-11-22", "2026-11-21", "2026-11-20", "2026-11-19", "2026-11-18"]);
-    expect(screen.getByTestId("timeline-caption").textContent).toContain("times are device-local");
+    expect(screen.getByTestId("timeline-caption").textContent).toContain("Times are device-local.");
+    expect(screen.getAllByTestId("timeline-legend")).toHaveLength(1);
     for (const tick of ["00", "06", "12", "18", "24"]) expect(screen.getAllByText(tick).length).toBeGreaterThan(0);
   });
 
-  it("shades a non-evaluated window with a hatch and a word, and does not hatch an evaluated one", () => {
-    view([], coverage({ windows: [win(TODAY, "GAP"), win(TODAY, "EVALUATED")] }));
-    const cells = within(laneOf(TODAY)).getAllByTestId("timeline-window");
-    const gap = cells.find((c) => c.getAttribute("data-state") === "GAP")!;
-    const ok = cells.find((c) => c.getAttribute("data-state") === "EVALUATED")!;
-    expect(gap.getAttribute("data-hatched")).toBe("true");
-    expect(gap.textContent).toBe("GAP · UNKNOWN");
-    expect(ok.getAttribute("data-hatched")).toBe("false");
-    expect(ok.textContent).toBe("EVALUATED");
+  it("writes no word inside the track and gives the day's time span and reason on focus", () => {
+    const span = { window_start: "2026-11-24T06:00:00", window_end: "2026-11-24T12:00:00" };
+    const gap = { ...win(TODAY, "GAP", "cp_fwd_elg"), reason_sentence: "a collection gap was recorded", window_start: "2026-11-24T18:00:00", window_end: "2026-11-24T21:30:00" };
+    view([finding()], coverage({ windows: [{ ...win(TODAY, "EVALUATED"), ...span }, gap] }));
+    const lane = laneOf(TODAY);
+    expect(lane.getAttribute("data-status")).toBe("PARTLY_READ");
+    expect(countsOf(TODAY)).toBe("partly read · 1 ATTENTION");
+    expect(track(TODAY).parentElement!.textContent).toBe("");
+    expect(track(TODAY).getAttribute("tabindex")).toBe("0");
+    expect(track(TODAY).getAttribute("aria-label")).toContain("Logs read 06:00 to 12:00");
+    const read = within(lane).getByTestId("timeline-read");
+    expect(read.style.left).toBe("25%");
+    expect(read.style.width).toBe("25%");
+    const unread = within(lane).getByTestId("timeline-unread");
+    expect(unread.getAttribute("tabindex")).toBe("0");
+    expect(unread.getAttribute("aria-label")).toBe("Not read 18:00 to 21:30: fwd.elg: a collection gap was recorded");
   });
 
-  it("draws a day without coverage as UNKNOWN and claims no health while a window is not evaluated", () => {
-    view([], coverage({ windows: [win("2026-11-23", "GAP")] }));
-    const none = laneOf(TODAY);
-    expect(none.getAttribute("data-has-coverage")).toBe("false");
-    expect(within(none).getByTestId("timeline-no-coverage").textContent).toBe("no coverage (UNKNOWN)");
-    expect(within(none).getByTestId("timeline-track").getAttribute("data-hatched")).toBe("true");
-    expect(screen.getByTestId("timeline-unknown-note").textContent).toContain("not a statement of health");
-    expect(screen.getByTestId("log-findings-timeline").textContent).not.toMatch(/healthy|no findings|all clear/i);
+  it("marks a partly read day with a band when the unread hours are not known", () => {
+    view([], coverage({ windows: [win(TODAY, "EVALUATED"), { ...win(TODAY, "NOT_COLLECTED"), reason_sentence: "no run outcome was recorded" }] }));
+    const band = within(laneOf(TODAY)).getByTestId("timeline-unread-unplaced");
+    expect(band.getAttribute("aria-label")).toBe("Not read, hours not known: messages: no run outcome was recorded");
+    expect(countsOf(TODAY)).toBe("partly read · nothing found");
+  });
+
+  it("tells no record, not read and read apart in words, and claims no health", () => {
+    view([], coverage({ windows: [win("2026-11-23", "GAP"), win("2026-11-22", "EVALUATED")] }));
+    expect(countsOf(TODAY)).toBe("no record");
+    expect(countsOf("2026-11-23")).toBe("not read");
+    expect(countsOf("2026-11-22")).toBe("nothing found");
+    expect(within(laneOf(TODAY)).queryByTestId("timeline-read")).toBeNull();
+    expect(screen.getByTestId("timeline-unknown-note").textContent).toContain("does not mean nothing happened");
+    expect(screen.getByTestId("log-findings-timeline").textContent).not.toMatch(/healthy|all clear/i);
+  });
+
+  it("shows no row and no box for a source that is not analysed", () => {
+    view([], coverage({ windows: [win(TODAY, "EVALUATED"), win(TODAY, "UNSUPPORTED", "cp_cpd_elg"), win(TODAY, "UNSUPPORTED", "cp_fwd_elg")] }));
+    const lane = laneOf(TODAY);
+    expect(lane.getAttribute("data-status")).toBe("READ");
+    expect(within(lane).queryByTestId("timeline-unread")).toBeNull();
+    expect(within(lane).queryByTestId("timeline-unread-unplaced")).toBeNull();
+    expect(screen.getByTestId("log-findings-timeline").textContent).not.toMatch(/cpd\.elg|fwd\.elg|UNSUPPORTED|EVALUATED|clock position|stretch|anchor|\bP1\b/);
   });
 
   it("gives a finding bar an accessible label with its title, and scrolls to its card on click", () => {
@@ -80,144 +95,41 @@ describe("LogFindingsTimeline", () => {
     document.body.appendChild(card);
     view([finding()], coverage({ windows: [win(TODAY, "EVALUATED")] }));
     const bar = screen.getByRole("button", { name: "ATTENTION hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0, 00:30 to 04:54" });
-    expect(bar.getAttribute("title")).toBe(bar.getAttribute("aria-label"));
-    expect(bar.textContent).toBe("hw.edac.ce");
+    expect(bar.textContent).toBe("");
     fireEvent.click(bar);
     expect(scroll).toHaveBeenCalledTimes(1);
     card.remove();
   });
 
-  it("marks a boot with an accessible label and prints the server's counting sentence; boots are not buttons", () => {
-    view([], coverage({
-      windows: [win(TODAY, "EVALUATED")], boot_anchors: [{ at: "2026-11-24T03:05:09", day: TODAY }],
-      boot_anchors_counts: "kern.boot anchors seen in stored evidence for the last 7 days; a boot with no stored evidence is not shown",
-    }));
-    const boot = screen.getByRole("img", { name: "boot 03:05" });
+  it("marks a reboot with an accessible label; a reboot is not a button", () => {
+    view([], coverage({ windows: [win(TODAY, "EVALUATED")], boot_anchors: [{ at: "2026-11-24T03:05:09", day: TODAY }] }));
+    const boot = screen.getByRole("img", { name: "reboot 03:05" });
     expect(laneOf(TODAY).contains(boot)).toBe(true);
+    expect(countsOf(TODAY)).toBe("1 reboot");
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByTestId("timeline-boot-counts").textContent).toContain("a boot with no stored evidence is not shown");
-    expect(screen.queryByTestId("timeline-boot-truncated")).toBeNull();
+    expect(screen.queryByTestId("timeline-boots-unknown")).toBeNull();
   });
 
-  it("says when boot anchors are missing from the answer or cut at the cap", () => {
+  it("says when reboots are missing from the answer or cut at the cap", () => {
     const { unmount } = view([], coverage());
-    expect(screen.getByTestId("timeline-boot-counts").textContent).toContain("not reported by this server (UNKNOWN)");
+    expect(screen.getByTestId("timeline-boots-unknown").textContent).toContain("UNKNOWN");
     unmount();
-    view([], coverage({ boot_anchors: [], boot_anchors_counts: "kern.boot anchors", boot_anchors_truncated: true }));
-    expect(screen.getByTestId("timeline-boot-truncated").textContent).toContain("older anchors are not drawn");
+    view([], coverage({ boot_anchors: [], boot_anchors_truncated: true }));
+    expect(screen.getByTestId("timeline-boot-truncated").textContent).toContain("older ones are not");
   });
 
-  it("prints counted numbers for a lane and never an expected number", () => {
-    view([finding()], coverage({ windows: [win(TODAY, "EVALUATED"), win(TODAY, "EVALUATED"), win(TODAY, "GAP")] }));
-    const text = within(laneOf(TODAY)).getByTestId("timeline-lane-summary").textContent!;
-    expect(text).toBe("3 windows recorded, 2 evaluated, 1 UNKNOWN · 1 finding drawn · 0 boot anchors");
-    expect(text).not.toMatch(/expected/i);
-  });
-
-  it("folds pure-UNSUPPORTED sources into one expandable hatched summary and keeps analysed sources visible", () => {
-    view([], coverage({ windows: [
-      win(TODAY, "EVALUATED", "cp_messages"), win(TODAY, "UNSUPPORTED", "cp_cpd_elg"), win(TODAY, "UNSUPPORTED", "cp_cpd_elg"),
-      win(TODAY, "UNSUPPORTED", "cp_fwd_elg"),
-    ] }));
-    const lane = laneOf(TODAY);
-    expect(within(lane).getByTestId("timeline-coverage-divider").textContent).toBe("Coverage windows (a stretch is the span of the window's stored lines; a cell has no clock position)");
-    expect(within(lane).getAllByTestId("timeline-window")).toHaveLength(1);
-    expect(within(lane).getByTestId("timeline-clock-unknown").textContent).toBe("clock position UNKNOWN:");
-    const toggle = within(lane).getByTestId("timeline-unsupported-toggle");
-    expect(toggle.textContent).toContain("2 sources not analysed in P1 (UNSUPPORTED · UNKNOWN)");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const cells = within(lane).getAllByTestId("timeline-window");
-    expect(cells).toHaveLength(4);
-    expect(cells.filter((c) => c.getAttribute("data-hatched") === "true")).toHaveLength(3);
-  });
-
-  it("draws a window with a stored line span as a stretch with its device-local title, and hatches an unevaluated one", () => {
-    const span = { window_start: "2026-11-24T06:00:00", window_end: "2026-11-24T12:00:00" };
-    view([], coverage({ windows: [{ ...win(TODAY, "EVALUATED"), ...span }, { ...win(TODAY, "GAP", "cp_fwd_elg"), window_start: "2026-11-24T18:00:00", window_end: "2026-11-24T21:30:00" }] }));
-    const lane = laneOf(TODAY);
-    expect(within(lane).queryAllByTestId("timeline-window")).toHaveLength(0);
-    const stretches = within(lane).getAllByTestId("timeline-window-stretch");
-    expect(stretches).toHaveLength(2);
-    const ok = stretches.find((s) => s.getAttribute("data-state") === "EVALUATED")!;
-    expect(ok.getAttribute("title")).toContain("window 06:00 to 12:00 (device-local), first to last stored line");
-    expect(ok.getAttribute("data-hatched")).toBe("false");
-    expect(ok.style.left).toBe("25%");
-    expect(ok.style.width).toBe("25%");
-    const gap = stretches.find((s) => s.getAttribute("data-state") === "GAP")!;
-    expect(gap.getAttribute("data-hatched")).toBe("true");
-    expect(gap.textContent).toBe("GAP · UNKNOWN");
-    expect(within(lane).getAllByTestId("timeline-source-track")).toHaveLength(2); // one sub-row per source
-    expect(within(lane).queryByTestId("timeline-clock-unknown")).toBeNull();
-  });
-
-  it("keeps a window without a span as a cell labelled clock position UNKNOWN, next to a placed one, and leaves a no-coverage day unchanged", () => {
-    view([], coverage({ windows: [
-      { ...win(TODAY, "EVALUATED"), window_start: "2026-11-24T06:00:00", window_end: "2026-11-24T07:00:00" },
-      { ...win(TODAY, "GAP"), job_id: "job-2", window_start: null, window_end: null },
-    ] }));
-    const lane = laneOf(TODAY);
-    expect(within(lane).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
-    const cell = within(lane).getByTestId("timeline-window");
-    expect(cell.textContent).toBe("GAP · UNKNOWN");
-    expect(cell.getAttribute("title")).toContain("clock position UNKNOWN");
-    expect(within(lane).getByTestId("timeline-clock-unknown").textContent).toBe("clock position UNKNOWN:");
-    const none = laneOf("2026-11-23");
-    expect(within(none).getByTestId("timeline-no-coverage").textContent).toBe("no coverage (UNKNOWN)");
-    expect(within(none).queryAllByTestId("timeline-window-stretch")).toHaveLength(0);
-  });
-
-  it("draws a stretch across midnight on both days", () => {
-    view([], coverage({ windows: [{ ...win("2026-11-23", "EVALUATED"), window_start: "2026-11-23T23:00:00", window_end: "2026-11-24T01:00:00" }] }));
-    expect(within(laneOf("2026-11-23")).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
-    expect(within(laneOf(TODAY)).getAllByTestId("timeline-window-stretch")).toHaveLength(1);
-  });
-
-  describe("scenario card names", () => {
-    const FA = "a".repeat(32);
-    const card = (over: Partial<LogScenarioCard> = {}): LogScenarioCard => ({
+  it("says the card read reached its limit, and nothing for an answer without cards", () => {
+    const card: LogScenarioCard = {
       card_id: "card.memory.dimm", name: "card.memory.dimm", device_id: "FW-TANGO-04", window_day: TODAY, state: "RAISED", severity: "ATTENTION",
-      severity_rule: "CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H", provenance: "PROVISIONAL", labels: [], evidence: [], action_text: null, finding_ids: [FA],
-      review_state: "OPEN", reason: null, ...over,
-    });
-    const viewWith = (extra: Partial<LogFindingsAnswer>) => render(
-      <ThemeProvider theme={m3Theme}>
-        <LogFindingsTimeline findings={{ ...findings([finding({ finding_id: FA })]), ...extra }} coverage={coverage()} today={TODAY} />
-      </ThemeProvider>);
-
-    it("shows the card name and its severity word on the lane and the bar", () => {
-      viewWith({ cards: [card()], cards_complete: true });
-      const chip = within(laneOf(TODAY)).getByText("card.memory.dimm ATTENTION");
-      expect(chip.getAttribute("data-card-chip")).toBe("card.memory.dimm");
-      const bar = within(laneOf(TODAY)).getByTestId("timeline-bar");
-      expect(bar.textContent).toBe("hw.edac.ce - card.memory.dimm");
-      expect(bar.getAttribute("aria-label")).toContain("feeds card card.memory.dimm");
-      expect(screen.queryByText(/reached its limit/)).toBeNull();
-    });
-
-    it("says suppressed in the chip text of a SUPPRESSED card", () => {
-      viewWith({ cards: [card({ review_state: "SUPPRESSED" })], cards_complete: true });
-      const chip = within(laneOf(TODAY)).getByText("card.memory.dimm ATTENTION · suppressed");
-      expect(chip.getAttribute("data-suppressed")).toBe("true");
-    });
-
-    it("adds the incomplete-read sentence to the caption when cards_complete is false", () => {
-      viewWith({ cards: [card()], cards_complete: false });
-      expect(screen.getByTestId("timeline-caption").textContent).toContain(
-        "The findings read reached its limit: a card may be missing, so a bar without a card name is not proof that no card was built.");
-    });
-
-    it("prints no card text and no sentence when the answer carries no cards", () => {
-      viewWith({ cards_complete: false });
-      expect(document.querySelector("[data-card-chip]")).toBeNull();
-      expect(screen.getByTestId("timeline-caption").textContent).not.toContain("reached its limit");
-      expect(within(laneOf(TODAY)).getByTestId("timeline-bar").textContent).toBe("hw.edac.ce");
-    });
-
-    it("draws no chip for a card whose findings are not drawn", () => {
-      viewWith({ cards: [card({ finding_ids: ["f".repeat(32)] })], cards_complete: true });
-      expect(document.querySelector("[data-card-chip]")).toBeNull();
-    });
+      severity_rule: "ANY_UE", provenance: "PROVISIONAL", labels: [], evidence: [], action_text: null, finding_ids: ["a".repeat(32)], review_state: "OPEN", reason: null,
+    };
+    const withCards = (extra: Partial<LogFindingsAnswer>) => render(
+      <ThemeProvider theme={m3Theme}><LogFindingsTimeline findings={{ ...findings([finding()]), ...extra }} coverage={coverage()} today={TODAY} /></ThemeProvider>);
+    const first = withCards({ cards: [card], cards_complete: false });
+    expect(screen.getByTestId("timeline-cards-incomplete").textContent).toContain("a card may be missing");
+    expect(within(laneOf(TODAY)).getByTestId("timeline-bar").getAttribute("aria-label")).toContain("feeds card card.memory.dimm");
+    first.unmount();
+    withCards({ cards_complete: false });
+    expect(screen.queryByTestId("timeline-cards-incomplete")).toBeNull();
   });
 });

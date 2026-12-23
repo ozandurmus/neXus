@@ -24,7 +24,7 @@ describe("logFindingCardsModel", () => {
     expect(cardTone(card())).toBe("warn");
     expect(cardTone(card({ severity: "CRITICAL" }))).toBe("bad");
     expect(cardTone(card({ state: "NOT_EVALUATED", severity: null }))).toBe("unknown");
-    expect(cardStateWord(card({ state: "NOT_EVALUATED", severity: null }))).toBe("NOT EVALUATED");
+    expect(cardStateWord(card({ state: "NOT_EVALUATED", severity: null }))).toBe("NOT CHECKED");
     expect(cardStateWord(card())).toBe("ATTENTION");
   });
 
@@ -42,12 +42,12 @@ describe("logFindingCardsModel", () => {
   it("says why a card was not evaluated and that this is not a statement of health", () => {
     const n = card({ state: "NOT_EVALUATED", severity: null, severity_rule: null, reason: "COVERAGE_GAP", action_text: null });
     const line = notEvaluatedLine(n) ?? "";
-    expect(line).toContain("Card not evaluated");
-    expect(line).toContain("(GAP)");
+    expect(line).toContain("Card not checked");
+    expect(line).toContain("the log window has a gap");
     expect(line).toContain("not a statement that there is no problem");
     expect(severityRuleLine(n)).toBeNull();
     expect(notEvaluatedLine(card())).toBeNull();
-    expect(notEvaluatedLine(card({ state: "NOT_EVALUATED", reason: null }))).toContain("(UNKNOWN)");
+    expect(notEvaluatedLine(card({ state: "NOT_EVALUATED", reason: null }))).toContain("the coverage of the day is not known");
   });
 
   it("counts what it counts and keeps a suppressed underlying finding visible", () => {

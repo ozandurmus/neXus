@@ -143,15 +143,16 @@ describe("log finding suppression in the findings panel", () => {
     expect(screen.queryByText("hw.mce")).toBeNull();
     expect(screen.getByTestId("log-findings-suppressed-summary").textContent).toContain(
       "1 suppressed finding in the last 7 days: still created and counted by the engine, but not in the chip or the open counts");
-    // the chip counts the open finding only
-    expect(screen.getByText("ATTENTION 1")).toBeTruthy();
+    // the headline counts the open finding only
+    expect(screen.getByTestId("log-findings-headline").textContent).toBe("1 open finding in the last 7 days: 1 ATTENTION.");
     fireEvent.click(screen.getByRole("button", { name: "Show suppressed" }));
-    // the suppressed finding is listed and also drawn on the timeline once shown (two matches)
-    expect((await screen.findAllByText("hw.mce")).length).toBe(2);
+    // the suppressed finding is listed and also drawn on the timeline once shown
+    expect(await screen.findByText("hw.mce")).toBeTruthy();
+    expect(screen.getAllByTestId("timeline-bar").some((b) => b.getAttribute("aria-label")?.includes("hw.mce"))).toBe(true);
     expect(screen.getByTestId("finding-suppression").textContent).toContain("known noise on the test pair");
     expect(screen.getByRole("button", { name: "Hide suppressed" })).toBeTruthy();
-    // still only the open finding in the chip
-    expect(screen.getByText("ATTENTION 1")).toBeTruthy();
+    // still only the open finding in the headline
+    expect(screen.getByTestId("log-findings-headline").textContent).toBe("1 open finding in the last 7 days: 1 ATTENTION.");
   });
 
   it("revokes a suppression with a reason, for a session that may write", async () => {
@@ -172,8 +173,8 @@ describe("log finding suppression in the findings panel", () => {
     stub([suppressedFinding()], false);
     view();
     const text = await screen.findByTestId("log-findings-all-suppressed");
-    expect(text.textContent).toContain("Every finding in the last 7 days is suppressed (1); none is counted in the chip.");
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("NO_FINDINGS");
+    expect(text.textContent).toContain("Every finding in the last 7 days is suppressed (1); none is counted as open.");
+    expect(screen.getByTestId("log-findings-headline").textContent).toContain("No open findings in the logs that were read");
   });
 
   it("marks a suppressed finding that was also acknowledged", async () => {
