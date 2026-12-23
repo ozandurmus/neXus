@@ -882,6 +882,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s12_vendor_script_w0_export",
+      "category": "product",
+      "title": "PI cleanup S12: vendor-doc research & human-trial W0 script export",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
