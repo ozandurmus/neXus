@@ -84,3 +84,8 @@ policy_insight_count	policy	OWNED	service	V411: write-once count rows of a heade
 estate_label_group	platform-shared	OWNED	service	V420; granted by its own migration (after the V363 refresh)
 estate_label	platform-shared	OWNED	service	V420; granted by its own migration (after the V363 refresh)
 estate_label_assignment	platform-shared	OWNED	service	V420; granted by its own migration (after the V363 refresh)
+access_path_tufin_setting	reporting	OWNED	service,worker_general	V422; granted by its own migration
+access_path_query	reporting	OWNED	service,worker_general	V422; granted by its own migration
+access_path_run	reporting	OWNED	service,worker_general	V422; granted by its own migration; the general worker runs it
+access_path_pair	reporting	OWNED	service,worker_general	V422; granted by its own migration
+access_path_rule	reporting	OWNED	service,worker_general	V422; granted by its own migration

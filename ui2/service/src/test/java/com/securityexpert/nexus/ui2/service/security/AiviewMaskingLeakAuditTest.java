@@ -82,6 +82,10 @@ class AiviewMaskingLeakAuditTest {
             // other screens, operator-typed group and label names are replaced by opaque ones, no name part is in the
             // answer (LabelService); the advice refuses an unmasked body
             "LabelResponse",
+            // Access path report (reviewed 2026-12-23): addresses, firewalls, hops, rules, objects and query names are
+            // pseudonymised by AccessPathService; the connection row is never answered to aiview; the advice refuses an
+            // unmasked body
+            "AccessPathResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 
@@ -167,6 +171,7 @@ class AiviewMaskingLeakAuditTest {
      */
     static final Map<String, String> REVIEWED = Map.ofEntries(
             Map.entry("actor", "ZoneMatrixService tokenises; DiagnosticService maskSerial; ChangeEvent self-masks"),
+            Map.entry("excludedUserRules", "access path report: an integer count of the user rules left out of a result, no identity"),
             Map.entry("actor_filter", "ChangeFeedService coverage note: fixed product text naming the closed filter value (unknown or known), no identity"),
             Map.entry("actorCandidates", "PolicyPrivacy.mask projects it (policy bodies)"),
             Map.entry("actorState", "PolicyPrivacy closed vocabulary"),

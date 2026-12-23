@@ -64,6 +64,7 @@ class EstatePrincipalColumnSchemaTest {
                 "rou_ledger_settings.updated_by", "support_bundle_upload.requested_by", "system_log_settings.updated_by", "topology_link_override.created_by",
                 "topology_link_override.revoked_by", "topology_snapshot.built_by", "zone_matrix_reference_confirmation.confirmed_by",
                 "estate_label.updated_by", "estate_label_assignment.updated_by", "estate_label_group.updated_by",
+                "access_path_tufin_setting.updated_by", "access_path_query.updated_by", "access_path_run.requested_by",
                 "zone_matrix_settings.updated_by", "zone_matrix_version.created_by", "zone_matrix_version.published_by", "zone_matrix_version.updated_by"}) {
             EXCLUDED_WITH_REASON.put(column, FINGERPRINT);
         }

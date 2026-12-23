@@ -90,6 +90,9 @@ class AiviewDiagnosticReadOnlyTest {
                 // firewall and policy labels, read only and masked: names pseudonymised, never the name part behind a
                 // suggestion; never label_write (PO_DECISION_RECORD_2026_12_23_FIREWALL_AND_POLICY_LABELS.md)
                 ActionRegistry.LABEL_READ,
+                // access path report, read only and masked; never its run or connection actions
+                // (PO_DECISION_RECORD_2026_12_23_ACCESS_PATH_REPORT_TUFIN_BACKED.md)
+                ActionRegistry.ACCESS_PATH_REPORT_READ,
                 // Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4, FROZEN; PO 2026-12-07): the
                 // reads that were open to every session (Optional.empty) now name their roles, aiview among them, masked.
                 // Not a new reach: aiview already passed each of these routes.

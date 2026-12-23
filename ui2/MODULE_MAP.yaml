@@ -183,6 +183,7 @@ modules:
     frontend_api: ui2/frontend/src/modules/reporting/api.ts
     route_prefixes:
       - "/api/v2/reports"
+      - "/api/v2/access-path-reports"
   platform-shared:
     # Cross-module contracts and the composition roots. Its rules are shared unless a rule says shared: false
     # (platform code that runs only in the service pod: controllers, security, the shell UI, the CLI, LDAP).
@@ -260,7 +261,7 @@ paths:
   #   persistence-devices        discovery (implementations), lifecycle
   #   persistence-configuration  device/configuration
   #   persistence-failover       failover
-  #   persistence-diagnostics    diagnostic, supportbundle, snmp, logdetect, staticroute, pathvalidation, rouledger
+  #   persistence-diagnostics    diagnostic, supportbundle, snmp, logdetect, staticroute, pathvalidation, rouledger, accesspath
   #   persistence-script         script
   #   persistence-platform       eventtrigger, schedule, advisory, label (the service only)
   # Stayed in the core: the root classes and the nine shared packages below, the tiny tools packages (packetanalysis 1 class,
@@ -462,6 +463,10 @@ paths:
   # ---- reporting ---------------------------------------------------------------------------------------------------
   - {gradle: persistence, package: persistence/report/, module: reporting}
   - {gradle: service, package: service/report/, module: reporting}
+  # Access path report (PO 2026-12-23): the service stores and answers, the general worker asks Tufin.
+  - {gradle: service, package: service/accesspath/, module: reporting}
+  - {gradle: persistence-diagnostics, package: persistence/accesspath/, module: reporting, deploy_targets: [service, worker]}
+  - {gradle: worker-operations, package: worker/accesspath/, module: reporting, deploy_targets: [worker]}
   - {prefix: ui2/frontend/src/app-shell/reports/, module: reporting}
 
 # Test scopes (module independence phase 2, step 1; PO decision D6, 2026-12-07): paths that are no Java module and no

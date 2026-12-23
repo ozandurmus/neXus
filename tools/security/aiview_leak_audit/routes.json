@@ -2,6 +2,10 @@
  "source": "ui2/service/src/test/resources/authorization/route-authorization-decision-table.golden.txt",
  "placeholder": "synthetic-ref",
  "routes": [
+  "/api/v2/access-path-reports",
+  "/api/v2/access-path-reports/queries/synthetic-ref/runs",
+  "/api/v2/access-path-reports/runs/synthetic-ref",
+  "/api/v2/access-path-reports/runs/synthetic-ref/pairs",
   "/api/v2/asa-failover/runs",
   "/api/v2/asa-failover/runs/synthetic-ref",
   "/api/v2/asa-failover/summary",

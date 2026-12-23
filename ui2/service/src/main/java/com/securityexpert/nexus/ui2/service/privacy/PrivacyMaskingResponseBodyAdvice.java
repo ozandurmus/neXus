@@ -143,6 +143,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return targets.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.accesspath.AccessPathResponse accessPath) {
+            // The access path report projects itself (AccessPathService: the policy and trace pseudonyms of addresses,
+            // firewalls, rules, objects and query names); masking it again would change the pseudonyms.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!accessPath.masked()) throw new IllegalStateException("access path projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return accessPath.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.label.LabelResponse labels) {
             // Labels project themselves (LabelService: the same device, cluster and policy pseudonyms as the other screens,
             // operator-typed label names replaced, no name part); masking them again would change the pseudonyms.

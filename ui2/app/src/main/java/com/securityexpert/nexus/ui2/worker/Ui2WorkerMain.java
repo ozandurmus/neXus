@@ -657,6 +657,12 @@ public final class Ui2WorkerMain {
         // idle until an admin turns the fleet switch on (Administration > SNMP polling).
         var snmpPoller = com.securityexpert.nexus.ui2.worker.snmp.SnmpPollerRuntime.start(transactionBoundary, gateRegistry,
                 resolverComponents);
+        // Access path report (PO_DECISION_RECORD_2026_12_23): asks the configured Tufin server, one request at a time; idle
+        // until a run is queued and the connection is switched on. It contacts no network device.
+        var accessPathRunner = com.securityexpert.nexus.ui2.worker.accesspath.AccessPathRunner.tufin(
+                new com.securityexpert.nexus.ui2.persistence.accesspath.JooqAccessPathStore(transactionBoundary), httpsCertificateTrust,
+                panCredentialResolver, PolicyInventorySourceTypes.perRun(policyCollectionRepository));
+        accessPathRunner.start();
         health.markStarted();
 
         // Graceful drain on SIGTERM (a rollout): stop claiming, finish what is running, up to
@@ -673,6 +679,7 @@ public final class Ui2WorkerMain {
             health.markDraining();
             claimLoops.forEach(WorkerClaimLoop::requestStop);
             snmpPoller.close();
+            accessPathRunner.close();
             executor.shutdown();
             reconcilerExecutor.shutdown();
             try {
