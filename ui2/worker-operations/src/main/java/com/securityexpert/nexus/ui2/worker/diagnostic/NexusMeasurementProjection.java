@@ -14,6 +14,8 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.io.JsonEOFException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,10 +28,16 @@ import com.securityexpert.nexus.ui2.jobs.transport.StreamedInteractiveResult;
  * projection holds:
  *
  * <ul>
- *   <li>the outcome class {@code OK} / {@code NOT_JSON} / {@code ERROR_TEXT} / {@code REFUSED} / {@code TIMEOUT} /
+ *   <li>the outcome class {@code OK} / {@code NOT_JSON} / {@code EMPTY} (a JSON row answered with nothing; what that
+ *       means is not proven) / {@code ERROR_TEXT} / {@code REFUSED} / {@code TIMEOUT} /
  *       {@code CHANNEL_FAILED};</li>
  *   <li>elapsed milliseconds, a size bucket ({@code LT_4_KIB}, {@code LT_64_KIB}, {@code LT_1_MIB}, {@code GE_1_MIB}), the line
  *       count and the pager prompts answered;</li>
+ *   <li>for a JSON row whose command completed without an error text, how the answer was read, in fixed words and counts only:
+ *       {@code jsonForm} = {@code SINGLE_LINE} (one JSON object, read as it came) / {@code REJOINED} (one JSON object once the
+ *       line breaks were removed) / {@code EMPTY} / {@code MULTIPLE_VALUES} / {@code NOT_JSON_TEXT} / {@code CUT_OFF} (ends
+ *       before the value closes); {@code joinedLines}, the lines joined for the second strict read (0 when none were); and
+ *       {@code fullWidthLines}, true when there is more than one line and all but the last have the terminal width;</li>
  *   <li>for JSON: the set of key names of identifier shape (a key of any other shape is counted, never named), and the row
  *       count of every {@code TABLE_*} -- never a value;</li>
  *   <li>presence booleans: any key or line containing {@code auth}, {@code key}, {@code pass} or {@code secret} (case
@@ -45,7 +53,15 @@ import com.securityexpert.nexus.ui2.jobs.transport.StreamedInteractiveResult;
 public final class NexusMeasurementProjection {
     private NexusMeasurementProjection() {}
 
-    public enum Outcome { OK, NOT_JSON, ERROR_TEXT, REFUSED, TIMEOUT, CHANNEL_FAILED }
+    public enum Outcome { OK, NOT_JSON, EMPTY, ERROR_TEXT, REFUSED, TIMEOUT, CHANNEL_FAILED }
+
+    public enum JsonForm { SINGLE_LINE, REJOINED, EMPTY, MULTIPLE_VALUES, NOT_JSON_TEXT, CUT_OFF }
+
+    /** The columns the interactive shell opens its terminal with ({@code setPtySize(4096, ...)}). */
+    static final int TERMINAL_COLUMNS = 4096;
+
+    /** How one answer was read: the object (or {@code null}), the form, and the joined text when a second read was tried. */
+    private record JsonRead(JsonNode tree, JsonForm form, String joined, int joinedLines, boolean fullWidthLines) {}
 
     /** Identifier shape: the only key names that are listed. Anything else (an address, an interface, a space) is counted. */
     static final Pattern KEY_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_-]{0,63}");
@@ -74,7 +90,7 @@ public final class NexusMeasurementProjection {
     public static Map<String, Object> project(Row row, StreamedInteractiveResult result, String text, long elapsedMs,
             Optional<String> expectedDigest) {
         Outcome outcome;
-        JsonNode tree = null;
+        JsonRead read = null;
         switch (result.kind()) {
             case TIMED_OUT -> outcome = Outcome.TIMEOUT;
             case CLI_ERROR -> outcome = Outcome.REFUSED;
@@ -85,13 +101,14 @@ public final class NexusMeasurementProjection {
                 } else if (!row.json()) {
                     outcome = body.isEmpty() ? Outcome.ERROR_TEXT : Outcome.OK;
                 } else {
-                    tree = parse(body);
-                    outcome = tree != null && tree.isObject() ? Outcome.OK : Outcome.NOT_JSON;
-                    if (outcome != Outcome.OK) tree = null;
+                    read = read(body);
+                    outcome = read.tree() != null ? Outcome.OK
+                            : read.form() == JsonForm.EMPTY ? Outcome.EMPTY : Outcome.NOT_JSON;
                 }
             }
             default -> outcome = Outcome.CHANNEL_FAILED;
         }
+        JsonNode tree = read == null ? null : read.tree();
         Map<String, Object> projection = head("MEASURED", row);
         projection.put("outcome", outcome.name());
         projection.put("commandSent", true);
@@ -99,10 +116,17 @@ public final class NexusMeasurementProjection {
         projection.put("sizeBucket", sizeBucket(result.bytes()));
         projection.put("lineCount", result.lines());
         projection.put("pagerPrompts", result.pagesAnswered());
+        if (read != null) {
+            projection.put("jsonForm", read.form().name());
+            projection.put("joinedLines", read.joinedLines());
+            projection.put("fullWidthLines", read.fullWidthLines());
+        }
 
         Map<String, Boolean> presence = new LinkedHashMap<>();
         for (String term : SECRET_TERMS) presence.put(term, false);
         if (text != null) for (String line : text.split("\n", -1)) mark(presence, line);
+        // A word broken across two lines is only visible in the joined text.
+        if (read != null && read.joined() != null) mark(presence, read.joined());
         if (tree != null) {
             TreeSet<String> names = new TreeSet<>();
             int[] notListed = {0};
@@ -144,13 +168,55 @@ public final class NexusMeasurementProjection {
         return ERROR_LINE.matcher(first).lookingAt();
     }
 
-    /** Strict: one JSON value, nothing after it. A parse failure carries no message out of this method. */
+    /**
+     * Strict first, as received. If that fails and there is more than one line (the terminal breaks a long line at its
+     * width), the line breaks are removed and the text is read strictly again: a raw line break is not legal inside a JSON
+     * string and has no meaning outside one, so this cannot change a valid value. No bracket, quote or comma is repaired.
+     */
+    private static JsonRead read(String body) {
+        if (body.isEmpty()) return new JsonRead(null, JsonForm.EMPTY, null, 0, false);
+        String[] lines = body.split("\n", -1);
+        boolean fullWidth = fullWidth(lines);
+        JsonNode tree = parse(body);
+        if (tree != null) return new JsonRead(tree, JsonForm.SINGLE_LINE, null, 0, fullWidth);
+        if (lines.length == 1) return new JsonRead(null, failure(body), null, 0, false);
+        String joined = body.replace("\r", "").replace("\n", "");
+        tree = parse(joined);
+        return new JsonRead(tree, tree != null ? JsonForm.REJOINED : failure(joined), joined, lines.length, fullWidth);
+    }
+
+    private static boolean fullWidth(String[] lines) {
+        for (int i = 0; i < lines.length - 1; i++) {
+            String line = lines[i].endsWith("\r") ? lines[i].substring(0, lines[i].length() - 1) : lines[i];
+            if (line.codePointCount(0, line.length()) != TERMINAL_COLUMNS) return false;
+        }
+        return lines.length > 1;
+    }
+
+    /** Strict: one JSON object, nothing after it. A parse failure carries no message out of this method. */
     private static JsonNode parse(String body) {
         if (body.isEmpty() || body.charAt(0) != '{') return null;
         try {
-            return JSON.readTree(body);
+            JsonNode tree = JSON.readTree(body);
+            return tree != null && tree.isObject() ? tree : null;
         } catch (Exception notJson) {
             return null;
+        }
+    }
+
+    /** Why a text is not one JSON object, as one fixed word; the parser's own message is never passed on. */
+    private static JsonForm failure(String text) {
+        if (text.charAt(0) != '{') return JsonForm.NOT_JSON_TEXT;
+        boolean closed = false;
+        try (JsonParser parser = JSON.createParser(text)) {
+            parser.nextToken();
+            parser.skipChildren();
+            closed = true;
+            return parser.nextToken() == null ? JsonForm.NOT_JSON_TEXT : JsonForm.MULTIPLE_VALUES;
+        } catch (JsonEOFException endsEarly) {
+            return closed ? JsonForm.NOT_JSON_TEXT : JsonForm.CUT_OFF;
+        } catch (Exception notJson) {
+            return JsonForm.NOT_JSON_TEXT;
         }
     }
 

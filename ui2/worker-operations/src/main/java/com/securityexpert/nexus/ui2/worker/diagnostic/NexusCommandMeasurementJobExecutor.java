@@ -49,7 +49,7 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
  *       {@link NexusMeasurementProjection} and dropped. The streaming shell path writes neither the answer to the job
  *       transcript nor any device text to a log line; only the projection is stored ({@code system_log_measurement}, vendor
  *       {@code cisco_nxos}, source = the row's gate id). No parsing into inventory.</li>
- *   <li>A timeout, a refusal or an unreadable answer ends that row with its outcome; the session continues with the next row.
+ *   <li>A timeout, a refusal, an empty or an unreadable answer ends that row with its outcome; the session continues with the next row.
  *       A lost session stops the job; the rows not sent are recorded as {@code NOT_SENT}.</li>
  * </ul>
  */
