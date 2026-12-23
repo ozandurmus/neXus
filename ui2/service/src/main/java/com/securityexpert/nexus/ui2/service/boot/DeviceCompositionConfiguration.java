@@ -835,9 +835,13 @@ public class DeviceCompositionConfiguration {
             com.securityexpert.nexus.ui2.persistence.artefact.BackupPolicyRepository policyRepository,
             BackupCollectService collectService,
             com.securityexpert.nexus.ui2.service.schedule.FamilySwitch switches,
-            com.securityexpert.nexus.ui2.service.device.backup.MdsExportEligibility mdsExportEligibility) {
+            com.securityexpert.nexus.ui2.service.device.backup.MdsExportEligibility mdsExportEligibility,
+            TransactionBoundary transactionBoundary) {
         // PO 2026-11-18: the scheduled MDS export; UI2_CP_MDS_EXPORT_SCHEDULE=true turns it on (code default off).
+        var queue = new com.securityexpert.nexus.ui2.persistence.jobrecords.ScheduledBackupQueueRepository(transactionBoundary);
+        collectService.withBackupHistory(queue::lastSuccessfulBackups);
         return new com.securityexpert.nexus.ui2.service.device.backup.BackupScheduler(policyRepository, collectService, switches)
+                .withMissedWindowSweep(queue)
                 .withMdsExport(mdsExportEligibility,
                         () -> "true".equalsIgnoreCase(OverwatchEnv.getOrDefault("UI2_CP_MDS_EXPORT_SCHEDULE", "false")));
     }
@@ -870,6 +874,16 @@ public class DeviceCompositionConfiguration {
                 scheduler.mdsExportTick(java.time.Instant.now());
             } catch (RuntimeException e) {
                 LOG.warning("[BACKUP_SCHEDULE] MDS export tick failed: " + e.getMessage());
+            }
+        }
+
+        /** Every five minutes: ends scheduled jobs whose backup window closed before a worker claimed them. */
+        @org.springframework.scheduling.annotation.Scheduled(cron = "0 */5 * * * *", zone = JobWindowPolicy.ZONE)
+        public void sweepTick() {
+            try {
+                scheduler.sweepMissedWindows(java.time.Instant.now());
+            } catch (RuntimeException e) {
+                LOG.warning("[BACKUP_SCHEDULE] missed window sweep failed: " + e.getMessage());
             }
         }
 

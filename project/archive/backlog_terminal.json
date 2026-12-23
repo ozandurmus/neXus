@@ -900,6 +900,15 @@
       "priority": "P2",
       "target": "advisory intake",
       "note": ""
+    },
+    {
+      "id": "tdb_cp_gateway_backup_stuck_requested",
+      "category": "technical_debt",
+      "title": "TDB-P1: scheduled backups not claimed before 03:00 stay REQUESTED forever; the same devices miss nightly backups and stale MDS export rows block the scheduled export",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

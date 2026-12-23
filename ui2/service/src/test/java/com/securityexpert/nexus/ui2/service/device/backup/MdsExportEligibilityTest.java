@@ -105,6 +105,22 @@ class MdsExportEligibilityTest {
     }
 
     @Test
+    void sqlIgnoresOnlySchedulerRowsOfAnEarlierDayThatNoResumeGraceKeepsAlive() {
+        var capture = new Capture();
+        var eligibility = new MdsExportEligibility(capture.boundary(List.of()));
+
+        eligibility.dueTargets(istanbulMidnight("2026-12-23"));
+
+        assertTrue(capture.sql.contains("and not (j.state = 'REQUESTED' and j.submitted_at < "), capture.sql);
+        assertTrue(capture.sql.contains("j.window_bypass_role is null and j.trigger_window_exemption is null"), capture.sql);
+        assertTrue(capture.sql.contains("(j.resume_eligible_until is null or j.resume_eligible_until <= now())"), capture.sql);
+        var bound = java.util.Arrays.asList(capture.bindings);
+        assertTrue(bound.contains("system:backup-scheduler"));
+        assertTrue(bound.contains("system:mds-export-scheduler"));
+        assertTrue(bound.contains("cp_mds_export"));
+    }
+
+    @Test
     void dayStartArgumentIsBoundAsTheExportCutoff() {
         var capture = new Capture();
         var eligibility = new MdsExportEligibility(capture.boundary(List.of()));
@@ -112,8 +128,9 @@ class MdsExportEligibilityTest {
 
         eligibility.dueTargets(dayStart);
 
-        assertEquals(1, capture.bindings.length);
+        // The day start is bound twice: as the dead-row boundary and as the one-export-per-day cutoff.
         assertEquals(Timestamp.from(dayStart), capture.bindings[0]);
+        assertEquals(Timestamp.from(dayStart), capture.bindings[capture.bindings.length - 1]);
     }
 
     @Test

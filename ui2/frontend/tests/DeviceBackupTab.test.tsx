@@ -115,6 +115,10 @@ describe("one status word per attempt", () => {
     expect(attemptWords("COMPLETED", "completed in 8038ms")).toMatchObject({ word: "Completed", inline: null, detail: "in 8038ms" });
   });
 
+  it("shows a job that missed its window as a missed backup, never a success", () => {
+    expect(attemptWords("CANCELLED", "BACKUP_WINDOW_MISSED")).toMatchObject({ word: "Missed backup window", tone: "bad" });
+  });
+
   it("shortens host_key_mismatch and partial lines to a word with the detail kept", () => {
     const hostKey = attemptWords("FAILED", "connect_failed: host_key_mismatch expected fingerprint-detail-synthetic");
     expect(hostKey).toMatchObject({ word: "Host key mismatch", tone: "bad", inline: null });

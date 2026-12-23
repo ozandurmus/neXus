@@ -48,6 +48,7 @@ class PaloAltoBackupExecutorTest {
         int exportStatus = 200;
 
         boolean sshReachable = true;
+        String keygenFailure;
         final List<String> shellCommands = new ArrayList<>();
         ExecResult showConfigResult;
         String setFormatText = "set deviceconfig system hostname fw\nset deviceconfig system dns-setting servers primary 192.0.2.53\n"
@@ -75,6 +76,7 @@ class PaloAltoBackupExecutorTest {
         public XmlApiResult xmlApiCall(ApiTarget target, XmlApiSpec spec, Duration timeout) {
             calls.add(spec);
             if ("keygen".equals(spec.type())) {
+                if (keygenFailure != null) return new XmlApiResult.Failed(keygenFailure);
                 assertEquals("backup-user", spec.formParams().get("user"), "keygen must use the resolved credential");
                 return new XmlApiResult.Completed(200, "<response status=\"success\"><result><key>K-1</key></result></response>");
             }
@@ -168,6 +170,21 @@ class PaloAltoBackupExecutorTest {
 
         assertFalse(result.success());
         assertTrue(transport.calls.isEmpty());
+    }
+
+    @Test
+    void aRefusedConnectionEndsTheRunAtTheFirstStepWithItsReasonKept() {
+        FakeTransport transport = new FakeTransport();
+        transport.keygenFailure = "pan keygen TRANSPORT_ERROR [CONNECT_REFUSED]: no usable key after 3 attempt(s)";
+        MemoryStore store = new MemoryStore();
+
+        var result = executor(transport, store).executeBackup(new ApiTarget("ep-1", "https://fw"), "cred-ref-1", "dev-1", "job-1", "");
+
+        assertFalse(result.success());
+        assertTrue(result.errorMessage().contains("CONNECT_REFUSED"), result.errorMessage());
+        assertEquals(1, transport.calls.size(), "nothing else is sent to a device that refused the connection");
+        assertTrue(transport.shellCommands.isEmpty());
+        assertFalse(store.finished);
     }
 
     @Test

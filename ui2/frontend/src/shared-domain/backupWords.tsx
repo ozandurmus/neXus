@@ -170,6 +170,8 @@ export function attemptWords(
 ): AttemptWords {
   const cleaned = cleanReason(state, reason);
   const archiveComplete = options?.archiveComplete ?? true;
+  // A scheduled job that no worker claimed before its backup window closed: a missed backup, never a success.
+  if (cleaned === "BACKUP_WINDOW_MISSED") return { word: "Missed backup window", tone: "bad", inline: null, detail: cleaned };
   if (cleaned && /host_key_mismatch/i.test(cleaned)) return { word: "Host key mismatch", tone: "bad", inline: null, detail: cleaned };
   if (cleaned && /^credential_unresolvable\b/i.test(cleaned)) {
     const detail = cleaned.replace(/^credential_unresolvable[\s:.-]*/i, "").trim();

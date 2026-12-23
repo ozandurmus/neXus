@@ -273,6 +273,26 @@ public final class BackupCollectService {
         }
     }
 
+    private java.util.function.Supplier<java.util.Map<String, Instant>> lastSuccessfulBackups = java.util.Map::of;
+
+    /** Where the scheduled run learns each device's last successful backup; without it the device list order stands. */
+    public BackupCollectService withBackupHistory(java.util.function.Supplier<java.util.Map<String, Instant>> history) {
+        this.lastSuccessfulBackups = java.util.Objects.requireNonNull(history, "history");
+        return this;
+    }
+
+    /**
+     * Never backed up first, then the oldest last success. The claim takes backups in submission order (one priority
+     * class, then {@code submitted_at}), so what does not fit into the window is the most recently backed up.
+     */
+    private java.util.List<com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord> oldestBackupFirst(
+            java.util.List<com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord> devices) {
+        var last = lastSuccessfulBackups.get();
+        return devices.stream()
+                .sorted(java.util.Comparator.comparing((com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord d) -> last.getOrDefault(d.deviceId(), Instant.MIN)))
+                .toList();
+    }
+
     /** "Run Fleet Backup": one backup per enrolled, non-disabled backup target -- nothing else is touched. */
     public BulkOutcome requestCollectAll(String actorFingerprint, String reason) {
         int targets = 0;
@@ -283,7 +303,9 @@ public final class BackupCollectService {
                 ? Optional.of("scheduled:" + clock.instant().atZone(
                         com.securityexpert.nexus.ui2.platform.JobWindowPolicy.ZONE_ID).toLocalDate())
                 : Optional.empty();
-        for (var device : deviceRepository.listAll()) {
+        var devices = deviceRepository.listAll();
+        if (scheduled) devices = oldestBackupFirst(devices);
+        for (var device : devices) {
             if (!device.backupTarget()
                     || device.enrollmentState() != com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState.ENROLLED) {
                 continue;
