@@ -6,6 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -43,7 +44,8 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService.Refusal
  * (shadowed rules: delete, disable then delete, or move above) of section 16 step 8, and Flow 3 (consolidation, Lifecycle B:
  * write the merged rule above the members, watch their hits, disable them, watch again, delete them; section 6.7 and step 9).
  * Every stage is approved as an ordinary change proposal; the run
- * links the proposals and the report digests. <b>W0: nothing here contacts a device</b>: an administrator applies each plan by
+ * links the proposals and the report digests. The two object flows (step 10: unused and duplicate objects) keep the same run and
+ * run over one object scope instead of one package ({@link PolicyCleanupObjectFlows}). <b>W0: nothing here contacts a device</b>: an administrator applies each plan by
  * hand and a later policy collection verifies it. Candidates come from the insights the screen already shows.
  */
 public class PolicyCleanupRunService {
@@ -53,7 +55,7 @@ public class PolicyCleanupRunService {
     public static final String FLOW_SHADOWED = "SHADOWED";
     public static final String FLOW_CONSOLIDATION = "CONSOLIDATION";
     private static final List<String> FLOWS = List.of(FLOW_UNUSED, FLOW_LONG_DISABLED, FLOW_TIMED, FLOW_SHADOWED,
-            FLOW_CONSOLIDATION);
+            FLOW_CONSOLIDATION, PolicyCleanupObjectFlows.UNUSED_OBJECTS, PolicyCleanupObjectFlows.DUPLICATE_OBJECTS);
     public static final String OBSERVE_ACTOR = "system:policy-cleanup-observer";
     public static final String W0_STATEMENT = "Overwatch has not changed any firewall or management server. The administrator "
             + "applies this plan; Overwatch verifies it from the next complete policy collection.";
@@ -83,6 +85,16 @@ public class PolicyCleanupRunService {
 
         /** The installation's expiring horizon in days (1 to 90): the default scope of a timed-rule run. */
         int expiringHorizonDays();
+
+        /** The object scopes a run can be started on from this package; empty when its object inventory is not readable. */
+        default List<PolicyCleanupObjects.ScopeRef> objectScopes(PolicySnapshot snapshot) {
+            return List.of();
+        }
+
+        /** The current evidence of one object scope; empty when it cannot be read. */
+        default Optional<PolicyCleanupObjects.Scope> objectScope(String vendor, String sourceId, String containerId) {
+            return Optional.empty();
+        }
     }
 
     /** One report link of the chain, as the report service produced it. */
@@ -101,6 +113,7 @@ public class PolicyCleanupRunService {
     private final Supplier<PolicyScheduleSettingsService.Cleanup> settings;
     private final Clock clock;
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
+    private final PolicyCleanupObjectFlows objects;
 
     PolicyCleanupRunService(PolicyCleanupRunRepository runs, PolicyProposalService proposals, PolicyProposalRepository ledger,
             Evidence evidence, Supplier<PolicyScheduleSettingsService.Cleanup> settings, Clock clock) {
@@ -110,14 +123,20 @@ public class PolicyCleanupRunService {
         this.evidence = evidence;
         this.settings = settings;
         this.clock = clock;
+        this.objects = new PolicyCleanupObjectFlows(runs, ledger, evidence, clock);
     }
 
     // ---------------------------------------------------------------- reads
 
     public Answer list(String policyId) {
         if (!validId(policyId)) return fail(400, "CLEANUP_POLICY_INVALID", "The policy id is not valid.");
+        // The object runs of the package's domain or device groups are listed with it: several packages share a scope.
+        List<PolicyCleanupObjects.ScopeRef> scopes = evidence.find(policyId).map(evidence::objectScopes).orElse(List.of());
+        List<RunRow> stored = new ArrayList<>(runs.list(policyId));
+        for (PolicyCleanupObjects.ScopeRef scope : scopes) stored.addAll(runs.list(scope.scopeId()));
         List<Object> rows = new ArrayList<>();
-        for (RunRow row : runs.list(policyId)) rows.add(headerView(row));
+        stored.stream().sorted(Comparator.comparing(RunRow::createdAt).reversed()).limit(PolicyCleanupRunRepository.MAX_LIST)
+                .forEach(row -> rows.add(headerView(row)));
         PolicyScheduleSettingsService.Cleanup cleanup = settings.get();
         Map<String, Object> defaults = new LinkedHashMap<>();
         defaults.put("unusedThresholdDays", defaultUnusedThreshold());
@@ -128,6 +147,14 @@ public class PolicyCleanupRunService {
         defaults.put("expiringHorizonDays", evidence.expiringHorizonDays());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("cleanupRuns", rows);
+        body.put("objectScopes", scopes.stream().map(scope -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("scopeRef", scope.containerId());
+            row.put("scopeKind", scope.kind());
+            row.put("scopeName", scope.name());
+            row.put("vendor", scope.vendor());
+            return row;
+        }).toList());
         body.put("cleanupRunDefaults", defaults);
         body.put("cleanupRunsNote", rows.size() >= PolicyCleanupRunRepository.MAX_LIST
                 ? "Newest " + PolicyCleanupRunRepository.MAX_LIST + " cleanup runs of this policy; older ones are not listed."
@@ -148,7 +175,7 @@ public class PolicyCleanupRunService {
         if (!validId(policyId)) return fail(400, "CLEANUP_POLICY_INVALID", "The policy id is not valid.");
         Object flowValue = body == null ? null : body.get("flow");
         if (!(flowValue instanceof String flow) || !FLOWS.contains(flow)) {
-            return fail(400, "CLEANUP_FLOW_INVALID", "The flow is UNUSED, LONG_DISABLED, TIMED, SHADOWED or CONSOLIDATION.");
+            return fail(400, "CLEANUP_FLOW_INVALID", "The flow is UNUSED, LONG_DISABLED, TIMED, SHADOWED, CONSOLIDATION, UNUSED_OBJECTS or DUPLICATE_OBJECTS.");
         }
         PolicyScheduleSettingsService.Cleanup cleanup = settings.get();
         if (FLOW_LONG_DISABLED.equals(flow) && !cleanup.disabledEnabled()) return flowDisabled();
@@ -170,6 +197,9 @@ public class PolicyCleanupRunService {
         }
         Integer wait = integer(body.get("waitDays"), cleanup.waitDays());
         if (wait == null || wait < 1 || wait > 90) return fail(400, "CLEANUP_WAIT_INVALID", "The waiting period is 1 to 90 days.");
+        if (PolicyCleanupObjectFlows.handles(flow)) {
+            return objects.create(actor, policyId, flow, body.get("scopeRef"), wait);
+        }
         Optional<PolicySnapshot> latest = evidence.find(policyId);
         if (latest.isEmpty()) return fail(404, "CLEANUP_POLICY_NOT_FOUND", "No stored snapshot of this policy.");
         PolicySnapshot snapshot = latest.get();
@@ -215,6 +245,8 @@ public class PolicyCleanupRunService {
             if (FLOW_LONG_DISABLED.equals(run.header().flow()) && !settings.get().disabledEnabled()) return flowDisabled();
             // What the latest collection showed is recorded before the gate is read, so the gate never waits for the poll.
             if (stage > 1 && observe(runId)) run = load(runId).orElse(run);
+            if (closed(run.header())) return stateRefusal();
+            if (PolicyCleanupObjectFlows.handles(run.header().flow())) return objects.approve(actor, run, stage, body);
             if (FLOW_CONSOLIDATION.equals(run.header().flow())) {
                 return stage == 1 ? approveMerge(actor, run, body) : approveGated(actor, run, stage, body);
             }
@@ -541,6 +573,10 @@ public class PolicyCleanupRunService {
         }
         if (number == 0) {
             String flow = run.header().flow();
+            if (PolicyCleanupObjectFlows.handles(flow)) {
+                return new Target(new ReportTarget(0, isFinal, PolicyCleanupObjectFlows.anchorPolicyId(run), null,
+                        PolicyCleanupObjectFlows.QUEUE, null), null);
+            }
             return new Target(new ReportTarget(0, isFinal, run.header().policyId(), null, queue(flow),
                     FLOW_UNUSED.equals(flow) ? run.header().thresholdDays() : null), null);
         }
@@ -548,7 +584,9 @@ public class PolicyCleanupRunService {
         if (action.isEmpty()) {
             return new Target(null, new Refusal(409, "STAGE_NOT_APPROVED", "That stage is not approved yet."));
         }
-        return new Target(new ReportTarget(number, isFinal, run.header().policyId(), action.get().proposalId(), null, null), null);
+        String policyId = PolicyCleanupObjectFlows.handles(run.header().flow())
+                ? PolicyCleanupObjectFlows.anchorPolicyId(run) : run.header().policyId();
+        return new Target(new ReportTarget(number, isFinal, policyId, action.get().proposalId(), null, null), null);
     }
 
     public record Target(ReportTarget target, Refusal refusal) {
@@ -594,7 +632,7 @@ public class PolicyCleanupRunService {
         block.put("stageCount", stageCount(h.flow()));
         block.put("label", isFinal ? "Final report" : reprint ? "Reprint of Report." + stage : "Report." + stage);
         block.put("thresholdDays", threshold(h));
-        block.put("waitDays", h.waitDays());
+        block.put("waitDays", waitDays(h));
         StepRow previous = null;
         for (StepRow s : run.steps()) {
             if (s.reportSha256Hex() != null && (s.stage() == null || s.stage() < stage)) previous = s;
@@ -615,6 +653,12 @@ public class PolicyCleanupRunService {
         for (String key : List.of("notSelected", "held", "excluded", "overridden", "expiringListed", "scheduleUnknownListed",
                 "movePreview")) {
             if (plan.containsKey(key)) block.put(key, plan.get(key));
+        }
+        if (PolicyCleanupObjectFlows.handles(h.flow())) {
+            objects.reportFields(run, stage, block);
+            block.put("hasNextStage", stage < stageCount(h.flow()) && !closed(h));
+            block.put("statement", W0_STATEMENT);
+            return Optional.of(block);
         }
         if (FLOW_CONSOLIDATION.equals(h.flow())) block.put("groups", reportGroups(run));
         if (stage > 1) {
@@ -651,6 +695,7 @@ public class PolicyCleanupRunService {
             Optional<Run> found = load(runId);
             if (found.isEmpty() || closed(found.get().header())) return false;
             Run run = found.get();
+            if (PolicyCleanupObjectFlows.handles(run.header().flow())) return objects.observe(run);
             Optional<PolicySnapshot> latest = evidence.find(run.header().policyId());
             if (latest.isEmpty() || !latest.get().ruleComplete()) return false;
             Index index = Index.of(latest.get());
@@ -941,6 +986,7 @@ public class PolicyCleanupRunService {
 
     /** Every change of the run is observed and nothing was left behind: then, and only then, the run is complete. */
     private boolean complete(Run run) {
+        if (PolicyCleanupObjectFlows.handles(run.header().flow())) return objects.complete(run);
         Optional<StepRow> first = action(run, 1);
         if (first.isEmpty()) return false;
         Optional<Proposal> one = ledger.find(first.get().proposalId());
@@ -1421,30 +1467,12 @@ public class PolicyCleanupRunService {
 
     private Map<String, Object> detail(Run run) {
         RunRow h = run.header();
+        if (PolicyCleanupObjectFlows.handles(h.flow())) return objects.detail(run);
         Map<String, Object> view = headerView(h);
         boolean disabledOff = FLOW_LONG_DISABLED.equals(h.flow()) && !settings.get().disabledEnabled();
         view.put("flowEnabled", !disabledOff);
         view.put("stageCount", stageCount(h.flow()));
-        List<Object> steps = new ArrayList<>();
-        for (StepRow s : run.steps()) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("seq", s.seq());
-            row.put("kind", s.kind());
-            row.put("stage", s.stage());
-            row.put("proposalId", s.proposalId());
-            row.put("reportRunId", s.reportRunId());
-            row.put("reportSha256", s.reportSha256Hex());
-            row.put("reportExpiresAt", iso(s.reportExpiresAt()));
-            row.put("actor", s.actor());
-            row.put("occurredAt", iso(s.occurredAt()));
-            if (PolicyCleanupRunRepository.KIND_SCOPE.equals(s.kind()) || PolicyCleanupRunRepository.KIND_ACTION.equals(s.kind())) {
-                Map<String, Object> summary = new LinkedHashMap<>(detailOf(s));
-                summary.remove("proposalDigest");
-                row.put("summary", summary);
-            }
-            steps.add(row);
-        }
-        view.put("steps", steps);
+        view.put("steps", stepViews(run));
         String phase = h.state();
         if (!closed(h)) {
             Optional<PolicySnapshot> latest = evidence.find(h.policyId());
@@ -1483,6 +1511,30 @@ public class PolicyCleanupRunService {
         return view;
     }
 
+    /** The ledger steps of a run as the body lists them: the chain, with the counts of the scope and of each approval. */
+    static List<Object> stepViews(Run run) {
+        List<Object> steps = new ArrayList<>();
+        for (StepRow s : run.steps()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("seq", s.seq());
+            row.put("kind", s.kind());
+            row.put("stage", s.stage());
+            row.put("proposalId", s.proposalId());
+            row.put("reportRunId", s.reportRunId());
+            row.put("reportSha256", s.reportSha256Hex());
+            row.put("reportExpiresAt", iso(s.reportExpiresAt()));
+            row.put("actor", s.actor());
+            row.put("occurredAt", iso(s.occurredAt()));
+            if (PolicyCleanupRunRepository.KIND_SCOPE.equals(s.kind()) || PolicyCleanupRunRepository.KIND_ACTION.equals(s.kind())) {
+                Map<String, Object> summary = new LinkedHashMap<>(detailOf(s));
+                summary.remove("proposalDigest");
+                row.put("summary", summary);
+            }
+            steps.add(row);
+        }
+        return steps;
+    }
+
     private static Map<String, Object> gateView(Gated g) {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("itemId", g.item().itemId());
@@ -1506,14 +1558,19 @@ public class PolicyCleanupRunService {
     }
 
     private static boolean hasThreshold(String flow) {
-        return !FLOW_SHADOWED.equals(flow) && !FLOW_CONSOLIDATION.equals(flow);
+        return !FLOW_SHADOWED.equals(flow) && !FLOW_CONSOLIDATION.equals(flow) && !PolicyCleanupObjectFlows.handles(flow);
+    }
+
+    /** An object run has no waiting period: its gate is the observed change itself. */
+    private static Integer waitDays(RunRow h) {
+        return PolicyCleanupObjectFlows.handles(h.flow()) ? null : h.waitDays();
     }
 
     private static Integer threshold(RunRow h) {
         return hasThreshold(h.flow()) ? h.thresholdDays() : null;
     }
 
-    private static Map<String, Object> headerView(RunRow h) {
+    static Map<String, Object> headerView(RunRow h) {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("runId", h.runId());
         v.put("correlationId", h.correlationId());
@@ -1521,7 +1578,7 @@ public class PolicyCleanupRunService {
         v.put("vendor", h.vendor());
         v.put("flow", h.flow());
         v.put("thresholdDays", threshold(h));
-        v.put("waitDays", h.waitDays());
+        v.put("waitDays", waitDays(h));
         v.put("snapshotCollectedAt", iso(h.snapshotCollectedAt()));
         v.put("countersCollectedAt", iso(h.countersCollectedAt()));
         v.put("runState", h.state());
@@ -1590,15 +1647,16 @@ public class PolicyCleanupRunService {
     }
 
     private static int stageCount(String flow) {
+        if (PolicyCleanupObjectFlows.handles(flow)) return PolicyCleanupObjectFlows.stageCount(flow);
         return FLOW_CONSOLIDATION.equals(flow) ? 3 : FLOW_LONG_DISABLED.equals(flow) ? 1 : 2;
     }
 
-    private static int lastStage(Run run) {
+    static int lastStage(Run run) {
         return run.steps().stream().filter(s -> PolicyCleanupRunRepository.KIND_ACTION.equals(s.kind()))
                 .mapToInt(StepRow::stage).max().orElse(0);
     }
 
-    private static Optional<StepRow> action(Run run, int stage) {
+    static Optional<StepRow> action(Run run, int stage) {
         return reportStep(run, PolicyCleanupRunRepository.KIND_ACTION, stage);
     }
 
@@ -1606,12 +1664,12 @@ public class PolicyCleanupRunService {
         return run.steps().stream().filter(s -> kind.equals(s.kind()) && s.stage() != null && s.stage() == stage).findFirst();
     }
 
-    private static Map<String, Object> stepDetail(Run run, String kind, int stage) {
+    static Map<String, Object> stepDetail(Run run, String kind, int stage) {
         return reportStep(run, kind, stage).map(PolicyCleanupRunService::detailOf).orElse(Map.of());
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> detailOf(StepRow step) {
+    static Map<String, Object> detailOf(StepRow step) {
         try {
             return JSON.readValue(step.detailJson() == null ? "{}" : step.detailJson(), LinkedHashMap.class);
         } catch (JsonProcessingException unreadable) {
@@ -1619,7 +1677,7 @@ public class PolicyCleanupRunService {
         }
     }
 
-    private static StepRow step(String runId, String kind, Integer stage, String proposalId, Map<String, Object> detail,
+    static StepRow step(String runId, String kind, Integer stage, String proposalId, Map<String, Object> detail,
             String actor, Instant at) {
         try {
             return new StepRow(UUID.randomUUID().toString(), runId, 0, kind, stage, proposalId, null, null, null, null, null,
@@ -1640,7 +1698,7 @@ public class PolicyCleanupRunService {
         return lines.toString();
     }
 
-    private static String sha256(String text) {
+    static String sha256(String text) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException impossible) {
@@ -1661,17 +1719,17 @@ public class PolicyCleanupRunService {
         }
     }
 
-    private static boolean closed(RunRow header) {
+    static boolean closed(RunRow header) {
         return !PolicyCleanupRunRepository.OPEN.equals(header.state())
                 && !PolicyCleanupRunRepository.STAGE_APPROVED.equals(header.state());
     }
 
-    private static Integer integer(Object value, Integer fallback) {
+    static Integer integer(Object value, Integer fallback) {
         if (value == null) return fallback;
         return value instanceof Integer i ? i : null;
     }
 
-    private static int number(Object value) {
+    static int number(Object value) {
         return value instanceof Number n ? n.intValue() : 0;
     }
 
@@ -1679,7 +1737,7 @@ public class PolicyCleanupRunService {
         return value instanceof Number n ? n.longValue() : null;
     }
 
-    private static Instant instant(String text) {
+    static Instant instant(String text) {
         try {
             return text == null ? null : Instant.parse(text);
         } catch (RuntimeException unreadable) {
@@ -1687,7 +1745,7 @@ public class PolicyCleanupRunService {
         }
     }
 
-    private static String iso(Instant at) {
+    static String iso(Instant at) {
         return at == null ? null : at.toString();
     }
 
@@ -1695,7 +1753,7 @@ public class PolicyCleanupRunService {
         return id != null && !id.isEmpty() && id.length() <= 200 && id.chars().noneMatch(Character::isISOControl);
     }
 
-    private static Map<String, Object> wrap(Map<String, Object> run) {
+    static Map<String, Object> wrap(Map<String, Object> run) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("cleanupRun", Objects.requireNonNull(run));
         return body;
@@ -1705,7 +1763,7 @@ public class PolicyCleanupRunService {
         return fail(409, "FLOW_DISABLED", "Cleanup of long-disabled rules is switched off in the policy settings.");
     }
 
-    private static Answer stateRefusal() {
+    static Answer stateRefusal() {
         return fail(409, "CLEANUP_STATE_NOT_ALLOWED", "This run is not in a state that allows that step.");
     }
 
@@ -1713,11 +1771,11 @@ public class PolicyCleanupRunService {
         return fail(404, "CLEANUP_RUN_NOT_FOUND", "No such cleanup run.");
     }
 
-    private static Answer ok(Map<String, Object> body) {
+    static Answer ok(Map<String, Object> body) {
         return new Answer(body, null);
     }
 
-    private static Answer fail(int status, String code, String message) {
+    static Answer fail(int status, String code, String message) {
         return new Answer(null, new Refusal(status, code, message));
     }
 }

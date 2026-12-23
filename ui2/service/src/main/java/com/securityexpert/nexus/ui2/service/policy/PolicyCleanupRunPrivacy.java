@@ -11,8 +11,8 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 /**
  * The aiview projection of the cleanup run bodies and of the report block: a closed table. Numbers and booleans pass; a string
- * passes only when its key and its shape are known (ids, digests, times, closed words, Overwatch's own fixed sentences); rule
- * names and principals become pseudonyms, a close reason reads "reason present", and anything else is withheld.
+ * passes only when its key and its shape are known (ids, digests, times, closed words, Overwatch's own fixed sentences); rule,
+ * object and scope names and principals become pseudonyms, a close reason reads "reason present", and anything else is withheld.
  */
 final class PolicyCleanupRunPrivacy {
     static final String WITHHELD = "Withheld in AIView";
@@ -23,14 +23,21 @@ final class PolicyCleanupRunPrivacy {
     private static final Pattern WORD = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
     private static final Pattern LABEL = Pattern.compile("(Reprint of )?Report\\.[0-9]|Final report");
     private static final Set<String> ID_KEYS = Set.of("runId", "correlationId", "policyId", "ruleId", "itemId", "previousItemId",
-            "proposalId", "reportRunId", "moveTargetRuleId", "groupId");
+            "proposalId", "reportRunId", "moveTargetRuleId", "groupId", "objectId", "clusterId", "canonicalId", "anchorPolicyId",
+            "scopeRef");
     private static final Set<String> TIME_KEYS = Set.of("snapshotCollectedAt", "countersCollectedAt", "createdAt", "closedAt",
             "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt",
             "earliestNextStage", "observedDisabledSince", "scheduleEnd");
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
             "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict", "placement",
-            "newRuleObservation");
+            "newRuleObservation", "grade", "scopeKind");
+    private static final Set<String> OBJECT_NAME_KEYS = Set.of("objectName", "groupName", "canonicalName");
+    private static final Pattern OBJECT_TYPE = Pattern.compile("[a-z0-9-]{1,40}");
+    /** The rule cells an object reference can sit in. */
+    private static final Set<String> RULE_CELLS = Set.of("source", "destination", "service", "application", "time", "schedule",
+            "install-on", "vpn", "content", "inline-layer", "translated-source", "translated-source-fallback",
+            "translated-destination", "translated-destination-dynamic", "translated-service");
     /** The cells of a consolidation group by object name; {@code users} are identities. */
     private static final Set<String> OBJECT_KEYS = Set.of("source", "destination", "service", "application", "mergedSource",
             "mergedDestination", "mergedService", "mergedApplication");
@@ -68,6 +75,13 @@ final class PolicyCleanupRunPrivacy {
         if (key.equals("statement")) return PolicyCleanupRunService.W0_STATEMENT.equals(text) ? text : WITHHELD;
         if (key.equals("ruleName")) return "UNKNOWN".equals(text) ? text : names.maskPolicyName("rule", text);
         if (key.equals("lastModifier")) return names.maskPolicyName("last-modifier", text);
+        if (OBJECT_NAME_KEYS.contains(key)) return "UNKNOWN".equals(text) ? text : names.maskPolicyName("object", text);
+        if (key.equals("policyName")) return "UNKNOWN".equals(text) ? text : names.maskPolicyName("policy", text);
+        if (key.equals("scopeName")) return "UNKNOWN".equals(text) || "Shared".equals(text) ? text : names.maskDomainName(text);
+        if (key.equals("objectType")) return OBJECT_TYPE.matcher(text).matches() ? text : WITHHELD;
+        if (key.equals("cell")) return RULE_CELLS.contains(text) ? text : WITHHELD;
+        if (key.equals("uncounted")) return PolicyDomainIndex.REASONS.contains(text) ? text : WITHHELD;
+        if (key.equals("manualCheck")) return PolicyCleanupObjectFlows.MANUAL_CHECK.equals(text) ? text : WITHHELD;
         if (key.equals("closeReason")) return "reason present";
         if (OBJECT_KEYS.contains(key) || USER_KEYS.contains(key)) {
             if (text.equals("UNKNOWN") || text.equalsIgnoreCase("any")) return text;

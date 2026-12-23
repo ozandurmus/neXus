@@ -1625,7 +1625,7 @@ public final class PolicyQueryService {
         try {
             var links = panInventory.links(meta.id());
             if (links == null || links.isEmpty()) return null;
-            var source = panSource(snapshot);
+            var source = panSource(snapshot.metadata().sourceId());
             return source == null ? null : PanObjectInsights.evaluate(source, links.stream().map(com.securityexpert.nexus.ui2.policy.PanScopeLink::scopeRef).toList());
         } catch (RuntimeException unavailable) {
             PAN_LOG.warn("Palo Alto object inventory could not be read for Insights; I11 and I12 stay not evaluable ({})", unavailable.getClass().getSimpleName());
@@ -1633,8 +1633,7 @@ public final class PolicyQueryService {
         }
     }
     /** The scope tree, readable items and device-group references of the package's source, cached by what the stored rows say changed. */
-    private synchronized PanObjectInsights.Source panSource(PolicySnapshot own) {
-        String sourceId = own.metadata().sourceId();
+    private synchronized PanObjectInsights.Source panSource(String sourceId) {
         var nodes = panInventory.sourceScopes(sourceId);
         var snapshots = repository.panSnapshots(sourceId);
         if (nodes == null || nodes.isEmpty() || snapshots == null) return null;
@@ -1681,6 +1680,54 @@ public final class PolicyQueryService {
         return refs;
     }
     private static PanObjectInsights.Refs unreadableRefs() { return new PanObjectInsights.Refs(null, false, Set.of()); }
+    /**
+     * The object scopes a cleanup run can be started on from one package (design 2026-12-18 sections 7.1 and 12.2): its Check
+     * Point domain, or the Palo Alto scopes of its chain, Shared first. Empty when the inventory is not stored or not readable.
+     */
+    List<PolicyCleanupObjects.ScopeRef> cleanupObjectScopes(PolicySnapshot snapshot) {
+        var meta = snapshot.metadata();
+        if ("CP".equals(meta.vendor())) {
+            String name = meta.containerName() == null || meta.containerName().isEmpty() ? "UNKNOWN" : meta.containerName();
+            return repository.inventoryRevision(meta.sourceId(), meta.containerId()).isEmpty() ? List.of()
+                    : List.of(new PolicyCleanupObjects.ScopeRef("CP", meta.sourceId(), meta.containerId(), PolicyCleanupObjects.DOMAIN, name));
+        }
+        if (!"PAN".equals(meta.vendor()) || panInventory == null) return List.of();
+        try {
+            var links = panInventory.links(meta.id());
+            var source = links == null || links.isEmpty() ? null : panSource(meta.sourceId());
+            if (source == null) return List.of();
+            List<PolicyCleanupObjects.ScopeRef> out = new ArrayList<>();
+            for (var link : links) {
+                source.scopes().stream().filter(s -> s.ref().equals(link.scopeRef())).findFirst()
+                        .ifPresent(s -> out.add(new PolicyCleanupObjects.ScopeRef("PAN", meta.sourceId(), s.ref(), s.kind(), s.name())));
+            }
+            return out;
+        } catch (RuntimeException unavailable) {
+            PAN_LOG.warn("Palo Alto object scopes could not be read ({})", unavailable.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    /** The current evidence of one object scope, or empty when it cannot be read (never an empty scope). */
+    Optional<PolicyCleanupObjects.Scope> cleanupObjectScope(String vendor, String sourceId, String containerId) {
+        try {
+            if ("CP".equals(vendor)) {
+                if (repository.inventoryRevision(sourceId, containerId).isEmpty()) return Optional.empty();
+                return Optional.of(PolicyCleanupObjects.checkPoint(domainIndex(sourceId, containerId), sourceId, containerId));
+            }
+            if (!"PAN".equals(vendor) || panInventory == null) return Optional.empty();
+            var source = panSource(sourceId);
+            if (source == null) return Optional.empty();
+            Map<String, String> groups = new LinkedHashMap<>();
+            for (var stored : repository.panSnapshots(sourceId)) {
+                if (stored.containerId() != null) groups.put(stored.containerId(), stored.policyId());
+            }
+            return Optional.ofNullable(PolicyCleanupObjects.paloAlto(source, sourceId, containerId, groups, this::find));
+        } catch (RuntimeException unavailable) {
+            PAN_LOG.warn("An object scope could not be read for a cleanup run ({})", unavailable.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
     private record CachedMerge(PolicySnapshot snapshot, PolicyMerge.Result result) {}
     private final Map<String, CachedMerge> mergeCache = new LinkedHashMap<>(8, 0.75f, true);
     /**

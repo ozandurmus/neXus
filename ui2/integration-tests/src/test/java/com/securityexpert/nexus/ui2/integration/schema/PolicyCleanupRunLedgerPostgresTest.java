@@ -26,6 +26,10 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyCleanupRunRepositor
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCleanupRunRepository.Run;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCleanupRunRepository.RunRow;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCleanupRunRepository.StepRow;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository.HeaderRow;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository.ItemRow;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyProposalRepository.ObservedItem;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyScheduleSettingsRepository;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalFixtures;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
@@ -186,6 +190,65 @@ class PolicyCleanupRunLedgerPostgresTest {
                 }
             }
         }
+    }
+
+    @Test
+    void theObjectFlowsAndObjectDecisionsAreStoredAndTheMigrationRepeats() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_cleanup_objects")) {
+            fixture.runFlyway();
+            var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
+            var repo = new JooqPolicyCleanupRunRepository(tx);
+            for (String flow : List.of("UNUSED_OBJECTS", "DUPLICATE_OBJECTS")) {
+                String runId = UUID.randomUUID().toString();
+                Run created = repo.create(ACTOR, header(runId, flow, 1),
+                        List.of(step(runId, PolicyCleanupRunRepository.KIND_SCOPE, null, null, null)));
+                assertEquals(flow, created.header().flow());
+            }
+
+            var ledger = new JooqPolicyProposalRepository(tx);
+            String proposalId = UUID.randomUUID().toString();
+            ItemRow replace = objectItem(proposalId, 1, "CONSOLIDATE_OBJECT", "object:canonical");
+            ItemRow remove = objectItem(proposalId, 2, "REMOVE_OBJECT", null);
+            var approved = ledger.createApproved(ACTOR, objectHeader(proposalId), List.of(replace, remove), p -> DIGEST, AT);
+            assertEquals(PolicyProposalRepository.APPROVED, approved.header().state());
+            var observed = ledger.recordObservation(ACTOR, proposalId, PolicyProposalRepository.OBSERVED_PARTIAL,
+                    List.of(new ObservedItem(replace.itemId(), PolicyProposalRepository.REPLACE_OBSERVED, AT.plusSeconds(60)),
+                            new ObservedItem(remove.itemId(), PolicyProposalRepository.ITEM_PENDING, null)),
+                    AT.plusSeconds(60), AT.plusSeconds(60)).orElseThrow();
+            assertEquals(PolicyProposalRepository.REPLACE_OBSERVED, observed.items().get(0).itemObservation());
+
+            // A replacement without its canonical object is refused by the table itself.
+            String other = UUID.randomUUID().toString();
+            assertThrows(RuntimeException.class, () -> ledger.createApproved(ACTOR, objectHeader(other),
+                    List.of(objectItem(other, 1, "CONSOLIDATE_OBJECT", null)), p -> DIGEST, AT));
+
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var st = db.createStatement()) {
+                    String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory()
+                            .resolve("V416__policy_cleanup_run_object_flows.sql"));
+                    st.execute(sql);
+                    st.execute(sql);
+                } finally {
+                    db.rollback();
+                    db.setAutoCommit(true);
+                }
+            }
+        }
+    }
+
+    private static HeaderRow objectHeader(String proposalId) {
+        return new HeaderRow(proposalId, UUID.randomUUID().toString(), "object-scope-1", "source-1", "container-1", "CP",
+                "Synthetic object cleanup", null, null, AT, true, DIGEST, null, false, "NOT_PROVEN", PolicyProposalRepository.DRAFT,
+                PolicyProposalRepository.NOT_APPLICABLE, null, ACTOR, AT, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    private static ItemRow objectItem(String proposalId, int order, String option, String targetKey) {
+        return new ItemRow(UUID.randomUUID().toString(), proposalId, order, "object:synthetic-" + order, "synthetic-" + order, "",
+                false, order, "FW-TANGO-0" + order, "", 1, DIGEST, DIGEST, false, "objects",
+                "REMOVE_OBJECT".equals(option) ? "I11" : "I12", "PROVEN", List.of("UNUSED_OBJECTS"), option, targetKey,
+                targetKey == null ? null : DIGEST, null, "NO_BEHAVIOUR_CHANGE", List.of(), null,
+                PolicyProposalRepository.ITEM_PENDING, null);
     }
 
     @Test

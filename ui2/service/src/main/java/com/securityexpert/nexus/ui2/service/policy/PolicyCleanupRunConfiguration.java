@@ -79,6 +79,16 @@ public class PolicyCleanupRunConfiguration {
             public int expiringHorizonDays() {
                 return (int) settings.expiringHorizon().toDays();
             }
+
+            @Override
+            public List<PolicyCleanupObjects.ScopeRef> objectScopes(PolicySnapshot snapshot) {
+                return policies.cleanupObjectScopes(snapshot);
+            }
+
+            @Override
+            public Optional<PolicyCleanupObjects.Scope> objectScope(String vendor, String sourceId, String containerId) {
+                return policies.cleanupObjectScope(vendor, sourceId, containerId);
+            }
         };
     }
 

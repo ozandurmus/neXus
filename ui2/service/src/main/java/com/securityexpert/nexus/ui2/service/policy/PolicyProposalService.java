@@ -1002,7 +1002,8 @@ public class PolicyProposalService {
         v.put("inlineParentPath", i.inlineParentPath());
         v.put("identityFallback", i.identityFallback());
         v.put("number", i.storedRuleNumber());
-        v.put("ruleName", i.storedRuleName());
+        // An object item of a cleanup run (queue "objects") names an object, and its hash pin is the object's version.
+        v.put(PolicyCleanupObjectFlows.QUEUE.equals(i.findingQueue()) ? "objectName" : "ruleName", i.storedRuleName());
         v.put("sectionId", i.sectionId());
         v.put("hashVersion", i.hashVersion());
         v.put("ruleHash", i.ruleHashHex());

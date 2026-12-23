@@ -864,6 +864,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_cleanup__s10_object_unused_and_duplicate_runs",
+      "category": "product",
+      "title": "PI cleanup S10: object-scope proposals, Flows 4 & 8 W0 cascade runs",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

@@ -28,12 +28,12 @@ public final class PolicyPrivacy {
     private static final Map<String, Set<String>> PROPOSAL_STATES = Map.ofEntries(
             Map.entry("proposalState", PROPOSAL_STATE_WORDS), Map.entry("fromState", PROPOSAL_STATE_WORDS), Map.entry("toState", PROPOSAL_STATE_WORDS),
             Map.entry("observationState", Set.of("NOT_APPLICABLE", "WAITING_COLLECTION", "OBSERVED_PARTIAL", "OBSERVED_COMPLETE", "STALE_SNAPSHOT")),
-            Map.entry("itemObservation", Set.of("PENDING", "DISABLE_OBSERVED", "REMOVAL_OBSERVED", "REORDER_OBSERVED", "MERGE_OBSERVED", "DRIFTED", "KEPT_VALID", "KEPT_INVALIDATED")),
+            Map.entry("itemObservation", Set.of("PENDING", "DISABLE_OBSERVED", "REMOVAL_OBSERVED", "REORDER_OBSERVED", "MERGE_OBSERVED", "DRIFTED", "KEPT_VALID", "KEPT_INVALIDATED", "REPLACE_OBSERVED")),
             Map.entry("newRuleObservation", PolicyProposalObservation.MERGE_NEW_RULE_OBSERVATIONS),
             Map.entry("memberObservation", PolicyProposalObservation.MERGE_MEMBER_OBSERVATIONS),
-            Map.entry("optionKind", Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON")),
+            Map.entry("optionKind", Set.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON", "REMOVE_OBJECT", "CONSOLIDATE_OBJECT")),
             Map.entry("changeEffect", Set.of("NO_BEHAVIOUR_CHANGE", "VERDICT_SAFE_INSPECTION_CHANGES", "BEHAVIOUR_MAY_CHANGE", "RETENTION_NOTE")),
-            Map.entry("findingQueue", Set.of("expired", "disabled", "shadowed", "unused", "broad", "reorder")),
+            Map.entry("findingQueue", Set.of("expired", "disabled", "shadowed", "unused", "broad", "reorder", "objects")),
             Map.entry("packageEquivalence", Set.of("EQUIVALENT", "CHANGES", "NOT_PROVEN", "MIXED_NON_EQUIVALENT")),
             Map.entry("eventType", Set.of("CREATED", "UPDATED", "SUBMITTED", "APPROVED", "REJECTED", "WITHDRAWN", "REPORT_GENERATED", "OBSERVATION_RECORDED")));
     private static final Set<String> PROPOSAL_FREE_TEXT = Set.of("proposalTitle", "summaryNote", "decisionReason", "rejectionReason", "changeTicketRef");
@@ -59,7 +59,7 @@ public final class PolicyPrivacy {
         // The pre-change what-if check (PolicyWhatIf, cleanup step 5): rebuilt from closed words, ids, counts and pseudonymised labels.
         if (key.equals("whatIf")) return PolicyWhatIf.mask(value, key, names);
         // Cleanup runs (cleanup step 7): their own closed table; the list note is one of two fixed server sentences.
-        if (key.equals("cleanupRun") || key.equals("cleanupRuns")) return PolicyCleanupRunPrivacy.mask(value, key, names);
+        if (key.equals("cleanupRun") || key.equals("cleanupRuns") || key.equals("objectScopes")) return PolicyCleanupRunPrivacy.mask(value, key, names);
         if (key.equals("cleanupRunsNote")) return value;
         // The rule-ordering recommendation (PolicyRuleOrdering, cleanup step 6): rebuilt from closed words, counts and pseudonymised labels.
         if (key.equals("ruleOrdering")) return PolicyRuleOrdering.mask(value, names);
@@ -361,6 +361,7 @@ public final class PolicyPrivacy {
         if (Set.of("from", "to", "source-user", "category").contains(key) && text.equals("any")) return text;
         if (key.equals("changedBy") || key.equals("actorName")) return names.maskPolicyName("last-modifier", text);
         if (key.equals("policyName")) return names.maskPolicyName("policy", text);
+        if (key.equals("objectName")) return "UNKNOWN".equals(text) ? text : names.maskPolicyName("object", text);
         if (key.equals("comment") || key.equals("commentPreview")) return "Withheld in AIView";
         // S12 merge shape (PolicyMergeShape): closed words and rule numbers pass; the carried name, comment and description are operator text.
         if (Set.of("carriedName", "carriedComment", "carriedDescription").contains(key)) return "Withheld in AIView";

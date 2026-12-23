@@ -5,8 +5,8 @@
  */
 import { call } from "../../auth/apiClient";
 
-export type CleanupFlow = "UNUSED" | "LONG_DISABLED" | "TIMED" | "SHADOWED" | "CONSOLIDATION";
-export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "REORDER_RULE" | "KEEP_WITH_REASON";
+export type CleanupFlow = "UNUSED" | "LONG_DISABLED" | "TIMED" | "SHADOWED" | "CONSOLIDATION" | "UNUSED_OBJECTS" | "DUPLICATE_OBJECTS";
+export type CleanupOption = "DISABLE_RULE" | "DELETE_RULE" | "REORDER_RULE" | "KEEP_WITH_REASON" | "REMOVE_OBJECT" | "CONSOLIDATE_OBJECT";
 
 export interface CleanupRunHeader {
   readonly runId: string;
@@ -14,7 +14,8 @@ export interface CleanupRunHeader {
   readonly runState: string;
   /** Null for a flow without an age threshold (shadowed rules). */
   readonly thresholdDays: number | null;
-  readonly waitDays: number;
+  /** Null for an object flow: it has no waiting period. */
+  readonly waitDays: number | null;
   readonly createdAt: string | null;
   readonly createdBy: string;
   readonly closedAt?: string | null;
@@ -89,6 +90,53 @@ export interface CleanupGateRow {
   readonly lastHit?: string | null;
 }
 
+/** One object a stage of an unused-object run offers. */
+export interface CleanupObject {
+  readonly objectId: string;
+  readonly objectName: string;
+  readonly objectType: string;
+  readonly grade: "PROVEN" | "INDICATED";
+  readonly ruleCount: number;
+  readonly groupCount: number;
+  readonly preselected: boolean;
+  readonly warnings: string[];
+}
+
+export interface CleanupCluster {
+  readonly clusterId: string;
+  readonly objectType: string;
+  /** The most referenced member; the operator may choose another. */
+  readonly canonicalId: string;
+  readonly members: { readonly objectId: string; readonly objectName: string; readonly objectType: string; readonly referenceCount: number }[];
+}
+
+export interface CleanupObjectGateRow {
+  readonly itemId: string;
+  readonly number: number;
+  readonly objectName: string;
+  readonly canonicalName: string;
+  readonly result: "PASS" | "HOLD";
+  readonly reason: string | null;
+  readonly referenceCount: number;
+  readonly overridable: boolean;
+}
+
+export interface CleanupObjectItem {
+  readonly stage: number;
+  readonly itemId: string;
+  readonly objectName: string;
+  readonly option: CleanupOption;
+  readonly observation: string;
+  readonly observedAt: string | null;
+}
+
+export interface CleanupObjectScope {
+  readonly scopeRef: string;
+  readonly scopeKind: string;
+  readonly scopeName: string;
+  readonly vendor: string;
+}
+
 export interface CleanupStep {
   readonly seq: number;
   readonly kind: string;
@@ -116,6 +164,17 @@ export interface CleanupRunDetail extends CleanupRunHeader {
   readonly gateStage?: number;
   readonly groups?: CleanupGroup[];
   readonly groupsTotal?: number;
+  readonly scopeKind?: string;
+  readonly scopeName?: string;
+  readonly objectCount?: number;
+  readonly objectCountBefore?: number;
+  readonly objects?: CleanupObject[];
+  readonly objectsTotal?: number;
+  readonly clusters?: CleanupCluster[];
+  readonly clustersTotal?: number;
+  readonly objectItems?: CleanupObjectItem[];
+  /** Reference places the collection does not read. */
+  readonly uncounted?: string[];
 }
 
 export interface CleanupRunDefaults {
@@ -131,6 +190,7 @@ export interface CleanupRunList {
   readonly cleanupRuns: CleanupRunHeader[];
   readonly cleanupRunDefaults: CleanupRunDefaults;
   readonly cleanupRunsNote: string;
+  readonly objectScopes?: CleanupObjectScope[];
   readonly may_write?: boolean;
   readonly may_approve?: boolean;
 }
@@ -146,7 +206,7 @@ const run = (runId: string) => `/api/v2/policy/cleanup-runs/${encodeURIComponent
 const runsOf = (policyId: string) => `/api/v2/policy/policies/${encodeURIComponent(policyId)}/cleanup-runs`;
 
 export const listCleanupRuns = (policyId: string) => call<CleanupRunList>(runsOf(policyId), "GET");
-export const startCleanupRun = (policyId: string, body: { flow: CleanupFlow; thresholdDays?: number; waitDays: number }) =>
+export const startCleanupRun = (policyId: string, body: { flow: CleanupFlow; thresholdDays?: number; waitDays: number; scopeRef?: string }) =>
   call<CleanupRunAnswer>(runsOf(policyId), "POST", body);
 export const getCleanupRun = (runId: string) => call<CleanupRunAnswer>(run(runId), "GET");
 export const approveCleanupStage = (runId: string, body: unknown) => call<CleanupRunAnswer>(`${run(runId)}/approve-stage`, "POST", body);

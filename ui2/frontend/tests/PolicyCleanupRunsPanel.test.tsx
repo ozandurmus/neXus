@@ -125,3 +125,54 @@ it("disables the members of a passing group in stage 2", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Approve stage 2: disable 2 rules" }));
   await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 2, overrides: [], excludeItemIds: [] }));
 });
+
+const object = (n: number, grade: "PROVEN" | "INDICATED") => ({ objectId: `o${n}`, objectName: `FW-TANGO-0${n}`, objectType: "host", grade,
+  ruleCount: 0, groupCount: 0, preselected: grade === "PROVEN", warnings: grade === "PROVEN" ? [] : ["UNCOUNTED_REFERENCES"] });
+const objectRun = (extra: object) => detail({ flow: "UNUSED_OBJECTS", thresholdDays: null, waitDays: null, scopeName: "Synthetic domain",
+  objectCountBefore: 3, objectCount: 3, ...extra });
+
+it("pre-ticks only objects the management reports unused and counts what is not offered", async () => {
+  const fetchMock = mount(objectRun({ objects: [object(1, "PROVEN"), object(2, "INDICATED")], objectsTotal: 2,
+    excluded: { DYNAMIC_OR_UNRESOLVED: 4 }, uncounted: ["VPN, gateway topology and threat prevention references are not collected."] }));
+  await open();
+  expect(await screen.findByText(/4 dynamic or unresolved objects/)).toBeInTheDocument();
+  expect(screen.getByText(/VPN, gateway topology/)).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select object FW-TANGO-02" })).not.toBeChecked();
+  const approveObjects = screen.getByRole("button", { name: "Approve stage 1 (1 objects)" });
+  await waitFor(() => expect(approveObjects).toBeEnabled());
+  fireEvent.click(approveObjects);
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ objectId: "o1", option: "REMOVE_OBJECT" }] }));
+});
+
+it("sends the chosen canonical object of a duplicate set", async () => {
+  const member = (n: number, referenceCount: number) => ({ objectId: `o${n}`, objectName: `FW-TANGO-0${n}`, objectType: "host", referenceCount });
+  const fetchMock = mount(objectRun({ flow: "DUPLICATE_OBJECTS", clustersTotal: 3,
+    clusters: [{ clusterId: "c1", objectType: "host", canonicalId: "o1", members: [member(1, 3), member(2, 1)] }] }));
+  await open();
+  expect(await screen.findByText(/\+2 more sets are not listed/)).toBeInTheDocument();
+  const pickSet = screen.getByRole("checkbox", { name: "Select set 1" });
+  await waitFor(() => expect(pickSet).toBeEnabled());
+  fireEvent.click(pickSet);
+  const approveSets = screen.getByRole("button", { name: "Approve stage 1 (1 sets)" });
+  await waitFor(() => expect(approveSets).toBeEnabled());
+  fireEvent.click(approveSets);
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage"))
+    .toEqual({ stage: 1, clusters: [{ clusterId: "c1", canonicalId: "o1", option: "CONSOLIDATE_OBJECT" }] }));
+});
+
+it("holds a duplicate that is still referenced until it is overridden with a reason", async () => {
+  const gate = [{ itemId: "i1", number: 1, objectName: "FW-TANGO-02", canonicalName: "FW-TANGO-01", result: "HOLD", reason: "STILL_REFERENCED",
+    referenceCount: 2, overridable: true }];
+  const fetchMock = mount(objectRun({ flow: "DUPLICATE_OBJECTS", runState: "STAGE_APPROVED", phase: "GATE_READY", gateStage: 2, gate }));
+  await open();
+  expect(await screen.findByText("HOLD: still referenced")).toBeInTheDocument();
+  const overrideObject = screen.getByRole("checkbox", { name: "Override object 1" });
+  await waitFor(() => expect(overrideObject).toBeEnabled());
+  fireEvent.click(overrideObject);
+  fireEvent.change(screen.getByLabelText("Override reason for object 1"), { target: { value: "checked with the object owner" } });
+  const approveDelete = screen.getByRole("button", { name: "Approve stage 2: delete 1 objects" });
+  await waitFor(() => expect(approveDelete).toBeEnabled());
+  fireEvent.click(approveDelete);
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage"))
+    .toEqual({ stage: 2, overrides: [{ itemId: "i1", reason: "checked with the object owner" }], excludeItemIds: [] }));
+});

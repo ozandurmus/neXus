@@ -13,6 +13,7 @@ import {
   type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupGroup, type CleanupOption, type CleanupRunAnswer,
   type CleanupRunDetail, type CleanupRunList,
 } from "./policyCleanupRunApi";
+import { isObjectFlow, ObjectRunStages } from "./PolicyCleanupObjectStages";
 import { SCHEDULE_EXTENSION_NOTICE } from "./policyInsightActions";
 
 /** The most rules one screen lists; the rest is counted ("+N more"), never silently dropped. */
@@ -22,15 +23,18 @@ const FLOW_WORDS: Record<CleanupFlow, string> = {
   UNUSED: "Unused rules (disable, wait, delete)", LONG_DISABLED: "Long-disabled rules (delete)",
   TIMED: "Timed rules (expired: disable, wait, delete)", SHADOWED: "Shadowed rules (delete, disable or move above)",
   CONSOLIDATION: "Rule consolidation (merge, disable, delete)",
+  UNUSED_OBJECTS: "Unused objects (delete, then released members)",
+  DUPLICATE_OBJECTS: "Duplicate objects (replace, then delete)",
 };
 /** Flows that are offered by an age in days. */
-const hasThreshold = (flow: CleanupFlow) => flow !== "SHADOWED" && flow !== "CONSOLIDATION";
+const hasThreshold = (flow: CleanupFlow) => flow !== "SHADOWED" && flow !== "CONSOLIDATION" && !isObjectFlow(flow);
 const OPTION_WORDS: Record<CleanupOption, string> = {
+  REMOVE_OBJECT: "Delete the object", CONSOLIDATE_OBJECT: "Replace and delete",
   DISABLE_RULE: "Disable, then delete", DELETE_RULE: "Delete now", REORDER_RULE: "Move above", KEEP_WITH_REASON: "Keep (with reason)",
 };
 const THRESHOLD_LABEL: Record<CleanupFlow, string> = {
   UNUSED: "Unused for at least (days)", LONG_DISABLED: "Disabled for at least (days)", TIMED: "Expiring within (days)", SHADOWED: "",
-  CONSOLIDATION: "",
+  CONSOLIDATION: "", UNUSED_OBJECTS: "", DUPLICATE_OBJECTS: "",
 };
 const SUB_KINDS = ["EXPIRED", "EXPIRING_14D", "BOUNDED", "OPEN_ENDED_RECURRING", "SCHEDULE_UNKNOWN"];
 const subKindWords = (subKind: string, days: number | null) => ({
@@ -88,6 +92,7 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
   const [flow, setFlow] = useState<CleanupFlow>("UNUSED");
   const [thresholdText, setThresholdText] = useState("");
   const [waitText, setWaitText] = useState("");
+  const [scopeRef, setScopeRef] = useState("");
 
   const loadList = useCallback(() => {
     listCleanupRuns(policyId).then(setList).catch((e) => setError(errorWords(e)));
@@ -108,6 +113,7 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
   };
 
   const defaults = list?.cleanupRunDefaults;
+  const scopes = list?.objectScopes ?? [];
   const threshold = Number(thresholdText || (flow === "UNUSED" ? defaults?.unusedThresholdDays
     : flow === "TIMED" ? defaults?.expiringHorizonDays : defaults?.disabledCleanupDays));
   const wait = Number(waitText || defaults?.waitDays);
@@ -148,18 +154,30 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
             <MenuItem value="TIMED">{FLOW_WORDS.TIMED}</MenuItem>
             <MenuItem value="SHADOWED">{FLOW_WORDS.SHADOWED}</MenuItem>
             <MenuItem value="CONSOLIDATION">{FLOW_WORDS.CONSOLIDATION}</MenuItem>
+            <MenuItem value="UNUSED_OBJECTS">{FLOW_WORDS.UNUSED_OBJECTS}</MenuItem>
+            <MenuItem value="DUPLICATE_OBJECTS">{FLOW_WORDS.DUPLICATE_OBJECTS}</MenuItem>
           </TextField>
+          {isObjectFlow(flow) && scopes.length > 1 && (
+            <TextField select size="small" label="Object scope" value={scopeRef} sx={{ minWidth: 220 }} SelectProps={{ displayEmpty: true }}
+              InputLabelProps={{ shrink: true }} onChange={(e) => setScopeRef(e.target.value)}>
+              <MenuItem value="">This package's device group</MenuItem>
+              {scopes.map((s) => <MenuItem key={s.scopeRef} value={s.scopeRef}>{s.scopeName}</MenuItem>)}
+            </TextField>
+          )}
           {hasThreshold(flow) && (
             <TextField size="small" type="number" label={THRESHOLD_LABEL[flow]}
               value={thresholdText || String(threshold)} onChange={(e) => setThresholdText(e.target.value)}
               helperText={`${minimum} to ${maximum}`} />
           )}
-          {flow !== "LONG_DISABLED" && (
+          {flow !== "LONG_DISABLED" && !isObjectFlow(flow) && (
             <TextField size="small" type="number" label="Wait between stages (days)" value={waitText || String(wait)}
               onChange={(e) => setWaitText(e.target.value)} helperText="1 to 90" />
           )}
           <Button variant="outlined" disabled={busy || !startable} data-start-cleanup-run
-            onClick={() => void act(() => startCleanupRun(policyId, { flow, ...(hasThreshold(flow) ? { thresholdDays: threshold } : {}), waitDays: wait }))}>Start run</Button>
+            onClick={() => void act(() => startCleanupRun(policyId, {
+              flow, ...(hasThreshold(flow) ? { thresholdDays: threshold } : {}), waitDays: wait,
+              ...(isObjectFlow(flow) && scopeRef ? { scopeRef } : {}),
+            }))}>Start run</Button>
           {flowOff && <Typography variant="body2" role="status">Cleanup of long-disabled rules is switched off in the policy settings.</Typography>}
         </Stack>
       )}
@@ -179,21 +197,22 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
     <Box data-cleanup-run={run.runId} sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: "divider" }}>
       <Typography variant="subtitle2">{FLOW_WORDS[run.flow] ?? words(run.flow)}: {PHASE_WORDS[run.phase] ?? words(run.phase)}</Typography>
       <Typography variant="caption" display="block">
-        Wait {run.waitDays} days{thresholdWords(run.flow, run.thresholdDays)} · evidence collected {day(run.evidenceCollectedAt)}
+        {isObjectFlow(run.flow) ? `Scope ${run.scopeName ?? "UNKNOWN"}` : `Wait ${run.waitDays} days`}{thresholdWords(run.flow, run.thresholdDays)} · evidence collected {day(run.evidenceCollectedAt)}
         {run.evidenceComplete === false ? " (collection incomplete: nothing is concluded from it)" : ""}
       </Typography>
       <Typography variant="body2" data-cleanup-statement>{run.statement}</Typography>
       {answer.report && !answer.report.recorded && answer.report.errorCode && (
         <Typography role="alert" variant="body2">The report was not built ({answer.report.errorCode}). The approval stands; generate it again below.</Typography>
       )}
-      {run.excluded && (
+      {run.excluded && !isObjectFlow(run.flow) && (
         <Typography variant="caption" display="block" data-cleanup-excluded>
           Not offered: {Object.entries(run.excluded).map(([k, n]) => `${n} ${EXCLUDED_WORDS[k] ?? words(k)}`).join(" · ")}
         </Typography>
       )}
       {run.candidates && <CandidateStage run={run} candidates={run.candidates} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.groups && <GroupStage run={run} groups={run.groups} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
-      {run.gate && !closed && <GateStage run={run} gate={run.gate} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
+      {run.gate && !closed && !isObjectFlow(run.flow) && <GateStage run={run} gate={run.gate} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
+      {isObjectFlow(run.flow) && <ObjectRunStages run={run} closed={closed} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.steps.map((s) => s.summary?.movePreview && (
         <Typography key={`preview-${s.seq}`} variant="caption" display="block" data-cleanup-move-preview>
           Stacked preview of the partly shadowed moves: {words(s.summary.movePreview.packageVerdict)} · {s.summary.movePreview.moves} moves,
