@@ -27,11 +27,12 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementR
  * 2-4): one security_admin-started measurement of the enabled F5 BIG-IP rows on one unit, over the {@link F5RestChannel}.
  *
  * <ul>
+ *   <li><b>Certificate</b>: the endpoint's pinned certificate (2026-12-23). A changed one is refused in the handshake, before
+ *       the request; the job ends {@code CERTIFICATE_CHANGED} and sends nothing further.</li>
  *   <li><b>Before any contact</b>: the device is an enrolled, enabled {@code f5_bigip} gateway with an HTTPS endpoint, the
  *       server setting {@value F5BigIpCommandMeasurement#ALLOWED_SETTING} enables at least one row (always with F0a), every
- *       enabled row resolves to its own MEASUREMENT_ONLY gate, and the channel is available (bank-CA trust, 2026-11-14 Q4).
- *       Otherwise the job is rejected and nothing is contacted. This build wires {@link F5RestChannel#NOT_AVAILABLE}, so every
- *       job is rejected {@code F5_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE} at that point.</li>
+ *       enabled row resolves to its own MEASUREMENT_ONLY gate, and the channel is available. Otherwise the job is rejected and
+ *       nothing is contacted.</li>
  *   <li>One F0a per run, first; its one token is sent on every read row of the run and wiped when the run ends. A failed or
  *       withdrawn F0a ends the run: no read is sent and the rest is recorded {@code NOT_SENT}. No logout (F0b not proposed).</li>
  *   <li>The enabled rows in the approved issue order, strictly serial, at most 2 requests per second, each resolved again
@@ -45,6 +46,7 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogMeasurementR
  */
 public final class F5BigIpCommandMeasurementJobExecutor {
     static final String ACTOR = "system:worker";
+    static final String CERTIFICATE_CHANGED = F5RestChannel.Failure.CERTIFICATE_CHANGED.name();
 
     /** Waits between two request starts (gate item 6, at most 2 requests per second). */
     @FunctionalInterface
@@ -105,7 +107,7 @@ public final class F5BigIpCommandMeasurementJobExecutor {
                 return;
             }
         }
-        // 2026-11-14 Q4: the chain is validated against the bank CA, refused before F0a sends a credential. No such channel: no run.
+        // A channel that cannot prove the endpoint sends nothing (2026-12-23: the certificate pin).
         if (channel == null || !channel.available()) {
             reject(jobId, epoch, "F5_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE");
             return;
@@ -134,6 +136,12 @@ public final class F5BigIpCommandMeasurementJobExecutor {
                 lastStart = nanoClock.getAsLong();
                 F5MeasurementProjection.Projected projected = measure(jobId, epoch, deviceId, target, credentialRef, row, step++, token);
                 pending.remove(row);
+                // A changed certificate ends the job: nothing further is sent to this endpoint.
+                if (CERTIFICATE_CHANGED.equals(projected.projection().get("reason"))) {
+                    if (projected.token() != null) Arrays.fill(projected.token(), '\0');
+                    stopReason = CERTIFICATE_CHANGED;
+                    break;
+                }
                 if (row.session()) {
                     token = projected.token();
                     if (token == null) {

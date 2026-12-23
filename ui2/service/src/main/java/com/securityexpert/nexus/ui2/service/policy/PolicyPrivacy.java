@@ -255,6 +255,9 @@ public final class PolicyPrivacy {
         if (key.equals("nextCursor")) return text.matches("[A-Za-z0-9_-]{1,1024}") ? text : "";
         if (key.equals("revision")) return text.matches("[0-9]+") ? text : "";
         if (key.equals("changedFields")) return PolicyChangesService.FIELDS.contains(text) ? text : "UNKNOWN";
+        // Risky rules (PolicyRiskyRules): the list, state and mark codes are closed words.
+        if (key.equals("riskList") || key.equals("riskState") || key.equals("riskMarks") || key.equals("riskUnknown"))
+            return PolicyRiskyRules.WORDS.contains(text) ? text : "UNKNOWN";
         if (key.equals("shadowStatus")) return Set.of("UNKNOWN", "NOT_SHADOWED", "REDUNDANT", "CONFLICT").contains(text) ? text : "UNKNOWN";
         if (key.equals("shadowReason")) return HYGIENE_REASONS.contains(text) ? text : "unsupported rule constraint";
         // Policy Insights (PolicyInsights): closed vocabularies; anything else reads as the weakest, least specific word.

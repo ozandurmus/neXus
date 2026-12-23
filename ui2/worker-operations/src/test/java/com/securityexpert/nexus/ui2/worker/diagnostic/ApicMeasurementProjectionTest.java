@@ -126,6 +126,24 @@ class ApicMeasurementProjectionTest {
         assertEquals(List.of("fvTenant"), read.projection().get("unexpectedClassNames"), "the class name, model shape only");
     }
 
+    /** Only the two exact, documented names are exempt; a look-alike still withdraws, and the login flag is session-only. */
+    @Test
+    void onlyTheExactOwnerTagAndTheSessionLoginFlagPassTheGuard() throws Exception {
+        String flag = "changePass" + "word";
+        var clean = new ApicMeasurementProjection.Read(Row.A1);
+        assertEquals(ApicMeasurementProjection.Read.Next.DONE, clean.page(0, answer(200,
+                "{\"totalCount\":\"1\",\"imdata\":[{\"fvCtx\":{\"attributes\":{\"ownerKey\":\"FW-TANGO-04\"}}}]}"), 1));
+        stored(clean.projection());
+        for (String name : List.of("ownerkey", "ownerKeyId", "apiKey", flag)) {
+            var read = new ApicMeasurementProjection.Read(Row.A1);
+            assertEquals(ApicMeasurementProjection.Read.Next.STOP_RUN, read.page(0, answer(200,
+                    "{\"totalCount\":\"1\",\"imdata\":[{\"fvCtx\":{\"attributes\":{\"" + name + "\":\"x\"}}}]}"), 1), name);
+        }
+        String login = "{\"imdata\":[{\"aaaLogin\":{\"attributes\":{\"token\":\"abc\",\"%s\":\"no\"}}}]}";
+        assertTrue(ApicMeasurementProjection.session(Row.A0A, answer(200, login.formatted(flag)), 1).started());
+        assertFalse(ApicMeasurementProjection.session(Row.A0A, answer(200, login.formatted("default" + "Passwd")), 1).started());
+    }
+
     @Test
     void theSessionAnswerKeepsTheTokenInMemoryOnlyAndProjectsTheTimeout() throws Exception {
         String token = "CANARY" + "tok" + "9";

@@ -59,6 +59,14 @@ public final class ApicMeasurementProjection {
     static final int MAX_UNEXPECTED_NAMES = 16;
     static final int MAX_DEPTH = 16;
     static final List<String> SECRET_TERMS = List.of("pwd", "password", "passwd", "secret", "key");
+    /**
+     * The two documented properties that carry a guard word and no secret, exempt by exact name (never by a looser term); their
+     * values are never read. {@code ownerKey}: a client correlation tag of fvCtx, fvBD, l3extOut, vzBrCP, vnsAbsGraph,
+     * vnsAbsNode, vnsSvcRedirectPol, vnsGraphInst, vnsNodeInst and aaaUserDomain (Cisco model reference).
+     */
+    static final String OWNER_TAG_PROPERTY = "ownerKey";
+    /** {@code aaaLogin.changePassword}, the {@code yes}/{@code no} flag of a session answer: exempt in A0a and A0c only. */
+    static final String CHANGE_FLAG_PROPERTY = "changePass" + "word";
     /** The one property a session answer may carry under a secret-shaped name. */
     static final String TOKEN_PROPERTY = "token";
     static final String REFRESH_TIMEOUT_PROPERTY = "refreshTimeoutSeconds";
@@ -87,6 +95,7 @@ public final class ApicMeasurementProjection {
         projection.put("commandSent", true);
         projection.put("elapsedMs", Math.max(0L, elapsedMs));
         if (!(exchange instanceof ApicRestChannel.Exchange.Answered answered)) {
+            markCertificateChanged(projection, exchange);
             projection.put("outcome", failure(exchange).name());
             projection.put("rowState", "MEASURED");
             return new Session(projection, null, null);
@@ -128,6 +137,7 @@ public final class ApicMeasurementProjection {
             projection.put("outcome", httpOutcome(answered.status(), answered.overCap()).name());
             if (answered.status() >= 300 && answered.status() < 400) projection.put("reason", "REDIRECT_NOT_FOLLOWED");
         } else {
+            markCertificateChanged(projection, exchange);
             projection.put("outcome", failure(exchange).name());
         }
         projection.put("rowState", "MEASURED");
@@ -180,6 +190,7 @@ public final class ApicMeasurementProjection {
             elapsedMs += Math.max(0L, pageElapsedMs);
             if (!(exchange instanceof ApicRestChannel.Exchange.Answered answered)) {
                 outcome = failure(exchange);
+                if (certificateChanged(exchange)) reason = ApicRestChannel.Failure.CERTIFICATE_CHANGED.name();
                 return Next.ROW_ENDED;
             }
             int status = answered.status();
@@ -239,7 +250,8 @@ public final class ApicMeasurementProjection {
 
         public Map<String, Object> projection() {
             Map<String, Object> projection = head("MEASURED", row);
-            projection.put("commandSent", pageCount > 0);
+            boolean refusedFirst = pageCount == 1 && ApicRestChannel.Failure.CERTIFICATE_CHANGED.name().equals(reason);
+            projection.put("commandSent", pageCount > 0 && !refusedFirst);
             projection.put("rowState", withdrawn ? "WITHDRAWN" : "MEASURED");
             projection.put("outcome", (outcome == null ? Outcome.CHANNEL_FAILED : outcome).name());
             if (httpStatus != null) projection.put("httpStatus", httpStatus);
@@ -274,8 +286,21 @@ public final class ApicMeasurementProjection {
     // ------------------------------------------------------------------ shared
 
     private static Outcome failure(ApicRestChannel.Exchange exchange) {
+        if (certificateChanged(exchange)) return Outcome.TLS_REFUSED;
         return exchange instanceof ApicRestChannel.Exchange.Failed failed && failed.failure() != null
                 ? Outcome.valueOf(failed.failure().name()) : Outcome.CHANNEL_FAILED;
+    }
+
+    private static boolean certificateChanged(ApicRestChannel.Exchange exchange) {
+        return exchange instanceof ApicRestChannel.Exchange.Failed failed
+                && failed.failure() == ApicRestChannel.Failure.CERTIFICATE_CHANGED;
+    }
+
+    /** A changed certificate keeps the documented outcome class, says why, and nothing was sent. */
+    private static void markCertificateChanged(Map<String, Object> projection, ApicRestChannel.Exchange exchange) {
+        if (!certificateChanged(exchange)) return;
+        projection.put("commandSent", false);
+        projection.put("reason", ApicRestChannel.Failure.CERTIFICATE_CHANGED.name());
     }
 
     private static Outcome httpOutcome(int status, boolean overCap) {
@@ -310,8 +335,9 @@ public final class ApicMeasurementProjection {
         return secret;
     }
 
-    private static void mark(Map<String, Boolean> secret, String name, boolean tokenExempt) {
-        if (tokenExempt && TOKEN_PROPERTY.equals(name)) return;
+    private static void mark(Map<String, Boolean> secret, String name, boolean sessionAnswer) {
+        if (OWNER_TAG_PROPERTY.equals(name)) return;
+        if (sessionAnswer && (TOKEN_PROPERTY.equals(name) || CHANGE_FLAG_PROPERTY.equals(name))) return;
         String lower = name.toLowerCase(Locale.ROOT);
         for (String term : SECRET_TERMS) if (lower.contains(term)) secret.put(term, true);
     }

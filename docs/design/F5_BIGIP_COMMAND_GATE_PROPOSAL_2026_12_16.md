@@ -27,6 +27,10 @@ refused `F5_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE` before contact. This is still n
 2026-09-26 amendment. Open: the bank-CA channel (its own build and review), and, as for Nexus, how a `DRAFT` unit is admitted
 to the measurement job under FROZEN EC-J1.
 
+**Addendum 2026-12-23** (this document stays DRAFT; no row is approved by it). The iControl REST channel is built on the
+endpoint certificate pin (`PO_DECISION_RECORD_2026_12_23_F5_APIC_CERTIFICATE_PINNING.md`), which supersedes the bank-CA
+wording of this document for this vendor until bank-CA validation replaces it.
+
 Planned step: PO 2026-12-16 09:00 (chat, `po-decisions` log): "network (Nexus) -> LB (F5) -> APIC; research
 commands guided by what Tufin does; F5 and APIC gate proposals follow after Nexus". Shape, columns and approval path
 follow `NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md`.

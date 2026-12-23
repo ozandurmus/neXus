@@ -30,6 +30,18 @@ A15 count answer shape is UNVERIFIED: if APIC wraps the count in a class the lit
 `UNEXPECTED_CONTENT` and, being first in the issue order, stops the run (the projection names that class so the PO can
 decide).
 
+**Addendum 2026-12-23** (this document stays DRAFT; no row is approved by it). Open item (1): the channel is built on the
+endpoint certificate pin (`PO_DECISION_RECORD_2026_12_23_F5_APIC_CERTIFICATE_PINNING.md`), which supersedes the "No TOFU
+pin" wording of section 1 for this vendor. Open item (3), checked against Cisco's model reference
+(`jsonmeta/<package>/<Class>.json`): the one property of the approved classes that carries a guard word is `ownerKey`, on
+`fvCtx`, `fvBD`, `l3extOut`, `vzBrCP`, `vnsAbsGraph`, `vnsAbsNode`, `vnsSvcRedirectPol`, `vnsGraphInst` and `vnsNodeInst`
+(also on `aaaUserDomain` of the login answer); `fvCtx` is the first object read, so the run would have stopped there. A
+public APIC 4.0(3d) login answer (unofficialaciguide `aci-auth.ipynb`, not a Cisco statement) also carries
+`aaaLogin.changePassword`, which would have stopped the run at A0a. Exactly these two names are now exempt, by exact
+case-sensitive match (`changePassword` in the A0a / A0c answers only); their values are never read. Every other match of
+the five words still discards the row. Open item (4) stands: the model reference has a count class (`moCount`) that A15's
+literal does not name.
+
 An APIC REST read is a network-device read exactly like a CLI read: every gate column of the Nexus proposal
 (`NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md`, whose shape this document copies) applies.
 

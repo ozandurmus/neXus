@@ -342,6 +342,77 @@ public final class HttpsDeviceClient implements HttpsDeviceCalls {
         } finally { com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.closeHttpClients(); }
     }
 
+    /**
+     * The answer of {@link #once}: status, the body held in memory (empty when more than the cap came), the bytes read, and
+     * the raw {@code Set-Cookie} values. The caller wipes the body; neither is ever printed.
+     */
+    public record OnceReply(int status, byte[] body, long bytes, boolean overCap, java.util.List<String> setCookies) {
+        @Override public String toString() {
+            return "OnceReply[status=" + status + ", bytes=" + bytes + ", overCap=" + overCap + "]";
+        }
+    }
+
+    /**
+     * One request on the pinned connection, sent once, for the topology measurement channels
+     * (PO_DECISION_RECORD_2026_12_23_F5_APIC_CERTIFICATE_PINNING.md): no redirect is followed, no {@code Authorization} or
+     * cookie header is added, and nothing is written to a job transcript or a log. The request target is sent as given. The
+     * headers and the body may carry a session token or a password; they stay the caller's. {@code timeout} bounds the whole
+     * exchange, the answer body included.
+     */
+    public OnceReply once(Target target, String method, String pathAndQuery, Map<String, String> headers, byte[] body,
+            Duration timeout, int maxBytes) throws IOException, InterruptedException {
+        try {
+            com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
+            HttpRequest.Builder b = HttpRequest.newBuilder(target.uri(pathAndQuery)).timeout(timeout)
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .method(method, new SendOnce(body == null ? HttpRequest.BodyPublishers.noBody()
+                            : HttpRequest.BodyPublishers.ofByteArray(body)));
+            headers.forEach(b::header);
+            HttpRequest request = b.build();
+            HttpClient client = client(target);
+            // The request timeout ends at the answer's headers; a body that stalls is cut off by closing the client.
+            var deadline = new java.util.concurrent.CompletableFuture<Void>();
+            deadline.orTimeout(timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS).whenComplete((done, expired) -> {
+                if (expired != null) client.shutdownNow();
+            });
+            try {
+                HttpResponse<InputStream> r = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                try (InputStream in = r.body()) {
+                    byte[] read = in.readNBytes(maxBytes + 1);
+                    boolean overCap = read.length > maxBytes;
+                    if (overCap) java.util.Arrays.fill(read, (byte) 0);
+                    return new OnceReply(r.statusCode(), overCap ? new byte[0] : read, read.length, overCap,
+                            r.headers().allValues("Set-Cookie"));
+                }
+            } finally {
+                deadline.complete(null);
+            }
+        } finally { com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.closeHttpClients(); }
+    }
+
+    /**
+     * The JDK client sends a GET again by itself when the server closes the connection without an answer. On HTTP/1.1 it reads
+     * the body's length once per attempt, just before it writes the request head, so a publisher that answers only once ends
+     * a second attempt before any byte of it is written.
+     */
+    private static final class SendOnce implements HttpRequest.BodyPublisher {
+        private final HttpRequest.BodyPublisher body;
+        private final java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
+
+        SendOnce(HttpRequest.BodyPublisher body) {
+            this.body = body;
+        }
+
+        @Override public long contentLength() {
+            if (!sent.compareAndSet(false, true)) throw new IllegalStateException("the request is sent once");
+            return body.contentLength();
+        }
+
+        @Override public void subscribe(java.util.concurrent.Flow.Subscriber<? super java.nio.ByteBuffer> subscriber) {
+            body.subscribe(subscriber);
+        }
+    }
+
     /** The path-and-query of an absolute URL the device returned, only if it names the same host (never a redirect off it). */
     public static Optional<String> sameHostPath(Target target, String absoluteUrl) {
         try {

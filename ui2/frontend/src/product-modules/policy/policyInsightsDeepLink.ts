@@ -26,15 +26,26 @@ export function insightsQueueForFinding(findingClass: string): InsightsViewSlug 
   }
 }
 
+/** `?insightShow=`: the one narrowed list a link can ask for besides the queue, its not-evaluable rows; anything else is ignored. */
+export type InsightsShow = "" | "not_evaluable";
+export function parseInsightsShow(value: string | null | undefined): InsightsShow {
+  return typeof value === "string" && value.trim() === "not_evaluable" ? "not_evaluable" : "";
+}
+
+/** The sub-filter of a queue that lists its not-evaluable rows. */
+export function notEvaluableSubFilter(queue: ActionQueueSlug): string {
+  return queue === "expired" ? "schedule_unknown" : queue === "unused" ? "hits_missing" : "not_evaluable";
+}
+
 /** `?insightRule=` -> an opaque rule key, or "" when absent or blank. Never normalised (identifiers are opaque). */
 export function parseInsightRuleKey(value: string | null | undefined): string {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : "";
 }
 
 /** The address of the Insights tab of one policy: a queue of the package, or one rule of it. */
-export function insightsLink(policyId: string, target: { readonly queue?: ActionQueueSlug; readonly ruleKey?: string }): string {
+export function insightsLink(policyId: string, target: { readonly queue?: ActionQueueSlug; readonly ruleKey?: string; readonly show?: InsightsShow }): string {
   const parts = ["screen=policy", "tab=insights", `policy_id=${encodeURIComponent(policyId)}`];
-  if (target.queue) parts.push(`queue=${encodeURIComponent(target.queue)}`);
+  if (target.queue) { parts.push(`queue=${encodeURIComponent(target.queue)}`); if (target.show) parts.push(`insightShow=${target.show}`); }
   else if (target.ruleKey) parts.push(`insightRule=${encodeURIComponent(target.ruleKey)}`);
   return `?${parts.join("&")}`;
 }
@@ -61,11 +72,13 @@ export function ruleFilterEmptyWords(complete: boolean | undefined): string {
 export interface FleetCountCell { readonly href: string | null; readonly text: string; readonly reason?: string }
 
 /**
- * One count of the fleet hygiene table: a link to the queue of the package when the count is a known number and the container
- * is exactly one package; plain text otherwise (an unknown count keeps its reason, never a zero and never a link).
+ * One count of the fleet hygiene table: a link to the queue of the package when the count is a known number above zero and the
+ * container is exactly one package; plain text otherwise (a zero has no rules to open; an unknown count keeps its reason, never a
+ * zero and never a link).
  */
 export function fleetCountCell(count: number | undefined, queue: ActionQueueSlug, policyId: string | null): FleetCountCell {
   if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return { href: null, text: "UNKNOWN", reason: "Not evaluated: the stored evidence gives no count for this class." };
+  if (count === 0) return { href: null, text: "0" };
   if (!policyId) return { href: null, text: String(count), reason: "This container holds several packages; open one to see its queue." };
   return { href: insightsLink(policyId, { queue }), text: String(count) };
 }

@@ -12,7 +12,7 @@ import java.util.List;
  * routes, session cookie and role gates as the screens. Arguments are the controller's own parameter names, in the order of
  * the usage text; an optional argument given as {@code -} is "not given" and the server's own default applies. The CLI never
  * adds, renames or corrects a parameter. The output is the server's answer, so the server's aiview projection is the CLI's
- * output; {@code policy-hygiene-csv}, {@code policy-insights-csv}, {@code policy-rules-csv} and {@code policy-domain-objects-csv} print the CSV body as it came.
+ * output; {@code policy-hygiene-csv}, {@code policy-insights-csv}, {@code policy-rules-csv}, {@code policy-risky-rules-csv} and {@code policy-domain-objects-csv} print the CSV body as it came.
  *
  * <p>{@code rule-usage-ledger-calendar} is the one command of the usage ledger screen's own controller
  * ({@code RuleUsageLedgerCalendarController}); it lives in this table because it is a policy read on the same base route.</p>
@@ -83,6 +83,8 @@ final class PolicyCli {
             new Command("policy-hygiene", "/policies/{id}/hygiene", "policyId", 0, new String[] {"page", "findingClass", "severity", "days"}, "one page of hygiene findings of a policy"),
             new Command("policy-insights", "/policies/{id}/insights", "policyId", 0, new String[] {"page", "type", "grade", "days"}, "package overview and one page of the insight list"),
             new Command("policy-insights-csv", "/policies/{id}/insights.csv", "policyId", 0, new String[] {"type", "grade", "days"}, "the insight list as CSV, all pages (printed as received)"),
+            new Command("policy-risky-rules", "/policies/{id}/risky-rules", "policyId", 0, new String[] {"list", "state", "page", "q", "days"}, "the risky-rules counts and one page of one list: list ANY_SOURCE (default), ANY_DESTINATION, ANY_SERVICE, ANY_ALL, BROAD_ACCESS or HIGH_RISK_SERVICE; state MEMBERS (default) or NOT_EVALUABLE"),
+            new Command("policy-risky-rules-csv", "/policies/{id}/risky-rules.csv", "policyId", 0, new String[] {"list", "state", "q", "days"}, "one risky-rules list as CSV, all pages (printed as received)"),
             new Command("policy-insight", "/policies/{id}/insight", "policyId", 1, new String[] {"insightId", "days"}, "one insight"),
             new Command("policy-insight-fleet", "/insight-fleet", null, 0, new String[] {"queue", "page", "pageSize"}, "the fleet overview of stored insight counts (Policy Insights S5): one row per Check Point / Palo Alto package ranked by the count of one queue (expired, disabled, shadowed, unused, broad, reorder; default expired), with its status word and collection time; page from 0, pageSize 1 to 200 (default 50); read from stored counts only"),
             new Command("policy-insight-counts", "/policies/{id}/insight-counts", "policyId", 0, new String[] {"before", "limit"}, "the stored insight counts of a package (Policy Insights S4): one entry per counted collection, newest first, with the queue cards derived from the stored rows; before = ISO instant cursor, limit 1 to 400 (default 50)"),
