@@ -31,7 +31,8 @@ import com.securityexpert.nexus.ui2.jobs.discovery.DiscoveryRunSnapshot;
  *       §3.5 states these are refused identically at admission).</li>
  *   <li><b>Target device is enrolled and not disabled</b> ({@link
  *       DeviceEnrollmentReadPort}, F6) -- refuses {@code DEVICE_NOT_FOUND},
- *       {@code DEVICE_DRAFT}, or {@code DEVICE_DISABLED}. Re-checked again
+ *       {@code DEVICE_DRAFT}, or {@code DEVICE_DISABLED}. The two {@code DRAFT} exceptions are the enrollment confirm
+ *       (EC-J1) and, through {@link #submitTopologyMeasurement} only, the three topology measurements. Re-checked again
  *       at claim time (F6's second enforcement point) because a device can
  *       be disabled, or degrade, between admission and claim.</li>
  *   <li><b>Idempotency</b> (C2 §2.3) -- a client-supplied key that already
@@ -84,6 +85,23 @@ public final class JobAdmissionService {
      */
     public AdmissionResult submit(String capabilityId, String targetDeviceId, String clientIdempotencyKey,
             String actorFingerprint, String actionId, com.securityexpert.nexus.ui2.platform.ActionClass classFloor) {
+        return submitForDevice(capabilityId, targetDeviceId, clientIdempotencyKey, actorFingerprint, actionId, classFloor, false);
+    }
+
+    /**
+     * The admission of one of the three topology measurement jobs (PO 2026-12-23, successor of EC-J1): every check of
+     * {@link #submit}, except that a not disabled {@code DRAFT} device of the capability's own vendor is a target ({@link
+     * TopologyMeasurementTargets}). Only the three measurement services call it, and only for a security_admin's request;
+     * {@link #submit} keeps refusing {@code DRAFT} for these capabilities too. Admission writes nothing on the device row.
+     */
+    public AdmissionResult submitTopologyMeasurement(String capabilityId, String targetDeviceId, String clientIdempotencyKey,
+            String actorFingerprint, String actionId) {
+        return submitForDevice(capabilityId, targetDeviceId, clientIdempotencyKey, actorFingerprint, actionId, null, true);
+    }
+
+    private AdmissionResult submitForDevice(String capabilityId, String targetDeviceId, String clientIdempotencyKey,
+            String actorFingerprint, String actionId, com.securityexpert.nexus.ui2.platform.ActionClass classFloor,
+            boolean topologyMeasurement) {
         // 1. Capability execution-eligibility (C4 §3.5).
         Optional<Capability> capability = capabilityRegistry.find(capabilityId);
         if (capability.isEmpty()) {
@@ -111,7 +129,9 @@ public final class JobAdmissionService {
         }
         boolean confirmAgainstDraft = ConfirmCapabilityIds.isConfirmCapability(capabilityId)
                 && device.get().enrollmentState() == com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState.DRAFT;
-        if (!device.get().permitsReadCollection() && !confirmAgainstDraft) {
+        boolean measurementAgainstDraft = topologyMeasurement && TopologyMeasurementTargets.isDraftTarget(capabilityId,
+                device.get().vendorHint(), device.get().enrollmentState(), device.get().disabled());
+        if (!device.get().permitsReadCollection() && !confirmAgainstDraft && !measurementAgainstDraft) {
             return new AdmissionResult.Refused("DEVICE_NOT_ELIGIBLE",
                     "device " + targetDeviceId + " enrollment_state=" + device.get().enrollmentState()
                             + " does not permit a job to be created against it (DRAFT is refused here, except the "

@@ -31,6 +31,6 @@ public final class PersistenceDeviceEnrollmentReadPort implements DeviceEnrollme
     public Optional<DeviceEnrollmentSnapshot> findEnrollment(String deviceId) {
         return deviceRepository.find(deviceId)
                 .map(device -> new DeviceEnrollmentSnapshot(device.deviceId(), device.enrollmentState(),
-                        device.disabled()));
+                        device.disabled(), device.vendorHint()));
     }
 }

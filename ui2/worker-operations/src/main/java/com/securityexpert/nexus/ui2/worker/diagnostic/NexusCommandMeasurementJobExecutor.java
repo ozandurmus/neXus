@@ -13,6 +13,7 @@ import java.util.function.LongSupplier;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.capability.GateResolution;
+import com.securityexpert.nexus.ui2.jobs.admission.TopologyMeasurementTargets;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement;
 import com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Row;
@@ -37,7 +38,8 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
  * transport and the persistent interactive shell, exactly like the ASA collectors:
  *
  * <ul>
- *   <li><b>Before any session opens</b>: the device is an enrolled, enabled {@code cisco_nxos} gateway with an SSH endpoint, the
+ *   <li><b>Before any session opens</b>: the device is an enabled {@code cisco_nxos} gateway, enrolled or {@code DRAFT} (PO
+ *       2026-12-23, {@link TopologyMeasurementTargets}; the job never enrolls it), with an SSH endpoint, the
  *       server setting {@value NexusCommandMeasurement#ALLOWED_SETTING} enables at least one row, and every enabled row resolves
  *       to its own MEASUREMENT_ONLY gate. Otherwise the job is rejected and nothing is contacted.</li>
  *   <li>One session per device per job; the enabled rows in the approved issue order, each sent once (no retry, a recorded
@@ -107,7 +109,8 @@ public final class NexusCommandMeasurementJobExecutor {
         Optional<DeviceRecord> device = devices.find(deviceId);
         var endpoint = devices.findEndpointByDeviceId(deviceId)
                 .filter(e -> deviceId.equals(e.deviceId()) && "ssh_exec".equals(e.transportKind()));
-        if (device.isEmpty() || !device.get().permitsReadCollection() || !NexusCommandMeasurement.VENDOR.equals(device.get().vendorHint())
+        if (device.isEmpty() || !TopologyMeasurementTargets.permits(NexusCommandMeasurement.CAPABILITY, device.get().vendorHint(),
+                device.get().enrollmentState(), device.get().disabled()) || !NexusCommandMeasurement.VENDOR.equals(device.get().vendorHint())
                 || !"gateway".equals(device.get().role()) || endpoint.isEmpty() || measurements == null || settings == null
                 || host == null || credentialRef == null) {
             reject(jobId, epoch, "NEXUS_MEASUREMENT_UNAVAILABLE");

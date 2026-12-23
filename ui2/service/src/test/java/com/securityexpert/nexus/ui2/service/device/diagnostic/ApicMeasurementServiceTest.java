@@ -84,11 +84,11 @@ class ApicMeasurementServiceTest {
     @Test
     void anEnabledSettingAdmitsTheTypedJobForTheDevice() {
         JobAdmissionService admission = mock(JobAdmissionService.class);
-        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(admission.submitTopologyMeasurement(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(new AdmissionResult.Admitted("job-1"));
         var service = new ApicMeasurementService(apic(), admission, new ApicCommandMeasurement.Settings("A0a,A15,A0b"));
         assertEquals(new AdmissionResult.Admitted("job-1"), service.submit("device-1", REQUEST, "synthetic-actor"));
-        verify(admission).submit(eq(ApicCommandMeasurement.CAPABILITY), eq("device-1"), startsWith("apic-measure:device-1:"),
+        verify(admission).submitTopologyMeasurement(eq(ApicCommandMeasurement.CAPABILITY), eq("device-1"), startsWith("apic-measure:device-1:"),
                 eq("synthetic-actor"), eq(ActionRegistry.FMG_DIAGNOSTIC_RUN));
     }
 

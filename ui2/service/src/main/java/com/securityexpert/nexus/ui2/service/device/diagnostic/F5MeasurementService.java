@@ -54,7 +54,7 @@ public final class F5MeasurementService {
             return new AdmissionResult.Refused(settings.allowedSettingInvalid() ? "F5_MEASUREMENT_SETTING_INVALID"
                     : "F5_MEASUREMENT_NOT_ALLOWED", "no F5 row is enabled by the server setting");
         }
-        return admission.submit(F5BigIpCommandMeasurement.CAPABILITY, deviceId, "f5-measure:" + deviceId + ":" + request, actor,
+        return admission.submitTopologyMeasurement(F5BigIpCommandMeasurement.CAPABILITY, deviceId, "f5-measure:" + deviceId + ":" + request, actor,
                 ActionRegistry.FMG_DIAGNOSTIC_RUN);
     }
 }

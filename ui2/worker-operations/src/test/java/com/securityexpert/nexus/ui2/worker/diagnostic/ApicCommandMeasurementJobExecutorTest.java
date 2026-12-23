@@ -9,6 +9,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
@@ -263,8 +266,13 @@ class ApicCommandMeasurementJobExecutorTest {
     }
 
     @Test
-    void onlyAnEnrolledApicManagementServerOverHttpsIsMeasured() {
-        for (var target : List.of(new Harness("cisco_apic", "management_server", DeviceEnrollmentState.DRAFT, "https"),
+    void onlyAnEnrolledOrDraftApicManagementServerOverHttpsThatIsNotDisabledIsMeasured() {
+        var disabled = new Harness("cisco_apic", "management_server", DeviceEnrollmentState.DRAFT, "https");
+        when(disabled.devices.find("device-1")).thenReturn(Optional.of(new DeviceRecord("device-1", "management_server",
+                "cisco_apic", "manual", Instant.now(), false, DeviceEnrollmentState.DRAFT, true, "credential-ref")));
+        for (var target : List.of(disabled,
+                new Harness("cisco_apic", "management_server", DeviceEnrollmentState.UNREACHABLE, "https"),
+                new Harness("cisco_nxos", "management_server", DeviceEnrollmentState.DRAFT, "https"),
                 new Harness("cisco_nxos", "management_server", DeviceEnrollmentState.ENROLLED, "https"),
                 new Harness("cisco_apic", "gateway", DeviceEnrollmentState.ENROLLED, "https"),
                 new Harness("cisco_apic", "management_server", DeviceEnrollmentState.ENROLLED, "ssh_exec"))) {
@@ -273,6 +281,22 @@ class ApicCommandMeasurementJobExecutorTest {
             assertEquals("APIC_MEASUREMENT_UNAVAILABLE", target.finalReason);
             assertEquals(List.of(), target.channel.sent);
         }
+    }
+
+    /** PO 2026-12-23: DRAFT is a target; the certificate rule (2026-11-14 Q4) is unchanged. */
+    @Test
+    void aDraftApicIsMeasuredAndStaysAsItWasAndStillNeedsTheBankCaChannel() {
+        var refused = new Harness("cisco_apic", "management_server", DeviceEnrollmentState.DRAFT, "https");
+        refused.run("A0a", ApicRestChannel.NOT_AVAILABLE);
+        assertEquals("APIC_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE", refused.finalReason);
+        assertEquals(List.of(), refused.ledgered);
+        var h = new Harness("cisco_apic", "management_server", DeviceEnrollmentState.DRAFT, "https");
+        h.run("A0a");
+        assertEquals("COMPLETED", h.finalState);
+        assertEquals("APIC_MEASUREMENT_RECORDED", h.finalReason);
+        verify(h.devices, atLeastOnce()).find("device-1");
+        verify(h.devices, atLeastOnce()).findEndpointByDeviceId("device-1");
+        verifyNoMoreInteractions(h.devices); // the device row is only read: never enrolled, no identity written
     }
 
     // ------------------------------------------------------------------ the run

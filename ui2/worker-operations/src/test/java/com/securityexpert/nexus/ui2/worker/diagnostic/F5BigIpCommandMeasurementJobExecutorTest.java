@@ -9,6 +9,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
@@ -229,8 +232,12 @@ class F5BigIpCommandMeasurementJobExecutorTest {
     }
 
     @Test
-    void onlyAnEnrolledF5OverHttpsIsMeasured() {
-        for (var target : List.of(new Harness("f5_bigip", DeviceEnrollmentState.DRAFT, "https"),
+    void onlyAnEnrolledOrDraftF5OverHttpsThatIsNotDisabledIsMeasured() {
+        var disabled = new Harness("f5_bigip", DeviceEnrollmentState.DRAFT, "https");
+        when(disabled.devices.find("device-1")).thenReturn(Optional.of(new DeviceRecord("device-1", "gateway", "f5_bigip",
+                "manual", Instant.now(), false, DeviceEnrollmentState.DRAFT, true, "credential-ref")));
+        for (var target : List.of(disabled, new Harness("f5_bigip", DeviceEnrollmentState.UNREACHABLE, "https"),
+                new Harness("cisco_nxos", DeviceEnrollmentState.DRAFT, "https"),
                 new Harness("cisco_nxos", DeviceEnrollmentState.ENROLLED, "https"),
                 new Harness("f5_bigip", DeviceEnrollmentState.ENROLLED, "ssh_exec"))) {
             target.run("F0a");
@@ -238,6 +245,22 @@ class F5BigIpCommandMeasurementJobExecutorTest {
             assertEquals("F5_MEASUREMENT_UNAVAILABLE", target.finalReason);
             assertEquals(List.of(), target.channel.sent);
         }
+    }
+
+    /** PO 2026-12-23: DRAFT is a target; the certificate rule (2026-11-14 Q4) is unchanged. */
+    @Test
+    void aDraftF5IsMeasuredAndStaysAsItWasAndStillNeedsTheBankCaChannel() {
+        var refused = new Harness("f5_bigip", DeviceEnrollmentState.DRAFT, "https");
+        refused.run("F0a", F5RestChannel.NOT_AVAILABLE);
+        assertEquals("F5_MEASUREMENT_TLS_TRUST_NOT_AVAILABLE", refused.finalReason);
+        assertEquals(List.of(), refused.ledgered);
+        var h = new Harness("f5_bigip", DeviceEnrollmentState.DRAFT, "https");
+        h.run("F0a");
+        assertEquals("COMPLETED", h.finalState);
+        assertEquals("F5_MEASUREMENT_RECORDED", h.finalReason);
+        verify(h.devices, atLeastOnce()).find("device-1");
+        verify(h.devices, atLeastOnce()).findEndpointByDeviceId("device-1");
+        verifyNoMoreInteractions(h.devices); // the device row is only read: never enrolled, no identity written
     }
 
     // ------------------------------------------------------------------ the run

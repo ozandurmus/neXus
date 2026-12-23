@@ -78,12 +78,12 @@ class F5MeasurementServiceTest {
     @Test
     void anEnabledSettingAdmitsTheTypedJobForTheDevice() {
         JobAdmissionService admission = mock(JobAdmissionService.class);
-        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+        when(admission.submitTopologyMeasurement(anyString(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(new AdmissionResult.Admitted("job-1"));
         var service = new F5MeasurementService(devices("f5_bigip", "https"), admission,
                 new F5BigIpCommandMeasurement.Settings("F0a,F3"));
         assertEquals(new AdmissionResult.Admitted("job-1"), service.submit("device-1", REQUEST, "synthetic-actor"));
-        verify(admission).submit(eq(F5BigIpCommandMeasurement.CAPABILITY), eq("device-1"), startsWith("f5-measure:device-1:"),
+        verify(admission).submitTopologyMeasurement(eq(F5BigIpCommandMeasurement.CAPABILITY), eq("device-1"), startsWith("f5-measure:device-1:"),
                 eq("synthetic-actor"), eq(ActionRegistry.FMG_DIAGNOSTIC_RUN));
     }
 
