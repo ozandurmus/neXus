@@ -43,13 +43,13 @@ const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule:
 import { expiringHorizonDays } from "../../auth/policyScheduleSettingsApi";
 import { SCHEDULE_PRESETS, schedulePresetLabels, schedulePresetSentences, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
 import { PolicyInsightsTab } from "./PolicyInsightsTab";
-import { insightsQueueForFinding, parseInsightRuleKey, parseInsightsQueue } from "./policyInsightsDeepLink";
+import { insightsQueueForFinding, parseInsightRuleKey, parseInsightsQueue, parseInsightsShow } from "./policyInsightsDeepLink";
 import { PolicyDomainTab } from "./PolicyDomainTabs";
 import { PolicyContainerPrompt } from "./PolicyContainerPrompt";
 import { PolicyHygieneFleet } from "./PolicyHygieneFleet";
 import { PolicyObjectSearch } from "./PolicyObjectSearch";
 import { policyRevisionsHref, lookupInPolicyHref } from "../../app-shell/legacyRoutes";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { URL_CHANGE_EVENT, urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { statusWord } from "../../ui-kit/presenters";
 import { csvCell } from "./offlineCsv";
 import { joinRuleFiles, readBlobText } from "./selectedRulesCsv";
@@ -248,6 +248,8 @@ const GATEWAYS_INLINE = 3;
 const vendorLabel = (vendor: string) => vendor === "PAN" ? "Panorama" : vendor === "CP" ? "MDS" : vendor === "ASA" ? "Cisco ASA" : vendor === "FGT" ? "FortiGate" : "Management server";
 
 type PolicyTab = "Rules & Containers" | "Objects" | "Insights";
+/** The part of the address that says which package and which Insights view are open. */
+const readInsightsAddress = () => ({ policy_id: urlParam("policy_id") ?? "", queue: urlParam("queue") ?? "", insightRule: urlParam("insightRule") ?? "", insightShow: urlParam("insightShow") ?? "" });
 /**
  * The four tabs in their two kinds (UI review 2026-11-05, C2; Argon R-16; module structure step 8b): browse the stored policy (the
  * rules, with the containers and their installation, and the objects, searchable across containers) and judge it (insights, with the
@@ -391,15 +393,30 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [device, setDevice] = useState(() => new URLSearchParams(window.location.search).get("device_id") ?? "");
   const [tab, setTabState] = useState<PolicyTab>(() => policyTabFromSlug(new URLSearchParams(window.location.search).get("tab")));
   useUrlParamSync("tab", useCallback((next: string | null) => setTabState(policyTabFromSlug(next)), []));
-  // The tab is part of the address (a shared link opens on it); replaced, never pushed.
-  const setTab = useCallback((next: PolicyTab) => { setTabState(next); writeUrlParams({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next], ...(next === "Insights" ? {} : { queue: null, insightRule: null }) }); }, []);
-  // The Insights queue and rule filter are part of the address too (`queue=`, `insightRule=`); an unknown value is ignored, the tab opens on all insights.
+  // The last package and Insights view this screen knows of. Its own writes go through writeAddress, so a later difference between this
+  // and the address is a navigation from outside (a count link, Back, Forward) that the screen has to follow.
+  const address = useRef(readInsightsAddress());
+  const writeAddress = useCallback((changes: Record<string, string | null>) => {
+    for (const key of Object.keys(address.current) as (keyof typeof address.current)[]) if (key in changes) address.current[key] = changes[key] ?? "";
+    writeUrlParams(changes);
+  }, []);
+  // The Insights queue and rule filter are part of the address too (`queue=`, `insightRule=`, `insightShow=`); an unknown value is ignored, the tab opens on all insights.
   const [insightsQueue, setInsightsStart] = useState(() => parseInsightsQueue(urlParam("queue")));
-  // Bumped when a finding link (a rule's detail) opens Insights on a queue, so the tab opens afresh on it.
+  // Bumped when a link opens Insights on a queue or a rule, so the tab opens afresh on it.
   const [insightsOpens, setInsightsOpens] = useState(0);
-  const [insightsRuleKey] = useState(() => parseInsightRuleKey(urlParam("insightRule")));
-  const setInsightsQueue = useCallback((next: string) => writeUrlParams({ queue: next === "all" ? null : next }), []);
-  const setInsightsRuleKey = useCallback((next: string) => writeUrlParams({ insightRule: next === "" ? null : next }), []);
+  const [insightsRuleKey, setRuleKeyStart] = useState(() => parseInsightRuleKey(urlParam("insightRule")));
+  const [insightsShow, setShowStart] = useState(() => parseInsightsShow(urlParam("insightShow")));
+  // The tab is part of the address (a shared link opens on it); replaced, never pushed.
+  const setTab = useCallback((next: PolicyTab) => {
+    setTabState(next);
+    if (next !== "Insights") { setInsightsStart("all"); setRuleKeyStart(""); setShowStart(""); }
+    writeAddress({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next], ...(next === "Insights" ? {} : { queue: null, insightRule: null, insightShow: null }) });
+  }, [writeAddress]);
+  const setInsightsQueue = useCallback((next: string) => {
+    setInsightsStart(parseInsightsQueue(next)); setShowStart("");
+    writeAddress({ queue: next === "all" ? null : next, insightShow: null });
+  }, [writeAddress]);
+  const setInsightsRuleKey = useCallback((next: string) => { setRuleKeyStart(next); writeAddress({ insightRule: next === "" ? null : next }); }, [writeAddress]);
   const [installationOpen, setInstallationOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false), [gatewaysOpen, setGatewaysOpen] = useState(false);
   const pickerAnchor = useRef<HTMLButtonElement>(null), gatewayAnchor = useRef<HTMLButtonElement>(null);
@@ -413,8 +430,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   /** A rule's finding link: Insights opens on the queue that holds that finding class (shadowed and conflict are one queue). */
   const openFinding = useCallback((findingClass: string) => {
     const queue = insightsQueueForFinding(findingClass);
-    setInsightsStart(queue); setInsightsOpens(n => n + 1);
-    writeUrlParams({ queue: queue === "all" ? null : queue });
+    setInsightsStart(queue); setRuleKeyStart(""); setShowStart(""); setInsightsOpens(n => n + 1);
+    writeAddress({ queue: queue === "all" ? null : queue, insightRule: null, insightShow: null });
     setTab("Insights"); setDrawer(null); drawerRequest.current++;
   }, [setTab]);
   const [page, setPage] = useState(0);
@@ -457,6 +474,27 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [drawer, setDrawer] = useState<{ rule?: PolicyRule; detail?: PolicyRuleDetail; object?: PolicyObject; loading?: boolean; error?: string; errorCode?: string; history?: boolean } | null>(null);
   const drawerRequest = useRef(0);
   const policyRequest = useRef(0);
+  // Follow the address while mounted: the count links of this same screen only change the address, and Back changes it again.
+  useEffect(() => {
+    const follow = () => {
+      const next = readInsightsAddress(), previous = address.current;
+      address.current = next;
+      const policyChanged = next.policy_id !== previous.policy_id;
+      if (!policyChanged && next.queue === previous.queue && next.insightRule === previous.insightRule && next.insightShow === previous.insightShow) return;
+      if (policyChanged) { setSelected(next.policy_id); setPage(0); setCollapsed(new Set()); setDrawer(null); drawerRequest.current++; }
+      setInsightsStart(parseInsightsQueue(next.queue)); setRuleKeyStart(parseInsightRuleKey(next.insightRule)); setShowStart(parseInsightsShow(next.insightShow));
+      setInsightsOpens(n => n + 1);
+    };
+    window.addEventListener("popstate", follow);
+    window.addEventListener(URL_CHANGE_EVENT, follow);
+    return () => { window.removeEventListener("popstate", follow); window.removeEventListener(URL_CHANGE_EVENT, follow); };
+  }, []);
+  // A package picked on the screen replaces the one the address still names, so a reload or a shared link opens what is shown.
+  useEffect(() => {
+    if (!selected || !address.current.policy_id || address.current.policy_id === selected) return;
+    setRuleKeyStart("");
+    writeAddress({ policy_id: selected, insightRule: null });
+  }, [selected, writeAddress]);
   useEffect(() => {
     if (preview) return;
     let active = true;
@@ -932,7 +970,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           {!objectMetadata && !loadingTree && !error && <PolicyContainerPrompt tab="Objects" now={now} open={openContainer} rows={policyRows} />}
         </>}
         {tab === "Insights" && (selected || loadingTree || error
-          ? <PolicyInsightsTab key={`${selected}:${revision}:${insightsOpens}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
+          ? <PolicyInsightsTab key={`${selected}:${revision}:${insightsOpens}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} initialShow={insightsShow} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
           : <>
             {/* No container open: the fleet first (it was the Hygiene tab's opening view), then the containers to open. */}
             {!loadingTree && !error && <PolicyHygieneFleet rows={policyRows} now={now}

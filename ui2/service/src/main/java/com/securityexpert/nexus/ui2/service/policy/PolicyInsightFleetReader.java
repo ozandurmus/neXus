@@ -83,7 +83,8 @@ public class PolicyInsightFleetReader {
     }
 
     /** One package of the fleet with the header its numbers come from (null when it has no counted collection) and its status word. */
-    private record Entry(FleetPackage pkg, String status, String unknownReason, Header counted, Map<String, PolicyInsightCounts.Card> cards) {}
+    private record Entry(FleetPackage pkg, String status, String unknownReason, Header counted, Map<String, PolicyInsightCounts.Card> cards,
+        List<CountRow> countRows) {}
 
     /**
      * The overview ranked by {@code queue} (one of {@link PolicyInsightCounts#QUEUES}), page {@code page} (from 0) of {@code pageSize} rows
@@ -112,7 +113,8 @@ public class PolicyInsightFleetReader {
             if (counted != null && counted.facts() != null) {
                 for (var card : PolicyInsightCounts.cards(rows.getOrDefault(counted.id(), List.of()), counted.facts())) cards.put(card.queue(), card);
             }
-            entries.add(new Entry(pkg, status, counted == null ? noCountReason(status) : null, counted, cards));
+            entries.add(new Entry(pkg, status, counted == null ? noCountReason(status) : null, counted, cards,
+                counted == null ? List.of() : rows.getOrDefault(counted.id(), List.of())));
         }
         entries.sort(order(chosen));
 
@@ -208,6 +210,7 @@ public class PolicyInsightFleetReader {
             one.put("findingQueue", slug);
             one.put("count", card == null ? null : card.count());
             one.put("notEvaluableCount", card == null ? null : card.notEvaluable());
+            one.put("notEvaluableRows", card == null ? null : PolicyInsightCounts.listableNotEvaluable(entry.countRows(), slug));
             one.put("unknownReason", card == null ? entry.unknownReason() : card.count() == null ? cardReason(slug) : null);
             cards.add(one);
         }

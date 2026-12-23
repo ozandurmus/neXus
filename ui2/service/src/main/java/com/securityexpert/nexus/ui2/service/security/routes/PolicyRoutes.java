@@ -101,6 +101,8 @@ public final class PolicyRoutes {
             // Policy Insights S5: the fleet overview of stored insight counts per package (count storage contract section 10, ratified Q9/Q10/Q14).
             Map.entry("GET /api/v2/policy/insight-fleet", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/insights.csv", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/risky-rules", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/risky-rules.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/insight", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/proposal", ActionRegistry.POLICY_READ),
             Map.entry("POST /api/v2/policy/policies/*/proposals/preview", ActionRegistry.POLICY_READ),

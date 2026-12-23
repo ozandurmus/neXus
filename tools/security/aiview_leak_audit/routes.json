@@ -152,6 +152,8 @@
   "/api/v2/policy/policies/synthetic-ref/offline-analyses",
   "/api/v2/policy/policies/synthetic-ref/proposal",
   "/api/v2/policy/policies/synthetic-ref/proposals",
+  "/api/v2/policy/policies/synthetic-ref/risky-rules",
+  "/api/v2/policy/policies/synthetic-ref/risky-rules.csv",
   "/api/v2/policy/policies/synthetic-ref/rule-ordering",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-coverage",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-ledger",
