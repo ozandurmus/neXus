@@ -148,6 +148,7 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "/m/inventory/devices/:device_id",
       "/m/inventory/lifecycle",
       "/m/inventory/compliance",
+      "/m/inventory/labels",
     ],
     opaqueIdParams: ["device_id", "device", "cluster_ref", "control"],
     subViewParams: [
@@ -179,6 +180,7 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "vuln_severity",
       "lifecycle_device",
       "device_search",
+      "labels",
     ],
     legacyAddresses: [
       "?screen=inventory",
@@ -186,6 +188,7 @@ export const ROUTE_SCHEMA_V1: readonly RouteSchemaEntry[] = [
       "/devices/:id",
       "?screen=configuration",
       "?screen=inventory&view=lifecycle",
+      "?screen=inventory&view=labels",
       "?screen=compliance",
       "/compliance",
     ],
@@ -455,7 +458,7 @@ export const canonicalInventoryDevicesHref = (deviceId?: string, handoff?: Hando
   );
 
 export const canonicalInventoryEntryHref = (
-  entry: "devices" | "lifecycle" | "compliance",
+  entry: "devices" | "lifecycle" | "compliance" | "labels",
   handoff?: HandoffOptions,
 ): string => withHandoffParams(`/m/inventory/${entry}`, handoff);
 

@@ -126,6 +126,7 @@ export const MODULE_RAILS: Readonly<Record<ActiveBusinessModuleId, readonly Flat
     { id: "devices", label: "Devices", icon: "devices", canonicalPath: "/m/inventory/devices", href: "/m/inventory/devices", legacyHref: "?screen=inventory", screen: "inventory" },
     { id: "lifecycle", label: "Lifecycle and security", icon: "compliance", canonicalPath: "/m/inventory/lifecycle", href: "/m/inventory/lifecycle", legacyHref: "?screen=inventory&view=lifecycle", screen: "inventory" },
     { id: "compliance", label: "Compliance", icon: "compliance", canonicalPath: "/m/inventory/compliance", href: "/m/inventory/compliance", legacyHref: "?screen=compliance", screen: "compliance" },
+    { id: "labels", label: "Labels", icon: "list", canonicalPath: "/m/inventory/labels", href: "/m/inventory/labels", legacyHref: "?screen=inventory&view=labels", screen: "inventory" },
   ],
   policy: [
     { id: "policy", label: "Policy", icon: "policy", canonicalPath: "/m/policy/rules", href: "/m/policy/rules", legacyHref: "?screen=policy", screen: "policy" },
@@ -221,7 +222,8 @@ const adminLeaf = (
 });
 
 /**
- * Exhaustive 30-leaf destination catalog (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 2.1 rows 1-30).
+ * Exhaustive 31-leaf destination catalog (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 2.1 rows 1-30, and Labels,
+ * PO_DECISION_RECORD_2026_12_23_FIREWALL_AND_POLICY_LABELS.md).
  * Every existing screen and tab destination remains addressable and searchable with zero lost capability.
  */
 export const NAV_LEAVES: readonly NavLeaf[] = [
@@ -229,6 +231,7 @@ export const NAV_LEAVES: readonly NavLeaf[] = [
   { id: "devices", label: "Devices", screen: "inventory", href: "/m/inventory/devices", legacyHref: "?screen=inventory", owner: "inventory", railId: "devices", requiredPlane: "Devices" },
   { id: "lifecycle", label: "Lifecycle and security", screen: "inventory", href: "/m/inventory/lifecycle", legacyHref: "?screen=inventory&view=lifecycle", owner: "inventory", railId: "lifecycle", requiredPlane: "Devices" },
   { id: "compliance", label: "Compliance", screen: "compliance", href: "/m/inventory/compliance", legacyHref: "?screen=compliance", owner: "inventory", railId: "compliance", requiredPlane: "Compliance" },
+  { id: "labels", label: "Labels", screen: "inventory", href: "/m/inventory/labels", legacyHref: "?screen=inventory&view=labels", owner: "inventory", railId: "labels", requiredPlane: "Devices" },
   { id: "policy", label: "Policy", screen: "policy", href: "/m/policy/rules", legacyHref: "?screen=policy", owner: "policy", railId: "policy", requiredPlane: "Policy" },
   { id: "trace", label: "Trace", screen: "trace", href: "/m/policy/trace", legacyHref: "?screen=trace", owner: "policy", railId: "trace" },
   { id: "changes", label: "Changes", screen: "changes", href: "/m/policy/changes", legacyHref: "?screen=changes", owner: "policy", railId: "changes" },

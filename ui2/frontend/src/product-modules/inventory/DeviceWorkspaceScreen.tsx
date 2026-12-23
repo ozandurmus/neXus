@@ -17,6 +17,8 @@ import { HttpsCertificatePanel } from "./HttpsCertificatePanel";
 import { Ts } from "../../ui-kit/States";
 import { vendorLabel } from "../../ui-kit/presenters";
 import { DeviceLifecycleLine } from "./LifecycleScreen";
+import { DeviceLabelLine } from "../../shared-domain/LabelChips";
+import { useApprovedLabels } from "../../shared-domain/LabelFilter";
 
 
 function enrollmentStateCopy(state: string): string {
@@ -65,6 +67,7 @@ export function DeviceWorkspaceScreen({ deviceId }: { readonly deviceId: string 
     describeApiError,
   );
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const labelRead = useApprovedLabels();
 
   const onDelete = async () => {
     if (!window.confirm("Delete this device and all of its collected records? This cannot be undone.")) return;
@@ -96,6 +99,7 @@ export function DeviceWorkspaceScreen({ deviceId }: { readonly deviceId: string 
         {!error && !device && <Typography>Loading device details...</Typography>}
         {device && (
           <>
+            <DeviceLabelLine read={labelRead} deviceId={deviceId} />
             <Box sx={{ bgcolor: m3.scHigh, p: 2, borderRadius: 2 }}>
               <Typography variant="subtitle1" sx={{ mb: 2, fontWeight: "medium" }}>Identity</Typography>
               <Stack spacing={1}>

@@ -249,7 +249,9 @@ it("badges the stored local firewall policy under AIView", async () => {
 /** The calls of the screen's own catalog reads: the one schedule-settings read a Policy screen makes on mount is counted apart (exactly once). */
 const catalogCalls = (fetch: { mock: { calls: ReadonlyArray<ReadonlyArray<unknown>> } }) => {
   expect(fetch.mock.calls.filter(([url]) => String(url) === "/api/v2/policy/schedule-settings")).toHaveLength(1);
-  return fetch.mock.calls.filter(([url]) => String(url) !== "/api/v2/policy/schedule-settings");
+  // The approved labels of the picker's filter and chips are read once per screen too.
+  expect(fetch.mock.calls.filter(([url]) => String(url) === "/api/v2/labels/assignments")).toHaveLength(1);
+  return fetch.mock.calls.filter(([url]) => !["/api/v2/policy/schedule-settings", "/api/v2/labels/assignments"].includes(String(url)));
 };
 
 it("loads catalog counts and shows the first source's containers without any click, then expands each level on request", async () => {

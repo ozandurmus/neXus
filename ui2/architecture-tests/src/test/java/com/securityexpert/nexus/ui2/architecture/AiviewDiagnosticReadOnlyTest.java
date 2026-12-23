@@ -87,6 +87,9 @@ class AiviewDiagnosticReadOnlyTest {
                 // Operations static route phase R0 (OPERATIONS_STATIC_ROUTE_R0_READ_COMMANDS_2026_11_18.md, APPROVED 2026-11-18):
                 // CLASS_0 read-only preview and preview read, always masked; no write route or action exists
                 ActionRegistry.STATIC_ROUTE_PREVIEW, ActionRegistry.STATIC_ROUTE_READ,
+                // firewall and policy labels, read only and masked: names pseudonymised, never the name part behind a
+                // suggestion; never label_write (PO_DECISION_RECORD_2026_12_23_FIREWALL_AND_POLICY_LABELS.md)
+                ActionRegistry.LABEL_READ,
                 // Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4, FROZEN; PO 2026-12-07): the
                 // reads that were open to every session (Optional.empty) now name their roles, aiview among them, masked.
                 // Not a new reach: aiview already passed each of these routes.

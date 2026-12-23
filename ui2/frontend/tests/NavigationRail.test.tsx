@@ -150,6 +150,7 @@ describe("the 232 px modular sidebar (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md §3
     ["reports", "?screen=reports", "Reports"],
     ["inventory", "?screen=inventory", "Devices"],
     ["inventory", "?screen=inventory&view=lifecycle", "Lifecycle and security"],
+    ["inventory", "?screen=inventory&view=labels", "Labels"],
     ["compliance", "?screen=compliance", "Compliance"],
     ["policy", "?screen=policy", "Policy"],
     ["trace", "?screen=trace&mode=lookup", "Trace"],
@@ -265,6 +266,7 @@ describe("the folded 56 px rail (< 1366 px Option C) and < 1100 px drawer", () =
       "Devices",
       "Lifecycle and security",
       "Compliance",
+      "Labels",
       "Reports",
     ]);
 

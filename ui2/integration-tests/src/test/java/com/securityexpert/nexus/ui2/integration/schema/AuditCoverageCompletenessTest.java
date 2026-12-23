@@ -96,7 +96,11 @@ class AuditCoverageCompletenessTest {
             // V324 direct syslog receiver: the stored rate caps, tighten-only, changed only through the audited security_admin path
             Map.entry("event_intake_limit_setting", Set.of("tr_audit_event_intake_limit_setting")),
             // V327: how many days the hourly receiver counters are kept, changed only through the audited security_admin path
-            Map.entry("event_intake_counter_setting", Set.of("tr_audit_event_intake_counter_setting")));
+            Map.entry("event_intake_counter_setting", Set.of("tr_audit_event_intake_counter_setting")),
+            // V420 firewall and policy labels: groups, labels and assignments, changed only by security_admin
+            Map.entry("estate_label_group", Set.of("tr_audit_estate_label_group")),
+            Map.entry("estate_label", Set.of("tr_audit_estate_label")),
+            Map.entry("estate_label_assignment", Set.of("tr_audit_estate_label_assignment")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each

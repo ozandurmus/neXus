@@ -74,6 +74,16 @@ for (const label of lifecycle.labels) {
     }
   });
 }
+// The Labels page of Inventory, at its own address under its own heading; no write is made from here.
+const labelsPage = TAB_COVERAGE.find(row => row.tabList === "Labels sections")!;
+for (const label of labelsPage.labels) {
+  test(`full: inventory / Labels / ${label}`, { tag: ["@mod-inventory", "@module-devices"] }, async ({ page, safety }) => {
+    await visit(page, labelsPage.query!, labelsPage.heading!);
+    await page.getByRole("tablist", { name: labelsPage.tabList, exact: true }).getByRole("tab", { name: label, exact: true }).click();
+    await safety.checkpoint();
+    await content(page, page.getByRole("tabpanel", { name: label, exact: true }));
+  });
+}
 // Inventory detail tabs need a stored entity and Packet Analysis case views an opened case (opened by a row click, an
 // action this suite never takes): both are reached through nestedTabs from their own entry, not from the screen URL.
 for (const { screen, tabList, labels, query, heading, moved } of TAB_COVERAGE.filter(row => row.screen !== "inventory" && row.screen !== "packet_analysis")) {

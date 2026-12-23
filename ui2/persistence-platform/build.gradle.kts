@@ -1,4 +1,4 @@
-// persistence-platform: event triggers, scheduled job families and the advisory store, which only the service reads (packages persistence.eventtrigger, schedule, advisory).
+// persistence-platform: event triggers, scheduled job families and the advisory store, which only the service reads (packages persistence.eventtrigger, schedule, advisory, label).
 // Module independence phase 2, step 4b (2026-12-08): a slice of the former persistence module (moves only, package names
 // unchanged). It depends on the shared core (:persistence) and on no other slice, so a change here selects this slice's tests,
 // the modules that use it and the architecture tests only. A class two slices both need belongs in the core, same package.

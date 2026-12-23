@@ -2,7 +2,10 @@ import { policyForDeviceHref, shellAdminHref } from "../../contracts/links";
 import { SshHostKeyPanel } from "../../shared-domain/SshHostKeyPanel";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { inventoryEntryOf } from "./inventoryEntry";
-import { URL_CHANGE_EVENT, navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { URL_CHANGE_EVENT, navigateTo, urlParam, useLocationPathname, useLocationSearch, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { LabelsPage } from "../../shared-domain/LabelsPage";
+import { DeviceLabelLine } from "../../shared-domain/LabelChips";
+import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
 import { freshnessOf, inFreshnessBucket } from "../../ui-kit/freshness";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -1087,7 +1090,18 @@ export function matchesForm(device: Pick<DeviceSummary, "cluster_member_ref" | "
   }
 }
 
+/** The Inventory screen: the Labels page at its own address (`/m/inventory/labels`), else the devices and their lifecycle view. */
 export function InventoryScreen() {
+  const pathname = useLocationPathname();
+  const search = useLocationSearch();
+  if (inventoryEntryOf(pathname, search) !== "labels") return <DevicesScreen />;
+  return <ScreenRoot screenType="list">
+    <ScreenHeader title="Labels" subtitle="Classify firewalls and policies, and filter by the class" />
+    <LabelsPage />
+  </ScreenRoot>;
+}
+
+function DevicesScreen() {
   const isLifecycleAddress = () =>
     typeof window !== "undefined" && inventoryEntryOf(window.location.pathname, window.location.search) === "lifecycle";
   const [lifecycleView, setLifecycleView] = useState(isLifecycleAddress);
@@ -1326,8 +1340,12 @@ export function InventoryScreen() {
     appliance: devices?.filter((d) => matchesForm(d, "appliance")).length ?? 0,
   };
   const problemIds = useMemo(() => problemDeviceIds(devices ?? []), [devices]);
+  // Labels filter (`?labels=`): approved labels only; unlabelled devices stay counted beside the filter.
+  const labelRead = useApprovedLabels();
+  const [labelValues, setLabelValues] = useLabelFilter();
   const filteredDevices = (devices ?? []).filter((device) => {
     if (problemsOnly && !problemIds.has(device.device_id)) return false;
+    if (!passesLabelFilter(labelRead, "DEVICE", device.device_id, labelValues)) return false;
     if (savedDiffers && !savedDiffersIds.has(device.device_id)) return false;
     if (logFilter && !deviceMatchesLogFilter(device, logChips, logFilter, logReadProblem)) return false;
     if (!matchesForm(device, scopeFilter)) return false;
@@ -1504,6 +1522,9 @@ export function InventoryScreen() {
               ]}
             />
             </FilterBar>
+            {devices !== null && devices.length > 0 && (
+              <LabelFilter read={labelRead} kind="DEVICE" ids={devices.map((d) => d.device_id)} value={labelValues} onChange={setLabelValues} />
+            )}
             {logRowVisible && devices !== null && (
               <Box data-testid="log-filter-row" role="group" aria-label={LOG_FILTER_ROW_LABEL}
                 sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
@@ -1679,6 +1700,7 @@ export function InventoryScreen() {
             ) : selectedDevice ? (
               <Stack spacing={2}>
                 <SshHostKeyPanel key={selectedDevice.device_id} deviceId={selectedDevice.device_id} />
+                <DeviceLabelLine read={labelRead} deviceId={selectedDevice.device_id} />
                 <DeviceInventoryPanels
                   key={selectedDevice.device_id}
                   device={selectedDevice}

@@ -45,6 +45,7 @@ public class StaticResourceConfig implements WebMvcConfigurer {
             "/m/inventory/devices/:device_id",
             "/m/inventory/lifecycle",
             "/m/inventory/compliance",
+            "/m/inventory/labels",
             "/m/policy/rules",
             "/m/policy/trace",
             "/m/policy/changes",
@@ -72,7 +73,7 @@ public class StaticResourceConfig implements WebMvcConfigurer {
     static final List<String> CANONICAL_SPA_HANDLER_PATTERNS = List.of(
             "/{spaRoot:home|reports}",
             "/admin/{page:registry|collection|access|platform|platform-status|audit|product}",
-            "/m/{module:inventory}/{entry:devices|lifecycle|compliance}",
+            "/m/{module:inventory}/{entry:devices|lifecycle|compliance|labels}",
             "/m/{module:inventory}/devices/{deviceId}",
             "/m/{module:policy}/{entry:rules|trace|changes|rule-usage|zone-matrix|cutover}",
             "/m/{module:recovery}/{entry:fleet|deviations|retention|jobs}",

@@ -46,6 +46,8 @@ import { PolicyInsightsTab } from "./PolicyInsightsTab";
 import { insightsQueueForFinding, parseInsightRuleKey, parseInsightsQueue, parseInsightsShow } from "./policyInsightsDeepLink";
 import { PolicyDomainTab } from "./PolicyDomainTabs";
 import { PolicyContainerPrompt } from "./PolicyContainerPrompt";
+import { LabelFilter, passesLabelFilter, useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
+import { LabelChips } from "../../shared-domain/LabelChips";
 import { PolicyHygieneFleet } from "./PolicyHygieneFleet";
 import { PolicyObjectSearch } from "./PolicyObjectSearch";
 import { policyRevisionsHref, lookupInPolicyHref } from "../../app-shell/legacyRoutes";
@@ -541,6 +543,10 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     return () => window.clearTimeout(timer);
   }, [search]);
   const visible = useMemo(() => (catalog ?? []).filter(p => !device || p.targets.some(t => t.deviceId === device)), [catalog, device]);
+  // Labels filter of the policy picker (`?labels=`): approved labels only. It narrows the picker's tree, not the other tabs.
+  const labelRead = useApprovedLabels();
+  const [labelValues, setLabelValues] = useLabelFilter();
+  const pickable = visible.filter(p => passesLabelFilter(labelRead, "POLICY", p.id, labelValues));
   const fetchPolicy = (p: number, q: string, hitFilter: string, days: number) =>
     logState ? getPolicy(selected, p, q, hitFilter, days, ruleSortKey, ruleSortOrder, logState)
       : ruleSortKey ? getPolicy(selected, p, q, hitFilter, days, ruleSortKey, ruleSortOrder) : getPolicy(selected, p, q, hitFilter, days);
@@ -863,6 +869,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         <TextField label="Search containers, policies" size="small" fullWidth value={treeSearch} onChange={e => setTreeSearch(e.target.value)}
           inputProps={{ title: "Search sources, containers and policies" }}
           sx={{ my: 1, "& .MuiInputLabel-root": { maxWidth: "calc(100% - 32px)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }} />
+        <Box sx={{ mb: 1 }}>
+          <LabelFilter read={labelRead} kind="POLICY" ids={visible.map(p => p.id)} value={labelValues} onChange={setLabelValues} />
+        </Box>
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
           <Typography variant="caption">{selectedPolicies.length} policies selected</Typography>
           <SelectionMenu
@@ -873,7 +882,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         {!!bulkQueue.length && <Typography role="status" variant="caption" display="block" sx={{ mb: 1 }}>{bulkQueue.length} collection scopes waiting</Typography>}
         <Box sx={{ overflowY: "auto", maxHeight: "calc(100vh - 360px)" }}>
         {sources.map(source => {
-          const policies = visible.filter(p => p.sourceId === source.sourceId);
+          const policies = pickable.filter(p => p.sourceId === source.sourceId);
+          // A source with nothing that passes the label filter is left out; the filter line says what it hides.
+          if (labelValues.length > 0 && !policies.length) return null;
           const nodes = [...new Map(policies.map(p => [p.containerId, { containerId: p.containerId, containerName: p.containerName }])).values()];
           const term = treeTerm;
           const matches = (name: string) => name.toLowerCase().includes(term);
@@ -938,7 +949,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                       aria-pressed={selected === policy.id} aria-current={selected === policy.id ? "page" : undefined} sx={{ justifyContent: "flex-start", textTransform: "none", bgcolor: selected === policy.id ? m3.scHigh : undefined, boxShadow: "none", minWidth: 0 }}
                       onClick={() => { setSelected(policy.id); setPage(0); setCollapsed(new Set()); setPickerOpen(false); }}>
                       <Box component="span" aria-label={dot.label} title={dot.title} data-freshness={dot.state} sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: dot.color, mr: 1, flexShrink: 0 }} />{displayName(policy.name, "Policy")}</Button>
-                  </Stack><Typography variant="caption" sx={{ pl: 4 }}>{ruleCountsBrief(ruleCountsOf(policy))}</Typography></Box>); })}
+                  </Stack><Typography variant="caption" sx={{ pl: 4 }}>{ruleCountsBrief(ruleCountsOf(policy))}</Typography>
+                    <Box sx={{ pl: 4 }}><LabelChips read={labelRead} kind="POLICY" id={policy.id} /></Box></Box>); })}
               </Box>;
             })}
           </Box>;

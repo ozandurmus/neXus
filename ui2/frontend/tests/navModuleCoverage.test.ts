@@ -54,12 +54,13 @@ import { RECOVERY_MANIFEST } from "../src/product-modules/recovery/manifest";
  * and schema v1 deep-link contract tests (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md §2.1, §2.2, §3.1, §3.2, §6.3, §9 row 6).
  */
 
-/** Explicit single-owner declarations for every leaf ID in `NAV_LEAVES` (§2.1 rows 1–30). */
+/** Explicit single-owner declarations for every leaf ID in `NAV_LEAVES` (§2.1 rows 1–30, and Labels). */
 const LEAF_OWNER_REGISTRY: ReadonlyArray<readonly [string, ProductModuleId]> = [
   ["overview", "shell"],
   ["devices", "inventory"],
   ["lifecycle", "inventory"],
   ["compliance", "inventory"],
+  ["labels", "inventory"],
   ["policy", "policy"],
   ["trace", "policy"],
   ["changes", "policy"],
@@ -179,7 +180,7 @@ function resolveQueryOwner(rawHref: string): ProductModuleId | null {
 
 describe("OVERWATCH_MODULE_STRUCTURE_CONTRACT §2.2 exhaustiveness & uniqueness", () => {
   it("rule 1 & 2: every NAV_LEAVES entry, ScreenId, TAB_COVERAGE row, ADMIN_PAGES row, Operations TAB_SLUGS, and Administration page/section resolves to one valid owner", () => {
-    // 1. NAV_LEAVES (all 30 leaves)
+    // 1. NAV_LEAVES (all 31 leaves)
     const leafIds = NAV_LEAVES.map((l) => l.id);
     expect(new Set(leafIds).size).toBe(leafIds.length);
     expect([...LEAF_OWNERS.keys()].sort()).toEqual([...leafIds].sort());

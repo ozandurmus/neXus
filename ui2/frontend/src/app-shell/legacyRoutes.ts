@@ -252,6 +252,15 @@ export function rewriteToCanonicalUrl(
   // 2. Canonical Business Module routes: /m/<module>/<entry>
   if (!hasLegacyScreenParam && cleanPath === "/m/inventory/devices") {
     params.delete("screen");
+    if (params.get("view") === "labels") {
+      params.delete("view");
+      return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/inventory/labels", params, {
+        screen: "inventory",
+        owner: "inventory",
+        leafId: "labels",
+        railId: "labels",
+      });
+    }
     if (params.get("view") === "lifecycle") {
       params.delete("view");
       return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/inventory/lifecycle", params, {
@@ -297,6 +306,17 @@ export function rewriteToCanonicalUrl(
       owner: "inventory",
       leafId: "lifecycle",
       railId: "lifecycle",
+    });
+  }
+
+  if (!hasLegacyScreenParam && cleanPath === "/m/inventory/labels") {
+    params.delete("screen");
+    params.delete("view");
+    return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/inventory/labels", params, {
+      screen: "inventory",
+      owner: "inventory",
+      leafId: "labels",
+      railId: "labels",
     });
   }
 
@@ -667,6 +687,15 @@ export function rewriteToCanonicalUrl(
   if (screen === "inventory" || screen === "devices" || screen === "configuration") {
     if (screen === "configuration" && (params.get("device_id") || params.get("cluster_ref"))) {
       if (!params.get("tab")) params.set("tab", "configuration");
+    }
+    if (params.get("view") === "labels") {
+      params.delete("view");
+      return finalizeResolution(rawPathname, normalizedSearch, hash, "/m/inventory/labels", params, {
+        screen: "inventory",
+        owner: "inventory",
+        leafId: "labels",
+        railId: "labels",
+      });
     }
     if (params.get("view") === "lifecycle") {
       params.delete("view");

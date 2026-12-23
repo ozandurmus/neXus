@@ -1,7 +1,7 @@
-/** The three Inventory rail entries (module contract section 2.1 rows 2-4): one context each, one address each. */
-export type InventoryEntry = "devices" | "lifecycle" | "compliance";
+/** The Inventory rail entries (module contract section 2.1 rows 2-4, and Labels): one context each, one address each. */
+export type InventoryEntry = "devices" | "lifecycle" | "compliance" | "labels";
 
-const ENTRY_PATH = /^\/m\/inventory\/(devices|lifecycle|compliance)(\/|$)/;
+const ENTRY_PATH = /^\/m\/inventory\/(devices|lifecycle|compliance|labels)(\/|$)/;
 
 /**
  * The entry an address names: a canonical `/m/inventory/<entry>` path first, then the legacy addresses that stay valid
@@ -13,6 +13,7 @@ export function inventoryEntryOf(pathname: string, search = ""): InventoryEntry 
   const params = new URLSearchParams(search);
   if (pathname === "/compliance" || params.get("screen") === "compliance") return "compliance";
   if (params.get("view") === "lifecycle") return "lifecycle";
+  if (params.get("view") === "labels") return "labels";
   return "devices";
 }
 

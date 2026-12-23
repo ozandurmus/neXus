@@ -16,6 +16,22 @@ public final class PlatformRoutes {
 
     public static final Map<String, String> ACTION_ID_BY_ROUTE = Map.ofEntries(
             Map.entry("GET /api/v2/job-window", ActionRegistry.ESTATE_SHELL_READ),
+            // Labels for firewalls and policies (PO 2026-12-23): shared by the device and policy lists.
+            Map.entry("GET /api/v2/labels", ActionRegistry.LABEL_READ),
+            Map.entry("GET /api/v2/labels/assignments", ActionRegistry.LABEL_READ),
+            Map.entry("GET /api/v2/labels/targets", ActionRegistry.LABEL_READ),
+            Map.entry("POST /api/v2/labels/suggest", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/decisions", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/groups", ActionRegistry.LABEL_WRITE),
+            Map.entry("PUT /api/v2/labels/groups/*", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/groups/*/retire", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/groups/*/restore", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/group-order", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/groups/*/items", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/groups/*/item-order", ActionRegistry.LABEL_WRITE),
+            Map.entry("PUT /api/v2/labels/items/*", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/items/*/retire", ActionRegistry.LABEL_WRITE),
+            Map.entry("POST /api/v2/labels/items/*/restore", ActionRegistry.LABEL_WRITE),
             Map.entry("POST /role-bindings/selections", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("GET /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("POST /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),
