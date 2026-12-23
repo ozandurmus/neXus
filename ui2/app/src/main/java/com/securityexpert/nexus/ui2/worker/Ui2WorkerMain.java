@@ -193,6 +193,10 @@ public final class Ui2WorkerMain {
                 new com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndpointTrustResolver(
                         new com.securityexpert.nexus.ui2.persistence.discovery.JooqManagementEndpointSshTrustRepository(transactionBoundary),
                         enrolledDeviceTrustRuleResolver, false), true, hostKeyPolicy);
+        // PO 2026-12-23 (PO_DECISION_RECORD_2026_12_23_SSH_FIRST_KEY_ACCEPTED.md): jobs that only read accept and record the
+        // first host key, with the normal transport's first-use setting and host-key policy; output stays derived-only.
+        // strictFailoverSsh is for failover execution and what a FROZEN contract ties to a pre-trusted key.
+        SshExecTransport readOnlySsh = new SshExecTransport(sshCredentialResolver, trustRuleResolver, true, hostKeyPolicy);
         PanTrustRuleResolver panTrustRuleResolver = EnvironmentPanTrustRuleResolver.INSTANCE;
         PanXmlApiTransport panTransport = new PanXmlApiTransport(paloAltoTrustRuleRef, panTrustRuleResolver);
 
@@ -204,7 +208,7 @@ public final class Ui2WorkerMain {
         if ("policy".equals(role)) {
             if (!moduleRuntime.compatibleGeneralLive()) throw new IllegalStateException("COMPATIBLE_GENERAL_BOOTSTRAP_REQUIRED");
             startPolicy(transactionBoundary, databasePool, moduleRuntime, endpointAdmission, instance, leaseRepository,
-                attemptRepository, deviceRepository, strictFailoverSsh, panTransport, panCredentialResolverFor(resolverComponents),
+                attemptRepository, deviceRepository, readOnlySsh, panTransport, panCredentialResolverFor(resolverComponents),
                 artefactStoreRoot, artefactStoreKeyBase64, HostnameFingerprint.fromBase64Key(hostnameFingerprintKeyBase64),
                 checkPointTrustRuleRef, paloAltoTrustRuleRef, policyFallback, health);
             return;
@@ -410,7 +414,7 @@ public final class Ui2WorkerMain {
         var policyCollectionRepository = new com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository(transactionBoundary)
                 .withCounterSamples(policyCounterSamplesEnabled());
         var policyDeadline = Duration.ofSeconds(Long.parseLong(OverwatchEnv.getOrDefault("UI2_POLICY_RUN_DEADLINE_SECONDS", "7200")));
-        var policyCollector = new com.securityexpert.nexus.ui2.worker.policy.CheckPointPolicyCollector(strictFailoverSsh, gateRegistry, policyCollectionRepository, policyDeadline);
+        var policyCollector = new com.securityexpert.nexus.ui2.worker.policy.CheckPointPolicyCollector(readOnlySsh, gateRegistry, policyCollectionRepository, policyDeadline);
         var completenessSettings = com.securityexpert.nexus.ui2.worker.policy.PolicyCompletenessSettings.fromEnvironment();
         var completenessEvidence = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeEvidenceRepository(transactionBoundary);
         var policyCollectionExecutor = new com.securityexpert.nexus.ui2.worker.policy.PolicyCollectionJobExecutor(
@@ -438,7 +442,7 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceEnrollmentReadPort, deviceInventoryRepository,
                 jobRecordDao, fortiManagerExecutor, gateRegistry);
         var genericDiagnosticExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.DiagnosticJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, jobRecordDao, strictFailoverSsh, gateRegistry, artefactStore,
+                leaseRepository, attemptRepository, deviceRepository, jobRecordDao, readOnlySsh, gateRegistry, artefactStore,
                 platformFactsRepository, deviceInventoryRepository)
                 .withSyslogMeasurement(new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(
                         transactionBoundary), hostnameFingerprint);
@@ -456,13 +460,13 @@ public final class Ui2WorkerMain {
         var systemLogRepository = new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogCollectionRepository(transactionBoundary);
         var systemLogVolume = new com.securityexpert.nexus.ui2.worker.diagnostic.SystemLogArtefactVolume.FileSystem(artefactStoreRoot);
         var cpSystemLogCollectExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CpSystemLogCollectJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry, systemLogRepository,
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, systemLogRepository,
                 artefactStore, systemLogVolume, hostnameFingerprint, platformFactsRepository,
                 com.securityexpert.nexus.ui2.worker.diagnostic.ChunkRedactor.of(
                         new com.securityexpert.nexus.ui2.worker.systemlog.redaction.LogRedactor()));
         // Support bundle collection (V230, step S2): Check Point light items over the same trusted SSH session.
         var cpSupportBundleExecutor = new com.securityexpert.nexus.ui2.worker.supportbundle.CpSupportBundleJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.supportbundle.JooqSupportBundleStore(transactionBoundary),
                 artefactStore, hostnameFingerprint);
         // Support bundle collection, steps S3-S5 (V237): the Palo Alto tech support file over the XML API (the existing keygen),
@@ -472,21 +476,21 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, deviceRepository, panTransport, panCredentialResolver, gateRegistry,
                 supportBundleStore, artefactStore, hostnameFingerprint);
         var asaSupportBundleExecutor = new com.securityexpert.nexus.ui2.worker.supportbundle.AsaSupportBundleJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry, supportBundleStore,
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, supportBundleStore,
                 artefactStore, hostnameFingerprint);
         var fgtSupportBundleExecutor = new com.securityexpert.nexus.ui2.worker.supportbundle.FgtSupportBundleJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry, supportBundleStore,
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry, supportBundleStore,
                 artefactStore, hostnameFingerprint);
         // The one-off Spike Detective layout review (contract section 8.3; PO approval 2026-10-19): C4 and one C5 on the
         // same trusted SSH session; only a numeric, name-class summary is stored (system_log_measurement).
         var cpSpikeLayoutReviewExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CpSpikeLayoutReviewJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 hostnameFingerprint, platformFactsRepository);
         // Cisco Nexus read-only command measurement (PO 2026-12-16, V396): the MEASUREMENT_ONLY rows on one trusted SSH session,
         // each only while UI2_NEXUS_MEASURE_ALLOWED names it (empty by default: nothing runs); the projection only is stored.
         var nexusCommandMeasurementExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.NexusCommandMeasurementJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.NexusCommandMeasurement.Settings.fromEnvironment());
         // F5 BIG-IP read-only request measurement (PO 2026-12-17, V408): the MEASUREMENT_ONLY rows, each only while
@@ -500,7 +504,7 @@ public final class Ui2WorkerMain {
         // One-time Check Point hit-count retention measurement (PO 2026-12-16, V404): one MEASUREMENT_ONLY command on one domain, only
         // while UI2_CP_RETENTION_MEASURE_DOMAIN_ID names it (empty by default: nothing runs); the projection only is stored.
         var cpHitCountRetentionExecutor = new com.securityexpert.nexus.ui2.worker.diagnostic.CpHitCountRetentionMeasurementJobExecutor(
-                leaseRepository, attemptRepository, deviceRepository, strictFailoverSsh, gateRegistry,
+                leaseRepository, attemptRepository, deviceRepository, readOnlySsh, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.diagnostic.JooqSystemLogMeasurementRepository(transactionBoundary),
                 com.securityexpert.nexus.ui2.jobs.diagnostic.CpHitCountRetentionMeasurement.Settings.fromEnvironment());
         // Cisco ACI APIC read-only request measurement (PO 2026-12-17, V410): the MEASUREMENT_ONLY rows, each only while
@@ -514,12 +518,12 @@ public final class Ui2WorkerMain {
         // Path analysis stage A6: the approved vendor matchers for one computed hop (V188), trusted SSH or the PAN API key.
         var pathValidationExecutor = new com.securityexpert.nexus.ui2.worker.pathvalidation.PathValidationJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, deviceInventoryRepository, platformFactsRepository,
-                strictFailoverSsh, panTransport, panCredentialResolver, gateRegistry,
+                readOnlySsh, panTransport, panCredentialResolver, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.pathvalidation.JooqPathValidationRepository(transactionBoundary));
         // Operations static route phase R0 (V252): approved CLASS_0 reads, Stage B pre-checks, before-path lookup, and command preview.
         var staticRoutePreviewExecutor = new com.securityexpert.nexus.ui2.worker.staticroute.StaticRoutePreviewJobExecutor(
                 leaseRepository, attemptRepository, deviceRepository, deviceInventoryRepository, platformFactsRepository,
-                strictFailoverSsh, panTransport, panCredentialResolver, gateRegistry,
+                readOnlySsh, panTransport, panCredentialResolver, gateRegistry,
                 new com.securityexpert.nexus.ui2.persistence.staticroute.JooqStaticRoutePreviewRepository(transactionBoundary));
         var credentialCanaryExecutor = new com.securityexpert.nexus.ui2.worker.backup.CredentialCanaryJobExecutor(
                 leaseRepository, attemptRepository, deviceEnrollmentReadPort, compositeTransport,
@@ -557,7 +561,7 @@ public final class Ui2WorkerMain {
                         OverwatchEnv.getOrDefault("UI2_FAILOVER_COMMAND_PAUSE_SECONDS", "2"))));
             var asaFailoverExecutor = new com.securityexpert.nexus.ui2.worker.failover.AsaFailoverJobExecutor(
                     new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository(transactionBoundary),
-                    deviceRepository, leaseRepository, attemptRepository, strictFailoverSsh, gateRegistry,
+                    deviceRepository, leaseRepository, attemptRepository, readOnlySsh, gateRegistry,
                     haPairIdentities, asaReadinessSwitch);
             WorkerClaimLoop claimLoop = new WorkerClaimLoop(leaseRepository, jobRecordDao, deviceRepository,
                     confirmJobExecutor, inventoryJobExecutor, configurationJobExecutor, discoveryJobExecutor,

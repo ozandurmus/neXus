@@ -341,7 +341,9 @@ public final class SshExecTransport implements DeviceTransport {
         if (trustFailure != null) {
             return new ConnectResult.HostKeyRejected(trustFailure);
         }
-        if (trusted && ("Auth fail".equals(failure.getMessage()) || "Auth cancel".equals(failure.getMessage()))) {
+        // The library appends the offered methods ("Auth fail for methods '...'"), so the refusal is matched by its start.
+        String refusal = String.valueOf(failure.getMessage());
+        if (trusted && (refusal.startsWith("Auth fail") || "Auth cancel".equals(refusal))) {
             return new ConnectResult.AuthenticationFailed("AUTH_FAILED");
         }
         if (!trusted && isNetworkFailure(failure)) {
@@ -1224,7 +1226,9 @@ public final class SshExecTransport implements DeviceTransport {
         var owner = com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.owner();
         if (hostKeyPolicy == null || owner == null) return false;
         try {
-            String expected = trustRuleResolver.resolveExpectedFingerprint(ref, target.host(), target.port(), algorithm).orElseThrow();
+            String expected = trustRuleResolver.resolveExpectedFingerprint(ref, target.host(), target.port(), algorithm)
+                    .or(() -> trustRuleResolver.recordedUnderOtherAlgorithm(ref, target.host(), target.port(), algorithm))
+                    .orElseThrow();
             return hostKeyPolicy.observe(owner.jobId(), owner.jobEpoch(), "FAILOVER_EXECUTION".equals(owner.purpose()),
                     target.endpointId(), target.host(), target.port(), algorithm, presented, expected);
         } catch (RuntimeException unavailable) {

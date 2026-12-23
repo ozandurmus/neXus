@@ -79,11 +79,12 @@ class NexusCommandMeasurementJobExecutorTest {
         final List<Duration> timeouts = new ArrayList<>();
         Function<String, Answer> answer = command -> Answer.ok("{}", 0);
         boolean connectFails;
+        ConnectResult refusal = new ConnectResult.AuthenticationFailed("synthetic");
         int connects, disconnects;
 
         @Override public ConnectResult connect(ConnectionTarget target, ConnectSpec spec, Duration timeout) {
             connects++;
-            return connectFails ? new ConnectResult.AuthenticationFailed("synthetic") : new ConnectResult.Authenticated(() -> "s1");
+            return connectFails ? refusal : new ConnectResult.Authenticated(() -> "s1");
         }
 
         @Override public StreamedInteractiveResult execInteractiveStreaming(TransportSession session, ExecSpec spec,
@@ -343,6 +344,32 @@ class NexusCommandMeasurementJobExecutorTest {
         assertEquals("FAILED", h.finalState);
         assertEquals("CONNECTION_FAILED", h.finalReason);
         assertEquals("NOT_SENT", h.projections().get(Row.N10.source()).get("rowState"));
+    }
+
+    /** PO 2026-12-23: the row and the job name why, as a closed code; the transport's own text is never passed on. */
+    @Test
+    void theConnectionFailureIsReportedAsAClosedReason() throws Exception {
+        Map<ConnectResult, String> expected = new java.util.LinkedHashMap<>();
+        expected.put(new ConnectResult.HostKeyRejected("TRUST_ENTRY_MISSING"), "TRUST_ENTRY_MISSING");
+        expected.put(new ConnectResult.HostKeyRejected("TRUST_ENROLLMENT_FAILED"), "HOST_KEY_NOT_RECORDED");
+        expected.put(new ConnectResult.HostKeyRejected("HOST_KEY_MISMATCH"), "HOST_KEY_MISMATCH");
+        expected.put(new ConnectResult.HostKeyRejected("host_key_mismatch: CANARY"), "HOST_KEY_MISMATCH");
+        expected.put(new ConnectResult.HostKeyRejected("reject HostKey: 192.0.2.1"), "HOST_KEY_REJECTED");
+        expected.put(new ConnectResult.AuthenticationFailed("AUTH_FAILED"), "AUTH_FAILED");
+        expected.put(new ConnectResult.AuthenticationFailed("NOT_EVALUABLE"), "CONNECTION_FAILED");
+        expected.put(new ConnectResult.TimedOut("TCP_CONNECT_FAILED"), "TCP_CONNECT_FAILED");
+        expected.put(new ConnectResult.TimedOut("SSH_CONNECT_TIMEOUT"), "SSH_CONNECT_TIMEOUT");
+        expected.put(new ConnectResult.TimedOut(), "SSH_CONNECT_TIMEOUT");
+        for (var entry : expected.entrySet()) {
+            var h = new Harness();
+            h.shell.connectFails = true;
+            h.shell.refusal = entry.getKey();
+            h.run("N10");
+            assertEquals("FAILED", h.finalState);
+            assertEquals(entry.getValue(), h.finalReason, entry.getKey().toString());
+            assertEquals(entry.getValue(), h.projections().get(Row.N10.source()).get("reason"));
+            assertEquals(List.of(), h.shell.commands);
+        }
     }
 
     @Test

@@ -26,6 +26,14 @@ public interface TrustRuleResolver {
         return Optional.empty();
     }
 
+    /**
+     * The fingerprint recorded for this endpoint under another key algorithm, asked only when nothing is recorded under
+     * {@code algorithm}. Present means the endpoint's key changed: it is not a first use.
+     */
+    default Optional<String> recordedUnderOtherAlgorithm(String ref, String host, int port, String algorithm) {
+        return Optional.empty();
+    }
+
     default boolean allowTrustOnFirstUse(String ref, String host, int port) {
         return false;
     }

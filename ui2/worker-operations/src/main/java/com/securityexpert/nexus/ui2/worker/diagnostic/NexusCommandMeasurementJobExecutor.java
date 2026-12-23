@@ -137,8 +137,9 @@ public final class NexusCommandMeasurementJobExecutor {
                     new ConnectSpec(credentialRef, PersistedManagementEndpointTrustResolver.scopeRef(host, port), Optional.empty()),
                     Duration.ofSeconds(30));
             if (!(connected instanceof ConnectResult.Authenticated authenticated)) {
-                recordNotSent(jobId, epoch, deviceId, pending, "CONNECTION_FAILED");
-                finish(jobId, epoch, JobState.FAILED, "CONNECTION_FAILED");
+                String reason = connectReason(connected);
+                recordNotSent(jobId, epoch, deviceId, pending, reason);
+                finish(jobId, epoch, JobState.FAILED, reason);
                 return;
             }
             session = authenticated.session();
@@ -171,6 +172,26 @@ public final class NexusCommandMeasurementJobExecutor {
         } finally {
             if (session != null) ssh.disconnect(session);
         }
+    }
+
+    /**
+     * Why the session did not open, as one closed code (PO 2026-12-23). The transport's own text is never passed on, so
+     * no address, user or library message reaches the row or the job; anything else stays {@code CONNECTION_FAILED}.
+     */
+    static String connectReason(ConnectResult result) {
+        return switch (result) {
+            case ConnectResult.HostKeyRejected rejected -> switch (rejected.reason()) {
+                case "TRUST_ENTRY_MISSING" -> "TRUST_ENTRY_MISSING";
+                case "TRUST_ENROLLMENT_FAILED" -> "HOST_KEY_NOT_RECORDED";
+                case "HOST_KEY_MISMATCH" -> "HOST_KEY_MISMATCH";
+                default -> rejected.reason().startsWith("host_key_mismatch") ? "HOST_KEY_MISMATCH" : "HOST_KEY_REJECTED";
+            };
+            case ConnectResult.AuthenticationFailed failed ->
+                    "AUTH_FAILED".equals(failed.reason()) ? "AUTH_FAILED" : "CONNECTION_FAILED";
+            case ConnectResult.TimedOut timedOut ->
+                    "TCP_CONNECT_FAILED".equals(timedOut.reason()) ? "TCP_CONNECT_FAILED" : "SSH_CONNECT_TIMEOUT";
+            case ConnectResult.Authenticated ignored -> "CONNECTION_FAILED";
+        };
     }
 
     /** One row: gate again, ledger, one send, projection, discard. Returns how the shell ended the command. */

@@ -70,6 +70,19 @@ public final class PersistedManagementEndpointTrustResolver implements TrustRule
     }
 
     @Override
+    public Optional<String> recordedUnderOtherAlgorithm(String ref, String host, int port, String algorithm) {
+        if (!ref.startsWith(PREFIX) || !ref.equals(scopeRef(host, port))) {
+            return Optional.empty();
+        }
+        try {
+            return repository.findActiveAlgorithms(host, port).stream().filter(other -> !other.equals(algorithm))
+                    .findFirst().flatMap(other -> repository.findActiveFingerprint(host, port, other));
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("CP_DISCOVERY_TRUST_NOT_EVALUABLE");
+        }
+    }
+
+    @Override
     public boolean allowTrustOnFirstUse(String ref, String host, int port) {
         return allowTofu;
     }

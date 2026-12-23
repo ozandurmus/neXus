@@ -48,7 +48,7 @@ public final class SshHostKeyController {
             boolean resolved = store.resolve(id, actor, accept, value ->
                 new ManagementEndpointSshTrustService(new JooqManagementEndpointSshTrustRepository(value.transaction()))
                     .enroll(actor, value.address(), value.port(), value.algorithm(), value.fingerprint(),
-                            value.seenAt(), true, true) == ManagementEndpointSshTrustService.Outcome.MATCH);
+                            value.seenAt(), true, !value.newAlgorithm()) == ManagementEndpointSshTrustService.Outcome.MATCH);
             return resolved ? ResponseEntity.ok(Map.of("status", accept ? "ACCEPTED" : "REJECTED"))
                     : ResponseEntity.status(409).body(Map.of("error", "OBSERVATION_STALE_OR_MISSING"));
         } catch (RuntimeException failure) {

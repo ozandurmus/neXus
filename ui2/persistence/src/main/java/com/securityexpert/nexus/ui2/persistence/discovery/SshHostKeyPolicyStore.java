@@ -148,8 +148,12 @@ public final class SshHostKeyPolicyStore {
                 .intoMaps());
     }
 
+    /**
+     * {@code newAlgorithm}: the change was presented under an algorithm that has no pin, so accepting adds one; otherwise
+     * accepting re-enrolls (supersedes) the pin of the same algorithm.
+     */
     public record Acceptance(String address, int port, String algorithm, String fingerprint, Instant seenAt,
-            TransactionBoundary transaction) {}
+            boolean newAlgorithm, TransactionBoundary transaction) {}
 
     /** The service supplies its existing independently-verified re-enrollment inside this same transaction. */
     public boolean resolve(String id, String actor, boolean accept, Function<Acceptance, Boolean> reEnroll) {
@@ -161,13 +165,22 @@ public final class SshHostKeyPolicyStore {
                 var pin = db.fetchOne("SELECT fingerprint_sha256 FROM management_endpoint_ssh_trust "
                         + "WHERE management_address = ? AND management_port = ? AND key_algorithm = ? AND status = 'ACTIVE' FOR UPDATE",
                         row.get("management_address"), row.get("management_port"), row.get("key_algorithm"));
+                boolean newAlgorithm = pin == null;
+                if (newAlgorithm) {
+                    // The endpoint's key changed to another algorithm: the pin it was compared with must still be active.
+                    pin = db.fetchOne("SELECT fingerprint_sha256 FROM management_endpoint_ssh_trust "
+                            + "WHERE management_address = ? AND management_port = ? AND fingerprint_sha256 = ? "
+                            + "AND status = 'ACTIVE' FOR UPDATE",
+                            row.get("management_address"), row.get("management_port"), row.get("expected_fingerprint"));
+                }
                 if (pin == null || !row.get("expected_fingerprint", String.class).equals(pin.get(0, String.class))) return false;
                 TransactionBoundary sameTransaction = new TransactionBoundary() {
                     public <T> T inTransaction(Function<DSLContext, T> work) { return work.apply(db); }
                 };
                 if (!reEnroll.apply(new Acceptance(row.get("management_address", String.class),
                         row.get("management_port", Integer.class), row.get("key_algorithm", String.class),
-                        row.get("presented_fingerprint", String.class), row.get("last_seen", Timestamp.class).toInstant(), sameTransaction))) {
+                        row.get("presented_fingerprint", String.class), row.get("last_seen", Timestamp.class).toInstant(), newAlgorithm,
+                        sameTransaction))) {
                     throw new IllegalStateException("SSH_TRUST_RE_ENROLL_FAILED");
                 }
                 // Re-enrollment sets its own audit action; restore the resolution action.

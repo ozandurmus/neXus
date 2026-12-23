@@ -97,6 +97,17 @@ class SshHostKeyPolicyStoreTest {
                 "ssh-ed25519", "1".repeat(64), "0".repeat(64)), "WARN mode still admits a read after a failed record");
     }
 
+    @Test void acceptingAChangeSeenUnderAnotherAlgorithmAddsAPinAndUnderTheSameOneReEnrolls() {
+        for (boolean otherAlgorithm : new boolean[] {false, true}) {
+            var fixture = new Fixture(); fixture.observationRow = true; fixture.pinUnderPresentedAlgorithm = !otherAlgorithm;
+            var accepted = new ArrayList<SshHostKeyPolicyStore.Acceptance>();
+            assertTrue(fixture.store.resolve("observation-fixture", "actor-fixture", true, value -> accepted.add(value)));
+            assertEquals(otherAlgorithm, accepted.get(0).newAlgorithm());
+        }
+        var gone = new Fixture(); gone.observationRow = true; gone.pinUnderPresentedAlgorithm = false; gone.pinnedExpected = false;
+        assertFalse(gone.store.resolve("observation-fixture", "actor-fixture", true, value -> { throw new AssertionError("stale"); }));
+    }
+
     @Test void settingsAreValidatedPersistedAndAudited() {
         var fixture = new Fixture();
         fixture.store.mode("STRICT", "actor-fixture");
@@ -107,7 +118,7 @@ class SshHostKeyPolicyStoreTest {
 
     static final class Fixture {
         final List<String> sql = new ArrayList<>();
-        boolean rejected, failObservation, failIdentityRecording;
+        boolean rejected, failObservation, failIdentityRecording, observationRow, pinUnderPresentedAlgorithm, pinnedExpected = true;
         String jobActionClass = "read", jobCapability = "inventory_read";
         final List<List<String>> identityChecks = new ArrayList<>();
         final SshHostKeyPolicyStore store;
@@ -115,6 +126,17 @@ class SshHostKeyPolicyStoreTest {
             DSLContext db = DSL.using(new MockConnection(ctx -> {
                 String query = ctx.sql(); sql.add(query);
                 if (query.startsWith("SELECT mode")) return row(new String[]{"mode"}, new Object[]{"WARN"});
+                if (observationRow && query.startsWith("SELECT * FROM ssh_host_key_observation")) return row(
+                        new String[]{"status", "management_address", "management_port", "key_algorithm", "expected_fingerprint",
+                                "presented_fingerprint", "last_seen", "device_id"},
+                        new Object[]{"OPEN", "192.0.2.10", 22, "ssh-rsa", "0".repeat(64), "1".repeat(64),
+                                java.sql.Timestamp.from(java.time.Instant.EPOCH), "device-fixture"});
+                if (query.startsWith("SELECT fingerprint_sha256 FROM management_endpoint_ssh_trust")) {
+                    boolean found = query.contains("key_algorithm = ?") ? pinUnderPresentedAlgorithm : pinnedExpected;
+                    return found ? row(new String[]{"fingerprint_sha256"}, new Object[]{"0".repeat(64)})
+                            : new MockResult[]{new MockResult(0, DSL.using(SQLDialect.POSTGRES)
+                                    .newResult(DSL.field("fingerprint_sha256", String.class)))};
+                }
                 if (query.startsWith("SELECT target_device_id")) return row(new String[]{"target_device_id", "action_class", "job_type", "capability_id"},
                         new Object[]{"device-fixture", jobActionClass, "inventory", jobCapability});
                 if (query.startsWith("SELECT 1")) return rejected ? row(new String[]{"exists"}, new Object[]{1})
