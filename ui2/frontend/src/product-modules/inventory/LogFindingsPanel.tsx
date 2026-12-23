@@ -21,15 +21,15 @@ import { ROLE_COLORS } from "../../theme/tokens";
 import { LogFindingAcknowledgeDialog } from "./LogFindingAcknowledgeDialog";
 import { LogFindingCards } from "../../shared-domain/LogFindingCards";
 import { deviceExportTitle, deviceFindingsCsv, deviceFindingsFileName } from "../../shared-domain/logFindingsCsv";
-import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import { LogFindingPeerLine } from "./LogFindingPeerLine";
 import { LogDeviceTemplates } from "./LogDeviceTemplates";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
+import { LogWhatWasChecked } from "./LogWhatWasChecked";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingHistoryLabel, findingTitle, findingsOverflow, groupByIncident, historyWords, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount, unknownWindowLines,
-  logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstIncidentSeverity,
+  acknowledgementLine, acknowledgementNote, countedFindings, expectedWindowReason, findingCounts, findingHistoryLabel, findingTitle, findingsHeadline, findingsOverflow, groupByIncident, incidentHeader, labelWord, layerBKindWord, layerBKinds, silentDayCount,
+  layerBStatsLine, notReadSentence, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine, versionsLine, worstFirst, worstIncidentSeverity,
 } from "./logFindingsModel";
 import { cardsOf } from "../../shared-domain/logFindingCardsModel";
 import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
@@ -43,6 +43,8 @@ import { sourceLabel } from "./DeviceLogsPanel";
  *  - Every figure says what it counts; the evidence is pointers (chunk, offset), counts and closed-vocabulary templates,
  *    never a raw log line: a line is read only through the masked log viewer.
  *  - Coverage is part of the answer: a device with an unevaluated window is UNKNOWN there, never green.
+ *  - Order (amendment 2026-12-23): the headline and what was not read, the findings worst first, the timeline, "What was
+ *    checked" (closed), the message patterns. A source that is not analysed is listed in that one table, never per day.
  *  - While the shadow period runs the findings are shown on this screen only.
  */
 
@@ -115,7 +117,7 @@ function ListControls({ selection, onChange }: { readonly selection: ListSelecti
   return (
     <Stack spacing={0.5} data-testid="log-findings-list-controls">
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-        <Typography component="h4" sx={{ fontSize: 14, fontWeight: 650 }}>List</Typography>
+        <Typography component="h4" sx={{ fontSize: 14, fontWeight: 650 }}>Findings</Typography>
         <TextField select size="small" label="Window" value={String(selection.days)} SelectProps={{ native: true }} sx={{ minWidth: 120 }}
           onChange={(e) => onChange({ ...selection, days: Number(e.target.value) })} inputProps={{ "data-testid": "log-list-days" }}>
           {LIST_WINDOWS.map((d) => <option key={d} value={String(d)}>{`${d} days`}</option>)}
@@ -132,7 +134,7 @@ function ListControls({ selection, onChange }: { readonly selection: ListSelecti
         </TextField>
       </Stack>
       <Typography variant="caption" data-testid="log-list-caption" sx={{ color: m3.onSurfaceVar }}>
-        The chip, the timeline, the cards above and the coverage always read the last 7 days; only the findings list below follows this selection.
+        Only the findings below follow this selection; the rest of the page always shows the last 7 days.
       </Typography>
     </Stack>
   );
@@ -252,6 +254,9 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   const f = findings.data;
   const c = coverage.data;
   const chip = chipFromAnswers(deviceId, f, c);
+  // The headline counts the 7-day answer. A switched-off engine is never "no findings", whatever the stored windows say.
+  const state = !f.enabled && chip.state === "NO_FINDINGS" ? "UNKNOWN" : chip.state;
+  const notListed = findingsOverflow(f);
   const shadow = shadowNote(f.shadow, f.shadow_until);
   const { open, suppressed } = splitSuppressed(f.findings);
   const shown = showSuppressed ? f.findings : open;
@@ -267,7 +272,6 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   // A review-state selection shows exactly that state; only "any" hides the suppressed rows behind the toggle.
   const splitList = !selected || selection.state === "";
   const overflow = list ? findingsOverflow(list) : null;
-  const unknownWindows = unknownWindowLines(c.windows ?? []);
   const listShown = !list ? [] : splitList && !showSuppressed ? listSplit.open : list.findings;
   const exportRows = () => {
     if (list && listShown.length > 0) {
@@ -278,59 +282,26 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   };
   return (
     <Stack spacing={1.5} data-testid="log-findings-panel">
-      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-        <Typography component="h3" sx={{ fontSize: 16, fontWeight: 650 }}>Log findings</Typography>
-        <LogFindingChip chip={chip} />
-        <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-          {`${f.layers.includes("B") ? "layers A & B: severity markers, template catalog, rarity and rate" : "layer A: severity and hardware markers"} · last ${f.days} days · ${f.time_basis === "DEVICE_LOCAL" ? "device-local times" : f.time_basis}`}
-        </Typography>
-      </Stack>
-      {!f.enabled && (
-        <StatePanel variant="unknown" title="Log detection is switched off" body="No chunk is analysed while the switch is off; this device shows no findings because nothing was evaluated, not because it is healthy." />
-      )}
-      {shadow && <Typography data-testid="log-findings-shadow" variant="body2" sx={{ color: m3.onSurfaceVar }}>{shadow}</Typography>}
-      <Box data-testid="log-findings-coverage">
-        <Typography variant="body2" sx={{ fontWeight: 600 }} title={historyWords(c.summary) ? c.summary.history_days_counts : undefined}>{`Coverage: ${coverageLine(c.summary)}`}</Typography>
-        {analysedCoverageLine(c) && (
-          <Typography data-testid="log-findings-analysed-coverage" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
-            {analysedCoverageLine(c)}
+      <Box>
+        <Stack direction="row" spacing={1.5} alignItems="baseline" flexWrap="wrap" useFlexGap>
+          <Typography component="h3" sx={{ fontSize: 16, fontWeight: 650 }}>Log findings</Typography>
+          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+            {`Last ${f.days} days · ${f.time_basis === "DEVICE_LOCAL" ? "device-local times" : f.time_basis}`}
           </Typography>
-        )}
-        {silentDayCount(c.summary) > 0 && (
-          <Typography data-testid="log-findings-silent-days" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
-            {`${silentDayCount(c.summary)} day(s) with no collection record, each counted as an UNKNOWN window${c.summary.silent_day_list && c.summary.silent_day_list.length > 0 ? `: ${c.summary.silent_day_list.join(", ")}` : ""}`}
-          </Typography>
-        )}
-        {unknownWindows.lines.length > 0 && (
-          <Box data-testid="log-findings-unknown-windows" sx={{ color: m3.onSurfaceVar }}>
-            <Typography variant="caption" sx={{ display: "block" }}>Windows not evaluated (UNKNOWN), with the reason:</Typography>
-            {unknownWindows.lines.map((line, i) => (
-              <Typography key={`${i}-${line}`} data-testid="log-findings-unknown-window" variant="caption" sx={{ display: "block", pl: 1 }}>{line}</Typography>
-            ))}
-            {unknownWindows.more > 0 && (
-              <Typography data-testid="log-findings-unknown-windows-more" variant="caption" sx={{ display: "block", pl: 1 }}>{`+${unknownWindows.more} more (see the timeline)`}</Typography>
-            )}
-          </Box>
-        )}
-        {layerBStatusLine(f.p2_status ?? c.p2_status) && (
-          <Typography data-testid="log-findings-layer-b-status" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
-            {layerBStatusLine(f.p2_status ?? c.p2_status)}
-          </Typography>
-        )}
-        <Stack direction="row" spacing={0.75} sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
-          {c.sources.map((s) => (
-            <StatusChip
-              key={s.source_key}
-              tone={s.windows_evaluated === s.windows_total ? "ok" : "unknown"}
-              label={`${sourceLabel(s.source_key)} ${s.windows_evaluated}/${s.windows_total}`}
-              dense
-              title={Object.entries(s.by_state).map(([k, n]) => `${n} ${k} (${coverageEvaluated(k) ? "evaluated" : "UNKNOWN"})`).join(", ")}
-            />
-          ))}
         </Stack>
+        <Typography data-testid="log-findings-headline" data-state={state} data-severity={chip.severity ?? ""} sx={{ fontSize: 18, fontWeight: 650, mt: 0.75 }}>
+          {findingsHeadline(f, c.summary)}
+        </Typography>
+        {notListed && (
+          <Typography data-testid="log-findings-headline-overflow" variant="body2" sx={{ fontWeight: 650, color: notListed.critical ? ROLE_COLORS.bad.fg : m3.onSurface }}>
+            {notListed.critical ? `Not listed: ${notListed.text}. CRITICAL findings are among them.` : `Not listed: ${notListed.text}.`}
+          </Typography>
+        )}
+        <Typography data-testid="log-findings-not-read" data-silent-days={silentDayCount(c.summary)} variant="body2" sx={{ mt: 0.25 }}>
+          {`${!f.enabled && f.findings.some((x) => x.review_state === "OPEN") ? "Log detection is switched off: nothing new is being checked. " : ""}${notReadSentence(c, sourceLabel)}`}
+        </Typography>
       </Box>
-      <Typography data-testid="log-findings-kept" variant="caption" sx={{ color: m3.onSurfaceVar }}>{logRetentionNote(retention.data?.kept)}</Typography>
-      <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} />
+      {shadow && <Typography data-testid="log-findings-shadow" variant="body2" sx={{ color: m3.onSurfaceVar }}>{shadow}</Typography>}
       <LogFindingCards cards={cardsOf(f)} complete={f.cards_complete} />
       <ListControls selection={selection} onChange={setSelection} />
       {selected && !list && selectedList.error === null && (
@@ -342,13 +313,6 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
       {list && list.findings.length === 0 && selected && (
         <Typography variant="body2" data-testid="log-findings-list-empty">
           {`No findings match this selection in the last ${list.days} days (${selectionWords(selection)}).`}
-        </Typography>
-      )}
-      {list && list.findings.length === 0 && !selected && (
-        <Typography variant="body2" data-testid="log-findings-empty">
-          {chip.state === "NO_FINDINGS"
-            ? `No findings; ${coverageLine(c.summary)}.`
-            : `No findings in the evaluated windows; ${coverageLine(c.summary)}. This is not a statement of health.`}
         </Typography>
       )}
       {list && list.findings.length > 0 && (
@@ -372,10 +336,10 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           )}
           {listShown.length === 0 && (
             <Typography variant="body2" data-testid="log-findings-all-suppressed">
-              {`Every finding in the last ${list.days} days is suppressed (${listSplit.suppressed.length}); none is counted in the chip. ${coverageLine(c.summary)}.`}
+              {`Every finding in the last ${list.days} days is suppressed (${listSplit.suppressed.length}); none is counted as open.`}
             </Typography>
           )}
-          {groupByIncident(listShown).map((members) => {
+          {worstFirst(groupByIncident(listShown)).map((members) => {
             const cards = members.map((finding) => (
               <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={refreshAll} clusterMember={clusterMember} mayWrite={mayWrite} />
             ));
@@ -402,6 +366,8 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           )}
         </Stack>
       )}
+      <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} />
+      <LogWhatWasChecked findings={f} coverage={c} kept={retention.data?.kept} />
       <LogDeviceTemplates deviceId={deviceId} />
     </Stack>
   );

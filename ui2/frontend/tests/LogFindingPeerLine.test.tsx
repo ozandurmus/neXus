@@ -60,7 +60,7 @@ describe("LogFindingPeerLine", () => {
   it.each([
     ["PEER_NOT_RESOLVED", "the registry names no other member of this cluster"],
     ["PEER_AMBIGUOUS", "the registry names more than one other member of this cluster"],
-    ["PEER_COVERAGE_NOT_EVALUATED", "the peer's logs of that day were not evaluated"],
+    ["PEER_COVERAGE_NOT_EVALUATED", "the peer's logs of that day were not checked"],
     ["PEER_NOT_INDEXED", "no indexed lines of the peer for that marker and day"],
     ["PEER_READ_FAILED", "reading the peer failed; this is a collection failure, not a registry fact"],
   ])("an UNKNOWN peer (%s) says why and never shows a number", async (reason, words) => {

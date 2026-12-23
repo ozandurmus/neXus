@@ -48,9 +48,9 @@ export function findingsOverflow(a: Pick<LogFindingsAnswer, "truncated" | "overf
 }
 
 const COVERAGE_WORDS: Record<string, string> = {
-  EVALUATED: "evaluated",
-  BASELINE_LEARNING: "evaluated, baseline still learning (7 to 13 days)",
-  NOT_EVALUABLE: "evaluated by the hardware rules only (under 7 days of history)",
+  EVALUATED: "read",
+  BASELINE_LEARNING: "read, baseline still learning (7 to 13 days)",
+  NOT_EVALUABLE: "read, checked by the hardware rules only (under 7 days of history)",
   GAP: "UNKNOWN: a collection gap overlaps the window",
   NOT_COLLECTED: "UNKNOWN: the window was not collected",
   MASKING_UNAVAILABLE: "UNKNOWN: masking was unavailable, nothing was processed",
@@ -91,23 +91,6 @@ export function windowReason(w: CoverageWindowReason): string | null {
   if (coverageEvaluated(w.state)) return null;
   if (w.reason_sentence) return w.reason_sentence;
   return w.reason_sentence === null && w.reason ? `reason code ${w.reason}` : null;
-}
-
-/** The number of windows listed by {@link unknownWindowLines} before the rest is counted as "+N more". */
-export const UNKNOWN_WINDOW_LINES_SHOWN = 8;
-
-/**
- * The panel's lines for the windows that are not evaluated, each stating why: "cp_messages, 2026-11-24: NOT_COLLECTED, the free-space
- * guard refused ...". Never more than {@link UNKNOWN_WINDOW_LINES_SHOWN} lines; {@code more} counts the rest. A window with no reason
- * to print (an older server) still gets its line with the state word alone.
- */
-export function unknownWindowLines(windows: readonly CoverageWindowReason[]): { readonly lines: readonly string[]; readonly more: number } {
-  const unknown = windows.filter((w) => !coverageEvaluated(w.state));
-  const lines = unknown.slice(0, UNKNOWN_WINDOW_LINES_SHOWN).map((w) => {
-    const why = windowReason(w);
-    return `${w.source_key}, ${w.window_day}: ${w.state}${why ? `, ${why}` : ""}`;
-  });
-  return { lines, more: Math.max(0, unknown.length - lines.length) };
 }
 
 /** True for the states in which the window was evaluated; the others are UNKNOWN to the reader. */
@@ -203,46 +186,23 @@ export function chipCoverageText(c: LogCoverageSummary): string {
   return `${base}. ${head} (analysed: ${DEFAULT_ANALYSED_SOURCES.join(", ")}), they stay UNKNOWN${tail}`;
 }
 
-/**
- * The coverage split: analysed sources against the sources not analysed in P1 (their windows are UNSUPPORTED, hence UNKNOWN).
- * Null when nothing was recorded. The totals of `coverageLine` are unchanged; this line only says where the UNKNOWN comes from.
- */
-export function analysedCoverageLine(c: LogCoverageAnswer): string | null {
-  const analysedKeys = c.p2_status?.analysed_sources ?? DEFAULT_ANALYSED_SOURCES;
-  const analysed = c.sources.filter((s) => analysedKeys.includes(s.source_key));
-  const others = c.sources.filter((s) => !analysedKeys.includes(s.source_key));
-  if (analysed.length === 0 && others.length === 0) return null;
-  const total = analysed.reduce((n, s) => n + s.windows_total, 0);
-  const evaluated = analysed.reduce((n, s) => n + s.windows_evaluated, 0);
-  const label = analysedKeys.join(", ");
-  const head = total === 0
-    ? `Analysed sources (${label}): no window recorded`
-    : `Analysed sources (${label}): ${evaluated}/${total} evaluated${evaluated === total ? "" : `; ${total - evaluated} UNKNOWN`}`;
-  if (others.length === 0) return head;
-  const unsupported = others.reduce((n, s) => n + (s.by_state.UNSUPPORTED ?? 0), 0);
-  const unevaluated = others.reduce((n, s) => n + (s.windows_total - s.windows_evaluated), 0);
-  const tail = unevaluated > unsupported ? `${unsupported} UNSUPPORTED, ${unevaluated - unsupported} otherwise UNKNOWN` : `${unsupported} UNSUPPORTED`;
-  return `${head} · ${others.length} other source${others.length === 1 ? "" : "s"} not analysed in P1 (${tail})`;
-}
-
 const P2_REASON_WORDS: Record<string, string> = {
-  ACTIVE: "ACTIVE",
-  P1_SWITCH_OFF: "OFF (log detection is off; layer B runs only with layer A)",
-  P2_SWITCH_OFF: "OFF (p2_enabled=false)",
-  NO_FROZEN_CATALOG: "OFF (no frozen template catalog)",
+  P1_SWITCH_OFF: "off (log detection is off)",
+  P2_SWITCH_OFF: "off (switched off in the settings)",
+  NO_FROZEN_CATALOG: "off (no approved message catalog yet)",
 };
 
-/** The layer B status line. Null for a server that predates the block (the panel then says nothing it cannot know). */
-export function layerBStatusLine(s: LogP2Status | undefined): string | null {
+/** The unusual-message check's status line. Null for a server that predates the block (the panel then says nothing it cannot know). */
+export function patternCheckLine(s: LogP2Status | undefined): string | null {
   if (!s) return null;
-  const word = P2_REASON_WORDS[s.p2_reason] ?? `UNKNOWN (${s.p2_reason})`;
   if (s.p2_reason === "ACTIVE") {
-    return `Layer B (template anomaly): ACTIVE · catalog ${s.frozen_catalog_version ?? "unknown"} · ${s.template_count} templates`;
+    return `Unusual-message check: on · catalog ${s.frozen_catalog_version ?? "unknown"} · ${s.template_count} message patterns`;
   }
+  const word = P2_REASON_WORDS[s.p2_reason] ?? `UNKNOWN (${s.p2_reason})`;
   const waiting = s.p2_reason === "NO_FROZEN_CATALOG" || s.p2_reason === "P2_SWITCH_OFF"
-    ? "; sources outside layer A (e.g. .elg) stay UNSUPPORTED until a template catalog is frozen and the census measures them"
+    ? "; other logs (for example .elg files) stay not analysed until it is on"
     : "";
-  return `Layer B (template anomaly): ${word}${waiting}`;
+  return `Unusual-message check: ${word}${waiting}`;
 }
 
 /** The chip's label: the worst open severity with its count, or the coverage word when there is nothing to count. */
@@ -350,9 +310,9 @@ export function findingCounts(f: LogFinding): string {
  */
 export function scoreLine(f: LogFinding): string {
   if (f.score.score !== null && f.score.r !== null && f.score.c !== null) {
-    return `score ${f.score.score} (100 x S x R x C · S ${f.score.s} · R ${f.score.r} · C ${f.score.c}; ordering only, severity by rule) · provenance: ${f.provenance.toLowerCase()} · coverage: ${coverageWord(f.coverage_state)}`;
+    return `score ${f.score.score} (100 x S x R x C · S ${f.score.s} · R ${f.score.r} · C ${f.score.c}; ordering only, severity by rule) · provenance: ${f.provenance.toLowerCase()} · logs: ${coverageWord(f.coverage_state)}`;
   }
-  return `S ${f.score.s} (severity weight, ${f.provenance.toLowerCase()}) · rarity and change arrive with layer B · coverage: ${coverageWord(f.coverage_state)}`;
+  return `S ${f.score.s} (severity weight, ${f.provenance.toLowerCase()}) · rarity and change are not scored · logs: ${coverageWord(f.coverage_state)}`;
 }
 
 /**
@@ -596,6 +556,171 @@ export function incidentHeader(members: readonly LogFinding[]): string {
     ? `${(starts as string[]).sort()[0]} to ${(ends as string[]).sort().reverse()[0]} (device-local)`
     : "window UNKNOWN";
   return `Incident: ${members.length} findings, ${window}, worst severity ${worstIncidentSeverity(members)}`;
+}
+
+/** The incident groups worst first; groups of equal severity keep the order the server gave them. */
+export function worstFirst(groups: readonly (readonly LogFinding[])[]): readonly (readonly LogFinding[])[] {
+  return [...groups].sort((a, b) => incidentRank(worstIncidentSeverity(b)) - incidentRank(worstIncidentSeverity(a)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The findings screen (design section 9, amendment 2026-12-23): the headline, what was not read, and one table of what
+// was checked. A source the product does not analyse appears once, in that table and in the "Not read" sentence.
+
+/** The sources whose every recorded window is UNSUPPORTED: not analysed at all, as against a source with a gap. */
+export function notAnalysedSourceKeys(c: LogCoverageAnswer): ReadonlySet<string> {
+  const states = new Map<string, string[]>();
+  for (const w of c.windows) states.set(w.source_key, [...(states.get(w.source_key) ?? []), w.state]);
+  const out = new Set<string>();
+  for (const [key, list] of states) if (list.every((s) => s === "UNSUPPORTED")) out.add(key);
+  for (const s of c.sources) {
+    if (s.windows_total > 0 && (s.by_state.UNSUPPORTED ?? 0) >= s.windows_total) out.add(s.source_key);
+  }
+  return out;
+}
+
+/** What each log source is, in plain words. A source without an entry says so rather than guessing. */
+const SOURCE_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  cp_messages: "Operating system messages",
+  cp_fwk_elg: "Firewall kernel instance log",
+  cp_cpd_elg: "Check Point base service log",
+  cp_cpwd_elg: "Process watchdog log",
+  cp_fwd_elg: "Firewall logging service log",
+  cp_mq_mng_elg: "Network queue manager log",
+  cp_spike_log: "CPU spike records",
+  cp_spike_csv: "CPU spike records (table)",
+  cp_spike_data: "CPU spike recordings",
+  cp_sar_daily: "Daily performance statistics",
+  cp_hcp_report: "Health check report",
+  cp_crash_listing: "List of crash files",
+  pan_system: "Firewall system events",
+  pan_config: "Configuration change log",
+};
+
+export type SourceReadState = "Read" | "Partly read" | "Not read" | "Not analysed yet";
+
+/** One row of "What was checked": one log source over the whole period. */
+export interface CheckedSource {
+  readonly sourceKey: string;
+  readonly name: string;
+  readonly what: string;
+  readonly state: SourceReadState;
+  readonly windowsRead: number;
+  readonly windowsRecorded: number;
+  /** "2026-11-24 04:54" of the last stored line, or null when the answer does not say (UNKNOWN). */
+  readonly lastLog: string | null;
+  /** Why something was not read (the server's sentences), or what limits a read source; empty when there is nothing to say. */
+  readonly reasons: readonly string[];
+  /** The stored state words with their counts, for the hover title only: "EVALUATED 3, GAP 1". */
+  readonly stateWords: string;
+}
+
+const REASONS_SHOWN = 3;
+const DAYS_SHOWN = 3;
+const STATE_ORDER: readonly SourceReadState[] = ["Partly read", "Not read", "Read", "Not analysed yet"];
+
+/** The states a window can be read in that still have something to say: a young device is read with fewer rules. */
+const LIMITED_STATES: readonly string[] = ["BASELINE_LEARNING", "NOT_EVALUABLE"];
+
+function sourceReasons(windows: LogCoverageAnswer["windows"], byState: Readonly<Record<string, number>>, state: SourceReadState): readonly string[] {
+  const days = new Map<string, string[]>();
+  for (const w of windows) {
+    const why = coverageEvaluated(w.state)
+      ? (LIMITED_STATES.includes(w.state) ? (w.reason_sentence ?? coverageWord(w.state)) : null)
+      : (windowReason(w) ?? coverageWord(w.state));
+    if (why !== null) days.set(why, [...(days.get(why) ?? []), w.window_day]);
+  }
+  if (days.size === 0) {
+    // The answer lists no window: the state counts still say why.
+    return Object.entries(byState).filter(([s, n]) => n > 0 && !coverageEvaluated(s)).map(([s, n]) => `${coverageWord(s)} (${n} window${n === 1 ? "" : "s"})`);
+  }
+  const out = [...days.entries()].map(([why, list]) => {
+    // A source not analysed at all has one reason for every day: the days add nothing.
+    if (state === "Not analysed yet") return why;
+    const distinct = [...new Set(list)].sort().reverse();
+    const more = distinct.length - DAYS_SHOWN;
+    return `${why} (${distinct.slice(0, DAYS_SHOWN).join(", ")}${more > 0 ? `, +${more} more days` : ""})`;
+  });
+  return out.length > REASONS_SHOWN ? [...out.slice(0, REASONS_SHOWN), `+${out.length - REASONS_SHOWN} more reasons`] : out;
+}
+
+/** One row per log source that has a recorded window: those not fully read first, those not analysed last. */
+export function checkedSources(c: LogCoverageAnswer, nameOf: (key: string) => string): readonly CheckedSource[] {
+  const notAnalysed = notAnalysedSourceKeys(c);
+  const keys = [...new Set([...c.sources.map((s) => s.source_key), ...c.windows.map((w) => w.source_key)])];
+  const rows = keys.map((sourceKey): CheckedSource => {
+    const windows = c.windows.filter((w) => w.source_key === sourceKey);
+    const summary = c.sources.find((s) => s.source_key === sourceKey);
+    const byState: Record<string, number> = { ...(summary?.by_state ?? {}) };
+    if (!summary) for (const w of windows) byState[w.state] = (byState[w.state] ?? 0) + 1;
+    const windowsRecorded = summary?.windows_total ?? windows.length;
+    const windowsRead = summary?.windows_evaluated ?? windows.filter((w) => coverageEvaluated(w.state)).length;
+    const state: SourceReadState = notAnalysed.has(sourceKey)
+      ? "Not analysed yet"
+      : windowsRead <= 0 ? "Not read" : windowsRead >= windowsRecorded ? "Read" : "Partly read";
+    const ends = windows.map((w) => deviceLocalMinute(w.window_end)).filter((t): t is string => t !== null).sort();
+    return {
+      sourceKey,
+      name: nameOf(sourceKey),
+      what: SOURCE_DESCRIPTIONS[sourceKey] ?? "No description",
+      state,
+      windowsRead,
+      windowsRecorded,
+      lastLog: ends.length > 0 ? ends[ends.length - 1] : null,
+      reasons: sourceReasons(windows, byState, state),
+      stateWords: Object.entries(byState).map(([s, n]) => `${s} ${n}`).join(", "),
+    };
+  });
+  return rows.sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state));
+}
+
+const NAMES_SHOWN = 4;
+const nameList = (names: readonly string[]) =>
+  names.length > NAMES_SHOWN ? `${names.slice(0, NAMES_SHOWN).join(", ")}, +${names.length - NAMES_SHOWN} more` : names.join(", ");
+
+/**
+ * The sentence under the headline: what of the last days was not read. It always names the sources that are not analysed,
+ * and it never says more than the recorded windows prove.
+ */
+export function notReadSentence(c: LogCoverageAnswer, nameOf: (key: string) => string): string {
+  const s = c.summary;
+  const silent = silentDayCount(s);
+  if (s.windows_total === 0) return "Not read: no log has been recorded for this device in these days.";
+  const rows = checkedSources(c, nameOf);
+  const notAnalysed = rows.filter((r) => r.state === "Not analysed yet").map((r) => r.name);
+  const gaps = rows.filter((r) => r.state === "Partly read").map((r) => r.name);
+  const missed = rows.filter((r) => r.state === "Not read").map((r) => r.name);
+  const parts: string[] = [];
+  if (notAnalysed.length > 0) parts.push(`${notAnalysed.length} log source${notAnalysed.length === 1 ? "" : "s"} not analysed yet (${nameList(notAnalysed)})`);
+  if (missed.length > 0) parts.push(`${nameList(missed)} not read at all`);
+  if (gaps.length > 0) parts.push(`parts of ${nameList(gaps)}`);
+  const unread = s.windows_total - s.windows_evaluated;
+  if (rows.length === 0 && unread > 0) parts.push(`${unread} of ${s.windows_total} recorded windows`);
+  if (silent > 0) parts.push(`${silent} day${silent === 1 ? "" : "s"} with no collection record`);
+  const history = historyWords(s);
+  const head = parts.length > 0 ? `Not read: ${parts.join("; ")}.` : "All recorded logs of these days were read.";
+  return history ? `${head} Still learning what is normal (${history}).` : head;
+}
+
+/**
+ * The first sentence of the screen: the open findings by severity, or why there is nothing to count. "No findings" is only
+ * ever said about logs that were read, and never when the list was cut short.
+ */
+export function findingsHeadline(a: LogFindingsAnswer, coverage: LogCoverageSummary): string {
+  const open = a.findings.filter((f) => f.review_state === "OPEN");
+  const cut = a.truncated;
+  if (open.length > 0) {
+    const words = [...new Set(["CRITICAL", "ATTENTION", "INFO", "UNKNOWN", ...open.map((f) => f.severity)])];
+    const parts = words.map((w) => [w, open.filter((f) => f.severity === w).length] as const).filter(([, n]) => n > 0).map(([w, n]) => `${n} ${w}`);
+    return `${cut ? "At least " : ""}${open.length} open finding${open.length === 1 ? "" : "s"} in the last ${a.days} days: ${parts.join(", ")}.`;
+  }
+  if (!a.enabled) return "Log detection is switched off: no logs are being checked, so this is not a statement about the device.";
+  if (cut) return "No open finding is among those listed, but the list was cut short.";
+  if (coverage.windows_evaluated === 0) return `No logs have been checked for this device in the last ${a.days} days, so there is no result.`;
+  const others = a.findings.length;
+  return others > 0
+    ? `No open findings in the logs that were read (last ${a.days} days); ${others} acknowledged, suppressed or closed.`
+    : `No findings in the logs that were read (last ${a.days} days).`;
 }
 
 /** Says what the number counts: findings in the window that an active suppression holds. */

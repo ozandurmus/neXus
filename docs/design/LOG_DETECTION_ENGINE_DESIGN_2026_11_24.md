@@ -922,6 +922,30 @@ and its card name, as before). A SUPPRESSED card is still a card: its chip says 
 without a card name is not proof that no card was built; an answer without `cards` (an older server) shows no card text and
 adds no sentence.
 
+*Amendment 2026-12-23 (findings-first device screen).* PO request 2026-12-23 (chat, with a screenshot of the timeline, as P1:
+"these screens are still this bad"). This changes the layout and the words of Device > Logs > Findings only; detection,
+severity, the coverage states, the endpoints and the stored data are unchanged. It replaces the screen descriptions of the
+"Implementation status (timeline, P1)" paragraph and of the amendments "window clock position", "card names on the timeline"
+and (for the device panel's own sentences) "silent days" and "window reason sentences" above, where they differ.
+
+- **Order:** one headline sentence (open findings by severity in the last 7 days, or "No findings in the logs that were
+  read"); one sentence naming what was not read (sources not analysed yet, sources with unread parts, days with no collection
+  record); the scenario cards and findings, worst first; the timeline; "What was checked", closed by default; the templates
+  block. A list the read limit cut short is never "no findings", and left-out CRITICAL findings are announced under the
+  headline.
+- **Timeline:** one line per device-local day (date, 24-hour track, counts by severity and reboots). Findings are bars and
+  reboots markers over a plain background where logs were read (the stored line-time spans of evaluated windows) and a hatch
+  where they were not (not evaluated, or no stored log line for those hours, or no record). Unread windows without a span mark
+  a band under the day's track, not a position. A partly read day says "partly read" in words. No word is drawn inside the
+  track; a legend stands once above it, and hover and keyboard focus give the time span and the reason. There is no row per
+  source and no box per window. A day with nothing found is one thin line. Scenario card names are in the bar's hover text.
+- **What was checked:** one table for the whole period, one row per log source (source, what it is, Read / Partly read / Not
+  read / Not analysed yet, windows read of recorded, last log time, the server's reason sentences; the stored state words only
+  in the cell's title). A source the product does not analyse yet appears in this table and in the "not read" sentence, never
+  per day.
+- **Words:** the visible page does not use P1, P2, layer A or B, window cell, stretch, clock position, anchor, UNSUPPORTED or
+  EVALUATED. UNKNOWN is still written where a value is not known, and no unread state is carried by colour alone.
+
 A coverage strip shows the states of §7.4 per source.
 
 ```

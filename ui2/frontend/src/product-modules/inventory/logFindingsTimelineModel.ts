@@ -1,16 +1,17 @@
 import type { LogCoverageAnswer, LogFinding, LogFindingSeverity, LogScenarioCard } from "../../auth/adminApi";
 import type { Tone } from "../../ui-kit/tone";
-import { coverageEvaluated, coverageWord, layerBKinds, severityTone } from "./logFindingsModel";
+import { coverageEvaluated, coverageWord, notAnalysedSourceKeys, severityTone, windowReason } from "./logFindingsModel";
 
 /**
  * The device timeline of the log detection engine (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 "Device detail", 7.4,
- * 3.4 rule 1): one lane per device-local day, with the findings as bars, the stored `kern.boot` anchors as markers and the
- * coverage windows of that day as cells. Pure functions over the two answers the panel already holds; no fetch.
+ * amendment 2026-12-23): one line per device-local day, a 24-hour track with the findings as bars and the stored reboot
+ * times as markers, over a background that says where logs were read. Pure functions over the two answers the panel
+ * already holds; no fetch.
  *
- * A coverage window with a stored line-time span (`window_start`..`window_end`: the first and last stored line time of its
- * chunks, never the time the job ran or was analysed) is drawn as a stretch of the 24-hour axis, clipped to each day it
- * touches. A window without a readable span stays a labelled cell of its day ("clock position UNKNOWN"), never placed on the
- * axis. A day without a coverage row is UNKNOWN, never an empty healthy lane.
+ * The background is read only where the evidence says so: the stored line-time spans (`window_start`..`window_end`, never
+ * the time a job ran) of evaluated windows. A window that is not evaluated is drawn as "not read" at its span, and a window
+ * without a span marks the day as partly read without being placed on the axis. A day without a coverage row is "no
+ * record", never a healthy day. Sources the product does not analyse at all are left out here: the panel names them once.
  */
 
 export const TIMELINE_DAYS = 7;
@@ -64,87 +65,52 @@ export interface TimelineBar {
   readonly widthPct: number;
   /** Stacking row inside the lane (bars that overlap in time sit on different rows). */
   readonly row: number;
-  /** The short text on the bar; the card's full title is `title`. */
-  readonly label: string;
-  /** The card's title, with the severity and the window, for hover and the accessible name. */
+  /** The finding's title, with the severity and the time span, for hover, focus and the accessible name. */
   readonly title: string;
   readonly severity: LogFinding["severity"];
   readonly tone: Tone;
   readonly continuesBefore: boolean;
   readonly continuesAfter: boolean;
-  /** The RAISED scenario cards this finding fed, names joined with " + "; absent when the finding feeds no card in the answer read. */
-  readonly cardNames?: string;
 }
 
 export interface TimelineBoot {
   readonly key: string;
   readonly pct: number;
-  /** "boot HH:MM" */
+  /** "reboot HH:MM" */
   readonly label: string;
 }
 
-export interface TimelineCell {
+/** A stretch of one day's background: logs read there, or not read there (with the reason in `title`). */
+export interface TimelineSegment {
   readonly key: string;
-  readonly state: string;
-  readonly evaluated: boolean;
-  /** The state, then whether the window counts as evaluated; UNKNOWN is a word, not only a colour. */
-  readonly text: string;
-  readonly title: string;
-}
-
-/** A coverage window drawn at the time span of its stored lines on one lane's 24-hour axis (clipped to the day). */
-export interface TimelineStretch {
-  readonly key: string;
-  readonly state: string;
-  readonly evaluated: boolean;
-  readonly text: string;
-  readonly title: string;
   readonly startPct: number;
   readonly widthPct: number;
-  /** Stacking row inside the source's sub-row (stretches of one source that overlap in time sit on different rows). */
-  readonly row: number;
-  readonly continuesBefore: boolean;
-  readonly continuesAfter: boolean;
+  readonly title: string;
 }
 
-export interface TimelineSource {
-  readonly sourceKey: string;
-  /** Windows without a readable span: cells of the day, no clock position. */
-  readonly cells: readonly TimelineCell[];
-  /** Windows with a span, drawn on the axis. */
-  readonly stretches: readonly TimelineStretch[];
-  /** Number of stacked rows of `stretches` (0 when there are none). */
-  readonly stretchRows: number;
-}
+/** READ: every recorded window of the day was read. NO_RECORD: no coverage row at all. Only READ is a full day. */
+export type DayStatus = "READ" | "PARTLY_READ" | "NOT_READ" | "NO_RECORD";
+
+export const DAY_STATUS_WORDS: Readonly<Record<DayStatus, string>> = {
+  READ: "read", PARTLY_READ: "partly read", NOT_READ: "not read", NO_RECORD: "no record",
+};
 
 export interface TimelineLane {
   readonly day: string;
-  readonly hasCoverage: boolean;
-  readonly windowsTotal: number;
-  readonly windowsEvaluated: number;
+  readonly status: DayStatus;
+  /** Where logs were read; everything else on the track is hatched. */
+  readonly read: readonly TimelineSegment[];
+  /** Spans that are known not to have been read. */
+  readonly unread: readonly TimelineSegment[];
+  /** What was not read at unknown hours of this day; null when there is nothing of that kind. */
+  readonly unplacedUnread: string | null;
   readonly bars: readonly TimelineBar[];
   readonly rows: number;
   readonly boots: readonly TimelineBoot[];
-  readonly sources: readonly TimelineSource[];
-  /** Sources with at least one window that is not UNSUPPORTED that day (rendered directly). */
-  readonly analysedSources: readonly TimelineSource[];
-  /** Sources whose every window that day is UNSUPPORTED (rendered as one compact, expandable, hatched summary). */
-  readonly unsupportedSources: readonly TimelineSource[];
-  /** Counts only; never a word of health. */
-  readonly summary: string;
-  /** The RAISED scenario cards of this device-day whose findings are drawn on this lane; absent when the answer carries none. */
-  readonly cards?: readonly TimelineLaneCard[];
-}
-
-/** One scenario card named on a lane header: its name and the severity word, "suppressed" when its review state says so. */
-export interface TimelineLaneCard {
-  readonly cardId: string;
-  readonly name: string;
-  readonly severity: LogFindingSeverity;
-  readonly reviewState: string;
-  readonly suppressed: boolean;
-  /** "card.memory.dimm ATTENTION" or "card.memory.dimm ATTENTION · suppressed": colour is never the only carrier. */
-  readonly text: string;
+  /** The counts at the right of the line: findings by severity, reboots, and the day's read state when it is not "read". */
+  readonly counts: string;
+  /** The day in one paragraph (read state, time spans, reasons), for hover and focus on the track. */
+  readonly note: string;
 }
 
 /** A RAISED scenario card as the timeline reads it. */
@@ -156,17 +122,10 @@ export interface TimelineCardRef {
   readonly reviewState: string;
 }
 
-export interface TimelineCardEntry extends TimelineCardRef {
-  readonly windowDay: string;
-  readonly findingIds: readonly string[];
-}
-
 /** What the timeline reads of the scenario cards of the answer it already holds (design section 9; no extra fetch). */
 export interface TimelineCardNames {
   /** Per finding id, the RAISED cards whose `finding_ids` contain it. A NOT_EVALUATED card names nothing. */
   readonly byFinding: ReadonlyMap<string, readonly TimelineCardRef[]>;
-  /** The distinct RAISED cards (one per card id and day), for the lane chips. */
-  readonly cards: readonly TimelineCardEntry[];
   /** True when the answer carried `cards` and said its findings read reached its limit: a card may be missing. */
   readonly incomplete: boolean;
 }
@@ -174,44 +133,22 @@ export interface TimelineCardNames {
 export const CARDS_INCOMPLETE_NOTE =
   "The findings read reached its limit: a card may be missing, so a bar without a card name is not proof that no card was built.";
 
-const SEVERITY_ORDER: readonly string[] = ["CRITICAL", "ATTENTION", "INFO", "UNKNOWN"];
-
-function severityIndex(severity: string): number {
-  const i = SEVERITY_ORDER.indexOf(severity);
-  return i < 0 ? SEVERITY_ORDER.length : i;
-}
-
 /**
  * The RAISED scenario cards by the finding ids they are made of. `cards` undefined (a server that predates the cards) gives
  * an empty result that names nothing and claims nothing; `complete === false` with cards present marks the read incomplete.
  */
 export function cardNamesByFinding(cards: readonly LogScenarioCard[] | undefined, complete: boolean | undefined): TimelineCardNames {
   const byFinding = new Map<string, TimelineCardRef[]>();
-  const entries = new Map<string, TimelineCardEntry>();
   for (const card of cards ?? []) {
     if (card.state !== "RAISED") continue;
     const ref: TimelineCardRef = { cardId: card.card_id, name: card.name, severity: card.severity ?? "UNKNOWN", reviewState: card.review_state };
-    entries.set(`${card.card_id}|${card.window_day}`, { ...ref, windowDay: card.window_day, findingIds: card.finding_ids });
     for (const id of card.finding_ids) {
       const list = byFinding.get(id) ?? [];
       if (!list.some((r) => r.cardId === ref.cardId)) list.push(ref);
       byFinding.set(id, list);
     }
   }
-  return { byFinding, cards: [...entries.values()], incomplete: cards !== undefined && complete === false };
-}
-
-function laneCards(day: string, bars: readonly { readonly findingId: string }[], names: TimelineCardNames | undefined): readonly TimelineLaneCard[] | undefined {
-  if (!names || names.cards.length === 0) return undefined;
-  const drawn = new Set(bars.map((b) => b.findingId));
-  const out = new Map<string, TimelineLaneCard>();
-  for (const c of names.cards) {
-    if (c.windowDay !== day || !c.findingIds.some((id) => drawn.has(id)) || out.has(c.cardId)) continue;
-    const suppressed = c.reviewState === "SUPPRESSED";
-    out.set(c.cardId, { cardId: c.cardId, name: c.name, severity: c.severity, reviewState: c.reviewState, suppressed, text: `${c.name} ${c.severity}${suppressed ? " · suppressed" : ""}` });
-  }
-  const list = [...out.values()].sort((a, b) => severityIndex(a.severity) - severityIndex(b.severity) || a.cardId.localeCompare(b.cardId));
-  return list.length === 0 ? undefined : list;
+  return { byFinding, incomplete: cards !== undefined && complete === false };
 }
 
 export interface Timeline {
@@ -220,25 +157,16 @@ export interface Timeline {
   readonly unplaced: number;
   /** Findings, boot anchors and windows that lie outside the drawn days (not drawn). */
   readonly outside: number;
-  /** True when some coverage window of the last days is not evaluated, or none is recorded: a quiet lane proves nothing. */
+  /** True when some drawn day is not fully read: a quiet day proves nothing there. */
   readonly someUnknown: boolean;
   /** False when the server did not report boot anchors at all. */
   readonly bootsReported: boolean;
-  readonly bootsCounts: string;
   readonly bootsTruncated: boolean;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-function barLabel(f: LogFinding): string {
-  return f.layer === "B" || f.layer_b ? `B: ${layerBKinds(f).join(" · ")}` : f.marker_id;
-}
-
-function barTitle(f: LogFinding, startText: string, endText: string, title: string): string {
-  return `${f.severity} ${title}, ${startText} to ${endText}`;
-}
-
-/** Lays the bars (or stretches) of one lane out on rows so two never overlap in time on the same row. */
+/** Lays the bars of one lane out on rows so two never overlap in time on the same row. */
 function stack<T extends { readonly key: string; readonly startPct: number; readonly widthPct: number }>(
   bars: readonly T[],
 ): { readonly bars: readonly (T & { readonly row: number })[]; readonly rows: number } {
@@ -255,8 +183,6 @@ function stack<T extends { readonly key: string; readonly startPct: number; read
   }
   return { bars: out, rows: Math.max(1, ends.length) };
 }
-
-const CLOCK_UNKNOWN = "clock position UNKNOWN";
 
 interface WindowSpanAbs {
   readonly start: LocalTime;
@@ -279,16 +205,61 @@ export function windowSpan(w: { readonly window_start?: string | null; readonly 
   return endAbs < startAbs ? null : { start, end, startAbs, endAbs };
 }
 
-/** "HH:MM to HH:MM" of a span; an end on another day than the lane's carries its date. */
-function spanText(span: WindowSpanAbs, laneDay: string): string {
-  const at = (t: LocalTime) => `${t.day === laneDay ? "" : `${t.day} `}${clock(t.seconds)}`;
-  return `${at(span.start)} to ${at(span.end)}`;
+/** The part of [startAbs, endAbs] that lies on the day starting at `laneStart`, in seconds of that day; null when none. */
+function clip(startAbs: number, endAbs: number, laneStart: number): { readonly from: number; readonly to: number } | null {
+  const laneEnd = laneStart + DAY_SECONDS;
+  const overlaps = startAbs === endAbs ? startAbs >= laneStart && startAbs < laneEnd : startAbs < laneEnd && endAbs > laneStart;
+  return overlaps ? { from: Math.max(startAbs, laneStart) - laneStart, to: Math.min(endAbs, laneEnd) - laneStart } : null;
+}
+
+function placed(from: number, to: number): { readonly startPct: number; readonly widthPct: number } {
+  const startPct = (from / DAY_SECONDS) * 100;
+  return { startPct, widthPct: Math.min(Math.max(((to - from) / DAY_SECONDS) * 100, MIN_BAR_PCT), 100 - startPct) };
+}
+
+const endClock = (seconds: number) => (seconds >= DAY_SECONDS ? "24:00" : clock(seconds));
+
+interface Stretch {
+  readonly from: number;
+  readonly to: number;
+  readonly reasons: readonly string[];
+}
+
+/** Overlapping or touching stretches as one, with their distinct reasons; no tolerance is added between them. */
+function merge(stretches: readonly Stretch[]): readonly Stretch[] {
+  const out: Stretch[] = [];
+  for (const s of [...stretches].sort((a, b) => a.from - b.from || a.to - b.to)) {
+    const last = out[out.length - 1];
+    if (last && s.from <= last.to) {
+      out[out.length - 1] = { from: last.from, to: Math.max(last.to, s.to), reasons: [...new Set([...last.reasons, ...s.reasons])] };
+    } else {
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+/** Severity words in the order the counts print them. */
+const SEVERITY_ORDER: readonly string[] = ["CRITICAL", "ATTENTION", "INFO", "UNKNOWN"];
+
+function countsText(severities: readonly string[], boots: number, status: DayStatus): string {
+  const parts: string[] = [];
+  const words = [...SEVERITY_ORDER, ...new Set(severities.filter((s) => !SEVERITY_ORDER.includes(s)))];
+  for (const word of words) {
+    const n = severities.filter((s) => s === word).length;
+    if (n > 0) parts.push(`${n} ${word}`);
+  }
+  if (boots > 0) parts.push(plural(boots, "reboot"));
+  const nothing = parts.length === 0;
+  if (status !== "READ") parts.unshift(DAY_STATUS_WORDS[status]);
+  if (nothing && (status === "READ" || status === "PARTLY_READ")) parts.push("nothing found");
+  return parts.join(" · ");
 }
 
 /**
- * The lanes of the last {@link TIMELINE_DAYS} device-local days ending on `today`, newest first.
+ * The lines of the last {@link TIMELINE_DAYS} device-local days ending on `today`, newest first.
  * `findingTitleOf` is the card's title (kept as an argument so this model does not own the wording).
- * `cardNames` (optional) names the RAISED scenario cards on the bars of the findings that raised them and on the day lanes.
+ * `cardNames` (optional) names the RAISED scenario cards in the bar titles of the findings that raised them.
  */
 export function buildTimeline(
   findings: readonly LogFinding[],
@@ -296,6 +267,7 @@ export function buildTimeline(
   findingTitleOf: (f: LogFinding) => string,
   today: string,
   cardNames?: TimelineCardNames,
+  sourceNameOf: (key: string) => string = (key) => key,
 ): Timeline {
   const days = Array.from({ length: TIMELINE_DAYS }, (_, i) => addDays(today, -i));
   const dayStarts = new Map(days.map((d) => [d, epochDay(d) * DAY_SECONDS]));
@@ -314,29 +286,21 @@ export function buildTimeline(
     const endAbs = Math.max(absoluteSeconds(end), startAbs);
     const title = findingTitleOf(f);
     const fed = cardNames?.byFinding.get(f.finding_id);
-    const names = fed && fed.length > 0 ? fed.map((c) => c.name).join(" + ") : undefined;
+    const names = fed && fed.length > 0 ? fed.map((c) => `${c.name}${c.reviewState === "SUPPRESSED" ? " (suppressed)" : ""}`).join(" + ") : undefined;
     let drawn = false;
     for (const day of days) {
       const laneStart = dayStarts.get(day) as number;
-      const laneEnd = laneStart + DAY_SECONDS;
-      const overlaps = startAbs === endAbs ? startAbs >= laneStart && startAbs < laneEnd : startAbs < laneEnd && endAbs > laneStart;
-      if (!overlaps) continue;
-      const from = Math.max(startAbs, laneStart);
-      const to = Math.min(endAbs, laneEnd);
-      const startPct = ((from - laneStart) / DAY_SECONDS) * 100;
-      const widthPct = Math.min(Math.max(((to - from) / DAY_SECONDS) * 100, MIN_BAR_PCT), 100 - startPct);
+      const part = clip(startAbs, endAbs, laneStart);
+      if (!part) continue;
       barsByDay.get(day)?.push({
         key: `${f.finding_id}-${day}`,
         findingId: f.finding_id,
-        startPct,
-        widthPct,
-        label: names ? `${barLabel(f)} - ${names}` : barLabel(f),
-        title: `${barTitle(f, clock(from - laneStart), to === laneEnd ? "24:00" : clock(to - laneStart), title)}${names ? ` - feeds card ${names}` : ""}`,
+        ...placed(part.from, part.to),
+        title: `${f.severity} ${title}, ${clock(part.from)} to ${endClock(part.to)}${names ? ` - feeds card ${names}` : ""}`,
         severity: f.severity,
         tone: severityTone(f.severity),
         continuesBefore: startAbs < laneStart,
-        continuesAfter: endAbs > laneEnd,
-        ...(names ? { cardNames: names } : {}),
+        continuesAfter: endAbs > laneStart + DAY_SECONDS,
       });
       drawn = true;
     }
@@ -355,118 +319,67 @@ export function buildTimeline(
       outside += 1;
       continue;
     }
-    lane.push({ key: `${anchor.at}`, pct: Math.min((t.seconds / DAY_SECONDS) * 100, 100), label: `boot ${clock(t.seconds)}` });
+    lane.push({ key: `${anchor.at}`, pct: Math.min((t.seconds / DAY_SECONDS) * 100, 100), label: `reboot ${clock(t.seconds)}` });
   }
 
-  type Win = LogCoverageAnswer["windows"][number];
-  const windowsByDay = new Map<string, { readonly w: Win; readonly index: number }[]>(days.map((d) => [d, []]));
-  /** Stretches by lane day and source, in the order the answer gives the windows. */
-  const stretchesByDay = new Map<string, Map<string, Omit<TimelineStretch, "row">[]>>(days.map((d) => [d, new Map()]));
-  /** Windows (by answer index) whose stretch was drawn on at least one lane, and the days it was drawn on. */
-  const drawnOn = new Map<number, string[]>();
-  coverage.windows.forEach((w, index) => {
-    const lane = windowsByDay.get(w.window_day);
-    if (lane) lane.push({ w, index });
+  const notAnalysed = notAnalysedSourceKeys(coverage);
+  const analysed = coverage.windows.filter((w) => !notAnalysed.has(w.source_key));
+  const whyNot = (w: LogCoverageAnswer["windows"][number]) => `${sourceNameOf(w.source_key)}: ${windowReason(w) ?? coverageWord(w.state)}`;
+  for (const w of analysed) {
     const span = windowSpan(w);
-    if (!span) {
-      if (!lane) outside += 1;
-      return;
-    }
-    const ok = coverageEvaluated(w.state);
-    const baseText = !ok ? `${w.state} · UNKNOWN` : w.state === "EVALUATED" ? w.state : `${w.state} · evaluated`;
-    for (const day of days) {
-      const laneStart = dayStarts.get(day) as number;
-      const laneEnd = laneStart + DAY_SECONDS;
-      const overlaps = span.startAbs === span.endAbs ? span.startAbs >= laneStart && span.startAbs < laneEnd : span.startAbs < laneEnd && span.endAbs > laneStart;
-      if (!overlaps) continue;
-      const from = Math.max(span.startAbs, laneStart);
-      const to = Math.min(span.endAbs, laneEnd);
-      const startPct = ((from - laneStart) / DAY_SECONDS) * 100;
-      const widthPct = Math.min(Math.max(((to - from) / DAY_SECONDS) * 100, MIN_BAR_PCT), 100 - startPct);
-      const bySource = stretchesByDay.get(day) as Map<string, Omit<TimelineStretch, "row">[]>;
-      if (!bySource.has(w.source_key)) bySource.set(w.source_key, []);
-      bySource.get(w.source_key)?.push({
-        key: `${w.source_key}-${index}-${day}`,
-        state: w.state,
-        evaluated: ok,
-        text: baseText,
-        title: `${coverageWord(w.state, w.reason_sentence, w.reason)}; window ${spanText(span, day)} (device-local), first to last stored line${w.window_day === day ? "" : `; window of ${w.window_day}`}`,
-        startPct,
-        widthPct,
-        continuesBefore: span.startAbs < laneStart,
-        continuesAfter: span.endAbs > laneEnd,
-      });
-      drawnOn.set(index, [...(drawnOn.get(index) ?? []), day]);
-    }
-    if (!drawnOn.has(index) && !lane) outside += 1;
-  });
+    if (!dayStarts.has(w.window_day) && !(span && days.some((d) => clip(span.startAbs, span.endAbs, dayStarts.get(d) as number)))) outside += 1;
+  }
 
   const lanes = days.map((day): TimelineLane => {
-    const windows = windowsByDay.get(day) ?? [];
-    const evaluated = windows.filter(({ w }) => coverageEvaluated(w.state)).length;
+    const laneStart = dayStarts.get(day) as number;
+    const own = analysed.filter((w) => w.window_day === day);
+    const readStretches: Stretch[] = [];
+    const unreadStretches: Stretch[] = [];
+    const nowhere: string[] = [];
+    for (const w of analysed) {
+      const span = windowSpan(w);
+      const part = span ? clip(span.startAbs, span.endAbs, laneStart) : null;
+      const read = coverageEvaluated(w.state);
+      if (part) (read ? readStretches : unreadStretches).push({ ...part, reasons: read ? [] : [whyNot(w)] });
+      else if (!read && w.window_day === day) nowhere.push(whyNot(w));
+    }
+    const readOwn = own.filter((w) => coverageEvaluated(w.state));
+    const anyRead = readOwn.length > 0 || readStretches.length > 0;
+    const anyUnread = own.length > readOwn.length || unreadStretches.length > 0;
+    const anyRow = coverage.windows.some((w) => w.window_day === day);
+    const status: DayStatus = own.length === 0 && readStretches.length === 0 && unreadStretches.length === 0
+      ? (anyRow ? "NOT_READ" : "NO_RECORD")
+      : !anyRead ? "NOT_READ" : anyUnread || own.length === 0 ? "PARTLY_READ" : "READ";
+
+    // Read days whose windows carry no line time at all: the day was read, at hours that are not known.
+    const hoursUnknown = readStretches.length === 0 && readOwn.length > 0;
+    const read = hoursUnknown
+      ? [{ from: 0, to: DAY_SECONDS, reasons: [] }]
+      : merge(readStretches);
+    const unread = merge(unreadStretches);
+    const spanText = (s: Stretch) => `${clock(s.from)} to ${endClock(s.to)}`;
+    const unplacedUnread = nowhere.length > 0 ? `Not read, hours not known: ${[...new Set(nowhere)].join("; ")}` : null;
+
     const stacked = stack(barsByDay.get(day) ?? []);
     const boots = (bootsByDay.get(day) ?? []).sort((a, b) => a.pct - b.pct);
-    const sourceOrder: string[] = [];
-    const cellsBySource = new Map<string, TimelineCell[]>();
-    const noteSource = (sourceKey: string) => {
-      if (!cellsBySource.has(sourceKey)) {
-        cellsBySource.set(sourceKey, []);
-        sourceOrder.push(sourceKey);
-      }
-    };
-    windows.forEach(({ w, index }) => {
-      noteSource(w.source_key);
-      const ok = coverageEvaluated(w.state);
-      const text = !ok ? `${w.state} · UNKNOWN` : w.state === "EVALUATED" ? w.state : `${w.state} · evaluated`;
-      const drawn = drawnOn.get(index);
-      if (drawn?.includes(day)) return; // drawn as a stretch of this lane
-      const where = drawn
-        ? `${text} · clock position on ${drawn[0]}`
-        : windowSpan(w) ? `${text} · clock position outside the drawn days` : text;
-      const reason = drawn
-        ? `the window's stored lines lie on ${drawn.join(", ")}, drawn there`
-        : windowSpan(w) ? "the window's stored lines lie outside the drawn days" : CLOCK_UNKNOWN;
-      cellsBySource.get(w.source_key)?.push({
-        key: `${w.source_key}-${index}`,
-        state: w.state,
-        evaluated: ok,
-        text: where,
-        title: `${coverageWord(w.state, w.reason_sentence, w.reason)}; ${reason}`,
-      });
-    });
-    const laneStretches = stretchesByDay.get(day) as Map<string, Omit<TimelineStretch, "row">[]>;
-    for (const sourceKey of laneStretches.keys()) noteSource(sourceKey);
-    const stretchStacks = new Map(sourceOrder.map((sourceKey) => [sourceKey, stack(laneStretches.get(sourceKey) ?? [])]));
-    const cards = laneCards(day, stacked.bars, cardNames);
-    const parts: string[] = [];
-    if (windows.length === 0) {
-      parts.push("no coverage (UNKNOWN)");
-    } else {
-      const unknown = windows.length - evaluated;
-      parts.push(`${plural(windows.length, "window")} recorded, ${evaluated} evaluated${unknown > 0 ? `, ${unknown} UNKNOWN` : ""}`);
-    }
-    parts.push(`${plural(stacked.bars.length, "finding")} drawn`);
-    parts.push(plural(boots.length, "boot anchor"));
-    const allSources = sourceOrder.map((sourceKey): TimelineSource => {
-      const stacked = stretchStacks.get(sourceKey);
-      const stretches = stacked?.bars ?? [];
-      return { sourceKey, cells: cellsBySource.get(sourceKey) ?? [], stretches, stretchRows: stretches.length === 0 ? 0 : (stacked?.rows ?? 0) };
-    });
-    const pureUnsupported = (src: TimelineSource) =>
-      src.cells.length + src.stretches.length > 0 && src.cells.every((c) => c.state === "UNSUPPORTED") && src.stretches.every((c) => c.state === "UNSUPPORTED");
+    const note: string[] = [`${day}: ${DAY_STATUS_WORDS[status]}.`];
+    if (status === "NO_RECORD") note.push("No collection record for this day, so nothing is known about it.");
+    else if (status === "NOT_READ" && own.length === 0 && unread.length === 0) note.push("No log that is analysed was read on this day.");
+    if (read.length > 0) note.push(hoursUnknown ? "Logs read; the hours they cover are not known." : `Logs read ${read.map(spanText).join(", ")}; other hours have no log line read.`);
+    for (const s of unread) note.push(`Not read ${spanText(s)}: ${s.reasons.join("; ")}.`);
+    if (unplacedUnread) note.push(`${unplacedUnread}.`);
+
     return {
       day,
-      hasCoverage: windows.length > 0,
-      windowsTotal: windows.length,
-      windowsEvaluated: evaluated,
+      status,
+      read: read.map((s) => ({ key: `read-${s.from}`, ...placed(s.from, s.to), title: `Logs read ${spanText(s)}` })),
+      unread: unread.map((s) => ({ key: `unread-${s.from}`, ...placed(s.from, s.to), title: `Not read ${spanText(s)}: ${s.reasons.join("; ")}` })),
+      unplacedUnread,
       bars: stacked.bars,
       rows: stacked.rows,
       boots,
-      sources: allSources,
-      analysedSources: allSources.filter((src) => !pureUnsupported(src)),
-      unsupportedSources: allSources.filter(pureUnsupported),
-      summary: parts.join(" · "),
-      ...(cards ? { cards } : {}),
+      counts: countsText(stacked.bars.map((b) => b.severity), boots.length, status),
+      note: note.join(" "),
     };
   });
 
@@ -474,9 +387,8 @@ export function buildTimeline(
     lanes,
     unplaced,
     outside,
-    someUnknown: lanes.some((l) => !l.hasCoverage || l.windowsEvaluated < l.windowsTotal),
+    someUnknown: lanes.some((l) => l.status !== "READ"),
     bootsReported: coverage.boot_anchors !== undefined,
-    bootsCounts: coverage.boot_anchors_counts ?? "",
     bootsTruncated: coverage.boot_anchors_truncated === true,
   };
 }

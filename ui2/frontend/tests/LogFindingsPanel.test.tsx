@@ -67,6 +67,15 @@ const view = () => render(
   <ThemeProvider theme={m3Theme}>
     <JobWindowContext.Provider value={{ open: true, label: null }}><LogFindingsPanel deviceId={DEVICE} /></JobWindowContext.Provider>
   </ThemeProvider>);
+const headline = () => screen.getByTestId("log-findings-headline");
+const notRead = () => screen.getByTestId("log-findings-not-read").textContent;
+/** "What was checked" is closed by default; this opens it and returns its text. */
+const openChecked = () => {
+  fireEvent.click(screen.getByRole("button", { name: /What was checked/ }));
+  return screen.getByTestId("log-what-was-checked").textContent ?? "";
+};
+/** The internal words the screen must not print (amendment 2026-12-23). */
+const OLD_WORDS = /\bP1\b|\bP2\b|\blayers? [AB]\b|window cell|\bstretch|clock position|\banchors?\b|UNSUPPORTED|\bEVALUATED\b/i;
 
 describe("LogFindingsPanel", () => {
   it("shows the trigger case: the CE burst as an ATTENTION finding with its slot token, counts, history label and coverage", async () => {
@@ -76,10 +85,10 @@ describe("LogFindingsPanel", () => {
     expect(screen.getAllByText("45 lines on 2026-11-24, 00:30 to 04:54 (device-local)").length).toBe(2);
     expect(screen.getAllByText("history under 7 days").length).toBe(2);
     expect(screen.getAllByText("ATTENTION").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("log-findings-coverage").textContent).toContain("4 of 4 recorded windows evaluated");
-    // the panel's own chip: worst open finding with its count
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("FINDINGS");
-    expect(screen.getByText("ATTENTION 2")).toBeTruthy();
+    // the headline: the open findings by severity, then what was not read
+    expect(headline().textContent).toBe("2 open findings in the last 7 days: 2 ATTENTION.");
+    expect(headline().getAttribute("data-state")).toBe("FINDINGS");
+    expect(notRead()).toBe("Not read: 1 log source not analysed yet (fwk.elg).");
     // evidence is a pointer, never text
     expect(screen.getByText(/evidence: 1 pointer \(chunk chunk-1, offset 120\)/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/memory read error/);
@@ -90,7 +99,7 @@ describe("LogFindingsPanel", () => {
     stub(findings([finding()]), { ...coverage(2, 2, { NOT_EVALUABLE: 2 }), summary: young });
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
-    expect(screen.getByTestId("log-findings-coverage").textContent).toContain("2 of 2 recorded windows evaluated; learning (history 4 of 7 days)");
+    expect(notRead()).toContain("Still learning what is normal (history 4 of 7 days).");
     expect(screen.getAllByText("history 1 days").length).toBeGreaterThan(0);
   });
 
@@ -98,7 +107,7 @@ describe("LogFindingsPanel", () => {
     stub(findings([finding({ counts: { ...finding().counts, history_days: undefined as never } })]), coverage(2, 2, { NOT_EVALUABLE: 2 }));
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
-    expect(screen.getByTestId("log-findings-coverage").textContent).not.toContain("history");
+    expect(notRead()).not.toContain("history");
     expect(screen.queryByText(/^history \d+ days$/)).toBeNull();
   });
 
@@ -122,7 +131,7 @@ describe("LogFindingsPanel", () => {
     expect(first.textContent).toContain("Worst underlying finding is SUPPRESSED");
     expect(first.textContent).toContain("Findings read (1)");
     expect(first.textContent).toContain("peer: see the finding detail");
-    expect(cards[1].textContent).toContain("Card not evaluated");
+    expect(cards[1].textContent).toContain("Card not checked");
     expect(cards[1].textContent).toContain("not a statement that there is no problem");
     expect(cards[1].getAttribute("data-state")).toBe("NOT_EVALUATED");
     // above the findings table
@@ -173,6 +182,7 @@ describe("LogFindingsPanel", () => {
     ]), coverage(4, 4));
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    openChecked();
     expect(screen.getByTestId("log-findings-kept").textContent).toBe("Kept: findings 180 days, event counts 30 days then daily");
     expect(screen.getByTestId("finding-evidence-expired").textContent).toBe("Evidence expired; the counts above are kept");
     // the stored counts stay on the card, and the finding whose store could not be read says UNKNOWN, never expired
@@ -186,15 +196,23 @@ describe("LogFindingsPanel", () => {
     stub(findings([finding()]), coverage(4, 4));
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    openChecked();
     await waitFor(() => expect(screen.getByTestId("log-findings-kept").textContent).toBe("Kept: findings 365 days, event counts 45 days then daily"));
   });
 
-  it("mounts the device timeline under the coverage block from the two answers already read, and anchors each card by its finding id", async () => {
-    stub(findings([finding()]), { ...coverage(1, 1), boot_anchors: [], boot_anchors_counts: "kern.boot anchors seen in stored evidence", boot_anchors_truncated: false });
+  it("orders the page: headline, findings, timeline, what was checked (closed), message patterns", async () => {
+    stub(findings([finding()]), { ...coverage(1, 1), boot_anchors: [] });
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
-    const timeline = screen.getByTestId("log-findings-timeline");
-    expect(screen.getByTestId("log-findings-coverage").compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const parts = [
+      headline(), screen.getByTestId("log-findings-not-read"), document.getElementById(`log-finding-${"a".repeat(32)}`) as HTMLElement,
+      screen.getByTestId("log-findings-timeline"), screen.getByTestId("log-what-was-checked"), screen.getByTestId("device-templates"),
+    ];
+    for (let i = 1; i < parts.length; i++) {
+      expect(parts[i - 1].compareDocumentPosition(parts[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByRole("button", { name: /What was checked/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("log-checked-table")).toBeNull();
     expect(screen.getAllByTestId("timeline-lane").length).toBe(7);
     expect(document.getElementById(`log-finding-${"a".repeat(32)}`)?.getAttribute("data-finding")).toBe("a".repeat(32));
     const urls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
@@ -202,77 +220,134 @@ describe("LogFindingsPanel", () => {
     expect(urls.filter((u) => u.startsWith("/api/v2/log-findings?")).length).toBe(1);
   });
 
-  it("prints the reason sentence beside each non-evaluated window, the reason code when the server has none, and nothing for an evaluated window", async () => {
-    const win = (job: string, state: string, reason: string, reason_sentence?: string | null) =>
-      ({ source_key: "cp_messages", job_id: job, window_day: "2026-11-24", state, reason, history_days: 30, ...(reason_sentence === undefined ? {} : { reason_sentence }) });
-    const base = coverage(4, 1, { EVALUATED: 1, NOT_COLLECTED: 2, GAP: 1 });
-    stub(findings([]), { ...base, windows: [
-      win("j1", "EVALUATED", "LAYER_A_ONLY", "evaluated; the stored reason says layer A only, with 14 days of history or more"),
-      win("j2", "NOT_COLLECTED", "RUN_STORAGE_REFUSED", "the free-space guard refused to store the run; the cursor did not move, so nothing is lost while the device still holds the bytes"),
-      win("j3", "NOT_COLLECTED", "RUN_SOMETHING_NEW", null),
-      win("j4", "GAP", "GAP_ROTATED_AWAY"),
-    ] });
+  it("lists the findings worst first", async () => {
+    stub(findings([
+      finding({ incident_group: "g1" }),
+      finding({ finding_id: "b".repeat(32), marker_id: "hw.edac.ue", key_token: "", severity: "CRITICAL", incident_group: "g2" }),
+    ]), coverage(4, 4));
     view();
-    const lines = await screen.findAllByTestId("log-findings-unknown-window");
-    expect(lines.map((l) => l.textContent)).toEqual([
-      "cp_messages, 2026-11-24: NOT_COLLECTED, the free-space guard refused to store the run; the cursor did not move, so nothing is lost while the device still holds the bytes",
-      "cp_messages, 2026-11-24: NOT_COLLECTED, reason code RUN_SOMETHING_NEW",
-      "cp_messages, 2026-11-24: GAP",
+    await screen.findByText("hw.edac.ue");
+    const ids = [...document.querySelectorAll("[data-finding][id]")].map((e) => e.getAttribute("data-finding"));
+    expect(ids).toEqual(["b".repeat(32), "a".repeat(32)]);
+    expect(headline().textContent).toBe("2 open findings in the last 7 days: 1 CRITICAL, 1 ATTENTION.");
+  });
+
+  it("says once what each source is, whether it was read and why not, in one table with the server's sentences", async () => {
+    const refused = "the free-space guard refused to store the run; the cursor did not move, so nothing is lost while the device still holds the bytes";
+    const notAnalysed = "this source is not analysed yet";
+    const win = (source: string, job: string, state: string, reason: string, reason_sentence?: string | null, day = "2026-11-24") =>
+      ({ source_key: source, job_id: job, window_day: day, state, reason, history_days: 30, ...(reason_sentence === undefined ? {} : { reason_sentence }),
+        window_start: state === "EVALUATED" ? `${day}T00:00:00` : null, window_end: state === "EVALUATED" ? `${day}T04:54:00` : null });
+    const c: LogCoverageAnswer = {
+      ...envelope, device_id: DEVICE, window_days: 7,
+      summary: summary(6, 1, { EVALUATED: 1, NOT_COLLECTED: 2, GAP: 1, UNSUPPORTED: 2 }),
+      sources: [
+        { source_key: "cp_messages", ...summary(4, 1, { EVALUATED: 1, NOT_COLLECTED: 2, GAP: 1 }) },
+        { source_key: "cp_fwk_elg", ...summary(2, 0, { UNSUPPORTED: 2 }) },
+      ],
+      windows: [
+        win("cp_messages", "j1", "EVALUATED", "LAYER_A_ONLY", "evaluated; the stored reason says layer A only, with 14 days of history or more"),
+        win("cp_messages", "j2", "NOT_COLLECTED", "RUN_STORAGE_REFUSED", refused),
+        win("cp_messages", "j3", "NOT_COLLECTED", "RUN_SOMETHING_NEW", null),
+        win("cp_messages", "j4", "GAP", "GAP_ROTATED_AWAY"),
+        win("cp_fwk_elg", "j5", "UNSUPPORTED", "SOURCE_NOT_ANALYSED_IN_P1", notAnalysed),
+        win("cp_fwk_elg", "j6", "UNSUPPORTED", "SOURCE_NOT_ANALYSED_IN_P1", notAnalysed, "2026-11-23"),
+      ],
+    };
+    stub(findings([]), c);
+    view();
+    await screen.findByTestId("log-findings-headline");
+    openChecked();
+    const rows = [...screen.getByTestId("log-checked-table").querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(2);
+    const cells = (row: Element) => [...row.querySelectorAll("td")].map((td) => td.textContent);
+    expect(cells(rows[0]).slice(0, 5)).toEqual(["messages", "Operating system messages", "Partly read", "1 of 4 read", "2026-11-24 04:54"]);
+    expect([...rows[0].querySelectorAll('[data-testid="log-checked-reason"]')].map((e) => e.textContent)).toEqual([
+      `${refused} (2026-11-24)`, "reason code RUN_SOMETHING_NEW (2026-11-24)", "UNKNOWN: a collection gap overlaps the window (2026-11-24)",
     ]);
-    expect(screen.queryByTestId("log-findings-unknown-windows-more")).toBeNull();
+    expect(cells(rows[1])).toEqual(["fwk.elg", "Firewall kernel instance log", "Not analysed yet", "0 of 2 read", "UNKNOWN", notAnalysed]);
+    // the exact state words stay in the title only
+    expect(rows[0].querySelectorAll("td")[2].getAttribute("title")).toBe("EVALUATED 1, NOT_COLLECTED 2, GAP 1");
+    // the source that is not analysed is named in the table and the sentence above, never per day
+    expect(screen.getByTestId("log-findings-timeline").textContent).not.toContain("fwk");
+    expect(document.body.textContent).not.toMatch(OLD_WORDS);
   });
 
-  it("lists no window lines when every window is evaluated or the answer carries none", async () => {
-    stub(findings([]), coverage(4, 4));
-    view();
-    await screen.findByTestId("log-findings-empty");
-    expect(screen.queryByTestId("log-findings-unknown-windows")).toBeNull();
-  });
-
-  it("never reads a device with unevaluated windows as healthy", async () => {
+  it("never reads a device with unread windows as healthy", async () => {
     stub(findings([]), coverage(3, 2, { EVALUATED: 2, GAP: 1 }));
     view();
-    const empty = await screen.findByTestId("log-findings-empty");
-    expect(empty.textContent).toContain("2 of 3 recorded windows evaluated; 1 UNKNOWN");
-    expect(empty.textContent).toContain("not a statement of health");
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("UNKNOWN");
+    await screen.findByTestId("log-findings-headline");
+    expect(headline().textContent).toBe("No findings in the logs that were read (last 7 days).");
+    expect(headline().getAttribute("data-state")).toBe("UNKNOWN");
+    expect(notRead()).toBe("Not read: 1 log source not analysed yet (fwk.elg); parts of messages.");
+    expect(document.body.textContent).not.toMatch(/\bhealthy\b|all clear/i);
   });
 
-  it("says 'No findings' only when every recorded window was evaluated", async () => {
-    stub(findings([]), coverage(4, 4));
+  it("says a source with no read window was not read at all", async () => {
+    stub(findings([]), { ...coverage(2, 0, { NOT_COLLECTED: 2 }), sources: [{ source_key: "cp_messages", ...summary(2, 0, { NOT_COLLECTED: 2 }) }] });
     view();
-    const empty = await screen.findByTestId("log-findings-empty");
-    expect(empty.textContent).toBe("No findings; 4 of 4 recorded windows evaluated.");
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("NO_FINDINGS");
+    await screen.findByTestId("log-findings-headline");
+    expect(notRead()).toBe("Not read: messages not read at all.");
+    expect(openChecked()).toContain("UNKNOWN: the window was not collected (2 windows)");
   });
 
-  it("is never green when a day has no collection record, even though every recorded window was evaluated", async () => {
+  it("says every recorded log was read only when nothing is left over", async () => {
+    const c = coverage(4, 4);
+    stub(findings([]), { ...c, sources: [c.sources[0]] });
+    view();
+    await screen.findByTestId("log-findings-headline");
+    expect(headline().getAttribute("data-state")).toBe("NO_FINDINGS");
+    expect(notRead()).toBe("All recorded logs of these days were read.");
+  });
+
+  it("claims no result when no source is analysed", async () => {
+    stub(findings([]), { ...coverage(2, 0, { UNSUPPORTED: 2 }), sources: [{ source_key: "cp_fwk_elg", ...summary(2, 0, { UNSUPPORTED: 2 }) }] });
+    view();
+    await screen.findByTestId("log-findings-headline");
+    expect(headline().textContent).toBe("No logs have been checked for this device in the last 7 days, so there is no result.");
+    expect(headline().getAttribute("data-state")).toBe("UNKNOWN");
+    expect(notRead()).toBe("Not read: 1 log source not analysed yet (fwk.elg).");
+  });
+
+  it("claims nothing when no log was recorded at all", async () => {
+    stub(findings([]), { ...coverage(0, 0), sources: [] });
+    view();
+    await screen.findByTestId("log-findings-headline");
+    expect(headline().textContent).toBe("No logs have been checked for this device in the last 7 days, so there is no result.");
+    expect(notRead()).toBe("Not read: no log has been recorded for this device in these days.");
+    expect(screen.getAllByTestId("timeline-lane").map((l) => l.getAttribute("data-status"))).toEqual(Array(7).fill("NO_RECORD"));
+    expect(openChecked()).toContain("No log has been recorded for this device in these days, so nothing was checked.");
+    expect(document.body.textContent).not.toMatch(OLD_WORDS);
+  });
+
+  it("is never green when a day has no collection record, even though every recorded window was read", async () => {
     const silent = coverage(4, 4, { EVALUATED: 4 });
     stub(findings([]), { ...silent, summary: { ...silent.summary, silent_days: 2, silent_day_list: ["2026-11-20", "2026-11-22"], windows_expected: 6 } });
     view();
-    const empty = await screen.findByTestId("log-findings-empty");
-    expect(empty.textContent).toContain("4 of 6 windows evaluated, 2 day(s) with no collection record");
-    expect(empty.textContent).toContain("not a statement of health");
-    expect(empty.textContent).not.toMatch(/^No findings; /);
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("UNKNOWN");
+    await screen.findByTestId("log-findings-headline");
+    expect(headline().getAttribute("data-state")).toBe("UNKNOWN");
+    expect(notRead()).toContain("2 days with no collection record");
+    openChecked();
     expect(screen.getByTestId("log-findings-silent-days").textContent).toContain("2026-11-20, 2026-11-22");
   });
 
-  it("keeps the green no-findings state for a device with silent_days 0 and for an answer that does not carry the key", async () => {
+  it("keeps the no-findings state for a device with silent_days 0 and for an answer that does not carry the key", async () => {
     const zero = coverage(4, 4, { EVALUATED: 4 });
     stub(findings([]), { ...zero, summary: { ...zero.summary, silent_days: 0, silent_day_list: [], windows_expected: 4 } });
     view();
-    const empty = await screen.findByTestId("log-findings-empty");
-    expect(empty.textContent).toBe("No findings; 4 of 4 recorded windows evaluated.");
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("NO_FINDINGS");
+    await screen.findByTestId("log-findings-headline");
+    expect(headline().getAttribute("data-state")).toBe("NO_FINDINGS");
+    expect(notRead()).not.toContain("collection record");
+    openChecked();
     expect(screen.queryByTestId("log-findings-silent-days")).toBeNull();
   });
 
   it("explains a switched-off engine instead of showing it as healthy", async () => {
     stub(findings([], { enabled: false }), coverage(0, 0));
     view();
-    await screen.findByText("Log detection is switched off");
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("UNKNOWN");
+    await screen.findByTestId("log-findings-headline");
+    expect(headline().textContent).toContain("Log detection is switched off");
+    expect(headline().getAttribute("data-state")).toBe("UNKNOWN");
   });
 
   it("shows the shadow banner while the shadow period runs", async () => {
@@ -286,7 +361,7 @@ describe("LogFindingsPanel", () => {
     stub(503, coverage(4, 4));
     view();
     await screen.findByText("Log findings: UNKNOWN");
-    expect(screen.queryByTestId("log-findings-empty")).toBeNull();
+    expect(screen.queryByTestId("log-findings-headline")).toBeNull();
   });
 
   it("acknowledges an open finding through the server and shows the server's refusal when it says no", async () => {
@@ -451,7 +526,7 @@ describe("LogFindingsPanel", () => {
     stub(findings([spikeAndRare, silenceFinding], { phase: "P2", layers: ["A", "B"], p2_enabled: true }), coverage(4, 4));
     view();
 
-    await screen.findByText(/layers A & B: severity markers, template catalog, rarity and rate/);
+    await screen.findByText("FLEET_RARE");
     expect(screen.getByText("FLEET_RARE")).toBeTruthy();
     expect(screen.getByText("RATE_SPIKE")).toBeTruthy();
     expect(screen.getByText("NEW_ON_DEVICE")).toBeTruthy();
@@ -476,6 +551,7 @@ describe("LogFindingsPanel", () => {
     expect(scores[0]).toContain("score 58.5 (100 x S x R x C · S 0.8 · R 0.7312 · C 1; ordering only, severity by rule)");
     expect(scores[1]).toContain("score 3.6 (100 x S x R x C · S 0.3 · R 0.12 · C 1; ordering only, severity by rule)");
 
+    expect(openChecked()).toContain("unusual message patterns");
     // Vocabulary placeholders only: no raw IP, serial or unmasked hostname appears.
     expect(document.body.textContent).not.toMatch(/\b10\.\d+\.\d+\.\d+\b/);
   });
@@ -760,28 +836,30 @@ describe("InventoryScreen Devices-list LogFindingChip", () => {
     expect(screen.getAllByText("UNKNOWN").length).toBe(2);
   });
 
-  it("splits the coverage into analysed sources and UNSUPPORTED sources and says why layer B is off", async () => {
+  it("says in plain words why the unusual-message check is off", async () => {
     const p2_status = { p1_enabled: true, p2_enabled: false, frozen_catalog_version: null, template_count: 0, analysed_sources: ["cp_messages", "pan_system"], p2_reason: "NO_FROZEN_CATALOG" };
-    const c = { ...coverage(4, 4), p2_status };
-    stub(findings([], { p2_status }), c);
+    stub(findings([], { p2_status }), { ...coverage(4, 4), p2_status });
     view();
-    expect(await screen.findByTestId("log-findings-analysed-coverage")).toHaveTextContent(
-      "Analysed sources (cp_messages, pan_system): 4/4 evaluated · 1 other source not analysed in P1 (1 UNSUPPORTED)");
-    expect(screen.getByTestId("log-findings-layer-b-status")).toHaveTextContent(
-      "Layer B (template anomaly): OFF (no frozen template catalog); sources outside layer A (e.g. .elg) stay UNSUPPORTED");
-    expect(screen.getByTestId("log-findings-coverage")).toHaveTextContent("Coverage: 4 of 4 recorded windows evaluated");
+    await screen.findByTestId("log-findings-headline");
+    openChecked();
+    expect(screen.getByTestId("log-findings-pattern-check").textContent).toBe(
+      "Unusual-message check: off (no approved message catalog yet); other logs (for example .elg files) stay not analysed until it is on");
+    expect(document.body.textContent).not.toMatch(OLD_WORDS);
   });
 
-  it("shows layer B ACTIVE with its frozen catalog, and says nothing about layer B for a server without the block", async () => {
+  it("shows the unusual-message check on with its catalog, and says nothing about it for a server without the block", async () => {
     const p2_status = { p1_enabled: true, p2_enabled: true, frozen_catalog_version: "cat-7", template_count: 42, analysed_sources: ["cp_messages", "pan_system"], p2_reason: "ACTIVE" };
     stub(findings([], { p2_status }), coverage(4, 4));
     const first = view();
-    expect(await screen.findByTestId("log-findings-layer-b-status")).toHaveTextContent("Layer B (template anomaly): ACTIVE · catalog cat-7 · 42 templates");
+    await screen.findByTestId("log-findings-headline");
+    openChecked();
+    expect(screen.getByTestId("log-findings-pattern-check").textContent).toBe("Unusual-message check: on · catalog cat-7 · 42 message patterns");
     first.unmount();
     stub(findings([]), coverage(4, 4));
     view();
-    await screen.findByTestId("log-findings-analysed-coverage");
-    expect(screen.queryByTestId("log-findings-layer-b-status")).toBeNull();
+    await screen.findByTestId("log-findings-headline");
+    openChecked();
+    expect(screen.queryByTestId("log-findings-pattern-check")).toBeNull();
   });
 });
 
@@ -936,19 +1014,19 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     window_day: "2026-11-10", updated_at: "2026-11-11T08:00:00Z", ...over,
   });
 
-  it("keeps the default selection on today's one request: no second read, and the caption says the chip reads 7 days", async () => {
+  it("keeps the default selection on today's one request: no second read, and the caption says the rest reads 7 days", async () => {
     const urls = stubLists(findings([finding()]), findings([]));
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
     expect(urls).toEqual([`/api/v2/log-findings?device_id=${DEVICE}&days=7`]);
-    expect(screen.getByTestId("log-list-caption").textContent).toContain("always read the last 7 days");
+    expect(screen.getByTestId("log-list-caption").textContent).toContain("always shows the last 7 days");
     pick("log-list-days", "30");
     pick("log-list-days", "7");
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
     expect(urls.filter((u) => !u.endsWith("&days=7")).length).toBe(1);
   });
 
-  it("reads one second answer for 30 days + CRITICAL + ACKNOWLEDGED with exactly those query values, and the chip and the timeline stay on the 7-day answer", async () => {
+  it("reads one second answer for 30 days + CRITICAL + ACKNOWLEDGED with exactly those query values, and the headline and the timeline stay on the 7-day answer", async () => {
     const urls = stubLists(findings([finding()]), findings([older()], { days: 30 }));
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
@@ -961,13 +1039,11 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     expect(urls[urls.length - 1]).toBe(`/api/v2/log-findings?device_id=${DEVICE}&days=30&severity=CRITICAL&state=ACKNOWLEDGED`);
     expect(document.getElementById(`log-finding-${"d".repeat(32)}`)).not.toBeNull();
     expect(document.getElementById(`log-finding-${"a".repeat(32)}`)).toBeNull();
-    // the chip is still the 7-day answer: one open ATTENTION finding
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("FINDINGS");
-    expect(screen.getByText("ATTENTION 1")).toBeTruthy();
-    expect(screen.getByTestId("log-findings-coverage")).toBeTruthy();
+    // the headline is still the 7-day answer: one open ATTENTION finding
+    expect(headline().textContent).toBe("1 open finding in the last 7 days: 1 ATTENTION.");
   });
 
-  it("shows 'Reading log findings…' while the list loads and the UNKNOWN sentence when it fails, keeping the chip", async () => {
+  it("shows 'Reading log findings…' while the list loads and the UNKNOWN sentence when it fails, keeping the headline", async () => {
     stubLists(findings([finding()]), 500);
     view();
     await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
@@ -977,7 +1053,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     expect(unknown.textContent).toMatch(/^Log findings list: UNKNOWN \(.+\)$/);
     expect(screen.queryByTestId("log-findings-list-empty")).toBeNull();
     expect(screen.queryByTestId("log-findings-list-export")).toBeNull();
-    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("FINDINGS");
+    expect(headline().getAttribute("data-state")).toBe("FINDINGS");
   });
 
   it("says what an empty successful list counted: the window and the filters", async () => {
@@ -1027,6 +1103,14 @@ describe("Log findings list: window, severity and review-state selector and CSV 
     expect(overflow.getAttribute("data-critical")).toBe("true");
   });
 
+  it("announces left-out CRITICAL findings under the headline and never says 'No findings' for a cut list", async () => {
+    stubLists(findings([finding({ review_state: "ACKNOWLEDGED" })], { truncated: true, overflow_total: 2, overflow_by_severity: { CRITICAL: 2 } }), findings([]));
+    view();
+    const notListed = await screen.findByTestId("log-findings-headline-overflow");
+    expect(notListed.textContent).toBe("Not listed: +2 more CRITICAL. CRITICAL findings are among them.");
+    expect(headline().textContent).toBe("No open finding is among those listed, but the list was cut short.");
+  });
+
   it("says the left-out count is UNKNOWN when the server could not read it", async () => {
     stubLists(findings([finding()]), findings([older()], { days: 180, truncated: true, overflow_total: null, overflow_by_severity: null }));
     view();
@@ -1073,7 +1157,7 @@ describe("Log findings list: window, severity and review-state selector and CSV 
   it("offers no CSV for a readable but empty default list", async () => {
     stubLists(findings([]), findings([]));
     view();
-    await screen.findByTestId("log-findings-empty");
+    await screen.findByTestId("log-findings-headline");
     expect(screen.queryByTestId("log-findings-list-export")).toBeNull();
   });
 });

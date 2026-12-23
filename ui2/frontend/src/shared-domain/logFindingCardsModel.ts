@@ -50,7 +50,7 @@ export function cardTone(card: LogScenarioCard): Tone {
 }
 
 export function cardStateWord(card: LogScenarioCard): string {
-  return card.state === "RAISED" ? (card.severity ?? "UNKNOWN") : "NOT EVALUATED";
+  return card.state === "RAISED" ? (card.severity ?? "UNKNOWN") : "NOT CHECKED";
 }
 
 export function isCapped(card: LogScenarioCard): boolean {
@@ -93,7 +93,7 @@ export function provenanceLine(card: LogScenarioCard): string {
 export function notEvaluatedLine(card: LogScenarioCard): string | null {
   if (card.state !== "NOT_EVALUATED") return null;
   const word = (card.reason ?? "").replace(/^COVERAGE_/, "") || "UNKNOWN";
-  return `Card not evaluated: ${REASON_WORDS[word] ?? word} (${word}). This is not a statement that there is no problem.`;
+  return `Card not checked: ${REASON_WORDS[word] ?? `reason code ${word}`}. This is not a statement that there is no problem.`;
 }
 
 /** What the figures of the card count. */
