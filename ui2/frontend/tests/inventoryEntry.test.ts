@@ -7,6 +7,8 @@ describe("inventoryEntryOf", () => {
     expect(inventoryEntryOf("/m/inventory/devices")).toBe("devices");
     expect(inventoryEntryOf("/m/inventory/devices/dev-1")).toBe("devices");
     expect(inventoryEntryOf("/m/inventory/lifecycle/")).toBe("lifecycle");
+    expect(inventoryEntryOf("/m/inventory/labels", "?section=groups")).toBe("labels");
+    expect(inventoryEntryOf("/", "?screen=inventory&view=labels")).toBe("labels");
     expect(inventoryEntryOf("/m/inventory/compliance", "?view=lifecycle")).toBe("compliance");
   });
   it("keeps the legacy addresses valid", () => {

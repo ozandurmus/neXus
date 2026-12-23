@@ -32,5 +32,12 @@ export const INVENTORY_MANIFEST: ModuleManifest = {
       legacyHref: "?screen=compliance",
       screen: "compliance",
     },
+    {
+      id: "labels",
+      label: "Labels",
+      canonicalPath: "/m/inventory/labels",
+      legacyHref: "?screen=inventory&view=labels",
+      screen: "inventory",
+    },
   ],
 };

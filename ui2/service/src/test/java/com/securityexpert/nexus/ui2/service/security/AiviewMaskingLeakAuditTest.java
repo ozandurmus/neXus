@@ -78,6 +78,10 @@ class AiviewMaskingLeakAuditTest {
             // through the GET /devices record masking in TargetSummaryController, no address/serial/model fields; the
             // advice refuses an unmasked body
             "TargetSummaryResponse",
+            // Firewall and policy labels (reviewed 2026-12-23): device, cluster and policy names are the pseudonyms of the
+            // other screens, operator-typed group and label names are replaced by opaque ones, no name part is in the
+            // answer (LabelService); the advice refuses an unmasked body
+            "LabelResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 

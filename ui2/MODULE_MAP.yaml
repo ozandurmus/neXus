@@ -228,6 +228,7 @@ paths:
   #   eventtrigger     platform (service)    platform section (event intake: service only)
   #   schedule         platform (service)    platform section (scheduled job families: service only; the scheduler module is separate)
   #   advisory         platform (service)    platform section (advisory store: service only)
+  #   label            platform (service)    platform section (firewall and policy labels: service only)
   #   policy           policy                policy section
   #   zonematrix       policy                policy section
   #   changes          policy                policy section
@@ -261,7 +262,7 @@ paths:
   #   persistence-failover       failover
   #   persistence-diagnostics    diagnostic, supportbundle, snmp, logdetect, staticroute, pathvalidation, rouledger
   #   persistence-script         script
-  #   persistence-platform       eventtrigger, schedule, advisory (the service only)
+  #   persistence-platform       eventtrigger, schedule, advisory, label (the service only)
   # Stayed in the core: the root classes and the nine shared packages below, the tiny tools packages (packetanalysis 1 class,
   # sanitizer 1, report 3) and the contract classes other shared modules read, which keep their package names: discovery
   # (DiscoveryRunRepository, DiscoveryRun, DiscoveryRunState, DiscoveryCandidateRecord: job-engine;
@@ -312,6 +313,8 @@ paths:
   - {gradle: persistence-platform, package: persistence/eventtrigger/, module: platform-shared, shared: false, deploy_targets: [service]}
   - {gradle: persistence-platform, package: persistence/schedule/, module: platform-shared, shared: false, deploy_targets: [service]}
   - {gradle: persistence-platform, package: persistence/advisory/, module: platform-shared, shared: false, deploy_targets: [service]}
+  # Firewall and policy labels (V420): the service only.
+  - {gradle: persistence-platform, package: persistence/label/, module: platform-shared, shared: false, deploy_targets: [service]}
   - {prefix: ui2/frontend/src/, module: platform-shared, shared: false}
   - {prefix: ui2/frontend/tests/, module: platform-shared, shared: false}
   - {prefix: ui2/frontend/e2e/, module: platform-shared, shared: false}

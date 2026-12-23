@@ -1060,6 +1060,10 @@ class AuditRedactionPolicyTest {
             "pan_policy_object_inventory.scope_name", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
+            // V420 firewall and policy labels: operator free text, name parts and the actor.
+            "estate_label_group.name", 2, "estate_label_group.updated_by", 2,
+            "estate_label.name", 2, "estate_label.name_parts", 2, "estate_label.updated_by", 2,
+            "estate_label_assignment.matched_part", 2, "estate_label_assignment.updated_by", 2,
             "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,
             // V330: the direct syslog receiver's listener setting and enrolled sources (address, label, reason and actor are redacted).
             "event_intake_listener_setting.reason", 2, "event_intake_listener_setting.updated_by", 2,

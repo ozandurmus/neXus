@@ -1,0 +1,347 @@
+package com.securityexpert.nexus.ui2.service.label;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.securityexpert.nexus.ui2.persistence.label.LabelRepository;
+import com.securityexpert.nexus.ui2.service.label.LabelTargets.DeviceTarget;
+import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTarget;
+import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTargets;
+import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+
+/** Suggestions, decisions, removal and the masked answers. Every name and address here is made up. */
+class LabelServiceTest {
+
+    private static final String ACTOR = "fp-admin";
+    private static final byte[] KEY = "synthetic-label-service-test-key".getBytes(StandardCharsets.UTF_8);
+
+    private final Store store = new Store();
+    private final List<DeviceTarget> devices = new ArrayList<>();
+    private final List<PolicyTarget> policies = new ArrayList<>();
+    private boolean policiesComplete = true;
+    private LabelService service;
+
+    @BeforeEach
+    void setUp() {
+        store.group("purpose", "Purpose", "PURPOSE");
+        store.group("environment", "Environment", "ENVIRONMENT");
+        store.label("app", "purpose", "App", "APP", "app", "apps");
+        store.label("dmz", "purpose", "DMZ", "DMZ", "dmz");
+        store.label("prod", "environment", "Production", "PRODUCTION", "prod", "prd");
+        store.label("test", "environment", "Test/ODM", "TEST_ODM", "test", "tst");
+        LabelTargets targets = new LabelTargets() {
+            @Override
+            public List<DeviceTarget> devices() {
+                return List.copyOf(devices);
+            }
+
+            @Override
+            public PolicyTargets policies() {
+                return new PolicyTargets(policies, policiesComplete);
+            }
+        };
+        service = new LabelService(store, targets, new TopologyNamePseudonymizer(KEY), new SubnetPreservingIpMasker(KEY));
+    }
+
+    private void firewall(String id, String hostname, String cluster) {
+        devices.add(new DeviceTarget(id, hostname, null, cluster, "checkpoint", "gateway", "192.0.2.10"));
+    }
+
+    private void policy(String id, String name, String... deviceIds) {
+        policies.add(new PolicyTarget(id, "src-" + id, name, "container-zulu", "checkpoint", List.of(deviceIds)));
+    }
+
+    /** Live rows as "target label state". */
+    private Set<String> rows() {
+        return store.assignments().stream().map(a -> a.targetId() + " " + a.labelId() + " " + a.state())
+                .collect(Collectors.toSet());
+    }
+
+    private void approve(String kind, String targetId, String labelId) {
+        service.decide(ACTOR, List.of(new LabelService.DecisionInput(kind, targetId, labelId, "APPROVE")));
+    }
+
+    private void reject(String kind, String targetId, String labelId) {
+        service.decide(ACTOR, List.of(new LabelService.DecisionInput(kind, targetId, labelId, "REJECT")));
+    }
+
+    @Test
+    void clusterMembersShareTheSuggestionOfTheCluster() {
+        firewall("d1", "tango-app-01", "tango-cluster");
+        firewall("d2", "tango-02", "tango-cluster");
+        firewall("d3", "bravo-03", "CLS-DMZ-01");
+        devices.add(new DeviceTarget("m1", "romeo-app", null, null, "checkpoint", "management", "192.0.2.11"));
+
+        service.suggest(ACTOR);
+
+        assertEquals(Set.of("d1 app SUGGESTED", "d2 app SUGGESTED", "d3 dmz SUGGESTED"), rows());
+        assertTrue(store.assignments().stream().filter(a -> a.targetId().equals("d3"))
+                .allMatch(a -> a.reasonKind().equals("CLUSTER_NAME") && a.matchedPart().equals("dmz")));
+    }
+
+    @Test
+    void aNameSayingProductionAndTestGivesNeither() {
+        firewall("d1", "tango-prd-test-01", null);
+        service.suggest(ACTOR);
+        assertEquals(Set.of(), rows());
+    }
+
+    @Test
+    void aRejectedSuggestionDoesNotComeBack() {
+        firewall("d1", "tango-app-01", null);
+        service.suggest(ACTOR);
+        reject("DEVICE", "d1", "app");
+
+        Map<String, Object> again = service.suggest(ACTOR);
+
+        assertEquals(0, again.get("added"));
+        assertEquals(Set.of("d1 app REJECTED"), rows());
+        assertEquals(Map.of(), service.approved(false).get("devices"));
+    }
+
+    @Test
+    void aSuggestionTheNameNoLongerGivesIsWithdrawnButADecisionStays() {
+        firewall("d1", "tango-app-01", null);
+        firewall("d2", "tango-dmz-02", null);
+        service.suggest(ACTOR);
+        approve("DEVICE", "d2", "dmz");
+        devices.clear();
+        firewall("d1", "tango-01", null);
+        firewall("d2", "tango-02", null);
+
+        service.suggest(ACTOR);
+
+        assertEquals(Set.of("d2 dmz APPROVED"), rows());
+    }
+
+    @Test
+    void onlyApprovedLabelsFilterAndAPolicyIsSuggestedItsFirewallsApprovedLabels() {
+        firewall("d1", "tango-app-01", null);
+        policy("p1", "romeo-policy", "d1");
+        service.suggest(ACTOR);
+        assertEquals(Set.of("d1 app SUGGESTED"), rows());
+        assertEquals(Map.of(), service.approved(false).get("devices"));
+
+        approve("DEVICE", "d1", "app");
+
+        assertEquals(Set.of("d1 app APPROVED", "p1 app SUGGESTED"), rows());
+        assertEquals(Map.of("d1", List.of("app")), service.approved(false).get("devices"));
+        assertEquals(Map.of(), service.approved(false).get("policies"));
+        assertTrue(store.assignments().stream().filter(a -> a.targetId().equals("p1"))
+                .allMatch(a -> a.reasonKind().equals("INSTALLED_FIREWALL") && a.matchedPart() == null));
+    }
+
+    @Test
+    void anUnreadablePolicyListWithdrawsNoPolicySuggestion() {
+        policy("p1", "romeo-dmz");
+        service.suggest(ACTOR);
+        policies.clear();
+        policiesComplete = false;
+
+        service.suggest(ACTOR);
+
+        assertEquals(Set.of("p1 dmz SUGGESTED"), rows());
+    }
+
+    @Test
+    void aDecisionOnAnUnknownTargetOrLabelChangesNothing() {
+        firewall("d1", "tango-01", null);
+        LabelService.Refusal unknownTarget = assertThrows(LabelService.Refusal.class, () -> service.decide(ACTOR, List.of(
+                new LabelService.DecisionInput("DEVICE", "d1", "app", "APPROVE"),
+                new LabelService.DecisionInput("DEVICE", "gone", "app", "APPROVE"))));
+        assertEquals(404, unknownTarget.status());
+        LabelService.Refusal unknownLabel = assertThrows(LabelService.Refusal.class, () -> approve("DEVICE", "d1", "nothing"));
+        assertEquals("LABEL_NOT_ACTIVE", unknownLabel.body().get("error"));
+        assertEquals(Set.of(), rows());
+    }
+
+    @Test
+    void removingAUsedLabelSaysHowManyCarryItAndRetiresOnlyWhenConfirmed() {
+        firewall("d1", "tango-01", null);
+        policy("p1", "romeo");
+        approve("DEVICE", "d1", "app");
+        approve("POLICY", "p1", "app");
+
+        LabelService.Refusal inUse = assertThrows(LabelService.Refusal.class, () -> service.retireLabel(ACTOR, "app", false));
+
+        assertEquals(409, inUse.status());
+        assertEquals("IN_USE", inUse.body().get("error"));
+        assertEquals(1, inUse.body().get("devices"));
+        assertEquals(1, inUse.body().get("policies"));
+        assertTrue(store.retired.isEmpty());
+
+        service.retireLabel(ACTOR, "app", true);
+        assertEquals(Set.of("app"), store.retired);
+    }
+
+    @Test
+    void namePartsAreLettersSeparatedByCommasOrSpaces() {
+        assertEquals(List.of("web", "front"), LabelService.checkParts("Web, front web"));
+        assertEquals(List.of(), LabelService.checkParts(null));
+        assertThrows(LabelService.Refusal.class, () -> LabelService.checkParts("a"));
+        assertThrows(LabelService.Refusal.class, () -> LabelService.checkParts("web-01"));
+    }
+
+    @Test
+    void unlabelledFirewallsComeFirstAndAListTheCallerMayNotReadIsAbsent() {
+        firewall("d1", "alpha-01", null);
+        firewall("d2", "bravo-inter-02", null);
+        approve("DEVICE", "d1", "app");
+
+        Map<String, Object> body = service.targets(true, false, false);
+
+        assertEquals(List.of("d2", "d1"), list(body, "devices").stream().map(row -> row.get("id")).toList());
+        assertEquals(List.of("inter"), list(body, "devices").get(0).get("ambiguousParts"));
+        assertEquals(false, body.get("policiesReadable"));
+        assertFalse(body.containsKey("policies"));
+    }
+
+    @Test
+    void theMaskedAnswerCarriesNoRealNameAndNoNamePart() {
+        store.label("secret", "purpose", "Kestrelbank", null, "kestrel");
+        firewall("d1", "kestrel-app-inter-01", "kestrel-cluster");
+        policy("p1", "kestrel-dmz-policy", "d1");
+        service.suggest(ACTOR);
+
+        String targets = service.targets(true, true, true).toString();
+        Map<String, Object> catalog = service.catalog(true, true);
+
+        for (String text : List.of(targets, catalog.toString(), service.approved(true).toString())) {
+            assertFalse(text.toLowerCase().contains("kestrel"), "no real name, operator label or name part: " + text);
+            assertFalse(text.contains("matchedPart"));
+            assertFalse(text.contains("ambiguousParts"));
+            assertFalse(text.contains("nameParts"));
+        }
+        assertTrue(catalog.toString().contains("Production"), "an unchanged seeded name is shown");
+        assertEquals(false, catalog.get("canManage"));
+        String open = service.targets(true, true, false).toString();
+        assertTrue(open.contains("kestrel-app-inter-01"));
+        assertTrue(open.contains("matchedPart"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> list(Map<String, Object> body, String key) {
+        return (List<Map<String, Object>>) body.get(key);
+    }
+
+    /** The repository's contract in memory: a decided pair is never overwritten by a suggestion. */
+    private static final class Store implements LabelRepository {
+
+        final Set<String> retired = new java.util.HashSet<>();
+        private final List<Group> groups = new ArrayList<>();
+        private final List<Label> labels = new ArrayList<>();
+        private final List<Assignment> assignments = new ArrayList<>();
+        private int next;
+
+        void group(String id, String name, String seedKey) {
+            groups.add(new Group(id, name, groups.size() + 1, seedKey, false));
+        }
+
+        void label(String id, String groupId, String name, String seedKey, String... parts) {
+            labels.add(new Label(id, groupId, name, labels.size() + 1, seedKey, List.of(parts), false));
+        }
+
+        @Override
+        public List<Group> groups() {
+            return List.copyOf(groups);
+        }
+
+        @Override
+        public List<Label> labels() {
+            return labels.stream().map(l -> retired.contains(l.id())
+                    ? new Label(l.id(), l.groupId(), l.name(), l.position(), l.seedKey(), l.nameParts(), true) : l).toList();
+        }
+
+        @Override
+        public List<Assignment> assignments() {
+            return assignments.stream().filter(a -> !retired.contains(a.labelId())).toList();
+        }
+
+        @Override
+        public void decide(String actor, List<Decision> decisions) {
+            for (Decision d : decisions) {
+                assignments.removeIf(a -> a.labelId().equals(d.labelId()) && a.targetId().equals(d.targetId())
+                        && a.targetKind().equals(d.targetKind()));
+                assignments.add(new Assignment("a" + next++, d.labelId(), d.targetKind(), d.targetId(), d.state(), OPERATOR,
+                        null, null));
+            }
+        }
+
+        @Override
+        public void reconcile(String actor, List<Suggestion> added, List<String> staleAssignmentIds) {
+            assignments.removeIf(a -> staleAssignmentIds.contains(a.id()) && a.state().equals(SUGGESTED));
+            for (Suggestion s : added) {
+                boolean known = assignments.stream().anyMatch(a -> a.labelId().equals(s.labelId())
+                        && a.targetId().equals(s.targetId()) && a.targetKind().equals(s.targetKind()));
+                if (!known) {
+                    assignments.add(new Assignment("a" + next++, s.labelId(), s.targetKind(), s.targetId(), SUGGESTED,
+                            NAME_SUGGESTION, s.reasonKind(), s.matchedPart()));
+                }
+            }
+        }
+
+        @Override
+        public boolean retireLabel(String actor, String labelId) {
+            return retired.add(labelId);
+        }
+
+        @Override
+        public String createGroup(String actor, String name) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean renameGroup(String actor, String groupId, String name) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean retireGroup(String actor, String groupId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean restoreGroup(String actor, String groupId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void reorderGroups(String actor, List<String> groupIds) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<String> createLabel(String actor, String groupId, String name, List<String> nameParts) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean updateLabel(String actor, String labelId, String name, List<String> nameParts) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean restoreLabel(String actor, String labelId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void reorderLabels(String actor, String groupId, List<String> labelIds) {
+            throw new UnsupportedOperationException();
+        }
+    }
+}

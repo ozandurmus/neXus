@@ -98,14 +98,16 @@ describe("InventoryScreen device selection and panels", () => {
       await screen.findByRole("tablist", { name: "Device detail" });
       // A Cisco ASA fleet also reads the saved-vs-running relations (V253); Check Point and Palo Alto fleets read log-finding chips.
       const hasLogChips = vendor === "check_point" || vendor === "palo_alto";
-      const expectedCalls = 9 + (vendor === "cisco_asa" ? 1 : 0) + (hasLogChips ? 1 : 0);
+      const expectedCalls = 10 + (vendor === "cisco_asa" ? 1 : 0) + (hasLogChips ? 1 : 0);
       await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(expectedCalls));
       // The lifecycle is a cell of the Platform identity grid (the header's collapsible panel), so the header no longer reads it on its own; the
       // header's "Config read" age asks the small configuration summary route (F-9), and the state row (roadmap 2.1)
-      // reads the backups and, for an assessed vendor, the device's compliance. No cluster inventory, no readiness.
+      // reads the backups and, for an assessed vendor, the device's compliance. The approved labels are read once for the list
+      // and the detail together. No cluster inventory, no readiness.
       expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
         ...(vendor === "cisco_asa" ? ["/api/v2/backups/deviations"] : []),
         ...(hasLogChips ? ["/api/v2/log-findings/chips"] : []),
+        "/api/v2/labels/assignments",
         "/api/v2/overview", "/api/v2/ssh-trust?device_id=dev-1", "/devices", "/devices/dev-1", "/devices/dev-1/backups", "/devices/dev-1/compliance",
         "/devices/dev-1/configuration", "/devices/dev-1/https-certificate", "/devices/dev-1/inventory",
       ].sort());

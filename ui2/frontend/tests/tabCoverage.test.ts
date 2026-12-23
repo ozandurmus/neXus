@@ -4,7 +4,7 @@ import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../
 import { NAV_LEAVES } from "../src/app-shell/navModel";
 import { SCREEN_IDS } from "../src/contracts/screens";
 
-const sources = import.meta.glob(["../src/product-modules/**/*.tsx", "../src/app-shell/{Home,reports,admin}/**/*.tsx"], { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
+const sources = import.meta.glob(["../src/product-modules/**/*.tsx", "../src/app-shell/{Home,reports,admin}/**/*.tsx", "../src/shared-domain/LabelsPage.tsx"], { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
 function labels(expression: ts.Node): string[] {
   if (ts.isStringLiteral(expression)) return [expression.text];
   if (ts.isConditionalExpression(expression)) return [...labels(expression.whenTrue), ...labels(expression.whenFalse)];

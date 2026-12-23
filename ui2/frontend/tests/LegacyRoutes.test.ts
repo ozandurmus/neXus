@@ -210,6 +210,7 @@ describe("legacy route rewrites", () => {
     ["?screen=configuration&device_id=dev-1", "/m/inventory/devices?device_id=dev-1&tab=configuration", "inventory", "inventory", "devices", "devices"],
     ["?screen=inventory&view=lifecycle", "/m/inventory/lifecycle", "inventory", "inventory", "lifecycle", "lifecycle"],
     ["?screen=inventory&view=lifecycle&lifecycle_device=dev-1", "/m/inventory/lifecycle?lifecycle_device=dev-1", "inventory", "inventory", "lifecycle", "lifecycle"],
+    ["?screen=inventory&view=labels", "/m/inventory/labels", "inventory", "inventory", "labels", "labels"],
     ["?screen=compliance", "/m/inventory/compliance", "compliance", "inventory", "compliance", "compliance"],
     ["/compliance", "/m/inventory/compliance", "compliance", "inventory", "compliance", "compliance"],
     // Policy Manager

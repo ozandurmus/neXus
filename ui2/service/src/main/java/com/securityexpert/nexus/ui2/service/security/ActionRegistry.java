@@ -50,6 +50,10 @@ public final class ActionRegistry {
      */
     public static final String TARGET_SUMMARY_READ = "target_summary_read";
     public static final String POLICY_OFFLINE_WRITE = "policy_offline_write";
+    /** Firewall and policy labels (PO 2026-12-23): groups, labels, suggestions and approved assignments; aiview masked. */
+    public static final String LABEL_READ = "label_read";
+    /** Every label write (groups, labels, suggestions, approvals); security_admin, never aiview. */
+    public static final String LABEL_WRITE = "label_write";
     /** Policy schedules: writes the expiring horizon ({@code PUT /api/v2/policy/schedule-settings}); security_admin, never aiview. The read is {@link #POLICY_READ}. */
     public static final String POLICY_SCHEDULE_SETTINGS_WRITE = "policy_schedule_settings_write";
     /** Home attention thresholds: writes backup too old / license soon / change look-back ({@code PUT /api/v2/overview/attention-settings}); security_admin, never aiview. The read is {@link #SYSTEM_STATUS_READ}. */
@@ -545,6 +549,11 @@ public final class ActionRegistry {
         // Option P1 (contract section 4.4): role:policy_engineer takes every policy grant role:onboarding_admin held.
         register(explicit(POLICY_OFFLINE_WRITE, POLICY_OFFLINE_WRITE_ROLES));
         register(new ActionDescriptor(POLICY_SCHEDULE_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        // Whoever reads devices or policies reads their labels.
+        var labelReaders = new java.util.HashSet<>(INVENTORY_READ_ROLES);
+        labelReaders.addAll(POLICY_READ_ROLES);
+        register(explicit(LABEL_READ, labelReaders));
+        register(new ActionDescriptor(LABEL_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(OVERVIEW_ATTENTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LIFECYCLE_CATALOG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ZONE_MATRIX_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),

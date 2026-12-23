@@ -143,6 +143,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return targets.body();
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.label.LabelResponse labels) {
+            // Labels project themselves (LabelService: the same device, cluster and policy pseudonyms as the other screens,
+            // operator-typed label names replaced, no name part); masking them again would change the pseudonyms.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!labels.masked()) throw new IllegalStateException("label projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return labels.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.changes.ChangeFeedResponse changes) {
             // The change feed masks itself (pseudonyms, USR- tokens, log masking rules); masking a pseudonym again
             // would give a different pseudonym, so the body passes through -- and an unmasked body never reaches aiview.
