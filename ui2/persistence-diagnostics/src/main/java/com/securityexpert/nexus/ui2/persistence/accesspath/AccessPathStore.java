@@ -1,0 +1,110 @@
+package com.securityexpert.nexus.ui2.persistence.accesspath;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * The store of the access path report (V422): the Tufin connection row, saved queries, their runs and results. The list values
+ * of a rule row and the detail of a pair are JSON texts the caller wrote; this store does not read them.
+ */
+public interface AccessPathStore {
+
+    int KEPT_RUNS_PER_QUERY = 20;
+
+    record Settings(String host, int port, boolean enabled, String credentialReferenceId, Instant updatedAt) {
+        /** Never prints the endpoint. */
+        @Override public String toString() {
+            return "Settings[enabled=" + enabled + "]";
+        }
+    }
+
+    record Query(String queryId, String name, List<String> sources, List<String> destinations, String service, Instant updatedAt,
+            Instant retiredAt) {
+    }
+
+    /** {@code pairsDone} counts every answered pair, failed ones included; {@code pairsFailed} is that failed part. */
+    record Run(String runId, String queryId, String source, String state, String failureCode, String service, Instant requestedAt,
+            Instant finishedAt, boolean cancelRequested, int pairsTotal, int pairsDone, int pairsFailed,
+            Map<String, Integer> verdicts, int excludedUserRules, int ciscoListsIgnored, Instant firstReadAt, Instant lastReadAt) {
+    }
+
+    record Pair(int pairNo, String sourceIp, String destinationIp, String state, String failureCode, String verdict,
+            Instant readAt, String detailJson, int excludedUserRules, int ciscoListsIgnored, int unverifiedSourceRules,
+            List<RuleRow> rules) {
+    }
+
+    record RuleRow(String firewall, String vendor, String role, String ruleNumber, String ruleName, String ruleUid,
+            String sourcesJson, boolean sourceNegated, String destinationsJson, boolean destinationNegated, String servicesJson,
+            boolean serviceNegated, String applicationsJson, String action, String listName, String note,
+            boolean sourceUnverified) {
+    }
+
+    /** A claimed run: only the holder of {@code claimToken} writes to it. */
+    record Claim(String runId, String claimToken, String service) {
+    }
+
+    /** One pair still to ask. */
+    record PendingPair(int pairNo, String sourceIp, String destinationIp) {
+    }
+
+    // ------------------------------------------------------------------ the connection row
+
+    Optional<Settings> settings();
+
+    void saveSettings(String actor, String host, int port, boolean enabled, String credentialReferenceId);
+
+    // ------------------------------------------------------------------ saved queries
+
+    List<Query> queries();
+
+    Optional<Query> query(String queryId);
+
+    String create(String actor, String name, List<String> sources, List<String> destinations, String service);
+
+    /** False when there is no such query or it is retired. */
+    boolean update(String actor, String queryId, String name, List<String> sources, List<String> destinations, String service);
+
+    boolean retire(String actor, String queryId);
+
+    // ------------------------------------------------------------------ runs
+
+    /** A new QUEUED run with every pair PENDING; older runs beyond the kept number are removed. Empty: no live query. */
+    Optional<String> queueRun(String actor, String queryId, String source);
+
+    /** A CANCELLED or FAILED run is queued again; answered pairs stay, failed ones are asked again. */
+    boolean resumeRun(String actor, String queryId, String runId);
+
+    /** A run of a query that is still waiting or running. */
+    Optional<String> openRun(String queryId);
+
+    List<Run> runs(String queryId);
+
+    Optional<Run> run(String runId);
+
+    List<Pair> pairs(String runId, int offset, int limit);
+
+    /** A queued run is cancelled at once, a running one before its next pair. False when it already ended. */
+    boolean cancel(String actor, String runId);
+
+    // ------------------------------------------------------------------ the worker
+
+    /** The oldest waiting run, or a running one whose lease passed; empty while another run holds a live lease. */
+    Optional<Claim> claim(Duration lease);
+
+    /** Extends the lease. False: the claim is lost or the run was cancelled, and nothing more may be asked. */
+    boolean proceed(Claim claim, Duration lease);
+
+    List<PendingPair> pendingPairs(String runId);
+
+    /** Stores one answered or failed pair; false when the claim is lost. */
+    boolean savePair(Claim claim, Pair pair);
+
+    /** Ends a claimed run as DONE, CANCELLED or FAILED. */
+    void finish(Claim claim, String state, String failureCode);
+
+    /** Hands a claimed run back to the queue (worker stopping). */
+    void release(Claim claim);
+}

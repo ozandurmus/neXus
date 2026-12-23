@@ -100,7 +100,12 @@ class AuditCoverageCompletenessTest {
             // V420 firewall and policy labels: groups, labels and assignments, changed only by security_admin
             Map.entry("estate_label_group", Set.of("tr_audit_estate_label_group")),
             Map.entry("estate_label", Set.of("tr_audit_estate_label")),
-            Map.entry("estate_label_assignment", Set.of("tr_audit_estate_label_assignment")));
+            Map.entry("estate_label_assignment", Set.of("tr_audit_estate_label_assignment")),
+            // V422 access path report: the connection row and saved queries on every change; a run when it starts, ends,
+            // is cancelled or removed (a lease renewal is not a mutation)
+            Map.entry("access_path_tufin_setting", Set.of("tr_audit_access_path_tufin_setting")),
+            Map.entry("access_path_query", Set.of("tr_audit_access_path_query")),
+            Map.entry("access_path_run", Set.of("tr_audit_access_path_run", "tr_audit_access_path_run_state")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each
@@ -114,6 +119,8 @@ class AuditCoverageCompletenessTest {
                     + "same audited transaction as their header (tr_audit_policy_insight_count_collection) and removed only by its cascade; "
                     + "counts and closed words, never operator-written"),
             Map.entry("discovery_candidate", "V14: discovery result rows carry device identities; the jobs row is audited"),
+            Map.entry("access_path_pair", "V422: collected answers of an access path run, never operator-written; the run is audited"),
+            Map.entry("access_path_rule", "V422: collected rule rows of an access path run, never operator-written; the run is audited"),
             Map.entry("backup_artefact_content_listing", "V41: derived cache; backup_artefact is the audited record"),
             Map.entry("backup_artefact_entry", "V41: derived cache; backup_artefact is the audited record"),
             Map.entry("cp_device_archive", "V45: product bookkeeping of device-side files; the jobs row is audited"),

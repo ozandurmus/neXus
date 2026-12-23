@@ -1,0 +1,224 @@
+package com.securityexpert.nexus.ui2.accesspath;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+
+import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.FirewallVerdict;
+import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Role;
+import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.RouteVerdict;
+import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.UnknownReason;
+import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Verdict;
+
+class AccessPathEvaluatorTest {
+
+    private static final String SERVERS = "NET-SERVERS";
+
+    // ------------------------------------------------------------------ builders
+
+    private static PathAnswer.Rule rule(String number, List<String> sources, List<String> services, String action, List<String> users) {
+        return new PathAnswer.Rule(number, "uid-" + number, "rule-" + number, sources, false, List.of("198.51.100.20"), false,
+                services, false, List.of("Any"), users, List.of(), action);
+    }
+
+    private static PathAnswer.Rule rule(String number, String source, String service, String action) {
+        return rule(number, List.of(source), List.of(service), action, List.of("Any"));
+    }
+
+    private static PathAnswer.Rule permitAll(String number) {
+        return rule(number, "Any", "Any", "Accept");
+    }
+
+    private static PathAnswer.Rule denyAll(String number) {
+        return rule(number, "Any", "Any", "Drop");
+    }
+
+    private static PathAnswer.RuleList rules(String name, PathAnswer.Rule... rules) {
+        return new PathAnswer.RuleList(name, Arrays.asList(rules));
+    }
+
+    private static List<PathAnswer.NextHop> to(String... names) {
+        return Arrays.stream(names).map(n -> new PathAnswer.NextHop(n, List.of("inside"))).toList();
+    }
+
+    private static PathAnswer.Device hop(String name, String type, String... next) {
+        return new PathAnswer.Device(name, type, "Synthetic", List.of(), to(next), List.of());
+    }
+
+    private static PathAnswer.Device firewall(String name, List<String> next, PathAnswer.RuleList... lists) {
+        return new PathAnswer.Device(name, "mgmt", "Checkpoint", List.of("outside"), to(next.toArray(String[]::new)),
+                Arrays.asList(lists));
+    }
+
+    private static PathAnswer answer(PathAnswer.Device... devices) {
+        return new PathAnswer(Arrays.asList(devices));
+    }
+
+    private static PairEvaluation evaluate(PathAnswer.Device... devices) {
+        return AccessPathEvaluator.evaluate(answer(devices), SourceTypes.NONE);
+    }
+
+    private static SourceTypes types(Map<String, String> byName) {
+        return (firewall, name) -> Optional.ofNullable(byName.get(name));
+    }
+
+    // ------------------------------------------------------------------ routes
+
+    @Test
+    void twoEntryRoutesAreJudgedSeparatelyAndOneOpenRouteKeepsThePairOpen() {
+        PairEvaluation e = evaluate(hop("RTR-ALFA-01", "router", "FW-TANGO-04"), hop("RTR-ALFA-02", "router", "FW-JULIET-06"),
+                firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", denyAll("9"))),
+                firewall("FW-JULIET-06", List.of(SERVERS), rules("Network", permitAll("1"))));
+        assertEquals(Verdict.OPEN_ROUTE, e.verdict());
+        assertEquals(List.of(RouteVerdict.BLOCKED, RouteVerdict.OPEN), e.routes().stream().map(r -> r.verdict()).toList());
+        assertEquals(List.of("FW-TANGO-04"), e.blockingFirewalls());
+    }
+
+    @Test
+    void aDeadEndIsNotARoute() {
+        PairEvaluation e = evaluate(hop("RTR-ALFA-01", "router", "FW-TANGO-04"), hop("RTR-ALFA-09", "router"),
+                firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", denyAll("9"))));
+        assertEquals(1, e.routes().size());
+        assertEquals(Verdict.BLOCKED, e.verdict());
+    }
+
+    @Test
+    void anEmptyAnswerHasNoRoute() {
+        assertEquals(Verdict.NO_ROUTE, evaluate().verdict());
+    }
+
+    @Test
+    void oneBlockingOfTwoMandatoryFirewallsBlocksAndTheOtherOnesRulesAreNotes() {
+        PairEvaluation e = evaluate(hop("RTR-ALFA-01", "router", "FW-TANGO-04"),
+                firewall("FW-TANGO-04", List.of("FW-JULIET-06"), rules("Network", permitAll("1"))),
+                firewall("FW-JULIET-06", List.of(SERVERS), rules("Network", denyAll("9"))));
+        assertEquals(Verdict.BLOCKED, e.verdict());
+        assertEquals(List.of("FW-JULIET-06"), e.blockingFirewalls());
+        assertTrue(e.routes().get(0).firewalls().stream().allMatch(f -> f.mandatory()));
+        assertEquals(List.of(Role.NOTE, Role.BLOCKING), e.rules().stream().map(r -> r.role()).toList());
+    }
+
+    @Test
+    void membersOfARedundantPairAreAlternatives() {
+        PathAnswer.Device router = hop("RTR-ALFA-01", "router", "FW-TANGO-04", "FW-TANGO-05");
+        PairEvaluation one = evaluate(router, firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", denyAll("9"))),
+                firewall("FW-TANGO-05", List.of(SERVERS), rules("Network", permitAll("1"))));
+        assertEquals(Verdict.OPEN_ROUTE, one.verdict());
+        assertTrue(one.routes().get(0).firewalls().stream().noneMatch(f -> f.mandatory()));
+        PairEvaluation both = evaluate(router, firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", denyAll("9"))),
+                firewall("FW-TANGO-05", List.of(SERVERS), rules("Network", denyAll("9"))));
+        assertEquals(Verdict.BLOCKED, both.verdict());
+    }
+
+    @Test
+    void onlyDevicesOfTypeMgmtAreFirewalls() {
+        PathAnswer.Device fabric = new PathAnswer.Device("FAB-ECHO-01", "aci", "Synthetic", List.of(), to("FW-TANGO-04"),
+                List.of(rules("contract", denyAll("1"))));
+        PairEvaluation e = evaluate(fabric, firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", permitAll("1"))));
+        assertEquals(Verdict.OPEN_ROUTE, e.verdict());
+        assertEquals(2, e.routes().get(0).hops().size());
+        assertEquals(List.of("FW-TANGO-04"), e.rules().stream().map(r -> r.firewall()).toList());
+    }
+
+    // ------------------------------------------------------------------ rule lists
+
+    @Test
+    void everyRuleListOfAFirewallMustPermit() {
+        PairEvaluation e = evaluate(firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", permitAll("1")),
+                rules("Application", denyAll("2"))));
+        assertEquals(Verdict.BLOCKED, e.verdict());
+        assertEquals(FirewallVerdict.BLOCKS, e.routes().get(0).firewalls().get(0).verdict());
+    }
+
+    @Test
+    void rulesBelowAFullAnyRuleAreNotReached() {
+        PairEvaluation e = evaluate(firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", permitAll("1"), denyAll("2"))));
+        assertEquals(List.of("1"), e.rules().stream().map(r -> r.ruleNumber()).toList());
+    }
+
+    @Test
+    void allAndAnyIpv4MeanEverythingAndANamedGroupDoesNot() {
+        for (String all : List.of("All", "any", "Any (ipv4)")) {
+            PairEvaluation e = evaluate(firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", rule("1", "Any", all, "Accept"))));
+            assertEquals(FirewallVerdict.PERMITS_ALL, e.routes().get(0).firewalls().get(0).verdict(), all);
+        }
+        PairEvaluation group = evaluate(firewall("FW-TANGO-04", List.of(SERVERS),
+                rules("Network", rule("1", "Any", "TCP_All_Synthetic", "Accept"))));
+        assertEquals(FirewallVerdict.PERMITS_SPECIFIC, group.routes().get(0).firewalls().get(0).verdict());
+        assertEquals("TCP_All_Synthetic", group.rules().get(0).services().get(0).name());
+    }
+
+    @Test
+    void aFirewallWithoutRulesLeavesThePairUnknownAndNeverBlocked() {
+        PairEvaluation e = evaluate(firewall("FW-TANGO-04", List.of(SERVERS)));
+        assertEquals(Verdict.UNKNOWN, e.verdict());
+        assertEquals(UnknownReason.NO_RULES, e.routes().get(0).firewalls().get(0).unknownReason());
+        assertTrue(e.blockingFirewalls().isEmpty());
+    }
+
+    @Test
+    void anUnrecognisedActionIsUnknown() {
+        PairEvaluation e = evaluate(firewall("FW-TANGO-04", List.of(SERVERS), rules("Network", rule("1", "Any", "Any", "Ask"))));
+        assertEquals(Verdict.UNKNOWN, e.verdict());
+    }
+
+    // ------------------------------------------------------------------ user rules
+
+    @Test
+    void aRuleWithUsersIsLeftOutOnEveryVendor() {
+        PathAnswer.Device cisco = new PathAnswer.Device("FW-KILO-01", "mgmt", "Cisco", List.of("outside"), to(SERVERS),
+                List.of(rules("outside_in", rule("1", List.of("Any"), List.of("Any"), "permit", List.of("GRP-USERS-SYNTH")),
+                        rule("2", "Any", "Any", "deny"))));
+        PairEvaluation e = evaluate(cisco);
+        assertEquals(1, e.excludedUserRules());
+        assertEquals(Verdict.BLOCKED, e.verdict());
+    }
+
+    @Test
+    void aCheckPointRuleWithAnAccessRoleOnlyInItsSourceIsLeftOut() {
+        PairEvaluation e = AccessPathEvaluator.evaluate(answer(firewall("FW-TANGO-04", List.of(SERVERS),
+                rules("Network", rule("1", "Synthetic-Staff", "Any", "Accept"), denyAll("2")))),
+                types(Map.of("Synthetic-Staff", "access-role")));
+        assertEquals(1, e.excludedUserRules());
+        assertEquals(Verdict.BLOCKED, e.verdict());
+        assertEquals(List.of("2"), e.rules().stream().map(r -> r.ruleNumber()).toList());
+    }
+
+    @Test
+    void aCheckPointRuleMixingAnAccessRoleAndAnAddressIsLeftOut() {
+        PairEvaluation e = AccessPathEvaluator.evaluate(answer(firewall("FW-TANGO-04", List.of(SERVERS), rules("Network",
+                rule("1", List.of("Synthetic-Staff", "192.0.2.10"), List.of("Any"), "Accept", List.of("Any")), denyAll("2")))),
+                types(Map.of("Synthetic-Staff", "access-role")));
+        assertEquals(1, e.excludedUserRules());
+        assertEquals(Verdict.BLOCKED, e.verdict());
+    }
+
+    @Test
+    void aNamePrefixIsNotProofAndAnUnknownNameIsMarked() {
+        PairEvaluation e = evaluate(firewall("FW-TANGO-04", List.of(SERVERS),
+                rules("Network", rule("1", "AR-Synthetic", "Any", "Accept"))));
+        assertEquals(0, e.excludedUserRules());
+        assertEquals(1, e.unverifiedSourceRules());
+        assertTrue(e.rules().get(0).sourceTypeNotVerified());
+        assertEquals(Verdict.OPEN_ROUTE, e.verdict());
+    }
+
+    // ------------------------------------------------------------------ Cisco lists
+
+    @Test
+    void aCiscoListOfAnotherInterfaceIsLeftOutAndCounted() {
+        PathAnswer.Device asa = new PathAnswer.Device("FW-KILO-01", "mgmt", "Cisco", List.of("outside"), to(SERVERS),
+                List.of(rules("outside_in", permitAll("1")), rules("dmz_out", denyAll("2")), rules("inside_out", permitAll("3"))));
+        PairEvaluation e = evaluate(asa);
+        assertEquals(1, e.ciscoListsIgnored());
+        assertEquals(Verdict.OPEN_ROUTE, e.verdict());
+        assertFalse(e.rules().stream().anyMatch(r -> r.listName().equals("dmz_out")));
+    }
+}

@@ -1060,6 +1060,11 @@ class AuditRedactionPolicyTest {
             "pan_policy_object_inventory.scope_name", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
+            // V422 access path report: the server address, credential reference, query names, addresses, actors and claim token.
+            "access_path_tufin_setting.host", 2, "access_path_tufin_setting.credential_reference_id", 2,
+            "access_path_tufin_setting.updated_by", 2,
+            "access_path_query.name", 2, "access_path_query.sources", 2, "access_path_query.destinations", 2,
+            "access_path_query.updated_by", 2, "access_path_run.requested_by", 2, "access_path_run.claim_token", 2,
             // V420 firewall and policy labels: operator free text, name parts and the actor.
             "estate_label_group.name", 2, "estate_label_group.updated_by", 2,
             "estate_label.name", 2, "estate_label.name_parts", 2, "estate_label.updated_by", 2,

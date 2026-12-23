@@ -21,7 +21,8 @@ SLICES = {
     "persistence-devices": {"discovery", "lifecycle"},
     "persistence-configuration": {"device/configuration"},
     "persistence-failover": {"failover"},
-    "persistence-diagnostics": {"diagnostic", "supportbundle", "snmp", "logdetect", "staticroute", "pathvalidation", "rouledger"},
+    "persistence-diagnostics": {"diagnostic", "supportbundle", "snmp", "logdetect", "staticroute", "pathvalidation", "rouledger",
+                                "accesspath"},
     "persistence-script": {"script"},
     "persistence-platform": {"eventtrigger", "schedule", "advisory", "label"},
 }
