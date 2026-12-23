@@ -85,6 +85,21 @@ class PolicyInsightsQueryTest {
             assertFalse(other.has("insights"));
         }
     }
+    @Test void broadRowsCarryTheRuleActionWordAndItsClassAlsoInAiview() {
+        var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any"), cp("r2", 2, "Drop", "any", "any"),
+            cp("r3", 3, "Apply Layer", "any", "any")));
+        var body = query.insights(snapshot, 0, "I6", "", 90).body();
+        for (JsonNode answer : List.of(json(body), masked(body))) {
+            var found = new java.util.TreeMap<String, String>();
+            for (JsonNode row : answer.path("insights"))
+                found.put(row.path("rules").get(0).path("ruleId").asText(), row.path("action").asText() + " " + row.path("actionClass").asText());
+            assertEquals(Map.of("r1", "Accept ALLOW", "r2", "Drop DENY", "r3", "Apply Layer OTHER"), found);
+        }
+        assertEquals("OTHER", PolicyNormalization.actionClass(null));
+        assertEquals("OTHER", PolicyNormalization.actionClass("UNKNOWN"));
+        for (String deny : List.of("Drop", "Reject", "deny", "drop", "reset-both")) assertEquals("DENY", PolicyNormalization.actionClass(deny), deny);
+        for (String allow : List.of("Accept", "allow", "permit", "accept")) assertEquals("ALLOW", PolicyNormalization.actionClass(allow), allow);
+    }
     @Test void aPackageOfAnotherVendorIsUnsupportedNotEmpty() {
         // Phase P2 opened Palo Alto (PolicyInsightsPanTest); ASA and FortiGate stay unsupported.
         for (String vendor : List.of("ASA", "FGT")) {

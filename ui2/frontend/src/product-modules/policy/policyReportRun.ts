@@ -20,7 +20,7 @@ export const POLICY_REPORT_TEMPLATE = "POL-01";
 
 export type PolicyReportTarget =
   | { readonly kind: "proposal"; readonly proposalId: string; readonly correlationId?: string | null }
-  | { readonly kind: "queue"; readonly policyId: string; readonly queue: string; readonly unusedDays?: number };
+  | { readonly kind: "queue"; readonly policyId: string; readonly queue: string; readonly unusedDays?: number; readonly findingAction?: "ALLOW" | "DENY" | "OTHER" };
 
 export interface PolicyReportOutcome {
   readonly runId: string;
@@ -39,6 +39,7 @@ export function policyReportRequest(target: PolicyReportTarget, format: PolicyRe
   if (target.kind === "proposal") return { ...base, proposal_id: target.proposalId };
   return {
     ...base, policy_id: target.policyId, finding_queue: target.queue,
+    ...(target.queue === "broad" && target.findingAction ? { finding_action: target.findingAction } : {}),
     // No explicit number: `unused_days` is omitted so the server applies the installation setting (PO D3, 2026-12-09) and
     // prints the number it used; this helper never invents one.
     ...((target.queue === "unused" || target.queue === "all") && target.unusedDays !== undefined ? { unused_days: target.unusedDays } : {}),

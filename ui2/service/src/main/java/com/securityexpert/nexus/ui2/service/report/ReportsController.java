@@ -63,7 +63,7 @@ public final class ReportsController {
 
     public record ReportRequest(String template_id, String from, String to, String framework, String projection,
             String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id,
-            String license_scope, String proposal_id, String finding_queue, Integer unused_days) {
+            String license_scope, String proposal_id, String finding_queue, Integer unused_days, String finding_action) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -282,7 +282,8 @@ public final class ReportsController {
     private ReportParameters parameters(ReportTemplate template, ReportRequest body) {
         return ReportParameters.parse(template, body.from(), body.to(), body.framework(), body.policy_id(), body.outcome(),
                 body.include_blocks_appendix(), body.assessment_id(), body.license_scope(), body.proposal_id(),
-                body.finding_queue(), body.unused_days(), installationUnusedDays(), service.now());
+                body.finding_queue(), body.unused_days(), installationUnusedDays(), service.now())
+                .withFindingAction(body.finding_action());
     }
 
     /** The cached installation setting; a failed read falls back to the last-resort default, the report still builds. */

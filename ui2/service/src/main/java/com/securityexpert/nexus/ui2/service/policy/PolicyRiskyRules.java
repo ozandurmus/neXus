@@ -23,7 +23,9 @@ import java.util.Set;
  *   <li>{@link #ANY_SOURCE}, {@link #ANY_DESTINATION}, {@link #ANY_SERVICE}: the Any test of {@link PolicyRuleMetrics} on the
  *       rule's own cell. A negated cell is not Any; application-default is not Any service. A rule limited to users or user
  *       groups is not Any source. A security group criterion whose side is not stored leaves an Any source or destination
- *       not evaluable.</li>
+ *       not evaluable. For these lists only, a source or destination whose resolved IPv4 ranges cover the whole address space
+ *       (Cisco ASA {@code any4}, an object of {@code 0.0.0.0/0}, directly or in a group) is listed as Any too; {@code any6}
+ *       alone is not.</li>
  *   <li>{@link #ANY_ALL}: all three at once.</li>
  *   <li>{@link #BROAD_ACCESS}: the permissiveness level High; Unknown is not evaluable.</li>
  *   <li>{@link #HIGH_RISK_SERVICE}: the closed table of {@link PolicyBroadRisk}: listed when the service cell proves one of
@@ -109,8 +111,8 @@ final class PolicyRiskyRules {
         for (String key : List.of("source-user", "user"))
             for (String value : rule.extras().getOrDefault(key, List.of())) if (!"any".equals(value)) users.add(value);
         List<String> groups = rule.extras().getOrDefault("security-group", List.of());
-        Boolean source = users.isEmpty() ? PolicyRuleMetrics.anyCell(rule.source(), "source", objects, vendor) : Boolean.FALSE;
-        Boolean destination = PolicyRuleMetrics.anyCell(rule.destination(), "destination", objects, vendor);
+        Boolean source = users.isEmpty() ? anyAddress(snapshot, rule.source(), "source") : Boolean.FALSE;
+        Boolean destination = anyAddress(snapshot, rule.destination(), "destination");
         Boolean service = PolicyRuleMetrics.anyCell(rule.service(), "service", objects, vendor);
         if (!groups.isEmpty()) {
             if (Boolean.TRUE.equals(source)) source = null;
@@ -133,6 +135,36 @@ final class PolicyRiskyRules {
         identities.addAll(groups);
         return new Entry(rule, section.name(), List.copyOf(marks), List.copyOf(unknown), List.copyOf(riskyPorts),
             List.copyOf(identities), points);
+    }
+
+    /** The Any test of the address lists: {@link PolicyRuleMetrics#anyCell}, or a cell proven to cover all of IPv4. */
+    private static Boolean anyAddress(PolicySnapshot snapshot, Cell cell, String field) {
+        Boolean any = PolicyRuleMetrics.anyCell(cell, field, snapshot.objects(), snapshot.metadata().vendor());
+        return !Boolean.TRUE.equals(any) && !cell.negated() && coversIpv4(snapshot, cell) ? Boolean.TRUE : any;
+    }
+
+    /**
+     * True when the references that resolve to static addresses together cover {@code 0.0.0.0-255.255.255.255}. Each is read
+     * on its own, so an unreadable reference beside them cannot take the proof away; a dynamic object or access role proves nothing.
+     */
+    private static boolean coversIpv4(PolicySnapshot snapshot, Cell cell) {
+        var budget = new PolicyNormalization.Budget(ZoneMatrixPolicyBridge.RULE_WORK_BUDGET);
+        List<ZoneMatrixPolicyBridge.IpRange> ranges = new ArrayList<>();
+        try {
+            for (String ref : cell.refs()) {
+                var bound = ZoneMatrixPolicyBridge.resolveAddressCell(snapshot, new Cell(List.of(ref), false), false, budget);
+                if (bound.notEvaluableReason() == null) ranges.addAll(bound.lowerIpv4());
+            }
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        ranges.sort(Comparator.comparingLong(ZoneMatrixPolicyBridge.IpRange::start));
+        long next = 0;
+        for (var range : ranges) {
+            if (range.start() > next) return false;
+            next = Math.max(next, range.end() + 1);
+        }
+        return next > 0xFFFF_FFFFL;
     }
 
     /** Three-valued "and": one certain no decides, otherwise one unknown keeps it unknown. */

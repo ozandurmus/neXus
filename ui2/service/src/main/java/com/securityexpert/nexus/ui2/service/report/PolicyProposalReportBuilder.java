@@ -75,6 +75,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             Map.entry("I10", "Zero or old hits"), Map.entry("I11", "Unused object"), Map.entry("I12", "Duplicate objects"),
             Map.entry("I13", "Unused cell member"),
             Map.entry("I14", "Observed narrower"));
+    private static final Map<String, String> ACTION_LABEL = Map.of("ALLOW", "Allow", "DENY", "Deny", "OTHER", "Other");
     private static final List<String> OPTIONS = List.of("DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES",
             "KEEP_WITH_REASON", "REMOVE_MEMBER", "NARROW_RULE");
     private static final Map<String, String> OPTION_LABEL = Map.of("DELETE_RULE", "Delete", "DISABLE_RULE", "Disable",
@@ -219,11 +220,13 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             policyId = p.policyId();
             queue = p.findingQueue();
             types = QUEUE_TYPES.get(queue);
-            cap = MAX_ROWS;
+            // An action filter is applied after the facts are read, so nothing may be cut off before it.
+            cap = p.findingAction() == null ? MAX_ROWS : Integer.MAX_VALUE;
         }
         Map<String, Object> facts = source.facts(policyId, days, types, cap).orElse(null);
         if (facts == null && proposal == null) throw policyNotFound();
         if (facts != null && masked) facts = source.masked(facts);
+        if (facts != null && p.findingAction() != null) facts = withAction(facts, p.findingAction());
         Facts f = new Facts(facts);
         Instant now = ctx.now();
 
@@ -250,7 +253,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
                 collected != null && Freshness.stale(collected, now) ? 1 : 0, "policy snapshots");
 
         List<Section> sections = new ArrayList<>();
-        sections.add(headerSection(ctx, proposal, queue, days, p.unusedDaysFromSetting(), f, collected, now));
+        sections.add(headerSection(ctx, proposal, queue, p.findingAction(), days, p.unusedDaysFromSetting(), f, collected, now));
         sections.add(coverageSection(f, rows, proposal != null, collected, proposal));
         sections.add(summarySection(rows, proposal != null, proposal));
         sections.add(changeBoardSection(rows, total, proposal != null));
@@ -270,7 +273,18 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
 
     // ---- sections -------------------------------------------------------------------------------------------
 
-    private static Section headerSection(Context ctx, Map<String, Object> proposal, String queue, int days,
+    /** The facts with only the findings whose rule is of {@code actionClass}; the total counts those. */
+    private static Map<String, Object> withAction(Map<String, Object> facts, String actionClass) {
+        if (!(facts.get("insights") instanceof List<?> insights)) return facts;
+        List<?> kept = insights.stream()
+                .filter(i -> i instanceof Map<?, ?> m && actionClass.equals(m.get("actionClass"))).toList();
+        Map<String, Object> out = new java.util.LinkedHashMap<>(facts);
+        out.put("insights", kept);
+        out.put("total", kept.size());
+        return out;
+    }
+
+    private static Section headerSection(Context ctx, Map<String, Object> proposal, String queue, String action, int days,
             boolean daysFromSetting, Facts f, Instant collected, Instant now) {
         List<List<Cell>> rows = new ArrayList<>();
         rows.add(kv("Report", Cell.text(proposal != null ? "Stored proposal" : "Queue snapshot: " + QUEUE_LABEL.get(queue))));
@@ -305,6 +319,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             rows.add(kv("Change ticket reference", Cell.text(presence(str(proposal, "changeTicketRef")))));
         } else {
             rows.add(kv("Finding queue", Cell.text(queue)));
+            if (action != null) rows.add(kv("Rule action filter", Cell.text(ACTION_LABEL.get(action))));
             rows.add(kv("Unused threshold", Cell.text(unusedSentence(days, daysFromSetting))));
             String observation = f.unusedObservationSentence();
             if (observation != null) rows.add(kv("Unused observation gate", Cell.text(observation)));

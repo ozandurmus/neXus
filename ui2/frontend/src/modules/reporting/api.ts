@@ -126,6 +126,8 @@ export interface ReportRequest {
   /** POL-01 only (refused on every other template): one stored proposal, or `policy_id` with a queue and the unused window. */
   readonly proposal_id?: string;
   readonly finding_queue?: string;
+  /** The Broad queue's rule action filter (ALLOW, DENY or OTHER); omitted for every action. */
+  readonly finding_action?: string;
   readonly unused_days?: number;
   readonly projection: ReportProjection;
   readonly format?: ReportFormat;

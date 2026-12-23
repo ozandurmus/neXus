@@ -64,7 +64,8 @@ import {
   type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsReviewFilter,
   type InsightsViewSlug, type OptionKind, type SuggestedAction,
 } from "./policyInsightActions";
-import { filterInsightsByRule, notEvaluableSubFilter, ruleFilterEmptyWords, type InsightsShow } from "./policyInsightsDeepLink";
+import { BROAD_ACTION_FILTERS, broadActionOf, filterInsightsByRule, notEvaluableSubFilter, ruleFilterEmptyWords,
+  type BroadActionFilter, type InsightsShow } from "./policyInsightsDeepLink";
 import { LEDGER_UNAVAILABLE, hasRuleLedger, ledgerDate, ruleLedgerWords, type LedgerTone } from "./ruleLedgerWords";
 import { useRuleLedger } from "./useRuleLedger";
 import { DEFAULT_THRESHOLD_NOTE, useUnusedDays, type UnusedDaysSetting } from "./unusedDaysSetting";
@@ -321,6 +322,8 @@ export function PolicyInsightsTab({
   initialRuleKey = "",
   initialShow = "",
   onQueueChange,
+  initialBroadAction = "all",
+  onBroadActionChange,
   onRuleKeyChange,
   onEnrollCleanupCampaign,
   onOpenRecertificationHistory,
@@ -334,6 +337,9 @@ export function PolicyInsightsTab({
   initialRuleKey?: string;
   initialShow?: InsightsShow;
   onQueueChange?: (queue: InsightsViewSlug) => void;
+  /** The Broad scope queue's rule action filter, part of the address like the queue. */
+  initialBroadAction?: BroadActionFilter;
+  onBroadActionChange?: (action: BroadActionFilter) => void;
   onRuleKeyChange?: (ruleKey: string) => void;
   /** Lane R-7 seam: invoked when Rule Recertification cleanup campaign enrollment is triggered from an undecided finding. */
   onEnrollCleanupCampaign?: (args: { policyId: string; ruleId: string; findingQueue: string; insightId: string }) => void;
@@ -348,7 +354,11 @@ export function PolicyInsightsTab({
   const [loadingRemainingPages, setLoadingRemainingPages] = useState(false);
 
   const [activeView, setActiveViewState] = useState<InsightsViewSlug>(initialQueue);
-  const setActiveView = useCallback((next: InsightsViewSlug) => { setActiveViewState(next); onQueueChange?.(next); }, [onQueueChange]);
+  const [broadAction, setBroadActionState] = useState<BroadActionFilter>(initialBroadAction);
+  const setActiveView = useCallback((next: InsightsViewSlug) => {
+    setActiveViewState(next); onQueueChange?.(next);
+    if (next !== "broad") setBroadActionState("all");
+  }, [onQueueChange]);
   const [ruleFilter, setRuleFilterState] = useState(initialRuleKey);
   const setRuleFilter = useCallback((next: string) => { setRuleFilterState(next); onRuleKeyChange?.(next); }, [onRuleKeyChange]);
   const [reviewFilter, setReviewFilter] = useState<InsightsReviewFilter>("unreviewed");
@@ -1300,9 +1310,15 @@ export function PolicyInsightsTab({
     [baseMatchingQueueInsights, keptIndex],
   );
 
-  const matchingQueueInsights = useMemo(
+  const reviewMatchingInsights = useMemo(
     () => baseMatchingQueueInsights.filter(i => matchesReviewFilter(i, reviewFilter, keptIndex)),
     [baseMatchingQueueInsights, reviewFilter, keptIndex],
+  );
+  // The Broad scope action filter narrows last, so its All is exactly the list without it and the other three add up to it.
+  const matchingQueueInsights = useMemo(
+    () => activeQueueSlug === "broad" && broadAction !== "all"
+      ? reviewMatchingInsights.filter(i => broadActionOf(i) === broadAction) : reviewMatchingInsights,
+    [reviewMatchingInsights, activeQueueSlug, broadAction],
   );
 
   const keptAllInsights = useMemo(
@@ -1866,6 +1882,7 @@ export function PolicyInsightsTab({
         const reasonsCapped = formatCappedItems(insight.evidence, 2);
         return <>
           <TableCell>{renderRuleIdentity(insight)}</TableCell>
+          <TableCell data-field="queueAction"><Chip size="small" variant="outlined" label={insight.action ?? "UNKNOWN"} /></TableCell>
           <TableCell>
             {insight.insightType === "I6" ? (
               <>
@@ -1955,7 +1972,7 @@ export function PolicyInsightsTab({
         case "disabled": return ["Rule", "Layer / section", "Observed disabled since", "Last modifier", "Comment"];
         case "shadowed": return ["Rule", "Sub-kind", "Covering / overlapping", "Reorder status"];
         case "unused": return ["Rule", "Hits & last hit, as the manager reports them", "Source & collection time", ...(ledgerVendor ? ["Seen in logs (usage ledger)"] : []), "Grade & usage"];
-        case "broad": return ["Rule", "Breadth / member evidence", "Hits & last hit, as the manager reports them", "Grade & usage"];
+        case "broad": return ["Rule", "Action", "Breadth / member evidence", "Hits & last hit, as the manager reports them", "Grade & usage"];
         case "reorder": return ["Candidate & target", "Proof / differing cell", "Effect"];
       }
     })();
@@ -2240,14 +2257,30 @@ export function PolicyInsightsTab({
             />
           </Stack>
 
+          {activeQueueSlug === "broad" && <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" role="group" aria-label="Rule action filter" sx={{ mt: 1 }}>
+            <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Rule action:</Typography>
+            {BROAD_ACTION_FILTERS.map(f => {
+              const count = f.id === "all" ? reviewMatchingInsights.length : reviewMatchingInsights.filter(i => broadActionOf(i) === f.id).length;
+              return <Button key={f.id} size="small" variant={broadAction === f.id ? "contained" : "outlined"}
+                data-broad-action={f.id} aria-pressed={broadAction === f.id}
+                onClick={() => { setBroadActionState(f.id); setQueuePage(0); onBroadActionChange?.(f.id); }}
+                sx={{ minHeight: 30, textTransform: "none", fontSize: 12.5 }}>
+                {f.label} · {loadingRemainingPages ? "UNKNOWN" : formatCount(count)}
+              </Button>;
+            })}
+          </Stack>}
+
           {activeQueueSlug === "unused" && (baseData?.vendor ?? data.vendor) === "CP" &&
             <Typography variant="caption" data-unused-cp-caveat sx={{ display: "block", mt: 1, color: m3.onSurfaceVar }}>{CP_ZERO_HIT_CAVEAT}</Typography>}
 
           {/* One-click POL-01 report of this queue as the stored snapshot has it (Lane R-6): PDF, CSV and Excel. */}
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }} data-queue-report-toolbar>
-            <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>Report of this queue:</Typography>
+            <Typography variant="caption" sx={{ fontWeight: 600, color: m3.onSurfaceVar }}>
+              Report of this queue{activeQueueSlug === "broad" && broadAction !== "all" ? `, rule action ${BROAD_ACTION_FILTERS.find(f => f.id === broadAction)!.label}` : ""}:
+            </Typography>
             <PolicyReportButtons scope={activeQueueSlug} label={`Report of the ${activeQueueSlug} queue`}
-              target={daysUsable ? { kind: "queue", policyId: policy, queue: activeQueueSlug, unusedDays: days } : null} />
+              target={daysUsable ? { kind: "queue", policyId: policy, queue: activeQueueSlug, unusedDays: days,
+                ...(activeQueueSlug === "broad" && broadAction !== "all" ? { findingAction: broadAction.toUpperCase() as "ALLOW" | "DENY" | "OTHER" } : {}) } : null} />
           </Stack>
 
           {/* Cross-page "Select all N matching in queue" over full cached report */}

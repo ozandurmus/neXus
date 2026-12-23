@@ -1393,8 +1393,9 @@ public final class PolicyQueryService {
         Map<String, String> ruleKeysById = recertBadges.isEmpty() ? Map.of() : ruleKeysById(snapshot);
         body.put("recertification", bridge.seamView());
         var ranking = broadRanking(snapshot, report);
+        var actions = ruleActions(snapshot);
         body.put("insights", rows.stream().skip((long) page * 200).limit(200)
-                .map(i -> withBroadRisk(insightRow(i, bridge, recertBadges, ruleKeysById), ranking)).toList());
+                .map(i -> withAction(withBroadRisk(insightRow(i, bridge, recertBadges, ruleKeysById), ranking), i, actions)).toList());
         return new PolicyResponse(body);
     }
     /** The cap of the insight rows one POL-01 report lists; the rest is counted ({@code total}), never listed. */
@@ -1439,7 +1440,8 @@ public final class PolicyQueryService {
         body.put("minimumUnusedDays", PolicyInsights.UNUSED_MINIMUM_DAYS);
         List<PolicyInsights.Insight> listed = new ArrayList<>(ordered);
         listed.addAll(inventory);
-        body.put("insights", listed.stream().limit(Math.max(0, cap)).map(i -> withBroadRisk(insightRow(i), ranking)).toList());
+        var actions = ruleActions(snapshot);
+        body.put("insights", listed.stream().limit(Math.max(0, cap)).map(i -> withAction(withBroadRisk(insightRow(i), ranking), i, actions)).toList());
         return body;
     }
     /** The screen route's projection of a report facts or proposal body for a masked view (the aiview projection). */
@@ -1480,7 +1482,7 @@ public final class PolicyQueryService {
                 ? Map.of()
                 : bridge.badgesForSnapshot(snapshot);
         Map<String, String> ruleKeysById = recertBadges.isEmpty() ? Map.of() : ruleKeysById(snapshot);
-        body.put("insight", withBroadRisk(insightRow(insight, bridge, recertBadges, ruleKeysById), broadRanking(snapshot, report))); body.put("rules", rules); body.put("objects", objects);
+        body.put("insight", withAction(withBroadRisk(insightRow(insight, bridge, recertBadges, ruleKeysById), broadRanking(snapshot, report)), insight, ruleActions(snapshot))); body.put("rules", rules); body.put("objects", objects);
         // The comparison view names the objects in each rule's cells; the same projection the rule detail carries.
         body.put("ruleObjects", referencedObjects(snapshot, involved));
         body.put("days", days); body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
@@ -1949,6 +1951,25 @@ public final class PolicyQueryService {
             String ruleKey = ruleKeysById.get(ruleId);
             bridge.badgeForRule(badges, ruleId, ruleKey).ifPresent(b -> row.put("recertificationBadge", b.toView()));
         }
+        return row;
+    }
+
+    /** The queue types whose rows carry the rule's action (the Broad scope queue). */
+    private static final Set<String> ACTION_ROW_TYPES = Set.of("I6", "I13", "I14");
+
+    private static Map<String, String> ruleActions(PolicySnapshot snapshot) {
+        Map<String, String> out = new HashMap<>();
+        for (Section s : snapshot.sections()) for (Rule r : s.rules()) if (r.action() != null) out.putIfAbsent(r.id(), r.action());
+        return out;
+    }
+
+    /** A Broad scope row with its subject rule's action: the vendor's own word ({@code UNKNOWN} when not stored) and its class. */
+    private static Map<String, Object> withAction(Map<String, Object> row, PolicyInsights.Insight i, Map<String, String> actions) {
+        if (!ACTION_ROW_TYPES.contains(i.type()) || i.rules().isEmpty()) return row;
+        String ruleId = i.rules().stream().filter(r -> "subject".equals(r.insightRole())).findFirst().orElse(i.rules().get(0)).ruleId();
+        String action = actions.get(ruleId);
+        row.put("action", action == null || action.isBlank() ? "UNKNOWN" : action);
+        row.put("actionClass", PolicyNormalization.actionClass(action));
         return row;
     }
 

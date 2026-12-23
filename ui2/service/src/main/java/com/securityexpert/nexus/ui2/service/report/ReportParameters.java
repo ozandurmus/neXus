@@ -33,7 +33,15 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
  */
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
         boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
-        Integer unusedDays, boolean unusedDaysFromSetting) {
+        Integer unusedDays, boolean unusedDaysFromSetting, String findingAction) {
+
+    /** Every parameter but the Broad queue's rule action filter. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+            Integer unusedDays, boolean unusedDaysFromSetting) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, proposalId, findingQueue,
+                unusedDays, unusedDaysFromSetting, null);
+    }
 
     /** The POL-01 parameters with the unused days named by the request (or none). */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
@@ -87,6 +95,9 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public static final String POLICY_ID = "policy_id";
     public static final String FINDING_QUEUE = "finding_queue";
     public static final String UNUSED_DAYS = "unused_days";
+    public static final String FINDING_ACTION = "finding_action";
+    /** The closed rule action filter of the {@code broad} queue; absent means every action. */
+    public static final List<String> FINDING_ACTIONS = List.of("ALLOW", "DENY", "OTHER");
     /** The closed POL-01 finding queues: the six Insights Action Queues and every insight of the policy. */
     public static final List<String> FINDING_QUEUES = List.of("expired", "disabled", "shadowed", "unused", "broad", "reorder", "objects", "all");
     /**
@@ -224,6 +235,16 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         return new ReportParameters(start, end, fw, query.policyId(), query.outcome(), appendix);
     }
 
+    /** {@code this} with the Broad queue's rule action filter; blank means every action, anywhere else it is refused. */
+    public ReportParameters withFindingAction(String action) {
+        String value = action == null ? "" : action.strip();
+        if (value.isEmpty()) return this;
+        if (!"broad".equals(findingQueue)) throw new Invalid("INVALID_PARAMETER", "Only the Broad queue report takes a rule action");
+        if (!FINDING_ACTIONS.contains(value)) throw new Invalid("INVALID_FINDING_ACTION", "Unknown rule action filter");
+        return new ReportParameters(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
+                proposalId, findingQueue, unusedDays, unusedDaysFromSetting, value);
+    }
+
     /** POL-01: one stored proposal, or one policy with one finding queue; never a date range, framework or zone matrix parameter. */
     private static ReportParameters policyProposal(String from, String to, String framework, String policyId, String outcome,
             Boolean includeBlocksAppendix, String assessmentId, String proposalId, String findingQueue, Integer unusedDays,
@@ -297,6 +318,7 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
             m.put(POLICY_ID, policyId);
             m.put(FINDING_QUEUE, findingQueue);
             m.put(UNUSED_DAYS, Integer.toString(unusedDays == null ? DEFAULT_UNUSED_DAYS : unusedDays));
+            if (findingAction != null) m.put(FINDING_ACTION, findingAction);
             return m;
         }
         // ACI-01 is the stored assessment as it is: no date range is part of its run.

@@ -320,6 +320,12 @@ final class PolicyNormalization {
             "reset-both", "permit", "accept");
     /** Actions that let the matched traffic through. */
     static final Set<String> ALLOWING_ACTIONS = Set.of("Accept", "allow", "permit", "accept");
+    /** The closed action classes of a rule, for the Broad scope filter: allow, deny (every other terminal action) or other. */
+    static final List<String> ACTION_CLASSES = List.of("ALLOW", "DENY", "OTHER");
+    static String actionClass(String action) {
+        if (action == null) return "OTHER";
+        return ALLOWING_ACTIONS.contains(action) ? "ALLOW" : TERMINAL_ACTIONS.contains(action) ? "DENY" : "OTHER";
+    }
     /** Vendors whose rules carry interface or zone placements ({@code from}/{@code to}) that must be present. */
     static final Set<String> PLACED_VENDORS = Set.of("PAN", "ASA", "FGT");
     /** Vendors whose stored application cell is empty when the rule has no application criterion (= any). */

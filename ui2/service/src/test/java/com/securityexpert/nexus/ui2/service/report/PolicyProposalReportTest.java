@@ -468,6 +468,32 @@ class PolicyProposalReportTest {
     }
 
     @Test
+    void theBroadQueueReportKeepsOnlyTheChosenRuleActionAndSaysSo() {
+        fx.addBroad("b-1", "ALLOW", 801);
+        fx.addBroad("b-2", "DENY", 802);
+        fx.addBroad("b-3", "OTHER", 803);
+        fx.addBroad("b-4", "DENY", 804);
+        assertEquals(4, ReportFixtures.rows(build(queue("broad", null), RAW), "change_board").size());
+        for (var expected : Map.of("ALLOW", 1, "DENY", 2, "OTHER", 1).entrySet()) {
+            ReportDocument doc = build(queue("broad", null).withFindingAction(expected.getKey()), RAW);
+            assertEquals(expected.getValue(), ReportFixtures.rows(doc, "change_board").size(), expected.getKey());
+            assertFalse(doc.notices().stream().anyMatch(n -> n.contains("more findings of this queue")), expected.getKey());
+        }
+        ReportParameters deny = queue("broad", null).withFindingAction("DENY");
+        assertEquals("Deny", fields(build(deny, RAW), "header").get("Rule action filter"));
+        String text = csv(build(deny, RAW), ProjectionMode.MASKED);
+        assertTrue(text.contains("Rule action filter"));
+        assertEquals("DENY", deny.asMap().get("finding_action"));
+        assertFalse(queue("broad", null).withFindingAction(" ").asMap().containsKey("finding_action"));
+        assertEquals("INVALID_FINDING_ACTION", assertThrows(ReportParameters.Invalid.class,
+                () -> queue("broad", null).withFindingAction("BOGUS")).code());
+        assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class,
+                () -> queue("unused", null).withFindingAction("DENY")).code());
+        assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class,
+                () -> proposal().withFindingAction("DENY")).code());
+    }
+
+    @Test
     void anUnreadableOrIncompleteSnapshotIsNeverPrintedAsComplete() {
         fx.snapshotComplete = false;
         ReportDocument incomplete = build(queue("expired", null), RAW);
