@@ -12,6 +12,7 @@ import Popover from "@mui/material/Popover";
 import Tooltip from "@mui/material/Tooltip";
 import Stack from "@mui/material/Stack";
 import { ManagementTreePanel } from "./ManagementTreePanel";
+import { NativeTitles } from "../../ui-kit/LazyTooltip";
 import Typography from "@mui/material/Typography";
 
 import { ScreenHeader, ListDetail, EmptyPanel, ScreenRoot } from "../../ui-kit/ScreenLayout";
@@ -191,6 +192,8 @@ function DeviceRow({
   // to itself and is never cut; the pills share the second line with vendor · model · version and wrap there. The tree
   // carries no HA sentence and no role outside a cluster (the header says both); a cluster member keeps its role pill.
   const treeRole = device.cluster_member_ref ? knownHaRole(device) : null;
+  const metaLine = [collectionFailure(device), device.role === "management_server" ? "Management server" : vendorLabel(device.vendor_hint), device.model, device.software_version]
+    .filter(Boolean).join(" · ");
   return (
     <Box
       role={onSelect ? "button" : undefined}
@@ -242,10 +245,9 @@ function DeviceRow({
           />
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexWrap: "wrap", minWidth: 0 }}>
-          <Typography component="span" variant="caption"
+          <Typography component="span" variant="caption" data-device-meta title={metaLine}
             sx={{ fontSize: 11, lineHeight: "15px", color: m3.onSurfaceVar, flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {[collectionFailure(device), device.role === "management_server" ? "Management server" : vendorLabel(device.vendor_hint), device.model, device.software_version]
-              .filter(Boolean).join(" · ")}
+            {metaLine}
           </Typography>
           {treeRole && <RoleChip role={treeRole} dense />}
           {!isLive && (
@@ -352,6 +354,10 @@ type DeviceListProps = Parameters<typeof FlatDeviceList>[0] & {
  * cannot be read, the flat list is shown -- nothing is hidden.
  */
 export function DeviceList(props: DeviceListProps) {
+  return <NativeTitles><ManagedDeviceList {...props} /></NativeTitles>;
+}
+
+function ManagedDeviceList(props: DeviceListProps) {
   const { groupByManager = false, devices, ...rest } = props;
   const managers = useMemo(() => devices.filter((d) => d.role === "management_server" || d.vendor_hint === "infoblox"), [devices]);
   const treeManagers = useMemo(() => managers.filter((d) => d.role === "management_server"), [managers]);
@@ -429,7 +435,7 @@ export function DeviceList(props: DeviceListProps) {
         const listedLabels = childLabels(manager.vendor_hint, manager.role);
         return (
           <Box key={manager.device_id} data-row="manager" sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            <Box data-row="manager-head" sx={{ display: "flex", alignItems: "center", gap: 1, height: 44, boxSizing: "border-box", px: 1,
+            <Box data-row="manager-head" sx={{ display: "flex", alignItems: "center", gap: 1, minHeight: 44, boxSizing: "border-box", px: 1, py: 0.5,
               borderRadius: "8px", border: "1px solid", minWidth: 0,
               borderColor: rest.selectedDeviceId === manager.device_id ? m3.primary : m3.outlineVar,
               bgcolor: rest.selectedDeviceId === manager.device_id ? m3.primaryContainer : m3.scLow }}>
@@ -437,18 +443,20 @@ export function DeviceList(props: DeviceListProps) {
                 aria-label={expanded ? "Collapse managed devices" : "Expand managed devices"}
                 onClick={() => toggle(manager.device_id)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggle(manager.device_id); }}
-                sx={{ cursor: "pointer", width: 18, textAlign: "center", color: "text.secondary", fontSize: "0.8rem", "&:hover": { color: m3.primary } }}>
+                sx={{ cursor: "pointer", width: 18, flex: "none", textAlign: "center", color: "text.secondary", fontSize: "0.8rem", "&:hover": { color: m3.primary } }}>
                 {expanded ? "▾" : "▸"}
               </Box>
               <VendorAvatar vendorHint={manager.vendor_hint} model={manager.model} hostname={manager.hostname ?? manager.device_id} />
+              <Box data-row-content sx={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5 }}>
               <Box role="button" tabIndex={0} onClick={() => rest.onSelectDevice(manager)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") rest.onSelectDevice(manager); }}
-                sx={{ flex: 1, minWidth: 0, cursor: "pointer" }}>
+                sx={{ flex: "1 1 96px", minWidth: 0, cursor: "pointer" }}>
                 <Typography variant="body2" sx={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={manager.hostname ?? manager.device_id}>
                   {manager.hostname ?? "UNKNOWN"}
                 </Typography>
-                <Typography sx={{ fontSize: 11, color: m3.onSurfaceVar, whiteSpace: "nowrap" }}>
+                <Typography sx={{ fontSize: 11, color: m3.onSurfaceVar, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={MANAGER_KIND[manager.vendor_hint] ?? "Management server"}>
                   {MANAGER_KIND[manager.vendor_hint] ?? "Management server"}
                 </Typography>
               </Box>
@@ -462,6 +470,7 @@ export function DeviceList(props: DeviceListProps) {
                 <StatusChip tone="neutral" label={`${total} managed`} dense />
               )}
               {manager.vendor_hint !== "infoblox" && total === 0 && listed.length > 0 && <StatusChip tone="neutral" label={`${listed.length} managed`} dense />}
+              </Box>
             </Box>
             {expanded && listed.length > 0 && (
               <Box sx={{ pl: 2, display: "flex", flexDirection: "column", gap: 0.75, borderLeft: `2px solid ${m3.outlineVar}`, ml: 1 }}>
@@ -475,7 +484,7 @@ export function DeviceList(props: DeviceListProps) {
                     sx={{ display: "flex", alignItems: "center", gap: 1, px: 1, py: 0.75, borderRadius: "8px", cursor: "pointer",
                       border: `1px solid ${m3.outlineVar}`, bgcolor: m3.scLowest, "&:hover": { bgcolor: m3.scLow } }}>
                     <StatusChip tone="neutral" label={listedLabels.chip} dense />
-                    <Typography sx={{ fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</Typography>
+                    <Typography sx={{ fontSize: 13, fontWeight: 600, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={name}>{name}</Typography>
                     <Typography sx={{ fontSize: 11, color: m3.onSurfaceVar }}>{listedLabels.tag}</Typography>
                   </Box>
                 ))}
@@ -493,7 +502,7 @@ export function DeviceList(props: DeviceListProps) {
                           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") toggle(k); }}
                           sx={{ display: "flex", alignItems: "center", gap: 1, cursor: "pointer", px: 0.5, py: 0.25 }}>
                           <Box component="span" sx={{ color: m3.onSurfaceVar, width: 12, fontSize: 12 }}>{domainOpen ? "▾" : "▸"}</Box>
-                          <Typography sx={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", color: m3.onSurfaceVar, flex: 1 }}>
+                          <Typography sx={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.04em", color: m3.onSurfaceVar, flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
                             {g.domain ?? "No domain"}
                           </Typography>
                           <Typography sx={{ fontSize: 11.5, color: m3.onSurfaceVar }}>{g.devices.length}</Typography>
@@ -643,9 +652,10 @@ function FlatDeviceList({
                 display: "flex",
                 alignItems: "center",
                 gap: 1,
-                height: 44,
+                minHeight: 44,
                 boxSizing: "border-box",
                 px: 1,
+                py: 0.5,
                 cursor: "pointer",
                 bgcolor: isSelected ? m3.primaryContainer : holdsSelectedDevice ? m3.secondaryContainer : m3.scLow,
                 borderRadius: "8px",
@@ -660,7 +670,7 @@ function FlatDeviceList({
                 hostname={clusterTitle}
               />
               {/* The name keeps at least ~12 characters; the chips wrap below it instead of squeezing it to one letter (PO 2026-11-24). */}
-              <Box sx={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, flexWrap: "wrap", rowGap: 0.5 }}>
+              <Box data-row-content sx={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, flexWrap: "wrap", rowGap: 0.5 }}>
                 <Typography
                   variant="body2"
                   data-cluster-name
@@ -669,7 +679,7 @@ function FlatDeviceList({
                 >
                   {clusterTitle}
                 </Typography>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0 }}>
+                <Box data-row-chips sx={{ display: "flex", alignItems: "center", gap: 0.5, flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }}>
                   <StatusChip tone="neutral" label="CLS" dense />
                   {clusterHealthLabel(members) !== "Live" && (
                     <StatusChip
@@ -685,38 +695,39 @@ function FlatDeviceList({
                         label={memberMode ? `${members.length} ${members.length === 1 ? "member" : "members"}` : `${clusterVsList.length} ${isPaloAlto ? "VSYS" : "VS"}`} />
                     </span>
                   )}
-                  {hasChevron && (
-                  <Box
-                    component="span"
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={memberMode ? membersOpen : !isCollapsed}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (memberMode) toggleMembers(ref); else toggle(ref);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.stopPropagation();
-                        if (memberMode) toggleMembers(ref); else toggle(ref);
-                      }
-                    }}
-                    sx={{
-                      cursor: "pointer",
-                      px: 0.5,
-                      color: "text.secondary",
-                      fontSize: "0.875rem",
-                      "&:hover": { color: m3.primary },
-                    }}
-                    title={memberMode
-                      ? (membersOpen ? "Collapse members" : "Expand members")
-                      : (isCollapsed ? "Expand virtual systems" : "Collapse virtual systems")}
-                  >
-                    {(memberMode ? !membersOpen : isCollapsed) ? "▼" : "▲"}
-                  </Box>
-                  )}
                 </Box>
               </Box>
+              {hasChevron && (
+                <Box
+                  component="span"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={memberMode ? membersOpen : !isCollapsed}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (memberMode) toggleMembers(ref); else toggle(ref);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.stopPropagation();
+                      if (memberMode) toggleMembers(ref); else toggle(ref);
+                    }
+                  }}
+                  sx={{
+                    cursor: "pointer",
+                    flex: "none",
+                    px: 0.5,
+                    color: "text.secondary",
+                    fontSize: "0.875rem",
+                    "&:hover": { color: m3.primary },
+                  }}
+                  title={memberMode
+                    ? (membersOpen ? "Collapse members" : "Expand members")
+                    : (isCollapsed ? "Expand virtual systems" : "Collapse virtual systems")}
+                >
+                  {(memberMode ? !membersOpen : isCollapsed) ? "▼" : "▲"}
+                </Box>
+              )}
             </Box>
             {!isCollapsed && (
               <Stack spacing={1}>
@@ -793,6 +804,7 @@ function FlatDeviceList({
                             />
                             <Typography
                               variant="body2"
+                              title={vsName}
                               sx={{
                                 fontWeight: isVsSelected ? 700 : 500,
                                 color: isVsSelected ? m3.primary : m3.onSurface,
@@ -961,6 +973,7 @@ function FlatDeviceList({
                         />
                         <Typography
                           variant="body2"
+                          title={vsName}
                           sx={{
                             fontWeight: isVsSelected ? 700 : 500,
                             color: isVsSelected ? m3.primary : m3.onSurface,
