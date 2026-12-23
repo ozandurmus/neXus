@@ -230,4 +230,40 @@ class BackupSchedulerWindowTest {
                             24 * 3600, JobWindowPolicy.ZONE_ID));
         }
     }
+
+    @Test void scheduledFleetRunSubmitsNeverBackedUpFirstThenTheOldestSuccess() {
+        var devices = mock(DeviceRepository.class);
+        var targets = new ArrayList<DeviceRecord>();
+        for (var id : List.of("recent", "never-b", "old", "never-a")) targets.add(target(id, "gateway", "check_point"));
+        when(devices.listAll()).thenReturn(targets.stream().map(BackupSchedulerWindowTest::summary).toList());
+        for (var target : targets) when(devices.find(target.deviceId())).thenReturn(Optional.of(target));
+        var jobs = mock(JobAdmissionService.class);
+        var submitted = new ArrayList<String>();
+        when(jobs.submit(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+            submitted.add(call.getArgument(1));
+            return new AdmissionResult.Admitted("job");
+        });
+        var clock = Clock.fixed(at("2026-12-23T02:00:00"), JobWindowPolicy.ZONE_ID);
+        var collector = new BackupCollectService(devices, jobs, java.util.Set.of(), true, clock)
+                .withBackupHistory(() -> java.util.Map.of(
+                        "recent", at("2026-12-22T02:10:00"), "old", at("2026-12-05T02:10:00")));
+
+        collector.requestCollectAll(ScheduledBackupWindowPolicy.ACTOR, "Scheduled fleet backup");
+        assertEquals(List.of("never-b", "never-a", "old", "recent"), submitted);
+
+        submitted.clear();
+        collector.requestCollectAll("operator", "operator requested a pre-maintenance backup");
+        assertEquals(List.of("recent", "never-b", "old", "never-a"), submitted, "a manual fleet run keeps the list order");
+    }
+
+    @Test void sweepEndsWhatWasSubmittedBeforeTheNewestClosedWindow() {
+        var queue = mock(com.securityexpert.nexus.ui2.persistence.jobrecords.ScheduledBackupQueueRepository.class);
+        when(queue.endMissedWindows(at("2026-12-22T03:00:00"))).thenReturn(53);
+        var scheduler = new BackupScheduler(new PolicyStore(), collector()).withMissedWindowSweep(queue);
+
+        assertEquals(53, scheduler.sweepMissedWindows(at("2026-12-23T02:59:59")));
+        scheduler.sweepMissedWindows(at("2026-12-23T03:00:00"));
+        verify(queue).endMissedWindows(at("2026-12-23T03:00:00"));
+        assertEquals(0, new BackupScheduler(new PolicyStore(), collector()).sweepMissedWindows(at("2026-12-23T12:00:00")));
+    }
 }

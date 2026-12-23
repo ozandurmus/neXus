@@ -1,6 +1,7 @@
 # Root cause: cp_gateway_backup jobs that stay REQUESTED forever
 
-Status: DRAFT (analysis only; no product code, database row or device was touched).
+Status: DRAFT (analysis); F1-F3 of section 6 implemented and automated-validated 2026-12-23 (PO approved; not yet
+validated in the real environment). F4 is not built.
 
 Evidence: repository source, plus the counts measured on the live database on 2026-12-22 21:55 Europe/Istanbul that
 the analysis brief supplies. This lane had no database access. Every statement that needs another live count is marked
@@ -161,3 +162,16 @@ from unnest(array['3a2028a2','74df5033','0b150e5f','49d4338b','6648fa6e']) p,
 select left(target_device_id::text,8), count(*), max(finished_at) from jobs
 where job_type='cp_mds_export' and state='COMPLETED' and submitted_at >= '2026-12-06' group by 1;
 ```
+
+## 8. Implementation notes (2026-12-23)
+
+- F1: `ScheduledBackupQueueRepository.endMissedWindows`, run every five minutes by the backup schedule trigger. Scope is
+  never-claimed rows (`lease_epoch = 0`) only, so a job that was claimed, deferred and then outlived its resume grace
+  still stays `REQUESTED`; F2 already ignores it for the MDS export.
+- F2: `MdsExportEligibility` ignores a scheduler row from an earlier day with no running resume grace.
+- F3: only the scheduled run is reordered. Every fleet backup has claim priority class 4 and each submission writes a
+  later `submitted_at`, so the claim follows the submission order and the claim statement is unchanged. An endpoint
+  deferral keeps `submitted_at`. A device that never succeeds stays first every night.
+- Refused connection (Palo Alto, seen 2026-12-23): the source holds no long wait for it. The keygen is tried three times
+  with 2 s and 4 s between, then the job ends `FAILED` and the slot and endpoint permit are released (tests added). What
+  held the two slots for over 30 minutes is NOT PROVEN from source; it needs those jobs' timestamps and transcripts.

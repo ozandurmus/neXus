@@ -7,6 +7,7 @@ import java.util.logging.Logger;
 
 import com.securityexpert.nexus.ui2.persistence.artefact.BackupPolicyRepository;
 import com.securityexpert.nexus.ui2.persistence.artefact.BackupPolicyRepository.BackupPolicy;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.ScheduledBackupQueueRepository;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.ScheduledBackupWindowPolicy;
 import com.securityexpert.nexus.ui2.service.schedule.FamilySwitch;
@@ -52,6 +53,29 @@ public final class BackupScheduler {
         this.mdsEligibility = Objects.requireNonNull(eligibility, "eligibility");
         this.mdsExportSwitch = Objects.requireNonNull(enabled, "enabled");
         return this;
+    }
+
+    private ScheduledBackupQueueRepository queue;
+
+    /** The repository {@link #sweepMissedWindows} ends jobs through; without it the sweep does nothing. */
+    public BackupScheduler withMissedWindowSweep(ScheduledBackupQueueRepository repository) {
+        this.queue = Objects.requireNonNull(repository, "repository");
+        return this;
+    }
+
+    /**
+     * Ends scheduled backup and MDS export jobs whose window closed before any worker claimed them: they can never run,
+     * and left REQUESTED they read as running and block that server's export. Runs at any hour, whatever the schedule
+     * or family switch says (it only ends jobs that are already dead).
+     *
+     * @return the number of missed backups recorded by this call
+     */
+    public int sweepMissedWindows(Instant now) {
+        if (queue == null) return 0;
+        int missed = queue.endMissedWindows(ScheduledBackupWindowPolicy.lastClosedWindowEnd(now));
+        if (missed > 0) LOG.warning("[BACKUP_SCHEDULE] missed backups: " + missed
+                + " scheduled jobs were never claimed before their window closed");
+        return missed;
     }
 
     /**

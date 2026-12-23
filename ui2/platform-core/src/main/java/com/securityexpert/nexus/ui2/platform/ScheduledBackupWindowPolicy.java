@@ -23,6 +23,9 @@ public final class ScheduledBackupWindowPolicy {
             "cp_gateway_backup", "cp_spark_sftp_backup", "pan_device_state_backup",
             "fgt_config_backup", "asa_config_backup", "https_vendor_backup", "rdw_cc_config_backup");
 
+    /** {@code terminal_reason} of a scheduled job that was never claimed before its window closed: a missed backup. */
+    public static final String WINDOW_MISSED_REASON = "BACKUP_WINDOW_MISSED";
+
     private ScheduledBackupWindowPolicy() { }
 
     public static boolean isScheduledBackup(String jobType, String actor) {
@@ -48,6 +51,12 @@ public final class ScheduledBackupWindowPolicy {
     public static boolean isOpen(Instant instant) {
         return !instant.isBefore(start(instant).toInstant())
                 && instant.isBefore(start(instant).plusHours(1).toInstant());
+    }
+
+    /** The end of the newest backup window that has closed at {@code instant}: a job submitted before it cannot open. */
+    public static Instant lastClosedWindowEnd(Instant instant) {
+        var end = start(instant).plusHours(1);
+        return instant.isBefore(end.toInstant()) ? end.minusDays(1).toInstant() : end.toInstant();
     }
 
     public static ZonedDateTime nextStart(Instant instant) {
