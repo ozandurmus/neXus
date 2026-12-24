@@ -29,7 +29,7 @@ import com.securityexpert.nexus.ui2.service.label.LabelService;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets;
 
 /**
- * Network label suggestions (V428) on PostgreSQL: only the latest inventory run of a firewall, the longest prefix,
+ * Network label suggestions (V430) on PostgreSQL: only the latest inventory run of a firewall, the longest prefix,
  * virtual systems, management and link networks, a network label a person rejected, the stored source, and that routes are
  * not read. Inventory rows are temporary tables of one connection (no device, job or route evidence outside the test).
  * Synthetic values only.
