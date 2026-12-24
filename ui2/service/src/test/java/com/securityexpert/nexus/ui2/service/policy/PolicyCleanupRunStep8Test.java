@@ -169,6 +169,14 @@ class PolicyCleanupRunStep8Test {
         assertEquals("BOUNDED", candidate(listed, "r-later").get("scheduleSubKind"));
         assertEquals("OPEN_ENDED_RECURRING", candidate(listed, "r-open").get("scheduleSubKind"));
 
+        var paged = run(service.get((String) listed.get("runId"),
+                new PolicyCleanupRunService.Page(1, 2, "", "none", true, false)));
+        assertEquals(4, paged.get("candidatesFiltered"), "the last-hit filter belongs to unused runs only");
+        assertEquals(list(listed, "candidates").subList(1, 3), list(paged, "candidates"), "the schedule order is kept");
+        assertEquals(Map.of("EXPIRED", 1, "EXPIRING_14D", 1, "BOUNDED", 1, "OPEN_ENDED_RECURRING", 1),
+                paged.get("candidatesBySubKind"), "counted over all candidates, not over the page");
+        assertEquals(List.of("r-ended"), list(paged, "preselectedCandidates").stream().map(c -> c.get("ruleId")).toList());
+
         var wider = run(service.get(start(Map.of("flow", "TIMED", "thresholdDays", 90))));
         assertEquals("EXPIRING_14D", candidate(wider, "r-later").get("scheduleSubKind"), "the run's own horizon decides");
         assertEquals("CLEANUP_THRESHOLD_INVALID", service.create(ACTOR, current.metadata().id(),
@@ -226,6 +234,11 @@ class PolicyCleanupRunStep8Test {
         assertEquals(false, conflict.get("preselected"));
         assertEquals("OVERRIDE_REASON_REQUIRED", service.approveStage(ACTOR, runId,
                 Map.of("stage", 1, "selections", List.of(Map.of("ruleId", "r-conflict", "option", "DISABLE_RULE")))).refusal().code());
+        var second = run(service.get(runId, new PolicyCleanupRunService.Page(1, 1, "", null, true, false)));
+        assertEquals(2, second.get("candidatesTotal"));
+        assertEquals(List.of(conflict), list(second, "candidates"));
+        assertEquals(null, second.get("candidatesNoHit"));
+        assertEquals(List.of(redundant), list(second, "preselectedCandidates"));
     }
 
     @Test

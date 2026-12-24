@@ -1,9 +1,11 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -12,6 +14,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -70,6 +73,12 @@ public class PolicyCleanupRunService {
     static final int MAX_COVERING = 10;
     static final int MAX_EXPIRING_HORIZON_DAYS = 90;
     private static final int NO_THRESHOLD = 1;
+    /** Candidates of one page when the request names no size, and the most one page holds. */
+    static final int PAGE_SIZE = 100, MAX_PAGE_SIZE = 200;
+    static final int MAX_FILTER_TEXT = 200;
+    private static final Duration CANDIDATE_CACHE_AGE = Duration.ofMinutes(5);
+    private static final int CANDIDATE_CACHE_ENTRIES = 4;
+    private static final String OLD_LAST_HIT = "old", NO_LAST_HIT = "none";
     /** A warning word of an Unused candidate: zero hits and no last-hit date, never pre-selected (PO 2026-12-23). */
     private static final String NO_HIT_RECORDED = "NO_HIT_RECORDED";
     private static final String SEEN_IN_LOGS = "SEEN_IN_LOGS", NOT_SEEN_IN_LOGS = "NOT_SEEN_IN_LOGS", LOGS_UNKNOWN = "LOGS_UNKNOWN";
@@ -106,6 +115,43 @@ public class PolicyCleanupRunService {
         }
     }
 
+    /**
+     * One page of the candidate list: where it starts, how many, a text filter on rule number and name, and the two-way filter of
+     * an unused run ({@code old} last hit or {@code none} recorded). {@code numberOnly} is set for a masked view, so a filter
+     * cannot be used to guess a masked name. {@code preselected} asks for every pre-selected candidate as well.
+     */
+    public record Page(int offset, int limit, String text, String lastHit, boolean preselected, boolean numberOnly) {
+        /** Null when the request names none of the page parameters; a refusal when one is not valid. */
+        public static Requested of(String offset, String limit, String text, String lastHit, String preselected, boolean masked) {
+            if (offset == null && limit == null && text == null && lastHit == null && preselected == null) {
+                return new Requested(null, null);
+            }
+            Integer from = wholeNumber(offset, 0), size = wholeNumber(limit, PAGE_SIZE);
+            String filter = text == null ? "" : text.strip();
+            String recorded = lastHit == null || lastHit.isBlank() ? null : lastHit;
+            if (from == null || size == null || size < 1 || filter.length() > MAX_FILTER_TEXT
+                    || recorded != null && !OLD_LAST_HIT.equals(recorded) && !NO_LAST_HIT.equals(recorded)) {
+                return new Requested(null, new Refusal(400, "CLEANUP_PAGE_INVALID", "The page is offset 0 or more, limit 1 to "
+                        + MAX_PAGE_SIZE + ", a filter of at most " + MAX_FILTER_TEXT + " characters and lastHit old or none."));
+            }
+            return new Requested(new Page(from, Math.min(size, MAX_PAGE_SIZE), filter, recorded,
+                    "true".equals(preselected), masked), null);
+        }
+
+        private static Integer wholeNumber(String value, int fallback) {
+            if (value == null) return fallback;
+            try {
+                int parsed = Integer.parseInt(value);
+                return parsed < 0 ? null : parsed;
+            } catch (NumberFormatException notANumber) {
+                return null;
+            }
+        }
+    }
+
+    public record Requested(Page page, Refusal refusal) {
+    }
+
     /** One report link of the chain, as the report service produced it. */
     public record ReportRef(String reportRunId, String sha256, Instant generatedAt, Instant expiresAt) {
     }
@@ -122,6 +168,7 @@ public class PolicyCleanupRunService {
     private final Supplier<PolicyScheduleSettingsService.Cleanup> settings;
     final Clock clock;
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
+    private final Map<String, CachedCandidates> candidateCache = new LinkedHashMap<>(8, 0.75f, true);
     private final PolicyCleanupObjectFlows objects;
     private final PolicyCleanupLogFlows logs;
     private boolean narrowingAllowed;
@@ -181,9 +228,17 @@ public class PolicyCleanupRunService {
     }
 
     public Answer get(String runId) {
+        return get(runId, null);
+    }
+
+    /**
+     * The run, with one page of its candidates when {@code page} is given. Without a page the answer keeps its first form: the
+     * first {@link PolicyProposalService#MAX_ITEMS} candidates. A run without a candidate list ignores the page.
+     */
+    public Answer get(String runId, Page page) {
         Optional<Run> found = load(runId);
         if (found.isEmpty()) return notFound();
-        return ok(wrap(detail(found.get())));
+        return ok(wrap(detail(found.get(), page)));
     }
 
     // --------------------------------------------------------------- writes
@@ -291,9 +346,12 @@ public class PolicyCleanupRunService {
         Candidates candidates = candidates(latest.get(), run.header().policyId(), run.header().flow(), run.header().thresholdDays());
         Map<String, Candidate> byRule = new HashMap<>();
         for (Candidate c : candidates.rows()) byRule.put(c.ruleId(), c);
-        if (!(body.get("selections") instanceof List<?> selections) || selections.isEmpty()
-                || selections.size() > PolicyProposalService.MAX_ITEMS) {
+        if (!(body.get("selections") instanceof List<?> selections) || selections.isEmpty()) {
             return fail(400, "CLEANUP_SELECTION_INVALID", "A stage needs 1 to " + PolicyProposalService.MAX_ITEMS + " selected rules.");
+        }
+        if (selections.size() > PolicyProposalService.MAX_ITEMS) {
+            return fail(400, "CLEANUP_SELECTION_INVALID", "A stage holds at most " + PolicyProposalService.MAX_ITEMS
+                    + " rules; " + selections.size() + " are selected. Select fewer and approve again.");
         }
         List<Map<String, Object>> items = new ArrayList<>();
         Map<String, Candidate> chosen = new LinkedHashMap<>();
@@ -1360,7 +1418,7 @@ public class PolicyCleanupRunService {
     private Candidates timedCandidates(PolicySnapshot snapshot, int horizonDays) {
         PolicyInsights.Report report = evidence.insights(snapshot, evidence.unusedDays());
         Map<String, Rule> rules = rulesById(snapshot);
-        Instant horizon = clock.instant().plus(java.time.Duration.ofDays(horizonDays));
+        Instant horizon = clock.instant().plus(Duration.ofDays(horizonDays));
         List<PolicyInsights.Insight> found = new ArrayList<>(report.insights());
         found.addAll(report.timedInventory());
         Map<String, Candidate> byRule = new LinkedHashMap<>();
@@ -1588,6 +1646,10 @@ public class PolicyCleanupRunService {
     // ---------------------------------------------------------------- views
 
     private Map<String, Object> detail(Run run) {
+        return detail(run, null);
+    }
+
+    private Map<String, Object> detail(Run run, Page page) {
         RunRow h = run.header();
         if (PolicyCleanupObjectFlows.handles(h.flow())) return objects.detail(run);
         Map<String, Object> view = headerView(h);
@@ -1608,9 +1670,14 @@ public class PolicyCleanupRunService {
                 } else if (usable && FLOW_CONSOLIDATION.equals(h.flow())) {
                     view.putAll(PolicyCleanupConsolidation.selectionView(latest.get()));
                 } else if (usable && !disabledOff) {
-                    Candidates candidates = candidates(latest.get(), h.policyId(), h.flow(), h.thresholdDays());
-                    view.put("candidates", candidates.rows().stream().limit(PolicyProposalService.MAX_ITEMS).map(Candidate::view).toList());
-                    view.put("candidatesTotal", candidates.rows().size());
+                    // Without a page the list is always computed again, and what it found serves the pages read after it.
+                    Candidates candidates = listed(latest.get(), h, page != null);
+                    if (page == null) {
+                        view.put("candidates", candidates.rows().stream().limit(PolicyProposalService.MAX_ITEMS).map(Candidate::view).toList());
+                        view.put("candidatesTotal", candidates.rows().size());
+                    } else {
+                        pageView(h.flow(), candidates.rows(), page, view);
+                    }
                     view.put("excluded", candidates.excluded());
                 }
             } else {
@@ -1636,6 +1703,70 @@ public class PolicyCleanupRunService {
         view.put("phase", phase);
         view.put("statement", W0_STATEMENT);
         return view;
+    }
+
+    private record CachedCandidates(WeakReference<PolicySnapshot> snapshot, Instant at, Candidates candidates) {
+    }
+
+    /**
+     * The candidates a run lists. A page click reuses the last computation while the stored snapshot is the same instance and it
+     * is younger than five minutes; an approval never reads this, it computes again. The age covers what changes without a new
+     * collection (usage ledger, the clock of a timed run).
+     */
+    private Candidates listed(PolicySnapshot snapshot, RunRow h, boolean reuse) {
+        String key = h.policyId() + "|" + h.flow() + "|" + h.thresholdDays();
+        Instant now = clock.instant();
+        if (reuse) {
+            synchronized (candidateCache) {
+                CachedCandidates hit = candidateCache.get(key);
+                if (hit != null && hit.snapshot().get() == snapshot
+                        && Duration.between(hit.at(), now).abs().compareTo(CANDIDATE_CACHE_AGE) < 0) {
+                    return hit.candidates();
+                }
+            }
+        }
+        // ponytail: two first requests at once both compute; the heavy bulkhead bounds them. Single flight if that is measured.
+        Candidates computed = candidates(snapshot, h.policyId(), h.flow(), h.thresholdDays());
+        synchronized (candidateCache) {
+            candidateCache.put(key, new CachedCandidates(new WeakReference<>(snapshot), now, computed));
+            if (candidateCache.size() > CANDIDATE_CACHE_ENTRIES) candidateCache.remove(candidateCache.keySet().iterator().next());
+        }
+        return computed;
+    }
+
+    /** One page of the candidates: the order and every count are over all of them, the filters only narrow what is paged. */
+    private static void pageView(String flow, List<Candidate> all, Page page, Map<String, Object> view) {
+        boolean unused = FLOW_UNUSED.equals(flow);
+        List<Candidate> ordered = new ArrayList<>(all);
+        // Rules with an old last hit first, then rules with no hit recorded; the sort is stable, so each keeps its rule order.
+        if (unused) ordered.sort(Comparator.comparing((Candidate c) -> c.warnings().contains(NO_HIT_RECORDED)));
+        String text = page.text().toLowerCase(Locale.ROOT);
+        String number = text.startsWith("#") ? text.substring(1) : text;
+        List<Candidate> filtered = ordered.stream()
+                .filter(c -> !unused || page.lastHit() == null
+                        || c.warnings().contains(NO_HIT_RECORDED) == NO_LAST_HIT.equals(page.lastHit()))
+                .filter(c -> text.isEmpty() || !number.isEmpty() && String.valueOf(c.number()).contains(number)
+                        || !page.numberOnly() && c.ruleName() != null && c.ruleName().toLowerCase(Locale.ROOT).contains(text))
+                .toList();
+        view.put("candidates", filtered.stream().skip(page.offset()).limit(page.limit()).map(Candidate::view).toList());
+        view.put("candidatesTotal", all.size());
+        view.put("candidatesFiltered", filtered.size());
+        view.put("candidatesOffset", page.offset());
+        view.put("candidatesLimit", page.limit());
+        view.put("candidatesFilterScope", page.numberOnly() ? "NUMBER" : "NUMBER_AND_NAME");
+        if (unused) {
+            long noHit = all.stream().filter(c -> c.warnings().contains(NO_HIT_RECORDED)).count();
+            view.put("candidatesOldLastHit", all.size() - noHit);
+            view.put("candidatesNoHit", noHit);
+        }
+        if (FLOW_TIMED.equals(flow)) {
+            Map<String, Integer> subKinds = new LinkedHashMap<>();
+            for (Candidate c : all) subKinds.merge(String.valueOf(c.evidence().get("scheduleSubKind")), 1, Integer::sum);
+            view.put("candidatesBySubKind", subKinds);
+        }
+        if (page.preselected()) {
+            view.put("preselectedCandidates", ordered.stream().filter(Candidate::preselected).map(Candidate::view).toList());
+        }
     }
 
     /** The ledger steps of a run as the body lists them: the chain, with the counts of the scope and of each approval. */
