@@ -17,6 +17,12 @@ public record PairEvaluation(Verdict verdict, List<Route> routes, List<String> b
 
     public enum RouteVerdict { BLOCKED, OPEN, UNKNOWN }
 
+    /**
+     * Why a route is not decided by a firewall alone: the mandatory firewalls permit no service in common, or a service
+     * definition that decides it is missing.
+     */
+    public enum RouteReason { NO_COMMON_SERVICE, SERVICE_NOT_RESOLVED }
+
     /** In order: the strictest first. Of several rule lists on one firewall the strictest wins. */
     public enum FirewallVerdict { BLOCKS, UNKNOWN, PERMITS_SPECIFIC, PERMITS_ALL_EXCEPT, PERMITS_ALL }
 
@@ -35,10 +41,16 @@ public record PairEvaluation(Verdict verdict, List<Route> routes, List<String> b
     public record Firewall(String name, String vendor, boolean mandatory, FirewallVerdict verdict, UnknownReason unknownReason) {
     }
 
-    public record Route(RouteVerdict verdict, List<Hop> hops, List<Firewall> firewalls) {
+    /**
+     * {@code commonServices}: what every firewall on the way of an open route permits; {@code commonServicesComplete} is false
+     * when some of it has no known definition, so there can be more.
+     */
+    public record Route(RouteVerdict verdict, List<Hop> hops, List<Firewall> firewalls, RouteReason reason,
+            List<String> commonServices, boolean commonServicesComplete) {
         public Route {
             hops = List.copyOf(hops);
             firewalls = List.copyOf(firewalls);
+            commonServices = List.copyOf(commonServices);
         }
     }
 

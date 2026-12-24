@@ -99,6 +99,11 @@ export interface DataTableProps<T> {
   /** A fixed height with its own scroll, for a list that sits above a detail. */
   readonly maxHeight?: number | string;
   readonly testId?: string;
+  /**
+   * What an opened row shows under itself, across every column; null for a closed row. The caller owns the toggle (a
+   * button in one of its columns), so the open state is reachable by keyboard.
+   */
+  readonly renderExpanded?: (row: T, index: number) => ReactNode;
   /** The table's sort state (`useTableSort(sortColumnsOf(columns))`); headers of columns with a `sort` become sortable. */
   readonly sort?: TableSortState<T>;
   /**
@@ -111,7 +116,7 @@ export interface DataTableProps<T> {
 
 const ONE_LINE = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 
-export function DataTable<T>({ ariaLabel, columns: allColumns, rows, rowKey, actions, page, emptyText = "No rows.", onRowClick, selectedKey, stickyFirst: stickyFirstProp = false, footer, maxHeight, testId, sort, fitColumns: fit }: DataTableProps<T>) {
+export function DataTable<T>({ ariaLabel, columns: allColumns, rows, rowKey, actions, page, emptyText = "No rows.", onRowClick, selectedKey, stickyFirst: stickyFirstProp = false, footer, maxHeight, testId, sort, fitColumns: fit, renderExpanded }: DataTableProps<T>) {
   const d = DENSITY.compact;
   const hasActions = Boolean(actions);
   const root = useRef<HTMLDivElement>(null);
@@ -157,6 +162,7 @@ export function DataTable<T>({ ariaLabel, columns: allColumns, rows, rowKey, act
               const key = rowKey(row, index);
               const items = actions ? actions(row) : [];
               const expanded = hasDetail && open.has(key);
+              const below = renderExpanded ? renderExpanded(row, index) : null;
               return (
                 <Fragment key={key}>
                 <TableRow hover={Boolean(onRowClick)} selected={selectedKey === key} onClick={onRowClick ? () => onRowClick(row) : undefined}
@@ -190,6 +196,11 @@ export function DataTable<T>({ ariaLabel, columns: allColumns, rows, rowKey, act
                     <TableCell colSpan={span} sx={{ bgcolor: m3.scLow, whiteSpace: "normal" }}>
                       <ColumnDetail columns={detailColumns} row={row} index={index} />
                     </TableCell>
+                  </TableRow>
+                ) : null}
+                {below ? (
+                  <TableRow data-row-expanded={key}>
+                    <TableCell colSpan={span} sx={{ bgcolor: m3.scLow, whiteSpace: "normal", overflowWrap: "anywhere" }}>{below}</TableCell>
                   </TableRow>
                 ) : null}
                 </Fragment>

@@ -35,7 +35,8 @@ public final class AccessPathController {
      * Either {@code sources}, {@code destinations} and {@code service}, or {@code lines}: pasted text with one access per line
      * (source, destination, TCP or UDP and port).
      */
-    public record QueryRequest(String name, List<String> sources, List<String> destinations, String service, String lines) {
+    public record QueryRequest(String name, List<String> sources, List<String> destinations, String service, String lines,
+            Boolean save) {
     }
 
     public record RunRequest(String resumeRunId) {
@@ -60,7 +61,8 @@ public final class AccessPathController {
     @PostMapping("/api/v2/access-path-reports")
     public ResponseEntity<AccessPathResponse> create(@RequestBody QueryRequest body, HttpServletRequest request) {
         return write(request, ActionRegistry.ACCESS_PATH_REPORT_RUN,
-                actor -> service.create(actor, body.name(), body.sources(), body.destinations(), body.service(), body.lines()));
+                actor -> service.create(actor, body.name(), body.sources(), body.destinations(), body.service(), body.lines(),
+                        !Boolean.FALSE.equals(body.save())));
     }
 
     @PutMapping("/api/v2/access-path-reports/queries/{id}")

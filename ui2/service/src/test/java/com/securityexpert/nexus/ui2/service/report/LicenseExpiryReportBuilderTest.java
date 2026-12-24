@@ -182,7 +182,8 @@ class LicenseExpiryReportBuilderTest {
             sql = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
-            if (t == ReportTemplate.POL_01) continue; // POL-01 joined the CHECK in V353 (PolicyProposalReportTest)
+            // POL-01 joined the CHECK in V353 (PolicyProposalReportTest), ACC-01 in V429 (AccessPathReportBuilderTest).
+            if (t == ReportTemplate.POL_01 || t == ReportTemplate.ACC_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

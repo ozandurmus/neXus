@@ -122,6 +122,13 @@ final class ReportFixtures {
         CutoverImpactFixture cutover = new CutoverImpactFixture();
         /** One stored synthetic policy proposal and policy snapshot analysis for POL-01 (id {@link PolicyProposalReportFixture#PROPOSAL_ID}). */
         PolicyProposalReportFixture policy = new PolicyProposalReportFixture();
+        /** The stored access path runs of ACC-01; absent: the build fails closed. */
+        AccessPathReportBuilder.Source accessPath;
+
+        @Override
+        public AccessPathReportBuilder.Source accessPath() {
+            return accessPath == null ? ReportData.super.accessPath() : accessPath;
+        }
 
         @Override
         public List<DeviceSummaryRecord> devices() {

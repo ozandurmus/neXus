@@ -178,6 +178,7 @@ describe("legacy route rewrites", () => {
     ["?screen=overview", "/home", "overview", "shell", "overview", "overview"],
     ["?screen=overview&wall=1", "/home?wall=1", "overview", "shell", "overview", "overview"],
     ["?screen=reports", "/reports", "reports", "shell", "reports", "reports"],
+    ["?screen=reports&tab=tufin", "/reports?tab=tufin", "reports", "shell", "tufin-query", "reports"],
     ["?screen=reports&template=LIC-01&run=run-7", "/reports?template=LIC-01&run=run-7", "reports", "shell", "reports", "reports"],
     // Administration canonical groups & historical aliases
     ["?screen=administration", "/admin/registry", "administration", "shell", "admin-registry", "admin-registry"],

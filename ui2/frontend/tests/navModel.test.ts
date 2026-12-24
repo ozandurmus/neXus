@@ -26,8 +26,8 @@ import { SCREEN_IDS, isScreenId, type ScreenId } from "../src/contracts/screens"
 const leafIds = NAV_LEAVES.map((l) => l.id);
 
 describe("the modular navigation model (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md §§1-3 & UI_DESIGN_LANGUAGE_V2.md §3)", () => {
-  it("keeps all 31 unique leaf destinations, flat 3-6 item module rails, Home, Reports, and two-section Administration", () => {
-    expect(NAV_LEAVES).toHaveLength(31);
+  it("keeps all 32 unique leaf destinations, flat 3-6 item module rails, Home, Reports, and two-section Administration", () => {
+    expect(NAV_LEAVES).toHaveLength(32);
     expect(new Set(leafIds).size).toBe(leafIds.length);
     expect(new Set(NAV_LEAVES.map((l) => l.href)).size).toBe(NAV_LEAVES.length);
     expect([...new Set(NAV_LEAVES.map((l) => l.screen))].sort()).toEqual(

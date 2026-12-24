@@ -93,7 +93,9 @@ public final class PdfReportRenderer implements ReportRenderer {
                     }
                     doc.add(kpis);
                 }
-                for (ReportDocument.Table t : s.tables()) {
+                for (ReportDocument.Table original : s.tables()) {
+                    // A table too wide or long for a page is cut to its page form; the XLSX and CSV files carry all of it.
+                    ReportDocument.Table t = AccessPathReportBuilder.pageForm(original);
                     doc.add(new Paragraph(t.title(), BOLD));
                     PdfPTable table = new PdfPTable(t.columns().size());
                     table.setWidthPercentage(100);
@@ -162,7 +164,7 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static Color statusFill(String text) {
         if (text == null) return STATUS_NEUTRAL_FILL;
         return switch (text.trim().toUpperCase(java.util.Locale.ROOT)) {
-            case "BAD", "FAILED", "NOT_READY", "CRITICAL", "OUT_OF_COMPLIANCE" -> STATUS_BAD_FILL;
+            case "BAD", "FAILED", "NOT_READY", "CRITICAL", "OUT_OF_COMPLIANCE", "BLOCKED", "BLOCKING" -> STATUS_BAD_FILL;
             case "WARN", "STALE", "OBSERVED_PARTIAL", "STALE_SNAPSHOT", "DRIFTED", "KEPT_INVALIDATED", "SUBMITTED", "REJECTED" -> STATUS_WARN_FILL;
             default -> STATUS_NEUTRAL_FILL;
         };

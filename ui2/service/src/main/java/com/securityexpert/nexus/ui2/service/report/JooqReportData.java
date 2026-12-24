@@ -27,6 +27,7 @@ public final class JooqReportData implements ReportData {
     private final CutoverImpactReportBuilder.Source cutover;
     private com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository adminAccounts;
     private PolicyProposalReportBuilder.Source policyProposals;
+    private AccessPathReportBuilder.Source accessPath;
 
     public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover) {
         this(reads, devices, failover, null);
@@ -64,6 +65,20 @@ public final class JooqReportData implements ReportData {
     public JooqReportData withPolicyProposals(PolicyProposalReportBuilder.Source source) {
         this.policyProposals = source;
         return this;
+    }
+
+    /** The ACC-01 source; without it the export fails closed. */
+    public JooqReportData withAccessPath(AccessPathReportBuilder.Source source) {
+        this.accessPath = source;
+        return this;
+    }
+
+    @Override
+    public AccessPathReportBuilder.Source accessPath() {
+        if (accessPath == null) {
+            throw new IllegalStateException("The access path report is unavailable; the export cannot be built");
+        }
+        return accessPath;
     }
 
     @Override
