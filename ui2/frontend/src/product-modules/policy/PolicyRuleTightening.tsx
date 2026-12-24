@@ -225,8 +225,9 @@ function Result({ analysed, target }: { readonly analysed: Analysed; readonly ta
 }
 
 /**
- * "Narrow this rule" on the detail of a broad rule: one log file in, exact narrower rules out. The file, its rows and the answer are
- * never stored, and nothing contacts a device or enters a change list. Shown only when the server says this user may upload a log.
+ * "Narrow this rule" on the detail of a broad rule: one log file in, exact narrower rules out. The file and its rows are never stored;
+ * the chosen rules are stored only when they are sent to approval. Nothing contacts a device or enters a change list. Shown only when
+ * the server says this user may upload a log.
  */
 export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly policy: string; readonly ruleId: string; readonly ruleName?: string }) {
   // The policy the server said this user may upload a log for; the role planes are wider than that permission.
@@ -280,7 +281,7 @@ export function PolicyRuleTightening({ policy, ruleId, ruleName }: { readonly po
 
   if (!open) return <Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={() => setOpen(true)}>Narrow this rule from a log</Button>;
   return <Box role="group" aria-label="Narrow this rule from a log" sx={{ mt: 1.5, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2 }}>
-    <Typography variant="body2">Upload a traffic log that names this rule. Nothing is sent to a device, and the file and the result are never saved.</Typography>
+    <Typography variant="body2">Upload a traffic log that names this rule. Nothing is sent to a device, and the file is never saved. The chosen rules are saved only when you send them to approval.</Typography>
     <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
       <Button component="label" role={undefined} variant="outlined" size="small" disabled={busy}>Choose log export
         <input aria-label="Traffic log CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></Button>

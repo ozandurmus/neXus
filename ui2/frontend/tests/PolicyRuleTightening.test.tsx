@@ -142,7 +142,8 @@ describe("Send to approval", () => {
     return { sent, openRun };
   }
   const openDialog = async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Send to approval" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send to approval" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send to approval" }));
     return screen.findByRole("dialog", { name: "Send to approval" });
   };
   const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", ruleId: "r1" };
@@ -162,6 +163,7 @@ describe("Send to approval", () => {
     expect(dialog.textContent).toContain("2 new rules for the broad rule #7 · RULE-TANGO-7.");
     expect(dialog.textContent).toContain("Overwatch changes nothing on the firewall. An administrator adds the rules by hand after the approval.");
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Waiting days" }), { target: { value: "14" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/a cleanup run was created/)).toBeTruthy();
     expect(sent).toEqual([{ file: "log.csv", mapping: { ...columns, choice: "SEVERAL", resultSha256: SHA, positions: "1,2", waitDays: "14" } }]);
@@ -176,6 +178,7 @@ describe("Send to approval", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /^One rule/ }));
     const dialog = await openDialog();
     expect(dialog.textContent).toContain("1 new rule for the broad rule");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await screen.findByText(/a cleanup run was created/);
     expect(sent[0].mapping).toEqual({ ...columns, choice: "SINGLE", resultSha256: SHA });
@@ -191,6 +194,7 @@ describe("Send to approval", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "too short" } });
     expect(send.disabled).toBe(true);
     fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Synthetic reason for the test" } });
+    await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
     await screen.findByText(/a cleanup run was created/);
     expect(sent[0].mapping).toMatchObject({ reason: "Synthetic reason for the test" });
@@ -202,6 +206,7 @@ describe("Send to approval", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 2" }));
     const dialog = await openDialog();
     expect(dialog.textContent).toContain("1 of 2 observed source, destination and port combinations are left out");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await screen.findByText(/a cleanup run was created/);
     expect(sent[0].mapping).toMatchObject({ choice: "SEVERAL", positions: "1" });
@@ -215,6 +220,7 @@ describe("Send to approval", () => {
     mountSend(sendable(), { code, error: code }, 409);
     await analyse();
     const dialog = await openDialog();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(dialog.textContent).toContain(words));
   });
