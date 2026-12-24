@@ -1,7 +1,8 @@
 # Root cause: cp_gateway_backup jobs that stay REQUESTED forever
 
 Status: DRAFT (analysis); F1-F3 of section 6 implemented and automated-validated 2026-12-23 (PO approved; not yet
-validated in the real environment). F4 is not built.
+validated in the real environment). F4: only the longer start window is built (section 10, 2026-12-24); slots and claim
+loops are unchanged.
 
 Evidence: repository source, plus the counts measured on the live database on 2026-12-22 21:55 Europe/Istanbul that
 the analysis brief supplies. This lane had no database access. Every statement that needs another live count is marked
@@ -196,3 +197,32 @@ that missed first on the next night. The capacity question is F4, a PO decision.
 
 **Still open.** Real-environment proof: no export has completed at night since this change.
 
+
+## 10. Note 2026-12-24: a scheduled backup may START until 04:00 (F4, the window part)
+
+**Facts** (HOST-A, counts only): on nine of the ten nights 2026-12-15..24, 1 to 5 of about 131 scheduled backups were not
+started before 03:00.
+
+**Change** (PO task of 2026-12-24). The start (claim) window is `[02:00, 04:00)` Europe/Istanbul. Its length has one
+owner, `ScheduledBackupWindowPolicy.LENGTH`. Submission times (02 hour, MDS export from 02:30, canary 00:45), claim loops,
+slots, claim order, per-device exclusion, timeouts, retries, device commands and manual jobs are unchanged. No migration.
+
+**What is tied to the end of the window.**
+
+| Item | After the change |
+|---|---|
+| Missed-window sweep | Ends a never-claimed scheduled job from 04:00 (five-minute ticks). The missed-backup mail (`backup_failure`) follows the sweep, so it moves from about 03:00 to about 04:00. No fixed-time morning summary exists in the product. |
+| Event-trigger hold | 01:45 to 04:00, in the claim statement and in the submit decision. A stored timing row with 03:00 is read as 04:00 (the V367 column default and lower bound stay 180). Event-triggered collections wait up to one hour longer. |
+| Resume grace (V263) | Rule unchanged, anchor moves: a scheduled backup deferred by a drain or admission contention is normally claimable until 04:30 (was 03:30), never after 06:00 (was 05:00). |
+| MDS export | Requested only by the 02-hour trigger, so a server still busy at 02:59 gets no export that night (as before). A submitted export may now be claimed until 04:00. |
+| Credential canary and alert hold | Canary unchanged. The hold cancels the day's still-waiting scheduled jobs, now possibly after 03:00 too. |
+| Radware Cyber Controller backup | No separate 03:00 job exists any more; it is part of the 02:00 fleet run. |
+| Deploy and drain | **Gets worse.** The ship runner holds rollouts only at 02:00-02:10 (slot) and 01:55-02:20 (nightly e2e). A backup-pod rollout between 03:00 and 04:00 now meets scheduled backups that are still waiting: claims stop while it drains, so they can miss the window, and the drain can wait longer for running backups. Not changed here (`tools/delivery`). |
+| Device load | A gateway backup may now start around 03:00, when many gateways run their own HCP (effect NOT MEASURED). |
+
+**The HOST-A platform backup** (timer 01:30 UTC plus up to 15 minutes, so 04:30-04:45 local). A backup started at 03:59
+may still run then. The platform backup script stops no pod and takes a `pg_dump` snapshot, which does not block job
+updates, so the device backup continues; the dump holds that job as in flight. The artefact store is not part of the
+platform archive. Shared disk and CPU load is NOT MEASURED.
+
+**Still open.** Real-environment proof: no night has run with the 04:00 window.

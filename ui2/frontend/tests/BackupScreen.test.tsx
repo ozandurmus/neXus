@@ -90,7 +90,7 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
     expect(screen.queryByText("00 / 06 / 12 / 18")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: /Retention/i })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Retention/i }));
-    expect(await screen.findByText("Fleet backup schedule: daily at 02:00 GMT+3; starts allowed until 02:59.")).toBeInTheDocument();
+    expect(await screen.findByText("Fleet backup schedule: daily at 02:00 GMT+3; starts allowed until 03:59.")).toBeInTheDocument();
     expect(screen.getByText(/every backup target runs once a day at 02:00 GMT\+3/)).toBeInTheDocument();
   });
 

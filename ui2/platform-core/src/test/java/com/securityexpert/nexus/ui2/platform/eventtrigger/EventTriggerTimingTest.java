@@ -54,6 +54,10 @@ class EventTriggerTimingTest {
         // below the quiet time, 600 or less; the record and the table keep that rule as a backstop should the envelope ever change.)
         assertThrows(IllegalArgumentException.class, () -> new EventTriggerTiming(105, 180, 45, 90, 600, 600, 6, 5));
         assertEquals(d, new EventTriggerTiming(105, 180, 45, 90, 600, 600, 6, 30));
+        // A row stored while the window ended at 03:00 is read up to the window end; a later end is kept.
+        assertEquals(240, new EventTriggerTiming(105, 180, 45, 90, 600, 600, 6, 30).blackoutEndMinute());
+        assertEquals(240, d.blackoutEndMinute());
+        assertEquals(300, new EventTriggerTiming(105, 300, 45, 90, 600, 600, 6, 30).blackoutEndMinute());
     }
 
     @Test
@@ -148,22 +152,22 @@ class EventTriggerTimingTest {
 
     @Test
     void theBlackoutAndTheGuardFollowTheTimingInTheGuardAndInTheDispatch() {
-        EventTriggerTiming wide = new EventTriggerTiming(60, 240, 30, 90, 600, 600, 6, 30);
+        EventTriggerTiming wide = new EventTriggerTiming(60, 300, 30, 90, 600, 600, 6, 30);
         EventTriggerWindowGuard guard = new EventTriggerWindowGuard(java.time.Clock.fixed(BASE, java.time.ZoneOffset.UTC));
 
-        // 01:10 is outside the shipped blackout and inside one that starts at 01:00; 03:30 is inside one that ends at 04:00.
+        // 01:10 is outside the shipped blackout and inside one that starts at 01:00; 04:30 is inside one that ends at 05:00.
         assertFalse(EventTriggerWindowGuard.isInBackupBlackout(at(1, 10)));
         assertTrue(EventTriggerWindowGuard.isInBackupBlackout(at(1, 10), wide));
-        assertFalse(EventTriggerWindowGuard.isInBackupBlackout(at(3, 30)));
-        assertTrue(EventTriggerWindowGuard.isInBackupBlackout(at(3, 30), wide));
-        assertFalse(EventTriggerWindowGuard.isInBackupBlackout(at(4, 0), wide));
+        assertFalse(EventTriggerWindowGuard.isInBackupBlackout(at(4, 30)));
+        assertTrue(EventTriggerWindowGuard.isInBackupBlackout(at(4, 30), wide));
+        assertFalse(EventTriggerWindowGuard.isInBackupBlackout(at(5, 0), wide));
         assertFalse(EventTriggerWindowGuard.isInPreWindowGuard(at(11, 35)));
         assertTrue(EventTriggerWindowGuard.isInPreWindowGuard(at(11, 35), wide));
         assertFalse(EventTriggerWindowGuard.isInPreWindowGuard(at(11, 29), wide));
         assertEquals(EventTriggerWindowGuard.GuardDecision.ALLOWED, guard.evaluate(at(1, 10), false, false, true).decision());
         EventTriggerWindowGuard.GuardResult deferred = guard.evaluate(at(1, 10), false, false, true, wide);
         assertEquals(EventTriggerWindowGuard.GuardDecision.DEFERRED_BACKUP_WINDOW, deferred.decision());
-        assertEquals(at(4, 0), deferred.earliestReleaseAt());
+        assertEquals(at(5, 0), deferred.earliestReleaseAt());
 
         ScopeState dirty = EventTriggerScopeStateMachine.onMatchEvent(ScopeState.idle(), "evt-1", at(1, 5)).state();
         Instant due = at(1, 10);
@@ -172,7 +176,7 @@ class EventTriggerTimingTest {
         DispatchResult inWide = EventTriggerScopeStateMachine.evaluateDispatch(
                 dirty, due, 0, true, false, false, true, "job-1", wide);
         assertEquals(DispatchOutcome.DEFERRED_BACKUP_WINDOW, inWide.outcome());
-        assertEquals(at(4, 0), inWide.nextEligibleAt());
+        assertEquals(at(5, 0), inWide.nextEligibleAt());
         assertTrue(inWide.state().dirty());
 
         ScopeState noon = EventTriggerScopeStateMachine.onMatchEvent(ScopeState.idle(), "evt-2", at(11, 30)).state();

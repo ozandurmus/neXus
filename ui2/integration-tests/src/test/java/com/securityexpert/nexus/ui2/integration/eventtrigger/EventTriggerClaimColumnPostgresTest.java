@@ -253,13 +253,13 @@ class EventTriggerClaimColumnPostgresTest {
         assertTrue(dao(TEN_THIRTY).claimNext("general-first", ELIGIBLE, LEASE).isEmpty());
     }
 
-    /** The blackout bounds are statement parameters 10 and 11 (the DAO fills them from 01:45 and 03:00 of the clock's day). */
+    /** The blackout bounds are statement parameters 10 and 11 (the DAO fills them from 01:45 and 04:00 of the clock's day). */
     @Test
     void anExemptJobIsNotClaimedInsideTheBackupBlackoutButIsOutsideIt() throws Exception {
         insertExempt("exempt-blackout");
         Instant now = Instant.now();
         assertEquals(List.of(), claimWithBlackout(now.minusSeconds(3600).toString(), now.plusSeconds(3600).toString()),
-                "the statement's clock is inside [01:45, 03:00): no claim");
+                "the statement's clock is inside [01:45, 04:00): no claim");
         assertEquals("REQUESTED", state("exempt-blackout"));
         assertEquals(List.of(), claimWithBlackout("-infinity", "infinity"));
         assertEquals(List.of("exempt-blackout"), claimWithBlackout(now.plusSeconds(3600).toString(), now.plusSeconds(7200).toString()));

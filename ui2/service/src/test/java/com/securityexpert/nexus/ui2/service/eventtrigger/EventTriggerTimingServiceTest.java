@@ -192,7 +192,7 @@ class EventTriggerTimingServiceTest {
         assertTrue(service.useShippedValues(ADMIN, REASON).ok());
         assertFalse(service.useShippedValues(ADMIN, REASON).changed());
         assertTrue(store.calls.isEmpty(), "with no row, the shipped values are already in force");
-        assertTrue(service.write(ADMIN, map("blackout_end_minute", 240, "guard_start_minute", 30), REASON).ok());
+        assertTrue(service.write(ADMIN, map("blackout_end_minute", 300, "guard_start_minute", 30), REASON).ok());
         WriteResult reset = service.useShippedValues(ADMIN, "back to the shipped values");
         assertTrue(reset.ok());
         assertTrue(reset.changed());
@@ -332,21 +332,23 @@ class EventTriggerTimingServiceTest {
         assertEquals(Outcome.DEFERRED_BACKUP_WINDOW, decisions.decide(event(), target, istanbul(1, 10)));
         assertEquals(Outcome.SUBMIT, decisions.decide(event(), target, istanbul(0, 59)));
         assertEquals(LocalTime.of(1, 0), settings.windowSettings().blackoutStart());
-        assertEquals(LocalTime.of(3, 0), settings.windowSettings().blackoutEnd());
+        assertEquals(LocalTime.of(4, 0), settings.windowSettings().blackoutEnd());
     }
 
     @Test
-    void aBlackoutWidenedToEndAtFourAndAGuardFromMinuteThirtyDeferAsStored() {
+    void aBlackoutWidenedToEndAtFiveAndAGuardFromMinuteThirtyDeferAsStored() {
         var timing = service();
         var settings = new EventTriggerSettingsService(mock(EventTriggerSettingsStore.class), actor -> false, timing.supplier());
         var decisions = decisions(settings);
         var target = new Target("src-1", "domain-token-1");
-        assertEquals(Outcome.SUBMIT, decisions.decide(event(), target, istanbul(3, 30)));
+        assertEquals(Outcome.SUBMIT, decisions.decide(event(), target, istanbul(4, 30)));
         assertEquals(Outcome.SUBMIT, decisions.decide(event(), target, istanbul(11, 35)));
 
-        assertTrue(timing.write(ADMIN, map("blackout_end_minute", 240, "guard_start_minute", 30), REASON).ok());
-        assertEquals(Outcome.DEFERRED_BACKUP_WINDOW, decisions.decide(event(), target, istanbul(3, 30)));
-        assertEquals(Outcome.SUBMIT, decisions.decide(event(), target, istanbul(4, 0)));
+        assertEquals(Refusal.TIMING_LOOSENING_NEEDS_PO,
+                timing.write(ADMIN, map("blackout_end_minute", 180), REASON).refusal(), "03:00 is now looser than shipped");
+        assertTrue(timing.write(ADMIN, map("blackout_end_minute", 300, "guard_start_minute", 30), REASON).ok());
+        assertEquals(Outcome.DEFERRED_BACKUP_WINDOW, decisions.decide(event(), target, istanbul(4, 30)));
+        assertEquals(Outcome.SUBMIT, decisions.decide(event(), target, istanbul(5, 0)));
         assertEquals(Outcome.DEFERRED_WINDOW_GUARD, decisions.decide(event(), target, istanbul(11, 35)));
         assertEquals(Outcome.SUBMIT, decisions.decide(event(), target, istanbul(11, 29)));
     }

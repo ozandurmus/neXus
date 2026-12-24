@@ -165,6 +165,7 @@ describe("support bundles screen", () => {
   it("hints at a time that collides with neXus' own night work, never refusing it", () => {
     expect(collisionHint("2026-11-16T02:30")).toMatch(/backups/);
     expect(collisionHint("2026-11-16T03:10")).toMatch(/HCP/);
+    expect(collisionHint("2026-11-16T03:10")).toMatch(/backups may still start/);
     expect(collisionHint("2026-11-16T06:00")).toMatch(/system-log/);
     expect(collisionHint("2026-11-16T04:00")).toBeNull();
   });

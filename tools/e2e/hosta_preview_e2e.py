@@ -1629,18 +1629,34 @@ def job_module_mapping(repo):
     return definitions[-1]
 
 
-def event_trigger_blackout(repo, day):
-    """The event-trigger backup blackout bounds as JooqJobLeaseDao binds them: today's date in the job-window zone
-    at EventTriggerWindowGuard.BACKUP_BLACKOUT_START and BACKUP_BLACKOUT_END (read from the source, never copied)."""
-    source = (repo / "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/platform/eventtrigger/"
-              "EventTriggerWindowGuard.java").read_text()
-    bounds = []
-    for name in ("BACKUP_BLACKOUT_START", "BACKUP_BLACKOUT_END"):
-        match = re.search(r"\b" + name + r"\s*=\s*LocalTime\.of\((\d+),\s*(\d+)\)", source)
+def backup_window(repo, day):
+    """The scheduled backup window bounds as JooqJobLeaseDao binds them: today's date in the job-window zone, the start
+    hour and length of ScheduledBackupWindowPolicy (read from the source, never copied)."""
+    source = (repo / "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/platform/"
+              "ScheduledBackupWindowPolicy.java").read_text()
+    values = []
+    for name, pattern in (("START_HOUR", r"\bSTART_HOUR\s*=\s*(\d+);"),
+                          ("LENGTH", r"\bLENGTH\s*=\s*Duration\.ofHours\((\d+)\)")):
+        match = re.search(pattern, source)
         if not match:
             raise RuntimeError("Preview cannot read " + name)
-        bounds.append(day.replace(hour=int(match[1]), minute=int(match[2]), second=0, microsecond=0))
-    return bounds
+        values.append(int(match[1]))
+    start = day.replace(hour=values[0], minute=0, second=0, microsecond=0)
+    return start, start + timedelta(hours=values[1])
+
+
+def event_trigger_blackout(repo, day):
+    """The event-trigger backup blackout bounds as JooqJobLeaseDao binds them: EventTriggerWindowGuard's
+    BACKUP_BLACKOUT_START, and the end of the backup window (read from the source, never copied)."""
+    source = (repo / "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/platform/eventtrigger/"
+              "EventTriggerWindowGuard.java").read_text()
+    match = re.search(r"\bBACKUP_BLACKOUT_START\s*=\s*LocalTime\.of\((\d+),\s*(\d+)\)", source)
+    if not match:
+        raise RuntimeError("Preview cannot read BACKUP_BLACKOUT_START")
+    if not re.search(r"\bBACKUP_BLACKOUT_END\s*=\s*ScheduledBackupWindowPolicy\.END_TIME\b", source):
+        raise RuntimeError("Preview cannot read BACKUP_BLACKOUT_END")
+    start = day.replace(hour=int(match[1]), minute=int(match[2]), second=0, microsecond=0)
+    return [start, backup_window(repo, day)[1]]
 
 
 def assert_module_claims(repo, workers):
@@ -1677,14 +1693,14 @@ def assert_module_claims(repo, workers):
         capabilities = [c for c in capabilities if c != "packet_analysis_run"]
     if "script_runner" not in roles:
         capabilities = [c for c in capabilities if c != "script_run"]
-    backup_start = datetime.now(ZoneInfo("Europe/Istanbul")).replace(hour=2, minute=0, second=0, microsecond=0)
+    backup_start, backup_end = backup_window(repo, datetime.now(ZoneInfo("Europe/Istanbul")))
     blackout_start, blackout_end = event_trigger_blackout(repo, backup_start)
     for capability in capabilities:
         # Formatting is limited to repository-owned capability literals; owner identity stays inside SQL.
         statement = (claim.replace("{0}", "quote_literal(instance)").replace("{1}", "quote_literal('60')")
                      .replace("{2}", "quote_literal(capability)").replace("{3}", "'infinity'")
                      .replace("{4}", "'" + backup_start.isoformat() + "'")
-                     .replace("{5}", "'" + (backup_start + timedelta(hours=1)).isoformat() + "'")
+                     .replace("{5}", "'" + backup_end.isoformat() + "'")
                      .replace("{6}", "'cp_gateway_backup,cp_spark_sftp_backup,pan_device_state_backup,"
                               "fgt_config_backup,asa_config_backup,https_vendor_backup,rdw_cc_config_backup'")
                      .replace("{7}", "'system:backup-scheduler'")

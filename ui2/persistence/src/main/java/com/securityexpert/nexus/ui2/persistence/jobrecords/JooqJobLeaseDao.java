@@ -154,7 +154,8 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
             if (!storedData && !windows.isOpen(now) && !ScheduledBackupWindowPolicy.isOpen(now)
                     && !bypassQueued(dsl, joined)) return Optional.empty();
             var backupStart = ScheduledBackupWindowPolicy.start(now);
-            // An event-triggered job (trigger_window_exemption) is never claimed inside the 01:45-03:00 backup blackout.
+            // An event-triggered job (trigger_window_exemption) is never claimed inside the backup blackout (01:45 to the
+            // end of the backup window).
             // The pod clock picks the day; clock_timestamp() in the statement decides membership. The interval never spans
             // midnight, so a wrong answer needs more than 1 h 45 min of skew between the pod and PostgreSQL.
             var today = now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate();
@@ -165,7 +166,7 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
                     : windows.slotStart(now).plusMinutes(windows.windowMinutes());
             Result<Record> rows = dsl.fetch(CLAIM_SQL, workerId, String.valueOf(leaseDuration.toSeconds()), joined,
                     windowEnd.toOffsetDateTime(),
-                    backupStart.toOffsetDateTime(), backupStart.plusHours(1).toOffsetDateTime(),
+                    backupStart.toOffsetDateTime(), ScheduledBackupWindowPolicy.end(now).toOffsetDateTime(),
                     String.join(",", ScheduledBackupWindowPolicy.FLEET_JOB_TYPES), ScheduledBackupWindowPolicy.ACTOR,
                     ScheduledBackupWindowPolicy.MDS_ACTOR, ScheduledBackupWindowPolicy.MDS_EXPORT,
                     blackoutStart.toOffsetDateTime(), blackoutEnd.toOffsetDateTime());

@@ -15,7 +15,8 @@ import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobFamily;
 
 /**
  * Evaluates daily_backup_cron in Europe/Istanbul, at most once per local day.
- * Starts only at 02:00–02:59; missed days expire instead of becoming a backlog.
+ * Submits only in the 02 hour (the trigger cron); a submitted job may be claimed until the backup window ends
+ * ({@link ScheduledBackupWindowPolicy#END_TIME}). Missed days expire instead of becoming a backlog.
  */
 public final class BackupScheduler {
 
@@ -79,7 +80,7 @@ public final class BackupScheduler {
     }
 
     /**
-     * Called every minute of the backup window, after {@link #tick}. From 02:30 on, and only on a night whose fleet run
+     * Called every minute of the 02 hour, after {@link #tick}. From 02:30 on, and only on a night whose fleet run
      * was claimed (the Gaia backups of that night were requested), each Check Point management server that is a backup
      * target and has no non-terminal job gets one MDS export request; once requested it is never requested again that
      * night (TAC: serialise the Gaia backup and mds_backup on one server). No retry after a failure.
@@ -144,7 +145,7 @@ public final class BackupScheduler {
         Instant dayStart = localNow.toLocalDate().atStartOfDay(JobWindowPolicy.ZONE_ID).toInstant();
         if (policy.get().lastScheduledRunAt().filter(last -> !last.isBefore(dayStart)).isPresent())
             return Optional.empty();
-        // Only today's occurrence can be due; a missed 02:00 can run once before 03:00.
+        // Only today's occurrence can be due; a missed 02:00 can be submitted once before 03:00.
         Optional<Instant> due = BackupScheduleDue.dueSlot(policy.get().dailyBackupCron(),
                 policy.get().lastScheduledRunAt(), now, 3600, JobWindowPolicy.ZONE_ID);
         if (due.isEmpty()) return Optional.empty();

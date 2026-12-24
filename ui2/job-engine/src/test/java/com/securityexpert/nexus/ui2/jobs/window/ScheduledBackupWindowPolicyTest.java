@@ -1,7 +1,9 @@
 package com.securityexpert.nexus.ui2.jobs.window;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -37,7 +39,7 @@ class ScheduledBackupWindowPolicyTest {
             var now = midnight.plusSeconds(minute * 60L);
             var policy = new JobWindowPolicy(Clock.fixed(now, JobWindowPolicy.ZONE_ID), 60);
             boolean polling = minute % 360 < 60;
-            boolean backup = minute >= 120 && minute < 180;
+            boolean backup = minute >= 120 && minute < 240;
             assertEquals(polling, policy.isOpen());
             assertEquals(backup, ScheduledBackupWindowPolicy.isOpen(now));
             for (var type : ScheduledBackupWindowPolicy.FLEET_JOB_TYPES) {
@@ -51,15 +53,37 @@ class ScheduledBackupWindowPolicyTest {
     }
 
     @Test void fixedBackupWindowIgnoresPollingDurationAndIncludesTheLastSecond() {
-        for (String local : Set.of("2026-10-09T02:00:00", "2026-10-09T02:59:59.999")) {
+        for (String local : Set.of("2026-10-09T02:00:00", "2026-10-09T02:59:00", "2026-10-09T03:00:00",
+                "2026-10-09T03:59:00", "2026-10-09T03:59:59.999")) {
             var now = LocalDateTime.parse(local).atZone(JobWindowPolicy.ZONE_ID).toInstant();
             assertAdmission(new JobWindowPolicy(Clock.fixed(now, JobWindowPolicy.ZONE_ID), 15),
                     "cp_gateway_backup", ScheduledBackupWindowPolicy.ACTOR, true);
         }
-        var end = LocalDateTime.parse("2026-10-09T03:00:00").atZone(JobWindowPolicy.ZONE_ID).toInstant();
-        // Even a six-hour polling window cannot admit scheduled backups at 03:00.
+        var end = LocalDateTime.parse("2026-10-09T04:00:00").atZone(JobWindowPolicy.ZONE_ID).toInstant();
+        // Even a six-hour polling window cannot admit scheduled backups at 04:00.
         assertAdmission(new JobWindowPolicy(Clock.fixed(end, JobWindowPolicy.ZONE_ID), 360),
                 "cp_gateway_backup", ScheduledBackupWindowPolicy.ACTOR, false);
+    }
+
+    @Test void theWindowEndsAtFourLocalAndOnlyAClosedWindowCounts() {
+        assertEquals(LocalTime.of(4, 0), ScheduledBackupWindowPolicy.END_TIME);
+        assertEquals(at("2026-10-09T04:00:00"), ScheduledBackupWindowPolicy.end(at("2026-10-09T01:00:00")).toInstant());
+        for (String local : Set.of("2026-10-09T02:00:00", "2026-10-09T03:00:00", "2026-10-09T03:59:59")) {
+            assertEquals(at("2026-10-08T04:00:00"), ScheduledBackupWindowPolicy.lastClosedWindowEnd(at(local)), local);
+        }
+        assertEquals(at("2026-10-09T04:00:00"),
+                ScheduledBackupWindowPolicy.lastClosedWindowEnd(at("2026-10-09T04:00:00")));
+    }
+
+    @Test void theWindowIsComputedInTheZoneSoAnOlderDaylightSavingNightKeepsItsLength() {
+        // Europe/Istanbul moved its clocks forward at 03:00 on 2016-03-27: the length is elapsed time, not wall clock.
+        var start = ScheduledBackupWindowPolicy.start(at("2016-03-27T02:30:00"));
+        var end = ScheduledBackupWindowPolicy.end(at("2016-03-27T02:30:00"));
+        assertEquals(ScheduledBackupWindowPolicy.LENGTH, Duration.between(start, end));
+    }
+
+    private static java.time.Instant at(String local) {
+        return LocalDateTime.parse(local).atZone(JobWindowPolicy.ZONE_ID).toInstant();
     }
 
     private static void assertAdmission(JobWindowPolicy policy, String type, String actor, boolean allowed) {

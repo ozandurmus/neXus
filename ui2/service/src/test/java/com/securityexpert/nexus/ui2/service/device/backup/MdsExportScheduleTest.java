@@ -73,7 +73,7 @@ class MdsExportScheduleTest {
 
     @Test void notOutsideTheWindow() {
         var f = new Fixture();
-        assertEquals(0, f.scheduler.mdsExportTick(at("2026-11-18T03:00:00")));
+        assertEquals(0, f.scheduler.mdsExportTick(at("2026-11-18T04:00:00")));
         assertEquals(0, f.scheduler.mdsExportTick(at("2026-11-18T12:30:00")));
         assertTrue(f.requested.isEmpty());
     }
@@ -140,9 +140,13 @@ class MdsExportScheduleTest {
         assertTrue(collect.requestScheduledMdsExport("mds"));
         verify(jobs).submit(eq("cp_mds_export"), eq("mds"), eq("mds:cp_mds_export:scheduled:2026-11-18"),
                 eq(com.securityexpert.nexus.ui2.platform.ScheduledBackupWindowPolicy.MDS_ACTOR), anyString());
+        for (String open : List.of("2026-11-18T03:00:00", "2026-11-18T03:59:00")) {
+            assertTrue(new BackupCollectService(devices, jobs, Set.of(), true,
+                    java.time.Clock.fixed(at(open), JobWindowPolicy.ZONE_ID)).requestScheduledMdsExport("mds"), open);
+        }
         // outside the window nothing is sent
         var late = new BackupCollectService(devices, jobs, Set.of(), true,
-                java.time.Clock.fixed(at("2026-11-18T03:00:00"), JobWindowPolicy.ZONE_ID));
+                java.time.Clock.fixed(at("2026-11-18T04:00:00"), JobWindowPolicy.ZONE_ID));
         assertFalse(late.requestScheduledMdsExport("mds"));
     }
 }

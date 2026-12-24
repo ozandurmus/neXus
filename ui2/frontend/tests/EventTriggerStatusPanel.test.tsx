@@ -340,7 +340,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       },
       {
         state: "DEFERRED_BACKUP_WINDOW",
-        statusText: "Held for 01:45–03:00 backup window (DEFERRED_BACKUP_WINDOW)",
+        statusText: "Held for 01:45–04:00 backup window (DEFERRED_BACKUP_WINDOW)",
         expectedText: "DEFERRED_BACKUP_WINDOW",
         expectedTone: "warn",
       },

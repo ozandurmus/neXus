@@ -54,7 +54,7 @@ manual jobs of `security_admin`/`operation_admin` are never held to the windows
 and ask for a confirmation inside business hours (08:00–20:00); operator,
 aiview and every scheduled job keep the windows. Full scheduled fleet backups
 and daily MDS export instead run **once daily at 02:00 Europe/Istanbul**
-(PO 2026-10-10, PR #570; admission 02:00–02:59, no missed-day backlog).
+(PO 2026-10-10/12-24, PR #570; admission 02:00–03:59, no missed-day backlog).
 Backup retention is **7 days** (PO 2026-10-12; stored policy not queried).
 See the [backup incident](docs/design/INCIDENT_2026_10_10_BACKUP_FREQUENCY_DISK_FULL.md).
 

@@ -163,7 +163,7 @@ class BackupSchedulerWindowTest {
         var store = new PolicyStore();
         var collect = collector();
         var scheduler = new BackupScheduler(store, collect);
-        for (int hour : new int[] {0, 3, 6, 12, 18})
+        for (int hour : new int[] {0, 3, 4, 6, 12, 18})
             assertTrue(scheduler.tick(at("2026-10-14T" + String.format("%02d", hour) + ":00:00")).isEmpty());
         assertTrue(scheduler.tick(at("2026-10-15T01:59:59")).isEmpty());
         assertTrue(scheduler.tick(at("2026-10-15T02:30:00")).isPresent());
@@ -256,14 +256,22 @@ class BackupSchedulerWindowTest {
         assertEquals(List.of("recent", "never-b", "old", "never-a"), submitted, "a manual fleet run keeps the list order");
     }
 
+    @Test void theLongerStartWindowDoesNotMoveTheSubmissionHour() {
+        var cron = org.springframework.scheduling.support.CronExpression.parse(ScheduledBackupWindowPolicy.CRON);
+        var lastSubmission = java.time.LocalDateTime.parse("2026-10-09T02:59:00").atZone(JobWindowPolicy.ZONE_ID);
+        assertEquals(lastSubmission.plusDays(1).withMinute(0), cron.next(lastSubmission));
+    }
+
     @Test void sweepEndsWhatWasSubmittedBeforeTheNewestClosedWindow() {
         var queue = mock(com.securityexpert.nexus.ui2.persistence.jobrecords.ScheduledBackupQueueRepository.class);
-        when(queue.endMissedWindows(at("2026-12-22T03:00:00"))).thenReturn(53);
+        when(queue.endMissedWindows(at("2026-12-22T04:00:00"))).thenReturn(53);
         var scheduler = new BackupScheduler(new PolicyStore(), collector()).withMissedWindowSweep(queue);
 
         assertEquals(53, scheduler.sweepMissedWindows(at("2026-12-23T02:59:59")));
-        scheduler.sweepMissedWindows(at("2026-12-23T03:00:00"));
-        verify(queue).endMissedWindows(at("2026-12-23T03:00:00"));
+        assertEquals(53, scheduler.sweepMissedWindows(at("2026-12-23T03:00:00")), "the window is still open at 03:00");
+        assertEquals(53, scheduler.sweepMissedWindows(at("2026-12-23T03:59:59")));
+        scheduler.sweepMissedWindows(at("2026-12-23T04:00:00"));
+        verify(queue).endMissedWindows(at("2026-12-23T04:00:00"));
         assertEquals(0, new BackupScheduler(new PolicyStore(), collector()).sweepMissedWindows(at("2026-12-23T12:00:00")));
     }
 }

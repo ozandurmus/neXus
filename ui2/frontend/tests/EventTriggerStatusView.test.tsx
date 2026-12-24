@@ -201,7 +201,7 @@ describe("Operations > Event trigger", () => {
       const cell = screen.getByTestId(`event-trigger-row-${i}`).querySelector("td[data-pending-state]");
       expect(cell).toHaveAttribute("data-pending-state", state);
     });
-    expect(screen.getByTestId("event-trigger-row-2")).toHaveTextContent("Held for 01:45–03:00 backup window");
+    expect(screen.getByTestId("event-trigger-row-2")).toHaveTextContent("Held for 01:45–04:00 backup window");
     expect(screen.getByTestId("event-trigger-row-4")).toHaveTextContent("Cooling down");
     expect(screen.getByTestId("event-trigger-row-5")).toHaveTextContent("Idle");
   });

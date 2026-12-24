@@ -69,7 +69,7 @@ const LOAD_NOTE: Record<string, string> = { none: "no device load", low: "light"
 export function collisionHint(local: string): string | null {
   const hour = Number(local.slice(11, 13));
   if (hour === 2) return "02:00-02:59: scheduled backups and the MDS export run. 20:00-23:30 or 04:00 is quieter.";
-  if (hour === 3) return "About 03:00: the device's own HCP run. 20:00-23:30 or 04:00 is quieter.";
+  if (hour === 3) return "03:00-03:59: scheduled backups may still start, and devices run their own HCP about 03:00. 20:00-23:30 or 04:00 is quieter.";
   if (hour === 6) return "06:00: the system-log HCP copy runs. 20:00-23:30 or 04:00 is quieter.";
   return null;
 }

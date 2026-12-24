@@ -1027,7 +1027,7 @@ export function BackupScreen() {
                 {scheduleEnabled ? "Scheduled fleet backup is ON: every backup target runs once a day at 02:00 GMT+3." : "Scheduled fleet backup is OFF: backups run only from this screen."}
               </Typography>
             </Stack>
-            <Typography>Fleet backup schedule: daily at 02:00 GMT+3; starts allowed until 02:59.</Typography>
+            <Typography>Fleet backup schedule: daily at 02:00 GMT+3; starts allowed until 03:59.</Typography>
             <TextField
               label="Backup retention (days)"
               type="number"

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.eventtrigger;
 
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerWindowGuard;
 import com.securityexpert.nexus.ui2.service.eventtrigger.ParsedPolicyChangeEvent.EventClass;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -60,11 +61,12 @@ public final class EventTriggerSubmitDecisionService {
     }
 
     /**
-     * The blackout and guard values, runtime settings. Defaults: blackout 01:45 to 03:00 (start inclusive, end exclusive),
+     * The blackout and guard values, runtime settings. Defaults: blackout 01:45 to the end of the scheduled backup window (start inclusive, end exclusive),
      * guard minutes 45 to 59 before each scheduled hour.
      */
     public record WindowSettings(LocalTime blackoutStart, LocalTime blackoutEnd, int guardStartMinute) {
-        public static final WindowSettings DEFAULTS = new WindowSettings(LocalTime.of(1, 45), LocalTime.of(3, 0), 45);
+        public static final WindowSettings DEFAULTS = new WindowSettings(
+                EventTriggerWindowGuard.BACKUP_BLACKOUT_START, EventTriggerWindowGuard.BACKUP_BLACKOUT_END, 45);
 
         public WindowSettings {
             Objects.requireNonNull(blackoutStart, "blackoutStart");

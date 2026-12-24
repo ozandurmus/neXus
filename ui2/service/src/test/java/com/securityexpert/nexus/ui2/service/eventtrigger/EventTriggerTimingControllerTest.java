@@ -129,7 +129,7 @@ class EventTriggerTimingControllerTest {
         assertEquals("DEFAULT", setting(response, "quiet_debounce_seconds").get("source"), "an untouched key is still the shipped value");
         assertEquals(Boolean.TRUE, timing(response).get("changed"));
         assertEquals(EventTriggerTimingService.STRICTER_WARNING, timing(response).get("warning"));
-        assertEquals(List.of("event_trigger_timing_set|actor-synthetic|60|180|45|90|600|600|3|30|" + REASON), store.calls);
+        assertEquals(List.of("event_trigger_timing_set|actor-synthetic|60|240|45|90|600|600|3|30|" + REASON), store.calls);
         assertEquals(3, setting(c.read(admin()), "unit_hourly_cap").get("value"));
     }
 
