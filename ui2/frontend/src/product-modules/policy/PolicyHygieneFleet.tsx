@@ -18,6 +18,9 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import type { ContainerSummary } from "./PolicyScreen";
 import { snapshotFreshness } from "./PolicyRuleViewer";
 import { useFreshnessThresholds } from "./snapshotFreshnessSetting";
+import { InsightsLabelFilter, labelRefusalText } from "./InsightsLabelFilter";
+import { useApprovedLabels, useLabelFilter } from "../../shared-domain/LabelFilter";
+import { formatLabelFilter, labelFilterWords } from "../../shared-domain/labelModel";
 
 /**
  * The sentence for enrolled Cisco ASA / FortiGate gateways that are not in the counts, from counts only; null when the
@@ -45,20 +48,37 @@ export function reasonList(reasons: Record<string, number> | undefined, limit: n
  * are computed per policy, so they are **not evaluated** here rather than shown as zero. Opening a container runs the
  * analysis for it, as before.
  */
-export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonly ContainerSummary[]; readonly now: Date; readonly open?: (containerId: string, sourceId: string) => void }) {
+export function PolicyHygieneFleet({ rows, now, open, allPolicyIds, rowsOf }: { readonly rows: readonly ContainerSummary[]; readonly now: Date; readonly open?: (containerId: string, sourceId: string) => void;
+  /** Every stored policy, for the label counts; the rows' own ids when not given. */
+  readonly allPolicyIds?: readonly string[];
+  /** The container rows of the given policies only, for what this view counts itself under a label filter. */
+  readonly rowsOf?: (policyIds: ReadonlySet<string>) => readonly ContainerSummary[] }) {
+  const labelRead = useApprovedLabels();
+  const [labelValues, setLabelValues] = useLabelFilter();
+  const labels = formatLabelFilter(labelValues) ?? "";
   // The summary is computed in the background from the stored snapshots; while any container is still pending it is re-read.
   const thresholds = useFreshnessThresholds();
-  const [summary, setSummary] = useState<PolicyHygieneSummary | null>(null);
+  // An answer belongs to the label filter it was asked for: another filter never shows its numbers.
+  const [answered, setAnswered] = useState<{ labels: string; summary: PolicyHygieneSummary } | null>(null);
+  const summary = answered && answered.labels === labels ? answered.summary : null;
+  const [unfiltered, setUnfiltered] = useState<{ labels: string; text: string } | null>(null);
   useEffect(() => {
     let active = true, timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => getPolicyHygieneSummary().then(result => {
-      if (!active || !Array.isArray(result.containers)) return;
-      setSummary(result);
+    setUnfiltered(null);
+    const failed = (failure: unknown) => {
+      // Without a filter the card stays "not evaluated"; nothing is shown as zero.
+      if (active && labels) setUnfiltered({ labels, text: labelRefusalText(failure) ?? "The summary for the chosen labels could not be read (UNKNOWN). Nothing is shown as zero." });
+    };
+    const load = () => getPolicyHygieneSummary(labels).then(result => {
+      if (!active) return;
+      // An answer that does not say it was filtered is not shown as the filtered one.
+      if (!Array.isArray(result.containers) || (labels && !result.labelFilter)) { failed(null); return; }
+      setAnswered({ labels, summary: result });
       if (result.pending > 0) timer = setTimeout(load, 15000);
-    }).catch(() => { /* the card stays "not evaluated"; nothing is shown as zero */ });
+    }).catch(failed);
     load();
     return () => { active = false; if (timer) clearTimeout(timer); };
-  }, [rows.length]);
+  }, [rows.length, labels]);
   if (rows.length === 0) return null;
   const haSummary = summary as PolicyHygieneSummaryWithHa | null;
   const haPairsCountedOnce = typeof haSummary?.haPairsCountedOnce === "number" && haSummary.haPairsCountedOnce > 0 ? haSummary.haPairsCountedOnce : 0;
@@ -66,41 +86,52 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
   const haPairsUnknown = typeof haSummary?.haPairsUnknown === "number" && haSummary.haPairsUnknown > 0 ? haSummary.haPairsUnknown : 0;
   const missingGateways = missingGatewaysSentence(summary?.localGateways);
   const analysed = summary ? summary.containers.length - summary.pending : 0;
-  const packages = rows.reduce((sum, row) => sum + row.policyIds.length, 0);
-  const stale = rows.filter((row) => { const state = snapshotFreshness(row.collectedAt, now, thresholds).state; return state === "stale" || state === "old"; });
-  const unknownAge = rows.filter((row) => snapshotFreshness(row.collectedAt, now, thresholds).state === "unknown").length;
-  const unassigned = rows.filter((row) => row.gateways.length === 0).length;
+  // Under a filter the cards count the containers and packages of the policies the service matched, and nothing before it answers.
+  const matched = labels ? new Set(summary?.labelFilter?.policyIds ?? []) : null;
+  const shownRows = !matched ? rows : rowsOf ? rowsOf(matched)
+    : rows.map(row => ({ ...row, policyIds: row.policyIds.filter(id => matched.has(id)) })).filter(row => row.policyIds.length > 0);
+  const packages = shownRows.reduce((sum, row) => sum + row.policyIds.length, 0);
+  const stale = shownRows.filter((row) => { const state = snapshotFreshness(row.collectedAt, now, thresholds).state; return state === "stale" || state === "old"; });
+  const unknownAge = shownRows.filter((row) => snapshotFreshness(row.collectedAt, now, thresholds).state === "unknown").length;
+  const unassigned = shownRows.filter((row) => row.gateways.length === 0).length;
   // The summary on screen, handed over as it is (no request); the instant is the one this screen already reads time from.
   const exportCsv = (shown: PolicyHygieneSummaryWithHa) => {
     const at = now.toISOString();
-    downloadText(hygieneFleetCsvFileName(shown, at), buildHygieneFleetCsv(shown, at));
+    downloadText(hygieneFleetCsvFileName(shown, at), buildHygieneFleetCsv(shown, at, labels ? labelFilterWords(labelValues, labelRead.labels?.groups ?? []) : ""));
   };
-  const oldest = rows.map((row) => Date.parse(row.collectedAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+  const oldest = shownRows.map((row) => Date.parse(row.collectedAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
   return (
     <Box component="section" aria-label="Hygiene fleet summary" sx={{ display: "flex", flexDirection: "column", gap: 2, mb: 2 }}>
-      <KpiRow>
-        <KpiCard label="Containers" value={rows.length} sentence={`${plural(packages, "package")} stored`} />
+      <InsightsLabelFilter read={labelRead} policyIds={allPolicyIds ?? rows.flatMap(row => row.policyIds)} value={labelValues} onChange={setLabelValues} />
+      {labels && !summary && <Typography role="status" variant="body2" data-label-summary>
+        {unfiltered && unfiltered.labels === labels ? unfiltered.text : "Reading the summary for the chosen labels…"}
+      </Typography>}
+      {labels && summary && summary.containers.length === 0 && <Typography role="status" variant="body2">No policy carries the chosen labels.</Typography>}
+      {(!labels || summary) && <KpiRow>
+        <KpiCard label="Containers" value={shownRows.length} sentence={`${plural(packages, "package")} stored`} />
         <KpiCard label="Stale snapshots" value={stale.length} sentence={unknownAge
-          ? `of ${rows.length} containers older than ${thresholds.staleHours} h · ${unknownAge} with no collection time`
-          : `of ${rows.length} containers older than ${thresholds.staleHours} h${oldest !== undefined && stale.length ? ` · oldest ${relativeAge(new Date(oldest).toISOString(), now)}` : ""}`}
+          ? `of ${shownRows.length} containers older than ${thresholds.staleHours} h · ${unknownAge} with no collection time`
+          : `of ${shownRows.length} containers older than ${thresholds.staleHours} h${oldest !== undefined && stale.length ? ` · oldest ${relativeAge(new Date(oldest).toISOString(), now)}` : ""}`}
           detail={stale.length ? "Hygiene reads the snapshot as it was, not as the policy is now." : undefined} />
-        <KpiCard label="Without a gateway" value={unassigned} sentence={`of ${rows.length} containers have no installation target`} />
+        <KpiCard label="Without a gateway" value={unassigned} sentence={`of ${shownRows.length} containers have no installation target`} />
         {summary && analysed > 0
           ? <KpiCard label="Findings" value={["shadowed", "conflict", "disabled", "unused", "expired", "broad"].reduce((sum, key) => sum + (fleetColumnTotal(summary as PolicyHygieneSummaryWithHa, key) ?? 0), 0)}
             sentence={`rule findings across ${plural(analysed, "analysed container")}, as the table below counts them${haPairsCountedOnce > 0 ? ` (${plural(haPairsCountedOnce, "identical HA pair")} counted once)` : ""}`} />
           : <KpiCard label="Findings" state="not_evaluated"
             reason="The fleet hygiene summary is computed in the background from the stored snapshots and has not produced a result yet."
             sentence="not evaluated yet" />}
-      </KpiRow>
+      </KpiRow>}
       <PolicyInsightFleetOverview now={now} />
       {haPairsDivergent > 0 && (
         <Typography variant="body2" role="status" sx={{ color: m3.warningInk, fontWeight: 600, maxWidth: 820 }}>
           {plural(haPairsDivergent, "HA pair context")} flagged HA_POLICY_DIVERGENT: member policies differ, so both members are counted separately and never merged.
         </Typography>
       )}
-      {(haPairsDivergent > 0 || haPairsCountedOnce > 0 || haPairsUnknown > 0) && <PolicyHaPairsList />}
+      {(haPairsDivergent > 0 || haPairsCountedOnce > 0 || haPairsUnknown > 0) && (labels
+        ? <Typography variant="body2" sx={{ color: "text.secondary" }}>The HA pair list is not narrowed by labels: clear the labels to see it.</Typography>
+        : <PolicyHaPairsList />)}
       {missingGateways && (
-        <Typography variant="body2" role="status" sx={{ color: m3.warningInk, fontWeight: 600, maxWidth: 820 }}>{missingGateways}</Typography>
+        <Typography variant="body2" role="status" sx={{ color: m3.warningInk, fontWeight: 600, maxWidth: 820 }}>{missingGateways}{labels ? " These are all enrolled gateways: labels do not narrow them." : ""}</Typography>
       )}
       {missingGateways && <PolicyLocalGatewayList now={now} />}
       <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 820 }}>

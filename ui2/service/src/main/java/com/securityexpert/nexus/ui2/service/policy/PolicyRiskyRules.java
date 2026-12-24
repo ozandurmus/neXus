@@ -262,6 +262,21 @@ final class PolicyRiskyRules {
         return m;
     }
 
+    static final String NOT_CARRIED = "This policy does not carry the chosen labels: no rule of it is listed.";
+
+    /**
+     * The CSV of a label-filtered export: a first line that names the filter, then the file as it is without labels, or for a
+     * policy that does not match only a line saying so and the column names.
+     */
+    static byte[] filteredCsv(String words, boolean matches, java.util.function.Supplier<byte[]> rows) {
+        String head = PolicyQueryService.csvCell("Label filter (approved labels): " + words) + "\r\n"
+            + (matches ? "" : PolicyQueryService.csvCell(NOT_CARRIED) + "\r\n" + CSV_HEADER);
+        var out = new java.io.ByteArrayOutputStream();
+        out.writeBytes(head.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (matches) out.writeBytes(rows.get());
+        return out.toByteArray();
+    }
+
     static final String CSV_HEADER = "Rule number,Section,Rule name,Source,Destination,Service,Application,Users,"
         + "Risk marks,Not evaluable for,High-risk services,Hits,Last hit,Rule id\r\n";
 

@@ -669,6 +669,10 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     || [p.sourceName, p.containerName, p.name].some(text => text.toLowerCase().includes(treeTerm)))), [visible, treeTerm]);
   // The container rows with display names resolved, as every container list on this screen shows them.
   const policyRows = useMemo(() => summaries.map(row => ({ ...row, containerName: displayName(row.containerName, "Policy container"), sourceName: displayName(row.sourceName, "Management server") })), [summaries]);
+  // The policy container rows of the given policies only (device scope and tree search kept): the Insights fleet under a label filter.
+  const rowsOfPolicies = (policyIds: ReadonlySet<string>) => summarizeContainers(visible.filter(p => policyIds.has(p.id) && (!treeTerm
+    || [p.sourceName, p.containerName, p.name].some(text => text.toLowerCase().includes(treeTerm)))))
+    .map(row => ({ ...row, containerName: displayName(row.containerName, "Policy container"), sourceName: displayName(row.sourceName, "Management server") }));
   const openContainer = (row: ContainerSummary) => {
     const first = catalog.find(p => p.id === row.policyIds[0]);
     if (!first) return;
@@ -987,12 +991,13 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           {!objectMetadata && !loadingTree && !error && <PolicyContainerPrompt tab="Objects" now={now} open={openContainer} rows={policyRows} />}
         </>}
         {tab === "Insights" && (selected || loadingTree || error
-          ? <PolicyInsightsTab key={`${selected}:${revision}:${insightsOpens}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} initialShow={insightsShow} initialBroadAction={insightsBroadAction} onBroadActionChange={setInsightsBroadAction} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
+          ? <PolicyInsightsTab key={`${selected}:${revision}:${insightsOpens}`} policy={selected} initialQueue={insightsQueue} initialRuleKey={insightsRuleKey} initialShow={insightsShow} initialBroadAction={insightsBroadAction} onBroadActionChange={setInsightsBroadAction} onQueueChange={setInsightsQueue} onRuleKeyChange={setInsightsRuleKey} policyName={selectedMetadata?.name} policyIds={catalog.map(p => p.id)} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
           : <>
             {/* No container open: the fleet first (it was the Hygiene tab's opening view), then the containers to open. */}
-            {!loadingTree && !error && <PolicyHygieneFleet rows={policyRows} now={now}
+            {!loadingTree && !error && <PolicyHygieneFleet rows={policyRows} now={now} allPolicyIds={catalog.map(p => p.id)} rowsOf={rowsOfPolicies}
               open={(containerId, sourceId) => { const row = policyRows.find(r => r.containerId === containerId && r.sourceId === sourceId); if (row) openContainer(row); }} />}
-            <PolicyContainerPrompt tab="Insights" now={now} open={openContainer} rows={policyRows} />
+            <PolicyContainerPrompt tab="Insights" now={now} open={openContainer}
+              rows={labelValues.length ? rowsOfPolicies(new Set(pickable.map(p => p.id))) : policyRows} />
           </>)}
         <Box role="tabpanel" aria-label="Rules & Containers" hidden={tab !== "Rules & Containers"} sx={{ display: tab === "Rules & Containers" ? "contents" : "none" }}>
         {/* Installation (C2): the old tab is a section of this one, opened on demand so its read is made only when asked for. */}

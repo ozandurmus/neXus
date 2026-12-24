@@ -52,6 +52,18 @@ public final class PolicyPrivacy {
             PolicyProposalMerges.INCOMPLETE, PolicyProposalMerges.NO_CANDIDATE);
     private static final Set<String> MERGE_EQUIVALENCE = Set.of(PolicyReorder.EQUIVALENT, PolicyMerge.NOT_PROVEN);
 
+    /** The label filter echo ({@link PolicyLabelFilter}): label and group ids, opaque policy ids and one flag; never a name. */
+    private static Object maskLabelFilter(Object value) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> filter)) return out;
+        if (filter.get("values") instanceof List<?> values)
+            out.put("values", values.stream().filter(v -> v instanceof String s && PolicyLabelFilter.VALUE.matcher(s).matches()).toList());
+        // Policy ids are the opaque ids the policy list already carries under "id".
+        if (filter.get("policyIds") instanceof List<?> ids) out.put("policyIds", ids.stream().filter(String.class::isInstance).toList());
+        if (filter.get("policyMatches") instanceof Boolean matches) out.put("policyMatches", matches);
+        return out;
+    }
+
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         // I14 (observed narrower): the proposal's own entries are plain observed values (prefixes, port ranges, reused object ids); a masked role
         // gets only the counts that sit beside it (narrowToEntries, reuseObjects), never an entry (ROU-L11).
@@ -80,6 +92,7 @@ public final class PolicyPrivacy {
         // The calendar facts of an I13 window (design 3.3): three booleans and the span in days, nothing else passes.
         if (key.equals("calendarFacts")) return maskCalendarFacts(value);
         if (key.equals("distinctRules")) return maskDistinctRules(value);
+        if (key.equals("labelFilter")) return maskLabelFilter(value);
         if (key.equals("byScheduleSubKind")) return maskScheduleSubKindCounts(value);
         if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
         // One closed-word state per schedule alternative of a rule (rule detail); no schedule text passes.

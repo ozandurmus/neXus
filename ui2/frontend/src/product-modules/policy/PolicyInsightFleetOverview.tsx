@@ -8,6 +8,9 @@ import { M3Button } from "../../ui-kit/M3Widgets";
 import { m3 } from "../../theme/m3Theme";
 import { ACTION_QUEUE_ORDER, type ActionQueueSlug } from "./policyInsightActions";
 import { OPEN_IN_INSIGHTS, insightsLink } from "./policyInsightsDeepLink";
+import { useLabelFilter } from "../../shared-domain/LabelFilter";
+import { formatLabelFilter } from "../../shared-domain/labelModel";
+import { labelRefusalText } from "./InsightsLabelFilter";
 
 /** Policy Insights S5 (count storage contract section 10): the fleet overview of stored insight counts per package -- "Where to start". */
 export const FLEET_PAGE_SIZE = 50;
@@ -112,18 +115,26 @@ function scrollToHygieneTable(event: { preventDefault: () => void }) {
  */
 export function PolicyInsightFleetOverview({ now }: { readonly now: Date }) {
   const [queue, setQueue] = useState<ActionQueueSlug>(ACTION_QUEUE_ORDER[0]);
-  const [page, setPage] = useState(0);
-  const [data, setData] = useState<PolicyInsightFleet | null>(null);
+  // The label filter of the address (the control sits above the fleet). Page and answer belong to the filter they were asked for.
+  const [labelValues] = useLabelFilter();
+  const labels = formatLabelFilter(labelValues) ?? "";
+  const [paged, setPaged] = useState({ labels, page: 0 });
+  const page = paged.labels === labels ? paged.page : 0;
+  const setPage = (next: number) => setPaged({ labels, page: next });
+  const [answer, setAnswer] = useState<{ labels: string; data: PolicyInsightFleet } | null>(null);
+  const data = answer && answer.labels === labels ? answer.data : null;
   const [failed, setFailed] = useState(false);
+  const [refusal, setRefusal] = useState("");
   useEffect(() => {
     let active = true;
-    setFailed(false);
-    getPolicyInsightFleet(queue, page, FLEET_PAGE_SIZE).then(result => {
+    setFailed(false); setRefusal("");
+    getPolicyInsightFleet(queue, page, FLEET_PAGE_SIZE, labels).then(result => {
       if (!active) return;
-      if (isFleetAnswer(result)) { setData(result); setFailed(false); } else { setData(null); setFailed(true); }
-    }).catch(() => { if (active) { setData(null); setFailed(true); } });
+      // An answer that does not say it was filtered is not shown as the filtered one.
+      if (isFleetAnswer(result) && (!labels || result.labelFilter)) { setAnswer({ labels, data: result }); setFailed(false); } else { setAnswer(null); setFailed(true); }
+    }).catch(failure => { if (active) { setAnswer(null); setRefusal(labelRefusalText(failure) ?? ""); setFailed(true); } });
     return () => { active = false; };
-  }, [queue, page]);
+  }, [queue, page, labels]);
 
   const shownFrom = data && data.listed > 0 ? data.page * data.pageSize + 1 : 0;
   const shownTo = data ? data.page * data.pageSize + data.listed : 0;
@@ -137,9 +148,9 @@ export function PolicyInsightFleetOverview({ now }: { readonly now: Date }) {
         onChange={(_event, value: ActionQueueSlug | null) => { if (value) { setQueue(value); setPage(0); } }}>
         {ACTION_QUEUE_ORDER.map(slug => <ToggleButton key={slug} value={slug} sx={{ textTransform: "none", px: 1.5 }}>{FLEET_QUEUE_TITLES[slug]}</ToggleButton>)}
       </ToggleButtonGroup>
-      {failed && <Typography variant="body2" sx={{ color: m3.warningInk, fontWeight: 600 }}>The stored counts could not be read (UNKNOWN). Nothing is shown as zero.</Typography>}
+      {failed && <Typography variant="body2" sx={{ color: m3.warningInk, fontWeight: 600 }}>{refusal || "The stored counts could not be read (UNKNOWN). Nothing is shown as zero."}</Typography>}
       {!failed && !data && <Typography variant="body2" sx={{ color: "text.secondary" }}>Reading the stored counts…</Typography>}
-      {data && data.packages.length === 0 && <Typography variant="body2" sx={{ color: "text.secondary" }}>No Check Point or Palo Alto package is stored yet, so there is nothing to rank.</Typography>}
+      {data && data.packages.length === 0 && <Typography variant="body2" sx={{ color: "text.secondary" }}>{labels ? "No Check Point or Palo Alto package carries the chosen labels." : "No Check Point or Palo Alto package is stored yet, so there is nothing to rank."}</Typography>}
       {data && data.packages.length > 0 && (
         <Box sx={{ overflowX: "auto" }}>
           <Table size="small" aria-label="Packages ranked by stored insight counts">

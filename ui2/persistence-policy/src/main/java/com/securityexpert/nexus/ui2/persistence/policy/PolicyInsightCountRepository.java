@@ -235,6 +235,16 @@ public final class PolicyInsightCountRepository {
             .map(row -> new NotCovered(row.get("vendor", String.class), row.get("n", Long.class))));
     }
 
+    /** One stored package of a vendor the counts do not cover, by id: the form a label filter can narrow. */
+    public record NotCoveredPackage(String policyId, String vendor) {}
+
+    /** The packages {@link #fleetNotCovered()} counts, one row each, in vendor order. One statement. */
+    public List<NotCoveredPackage> fleetNotCoveredPackages() {
+        return transactions.inTransaction(db -> db.fetch("select policy_id, coalesce(metadata->>'vendor', 'UNKNOWN') as vendor from policy_snapshot "
+                + "where coalesce(metadata->>'vendor', '') not in ('CP', 'PAN') order by 2, 1")
+            .map(row -> new NotCoveredPackage(row.get("policy_id", String.class), row.get("vendor", String.class))));
+    }
+
     /**
      * S5 steps 2 and 3: the newest header per package under the given thresholds and definition version ({@code countedOnly}: the newest
      * COUNTED one), by collection time then header id, as {@code DISTINCT ON (policy_id)}. One statement each; keyed by policy id.

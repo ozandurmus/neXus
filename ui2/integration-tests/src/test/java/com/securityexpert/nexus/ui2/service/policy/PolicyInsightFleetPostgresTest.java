@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.label.JooqLabelRepository;
+import com.securityexpert.nexus.ui2.persistence.label.LabelRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.CountRow;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyInsightCountRepository.Facts;
@@ -104,6 +106,25 @@ class PolicyInsightFleetPostgresTest {
         return new PolicyInsightFleetReader(new PolicyInsightCountRepository(spied), PolicyInsightCountReader.Settings.of(query));
     }
     JsonNode read(String queue, int page, int size) { return JSON.valueToTree(reader().read(queue, page, size).body()); }
+
+    /** The label filter over the real tables: approved packages only, in totals and rows; another vendor's package is narrowed too. */
+    @Test void anApprovedLabelNarrowsTheFleetToItsPackages() {
+        var labels = new JooqLabelRepository(plain);
+        String dmz = labels.labels().stream().filter(l -> "DMZ".equals(l.seedKey())).findFirst().orElseThrow().id();
+        labels.decide(ACTOR, List.of(new LabelRepository.Decision(dmz, LabelRepository.POLICY, id(40), LabelRepository.APPROVED),
+            new LabelRepository.Decision(dmz, LabelRepository.POLICY, id(41), LabelRepository.APPROVED)));
+        // The approved read asks the stored labels only, never the firewall or policy lists.
+        var noTargets = new com.securityexpert.nexus.ui2.service.label.LabelTargets() {
+            @Override public List<DeviceTarget> devices() { throw new AssertionError("not read"); }
+            @Override public PolicyTargets policies() { throw new AssertionError("not read"); }
+        };
+        var service = new com.securityexpert.nexus.ui2.service.label.LabelService(labels, noTargets, null, null);
+        var chosen = new PolicyLabelFilter(service, plain).choose(dmz, false).orElseThrow();
+        JsonNode body = JSON.valueToTree(reader().read("shadowed", 0, 50, chosen).body());
+        assertEquals(2, body.path("total").asInt());
+        assertEquals(2, body.path("packages").size());
+        assertEquals(0, body.path("notCovered").size());
+    }
 
     @Test void s4_14_fleetHalf_aThousandPackagesAreAnsweredInAConstantNumberOfStatementsOverOnlyTheStoredTables() {
         SQL.clear(); QUERY_SQL.clear();

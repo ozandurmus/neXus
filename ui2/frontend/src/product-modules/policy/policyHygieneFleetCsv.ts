@@ -48,9 +48,10 @@ function haCells(row: PolicyHygieneSummaryRowWithHa): readonly string[] {
   return [word, row.haReason === undefined ? UNKNOWN : (row.haReason ?? "")];
 }
 
-export function buildHygieneFleetCsv(summary: PolicyHygieneSummaryWithHa, nowIso: string): string {
+/** `labelWords` names a chosen label filter on a line above the column names; without one the file is as before. */
+export function buildHygieneFleetCsv(summary: PolicyHygieneSummaryWithHa, nowIso: string, labelWords = ""): string {
   const envelope = [summary.pending, nowIso] as const;
-  const rows: (string | number)[][] = [[...HYGIENE_FLEET_CSV_HEADER]];
+  const rows: (string | number)[][] = [...(labelWords ? [[`Label filter (approved labels): ${labelWords}`]] : []), [...HYGIENE_FLEET_CSV_HEADER]];
   for (const row of summary.containers) {
     const analysed = row.state === "READY" && !!row.counts;
     const counts = row.counts;

@@ -276,13 +276,17 @@ export interface RiskyRulesPage {
   lists?: { id: RiskyList; count: number; notEvaluable: number }[];
   riskList?: RiskyList; riskState?: RiskyState; page?: number; pageSize?: number; total?: number;
   rows?: RiskyRuleRow[]; objects?: PolicyObject[];
+  /** Present when labels were chosen; a policy that does not match comes with no counts and no rows. */
+  labelFilter?: { values: string[]; policyMatches: boolean };
 }
-export const getPolicyRiskyRules = (id: string, list: RiskyList, state: RiskyState, page: number, q: string, days: number) =>
-  call<RiskyRulesPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/risky-rules?${new URLSearchParams({ list, state, page: String(page), q, days: String(days) })}`, "GET");
+/** `&labels=` for a chosen label filter; nothing without one, so the request is the one it was. */
+const labelQuery = (labels: string, prefix = "&") => (labels ? `${prefix}${new URLSearchParams({ labels })}` : "");
+export const getPolicyRiskyRules = (id: string, list: RiskyList, state: RiskyState, page: number, q: string, days: number, labels = "") =>
+  call<RiskyRulesPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/risky-rules?${new URLSearchParams({ list, state, page: String(page), q, days: String(days) })}${labelQuery(labels)}`, "GET");
 
 /** One whole risky-rules list (every page, the same text filter) as CSV. */
-export async function downloadPolicyRiskyRules(id: string, list: RiskyList, state: RiskyState, q: string, days: number) {
-  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/risky-rules.csv?${new URLSearchParams({ list, state, q, days: String(days) })}`, { credentials: "include" });
+export async function downloadPolicyRiskyRules(id: string, list: RiskyList, state: RiskyState, q: string, days: number, labels = "") {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/risky-rules.csv?${new URLSearchParams({ list, state, q, days: String(days) })}${labelQuery(labels)}`, { credentials: "include" });
   if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Risky rules export failed" })) } satisfies ApiError;
   return response.blob();
 }
@@ -784,9 +788,9 @@ export interface PolicyHygieneSummaryRow extends PolicyHygieneRuleCounts {
 /** Counts only: enrolled gateways of one vendor, how many are in the policy list, and why the rest are not (absent coverage is unknown, not zero). */
 export interface PolicyLocalGatewayCoverage { enrolled: number; listed: number; noStoredConfiguration: number; notReadable: number }
 
-export interface PolicyHygieneSummary extends PolicyHygieneRuleCounts { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; expiringHorizonDays?: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage } }
+export interface PolicyHygieneSummary extends PolicyHygieneRuleCounts { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; expiringHorizonDays?: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage }; labelFilter?: { values: string[]; policyIds: string[] } }
 
-export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2/policy/hygiene-summary", "GET");
+export const getPolicyHygieneSummary = (labels = "") => call<PolicyHygieneSummary>(`/api/v2/policy/hygiene-summary${labelQuery(labels, "?")}`, "GET");
 
 /** One queue card of one package in the fleet overview: a stored count, or null (UNKNOWN) with its closed reason; never a zero for a count nobody made. */
 export interface PolicyInsightFleetCard {
@@ -814,10 +818,11 @@ export interface PolicyInsightFleet {
   insightFleetNote: string; findingQueue: string; page: number; pageSize: number; total: number; listed: number; moreCount: number;
   unusedDays?: number; expiringHorizonDays?: number; statusCounts?: Record<string, number>;
   packages: PolicyInsightFleetPackage[]; notCovered: PolicyInsightFleetNotCovered[];
+  labelFilter?: { values: string[] };
 }
 /** The stored insight counts of every Check Point and Palo Alto package, ranked by one queue's count (read-only; no analysis runs on the server). */
-export const getPolicyInsightFleet = (queue: string, page = 0, pageSize = 50) =>
-  call<PolicyInsightFleet>(`/api/v2/policy/insight-fleet?queue=${encodeURIComponent(queue)}&page=${page}&pageSize=${pageSize}`, "GET");
+export const getPolicyInsightFleet = (queue: string, page = 0, pageSize = 50, labels = "") =>
+  call<PolicyInsightFleet>(`/api/v2/policy/insight-fleet?queue=${encodeURIComponent(queue)}&page=${page}&pageSize=${pageSize}${labelQuery(labels)}`, "GET");
 
 /** Outcome of comparing the two members' policy content in one context; a word this build does not know is shown as the word. */
 export type PolicyHaOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN" | (string & {});

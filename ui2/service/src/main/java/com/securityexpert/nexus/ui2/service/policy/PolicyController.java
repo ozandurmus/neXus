@@ -49,9 +49,35 @@ public final class PolicyController {
         });
     }
 
+    /** The label filter of Insights and risky rules; absent only where a test builds the controller without it (a chosen label is then 503). */
+    private volatile PolicyLabelFilter labelFilter;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicyLabelFilter(PolicyLabelFilter filter) { this.labelFilter = filter; }
+
+    /**
+     * Runs {@code work} with the checked {@code labels=} filter, or with null when nothing is chosen. A value that names no label in
+     * use is a 400 with its own message: the answer is never unfiltered while it looks filtered.
+     */
+    private ResponseEntity<?> labelled(String labels, boolean masked, java.util.function.Function<PolicyLabelFilter.Chosen, ResponseEntity<?>> work) {
+        if (labels == null || labels.isEmpty()) return work.apply(null);
+        var filter = labelFilter;
+        if (filter == null) return error(HttpStatus.SERVICE_UNAVAILABLE);
+        PolicyLabelFilter.Chosen chosen;
+        try { chosen = filter.choose(labels, masked).orElse(null); }
+        catch (PolicyLabelFilter.UnknownLabel unknown) {
+            return ResponseEntity.badRequest().cacheControl(CacheControl.noStore())
+                .body(Map.of("error", PolicyLabelFilter.UNKNOWN_LABEL, "message", PolicyLabelFilter.UNKNOWN_LABEL_MESSAGE));
+        }
+        return work.apply(chosen);
+    }
+
     /** The cached fleet summary; never computes on the request path (the background pass fills it). */
     @GetMapping("/api/v2/policy/hygiene-summary")
-    public ResponseEntity<?> hygieneSummary() { return ok(new PolicyResponse(fleetSummary.view())); }
+    public ResponseEntity<?> hygieneSummary(@RequestParam(defaultValue = "") String labels, HttpServletRequest request) {
+        boolean masked = !labels.isEmpty() && PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        return labelled(labels, masked, chosen -> ok(new PolicyResponse(fleetSummary.view(chosen))));
+    }
 
     @GetMapping("/api/v2/policy/policies/{id}/hygiene")
     public ResponseEntity<?> hygiene(@PathVariable String id, @RequestParam(defaultValue = "0") int page,
@@ -77,27 +103,45 @@ public final class PolicyController {
     public ResponseEntity<?> riskyRules(@PathVariable String id, @RequestParam(defaultValue = "ANY_SOURCE") String list,
             @RequestParam(defaultValue = "MEMBERS") String state, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "") String q, @RequestParam(name = "days", required = false) Integer requestedDays,
-            HttpServletRequest request) {
+            @RequestParam(defaultValue = "") String labels, HttpServletRequest request) {
         int days = unusedDays(requestedDays);
         if (page < 0 || !validRisky(list, state, q, days))
             return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.riskyRules(s, list, state, page, q, masked)))
-            .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+        return labelled(labels, masked, chosen -> heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> {
+            if (chosen == null) return ok(policies.riskyRules(s, list, state, page, q, masked));
+            boolean matches = carries(chosen, s);
+            Map<String, Object> body = new LinkedHashMap<>();
+            if (matches) body.putAll(policies.riskyRules(s, list, state, page, q, masked).body());
+            else {
+                // No counts and no rows: the policy is not part of the filtered answer, which is not the same as having no risky rule.
+                body.put("vendor", s.metadata().vendor());
+                body.put("supported", PolicyRiskyRules.VENDORS.contains(s.metadata().vendor()));
+            }
+            body.put("labelFilter", Map.of("values", chosen.values(), "policyMatches", matches));
+            return ok(new PolicyResponse(body));
+        }).orElseGet(() -> error(HttpStatus.NOT_FOUND))));
     }
     /** One risky-rules list as CSV; the body is masked here for AIView because it is not a projected JSON response. */
     @GetMapping("/api/v2/policy/policies/{id}/risky-rules.csv")
     public ResponseEntity<?> riskyRulesCsv(@PathVariable String id, @RequestParam(defaultValue = "ANY_SOURCE") String list,
             @RequestParam(defaultValue = "MEMBERS") String state, @RequestParam(defaultValue = "") String q,
-            @RequestParam(name = "days", required = false) Integer requestedDays, HttpServletRequest request) {
+            @RequestParam(name = "days", required = false) Integer requestedDays,
+            @RequestParam(defaultValue = "") String labels, HttpServletRequest request) {
         int days = unusedDays(requestedDays);
         if (!validRisky(list, state, q, days))
             return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        return labelled(labels, masked, chosen -> heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok()
+            .cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-risky-rules.csv")
             .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-            .body(policies.riskyRulesCsv(s, list, state, q, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+            .body(chosen == null ? policies.riskyRulesCsv(s, list, state, q, masked)
+                : PolicyRiskyRules.filteredCsv(chosen.words(), carries(chosen, s), () -> policies.riskyRulesCsv(s, list, state, q, masked))))
+            .orElseGet(() -> error(HttpStatus.NOT_FOUND))));
+    }
+    private static boolean carries(PolicyLabelFilter.Chosen chosen, com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot) {
+        return chosen.matching(java.util.List.of(snapshot.metadata().id())).contains(snapshot.metadata().id());
     }
     /** The stored insight counts read (Policy Insights S4); absent only where a test builds the controller without it (the route is then 503). */
     private volatile PolicyInsightCountReader insightCounts;
@@ -138,13 +182,15 @@ public final class PolicyController {
      */
     @GetMapping("/api/v2/policy/insight-fleet")
     public ResponseEntity<?> insightFleet(@RequestParam(defaultValue = "") String queue, @RequestParam(name = "page", required = false) Integer requestedPage,
-            @RequestParam(name = "pageSize", required = false) Integer requestedPageSize) {
+            @RequestParam(name = "pageSize", required = false) Integer requestedPageSize,
+            @RequestParam(defaultValue = "") String labels, HttpServletRequest request) {
         var reader = insightFleet;
         if (reader == null) return error(HttpStatus.SERVICE_UNAVAILABLE);
         int page = requestedPage == null ? 0 : requestedPage;
         int pageSize = requestedPageSize == null ? PolicyInsightFleetReader.DEFAULT_PAGE_SIZE : requestedPageSize;
         if (!queue.isEmpty() && !PolicyInsightCounts.QUEUES.contains(queue) || page < 0 || page > 100_000 || pageSize < 1) return error(HttpStatus.BAD_REQUEST);
-        return ok(reader.read(queue, page, pageSize));
+        boolean masked = !labels.isEmpty() && PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        return labelled(labels, masked, chosen -> ok(reader.read(queue, page, pageSize, chosen)));
     }
 
     /** Policy Insights: the insight list as a CSV file for the same filters (no paging); the same validation, 400 and 404 as the list. */

@@ -560,8 +560,8 @@ class AsaFortiGatePolicyMaskingTest {
         assertTrue(haMasked.contains("\"SAME\""), "ASA pair compares SAME");
         assertTrue(haMasked.contains("\"PAIR_IDENTITY_NOT_MATCH\""), "FortiGate pair identity MISMATCH stays UNKNOWN with its reason");
         // The fleet summary is counts per container: masked like any policy body (planted container names, if listed).
-        String fleetUnmasked = json(body(controller.hygieneSummary()));
-        assertMasked("hygiene summary", fleetUnmasked, json(aiview(body(controller.hygieneSummary()))));
+        String fleetUnmasked = json(body(controller.hygieneSummary("", request(false))));
+        assertMasked("hygiene summary", fleetUnmasked, json(aiview(body(controller.hygieneSummary("", request(false))))));
     }
 
     private MockHttpServletRequest request(boolean aiview) {
