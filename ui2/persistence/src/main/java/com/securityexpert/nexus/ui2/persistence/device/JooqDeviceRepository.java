@@ -102,6 +102,12 @@ public final class JooqDeviceRepository
 
     private static final String DEVICE_SUMMARY_QUERY = DEVICE_SUMMARY_SELECT + "order by d.created_at desc, d.device_id";
 
+    private static final String INVENTORY_SUMMARY_QUERY = DEVICE_SUMMARY_SELECT
+            + "where d.vendor_hint not in " + GenericDevices.SQL_VENDORS + " order by d.created_at desc, d.device_id";
+
+    private static final String GENERIC_SUMMARY_QUERY = DEVICE_SUMMARY_SELECT
+            + "where d.vendor_hint in " + GenericDevices.SQL_VENDORS + " order by d.created_at desc, d.device_id";
+
     private static final String FIND_MEMBERS_BY_CLUSTER_QUERY = DEVICE_SUMMARY_SELECT
             + "where coalesce(c_parent.display_name, d.cluster_member_ref, dc.cluster_reference) = {0} "
             + "order by d.created_at desc, d.device_id";
@@ -465,7 +471,21 @@ public final class JooqDeviceRepository
 
     @Override
     public List<DeviceSummaryRecord> listAll() {
-        return transactionBoundary.inTransaction(dsl -> dsl.fetch(DEVICE_SUMMARY_QUERY)
+        return summaries(INVENTORY_SUMMARY_QUERY);
+    }
+
+    @Override
+    public List<DeviceSummaryRecord> listRegistered() {
+        return summaries(DEVICE_SUMMARY_QUERY);
+    }
+
+    @Override
+    public List<DeviceSummaryRecord> listGeneric() {
+        return summaries(GENERIC_SUMMARY_QUERY);
+    }
+
+    private List<DeviceSummaryRecord> summaries(String query) {
+        return transactionBoundary.inTransaction(dsl -> dsl.fetch(query)
                 .stream()
                 .map(JooqDeviceRepository::toSummaryRecord)
                 .toList());
@@ -475,6 +495,7 @@ public final class JooqDeviceRepository
     public List<DeviceSummaryRecord> listReadCollectionTargets(String transport) {
         return transactionBoundary.inTransaction(dsl -> dsl.fetch(DEVICE_SUMMARY_SELECT
                 + "where not d.disabled and d.enrollment_state in ('ENROLLED','DEGRADED') "
+                + "and d.vendor_hint not in " + GenericDevices.SQL_VENDORS + " "
                 + "and (select e.transport_kind from endpoints e where e.device_id=d.device_id "
                 + "order by e.created_at limit 1)={0} order by d.created_at desc,d.device_id", transport)
                 .stream().map(JooqDeviceRepository::toSummaryRecord).toList());

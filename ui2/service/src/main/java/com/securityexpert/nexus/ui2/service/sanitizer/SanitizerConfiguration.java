@@ -86,7 +86,7 @@ public class SanitizerConfiguration {
         if (devices == null) return () -> KnownNames.NONE;
         return () -> {
             Map<String, String> map = new HashMap<>();
-            devices.listAll().forEach(d -> {
+            devices.listRegistered().forEach(d -> {
                 String cluster = d.clusterMemberRef().filter(s -> !s.isBlank()).orElse(null);
                 d.observedHostname().filter(s -> !s.isBlank()).ifPresent(host -> {
                     String pseudonym = names.maskDeviceName(host, cluster);

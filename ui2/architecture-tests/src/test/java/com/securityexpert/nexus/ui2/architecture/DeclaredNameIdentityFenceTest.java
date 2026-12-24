@@ -36,6 +36,9 @@ class DeclaredNameIdentityFenceTest {
             "service/src/main/java/com/securityexpert/nexus/ui2/service/device/DeviceRegistrationController.java",
             // the aiview projection masks it like a hostname
             "service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/PrivacyMaskingResponseBodyAdvice.java",
+            // the Generic Devices warning mail names the device with it (presentation only, masked like a hostname;
+            // never a join or a WHERE on the name)
+            "service/src/main/java/com/securityexpert/nexus/ui2/service/notification/NotificationMailRouter.java",
             // the migration that adds and classifies it
             "service/src/main/resources/db/migration/V401__devices_declared_name.sql");
 

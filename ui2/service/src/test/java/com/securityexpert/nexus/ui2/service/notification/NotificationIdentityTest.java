@@ -65,6 +65,11 @@ class NotificationIdentityTest {
                         new String[] { "log_finding_notified:card.disk:" + NOHOST_ID + ":2026-09-27",
                                 new LogCriticalFindingNotifier.Notice(NOHOST_ID, "card.disk", "CRITICAL", 5, "2026-09-27T08:12",
                                         "2026-09-27T09:40", "f2").serialise(), AT });
+            } else if (sql.contains("from generic_device_connection")) {
+                result = rows(create, new String[] { "target_device_id", "connection_state", "last_result", "state_changed_at",
+                        "observed_hostname", "device_name", "announced" },
+                        new String[] { RAW_ID, "NOT_REACHABLE", "TIMEOUT", AT, RAW_HOST, RAW_HOST, null },
+                        new String[] { NOHOST_ID, "REACHABLE", "REACHABLE", AT, null, NOHOST_ID, "unreachable" });
             } else if (sql.contains("from devices where device_id")) {
                 boolean noHost = NOHOST_ID.equals(String.valueOf(ctx.bindings()[0]));
                 result = rows(create, new String[] { "device_id", "device_name", "observed_hostname" },

@@ -93,6 +93,7 @@ modules:
     route_prefixes:
       - "/devices"
       - "/api/v2/devices"
+      - "/api/v2/generic-devices"
       - "/clusters/*/inventory"
       - "/api/v2/lifecycle"
       - "/api/v2/software-history"
@@ -142,6 +143,7 @@ modules:
       - "/api/v2/diagnostics"
       - "/api/v2/scripts"
       - "/api/v2/operations/static-route"
+      - "/api/v2/generic-device-checks"
       - "/api/v2/support-bundles"
       - "/api/v2/devices/*/support-bundles"
       - "/api/v2/system-logs"

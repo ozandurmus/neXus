@@ -56,6 +56,9 @@ class AuditRedactionPolicyTest {
      * column to an audited table must force a decision in the same change.</p>
      */
     private static final Set<String> AUDITED_IN_FULL = Set.of(
+            // generic_device_check_request (V438): ids, the actor fingerprint and the time
+            "generic_device_check_request.request_id", "generic_device_check_request.device_id",
+            "generic_device_check_request.requested_by", "generic_device_check_request.requested_at",
             // artefact_retention_ledger
             "artefact_retention_ledger.artefact_id", "artefact_retention_ledger.event",
             "artefact_retention_ledger.ledger_id", "artefact_retention_ledger.occurred_at",

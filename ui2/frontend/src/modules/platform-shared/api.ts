@@ -677,7 +677,7 @@ export interface NotificationSettingsView {
 }
 
 export interface NotificationRouteView {
-  type: "admin_event" | "login_security" | "backup_failure" | "job_failure" | "config_change" | "compliance_regression" | "device_health" | "security_scan" | "device_crash_file" | "backup_size_anomaly" | "log_finding_critical";
+  type: "admin_event" | "login_security" | "backup_failure" | "job_failure" | "config_change" | "compliance_regression" | "device_health" | "security_scan" | "device_crash_file" | "backup_size_anomaly" | "log_finding_critical" | "generic_device_connection";
   enabled: boolean;
   recipients: string | null;
   last_sent_at: string | null;

@@ -45,6 +45,9 @@ const VENDOR_LABELS: Readonly<Record<string, string>> = {
   pulse_secure: "Pulse Secure",
   nexus: "Nexus",
   citrix_adc: "Citrix ADC (NetScaler)",
+  cisco_nxos: "Cisco Nexus switch",
+  cisco_apic: "Cisco APIC (ACI)",
+  f5_bigip: "F5 BIG-IP",
 };
 
 export type VendorBadgeKind = "cp" | "vsx" | "pan" | "asa" | "ftnt" | "rdw" | "bc" | "ibx" | "pls" | "unknown";
