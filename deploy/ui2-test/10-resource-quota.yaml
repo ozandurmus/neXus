@@ -5,6 +5,9 @@
 # (label nexus-test/origin lane|harness) never hold more than two pods at a time (tools/delivery/hosta_test_run_remote.py
 # create_job), so a pretest always finds at least two free. HOST-A headroom: 16 cores and ~40 GB memory free; the
 # requests (10.7 cores, 32 GiB) stay under that, the limits are burst ceilings as before.
+# PO 2026-12-24 (as many pods as Overwatch does not notice): six pods, limits x 1.5. These numbers only bound the
+# namespace; what may start is decided from the host's load and free memory (lane_slot_free, host_has_room). A test pod
+# requests little CPU (40-test-run-job.yaml), so Overwatch gets the cores first whenever they are short.
 # No Secret, Service, PersistentVolumeClaim or NodePort/LoadBalancer can exist here: the test database password is
 # generated inside the pod, PostgreSQL is a loopback sidecar, and the dependency cache is part of the image.
 apiVersion: v1
@@ -15,13 +18,13 @@ metadata:
 spec:
   hard:
     requests.cpu: "10667m"
-    limits.cpu: "52"
-    requests.memory: 32Gi
-    limits.memory: 60Gi
-    requests.ephemeral-storage: 40Gi
-    limits.ephemeral-storage: 40Gi
-    pods: "4"
-    count/jobs.batch: "6"
+    limits.cpu: "78"
+    requests.memory: 48Gi
+    limits.memory: 90Gi
+    requests.ephemeral-storage: 60Gi
+    limits.ephemeral-storage: 60Gi
+    pods: "6"
+    count/jobs.batch: "8"
     secrets: "0"
     services: "0"
     services.nodeports: "0"

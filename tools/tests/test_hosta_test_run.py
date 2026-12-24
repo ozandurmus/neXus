@@ -94,30 +94,31 @@ def test_priority_is_below_every_production_class_and_the_default_and_never_pree
     assert template()["spec"]["template"]["spec"]["priorityClassName"] == test_class["metadata"]["name"]
 
 
-def test_quota_is_four_pods_with_every_dimension_scaled_by_four_thirds_and_forbids_secrets_services_and_claims():
+def test_quota_is_six_pods_and_forbids_secrets_services_and_claims():
     # PO 2026-11-25: the host is half idle; pods request little (priority -1000 keeps production first) and may burst
     # into idle CPU: the runner up to 8 cores, the database sidecar up to 4 (13 per pod). Class 52 (2026-12-10): four
     # pods instead of three, requests and limits x 4/3 (8 -> 10.667 cores, 24 -> 32 GiB, 39 -> 52 cores, 45 -> 60 GiB).
+    # PO 2026-12-24: six pods, limits x 1.5; the host's load and free memory decide what starts (test_hosta_test_origin.py).
     hard = one("ResourceQuota")["spec"]["hard"]
     assert quantity(hard["requests.cpu"]) == 10667
-    assert quantity(hard["limits.cpu"]) == 52000
+    assert quantity(hard["limits.cpu"]) == 78000
     # 2026-11-25: java and integration side by side were OOMKilled at 6.75 GiB; requests 32 GiB, limits burst to 60.
-    assert quantity(hard["requests.memory"]) == 32 * 1024 ** 3
-    assert quantity(hard["limits.memory"]) == 60 * 1024 ** 3
-    assert quantity(hard["requests.ephemeral-storage"]) == quantity(hard["limits.ephemeral-storage"]) == 40 * 1024 ** 3
-    assert hard["pods"] == "4" and hard["count/jobs.batch"] == "6"
+    assert quantity(hard["requests.memory"]) == 48 * 1024 ** 3
+    assert quantity(hard["limits.memory"]) == 90 * 1024 ** 3
+    assert quantity(hard["requests.ephemeral-storage"]) == quantity(hard["limits.ephemeral-storage"]) == 60 * 1024 ** 3
+    assert hard["pods"] == "6" and hard["count/jobs.batch"] == "8"
     for key in ("secrets", "services", "persistentvolumeclaims", "services.nodeports", "services.loadbalancers"):
         assert hard[key] == "0", key
 
 
-def test_limit_range_lets_exactly_four_largest_pods_fit_the_quota():
+def test_limit_range_lets_exactly_six_largest_pods_fit_the_quota():
     hard = one("ResourceQuota")["spec"]["hard"]
     limits = {item["type"]: item for item in one("LimitRange")["spec"]["limits"]}
     pod_max = limits["Pod"]["max"]
     assert quantity(pod_max["cpu"]) == 13000 and quantity(pod_max["memory"]) == 15 * 1024 ** 3  # unchanged by class 52
-    assert 4 * quantity(pod_max["cpu"]) <= quantity(hard["limits.cpu"])
-    assert 4 * quantity(pod_max["memory"]) <= quantity(hard["limits.memory"])
-    assert 4 * quantity(pod_max["ephemeral-storage"]) <= quantity(hard["limits.ephemeral-storage"])
+    assert 6 * quantity(pod_max["cpu"]) <= quantity(hard["limits.cpu"])
+    assert 6 * quantity(pod_max["memory"]) <= quantity(hard["limits.memory"])
+    assert 6 * quantity(pod_max["ephemeral-storage"]) <= quantity(hard["limits.ephemeral-storage"])
     container = limits["Container"]
     for key in ("default", "defaultRequest", "max"):
         assert {"cpu", "memory"} <= set(container[key]), key
@@ -590,7 +591,7 @@ def test_a_sharded_run_creates_one_job_per_shard_merges_their_summaries_and_clea
     assert len(lines) == 1, done.stdout
     result = json.loads(lines[0])
     assert done.returncode == 0 and result["status"] == "PASS", result
-    # pods: 4 in the quota (class 52): a pretest gets three java pods and the vitest pod whatever NEXUS_TEST_SHARDS asks
+    # pods: 6 in the quota: a pretest gets three java pods and the vitest pod whatever NEXUS_TEST_SHARDS asks
     # for; a lane or harness run is planned for two pods, so one java pod and the vitest pod
     assert result["shard_plan"]["java_pods"] == java_pods and result["shard_plan"]["vitest_pod"] is True
     assert result["origin"] == (origin or "lane")

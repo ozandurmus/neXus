@@ -94,24 +94,22 @@ def test_pod_usage_counts_every_container_and_drops_the_database_without_integra
     assert with_db["requests.cpu"] > without_db["requests.cpu"]
 
 
-def test_the_four_pod_quota_fits_three_java_pods_beside_a_vitest_pod_for_a_pretest():
-    # class 52 (2026-12-10): pods 4 (was 3), every dimension scaled by 4/3; the fifth pod is refused by the pod count
-    # and by limits.memory (14 GiB with the database + 4 x 12 GiB > 60 GiB); limits.cpu would still fit.
+def test_the_six_pod_quota_fits_three_java_pods_beside_a_vitest_pod_for_a_pretest():
+    # PO 2026-12-24: pods 6 (was 4), limits x 1.5; the seventh pod is refused by the pod count
     n, separate = shards.fit_shards(template(), quota(), pod_max(), 3, True, True)
     assert (n, separate) == (3, True)
     with_db = shards.pod_usage(shards.pod_spec(template(), True))
     without_db = shards.pod_usage(shards.pod_spec(template(), False))
     assert shards.fits([with_db, without_db, without_db, without_db], quota(), pod_max())
-    rows = {r[0]: r for r in shards.quota_rows([with_db] + [without_db] * 4, quota(), pod_max())}
-    assert not rows["pods"][3] and not rows["limits.memory"][3]
-    assert rows["limits.cpu"][3], "44.1 CPU of 52 would fit; memory and the pod count do not"
+    rows = {r[0]: r for r in shards.quota_rows([with_db] + [without_db] * 6, quota(), pod_max())}
+    assert not rows["pods"][3]
 
 
-def test_a_lane_or_harness_run_is_planned_for_two_pods_a_pretest_for_all_four():
+def test_a_lane_or_harness_run_is_planned_for_two_pods_a_pretest_for_the_whole_quota():
     lane = driver.shard_quota("lane", quota())
     assert lane["pods"] == "2" and lane["limits.memory"] == quota()["limits.memory"]
     assert driver.shard_quota("harness", quota())["pods"] == "2"
-    assert driver.shard_quota("pretest", quota())["pods"] == "4"
+    assert driver.shard_quota("pretest", quota())["pods"] == "6"
     assert shards.fit_shards(template(), lane, pod_max(), 3, True, True) == (1, True)
     assert shards.fit_shards(template(), lane, pod_max(), 3, True, False) == (2, False)
     assert shards.fit_shards(template(), driver.shard_quota("pretest", quota()), pod_max(), 3, True, False) == (3, False)
@@ -119,7 +117,7 @@ def test_a_lane_or_harness_run_is_planned_for_two_pods_a_pretest_for_all_four():
 
 def test_without_vitest_java_pods_fit_up_to_the_quota_and_never_more():
     assert shards.fit_shards(template(), quota(), pod_max(), 3, True, False) == (3, False)
-    assert shards.fit_shards(template(), quota(), pod_max(), 12, True, False) == (4, False)
+    assert shards.fit_shards(template(), quota(), pod_max(), 12, True, False) == (6, False)
     assert shards.fit_shards(template(), quota(), pod_max(), 1, True, True) == (1, True)
 
 

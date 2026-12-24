@@ -126,7 +126,7 @@ spec:
           failureThreshold: 90
         resources:
           requests:
-            cpu: 500m
+            cpu: 250m
             memory: 1Gi
             ephemeral-storage: 512Mi
           limits:
@@ -201,7 +201,7 @@ spec:
           value: "180"
         resources:
           requests:
-            cpu: "1"
+            cpu: 250m   # little on purpose: the request is the share under contention, Overwatch goes first
             memory: 6Gi
             ephemeral-storage: 2Gi
           limits:
