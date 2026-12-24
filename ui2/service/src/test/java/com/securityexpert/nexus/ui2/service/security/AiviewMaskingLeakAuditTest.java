@@ -86,6 +86,10 @@ class AiviewMaskingLeakAuditTest {
             // pseudonymised by AccessPathService; the connection row is never answered to aiview; the advice refuses an
             // unmasked body
             "AccessPathResponse",
+            // Generic Devices list (reviewed 2026-12-24): the name is the device pseudonym for the replay viewer, no address,
+            // serial or user field, vendor and check results are closed vocabularies (GenericDeviceController); the advice
+            // refuses an unmasked body
+            "GenericDeviceResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 

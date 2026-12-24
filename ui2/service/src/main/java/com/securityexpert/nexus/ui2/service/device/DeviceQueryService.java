@@ -50,9 +50,14 @@ public final class DeviceQueryService {
         return new DetailOutcome.Found(device.get(), facts, job);
     }
 
-    /** {@code GET /devices}: every device, newest first. */
+    /** {@code GET /devices}: every Inventory device, newest first; Generic Devices are not part of it. */
     public List<DeviceSummaryRecord> listDevices() {
         return deviceRepository.listAll();
+    }
+
+    /** The Administration device registry ({@code GET /devices?include=generic}): every registry row, newest first. */
+    public List<DeviceSummaryRecord> listRegisteredDevices() {
+        return deviceRepository.listRegistered();
     }
 
     public static boolean backupReceiverSupported(String vendor, String role, Optional<String> observedModel) {

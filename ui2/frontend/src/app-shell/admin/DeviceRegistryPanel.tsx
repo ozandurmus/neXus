@@ -29,7 +29,7 @@ import { vendorLabel } from "../../ui-kit/presenters";
 import { m3 } from "../../theme/m3Theme";
 import { PLANE_ADMIN, useRoleAllows } from "../actionAccess";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
-import { deleteDevice, listDevices, type ApiError, type BackupDisposition, type DeviceSummary } from "../../auth/adminApi";
+import { deleteDevice, listDevices, listRegisteredDevices, type ApiError, type BackupDisposition, type DeviceSummary } from "../../auth/adminApi";
 import { deviceNameLabel, enrollmentStateLabel, enrollmentStateTone, missingHostnameReason, onboardingChip } from "../../shared-domain/deviceCopy";
 
 function requiredBackupDisposition(err: unknown): number | null {
@@ -118,8 +118,9 @@ function HostnameCell({ device }: { readonly device: DeviceSummary }) {
  * full inventory view is the canonical place to browse the registry.
  */
 export function DeviceManagementPane() {
+  // The registry manages every registered device, the Generic Devices the Inventory list leaves out included.
   const { data: devices, error, rawError, refresh } = useFetchOnMount(
-    () => listDevices().then((result) => result.devices ?? []),
+    () => listRegisteredDevices().then((result) => result.devices ?? []),
     describeApiError,
   );
   const [deleteError, setDeleteError] = useState<string | null>(null);

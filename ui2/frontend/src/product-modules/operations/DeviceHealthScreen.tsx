@@ -1,12 +1,14 @@
 import { LogFleetFindingsPanel } from "../../shared-domain/LogFleetFindingsPanel";
 import { LogRareEventsPanel } from "../../shared-domain/LogRareEventsPanel";
+import { GenericDevicesPanel } from "./GenericDevicesPanel";
 import { ModuleTabsPage } from "./ModuleTabsPage";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 
 /**
  * Operations > Device health (`/m/operations/health`, module structure step 8d): who in the fleet is struggling, and what
- * the fleet's logs are saying about it. Three tabs of one page: the stored health facts per gateway, the same new log
- * template counted on several devices of one vendor, and the log templates that are rare in the fleet.
+ * the fleet's logs are saying about it. Four tabs of one page: the stored health facts per gateway, the same new log
+ * template counted on several devices of one vendor, the log templates that are rare in the fleet, and the Generic Devices
+ * (switches, ACI, NetScaler, F5) with their connection state.
  *
  * The two log tabs are the Administration panels of the same name, read-only, shown here for every role that holds the
  * server's `SYSTEM_LOG_READ` (operator, operation_admin, security_admin and the aiview persona): the page does not decide
@@ -19,12 +21,13 @@ export function DeviceHealthScreen() {
   return (
     <ModuleTabsPage
       title="Device health"
-      subtitle="Stored health facts per gateway and the fleet's new and rare log templates. Read-only."
+      subtitle="Stored health facts per gateway, the fleet's new and rare log templates, and the reachability of generic devices."
       ariaLabel="Device health sections"
       tabs={[
         { slug: "metrics", label: "Health metrics", aliases: ["health"], panel: <SystemHealthPanel /> },
         { slug: "log-fleet-findings", label: "Fleet log findings", panel: <LogFleetFindingsPanel /> },
         { slug: "log-rare-events", label: "Rare log events", panel: <LogRareEventsPanel /> },
+        { slug: "generic-devices", label: "Generic Devices", panel: <GenericDevicesPanel /> },
       ]}
     />
   );

@@ -1831,3 +1831,8 @@ export interface ScriptSchedulePreview {
 }
 export const previewScriptSchedule = (schedule: string) =>
   call<ScriptSchedulePreview>(`/api/v2/scripts/schedule-preview?schedule=${encodeURIComponent(schedule)}`, "GET");
+
+/** Generic Devices: queues a connection check; the worker does it (no login, no command). */
+export function requestGenericDeviceCheck(deviceId: string): Promise<{ outcome: "REQUESTED" | "ALREADY_REQUESTED" }> {
+  return call(`/api/v2/generic-device-checks/${encodeURIComponent(deviceId)}`, "POST", {});
+}

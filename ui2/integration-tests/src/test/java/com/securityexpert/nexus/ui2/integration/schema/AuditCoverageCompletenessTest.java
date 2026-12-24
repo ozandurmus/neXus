@@ -106,6 +106,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("access_path_tufin_setting", Set.of("tr_audit_access_path_tufin_setting")),
             Map.entry("access_path_query", Set.of("tr_audit_access_path_query")),
             Map.entry("access_path_run", Set.of("tr_audit_access_path_run", "tr_audit_access_path_run_state")),
+            // V438 Generic Devices: the insert-only manual connection checks an operator asked for
+            Map.entry("generic_device_check_request", Set.of("tr_audit_generic_device_check_request")),
             // V435 backup job authorization: the insert-only facts that admitted a backup job (reason redacted)
             Map.entry("backup_job_authorization", Set.of("tr_audit_backup_job_authorization")),
             // V427 Tufin rule queries: a run when it is queued, ends, is cancelled or removed
@@ -273,6 +275,9 @@ class AuditCoverageCompletenessTest {
             Map.entry("zone_matrix_finding", "V267: derived findings of one run, inserted only while the run is RUNNING in the "
                     + "transaction that completes it (tr_zone_matrix_finding_insert_guard); no trigger so zone blocks and "
                     + "witness addresses are never captured into audit_log (ZONE_MATRIX_CONTRACT 8.2)"),
+            Map.entry("generic_device_connection", "V438: runtime state of the hourly connection check, written only by the "
+                    + "worker; closed words and times, no address or identity; a manual check is audited on "
+                    + "generic_device_check_request"),
             Map.entry("snmp_poll_state", "V268: per-device SNMP poller runtime state (misses, backoff, last outcome and "
                     + "sysUpTime) written only by the worker; no identity or secret"),
             Map.entry("device_metric_sample", "V268: high-volume per-poll SNMP metric telemetry written only by the worker; "
