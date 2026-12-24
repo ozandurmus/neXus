@@ -392,11 +392,6 @@ public class PolicyCleanupRunService {
             if (found.isEmpty()) return notFound();
             Run run = found.get();
             if (closed(run.header())) return stateRefusal();
-            // Part 2 approves stage 1 of an uploaded-log run here; until then it never reaches the ledger (I14) path below.
-            if (!uploadedLogScope(run).isEmpty()) {
-                return fail(409, "UPLOADED_LOG_APPROVAL_NOT_AVAILABLE",
-                        "A run over an uploaded log cannot be approved yet.");
-            }
             Integer stage = integer(body == null ? null : body.get("stage"), null);
             if (stage == null || stage < 1 || stage > stageCount(run.header().flow())) {
                 return fail(400, "CLEANUP_STAGE_INVALID", "No such stage in this flow.");
@@ -408,6 +403,11 @@ public class PolicyCleanupRunService {
             if (closed(run.header())) return stateRefusal();
             if (PolicyCleanupObjectFlows.handles(run.header().flow())) return objects.approve(actor, run, stage, body);
             if (PolicyCleanupLogFlows.handles(run.header().flow())) {
+                Map<String, Object> uploaded = uploadedLogScope(run);
+                if (stage == 1 && !uploaded.isEmpty()) {
+                    // The switch stops new approvals only; an approved run continues with what the ledger holds.
+                    return uploadedLogAllowed ? logs.approveUploaded(actor, run, body, uploaded, uploadedChoices) : uploadedLogOff();
+                }
                 if (stage == 1) return logs.approveFirst(actor, run, body);
                 return PolicyCleanupLogFlows.LOG_FINDINGS.equals(run.header().flow())
                         ? logs.approveObjects(actor, run, body) : approveGated(actor, run, stage, body);
@@ -610,6 +610,10 @@ public class PolicyCleanupRunService {
             boolean pass = PolicyCleanupGate.PASS.equals(g.result().result());
             boolean override = overrides.containsKey(id);
             boolean gone = g.ruleId() == null;
+            String missing = override && !uploadedLogScope(run).isEmpty() ? missingPlanned(g) : null;
+            if (missing != null) {
+                return fail(409, missing, "Every planned rule must be present, enabled and unchanged; this cannot be overridden.");
+            }
             if (override && gone) {
                 return fail(409, "CANDIDATE_NOT_OFFERED", "A rule that is no longer in the policy has nothing to delete.");
             }
@@ -1770,6 +1774,8 @@ public class PolicyCleanupRunService {
             } else {
                 phase = "WAITING_OBSERVATION";
                 int next = lastStage(run) + 1;
+                Map<String, Object> uploadedRun = uploadedLogScope(run);
+                if (!uploadedRun.isEmpty()) logs.uploadedPlanView(run, latest, uploadedChoices, uploadedRun, view);
                 if (PolicyCleanupLogFlows.LOG_FINDINGS.equals(h.flow())) {
                     String objectPhase = next == 2 && latest.isPresent() ? logs.objectGateView(run, latest.get(), view) : null;
                     if (objectPhase != null) phase = objectPhase;
@@ -1777,7 +1783,12 @@ public class PolicyCleanupRunService {
                     List<Gated> gate = gate(run, latest.get(), next);
                     if (!gate.isEmpty()) {
                         view.put("gateStage", next);
-                        view.put("gate", gate.stream().map(g -> gateView(g)).toList());
+                        boolean fromLog = !uploadedLogScope(run).isEmpty();
+                        view.put("gate", gate.stream().map(g -> {
+                            Map<String, Object> gateRow = gateView(g);
+                            if (fromLog && missingPlanned(g) != null) gateRow.put("overridable", false);
+                            return gateRow;
+                        }).toList());
                         boolean unobserved = gate.stream().anyMatch(g -> PolicyCleanupGate.NOT_OBSERVED_YET.equals(g.result().reason())
                                 || PolicyCleanupGate.MERGED_RULE_NOT_OBSERVED.equals(g.result().reason()));
                         boolean waiting = gate.stream().anyMatch(g -> g.result().checks().stream()
@@ -1878,6 +1889,12 @@ public class PolicyCleanupRunService {
             steps.add(row);
         }
         return steps;
+    }
+
+    /** The closed word of a planned rule that is missing or changed; null when all are there. */
+    private static String missingPlanned(Gated g) {
+        return g.result().checks().stream().map(PolicyCleanupGate.Check::reason)
+                .filter(r -> r != null && r.startsWith("MERGED_RULE_")).findFirst().orElse(null);
     }
 
     private static Map<String, Object> gateView(Gated g) {

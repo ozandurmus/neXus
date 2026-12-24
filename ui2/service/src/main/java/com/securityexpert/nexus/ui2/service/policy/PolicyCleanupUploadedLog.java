@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,6 +52,10 @@ final class PolicyCleanupUploadedLog {
     }
 
     private record Target(Section section, Rule rule) {
+    }
+
+    /** The stored choice and its broad rule as the latest snapshot has it; or why they cannot be used (closed word). */
+    record Stored(Map<String, Object> record, Section section, Rule rule, String refusal) {
     }
 
     private PolicyCleanupUploadedLog() {
@@ -234,15 +240,52 @@ final class PolicyCleanupUploadedLog {
         return value instanceof List<?> list ? list.stream().map(PolicyCleanupUploadedLog::sorted).toList() : value;
     }
 
-    /** The selection view of an uploaded-log run: the one stored candidate, or none with the closed reason. */
-    static void selectionView(PolicySnapshot latest, Store store, Map<String, Object> scope, Map<String, Object> view) {
+    /** The choice of a run's SCOPE detail, only while it is the one stored then; null with the closed reason otherwise. */
+    static Stored storedChoice(Store store, Map<String, Object> scope) {
         String analysisId = String.valueOf(scope.get("analysisId"));
         Map<String, Object> record = store == null ? null : store.find(analysisId).orElse(null);
-        String reason = record == null ? "ANALYSIS_DELETED"
-                : !digest(record).equals(scope.get("choiceSha256")) ? "ANALYSIS_CHANGED" : staleReason(latest, record);
+        String refusal = record == null ? "ANALYSIS_DELETED"
+                : !digest(record).equals(scope.get("choiceSha256")) ? "ANALYSIS_CHANGED" : null;
+        return new Stored(refusal == null ? record : null, null, null, refusal);
+    }
+
+    /** The same, and the broad rule unchanged in {@code latest}. */
+    static Stored read(PolicySnapshot latest, Store store, Map<String, Object> scope) {
+        Stored stored = storedChoice(store, scope);
+        if (stored.refusal() != null) return stored;
+        String stale = staleReason(latest, stored.record());
+        if (stale != null) return new Stored(null, null, null, stale);
+        Target found = target(latest, String.valueOf(stored.record().get("ruleId"))).orElseThrow();
+        return new Stored(stored.record(), found.section(), found.rule(), null);
+    }
+
+    private static final Pattern PLAN_LINE = Pattern.compile("Rule ([0-9]{1,3}): source (.*); destination (.*); service (.*)");
+
+    /** The planned rules of {@link #planText}, so that the ledger's decision text stays readable without the stored choice. */
+    static List<Map<String, Object>> parsePlan(String text) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (text == null) return out;
+        for (String line : text.split("\n")) {
+            Matcher m = PLAN_LINE.matcher(line);
+            if (!m.matches()) continue;
+            Map<String, Object> rule = new LinkedHashMap<>();
+            rule.put("position", Integer.parseInt(m.group(1)));
+            rule.put("source", List.of(m.group(2).split(", ")));
+            rule.put("destination", List.of(m.group(3).split(", ")));
+            rule.put("service", List.of(m.group(4).split(", ")));
+            out.add(rule);
+        }
+        return out;
+    }
+
+    /** The selection view of an uploaded-log run: the one stored candidate, or none with the closed reason. */
+    static void selectionView(PolicySnapshot latest, Store store, Map<String, Object> scope, Map<String, Object> view) {
+        Stored stored = read(latest, store, scope);
+        String reason = stored.refusal();
+        Map<String, Object> record = stored.record();
         List<Object> candidates = new ArrayList<>();
         if (reason == null) {
-            Rule rule = target(latest, String.valueOf(record.get("ruleId"))).orElseThrow().rule();
+            Rule rule = stored.rule();
             List<Object> warnings = new ArrayList<>((List<?>) record.get("evidenceGaps"));
             warnings.addAll((List<?>) record.get("warnings"));
             Map<String, Object> row = new LinkedHashMap<>();

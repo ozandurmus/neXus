@@ -260,6 +260,15 @@ class PolicyCleanupRunStep11Test {
     }
 
     @Test
+    void aLedgerRunKeepsItsStepShapes() {
+        String runId = narrowed();
+        String steps = runs.runs.get(runId).steps().stream().map(s -> s.detailJson()).collect(java.util.stream.Collectors.joining());
+        assertTrue(steps.contains("\"cells\":{\"source\":{"), steps);
+        assertTrue(steps.contains("\"created\":[{\"group\":1,\"observation\":\"CREATED_OBSERVED\",\"observedAt\":"), steps);
+        assertFalse(steps.contains("\"planned\"") || steps.contains("\"rules\"") || steps.contains("narrowingSource"), steps);
+    }
+
+    @Test
     void theBroadRuleIsDisabledAndThenDeleted() {
         String runId = narrowed();
         traffic = new PolicyCleanupGate.Traffic(null, LocalDate.ofInstant(START.plus(Duration.ofDays(60)), ZoneOffset.UTC));

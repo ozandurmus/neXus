@@ -32,7 +32,8 @@ final class PolicyCleanupRunPrivacy {
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
             "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict", "placement",
-            "newRuleObservation", "grade", "scopeKind", "unusedBasis", "candidatesFilterScope", "narrowingSource", "choice");
+            "newRuleObservation", "grade", "scopeKind", "unusedBasis", "candidatesFilterScope", "narrowingSource", "choice",
+            "operatorReasonState");
     private static final Set<String> OBJECT_NAME_KEYS = Set.of("objectName", "groupName", "canonicalName", "memberName",
             "objectNames");
     private static final Pattern OBJECT_TYPE = Pattern.compile("[a-z0-9-]{1,40}");
@@ -55,6 +56,18 @@ final class PolicyCleanupRunPrivacy {
     static Object mask(Object value, String key, TopologyNamePseudonymizer names) {
         // The rules planned from an uploaded log hold observed addresses: only the position and plain port services pass.
         if (key.equals("plannedRules")) return value instanceof List<?> rules ? rules.stream().map(PolicyCleanupRunPrivacy::planned).toList() : List.of();
+        // A report row of a planned rule (it has a position) holds observed addresses in the same way.
+        if (key.equals("narrowRules") && value instanceof List<?> rows) {
+            return rows.stream().map(row -> {
+                Object masked = mask(row, "", names);
+                if (row instanceof Map<?, ?> source && source.containsKey("position") && masked instanceof Map<?, ?> out) {
+                    Map<Object, Object> merged = new LinkedHashMap<>(out);
+                    merged.putAll(planned(source));
+                    return merged;
+                }
+                return masked;
+            }).toList();
+        }
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> out = new LinkedHashMap<>();
             // previousObservations is keyed by item id; its values are closed observation words.

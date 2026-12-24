@@ -12,8 +12,11 @@ import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +33,9 @@ import com.securityexpert.nexus.ui2.persistence.policy.PolicyCleanupRunRepositor
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Cell;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.HitCounts;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
@@ -84,10 +90,13 @@ class PolicyCleanupUploadedLogTest {
     private final Choices choices = new Choices();
     private final InMemoryPolicyProposalRepository ledger = new InMemoryPolicyProposalRepository();
     private final InMemoryPolicyCleanupRunRepository runs = new InMemoryPolicyCleanupRunRepository();
+    private final PolicyProposalService proposals = new PolicyProposalService(ledger, id -> Optional.ofNullable(current), CLOCK);
+    /** What the usage ledger holds of the broad rule; null as while it holds no log of it. */
+    private PolicyCleanupGate.Traffic traffic;
+    private final Map<String, PolicySnapshot.PolicyObject> objects = objects();
     private final PolicyCleanupRunService service = service(runs, true);
 
     private PolicyCleanupRunService service(PolicyCleanupRunRepository repository, boolean on) {
-        var proposals = new PolicyProposalService(ledger, id -> Optional.ofNullable(current), CLOCK);
         var out = new PolicyCleanupRunService(repository, proposals, ledger, new PolicyCleanupRunService.Evidence() {
             @Override
             public Optional<PolicySnapshot> find(String policyId) {
@@ -102,6 +111,11 @@ class PolicyCleanupUploadedLogTest {
             @Override
             public Map<String, String> logWords(String policyId, List<String> ruleIds) {
                 return Map.of();
+            }
+
+            @Override
+            public Map<String, PolicyCleanupGate.Traffic> traffic(String policyId, List<String> ruleIds) {
+                return traffic == null ? Map.of() : Map.of("r1", traffic);
             }
 
             @Override
@@ -281,16 +295,12 @@ class PolicyCleanupUploadedLogTest {
     }
 
     @Test
-    void theRunStoresNoAddressAndItsStageCannotBeApprovedYet() throws Exception {
+    void theRunStoresNoAddressAndTheLedgerSwitchStaysAsItIs() throws Exception {
         String runId = start("1,2,3");
         String detail = runs.runs.get(runId).steps().get(0).detailJson();
         assertTrue(detail.contains("\"narrowingSource\":\"UPLOADED_LOG\""), detail);
         assertTrue(detail.matches(".*\"choiceSha256\":\"[0-9a-f]{64}\".*"), detail);
         assertFalse(detail.matches("(?s).*[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}.*"), detail);
-        var refused = service.approveStage(ACTOR, runId, Map.of("stage", 1, "selections",
-                List.of(Map.of("ruleId", "r1", "option", "NARROW_RULE"))));
-        assertEquals("UPLOADED_LOG_APPROVAL_NOT_AVAILABLE", refused.refusal().code());
-        assertEquals("OPEN", view(runId).get("runState"));
         // The ledger's own switch is untouched by the uploaded-log switch.
         assertEquals("LEDGER_NOT_VALIDATED",
                 service.create(ACTOR, current.metadata().id(), Map.of("flow", "NARROWING")).refusal().code());
@@ -313,6 +323,232 @@ class PolicyCleanupUploadedLogTest {
         var analyses = new OfflineAnalysisService(transactions, JSON);
         assertTrue(analyses.find("synthetic").isEmpty());
         assertTrue(analyses.findChoice("synthetic").isPresent());
+    }
+
+    // --------------------------------------------- approval, observation, gates
+
+    private static final Instant DAY0 = Instant.parse("2026-10-09T12:00:00Z");
+
+    private PolicySnapshot at(int days, Rule... rules) {
+        PolicySnapshot base = pan(rules);
+        var m = base.metadata();
+        return new PolicySnapshot(new PolicySnapshot.Metadata(m.id(), m.sourceId(), m.sourceName(), m.vendor(), m.containerId(),
+                m.containerName(), m.name(), DAY0.plus(Duration.ofDays(days)).toString(), m.artefactRef(), m.targets()),
+                base.sections(), objects, base.failures());
+    }
+
+    private static Rule copy(Rule r, String id, Boolean enabled, Cell source, Cell destination, Cell service, Long hits) {
+        return new Rule(id, "uuid-" + id, r.number(), "OBJ-RULE-" + id, enabled, source, destination, service, r.application(),
+                r.action(), r.log(), r.comment(), r.extras(),
+                hits == null ? null : new HitCounts(hits, null, null, "mds", DAY0.toString(), null, List.of()));
+    }
+
+    private static Rule broadRule(boolean enabled, long hits) {
+        Rule r = dated(rule("r1", "any", "any", "allow", true));
+        return copy(r, "r1", enabled, r.source(), r.destination(), r.service(), hits);
+    }
+
+    /** The rule an administrator writes for one planned rule. */
+    private Rule narrower(String id, Map<?, ?> plan) {
+        Rule r = dated(rule("r1", "any", "any", "allow", true));
+        return copy(r, id, true, planCell(id, "source", plan), planCell(id, "destination", plan), planCell(id, "service", plan), null);
+    }
+
+    private Cell planCell(String id, String dimension, Map<?, ?> plan) {
+        List<String> ids = new ArrayList<>();
+        for (Object value : (List<?>) plan.get(dimension)) {
+            String entry = (String) value, object = id + "-" + dimension + "-" + ids.size();
+            String[] part = entry.split("/");
+            objects.put(object, dimension.equals("service")
+                    ? new PolicySnapshot.PolicyObject(object, "OBJ-TEST-" + object, "service", List.of(),
+                            List.of("protocol: " + part[0], "port: " + part[1]), "RESOLVED")
+                    : new PolicySnapshot.PolicyObject(object, "OBJ-TEST-" + object, "address", List.of(),
+                            List.of("ip-netmask: " + entry), "RESOLVED"));
+            ids.add(object);
+        }
+        return new Cell(ids, false);
+    }
+
+    private static Map<String, Object> select(String option) {
+        return Map.of("stage", 1, "selections", List.of(Map.of("ruleId", "r1", "option", option)));
+    }
+
+    private List<Map<?, ?>> plans(String runId) {
+        List<Map<?, ?>> out = new ArrayList<>();
+        for (Object value : (List<?>) candidate(runId).get("plannedRules")) out.add((Map<?, ?>) value);
+        return out;
+    }
+
+    /** An approved stage 1 and the narrower rules the administrator would write, in planned order. */
+    private record Approved(String runId, List<Rule> rules) {}
+
+    private Approved approved(String runId) {
+        var plans = plans(runId);
+        var answer = service.approveStage(ACTOR, runId, select("NARROW_RULE"));
+        assertTrue(answer.isOk(), () -> String.valueOf(answer.refusal()));
+        List<Rule> rules = new ArrayList<>();
+        for (int i = 0; i < plans.size(); i++) rules.add(narrower("n" + (i + 1), plans.get(i)));
+        return new Approved(runId, rules);
+    }
+
+    private void collect(int days, List<Rule> above, Rule broad, Rule... below) {
+        List<Rule> all = new ArrayList<>(above);
+        all.add(broad);
+        all.addAll(List.of(below));
+        current = at(days, all.toArray(Rule[]::new));
+        proposals.observeCompletedCollections();
+        service.observeAll();
+    }
+
+    private Map<?, ?> plan(String runId) {
+        return (Map<?, ?>) view(runId).get("uploadedPlan");
+    }
+
+    private Map<?, ?> gate(String runId) {
+        return (Map<?, ?>) ((List<?>) view(runId).get("gate")).get(0);
+    }
+
+    private Map<String, Object> reportBlock(String runId) {
+        String proposalId = runs.runs.get(runId).steps().stream()
+                .filter(s -> PolicyCleanupRunRepository.KIND_ACTION.equals(s.kind())).findFirst().orElseThrow().proposalId();
+        return service.reportBlock(proposalId).orElseThrow();
+    }
+
+    private void throughAllStages(Approved run) {
+        collect(1, run.rules(), broadRule(true, 5));
+        collect(10, run.rules(), broadRule(true, 5));
+        traffic = new PolicyCleanupGate.Traffic(null, LocalDate.ofInstant(DAY0.plus(Duration.ofDays(60)), ZoneOffset.UTC));
+        assertEquals("PASS", gate(run.runId()).get("result"), () -> String.valueOf(gate(run.runId())));
+        assertTrue(service.approveStage(ACTOR, run.runId(), Map.of("stage", 2)).isOk());
+        collect(11, run.rules(), broadRule(false, 5));
+        collect(30, run.rules(), broadRule(false, 5));
+        assertEquals("PASS", gate(run.runId()).get("result"), () -> String.valueOf(gate(run.runId())));
+        assertTrue(service.approveStage(ACTOR, run.runId(), Map.of("stage", 3)).isOk());
+        current = at(31, run.rules().toArray(Rule[]::new));
+        proposals.observeCompletedCollections();
+        service.observeAll();
+        assertEquals("CLOSED_COMPLETE", view(run.runId()).get("runState"));
+    }
+
+    @Test
+    void threeRulesGoThroughAllStagesAlsoWithoutTheStoredChoiceAndTheSwitch() throws Exception {
+        var run = approved(start("1,2,3"));
+        choices.stored.clear();
+        var plan = plan(run.runId());
+        assertEquals(3, ((List<?>) plan.get("plannedRules")).size());
+        assertEquals(Map.of("found", 0, "planned", 3), plan.get("observedRules"));
+        assertEquals("ANALYSIS_DELETED", plan.get("operatorReasonState"));
+        assertTrue(((List<?>) plan.get("warnings")).contains("NOT_PROOF_OF_UNUSED"));
+        var rows = (List<?>) reportBlock(run.runId()).get("narrowRules");
+        assertEquals(3, rows.size());
+        assertEquals(List.of("192.0.2.10/31"), ((Map<?, ?>) rows.get(0)).get("source"));
+        // The switch stops new approvals only.
+        service.uploadedLogNarrowing(false, choices);
+        throughAllStages(run);
+    }
+
+    @Test
+    void theSingleRuleGoesThroughAllStages() throws Exception {
+        var chosen = choose(row("192.0.2.10", "198.51.100.10", 443, EARLY) + row("192.0.2.15", "198.51.100.10", 443, LATE),
+                new PolicyCleanupUploadedLog.Request("SINGLE", null, null));
+        var created = service.createFromUploadedLog(ACTOR, current.metadata().id(), "synthetic.csv", chosen.record(), null);
+        var run = approved((String) ((Map<?, ?>) created.body().get("cleanupRun")).get("runId"));
+        assertEquals(1, run.rules().size());
+        throughAllStages(run);
+    }
+
+    @Test
+    void onlyExactlyThePlannedRulesDirectlyAboveAreObserved() throws Exception {
+        var run = approved(start("1,2,3"));
+        Rule n1 = run.rules().get(0), n2 = run.rules().get(1), n3 = run.rules().get(2);
+        String id = run.runId();
+
+        // One rule missing above, and written below the broad rule instead.
+        collect(1, List.of(n1, n2), broadRule(true, 5), n3);
+        assertEquals(Map.of("found", 2, "planned", 3), plan(id).get("observedRules"));
+        assertEquals("NOT_OBSERVED_YET", plan(id).get("observation"));
+        assertEquals("MERGED_RULE_NOT_OBSERVED", gate(id).get("reason"));
+    }
+
+    @Test
+    void anExtraADuplicateOrAWrongRuleFailsClosedAndCannotBeOverridden() throws Exception {
+        var run = approved(start("1,2,3"));
+        Rule n1 = run.rules().get(0), n2 = run.rules().get(1), n3 = run.rules().get(2);
+        String id = run.runId();
+        Rule extra = copy(n1, "x1", true, n1.source(), n2.destination(), n1.service(), null);
+        Rule twice = copy(n1, "n1b", true, n1.source(), n1.destination(), n1.service(), null);
+        Rule wrong = copy(n3, "n3", true, n3.source(), n1.destination(), n3.service(), null);
+
+        collect(1, List.of(extra, n1, n2, n3), broadRule(true, 5));
+        assertEquals("MERGED_RULE_DRIFTED", gate(id).get("reason"));
+        collect(2, List.of(twice, n1, n2, n3), broadRule(true, 5));
+        assertEquals("MERGED_RULE_AMBIGUOUS", gate(id).get("reason"));
+        collect(3, List.of(n1, n2, wrong), broadRule(true, 5));
+        assertEquals("MERGED_RULE_DRIFTED", gate(id).get("reason"));
+        assertEquals(false, gate(id).get("overridable"));
+        String itemId = (String) gate(id).get("itemId");
+        var forced = service.approveStage(ACTOR, id, Map.of("stage", 2, "overrides",
+                List.of(Map.of("itemId", itemId, "reason", REASON))));
+        assertEquals("MERGED_RULE_DRIFTED", forced.refusal().code());
+    }
+
+    @Test
+    void aLaterChangeOfAnyNewRuleANewHitOrALoggedFlowHoldsTheGate() throws Exception {
+        var run = approved(start("1,2,3"));
+        Rule n1 = run.rules().get(0), n2 = run.rules().get(1), n3 = run.rules().get(2);
+        String id = run.runId();
+        Rule disabledOld = copy(n1, "off", false, n1.source(), n1.destination(), n1.service(), null);
+        // A disabled rule between the new ones is ignored, and their order does not matter.
+        collect(1, List.of(n3, disabledOld, n1, n2), broadRule(true, 5));
+        assertEquals("CREATED_OBSERVED", plan(id).get("observation"));
+        LocalDate covered = LocalDate.ofInstant(DAY0.plus(Duration.ofDays(60)), ZoneOffset.UTC);
+
+        collect(10, run.rules(), broadRule(true, 5));
+        assertEquals("LOGS_UNKNOWN", gate(id).get("reason"));
+        traffic = new PolicyCleanupGate.Traffic(DAY0.plus(Duration.ofDays(5)), covered);
+        assertEquals("NEW_LOGGED_FLOWS", gate(id).get("reason"));
+        traffic = new PolicyCleanupGate.Traffic(null, covered);
+        collect(11, run.rules(), broadRule(true, 6));
+        assertEquals("NEW_HITS", gate(id).get("reason"));
+
+        Rule off = copy(n2, "n2", false, n2.source(), n2.destination(), n2.service(), null);
+        collect(12, List.of(n1, off, n3), broadRule(true, 5));
+        assertEquals("MERGED_RULE_CHANGED", gate(id).get("reason"));
+        Rule changed = copy(n3, "n3", true, n3.source(), n1.destination(), n3.service(), null);
+        collect(13, List.of(n1, n2, changed), broadRule(true, 5));
+        assertEquals("MERGED_RULE_CHANGED", gate(id).get("reason"));
+        collect(14, run.rules(), broadRule(true, 5));
+        assertEquals("PASS", gate(id).get("result"), () -> String.valueOf(gate(id)));
+    }
+
+    @Test
+    void approvalNeedsTheSwitchAndTheAnalysedRule() throws Exception {
+        String runId = start("1,2,3");
+        assertEquals("UPLOADED_LOG_NARROWING_OFF",
+                service(runs, false).approveStage(ACTOR, runId, select("NARROW_RULE")).refusal().code());
+        current = pan(dated(rule("r1", "net", "any", "allow", true)));
+        assertEquals("RULE_CHANGED", service.approveStage(ACTOR, runId, select("NARROW_RULE")).refusal().code());
+        current = pan(dated(rule("r1", "any", "any", "allow", false)));
+        assertEquals("DISABLED_RULE", service.approveStage(ACTOR, runId, select("NARROW_RULE")).refusal().code());
+        current = broad();
+        assertEquals("CLEANUP_SELECTION_INVALID", service.approveStage(ACTOR, runId, select("DELETE_RULE")).refusal().code());
+        choices.stored.clear();
+        assertEquals("ANALYSIS_DELETED", service.approveStage(ACTOR, runId, select("NARROW_RULE")).refusal().code());
+        assertEquals("OPEN", view(runId).get("runState"));
+    }
+
+    @Test
+    void theApprovedRunAndItsReportAreMaskedAndItsStepsHoldNoAddress() throws Exception {
+        var run = approved(start("1,2,3"));
+        collect(1, run.rules(), broadRule(true, 5));
+        for (var step : runs.runs.get(run.runId()).steps()) {
+            assertFalse(step.detailJson().matches("(?s).*[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}.*"), step.detailJson());
+        }
+        var names = new TopologyNamePseudonymizer(new byte[32]);
+        String shown = String.valueOf(PolicyCleanupRunPrivacy.mask(view(run.runId()), "cleanupRun", names))
+                + PolicyCleanupRunPrivacy.mask(reportBlock(run.runId()), "cleanupRun", names);
+        for (String raw : List.of("192.0.2.", "198.51.100.", "OBJ-RULE-r1", REASON)) assertFalse(shown.contains(raw), raw);
+        assertTrue(shown.contains("tcp/443") && shown.contains("reason present"), shown);
     }
 
     // ----------------------------------------------------------------- route
