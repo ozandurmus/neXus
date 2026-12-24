@@ -56,10 +56,10 @@ final class RuleTighteningValidator {
     /** The number of source x destination x service combinations the proposed rules allow, counted per rule. */
     static BigInteger size(List<Proposed> rules) {
         BigInteger total = BigInteger.ZERO;
-        for (Proposed rule : rules) total = total.add(size(addresses(rule.source())).multiply(size(addresses(rule.destination()))).multiply(size(services(rule.service()))));
+        for (Proposed rule : rules) total = total.add(values(addresses(rule.source())).multiply(values(addresses(rule.destination()))).multiply(values(services(rule.service()))));
         return total;
     }
-    private static BigInteger size(List<Range> ranges) {
+    private static BigInteger values(List<Range> ranges) {
         BigInteger total = BigInteger.ZERO;
         for (Range r : ranges) total = total.add(BigInteger.valueOf(r.end() - r.start() + 1));
         return total;
