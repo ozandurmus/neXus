@@ -242,8 +242,11 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
     else:
         tasks = list(scope["tasks"])
     units = {t: float(durations.get(t, default_s)) for t in tasks}
+    narrowed = scope.get("integration_tests")          # only these classes run: weigh them, not the whole suite
     if scope["integration"]:
         units[INTEGRATION_TASK] = float(durations.get(INTEGRATION_TASK, default_s))
+        if narrowed:
+            units[INTEGRATION_TASK] = min(units[INTEGRATION_TASK], 60.0 + 15.0 * len(narrowed))
     extras = [k for k in EXTRA_PHASES if scope.get(k)]
     java_pods, separate = fit_shards(template, quota, pod_max, shards, scope["integration"], bool(extras), vitest_pod)
     one = {"shards": [dict(scope)], "java_pods": 1, "vitest_pod": False,
@@ -262,6 +265,8 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
         integration = INTEGRATION_TASK in group
         shard = {"java": "scoped" if java_tasks else "none", "tasks": java_tasks, "integration": integration,
                  "vitest": False}
+        if integration and narrowed:
+            shard["integration_tests"] = list(narrowed)
         shards_out.append(shard)
         loads.append(sum(units[t] for t in group))
     if extras:

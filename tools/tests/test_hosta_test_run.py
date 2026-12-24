@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "tools" / "delivery"))
 import hosta_test_run as driver  # noqa: E402
 import hosta_test_run_remote as remote  # noqa: E402
 import hosta_test_runner_image as image_build  # noqa: E402
+import test_shards  # noqa: E402
 
 NS_DIR = ROOT / "deploy" / "ui2-test"
 IMAGE = "registry.kube-system.svc.cluster.local/nexus-ui2-test-runner@sha256:" + "a" * 64
@@ -645,6 +646,24 @@ def test_remote_command_and_payload_fit_one_argument():
     assert set(data["files"]) == set(remote.RUNNER_FILES) and data["scope"] == s
 
 
+def test_named_integration_classes_narrow_the_scope_the_job_env_and_the_shard():
+    classes = ["com.securityexpert.nexus.ui2.service.policy.PolicyInsightCountsPostgresTest"]
+    narrowed, _ = driver.build_scope(ROOT, "origin/main", "none", False, False, integration_tests=classes)
+    assert narrowed["integration"] is True and narrowed["integration_tests"] == classes
+    job = remote.render_job(template(), RUN_NAME, IMAGE, narrowed, 900)
+    env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["TEST_INTEGRATION_TESTS"] == classes[0]
+    for bad in ({"integration_tests": []}, {"integration_tests": ["x; rm -rf /"]},
+                {"integration_tests": classes, "integration": False, "vitest": True}):
+        with pytest.raises(ValueError):
+            remote.validate_scope(dict(narrowed, **bad))
+    both = dict(narrowed, java="scoped", tasks=[":service:test"])
+    plan = test_shards.plan(both, ["service"], {":service:test": 200, ":integration-tests:test": 300}, 60, 3,
+                            test_shards.load_quota(), test_shards.load_pod_max(), test_shards.load_template())
+    shard, = [s for s in plan["shards"] if s["integration"]]
+    assert shard["integration_tests"] == classes and all("integration_tests" not in s for s in plan["shards"] if s is not shard)
+
+
 # ------------------------------------------------------------------------------------------------ pod runner
 
 JAVA = shutil.which("java")
@@ -677,7 +696,8 @@ report() {  # module class failures
     "$([ "$3" = 0 ] && echo '/>' || echo '><failure message="10.0.0.1 secret" type="org.opentest4j.AssertionFailedError">trace</failure></testcase>')" \
     > "$1/build/test-results/test/TEST-$2.xml"
 }
-if [ -n "$rerun_class" ]; then
+echo "$phase $*" >> "$FAKE_LOG.args"
+if [ -n "$rerun_class" ] && [ "$phase" = java ]; then
   echo "rerun worker $rerun_class" >> "$FAKE_LOG.rerun"
   rm -f worker/build/test-results/test/*.xml
   mkdir -p worker/build/test-results/test
@@ -765,6 +785,17 @@ def test_pod_pass_reports_java_and_integration_phases(pod):
     assert code == 0, stdout
     assert summary["status"] == "PASS"
     assert [(p["name"], p["status"], p["tests"]) for p in summary["phases"]] == [("java", "PASS", 1), ("integration", "PASS", 1)]
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_runs_only_the_named_integration_classes(pod):
+    code, summary, stdout = run_pod(pod, TEST_INTEGRATION_TESTS="com.securityexpert.ui2.ATest com.securityexpert.ui2.BTest")
+    assert code == 0, stdout
+    args = Path(str(pod["calls"]) + ".args").read_text().splitlines()
+    integration, = [line for line in args if line.startswith("integration ")]
+    assert integration.endswith(":integration-tests:test --tests com.securityexpert.ui2.ATest --tests com.securityexpert.ui2.BTest")
+    assert all("--tests" not in line for line in args if line.startswith("java "))
+    assert run_pod(pod, TEST_INTEGRATION_TESTS="--rerun-tasks")[0] == 2
 
 
 @pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")

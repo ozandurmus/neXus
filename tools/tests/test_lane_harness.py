@@ -1162,6 +1162,65 @@ def test_the_quick_profile_skips_only_the_heavy_test_steps(repo, tmp_path):
     assert code == 0 and st["light"] == "pass" and st["integration"] == "skipped"
 
 
+def integration_test_naming(repo: Path, names: str) -> None:
+    write(repo, "ui2/integration-tests/src/test/java/com/securityexpert/ui2/ATest.java",
+          "package com.securityexpert.ui2;\nclass ATest { @Test void a() { new %s(); } }\n" % names)
+
+
+AFFECTED_STEPS = ("integration", "integration_affected", "migration_integration")
+
+
+def affected_steps() -> list:
+    return [dict(next(s for s in REAL_MANIFEST["steps"] if s["id"] == step_id)) for step_id in AFFECTED_STEPS]
+
+
+def test_the_quick_profile_runs_only_the_integration_classes_that_name_a_changed_class(carrier):
+    repo = carrier["repo"]
+    integration_test_naming(repo, "Changed")
+    commit(repo, "Integration test base")
+    git(repo, "branch", "-f", "main", "HEAD")
+    write(repo, "ui2/service/src/main/java/com/securityexpert/ui2/Changed.java",
+          "package com.securityexpert.ui2;\nclass Changed {}\n")
+    commit(repo)
+    answer = host_answer("PASS", [phase("integration", duration=60, tests=3)])
+    code, report, calls = carrier["run"](0, answer, "--profile", "quick", steps=affected_steps())
+    checks = checks_by_id(report)
+    assert code == 0 and checks["integration"]["status"] == "skipped"
+    assert checks["integration_affected"]["status"] == "pass"
+    assert "ATest" in checks["integration_affected"]["detail"]
+    argv = calls[0]
+    assert argv[argv.index("--integration-tests") + 1] == "com.securityexpert.ui2.ATest" and "--integration" in argv
+    # A selected class that ran no test is not a pass.
+    code, report, _ = carrier["run"](0, host_answer("PASS", [phase("integration", tests=0)]), "--profile", "quick",
+                                     steps=affected_steps())
+    assert code == 10 and checks_by_id(report)["integration_affected"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("path", ["docs/note.md", "ui2/frontend/src/a.ts"])
+def test_a_documentation_or_frontend_change_runs_no_integration_class(carrier, path):
+    repo = carrier["repo"]
+    write(repo, path, "x\n")
+    commit(repo)
+    code, report, calls = carrier["run"](0, None, "--profile", "quick", steps=affected_steps())
+    assert code == 0 and statuses(report)["integration_affected"] == "skipped" and not calls
+
+
+def test_too_many_affected_integration_classes_are_reported_and_never_passed(carrier):
+    repo = carrier["repo"]
+    for i in range(13):
+        write(repo, "ui2/integration-tests/src/test/java/com/securityexpert/ui2/T%02dTest.java" % i,
+              "package com.securityexpert.ui2;\nclass T%02dTest { @Test void a() { new Changed(); } }\n" % i)
+    commit(repo, "Integration test base")
+    git(repo, "branch", "-f", "main", "HEAD")
+    write(repo, "ui2/service/src/main/java/com/securityexpert/ui2/Changed.java",
+          "package com.securityexpert.ui2;\nclass Changed {}\n")
+    commit(repo)
+    code, report, calls = carrier["run"](0, None, "--profile", "quick", steps=affected_steps())
+    check = checks_by_id(report)["integration_affected"]
+    assert code == 0 and check["status"] == "skipped" and "13 integration classes" in check["detail"] and not calls
+    assert any("integration tests NOT run" in note for note in report["notes"])
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Harness errors are typed, never a traceback
 
