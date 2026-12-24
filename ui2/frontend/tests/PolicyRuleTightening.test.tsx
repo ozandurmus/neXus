@@ -1,12 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyRuleTightening, optionRules, reasonWords, tighteningCsv, wholeNumber } from "../src/product-modules/policy/PolicyRuleTightening";
 import type { RuleTighteningResult } from "../src/auth/adminApi";
-
-const gate = vi.hoisted(() => ({ allowed: true }));
-vi.mock("../src/app-shell/actionAccess", async original => ({ ...(await original<typeof import("../src/app-shell/actionAccess")>()), useRoleAllows: () => gate.allowed }));
 
 const line = (position: number, source: string, destination: string, service: string) =>
   ({ position, source: [source], destination: [destination], service: [service], distinctFlows: 1, flowCount: 1, firstSeen: "", lastSeen: "" });
@@ -17,9 +14,12 @@ const answer = (over: Partial<RuleTighteningResult> = {}): RuleTighteningResult 
   combinationsBefore: "2417851639229258349412352", combinationsAfter: "2", placement: "Directly above the original rule.",
   afterRemoval: { outcome: "NO_LATER_ALLOW", laterAllowRules: 0, undecidedRules: 0, coveredByLaterAllow: false }, ...over });
 
-function mount(reply: unknown, status = 200) {
+const MAY = () => Promise.resolve(new Response(JSON.stringify({ analyses: [], canManage: true }), { status: 200 }));
+
+function mount(reply: unknown, status = 200, gate: () => Promise<Response> = MAY) {
   const sent: { url: string; mapping: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).includes("/offline-analyses?")) return gate();
     if (!(init?.body instanceof FormData)) return new Response("{}", { status: 200 });
     sent.push({ url: String(url), mapping: JSON.parse(String(init.body.get("mapping"))) });
     return new Response(JSON.stringify(reply), { status });
@@ -28,7 +28,7 @@ function mount(reply: unknown, status = 200) {
   return sent;
 }
 async function upload(header = "src,dst,dport,proto,rule,time") {
-  fireEvent.click(screen.getByRole("button", { name: "Narrow this rule from a log" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Narrow this rule from a log" }));
   const file = new File([`${header}\n192.0.2.10,198.51.100.10,443,tcp,r1,2026-10-01T10:00:00Z\n`], "log.csv", { type: "text/csv" });
   fireEvent.change(screen.getByLabelText("Traffic log CSV file"), { target: { files: [file] } });
   return screen.findByRole("checkbox", { name: "I confirm the columns" });
@@ -37,7 +37,7 @@ async function analyse() {
   fireEvent.click(await upload());
   fireEvent.click(screen.getByRole("button", { name: "Find narrower rules" }));
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); gate.allowed = true; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Narrow this rule from a log", () => {
   it("sends the confirmed columns with the rule and shows the exact rules", async () => {
@@ -85,12 +85,27 @@ describe("Narrow this rule from a log", () => {
     expect(sent).toEqual([]);
   });
 
-  it("shows a refusal and is absent for a role that may not upload", async () => {
+  it("shows a refusal", async () => {
     mount({ error: "CSV_EMPTY: at least one data row is required" }, 400);
     await analyse();
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("CSV_EMPTY"));
-    cleanup(); gate.allowed = false; mount(answer());
+  });
+
+  it.each([
+    ["the server says this user may not upload", () => Promise.resolve(new Response(JSON.stringify({ analyses: [], canManage: false }), { status: 200 }))],
+    ["the answer has no canManage", () => Promise.resolve(new Response("{}", { status: 200 }))],
+    ["the request fails", () => Promise.resolve(new Response("{}", { status: 500 }))],
+    ["the server has not answered", () => new Promise<Response>(() => {})],
+  ])("is absent when %s", async (_name, gate) => {
+    mount(answer(), 200, gate);
+    await act(() => new Promise<void>(done => setTimeout(done, 20)));
     expect(screen.queryByRole("button", { name: "Narrow this rule from a log" })).toBeNull();
+  });
+
+  it("is present once the server says this user may upload", async () => {
+    mount(answer());
+    expect(screen.queryByRole("button", { name: "Narrow this rule from a log" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Narrow this rule from a log" })).toBeTruthy();
   });
 
   it("keeps large counts exact and unknown words unknown", () => {

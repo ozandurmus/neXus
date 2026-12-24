@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, FormControlLabel, MenuItem, Radio, RadioGroup, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { tightenRule, type RuleTighteningResult, type TighteningRule } from "../../auth/adminApi";
+import { listOfflineAnalyses, tightenRule, type RuleTighteningResult, type TighteningRule } from "../../auth/adminApi";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, csvText, gzipPreviewText, isCsvName, isGzipName, parsePreview, suggestMapping, type OfflineField } from "./offlineCsv";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
-import { PLANE_ADMIN, useRoleAllows } from "../../app-shell/actionAccess";
 import { downloadText } from "../../ui-kit/csv";
 import { m3 } from "../../theme/m3Theme";
 
@@ -27,12 +26,14 @@ const STATUS_WORDS: Readonly<Record<string, string>> = {
   NO_TRAFFIC_OBSERVED: "The log holds no usable traffic of this rule. That does not prove the rule is unused.",
   MANUAL_REVIEW_REQUIRED: "An exact result is too large to propose. It was not widened to fit; review the rule by hand.",
   VALIDATION_FAILED: "The proposal did not pass its own check and is withheld.",
-  INSUFFICIENT_EVIDENCE: "The rules below match the observed traffic exactly, but the evidence has gaps.",
+  INSUFFICIENT_EVIDENCE: "The evidence has gaps: the rules below match only the traffic that could be read and attributed to this rule.",
   PROVISIONAL_RECOMMENDATION: "The rules below match the observed traffic exactly. People still have to approve them.",
 };
 const REASON_WORDS: Readonly<Record<string, string>> = {
   INVALID_ROWS: "Some rows could not be read.",
   ROWS_WITHOUT_RULE_IDENTITY: "Some rows that could belong to this rule do not name one rule.",
+  ROWS_WITH_UNKNOWN_RULE: "Some rows that could belong to this rule name a rule the stored policy does not hold; they are not in the proposal.",
+  ACTION_VALUES_NOT_RECOGNISED: "Some rows of this rule have an action that is not recognised as allowed or blocked; they are not in the proposal.",
   FLOWS_NOT_IPV4_TCP_UDP: "The rule also carried traffic that is not IPv4 tcp or udp; it is not in the proposal.",
   FLOWS_OUTSIDE_STORED_RULE: "The log names this rule for traffic the stored rule does not match: the rule changed, or addresses were translated.",
   OBSERVATION_TOO_SHORT: "Too few days with traffic, or the time column is not mapped.",
@@ -106,16 +107,23 @@ function Result({ result }: { readonly result: RuleTighteningResult }) {
 
 /**
  * "Narrow this rule" on the detail of a broad rule: one log file in, exact narrower rules out. The file, its rows and the answer are
- * never stored, and nothing contacts a device or enters a change list. Only a role that may upload a log sees it.
+ * never stored, and nothing contacts a device or enters a change list. Shown only when the server says this user may upload a log.
  */
 export function PolicyRuleTightening({ policy, ruleId }: { readonly policy: string; readonly ruleId: string }) {
-  const allowed = useRoleAllows(PLANE_ADMIN);
+  // The policy the server said this user may upload a log for; the role planes are wider than that permission.
+  const [managed, setManaged] = useState<string | null>(null);
   const [open, setOpen] = useState(false), [file, setFile] = useState<File | null>(null), [headers, setHeaders] = useState<string[]>([]), [note, setNote] = useState("");
   const [mapping, setMapping] = useState<Mapping>({}), [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [result, setResult] = useState<RuleTighteningResult | null>(null);
   const request = useRef(0);
   useEffect(() => () => { request.current++; }, []);
-  if (!allowed) return null;
+  useEffect(() => {
+    let current = true;
+    setManaged(null);
+    listOfflineAnalyses(policy).then(data => { if (current && data?.canManage === true) setManaged(policy); }).catch(() => {});
+    return () => { current = false; };
+  }, [policy]);
+  if (managed !== policy) return null;
 
   const choose = async (selected?: File) => {
     const mine = ++request.current;

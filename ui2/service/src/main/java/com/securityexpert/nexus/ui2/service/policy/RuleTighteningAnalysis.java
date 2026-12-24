@@ -90,7 +90,7 @@ final class RuleTighteningAnalysis {
 
         Map<String, Set<String>> names = names(snapshot);
         Map<Flow, Seen> flows = new HashMap<>(); Set<LocalDate> days = new HashSet<>();
-        long rows = 0, invalid = 0, accepted = 0, otherRule = 0, unknownRule = 0, unidentified = 0, notAccepted = 0, unsupported = 0, outside = 0, untimed = 0;
+        long rows = 0, invalid = 0, accepted = 0, otherRule = 0, unknownRule = 0, unknownInside = 0, unidentified = 0, notAccepted = 0, unrecognised = 0, unsupported = 0, outside = 0, untimed = 0;
         Instant first = null, last = null;
         var csv = new OfflineCsv(input, OfflineCsv.MAX_BYTES); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, mapping);
         List<String> row;
@@ -99,29 +99,31 @@ final class RuleTighteningAnalysis {
             if (Thread.currentThread().isInterrupted()) throw new IOException("ANALYSIS_INTERRUPTED");
             if (row.size() != headers.size()) { invalid++; continue; }
             // The rule identity is read first: a row the log gives to another rule cannot weaken this rule's evidence, whatever else it holds.
-            String reported = OfflineAnalysis.rawValue(row, columns, "rule");
-            Set<String> resolved = names.getOrDefault(reported, Set.of());
-            if (!reported.isBlank() && resolved.isEmpty()) { unknownRule++; continue; }
+            String raw = OfflineAnalysis.rawValue(row, columns, "rule"), reported = raw.trim();
+            Set<String> resolved = names.getOrDefault(raw, names.getOrDefault(reported, Set.of()));
+            // An identity the stored policy does not hold may still be this rule under another name, unless the flow is clearly not its own.
+            if (!reported.isBlank() && resolved.isEmpty()) { unknownRule++; if (!clearlyOutside(eligible.box(), row, columns)) unknownInside++; continue; }
             if (!reported.isBlank() && !resolved.contains(rule.id())) { otherRule++; continue; }
             long count; Instant time; String source, destination, protocol; int port;
             try {
                 count = OfflineAnalysis.count(OfflineAnalysis.value(row, columns, "count"), columns.containsKey("count"));
                 time = OfflineAnalysis.time(OfflineAnalysis.value(row, columns, "time"), columns.containsKey("time"));
-                protocol = OfflineAnalysis.value(row, columns, "protocol").toLowerCase(Locale.ROOT);
-                if (protocol.equals("6")) protocol = "tcp"; if (protocol.equals("17")) protocol = "udp";
+                protocol = protocol(row, columns);
                 source = OfflineAnalysis.address(OfflineAnalysis.value(row, columns, "source"));
                 destination = OfflineAnalysis.address(OfflineAnalysis.value(row, columns, "destination"));
-                boolean matchable = (protocol.equals("tcp") || protocol.equals("udp")) && !source.contains(":") && !destination.contains(":");
-                if (!matchable) { if (resolved.size() == 1) unsupported++; else unidentified++; continue; }
-                String text = OfflineAnalysis.value(row, columns, "port");
-                if (!text.matches("[0-9]{1,5}") || Integer.parseInt(text) > 65535) { invalid++; continue; }
-                port = Integer.parseInt(text);
+                if (!matchable(protocol, source, destination)) { if (resolved.size() == 1) unsupported++; else unidentified++; continue; }
+                port = port(row, columns);
+                if (port < 0) { invalid++; continue; }
             } catch (OfflineAnalysis.RowProblem bad) { invalid++; continue; }
             long from = PolicyRuleQuery.interval(source)[0], to = PolicyRuleQuery.interval(destination)[0];
-            boolean inside = eligible.box().contains(List.of("ipv4", "ipv4", protocol, "any"), new long[]{from, to, port, 0});
+            boolean inside = contains(eligible.box(), protocol, from, to, port);
             // No identity, or a name several rules share: it matters only when it could have been this rule's flow.
             if (resolved.size() != 1) { if (inside) unidentified++; else otherRule++; continue; }
-            if (columns.containsKey("action") && !ACCEPTED.contains(OfflineAnalysis.value(row, columns, "action").toLowerCase(Locale.ROOT))) { notAccepted++; continue; }
+            if (columns.containsKey("action")) {
+                String action = OfflineAnalysis.value(row, columns, "action").toLowerCase(Locale.ROOT);
+                // Only a known drop word may be left out silently; any other word could be traffic that passed.
+                if (!ACCEPTED.contains(action)) { if (CutoverAssessment.DROP_ACTIONS.contains(action)) notAccepted++; else unrecognised++; continue; }
+            }
             // The log names this rule for a flow the stored rule cannot match: another version of the rule, or translated addresses.
             if (!inside) { outside++; continue; }
             accepted++;
@@ -136,6 +138,7 @@ final class RuleTighteningAnalysis {
         if (rows == 0) throw new IllegalArgumentException("CSV_EMPTY: at least one data row is required");
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("rowCount", rows); evidence.put("ruleRows", accepted); evidence.put("otherRuleRows", otherRule); evidence.put("unknownRuleRows", unknownRule);
+        evidence.put("unknownRuleRowsInside", unknownInside); evidence.put("unrecognisedActionRows", unrecognised);
         evidence.put("unidentifiedRows", unidentified); evidence.put("notAcceptedRows", notAccepted); evidence.put("unsupportedRows", unsupported);
         evidence.put("outsideRuleRows", outside); evidence.put("invalidRows", invalid); evidence.put("observedDays", days.size());
         evidence.put("periodStart", first == null ? "" : first.toString()); evidence.put("periodEnd", last == null ? "" : last.toString());
@@ -143,6 +146,8 @@ final class RuleTighteningAnalysis {
         List<String> gaps = new ArrayList<>();
         if (invalid > 0) gaps.add("INVALID_ROWS");
         if (unidentified > 0) gaps.add("ROWS_WITHOUT_RULE_IDENTITY");
+        if (unknownInside > 0) gaps.add("ROWS_WITH_UNKNOWN_RULE");
+        if (unrecognised > 0) gaps.add("ACTION_VALUES_NOT_RECOGNISED");
         if (unsupported > 0) gaps.add("FLOWS_NOT_IPV4_TCP_UDP");
         if (outside > 0) gaps.add("FLOWS_OUTSIDE_STORED_RULE");
         if (untimed > 0 || days.size() < limits.minDays()) gaps.add("OBSERVATION_TOO_SHORT");
@@ -168,6 +173,33 @@ final class RuleTighteningAnalysis {
         removal.put("undecidedRules", later.undecidedRules()); removal.put("coveredByLaterAllow", later.coveredByLaterAllow());
         out.put("afterRemoval", removal);
         return end(out, gaps.isEmpty() ? Status.PROVISIONAL_RECOMMENDATION : Status.INSUFFICIENT_EVIDENCE, gaps);
+    }
+
+    private static String protocol(List<String> row, Map<String, Integer> columns) {
+        String value = OfflineAnalysis.value(row, columns, "protocol").toLowerCase(Locale.ROOT);
+        return value.equals("6") ? "tcp" : value.equals("17") ? "udp" : value;
+    }
+    private static boolean matchable(String protocol, String source, String destination) {
+        return (protocol.equals("tcp") || protocol.equals("udp")) && !source.contains(":") && !destination.contains(":");
+    }
+    /** The destination port, or -1 when the cell is not a port number. */
+    private static int port(List<String> row, Map<String, Integer> columns) {
+        String text = OfflineAnalysis.value(row, columns, "port");
+        return text.matches("[0-9]{1,5}") && Integer.parseInt(text) <= 65535 ? Integer.parseInt(text) : -1;
+    }
+    private static boolean contains(Box box, String protocol, long source, long destination, int port) {
+        return box.contains(List.of("ipv4", "ipv4", protocol, "any"), new long[]{source, destination, port, 0});
+    }
+    /** True only for a readable IPv4 tcp or udp flow that the stored rule does not match. */
+    private static boolean clearlyOutside(Box box, List<String> row, Map<String, Integer> columns) {
+        try {
+            String protocol = protocol(row, columns);
+            String source = OfflineAnalysis.address(OfflineAnalysis.value(row, columns, "source"));
+            String destination = OfflineAnalysis.address(OfflineAnalysis.value(row, columns, "destination"));
+            int port = port(row, columns);
+            return matchable(protocol, source, destination) && port >= 0
+                && !contains(box, protocol, PolicyRuleQuery.interval(source)[0], PolicyRuleQuery.interval(destination)[0], port);
+        } catch (OfflineAnalysis.RowProblem unreadable) { return false; }
     }
 
     private static Map<String, Object> end(Map<String, Object> out, Status status, List<String> reasons) {

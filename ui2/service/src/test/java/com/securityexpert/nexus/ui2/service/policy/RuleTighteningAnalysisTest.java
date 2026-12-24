@@ -60,11 +60,11 @@ class RuleTighteningAnalysisTest {
 
     @Test void onlyTheLogsOwnRuleIdentityGivesARowToTheRule() throws Exception {
         var snapshot = broad(rule("r2", "any", "any", "deny", true));
-        var result = run(snapshot, FOUR + "203.0.113.1,198.51.100.10,443,tcp,uuid-r2," + LATE + ",allow\n" + "203.0.113.2,198.51.100.10,443,tcp,not-stored," + LATE + ",allow\n"
+        var result = run(snapshot, FOUR + "203.0.113.1,198.51.100.10,443,tcp,uuid-r2," + LATE + ",allow\n" + "203.0.113.2,198.51.100.10,443,tcp,uuid-r2," + LATE + ",encrypt\n"
             + "bad,row,x,tcp,uuid-r2," + LATE + ",allow\n");
         assertEquals("PROVISIONAL_RECOMMENDATION", result.get("status"), result.toString());
         assertFalse(result.get("proposedRules").toString().contains("203.0.113"));
-        var evidence = (Map<?, ?>) result.get("evidence"); assertEquals(2L, evidence.get("otherRuleRows")); assertEquals(1L, evidence.get("unknownRuleRows"));
+        var evidence = (Map<?, ?>) result.get("evidence"); assertEquals(3L, evidence.get("otherRuleRows")); assertEquals(0L, evidence.get("unknownRuleRows"));
         var none = mapping(); none.remove("rule");
         assertTrue(assertThrows(IllegalArgumentException.class, () -> RuleTighteningAnalysis.analyze(snapshot, csv(HEADER + FOUR), none, "r1", TWO_DAYS)).getMessage().startsWith("CSV_MAPPING"));
         for (String missing : new String[]{null, " "}) assertTrue(assertThrows(IllegalArgumentException.class, () -> RuleTighteningAnalysis.analyze(snapshot, csv(HEADER + FOUR), mapping(), missing, TWO_DAYS)).getMessage().startsWith("RULE_REQUIRED"));
@@ -89,6 +89,38 @@ class RuleTighteningAnalysisTest {
         assertEquals("PROVISIONAL_RECOMMENDATION", result.get("status")); assertEquals(1L, ((Map<?, ?>) result.get("evidence")).get("notAcceptedRows"));
         assertFalse(result.get("proposedRules").toString().contains("192.0.2.99"));
         assertEquals("NO_TRAFFIC_OBSERVED", run(broad(), "192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + ",deny\n").get("status"));
+    }
+
+    @Test void anActionThatIsNeitherAcceptedNorADropWordIsAGap() throws Exception {
+        for (String action : new String[]{"Encrypt", "decrypt", "", "  "}) {
+            var result = run(broad(), FOUR + "192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + "," + action + "\n");
+            gap("ACTION_VALUES_NOT_RECOGNISED", result);
+            var evidence = (Map<?, ?>) result.get("evidence");
+            assertEquals(1L, evidence.get("unrecognisedActionRows")); assertEquals(0L, evidence.get("notAcceptedRows"));
+            assertFalse(result.get("proposedRules").toString().contains("192.0.2.99"));
+            assertFalse(result.toString().toLowerCase(Locale.ROOT).contains("crypt"), "the raw value is never echoed");
+        }
+        var dropped = run(broad(), FOUR + "192.0.2.99,198.51.100.99,23,tcp,uuid-r1," + LATE + ", Dropped \n");
+        assertEquals("PROVISIONAL_RECOMMENDATION", dropped.get("status"), dropped.toString());
+        assertEquals(1L, ((Map<?, ?>) dropped.get("evidence")).get("notAcceptedRows"));
+    }
+
+    @Test void anUnknownRuleIdentityIsAGapUnlessItsFlowIsClearlyOutsideTheRule() throws Exception {
+        for (String flow : new String[]{"203.0.113.2,198.51.100.10,443,tcp", "bad,198.51.100.10,443,tcp", "203.0.113.2,198.51.100.10,0,icmp",
+                "2001:db8::1,2001:db8::2,443,tcp", "203.0.113.2,198.51.100.10,x,tcp"}) {
+            var result = run(broad(), FOUR + flow + ",not-stored," + LATE + ",allow\n");
+            gap("ROWS_WITH_UNKNOWN_RULE", result);
+            var evidence = (Map<?, ?>) result.get("evidence");
+            assertEquals(1L, evidence.get("unknownRuleRows")); assertEquals(1L, evidence.get("unknownRuleRowsInside"));
+            assertFalse(result.get("proposedRules").toString().contains("203.0.113"));
+        }
+        var outside = run(pan(dated(rule("r1", "net", "any", "allow", true))), FOUR + "203.0.113.7,198.51.100.10,443,tcp,not-stored," + LATE + ",allow\n");
+        assertEquals("PROVISIONAL_RECOMMENDATION", outside.get("status"), outside.toString());
+        var evidence = (Map<?, ?>) outside.get("evidence");
+        assertEquals(1L, evidence.get("unknownRuleRows")); assertEquals(0L, evidence.get("unknownRuleRowsInside"));
+        var padded = run(broad(), FOUR.replace(",uuid-r1,", ", uuid-r1 ,"));
+        assertEquals("PROVISIONAL_RECOMMENDATION", padded.get("status"), padded.toString());
+        assertEquals(5L, ((Map<?, ?>) padded.get("evidence")).get("ruleRows"));
     }
 
     @Test void rulesThatCannotBeNarrowedSafelyAreRefusedWithTheirReason() throws Exception {

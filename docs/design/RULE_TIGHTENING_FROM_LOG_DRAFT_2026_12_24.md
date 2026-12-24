@@ -21,7 +21,7 @@ The relation is still complete while an uploaded log is read. This design uses i
 | Step | Class | Rule |
 |---|---|---|
 | Eligibility | `RuleTighteningAnalysis` | Check Point or Palo Alto, rule-complete snapshot, enabled allow rule, every cell resolved. Anything else is `NOT_ELIGIBLE` with a reason |
-| Attribution | `RuleTighteningAnalysis` | Only the log's own rule identity (id, uuid, or a name one rule has). The lookup engine does not guess |
+| Attribution | `RuleTighteningAnalysis` | Only the log's own rule identity (id, uuid, or a name one rule has; surrounding spaces ignored). The lookup engine does not guess. When the action column is mapped, only accept words count and known drop words are left out; `encrypt` and `decrypt` are not accepted |
 | Synthesis | `RuleTightening` | Two rules join only when equal in two of three cells. Six join orders, smallest result, fixed tie-break. Not a proven global minimum |
 | Validation | `RuleTighteningValidator` | Reads the written entries again and looks for a counterexample: outside the original rule, a combination that was not observed, an observed relation that is lost |
 | Later rules | `RuleTighteningDownstream` | Which allow rules below would still pass the traffic once the broad rule is removed |
@@ -32,7 +32,10 @@ The relation is still complete while an uploaded log is read. This design uses i
 (rules withheld), `INSUFFICIENT_EVIDENCE` (rules shown, gaps named) and `PROVISIONAL_RECOMMENDATION`. There is no "approved" answer:
 no source of authorized traffic exists in the product.
 
-Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`, `FLOWS_NOT_IPV4_TCP_UDP`, `FLOWS_OUTSIDE_STORED_RULE`,
+Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
+`ROWS_WITH_UNKNOWN_RULE` (an identity no stored rule has, on a flow that is not clearly outside this rule),
+`ACTION_VALUES_NOT_RECOGNISED` (an action of this rule's row that is neither an accept nor a drop word, blank included),
+`FLOWS_NOT_IPV4_TCP_UDP`, `FLOWS_OUTSIDE_STORED_RULE`,
 `OBSERVATION_TOO_SHORT` (default 30 days with traffic), `POLICY_OLDER_THAN_LOG`, `RULE_CHANGE_DATE_UNKNOWN`,
 `RULE_CHANGED_DURING_PERIOD`. Palo Alto rules carry no stored change date, so today they always have `RULE_CHANGE_DATE_UNKNOWN`.
 
