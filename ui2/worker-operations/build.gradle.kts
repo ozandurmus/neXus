@@ -3,6 +3,8 @@ dependencies {
     api(project(":worker-core"))
     implementation(project(":persistence-failover"))
     implementation(project(":persistence-diagnostics"))
+    // Tufin rule queries: which firewalls a collected policy is bound to (read only).
+    implementation(project(":persistence-policy"))
     implementation(project(":packet-analysis"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)

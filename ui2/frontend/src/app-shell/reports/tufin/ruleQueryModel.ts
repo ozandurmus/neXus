@@ -45,6 +45,19 @@ export const warningWords = (code: string) => WARNING_WORDS[code] ?? code;
 
 export const notReadWords = (code: string | null) => code === null ? "Not asked" : NOT_READ_WORDS[code] ? `${NOT_READ_WORDS[code]} (${code})` : code;
 
+const VIA_WORDS: Readonly<Record<string, string>> = {
+  POLICY: "an Overwatch policy", DEVICE_NAME: "an Overwatch device", CLUSTER_NAME: "an Overwatch cluster",
+};
+
+/** What a name was asked as and what it was resolved to. */
+export const askedWords = (name: string, via: string, byAddress: boolean | undefined, firewall: string) =>
+  `asked ${name}: ${VIA_WORDS[via] ?? via} → ${firewall}${byAddress ? " (found by management address)" : ""}`;
+
+export const ownNetworkGapWords = (gap: { readonly bound: number; readonly unknown: number; readonly boundToAll: boolean }) =>
+  `${gap.bound === 0 ? "no firewall is bound to it in Overwatch, so no own network is known"
+    : `own networks not known for ${gap.unknown} of ${gap.bound} firewalls`}${
+    gap.boundToAll ? "; a policy is installed on All, whose firewalls are not bound" : ""}`;
+
 /** A capped list in words. */
 export function capped(values: readonly string[], max = 20): string {
   return values.length > max ? `${values.slice(0, max).join(", ")} +${values.length - max} more` : values.join(", ");

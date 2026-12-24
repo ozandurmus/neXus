@@ -97,6 +97,19 @@ public final class ExposureReportBuilder implements ReportBuilder {
         notices.add("Source: Tufin SecureTrack, read " + (last == null ? "UNKNOWN" : first + " to " + last)
                 + ". A result is what Tufin said then; it is not a device observation.");
         if (!unknown.isEmpty()) notices.add("Names not found in Tufin: " + named(unknown));
+        for (Map<String, Object> gap : maps(export.get("ownNetworkGaps"))) {
+            notices.add(text(gap.get("firewall")) + ": " + (number(gap.get("bound")) == 0
+                    ? "no firewall is bound to it in Overwatch, so no own network is known."
+                    : "own networks not known for " + number(gap.get("unknown")) + " of " + number(gap.get("bound"))
+                            + " firewalls.")
+                    + (Boolean.TRUE.equals(gap.get("boundToAll")) ? " A policy is installed on All, whose firewalls are not bound."
+                            : ""));
+        }
+        for (Map<String, Object> gap : maps(export.get("policyGaps"))) {
+            notices.add("Policy " + text(gap.get("name")) + ": " + number(gap.get("notInTufin")) + " of "
+                    + number(gap.get("bound")) + " bound firewalls are not in the Tufin device list."
+                    + (Boolean.TRUE.equals(gap.get("boundToAll")) ? " It is installed on All, whose firewalls are not bound." : ""));
+        }
         if (!unread.isEmpty()) {
             notices.add("The totals are without " + unread.size() + " firewalls that were NOT READ: " + named(unread.stream()
                     .map(f -> (Object) (f.get("firewall") + " (" + reason(f) + ")")).toList()));

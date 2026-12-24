@@ -81,7 +81,17 @@ export interface RuleQueryFirewall {
   readonly installedPolicyDiffers?: boolean;
   readonly inventoryCollectedAt?: string | null;
   readonly counts?: RuleQueryCounts;
+  /** The asked names that are not Tufin names and stand for this line. */
+  readonly askedAs?: readonly { readonly name: string; readonly via: RuleQueryVia; readonly byAddress?: boolean }[];
+  /** A management domain or device group on an internet query: the firewalls its policy is bound to. */
+  readonly boundFirewalls?: number;
+  readonly ownNetworksUnknown?: number;
+  readonly boundToAll?: boolean;
+  /** Rules judged here that another line of the same asked policy already lists. */
+  readonly sameRulesListedElsewhere?: number;
 }
+
+export type RuleQueryVia = "POLICY" | "DEVICE_NAME" | "CLUSTER_NAME";
 
 export interface RuleQueryDevice {
   readonly name: string;
@@ -109,6 +119,22 @@ export interface RuleQueryResult {
   readonly firewalls: readonly RuleQueryFirewall[];
   readonly addresses?: readonly RuleQueryAddress[];
   readonly devices?: readonly RuleQueryDevice[];
+  /** Absent on runs made before names were resolved. */
+  readonly totals?: {
+    readonly namesAsked: number; readonly namesResolved: number; readonly namesUnknown: number;
+    readonly firewallsRead: number; readonly firewallsNotRead: number;
+  };
+  readonly policyGaps?: readonly {
+    readonly name: string; readonly bound: number; readonly notInTufin: number; readonly boundToAll: boolean;
+  }[];
+  readonly ownNetworkGaps?: readonly {
+    readonly firewall: string; readonly bound: number; readonly unknown: number; readonly boundToAll: boolean;
+  }[];
+  /** Close names of the unknown ones; offered, never used. */
+  readonly suggestions?: readonly {
+    readonly asked: string;
+    readonly close: readonly { readonly name: string; readonly kind: "TUFIN" | "POLICY" }[];
+  }[];
 }
 
 export interface RuleQueryMembers {

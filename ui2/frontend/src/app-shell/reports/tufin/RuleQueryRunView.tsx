@@ -12,7 +12,9 @@ import { StatePanel, Ts } from "../../../ui-kit/States";
 import { StatStrip, type StatCell } from "../../../ui-kit/StatStrip";
 import { m3 } from "../../../theme/m3Theme";
 import { ExportBar } from "./ExportBar";
-import { GROUP_WORDS, RULE_QUERIES, ZONE_WORDS, capped, notReadWords, queryError, warningWords } from "./ruleQueryModel";
+import {
+  GROUP_WORDS, RULE_QUERIES, ZONE_WORDS, askedWords, capped, notReadWords, ownNetworkGapWords, queryError, warningWords,
+} from "./ruleQueryModel";
 
 const POLL_MS = 3000;
 const EVERY_ROW: RuleQueryRowsFilter = { firewall: 0, section: "HIT", group: "", nonWeb: false };
@@ -191,8 +193,28 @@ export function RuleQueryRunView({ runId, title, canRun, rawAllowed, onChanged, 
       {actionFailure && <Alert severity="error">{actionFailure}</Alert>}
       {failure && <Alert severity="warning">The last read failed, so this may be old: {failure}
         {" "}<M3Button emphasis="text" onClick={reload}>Retry</M3Button></Alert>}
+      {result.totals && <Typography variant="body2" data-run-totals>
+        {result.totals.namesAsked} names asked · {result.totals.namesResolved} resolved · {result.totals.namesUnknown} unknown
+        {" · "}{result.totals.firewallsRead} firewalls read · {result.totals.firewallsNotRead} NOT READ
+      </Typography>}
       {result.unknownTargets.length > 0 && <Alert severity="warning" data-unknown-names>
-        Names not found in Tufin ({result.unknownTargets.length}): {capped(result.unknownTargets)}</Alert>}
+        Names not found in Tufin ({result.unknownTargets.length}): {capped(result.unknownTargets)}
+        {result.suggestions?.slice(0, 20).map(s => <Box key={s.asked}>
+          {s.asked}: close names, not used: {s.close.map(c => `${c.name}${c.kind === "POLICY" ? " (policy)" : ""}`).join(", ")}
+        </Box>)}
+        {(result.suggestions?.length ?? 0) > 20 && <Box>+{result.suggestions!.length - 20} more names with close names</Box>}
+      </Alert>}
+      {(result.ownNetworkGaps?.length ?? 0) > 0 && <Alert severity="warning" data-own-network-gaps>
+        {result.ownNetworkGaps!.slice(0, 20).map(g => <Box key={g.firewall}>{g.firewall}: {ownNetworkGapWords(g)}</Box>)}
+        {result.ownNetworkGaps!.length > 20 && <Box>+{result.ownNetworkGaps!.length - 20} more</Box>}
+      </Alert>}
+      {(result.policyGaps?.length ?? 0) > 0 && <Alert severity="warning" data-policy-gaps>
+        {result.policyGaps!.slice(0, 20).map(g => <Box key={g.name}>
+          Policy {g.name}: {g.notInTufin} of {g.bound} bound firewalls are not in the Tufin device list
+          {g.boundToAll ? "; it is installed on All, whose firewalls are not bound" : ""}
+        </Box>)}
+        {result.policyGaps!.length > 20 && <Box>+{result.policyGaps!.length - 20} more</Box>}
+      </Alert>}
       {result.repeatedNames.length > 0 && <Alert severity="info">
         Several Tufin devices carry these names, so all of them were taken: {capped(result.repeatedNames)}</Alert>}
       {result.targetsNotTaken > 0 && <Alert severity="warning">{result.targetsNotTaken} chosen firewalls were beyond the limit of one run.</Alert>}
@@ -254,7 +276,19 @@ function FirewallCell({ firewall: f, inbound }: { readonly firewall: RuleQueryFi
     .filter(Boolean).join(" · ");
   return <>
     <Box component="span" sx={{ fontWeight: 600 }}>{f.firewall}</Box>
+    {f.askedAs?.map(a => <Typography key={`${a.via} ${a.name}`} variant="caption" display="block">
+      {askedWords(a.name, a.via, a.byAddress, f.firewall)}
+      {a.via === "POLICY" && f.installedPolicy && f.installedPolicy.toLowerCase() !== a.name.toLowerCase()
+        ? "; the rules are of the installed policy, not the asked one" : ""}
+    </Typography>)}
     {facts && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{facts}</Typography>}
+    {f.boundFirewalls !== undefined && <Typography variant="caption" display="block">
+      {f.boundFirewalls > 0 && !f.ownNetworksUnknown && !f.boundToAll ? `own networks of ${f.boundFirewalls} bound firewalls`
+        : ownNetworkGapWords({ bound: f.boundFirewalls, unknown: f.ownNetworksUnknown ?? 0, boundToAll: f.boundToAll ?? false })}
+    </Typography>}
+    {!!f.sameRulesListedElsewhere && <Typography variant="caption" display="block">
+      {f.sameRulesListedElsewhere} rules are the same as on another line of this policy and are listed there only
+    </Typography>}
     {f.state === "NOT_READ" && <Typography variant="caption" display="block">{notReadWords(f.notReadReason)}</Typography>}
     {f.readAt && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>read <Ts at={f.readAt} /></Typography>}
     {inbound && f.inventoryCollectedAt && <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>

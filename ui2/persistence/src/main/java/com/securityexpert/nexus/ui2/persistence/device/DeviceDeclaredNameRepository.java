@@ -13,6 +13,10 @@ import java.util.Optional;
  * != security identity"): no deduplication, identity comparison, cluster/HA pairing or evidence join may read it. Identity stays on
  * the recorded and observed identity (observed hostname, first-contact identity, endpoint address). The registry shows it only while
  * the device has no observed hostname, labelled as declared, and the aiview projection masks it like a hostname.</p>
+ *
+ * <p>One exception (Product Owner direction, 2026-12-24): a Tufin rule query may use it to find the firewall an operator's
+ * typed name, or a Tufin device name, means. The result line shows what the name was resolved to; nothing is written and no
+ * identity, pairing or cluster is derived from it.</p>
  */
 public interface DeviceDeclaredNameRepository {
 

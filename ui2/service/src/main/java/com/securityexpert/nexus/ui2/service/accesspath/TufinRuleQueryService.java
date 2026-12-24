@@ -229,11 +229,32 @@ public final class TufinRuleQueryService {
         body.put("repeatedNames", texts(result.get("repeatedNames")).stream().map(device).toList());
         body.put("targetsNotTaken", result.getOrDefault("targetsNotTaken", 0));
         body.put("warnings", texts(result.get("warnings")));
-        body.put("firewalls", firewalls.stream().map(f -> firewallRow(f, masked)).toList());
+        List<Map<String, Object>> resolutions = maps(result.get("resolutions"));
+        body.put("firewalls", firewalls.stream().map(f -> {
+            Map<String, Object> row = firewallRow(f, masked);
+            List<Map<String, Object>> asked = askedAs(f.firewallNo(), resolutions, masked);
+            if (!asked.isEmpty()) row.put("askedAs", asked);
+            return row;
+        }).toList());
+        body.put("policyGaps", policyGaps(resolutions, masked));
+        body.put("ownNetworkGaps", ownNetworkGaps(firewalls, masked));
+        body.put("suggestions", maps(result.get("suggestions")).stream().map(x -> suggestion(x, masked)).toList());
+        if (result.get("namesAsked") instanceof Integer asked) {
+            Map<String, Object> totals = new LinkedHashMap<>();
+            totals.put("namesAsked", asked);
+            totals.put("namesResolved", asked - unknown.size());
+            totals.put("namesUnknown", unknown.size());
+            totals.put("firewallsRead", run.done());
+            totals.put("firewallsNotRead", run.notRead());
+            body.put("totals", totals);
+        }
         if ("DEVICES".equals(run.kind())) {
             body.put("devices", maps(result.get("devices")).stream().map(d -> masked ? maskedDevice(d) : d).toList());
         }
-        if ("BY_ADDRESS".equals(run.kind())) body.put("addresses", addresses(run, firewalls, !unknown.isEmpty(), masked));
+        if ("BY_ADDRESS".equals(run.kind())) {
+            body.put("addresses", addresses(run, firewalls, !unknown.isEmpty(),
+                    !((List<?>) body.get("policyGaps")).isEmpty(), masked));
+        }
         return body;
     }
 
@@ -312,6 +333,76 @@ public final class TufinRuleQueryService {
         return row;
     }
 
+    /** A name as it was asked: a policy name and a device name are masked as what they are. */
+    private String askedName(String name, String via, boolean masked) {
+        if (!masked) return name;
+        return "POLICY".equals(via) ? pseudonym("policy", name) : masking.device(name);
+    }
+
+    /** The names that are not Tufin names and stand for this line. */
+    private List<Map<String, Object>> askedAs(int firewallNo, List<Map<String, Object>> resolutions, boolean masked) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> resolution : resolutions) {
+            if (!(resolution.get("firewallNos") instanceof List<?> numbers) || !numbers.contains(firewallNo)) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            String via = string(resolution, "via");
+            row.put("name", askedName(string(resolution, "asked"), via, masked));
+            row.put("via", via);
+            row.put("byAddress", resolution.get("byAddress"));
+            out.add(row);
+        }
+        return out;
+    }
+
+    /** Policy names whose bound firewalls are not all among the lines. */
+    private List<Map<String, Object>> policyGaps(List<Map<String, Object>> resolutions, boolean masked) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> resolution : resolutions) {
+            boolean all = Boolean.TRUE.equals(resolution.get("allFirewalls"));
+            if (!(resolution.get("notInTufin") instanceof Integer missing) || missing == 0 && !all) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", askedName(string(resolution, "asked"), string(resolution, "via"), masked));
+            row.put("bound", resolution.get("bound"));
+            row.put("notInTufin", missing);
+            row.put("boundToAll", all);
+            out.add(row);
+        }
+        return out;
+    }
+
+    /** Lines of a management domain or device group whose own networks are not known for every bound firewall. */
+    private List<Map<String, Object>> ownNetworkGaps(List<TufinRuleQueryStore.Firewall> firewalls, boolean masked) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (TufinRuleQueryStore.Firewall firewall : firewalls) {
+            Map<String, Object> summary = object(firewall.summaryJson());
+            if (!(summary.get("boundFirewalls") instanceof Integer bound)) continue;
+            int unknown = summary.get("ownNetworksUnknown") instanceof Integer n ? n : 0;
+            boolean all = Boolean.TRUE.equals(summary.get("boundToAll"));
+            if (bound > 0 && unknown == 0 && !all) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("firewall", masked ? masking.device(firewall.name()) : firewall.name());
+            row.put("bound", bound);
+            row.put("unknown", unknown);
+            row.put("boundToAll", all);
+            out.add(row);
+        }
+        return out;
+    }
+
+    private Map<String, Object> suggestion(Map<String, Object> suggestion, boolean masked) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        String asked = string(suggestion, "asked");
+        out.put("asked", masked ? masking.device(asked) : asked);
+        out.put("close", maps(suggestion.get("close")).stream().map(close -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            String kind = string(close, "kind");
+            row.put("name", askedName(string(close, "name"), kind, masked));
+            row.put("kind", kind);
+            return row;
+        }).toList());
+        return out;
+    }
+
     private Map<String, Object> maskedDevice(Map<String, Object> device) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", null);
@@ -326,7 +417,7 @@ public final class TufinRuleQueryService {
 
     /** Of each asked address the rules that match it on any firewall, and in plain words when none does. */
     private List<Map<String, Object>> addresses(TufinRuleQueryStore.Run run, List<TufinRuleQueryStore.Firewall> firewalls,
-            boolean unknownTargets, boolean masked) {
+            boolean unknownTargets, boolean unreachedFirewalls, boolean masked) {
         Map<String, Object> input = object(run.inputJson());
         Map<String, Map<String, Object>> out = new LinkedHashMap<>();
         for (String side : List.of("SOURCE", "DESTINATION")) {
@@ -359,7 +450,7 @@ public final class TufinRuleQueryService {
                 }
             }
         }
-        boolean complete = "DONE".equals(run.state()) && unread == 0 && !unknownTargets;
+        boolean complete = "DONE".equals(run.state()) && unread == 0 && !unknownTargets && !unreachedFirewalls;
         for (Map<String, Object> row : out.values()) {
             int matched = (Integer) row.get("matched");
             int uncertain = (Integer) row.get("uncertain");
@@ -372,6 +463,7 @@ public final class TufinRuleQueryService {
                 case "NO_MATCH" -> "No rule matches this address on the chosen firewalls.";
                 default -> "No rule was found, but the answer is not complete: " + uncertain + " rule(s) could not be decided, "
                         + unread + " firewall(s) not read" + (unknownTargets ? ", unknown names chosen" : "")
+                        + (unreachedFirewalls ? ", not every firewall of a chosen policy found" : "")
                         + ("DONE".equals(run.state()) ? "." : ", the run has not ended well.");
             });
             if (masked) row.put("address", masking.address((String) row.get("address")));

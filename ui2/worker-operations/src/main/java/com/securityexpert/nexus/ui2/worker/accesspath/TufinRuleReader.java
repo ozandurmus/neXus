@@ -40,7 +40,7 @@ final class TufinRuleReader {
             String name = text(d, "name");
             if (id == null || name == null || !TufinPathClient.isId(id)) continue;
             out.add(new TufinDevice(id, name, text(d, "vendor"), text(d, "model"), text(d, "virtual_type"), text(d, "domain_name"),
-                    text(d, "parent_id"), text(d, "installed_policy")));
+                    text(d, "parent_id"), text(d, "installed_policy"), text(d, "ip")));
         }
         if (out.isEmpty()) throw new Failure("DEVICE_LIST_EMPTY", false);
         return out;
