@@ -2,12 +2,18 @@ package com.securityexpert.nexus.ui2.worker.accesspath;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -24,35 +30,49 @@ import com.securityexpert.nexus.ui2.worker.transport.https.PinnedManagementGet;
 import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialResolver;
 
 /**
- * The background job of the access path report in the general ui2-worker: one run at a time across all workers, one request at
- * a time within it. Progress is the answered pairs, a cancel is read before every pair, and a run a stopped worker left is taken
- * up again with its answered pairs kept. It takes no report permit and no endpoint lock, and contacts no network device.
+ * The background job of the access path report in the general ui2-worker: one run at a time across all workers, up to
+ * {@link #PARALLEL} pairs at a time within it. The first pair is asked alone, so a refused login reaches the server once.
+ * Progress is the answered pairs, a cancel is read before every pair, and a run a stopped worker left is taken up again with
+ * its answered pairs kept. It takes no report permit and no endpoint lock, and contacts no network device.
  */
 public final class AccessPathRunner implements AutoCloseable {
 
     static final Duration LEASE = Duration.ofMinutes(10);
+    /** Pairs asked at the same time (PO 2026-12-24); {@code NEXUS_ACCESS_PATH_PARALLEL} lowers it, 1 is one at a time. */
+    static final int PARALLEL = 4;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final AccessPathStore store;
     private final Function<AccessPathStore.Settings, AccessPathEngine> engines;
     private final Supplier<SourceTypes> types;
     private final Clock clock;
+    private final int parallel;
     private volatile boolean stopping;
     private ScheduledExecutorService executor;
 
     AccessPathRunner(AccessPathStore store, Function<AccessPathStore.Settings, AccessPathEngine> engines,
-            Supplier<SourceTypes> types, Clock clock) {
+            Supplier<SourceTypes> types, Clock clock, int parallel) {
         this.store = store;
         this.engines = engines;
         this.types = types;
         this.clock = clock;
+        this.parallel = parallel;
+    }
+
+    static int parallel(String configured) {
+        try {
+            return configured == null ? PARALLEL : Math.max(1, Math.min(PARALLEL, Integer.parseInt(configured.trim())));
+        } catch (NumberFormatException unreadable) {
+            return PARALLEL;
+        }
     }
 
     /** The production runner: Tufin on the pinned certificate of the configured endpoint, the credential by reference. */
     public static AccessPathRunner tufin(AccessPathStore store, HttpsCertificateTrustRepository trust,
             PanCredentialResolver credentials, Supplier<SourceTypes> types) {
         Function<AccessPathStore.Settings, TufinPathClient> clients = pinnedClients(trust, credentials);
-        return new AccessPathRunner(store, clients::apply, types, Clock.systemUTC());
+        return new AccessPathRunner(store, clients::apply, types, Clock.systemUTC(),
+                parallel(System.getenv("NEXUS_ACCESS_PATH_PARALLEL")));
     }
 
     /** One client per run for the configured endpoint; the rule queries ask through the same. */
@@ -138,37 +158,92 @@ public final class AccessPathRunner implements AutoCloseable {
         }
     }
 
+    /** How a run ended early; {@code LOST}: another worker holds it, so nothing more is written. */
+    private record End(String state, String failureCode) {
+        private static final End LOST = new End("LOST", null);
+        private static final End RELEASED = new End("RELEASED", null);
+        private static final End CANCELLED = new End("CANCELLED", null);
+    }
+
     private void ask(AccessPathStore.Claim claim, AccessPathEngine engine, SourceTypes objectTypes) {
-        for (AccessPathStore.PendingPair pair : store.pendingPairs(claim.runId())) {
-            if (stopping) {
-                store.release(claim);
-                return;
-            }
-            if (!store.proceed(claim, LEASE)) {
-                // Cancelled, or taken over by another worker (then this write matches nothing).
-                store.finish(claim, "CANCELLED", null);
-                return;
-            }
-            try {
-                var answer = engine.path(pair.sourceIp(), pair.destinationIp(), pair.service());
-                var details = engine.details(answer);
-                var evaluation = AccessPathEvaluator.evaluate(answer, objectTypes, details, pair.service());
-                if (!store.savePair(claim, answered(pair, evaluation))) return;
-            } catch (AccessPathEngine.Failure failure) {
-                if (!store.savePair(claim, failed(pair, failure.code()))) return;
-                if (failure.stopsRun()) {
-                    store.finish(claim, "FAILED", failure.code());
-                    return;
+        List<AccessPathStore.PendingPair> pairs = store.pendingPairs(claim.runId());
+        AtomicReference<End> end = new AtomicReference<>();
+        if (!pairs.isEmpty()) askOne(claim, engine, objectTypes, pairs.get(0), end);
+        if (end.get() == null && pairs.size() > 1) {
+            AtomicInteger next = new AtomicInteger(1);
+            Runnable asker = () -> {
+                try {
+                    for (int i = next.getAndIncrement(); i < pairs.size() && end.get() == null; i = next.getAndIncrement()) {
+                        askOne(claim, engine, objectTypes, pairs.get(i), end);
+                    }
+                } catch (RuntimeException storeFailed) {
+                    // The run keeps its claim until the lease passes and is then taken up again.
+                    end.compareAndSet(null, End.LOST);
+                    throw storeFailed;
                 }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                store.release(claim);
-                return;
-            } catch (RuntimeException unexpected) {
-                if (!store.savePair(claim, failed(pair, "EVALUATION_FAILED"))) return;
+            };
+            RuntimeException failed = null;
+            // Leaving the block waits for the pairs being asked, so nothing is written after the run ended.
+            try (ExecutorService pool = Executors.newFixedThreadPool(Math.min(parallel, pairs.size() - 1))) {
+                List<Future<?>> askers = new ArrayList<>();
+                for (int i = 0; i < Math.min(parallel, pairs.size() - 1); i++) askers.add(pool.submit(asker));
+                for (Future<?> one : askers) {
+                    try {
+                        one.get();
+                    } catch (ExecutionException broken) {
+                        failed = broken.getCause() instanceof RuntimeException e ? e : new IllegalStateException("ACCESS_PATH_ASK_FAILED");
+                    } catch (InterruptedException interrupted) {
+                        end.compareAndSet(null, End.RELEASED);
+                        pool.shutdownNow();
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
             }
+            if (failed != null) throw failed;
         }
-        store.finish(claim, "DONE", null);
+        End early = end.get();
+        if (early == null) store.finish(claim, "DONE", null);
+        else if (early == End.RELEASED) store.release(claim);
+        else if (early != End.LOST) store.finish(claim, early.state(), early.failureCode());
+    }
+
+    /** One pair, answered or failed and stored; {@code end} is set when no further pair may be asked. */
+    private void askOne(AccessPathStore.Claim claim, AccessPathEngine engine, SourceTypes objectTypes,
+            AccessPathStore.PendingPair pair, AtomicReference<End> end) {
+        if (stopping) {
+            end.compareAndSet(null, End.RELEASED);
+            return;
+        }
+        if (!store.proceed(claim, LEASE)) {
+            // Cancelled, or taken over by another worker (then the finish matches nothing).
+            end.compareAndSet(null, End.CANCELLED);
+            return;
+        }
+        long start = System.nanoTime();
+        long path = start;
+        AccessPathStore.Pair result;
+        End after = null;
+        try {
+            var answer = engine.path(pair.sourceIp(), pair.destinationIp(), pair.service());
+            path = System.nanoTime();
+            var details = engine.details(answer);
+            result = answered(pair, AccessPathEvaluator.evaluate(answer, objectTypes, details, pair.service()));
+        } catch (AccessPathEngine.Failure failure) {
+            result = failed(pair, failure.code());
+            if (failure.stopsRun()) after = new End("FAILED", failure.code());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            end.compareAndSet(null, End.RELEASED);
+            return;
+        } catch (RuntimeException unexpected) {
+            result = failed(pair, "EVALUATION_FAILED");
+        }
+        // Times only: whether the server answers as fast as when it is asked one pair at a time.
+        System.getLogger(AccessPathRunner.class.getName()).log(System.Logger.Level.INFO, "access_path_pair_time path_ms="
+                + (path - start) / 1_000_000 + " detail_ms=" + (System.nanoTime() - path) / 1_000_000 + " parallel=" + parallel);
+        if (!store.savePair(claim, result)) after = End.LOST;
+        if (after != null) end.compareAndSet(null, after);
     }
 
     private AccessPathStore.Pair failed(AccessPathStore.PendingPair pair, String code) {

@@ -164,9 +164,12 @@ final class TufinPathClient implements AccessPathEngine {
         return exchange(request(sourceIp, destinationIp, service), ATTEMPTS, TufinPathResponseParser::parse);
     }
 
+    /** One answer at a time: the details of a run share what was read, and the other GETs stay at three in parallel. */
     @Override
     public RuleDetails details(PathAnswer answer) throws Failure, InterruptedException {
-        return details.of(answer);
+        synchronized (details) {
+            return details.of(answer);
+        }
     }
 
     /** One of the detail answers as a JSON object. */

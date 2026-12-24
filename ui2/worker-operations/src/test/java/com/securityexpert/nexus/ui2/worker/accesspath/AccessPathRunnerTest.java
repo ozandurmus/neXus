@@ -33,6 +33,7 @@ class AccessPathRunnerTest {
         private final Map<Integer, Pair> saved = new LinkedHashMap<>();
         private final List<String> finished = new ArrayList<>();
         private int proceedsLeft = Integer.MAX_VALUE;
+        private int size = 3;
 
         @Override public Optional<Settings> settings() {
             return Optional.of(settings);
@@ -42,16 +43,16 @@ class AccessPathRunnerTest {
             return Optional.of(new Claim("run-1", "token", "any"));
         }
 
-        @Override public boolean proceed(Claim claim, Duration lease) {
+        @Override public synchronized boolean proceed(Claim claim, Duration lease) {
             return proceedsLeft-- > 0;
         }
 
         @Override public List<PendingPair> pendingPairs(String runId) {
-            return java.util.stream.IntStream.rangeClosed(1, 3).filter(n -> !saved.containsKey(n))
+            return java.util.stream.IntStream.rangeClosed(1, size).filter(n -> !saved.containsKey(n))
                     .mapToObj(n -> new PendingPair(n, "192.0.2." + n, "198.51.100.20", "any")).toList();
         }
 
-        @Override public boolean savePair(Claim claim, Pair pair) {
+        @Override public synchronized boolean savePair(Claim claim, Pair pair) {
             saved.put(pair.pairNo(), pair);
             return true;
         }
@@ -126,9 +127,13 @@ class AccessPathRunnerTest {
         PathAnswer answer(String sourceIp) throws AccessPathEngine.Failure, InterruptedException;
     }
 
-    private final List<String> asked = new ArrayList<>();
+    private final List<String> asked = java.util.Collections.synchronizedList(new ArrayList<>());
 
     private AccessPathRunner runner(Store store, Answers answers) {
+        return runner(store, answers, 1);
+    }
+
+    private AccessPathRunner runner(Store store, Answers answers, int parallel) {
         AccessPathEngine engine = new AccessPathEngine() {
             @Override public String source() {
                 return "TUFIN";
@@ -141,7 +146,7 @@ class AccessPathRunnerTest {
             }
         };
         return new AccessPathRunner(store, settings -> engine, () -> SourceTypes.NONE,
-                Clock.fixed(Instant.parse("2026-12-23T10:00:00Z"), ZoneOffset.UTC));
+                Clock.fixed(Instant.parse("2026-12-23T10:00:00Z"), ZoneOffset.UTC), parallel);
     }
 
     @Test
@@ -191,5 +196,58 @@ class AccessPathRunnerTest {
         runner(store, source -> OPEN).runOnce();
         assertTrue(asked.isEmpty());
         assertEquals(List.of("FAILED:TUFIN_DISABLED"), store.finished);
+    }
+
+    @Test
+    void theFirstPairIsAskedAloneAndThenFourAtATime() {
+        Store store = new Store();
+        store.size = 9;
+        var inFlight = new java.util.concurrent.atomic.AtomicInteger();
+        var most = new java.util.concurrent.atomic.AtomicInteger();
+        var four = new java.util.concurrent.CyclicBarrier(4);
+        runner(store, source -> {
+            int now = inFlight.incrementAndGet();
+            most.accumulateAndGet(now, Math::max);
+            try {
+                if (source.equals("192.0.2.1")) assertEquals(List.of("192.0.2.1"), List.copyOf(asked));
+                else four.await(20, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.BrokenBarrierException | java.util.concurrent.TimeoutException notTogether) {
+                throw new AccessPathEngine.Failure("NOT_TOGETHER", false);
+            } finally {
+                inFlight.decrementAndGet();
+            }
+            return OPEN;
+        }, 4).runOnce();
+        assertEquals(4, most.get());
+        assertEquals(9, store.saved.size());
+        assertTrue(store.saved.values().stream().allMatch(p -> p.state().equals("DONE")));
+        assertEquals(List.of("DONE"), store.finished);
+    }
+
+    @Test
+    void aRefusedLoginIsSentOnceAndACancelEndsAParallelRunOnce() {
+        Store refused = new Store();
+        refused.size = 9;
+        runner(refused, source -> {
+            throw new AccessPathEngine.Failure("AUTH_REFUSED", true);
+        }, 4).runOnce();
+        assertEquals(1, asked.size());
+        assertEquals(List.of("FAILED:AUTH_REFUSED"), refused.finished);
+        asked.clear();
+        Store cancelled = new Store();
+        cancelled.size = 9;
+        cancelled.proceedsLeft = 3;
+        runner(cancelled, source -> OPEN, 4).runOnce();
+        assertEquals(3, cancelled.saved.size());
+        assertEquals(List.of("CANCELLED"), cancelled.finished);
+    }
+
+    @Test
+    void theNumberOfParallelPairsCanOnlyBeLowered() {
+        assertEquals(4, AccessPathRunner.parallel(null));
+        assertEquals(1, AccessPathRunner.parallel("1"));
+        assertEquals(4, AccessPathRunner.parallel("12"));
+        assertEquals(1, AccessPathRunner.parallel("0"));
+        assertEquals(4, AccessPathRunner.parallel("x"));
     }
 }
