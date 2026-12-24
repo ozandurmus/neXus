@@ -21,7 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.label.LabelRepository.Suggestion
  * person's decision, and where the comment names another value. Pure; the mapping is data, not code. An empty value, the
  * unconfirmed zone {@code 10.0.0.0} and a value the mapping does not list suggest nothing.
  */
-final class IpamRules {
+public final class IpamRules {
 
     /** An IPAM zone value whose meaning is not confirmed: it reads as no zone, never a guess. */
     static final String UNCONFIRMED_ZONE = "10.0.0.0";
@@ -33,7 +33,7 @@ final class IpamRules {
     private final Map<Field, Map<String, Mapping>> byValue = new LinkedHashMap<>();
 
     /** {@code activeLabels}: a mapping to a removed label suggests nothing. */
-    IpamRules(List<Mapping> mapping, Set<String> activeLabels) {
+    public IpamRules(List<Mapping> mapping, Set<String> activeLabels) {
         for (Field field : Field.values()) {
             byValue.put(field, new LinkedHashMap<>());
         }
@@ -48,7 +48,8 @@ final class IpamRules {
         return UNCONFIRMED_ZONE.equals(zone) ? null : zone;
     }
 
-    Optional<String> label(Field field, String value) {
+    /** The label a network's value suggests; empty for no value, an unlisted one and a removed label. */
+    public Optional<String> label(Field field, String value) {
         if (value == null) {
             return Optional.empty();
         }

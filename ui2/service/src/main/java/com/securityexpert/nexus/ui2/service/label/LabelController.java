@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
@@ -71,9 +72,11 @@ public final class LabelController {
                 masked);
     }
 
+    /** {@code source=networks}: from the connected IPAM networks, on request; without it, from the names. */
     @PostMapping("/api/v2/labels/suggest")
-    public ResponseEntity<LabelResponse> suggest(HttpServletRequest request) {
-        return write(request, service::suggest);
+    public ResponseEntity<LabelResponse> suggest(@RequestParam(name = "source", required = false) String source,
+            HttpServletRequest request) {
+        return write(request, "networks".equals(source) ? service::suggestFromNetworks : service::suggest);
     }
 
     @PostMapping("/api/v2/labels/decisions")

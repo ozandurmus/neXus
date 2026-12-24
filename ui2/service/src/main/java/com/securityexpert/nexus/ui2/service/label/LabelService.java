@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.label;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -11,17 +12,22 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.jooq.exception.IntegrityConstraintViolationException;
 
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository.Mapping;
+import com.securityexpert.nexus.ui2.persistence.label.ConnectedNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository.Assignment;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository.Decision;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository.Group;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository.Label;
 import com.securityexpert.nexus.ui2.persistence.label.LabelRepository.Suggestion;
+import com.securityexpert.nexus.ui2.service.ipam.IpamNetworkService;
+import com.securityexpert.nexus.ui2.service.ipam.IpamRules;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets.DeviceTarget;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTarget;
 import com.securityexpert.nexus.ui2.service.label.LabelTargets.PolicyTargets;
@@ -35,6 +41,9 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
  *
  * <p>A label is an operator's classification. It is never evidence and never an identity or authorization input, and
  * nothing here places an address in a Zone Matrix zone. Only APPROVED assignments filter or count.</p>
+ *
+ * <p>Suggestions come from two sources: name parts, and on request the IPAM networks a firewall is directly connected to
+ * ({@link NetworkEvidence}). Neither approves anything or touches a decision.</p>
  *
  * <p>With {@code masked} true (aiview) device, cluster and policy names are the same pseudonyms the other screens show, a
  * group or label name an operator typed is replaced by an opaque one, and no name part is ever in the answer.</p>
@@ -84,8 +93,22 @@ public final class LabelService {
     private final TopologyNamePseudonymizer names;
     private final SubnetPreservingIpMasker ips;
 
+    private final ConnectedNetworkRepository connected;
+    private final Supplier<List<Mapping>> mapping;
+    private final Clock clock;
+
+    /** Without the stored networks: no network suggestions. */
     public LabelService(LabelRepository repository, LabelTargets targets, TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker ips) {
+        this(repository, targets, names, ips, null, List::of, Clock.systemUTC());
+    }
+
+    /** {@code connected} may be null; {@code mapping}: which label an IPAM value suggests. */
+    public LabelService(LabelRepository repository, LabelTargets targets, TopologyNamePseudonymizer names,
+            SubnetPreservingIpMasker ips, ConnectedNetworkRepository connected, Supplier<List<Mapping>> mapping, Clock clock) {
+        this.connected = connected;
+        this.mapping = Objects.requireNonNull(mapping, "mapping");
+        this.clock = Objects.requireNonNull(clock, "clock");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.targets = Objects.requireNonNull(targets, "targets");
         this.names = names;
@@ -181,6 +204,12 @@ public final class LabelService {
         body.put("policiesReadable", readPolicies);
         if (readDevices) {
             List<Row> rows = new ArrayList<>();
+            Map<String, List<DeviceTarget>> units = units(devices.stream().filter(DeviceTarget::firewall).toList());
+            NetworkEvidence.Result evidence = connected == null ? null : evidence(units, active);
+            Map<String, Map<String, String[]>> byName = new LinkedHashMap<>();
+            units.forEach((key, members) -> byName.put(key, nameHits(members, matcher, active)));
+            Map<String, String> groupOf = active.stream().collect(Collectors.toMap(Label::id, Label::groupId));
+            Map<String, Group> groups = repository.groups().stream().collect(Collectors.toMap(Group::id, group -> group));
             for (DeviceTarget device : devices) {
                 List<Assignment> assigned = byTarget.getOrDefault(LabelRepository.DEVICE + '\n' + device.id(), List.of());
                 if (!device.firewall() && assigned.isEmpty()) {
@@ -193,12 +222,20 @@ public final class LabelService {
                 row.put("vendor", device.vendor());
                 row.put("role", device.role());
                 putLabels(row, assigned, masked);
+                if (evidence != null && device.firewall()) {
+                    NetworkEvidence.Unit unit = evidence.units().getOrDefault(unitKey(device), NetworkEvidence.Unit.NONE);
+                    putNetworkReasons(row, assigned, unit, byName.getOrDefault(unitKey(device), Map.of()), groupOf, groups,
+                            masked);
+                }
                 Set<String> ambiguous = new TreeSet<>(matcher.match(device.name()).ambiguous());
                 ambiguous.addAll(matcher.match(clusterText(device.cluster())).ambiguous());
                 putAmbiguous(row, ambiguous, masked);
                 rows.add(new Row(row, approvedCount(assigned), text(row.get("cluster")), text(row.get("name"))));
             }
             putRows(body, "devices", rows);
+            if (evidence != null) {
+                body.put("networkEvidence", evidence.counts().body());
+            }
         }
         if (readPolicies) {
             PolicyTargets policies = targets.policies();
@@ -240,24 +277,12 @@ public final class LabelService {
         List<Assignment> existing = repository.assignments();
         Map<String, Suggestion> derived = new LinkedHashMap<>();
 
-        // A cluster and its members are one unit: the cluster name first, then every member's name.
-        Map<String, List<DeviceTarget>> units = new LinkedHashMap<>();
-        for (DeviceTarget device : firewalls) {
-            String key = device.cluster() == null || device.cluster().isBlank() ? "device\n" + device.id() : "cluster\n" + device.cluster();
-            units.computeIfAbsent(key, k -> new ArrayList<>()).add(device);
-        }
-        for (List<DeviceTarget> members : units.values()) {
-            Map<String, String[]> hits = new LinkedHashMap<>();
-            matcher.match(clusterText(members.get(0).cluster())).hits()
-                    .forEach((label, part) -> hits.putIfAbsent(label, new String[] {"CLUSTER_NAME", part}));
-            for (DeviceTarget member : members) {
-                matcher.match(member.name()).hits().forEach((label, part) -> hits.putIfAbsent(label, new String[] {"DEVICE_NAME", part}));
-            }
-            dropContradiction(hits.keySet(), production, test);
+        units(firewalls).values().forEach(members -> {
+            Map<String, String[]> hits = nameHits(members, matcher, active);
             for (DeviceTarget member : members) {
                 hits.forEach((label, reason) -> add(derived, new Suggestion(label, LabelRepository.DEVICE, member.id(), reason[0], reason[1])));
             }
-        }
+        });
 
         Map<String, Set<String>> approvedByDevice = existing.stream()
                 .filter(a -> a.targetKind().equals(LabelRepository.DEVICE) && a.state().equals(LabelRepository.APPROVED)
@@ -282,11 +307,64 @@ public final class LabelService {
             policies.policies().forEach(p -> evaluated.add(LabelRepository.POLICY + '\n' + p.id()));
         }
         List<String> stale = existing.stream()
+                // A network suggestion is withdrawn by the network run only: names alone say nothing about it.
+                .filter(a -> a.source().equals(LabelRepository.NAME_SUGGESTION))
                 .filter(a -> a.state().equals(LabelRepository.SUGGESTED) && evaluated.contains(a.targetKind() + '\n' + a.targetId())
                         && !derived.containsKey(key(a.labelId(), a.targetKind(), a.targetId())))
                 .map(Assignment::id).toList();
         repository.reconcile(actor, added, stale);
         return Map.of("added", added.size(), "withdrawn", stale.size(), "policiesComplete", policies.complete());
+    }
+
+    /**
+     * On request: derives suggestions from the IPAM networks each firewall is directly connected to (stored inventory and
+     * network list, no device contact) and reconciles them. A pair that already has a row is left alone. A network
+     * suggestion is withdrawn only when every member's inventory is fresh and neither the networks nor the names give it.
+     */
+    public Map<String, Object> suggestFromNetworks(String actor) {
+        if (connected == null) {
+            throw new Refusal(409, "NOT_AVAILABLE", "The stored networks are not available here.", Map.of());
+        }
+        List<Label> active = activeLabels();
+        LabelNameMatcher matcher = matcher(active);
+        Map<String, List<DeviceTarget>> units = units(targets.devices().stream().filter(DeviceTarget::firewall).toList());
+        NetworkEvidence.Result evidence = evidence(units, active);
+        List<Assignment> existing = repository.assignments();
+        Map<String, Suggestion> derived = new LinkedHashMap<>();
+        Set<String> byName = new LinkedHashSet<>();
+        Set<String> evaluated = new LinkedHashSet<>();
+        units.forEach((unitKey, members) -> {
+            NetworkEvidence.Unit unit = evidence.units().get(unitKey);
+            Set<String> names = nameHits(members, matcher, active).keySet();
+            for (DeviceTarget member : members) {
+                unit.labels().forEach((label, found) -> {
+                    if (!found.stale()) {
+                        add(derived, new Suggestion(label, LabelRepository.DEVICE, member.id(),
+                                LabelRepository.CONNECTED_NETWORK, null));
+                    }
+                });
+                names.forEach(label -> byName.add(key(label, LabelRepository.DEVICE, member.id())));
+                if (unit.state() == NetworkEvidence.State.FRESH) {
+                    evaluated.add(member.id());
+                }
+            }
+        });
+        Set<String> known = existing.stream().map(a -> key(a.labelId(), a.targetKind(), a.targetId())).collect(Collectors.toSet());
+        List<Suggestion> added = derived.entrySet().stream().filter(e -> !known.contains(e.getKey())).map(Map.Entry::getValue).toList();
+        List<String> stale = existing.stream()
+                .filter(a -> a.source().equals(LabelRepository.NETWORK_SUGGESTION) && a.state().equals(LabelRepository.SUGGESTED)
+                        && a.targetKind().equals(LabelRepository.DEVICE) && evaluated.contains(a.targetId()))
+                .filter(a -> {
+                    String pair = key(a.labelId(), a.targetKind(), a.targetId());
+                    return !derived.containsKey(pair) && !byName.contains(pair);
+                })
+                .map(Assignment::id).toList();
+        repository.reconcile(actor, added, stale);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("added", added.size());
+        body.put("withdrawn", stale.size());
+        body.put("networkEvidence", evidence.counts().body());
+        return body;
     }
 
     // ---------------------------------------------------------------------------------------------- decisions
@@ -431,6 +509,97 @@ public final class LabelService {
     private List<Label> activeLabels() {
         Set<String> groups = repository.groups().stream().filter(g -> !g.retired()).map(Group::id).collect(Collectors.toSet());
         return repository.labels().stream().filter(l -> !l.retired() && groups.contains(l.groupId())).toList();
+    }
+
+    private static String unitKey(DeviceTarget device) {
+        return device.cluster() == null || device.cluster().isBlank() ? "device\n" + device.id() : "cluster\n" + device.cluster();
+    }
+
+    /** A cluster and its members are one unit. */
+    private static Map<String, List<DeviceTarget>> units(List<DeviceTarget> firewalls) {
+        Map<String, List<DeviceTarget>> units = new LinkedHashMap<>();
+        firewalls.forEach(device -> units.computeIfAbsent(unitKey(device), k -> new ArrayList<>()).add(device));
+        return units;
+    }
+
+    /** Label to reason kind and matched part: the cluster name first, then every member's name. */
+    private static Map<String, String[]> nameHits(List<DeviceTarget> members, LabelNameMatcher matcher, List<Label> active) {
+        Map<String, String[]> hits = new LinkedHashMap<>();
+        matcher.match(clusterText(members.get(0).cluster())).hits()
+                .forEach((label, part) -> hits.putIfAbsent(label, new String[] {"CLUSTER_NAME", part}));
+        for (DeviceTarget member : members) {
+            matcher.match(member.name()).hits().forEach((label, part) -> hits.putIfAbsent(label, new String[] {"DEVICE_NAME", part}));
+        }
+        dropContradiction(hits.keySet(), seeded(active, "PRODUCTION"), seeded(active, "TEST_ODM"));
+        return hits;
+    }
+
+    private NetworkEvidence.Result evidence(Map<String, List<DeviceTarget>> units, List<Label> active) {
+        List<String> ids = units.values().stream().flatMap(List::stream).map(DeviceTarget::id).toList();
+        IpamRules rules = new IpamRules(mapping.get(), active.stream().map(Label::id).collect(Collectors.toSet()));
+        return NetworkEvidence.derive(units, connected.connected(ids), rules, clock.instant());
+    }
+
+    /**
+     * Beside each undecided suggestion, what the connected networks and (for a network suggestion) the name say. Within one
+     * group, name suggestions and network suggestions with no label in common are a conflict: both stay, neither is chosen.
+     */
+    @SuppressWarnings("unchecked")
+    private void putNetworkReasons(Map<String, Object> row, List<Assignment> assigned, NetworkEvidence.Unit unit,
+            Map<String, String[]> byName, Map<String, String> groupOf, Map<String, Group> groups, boolean masked) {
+        Map<String, Object> inventory = new LinkedHashMap<>();
+        inventory.put("state", unit.state().name());
+        inventory.put("collectedAt", unit.collectedAt() == null ? null : unit.collectedAt().toString());
+        row.put("networkInventory", inventory);
+        Map<String, Set<String>> named = new LinkedHashMap<>();
+        Map<String, Set<String>> networked = new LinkedHashMap<>();
+        List<Map<String, Object>> labels = (List<Map<String, Object>>) row.get("labels");
+        for (int i = 0; i < assigned.size(); i++) {
+            Assignment a = assigned.get(i);
+            if (!a.state().equals(LabelRepository.SUGGESTED)) {
+                continue;
+            }
+            Map<String, Object> label = labels.get(i);
+            NetworkEvidence.Label found = unit.labels().get(a.labelId());
+            String[] name = byName.get(a.labelId());
+            boolean fromName = a.source().equals(LabelRepository.NAME_SUGGESTION);
+            if (found != null) {
+                Map<String, Object> network = new LinkedHashMap<>();
+                network.put("interfaces", found.interfaces());
+                network.put("virtualSystems", found.virtualSystems());
+                network.put("values", found.words().stream().map(word -> Map.of("attribute", word.attribute().name(),
+                        "value", IpamNetworkService.shownValue(word.value(), masked))).distinct().toList());
+                network.put("collectedAt", found.collectedAt().toString());
+                network.put("stale", found.stale());
+                label.put("network", network);
+                networked.computeIfAbsent(groupOf.get(a.labelId()), g -> new LinkedHashSet<>()).add(a.labelId());
+            }
+            if (!fromName && name != null) {
+                Map<String, Object> also = new LinkedHashMap<>();
+                also.put("reason", name[0]);
+                if (!masked) {
+                    also.put("matchedPart", name[1]);
+                }
+                label.put("alsoFromName", also);
+            }
+            if (fromName || name != null) {
+                named.computeIfAbsent(groupOf.get(a.labelId()), g -> new LinkedHashSet<>()).add(a.labelId());
+            }
+        }
+        List<String> conflicts = new ArrayList<>();
+        named.forEach((groupId, names) -> {
+            Set<String> others = networked.get(groupId);
+            if (others != null && java.util.Collections.disjoint(names, others)) {
+                Group group = groups.get(groupId);
+                conflicts.add(shownName("GROUP", group.id(), group.seedKey(), group.name(), masked));
+                for (int i = 0; i < assigned.size(); i++) {
+                    if (names.contains(assigned.get(i).labelId()) || others.contains(assigned.get(i).labelId())) {
+                        labels.get(i).put("conflict", true);
+                    }
+                }
+            }
+        });
+        row.put("conflicts", conflicts);
     }
 
     private static LabelNameMatcher matcher(List<Label> active) {

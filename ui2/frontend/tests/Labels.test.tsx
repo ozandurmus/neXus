@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   getApprovedLabels: vi.fn(), getLabelCatalog: vi.fn(), getLabelTargets: vi.fn(), suggestLabels: vi.fn(), decideLabels: vi.fn(),
   retireLabel: vi.fn(), retireLabelGroup: vi.fn(), createLabel: vi.fn(), createLabelGroup: vi.fn(), renameLabelGroup: vi.fn(),
   updateLabel: vi.fn(), reorderLabelGroups: vi.fn(), reorderLabels: vi.fn(), restoreLabel: vi.fn(), restoreLabelGroup: vi.fn(),
+  suggestLabelsFromNetworks: vi.fn(),
 }));
 vi.mock("../src/modules/platform-shared/labelsApi", () => api);
 
@@ -86,6 +87,45 @@ describe("the Labels page", () => {
     await waitFor(() => expect(api.decideLabels).toHaveBeenCalledWith([
       { targetKind: "DEVICE", targetId: "d1", labelId: "l-app", action: "APPROVE" },
     ]));
+  });
+
+  it("shows both sources, marks a conflict, says old inventory and runs the network suggestions on request", async () => {
+    api.getLabelCatalog.mockResolvedValue(catalog(true));
+    const collectedAt = new Date(Date.now() - 5 * 3_600_000).toISOString();
+    api.getLabelTargets.mockResolvedValue({
+      ...TARGETS,
+      devices: [
+        { id: "d1", name: "FW-TANGO-04", vendor: "checkpoint", cluster: null, role: "gateway", ambiguous: false,
+          networkInventory: { state: "FRESH", collectedAt }, conflicts: ["Purpose"],
+          labels: [
+            { labelId: "l-app", state: "SUGGESTED", source: "NAME_SUGGESTION", reason: "DEVICE_NAME", matchedPart: "app", conflict: true },
+            { labelId: "l-db", state: "SUGGESTED", source: "NETWORK_SUGGESTION", reason: "CONNECTED_NETWORK", conflict: true,
+              network: { interfaces: 2, virtualSystems: 0, values: [{ attribute: "ROLE", value: "Db" }], collectedAt, stale: false } },
+          ] },
+        { id: "d2", name: "FW-BRAVO-02", vendor: "checkpoint", cluster: null, role: "gateway", ambiguous: false, labels: [],
+          networkInventory: { state: "MISSING", collectedAt: null }, conflicts: [] },
+      ],
+    });
+    api.suggestLabelsFromNetworks.mockResolvedValue({ added: 1, withdrawn: 0, networkEvidence: {
+      devicesFresh: 1, devicesStale: 0, devicesMissing: 1, addresses: 7, suggesting: 2, noNetwork: 1, linkNetwork: 1,
+      management: 1, sync: 1, loopback: 1, linkLocal: 0, viewsDisagree: 0, noValue: 0,
+    } });
+    render(<LabelsPage />);
+
+    expect(await screen.findByText("from 2 connected interfaces (role Db), inventory 5 h ago")).toBeInTheDocument();
+    expect(screen.getByText("from device name “app”")).toBeInTheDocument();
+    expect(screen.getAllByText("Conflict")).toHaveLength(2);
+    expect(screen.getByText(/disagree in Purpose/)).toBeInTheDocument();
+    expect(screen.getByText(/no inventory with interface addresses/)).toBeInTheDocument();
+    expect(api.suggestLabelsFromNetworks).not.toHaveBeenCalled();
+
+    const fromNetworks = screen.getByRole("button", { name: "Suggest from networks" });
+    await waitFor(() => expect(fromNetworks).toBeEnabled());
+    fireEvent.click(fromNetworks);
+
+    expect(await screen.findByTestId("label-network-run")).toHaveTextContent("1 added, 0 withdrawn");
+    expect(screen.getByTestId("label-network-run")).toHaveTextContent("7 interface addresses read");
+    expect(api.decideLabels).not.toHaveBeenCalled();
   });
 
   it("is read only without the right to change labels", async () => {
