@@ -479,6 +479,20 @@ def test_agy_only_planner_brief_emits_explicit_minimum_model_tier_table(ops):
     assert "Always write an explicit model=" in brief
 
 
+def test_waiting_briefs_start_by_prio_then_by_name(ops):
+    # 2026-12-24: a repair with prio=1 waited behind four older briefs because only the name was sorted.
+    for name, meta in (("20261224-0800-G1-D1-plain", "base=main\n"), ("20261224-0801-G2-D2-second", "prio=2\n"),
+                       ("20261224-0900-G3-D3-first-late", "prio=1\n"), ("20261224-0802-G4-D4-no-meta", None),
+                       ("20261224-0803-G5-D5-first-early", "prio=1\n"), ("20261224-0700-G6-D6-odd", "prio=high\n")):
+        (ops.lq / f"{name}.brief").write_text("x\n")
+        if meta is not None:
+            (ops.lq / f"{name}.meta").write_text(meta)
+    r = ops.source("lane-runner.sh", "brief_order")
+    assert r.returncode == 0, r.stderr
+    assert [Path(p).stem[14:16] for p in r.stdout.split()] == ["G5", "G3", "G2", "G6", "G1", "G4"]
+    assert "for b in $(brief_order)" in (OPS_DIR / "lane-runner.sh").read_text()
+
+
 def test_start_next_lane_removes_zero_commit_leftover_branch_and_creates_worktree(ops):
     name = "20261126-1300-G5-D5-p1-stale"
     wt = ops.codo / f"nexus-q-{name}"

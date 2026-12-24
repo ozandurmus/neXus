@@ -1,7 +1,7 @@
 #!/bin/bash
 # Keeps N lanes busy without the PO session being awake (PO 2026-11-20: "gece iş yap").
 # Queue: $NEXUS_OPS_STATE/lane-queue/<name>.brief (a brief) + <name>.meta (lines: base=<git ref>, model=<model>,
-# adddir=<path, optional>). The runner takes the lowest-numbered brief, creates worktree $NEXUS_OPS_CODO/nexus-q-<name> on a
+# adddir=<path, optional>). The runner takes the brief with the lowest prio= (1 first, none = 3), then the oldest name, creates worktree $NEXUS_OPS_CODO/nexus-q-<name> on a
 # new branch lane/q-<name> from <base>, runs the engine wrapper, and moves the brief to lane-queue/started/ (done/ after).
 # Usage (launchd): lane-runner.sh <max-lanes> > $NEXUS_OPS_STATE/logs/lane-runner.log 2>&1 &
 #
@@ -538,9 +538,19 @@ after_waits() {
 }
 
 # Pick the lowest-numbered brief whose engine has a free slot (qwen: 1 own slot; others: MAX) and start it.
+# brief_order: the waiting briefs, lowest prio= number first (no prio= counts as 3), then by name (oldest first). Until
+# 2026-12-24 the order was the name alone: prio=1 in a meta was written by everybody and read by nobody.
+brief_order() {
+  local b p
+  for b in "$Q"/*.brief; do
+    [ -e "$b" ] || continue
+    p=$(field prio "${b%.brief}.meta" 2>/dev/null); case "$p" in [0-9]) ;; *) p=3;; esac
+    printf '%s %s\n' "$p" "$b"
+  done | sort | cut -d' ' -f2-
+}
 start_next_lane() {
   local b next="" n meta base model adddir engine agy_now desc tot lbl n2 wt cmodel ceffort explicit_model outside
-  for b in $(ls "$Q"/*.brief 2>/dev/null | sort); do
+  for b in $(brief_order); do
     after_waits "$b" && continue   # after=<lane> not shipped yet: stays queued, not a failure
     if grep -q '^engine=qwen' "${b%.brief}.meta" 2>/dev/null; then
       [ "$(qwen_running)" -lt 1 ] && { next=$b; break; }
