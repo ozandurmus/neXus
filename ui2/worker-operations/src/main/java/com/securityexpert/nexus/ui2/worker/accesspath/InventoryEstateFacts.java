@@ -111,17 +111,29 @@ final class InventoryEstateFacts implements EstateFacts {
             Map<String, DeviceSummaryRecord> byId = byId();
             Map<String, Firewall> found = new LinkedHashMap<>();
             Set<String> notEnrolled = new HashSet<>();
+            Map<String, TargetName> targetNames = new LinkedHashMap<>();
             boolean everywhere = false;
             for (PolicyBindings.Policy policy : policies) {
                 everywhere |= policy.allFirewalls();
                 for (PolicyBindings.Target target : bindings.targets(policy)) {
                     DeviceSummaryRecord device = byId.get(target.deviceId());
                     Firewall firewall = device == null ? null : firewall(device);
-                    if (firewall == null) notEnrolled.add(target.deviceId());
-                    else found.put(device.deviceId(), firewall);
+                    if (firewall != null) {
+                        found.put(device.deviceId(), firewall);
+                        continue;
+                    }
+                    FirewallContext.Family family = family(policy.vendor());
+                    if (device == null && family != null && !target.name().isBlank()) {
+                        targetNames.put(target.deviceId(), new TargetName(family, target.name()));
+                    } else {
+                        notEnrolled.add(target.deviceId());
+                    }
                 }
             }
-            out.add(new Named("POLICY", List.copyOf(found.values()), notEnrolled.size(), everywhere));
+            // A target another policy of the name carries without a name is still looked up by the name.
+            notEnrolled.removeAll(targetNames.keySet());
+            out.add(new Named("POLICY", List.copyOf(found.values()), notEnrolled.size(), List.copyOf(targetNames.values()),
+                    everywhere));
         }
         addDevices(out, "DEVICE_NAME", d -> d.observedHostname().filter(name::equalsIgnoreCase).isPresent()
                 || name.equalsIgnoreCase(declaredName(d)));
@@ -131,13 +143,30 @@ final class InventoryEstateFacts implements EstateFacts {
 
     private void addDevices(List<Named> out, String via, Predicate<DeviceSummaryRecord> matches) {
         List<Firewall> found = all().stream().filter(matches).map(this::firewall).filter(f -> f != null).toList();
-        if (!found.isEmpty()) out.add(new Named(via, found, 0, false));
+        if (!found.isEmpty()) out.add(new Named(via, found, 0, List.of(), false));
     }
 
     @Override
     public List<String> policyNames() {
         TreeSet<String> names = new TreeSet<>();
         bindings.policies().stream().filter(p -> p.allFirewalls() || !p.targets().isEmpty()).forEach(p -> names.add(p.name()));
+        return List.copyOf(names);
+    }
+
+    @Override
+    public List<String> deviceNames() {
+        TreeSet<String> names = new TreeSet<>();
+        for (DeviceSummaryRecord device : all()) {
+            Firewall firewall = firewall(device);
+            if (firewall != null) names.addAll(firewall.names());
+        }
+        return List.copyOf(names);
+    }
+
+    @Override
+    public List<String> clusterNames() {
+        TreeSet<String> names = new TreeSet<>();
+        all().stream().map(this::firewall).filter(f -> f != null && f.cluster() != null).forEach(f -> names.add(f.cluster()));
         return List.copyOf(names);
     }
 
@@ -191,6 +220,16 @@ final class InventoryEstateFacts implements EstateFacts {
         disputed.forEach(zones::remove);
         return new Holder(new Facts(null, new ArrayList<>(networks), outside, zones, null, oldest), targets.size(), unknown,
                 everywhere);
+    }
+
+    /** {@code null}: a policy vendor whose rules are not evaluated. */
+    private static FirewallContext.Family family(String policyVendor) {
+        return switch (policyVendor) {
+            case "CP" -> FirewallContext.Family.CHECK_POINT;
+            case "PAN" -> FirewallContext.Family.PALO_ALTO;
+            case "ASA" -> FirewallContext.Family.CISCO;
+            default -> null;
+        };
     }
 
     /** The policies of a management domain or device group of this name, else the policies of this name; exact case first. */

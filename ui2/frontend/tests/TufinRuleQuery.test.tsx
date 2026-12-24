@@ -146,7 +146,8 @@ describe("ready-made rule queries", () => {
       if (url.includes("/rows")) return reply({ rows: [], more: false, pageSize: 200 });
       return reply({
         run, unknownTargets: ["FW-TANGO-4"], repeatedNames: [], targetsNotTaken: 0, warnings: [],
-        firewalls: [{ ...firewalls[0]!, askedAs: [{ name: "synthetic-policy-a", via: "POLICY", byAddress: false }],
+        firewalls: [{ ...firewalls[0]!, askedAs: [{ name: "synthetic-policy-a", via: "POLICY", byAddress: false },
+          { name: "synthetic-policy-c", via: "POLICY_TARGET_NAME", byAddress: false }],
           installedPolicy: "synthetic-policy-b", boundFirewalls: 2, ownNetworksUnknown: 1, sameRulesListedElsewhere: 3 }],
         totals: { namesAsked: 2, namesResolved: 1, namesUnknown: 1, firewallsRead: 1, firewallsNotRead: 0 },
         ownNetworkGaps: [{ firewall: "DG-SYNTHETIC", bound: 2, unknown: 1, boundToAll: false }],
@@ -164,6 +165,7 @@ describe("ready-made rule queries", () => {
     expect(document.querySelector("[data-policy-gaps]")!.textContent).toContain("2 of 3 bound firewalls");
     const summary = screen.getByRole("table", { name: "Summary per firewall" });
     expect(summary.textContent).toContain("asked synthetic-policy-a: an Overwatch policy → FW-TANGO-04");
+    expect(summary.textContent).toContain("asked synthetic-policy-c: an Overwatch policy, by the name of its installation target");
     expect(summary.textContent).toContain("the rules are of the installed policy, not the asked one");
     expect(summary.textContent).toContain("own networks not known for 1 of 2 firewalls");
     expect(summary.textContent).toContain("3 rules are the same as on another line");

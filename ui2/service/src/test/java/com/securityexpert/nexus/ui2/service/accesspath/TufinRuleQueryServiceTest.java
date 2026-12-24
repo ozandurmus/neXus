@@ -253,7 +253,20 @@ class TufinRuleQueryServiceTest {
                 list(body, "firewalls").get(0).get("askedAs"));
         assertEquals(1, ((Map<?, ?>) body.get("totals")).get("namesResolved"));
 
+        store.result = write(Map.of("resolutions", List.of(Map.of("asked", "synthetic-policy", "via", "POLICY", "firewallNos",
+                List.of(1), "byTargetName", List.of(1), "bound", 1, "notInTufin", 0, "allFirewalls", false, "byAddress", false))));
+        assertEquals(List.of(Map.of("name", "synthetic-policy", "via", "POLICY_TARGET_NAME", "byAddress", false)),
+                list(service.run(runId, false), "firewalls").get(0).get("askedAs"));
+        assertFalse(write(list(service.run(runId, true), "firewalls").get(0).get("askedAs")).contains("synthetic-policy"));
+        store.result = write(Map.of("namesAsked", 2, "unknownTargets", List.of("FW-NOWHERE-09"), "resolutions", List.of(
+                Map.of("asked", "synthetic-policy", "via", "POLICY", "firewallNos", List.of(1), "bound", 3, "notInTufin", 2,
+                        "allFirewalls", false, "byAddress", false)),
+                "suggestions", List.of(Map.of("asked", "FW-NOWHERE-09", "close",
+                        List.of(Map.of("name", "synthetic-policy", "kind", "POLICY"),
+                                Map.of("name", "FW-TANGO-08", "kind", "DEVICE"))))));
+
         Map<String, Object> masked = service.run(runId, true);
+        assertFalse(write(masked.get("suggestions")).contains("FW-TANGO-08"));
         String json = write(List.of(masked.get("policyGaps"), masked.get("ownNetworkGaps"), masked.get("suggestions"),
                 list(masked, "firewalls").get(0).get("askedAs")));
         for (String secret : List.of("synthetic-policy", "FW-TANGO-04", "FW-NOWHERE-09")) {

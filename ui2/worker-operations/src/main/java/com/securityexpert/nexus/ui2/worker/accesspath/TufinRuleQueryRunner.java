@@ -247,6 +247,7 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
             row.put("notInTufin", name.notInTufin());
             row.put("allFirewalls", name.allFirewalls());
             row.put("byAddress", name.byAddress());
+            row.put("byTargetName", name.byTargetName().stream().map(numbers::get).filter(Objects::nonNull).toList());
             resolutions.add(row);
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -307,10 +308,11 @@ public final class TufinRuleQueryRunner implements AutoCloseable {
 
         /** Remembers it under each policy name; false when the line is to leave it out. */
         boolean take(List<TufinTargetResolver.Reached> reached, String key) {
-            boolean onlyByPolicy = !reached.isEmpty() && reached.stream().allMatch(r -> "POLICY".equals(r.via()));
+            boolean onlyByPolicy = !reached.isEmpty()
+                    && reached.stream().allMatch(r -> TufinTargetResolver.throughPolicy(r.via()));
             boolean seen = false;
             for (TufinTargetResolver.Reached r : reached) {
-                if ("POLICY".equals(r.via())) seen |= !rows.add(r.asked().toLowerCase(Locale.ROOT) + '\n' + key);
+                if (TufinTargetResolver.throughPolicy(r.via())) seen |= !rows.add(r.asked().toLowerCase(Locale.ROOT) + '\n' + key);
             }
             return !(onlyByPolicy && seen);
         }

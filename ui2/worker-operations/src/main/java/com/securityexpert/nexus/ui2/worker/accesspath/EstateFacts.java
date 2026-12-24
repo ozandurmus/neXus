@@ -46,10 +46,19 @@ interface EstateFacts {
      * What one asked name stands for in Overwatch.
      *
      * @param via          {@code POLICY}, {@code DEVICE_NAME} or {@code CLUSTER_NAME}
-     * @param notEnrolled  targets of the policy that are no firewall of Overwatch
+     * @param notEnrolled  targets of the policy that are no firewall of Overwatch and have no name to look up
+     * @param targetNames  targets of the policy that are no enrolled device, to be looked up in the Tufin list by name
      * @param allFirewalls a policy of that name is installed on "All", whose firewalls are not bound
      */
-    record Named(String via, List<Firewall> firewalls, int notEnrolled, boolean allFirewalls) {
+    record Named(String via, List<Firewall> firewalls, int notEnrolled, List<TargetName> targetNames, boolean allFirewalls) {
+    }
+
+    /** The name a policy installation target carries; compared by the worker and never stored or shown. */
+    record TargetName(FirewallContext.Family family, String name) {
+        @Override
+        public String toString() {
+            return "TargetName[" + family + "]";
+        }
     }
 
     /**
@@ -75,6 +84,16 @@ interface EstateFacts {
 
     /** The names of the Overwatch policies that have installation targets; for suggestions only. */
     default List<String> policyNames() {
+        return List.of();
+    }
+
+    /** The observed and declared names of Overwatch's firewalls; for suggestions only. */
+    default List<String> deviceNames() {
+        return List.of();
+    }
+
+    /** The names of Overwatch's clusters of firewalls; for suggestions only. */
+    default List<String> clusterNames() {
         return List.of();
     }
 

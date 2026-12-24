@@ -47,6 +47,7 @@ export const notReadWords = (code: string | null) => code === null ? "Not asked"
 
 const VIA_WORDS: Readonly<Record<string, string>> = {
   POLICY: "an Overwatch policy", DEVICE_NAME: "an Overwatch device", CLUSTER_NAME: "an Overwatch cluster",
+  POLICY_TARGET_NAME: "an Overwatch policy, by the name of its installation target",
 };
 
 /** What a name was asked as and what it was resolved to. */

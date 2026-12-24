@@ -91,7 +91,7 @@ export interface RuleQueryFirewall {
   readonly sameRulesListedElsewhere?: number;
 }
 
-export type RuleQueryVia = "POLICY" | "DEVICE_NAME" | "CLUSTER_NAME";
+export type RuleQueryVia = "POLICY" | "POLICY_TARGET_NAME" | "DEVICE_NAME" | "CLUSTER_NAME";
 
 export interface RuleQueryDevice {
   readonly name: string;
@@ -133,7 +133,7 @@ export interface RuleQueryResult {
   /** Close names of the unknown ones; offered, never used. */
   readonly suggestions?: readonly {
     readonly asked: string;
-    readonly close: readonly { readonly name: string; readonly kind: "TUFIN" | "POLICY" }[];
+    readonly close: readonly { readonly name: string; readonly kind: "TUFIN" | "POLICY" | "DEVICE" | "CLUSTER" }[];
   }[];
 }
 

@@ -38,6 +38,7 @@ class ExposureReportBuilderTest {
             read.put("vendor", "Checkpoint");
             read.put("state", "DONE");
             read.put("readAt", "2026-11-05T08:05:00Z");
+            read.put("askedAs", List.of(Map.of("name", "synthetic-policy", "via", "POLICY_TARGET_NAME")));
             read.put("counts", Map.of("rulesRead", 40, "hits", Map.of("ANY_SOURCE", 1, "SPECIFIC_EXTERNAL_SOURCE", 1), "nonWeb",
                     Map.of("ANY_SOURCE", 1), "excludedUserRules", 2, "leftOut", Map.of("DESTINATION_NOT_OWN", 7),
                     "notEvaluated", 1, "hitsNotKept", 0, "notEvaluatedNotKept", 0));
@@ -98,9 +99,9 @@ class ExposureReportBuilderTest {
 
         List<List<String>> summary = ReportFixtures.rows(doc, ExposureReportBuilder.SUMMARY);
         assertEquals(List.of("FW-TANGO-04", "Checkpoint", "READ", "none", "40", "1", "1", "1", "2", "7", "1",
-                "2026-11-05T08:05:00Z"), summary.get(0));
+                "2026-11-05T08:05:00Z", "synthetic-policy (POLICY_TARGET_NAME)"), summary.get(0));
         assertEquals(List.of("FW-TANGO-05", "Cisco", "NOT READ", "NO_ACCESS_LIST_BINDINGS", "not read", "not read", "not read",
-                "not read", "not read", "not read", "not read", "none"), summary.get(1));
+                "not read", "not read", "not read", "not read", "none", "none"), summary.get(1));
         assertTrue(doc.notices().contains("Names not found in Tufin: FW-NOWHERE-09"));
         assertTrue(doc.notices().stream().anyMatch(n -> n.startsWith("The totals are without 1 firewalls")));
         List<String> anySource = ReportFixtures.rows(doc, "exposure_group_ANY_SOURCE").get(0);
