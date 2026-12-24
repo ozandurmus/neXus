@@ -1081,6 +1081,11 @@ class AuditRedactionPolicyTest {
             "estate_label_assignment.matched_part", 2, "estate_label_assignment.updated_by", 2,
             // V425: a mapped IPAM value and the actor (network rows are audited as counts, never row by row).
             "ipam_label_mapping.value", 2, "ipam_label_mapping.updated_by", 2,
+            // V439 topology sources: the run's actor, and the address columns of the (unaudited) collected rows.
+            "topology_source_read_run.requested_by", 2, "ts_aci_subnet.network", 2, "ts_aci_subnet.gateway", 2,
+            "ts_address.address", 2, "ts_address_set.address", 2, "ts_route.destination", 2, "ts_route.next_hop", 2,
+            "ts_virtual_server.address", 2, "ts_virtual_server.ip_pattern", 2, "ts_virtual_server.ip_mask", 2,
+            "ts_backend.address", 2,
             // V436: a VRF name, the mapped policy and the actor (network rows are audited as counts).
             "ipam_vrf_mapping.vrf", 2, "ipam_vrf_mapping.policy_id", 2, "ipam_vrf_mapping.updated_by", 2,
             "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,

@@ -106,6 +106,9 @@ class AuditCoverageCompletenessTest {
             Map.entry("access_path_tufin_setting", Set.of("tr_audit_access_path_tufin_setting")),
             Map.entry("access_path_query", Set.of("tr_audit_access_path_query")),
             Map.entry("access_path_run", Set.of("tr_audit_access_path_run", "tr_audit_access_path_run_state")),
+            // V439 topology source read run: when it starts, changes state or is removed
+            Map.entry("topology_source_read_run", Set.of("tr_audit_topology_source_read_run",
+                    "tr_audit_topology_source_read_run_state")),
             // V438 Generic Devices: the insert-only manual connection checks an operator asked for
             Map.entry("generic_device_check_request", Set.of("tr_audit_generic_device_check_request")),
             // V435 backup job authorization: the insert-only facts that admitted a backup job (reason redacted)
@@ -135,6 +138,25 @@ class AuditCoverageCompletenessTest {
             Map.entry("policy_insight_count", "V411: write-once count rows of a policy_insight_count_collection header, written only in the "
                     + "same audited transaction as their header (tr_audit_policy_insight_count_collection) and removed only by its cascade; "
                     + "counts and closed words, never operator-written"),
+            Map.entry("topology_source_read_request", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("topology_source_class_read", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_aci_object", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_aci_subnet", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_address", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_address_set", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_route", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_contract", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_contract_relation", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_contract_clause", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_filter_entry", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_graph_node", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_device_selection", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_redirect_policy", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_virtual_server", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_binding", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_backend_group", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_backend", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
+            Map.entry("ts_lb_setting", "V439: collected answers of a topology source read, never operator-written; the run is audited"),
             Map.entry("discovery_candidate", "V14: discovery result rows carry device identities; the jobs row is audited"),
             Map.entry("access_path_pair", "V422: collected answers of an access path run, never operator-written; the run is audited"),
             Map.entry("access_path_rule", "V422: collected rule rows of an access path run, never operator-written; the run is audited"),
