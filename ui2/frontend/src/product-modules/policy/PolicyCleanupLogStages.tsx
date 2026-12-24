@@ -8,13 +8,19 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import Stack from "@mui/material/Stack";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
 import {
   approveCleanupStage, type CleanupFlow, type CleanupLogCandidate, type CleanupLogObject, type CleanupNarrowCandidate,
-  type CleanupRunAnswer, type CleanupRunDetail,
+  type CleanupPlannedRule, type CleanupRunAnswer, type CleanupRunDetail, type CleanupUploadedPlan,
 } from "./policyCleanupRunApi";
 import { UNOBSERVED_COMBINATIONS_WARNING } from "./policyInsightActions";
+import { reasonWords } from "./PolicyRuleTightening";
 
 export const isLogFlow = (flow: CleanupFlow) => flow === "LOG_FINDINGS" || flow === "NARROWING";
 
@@ -30,7 +36,10 @@ const listWords = (values: string[] | string) => (typeof values === "string" ? v
 export function LogRunStage(props: Props) {
   const { run } = props;
   if (run.logCandidates) return <MemberStage {...props} candidates={run.logCandidates} objects={run.logObjects ?? []} />;
-  if (run.narrowCandidates) return <NarrowStage {...props} candidates={run.narrowCandidates} />;
+  if (run.narrowCandidates) {
+    return run.narrowingSource === "UPLOADED_LOG" ? <UploadedNarrowStage {...props} candidates={run.narrowCandidates} />
+      : <NarrowStage {...props} candidates={run.narrowCandidates} />;
+  }
   return null;
 }
 
@@ -126,6 +135,110 @@ function NarrowStage({ run, mayApprove, busy, act, candidates }: Props & { candi
           Approve stage 1 ({selections.length} rules)
         </Button>
       )}
+    </Box>
+  );
+}
+
+/** Why the stored choice of an uploaded-log run can no longer be used (closed words of the server). */
+const STALE_WORDS: Readonly<Record<string, string>> = {
+  ANALYSIS_DELETED: "The stored choice was deleted.",
+  ANALYSIS_CHANGED: "The stored choice is not the one this run was started with.",
+  BROAD_RULE_GONE: "The broad rule is no longer in the stored policy.",
+  DISABLED_RULE: "The broad rule is now disabled.",
+  TIMED_RULE: "The broad rule now has a time limit.",
+  OBJECTS_NOT_RESOLVED: "The objects of the broad rule cannot be resolved, so a change of them would not be seen.",
+  RULE_CHANGED: "The broad rule or its objects changed since the analysis.",
+};
+const PLAN_WARNING_WORDS: Readonly<Record<string, string>> = {
+  NOT_PROOF_OF_UNUSED: "Traffic that is not in the log is not proven to be unused.",
+  PARTIAL_COVERAGE: "Part of the observed traffic is left out: the planned rules do not allow it.",
+};
+const OBSERVATION_WORDS: Readonly<Record<string, string>> = {
+  CREATED_OBSERVED: "Every planned rule was seen on the firewall.",
+  NOT_OBSERVED_YET: "Not every planned rule is seen yet.",
+  DRIFTED: "A rule that was not planned is directly above the broad rule.",
+  AMBIGUOUS: "A planned rule is there more than once.",
+};
+const planWarningWords = (code: string) => PLAN_WARNING_WORDS[code] ?? reasonWords(code);
+
+function PlanWarnings({ codes }: { readonly codes: string[] }) {
+  if (codes.length === 0) return null;
+  return (
+    <Box component="ul" aria-label="Warnings of the planned rules" sx={{ m: 0, pl: 2.5 }}>
+      {codes.map((code) => <li key={code}><Typography variant="body2">{planWarningWords(code)}</Typography></li>)}
+    </Box>
+  );
+}
+
+function PlannedRules({ rules }: { readonly rules: CleanupPlannedRule[] }) {
+  return (
+    <Box sx={{ overflowX: "auto" }}>
+      <Table size="small" aria-label="Planned rules">
+        <TableHead><TableRow>{["#", "Source", "Destination", "Service"].map((t) => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
+        <TableBody>
+          {rules.map((r) => (
+            <TableRow key={r.position}>
+              <TableCell>{r.position}</TableCell>
+              {[r.source, r.destination, r.service].map((cell, i) => (
+                <TableCell key={i} sx={{ overflowWrap: "anywhere", verticalAlign: "top" }}>{listWords(cell ?? [])}</TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+}
+
+/** The one broad rule of a run over an uploaded log. Every planned rule is exact, so there is no unobserved warning. */
+function UploadedNarrowStage({ run, mayApprove, busy, act, candidates }: Props & { candidates: CleanupNarrowCandidate[] }) {
+  const stale = Object.keys(run.excluded ?? {});
+  return (
+    <Box sx={{ mt: 1 }} data-cleanup-uploaded>
+      <Typography variant="caption" display="block">
+        Stage 1 plans new rules directly above the broad rule, from an uploaded log. An administrator adds them by hand. The broad rule stays enabled.
+      </Typography>
+      {candidates.length === 0 && (
+        <Alert severity="warning">
+          This choice can no longer be used. {stale.map((code) => STALE_WORDS[code] ?? "The reason is unknown.").join(" ")} Run a new analysis of the log and send it again.
+        </Alert>
+      )}
+      {candidates.map((c) => (
+        <Box key={c.ruleId} data-cleanup-candidate={c.number}>
+          <Typography variant="body2">#{c.number} {c.ruleName || "(no name)"}</Typography>
+          <Typography variant="caption" display="block">
+            Traffic on {c.observedDays ?? "UNKNOWN"} days · {c.coveredRelations ?? "UNKNOWN"} observed source, destination and port combinations covered
+            {" "}· {c.leftOutRelations ?? "UNKNOWN"} left out
+          </Typography>
+          <PlanWarnings codes={c.warnings ?? []} />
+          {c.operatorReason && <Typography variant="body2">Reason given: {c.operatorReason}</Typography>}
+          <PlannedRules rules={c.plannedRules ?? []} />
+          {mayApprove && (
+            <Button sx={{ mt: 1 }} variant="contained" disabled={busy}
+              onClick={() => void act(() => approveCleanupStage(run.runId, { stage: 1, selections: [{ ruleId: c.ruleId, option: "NARROW_RULE" }] }))}>
+              Approve stage 1 (1 rule)
+            </Button>
+          )}
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+/** After the approval: the planned rules and how many of them a later collection showed. */
+export function UploadedPlan({ plan }: { readonly plan: CleanupUploadedPlan }) {
+  return (
+    <Box sx={{ mt: 1 }} data-cleanup-uploaded-plan>
+      <Typography variant="body2">
+        #{plan.number} {plan.ruleName || "(no name)"}: {plan.observedRules.found} of {plan.observedRules.planned} new rules seen on the firewall
+      </Typography>
+      <Typography variant="body2">{OBSERVATION_WORDS[plan.observation] ?? "Observation unknown."}</Typography>
+      <PlanWarnings codes={plan.warnings ?? []} />
+      {plan.operatorReason && <Typography variant="body2">Reason given: {plan.operatorReason}</Typography>}
+      {plan.operatorReasonState && (
+        <Typography variant="body2">The reason can no longer be read. {STALE_WORDS[plan.operatorReasonState] ?? ""}</Typography>
+      )}
+      <PlannedRules rules={plan.plannedRules ?? []} />
     </Box>
   );
 }

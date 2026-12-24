@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyRuleTightening, optionRules, reasonWords, tighteningCsv, wholeNumber } from "../src/product-modules/policy/PolicyRuleTightening";
+import { OpenCleanupRunContext, PolicyRuleTightening, optionRules, reasonWords, tighteningCsv, wholeNumber } from "../src/product-modules/policy/PolicyRuleTightening";
 import type { RuleTighteningResult } from "../src/auth/adminApi";
 
 const line = (position: number, source: string, destination: string, service: string) =>
@@ -113,5 +113,103 @@ describe("Narrow this rule from a log", () => {
     expect(wholeNumber(undefined)).toBe("UNKNOWN");
     expect(reasonWords("SOMETHING_NEW")).toBe("UNKNOWN reason.");
     expect(tighteningCsv(answer().proposedRules!).split("\r\n")).toHaveLength(3);
+  });
+});
+
+describe("Send to approval", () => {
+  const SHA = "a".repeat(64);
+  const sendable = (over: Partial<RuleTighteningResult> = {}) => answer({ canSendToCleanup: true, resultSha256: SHA, ...over });
+
+  function mountSend(result: RuleTighteningResult, reply: unknown = { cleanupRun: { runId: "run-1" } }, status = 201) {
+    const sent: { mapping: unknown; file: string }[] = [];
+    const openRun = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/offline-analyses?")) return MAY();
+      if (!(init?.body instanceof FormData)) return new Response("{}", { status: 200 });
+      if (!String(url).endsWith("/rule-tightening/cleanup-run")) return new Response(JSON.stringify(result), { status: 200 });
+      sent.push({ mapping: JSON.parse(String(init.body.get("mapping"))), file: (init.body.get("file") as File).name });
+      return new Response(JSON.stringify(reply), { status });
+    }));
+    render(<ThemeProvider theme={m3Theme}><OpenCleanupRunContext.Provider value={openRun}>
+      <PolicyRuleTightening policy="p1" ruleId="r1" ruleName="#7 · RULE-TANGO-7" />
+    </OpenCleanupRunContext.Provider></ThemeProvider>);
+    return { sent, openRun };
+  }
+  const openDialog = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Send to approval" }));
+    return screen.findByRole("dialog", { name: "Send to approval" });
+  };
+  const columns = { source: "src", destination: "dst", port: "dport", protocol: "proto", rule: "rule", time: "time", ruleId: "r1" };
+
+  it("is absent unless the server says the result can be sent", async () => {
+    mount(answer({ resultSha256: SHA }));
+    await analyse();
+    await screen.findByRole("table", { name: "Proposed rules" });
+    expect(screen.queryByRole("button", { name: "Send to approval" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Send rule 1" })).toBeNull();
+  });
+
+  it("sends the ticked rules with the same file and columns and opens the new run", async () => {
+    const { sent, openRun } = mountSend(sendable());
+    await analyse();
+    const dialog = await openDialog();
+    expect(dialog.textContent).toContain("2 new rules for the broad rule #7 · RULE-TANGO-7.");
+    expect(dialog.textContent).toContain("Overwatch changes nothing on the firewall. An administrator adds the rules by hand after the approval.");
+    fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Waiting days" }), { target: { value: "14" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/a cleanup run was created/)).toBeTruthy();
+    expect(sent).toEqual([{ file: "log.csv", mapping: { ...columns, choice: "SEVERAL", resultSha256: SHA, positions: "1,2", waitDays: "14" } }]);
+    fireEvent.click(screen.getByRole("button", { name: "Open cleanup run" }));
+    expect(openRun).toHaveBeenCalledWith("run-1");
+  });
+
+  it("sends one rule without positions when it may be chosen", async () => {
+    const { sent } = mountSend(sendable({ singleRule: { selectable: true, combinations: "2", unobservedCombinations: "0",
+      source: ["192.0.2.10/32"], destination: ["198.51.100.10/32"], service: ["tcp/443"] } }));
+    await analyse();
+    fireEvent.click(await screen.findByRole("radio", { name: /^One rule/ }));
+    const dialog = await openDialog();
+    expect(dialog.textContent).toContain("1 new rule for the broad rule");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await screen.findByText(/a cleanup run was created/);
+    expect(sent[0].mapping).toEqual({ ...columns, choice: "SINGLE", resultSha256: SHA });
+  });
+
+  it("needs a reason when the evidence has gaps", async () => {
+    const { sent } = mountSend(sendable({ status: "INSUFFICIENT_EVIDENCE", evidenceGaps: ["OBSERVATION_TOO_SHORT"] }));
+    await analyse();
+    const dialog = await openDialog();
+    expect(within(dialog).getByRole("list", { name: "Evidence gaps" }).textContent).toContain("Too few days with traffic");
+    const send = within(dialog).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "too short" } });
+    expect(send.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Synthetic reason for the test" } });
+    fireEvent.click(send);
+    await screen.findByText(/a cleanup run was created/);
+    expect(sent[0].mapping).toMatchObject({ reason: "Synthetic reason for the test" });
+  });
+
+  it("warns when a partial choice leaves observed traffic out", async () => {
+    const { sent } = mountSend(sendable());
+    await analyse();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Send rule 2" }));
+    const dialog = await openDialog();
+    expect(dialog.textContent).toContain("1 of 2 observed source, destination and port combinations are left out");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await screen.findByText(/a cleanup run was created/);
+    expect(sent[0].mapping).toMatchObject({ choice: "SEVERAL", positions: "1" });
+  });
+
+  it.each([
+    ["RESULT_CHANGED", "Run the analysis again"],
+    ["PLAN_TOO_LARGE", "Choose fewer rules"],
+    ["SOMETHING_NEW", "Upload rejected. SOMETHING_NEW"],
+  ])("says what the refusal %s means", async (code, words) => {
+    mountSend(sendable(), { code, error: code }, 409);
+    await analyse();
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(dialog.textContent).toContain(words));
   });
 });

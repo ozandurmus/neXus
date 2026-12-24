@@ -344,3 +344,75 @@ it("downloads the Check Point script of the latest approved stage and lists what
   URL.createObjectURL = saved;
   URL.revokeObjectURL = revoked;
 });
+
+const planned = [{ position: 1, source: ["192.0.2.10/32"], destination: ["198.51.100.10/32"], service: ["tcp/443"] }];
+const uploaded = (extra: object = {}) => detail({ flow: "NARROWING", thresholdDays: null, stageCount: 3, narrowingSource: "UPLOADED_LOG", ...extra });
+const uploadedCandidate = { ruleId: "r7", number: 7, ruleName: "RULE-TANGO-7", observedDays: 40, mayAllowUnobserved: false, cells: [], choice: "SEVERAL",
+  plannedRules: planned, coveredRelations: 3, leftOutRelations: 1, warnings: ["OBSERVATION_TOO_SHORT", "PARTIAL_COVERAGE"],
+  operatorReason: "Synthetic reason for the test" };
+const uploadedPlan = { ruleId: "r7", number: 7, ruleName: "RULE-TANGO-7", plannedRules: planned, warnings: ["NOT_PROOF_OF_UNUSED"],
+  observedRules: { found: 1, planned: 2 }, observation: "NOT_OBSERVED_YET", operatorReason: "Synthetic reason for the test" };
+
+it("shows the planned rules of an uploaded-log run and approves the one broad rule", async () => {
+  const fetchMock = mount(uploaded({ candidatesTotal: 1, narrowCandidates: [uploadedCandidate], excluded: {} }));
+  await open();
+  const table = await screen.findByRole("table", { name: "Planned rules" });
+  expect(within(table).getByText("198.51.100.10/32")).toBeInTheDocument();
+  expect(screen.getByText(/Traffic on 40 days · 3 observed .* covered · 1 left out/)).toBeInTheDocument();
+  expect(screen.getByText(/Part of the observed traffic is left out/)).toBeInTheDocument();
+  expect(screen.getByText(/Too few days with traffic/)).toBeInTheDocument();
+  expect(screen.getByText("Reason given: Synthetic reason for the test")).toBeInTheDocument();
+  expect(screen.queryByText(/may also allow combinations/)).not.toBeInTheDocument();
+  const approve = screen.getByRole("button", { name: "Approve stage 1 (1 rule)" });
+  await waitFor(() => expect(approve).toBeEnabled());
+  fireEvent.click(approve);
+  await waitFor(() => expect(sent(fetchMock, "/approve-stage")).toEqual({ stage: 1, selections: [{ ruleId: "r7", option: "NARROW_RULE" }] }));
+});
+
+it("says why a stored choice can no longer be used", async () => {
+  mount(uploaded({ candidatesTotal: 0, narrowCandidates: [], excluded: { RULE_CHANGED: 1 } }));
+  await open();
+  expect(await screen.findByText(/changed since the analysis.*Run a new analysis/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Approve stage 1/ })).not.toBeInTheDocument();
+});
+
+it("counts the planned rules seen and offers no override for a missing one", async () => {
+  mount(uploaded({ phase: "WAITING_OBSERVATION", uploadedPlan, gateStage: 2, gate: [{ itemId: "i7", number: 7, ruleName: "RULE-TANGO-7", result: "HOLD",
+    reason: "MERGED_RULE_NOT_OBSERVED", note: null, earliestNextStage: null, overridable: false }] }));
+  await open();
+  expect(await screen.findByText(/1 of 2 new rules seen on the firewall/)).toBeInTheDocument();
+  expect(screen.getByText("Not every planned rule is seen yet.")).toBeInTheDocument();
+  expect(screen.getByText(/Traffic that is not in the log is not proven to be unused/)).toBeInTheDocument();
+  expect(screen.getByText(/every planned rule must be present, enabled and unchanged/)).toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "Override rule 7" })).not.toBeInTheDocument();
+});
+
+it("keeps a ledger narrowing run as it was", async () => {
+  mount(detail({ flow: "NARROWING", phase: "WAITING_OBSERVATION", gateStage: 2, gate: [{ itemId: "i7", number: 7, ruleName: "RULE-TANGO-7",
+    result: "HOLD", reason: "MERGED_RULE_NOT_OBSERVED", note: null, earliestNextStage: null, overridable: false }] }));
+  await open();
+  expect(await screen.findByText(/Stage 2 gate/)).toBeInTheDocument();
+  expect(screen.queryByText(/every planned rule must be present/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Planned rules" })).not.toBeInTheDocument();
+});
+
+it("shows withheld values of a masked view", async () => {
+  const hidden = "Withheld in AIView";
+  mount(uploaded({ phase: "WAITING_OBSERVATION", uploadedPlan: { ...uploadedPlan, operatorReason: "reason present",
+    plannedRules: [{ position: 1, source: [hidden], destination: [hidden], service: ["tcp/443"] }] } }));
+  await open();
+  const table = await screen.findByRole("table", { name: "Planned rules" });
+  expect(within(table).getAllByText(hidden)).toHaveLength(2);
+  expect(screen.getByText("Reason given: reason present")).toBeInTheDocument();
+});
+
+it("opens the run it is asked to show", async () => {
+  const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(String(url).endsWith("/cleanup-runs")
+    ? { cleanupRuns: [], cleanupRunDefaults: defaults, cleanupRunsNote: "All stored cleanup runs of this policy." }
+    : { cleanupRun: uploaded({ narrowCandidates: [uploadedCandidate], candidatesTotal: 1 }) }), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const request = { runId: RUN };
+  render(<ThemeProvider theme={m3Theme}><PolicyCleanupRunsPanel policyId="p1" openRun={request} /></ThemeProvider>);
+  expect(await screen.findByRole("table", { name: "Planned rules" })).toBeInTheDocument();
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith(`/cleanup-runs/${RUN}`))).toBe(true);
+});

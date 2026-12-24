@@ -14,7 +14,7 @@ import {
   type CleanupCandidate, type CleanupFlow, type CleanupGateRow, type CleanupGroup, type CleanupOption, type CleanupRunAnswer,
   type CleanupRunDetail, type CleanupRunList, type CleanupVendorScript,
 } from "./policyCleanupRunApi";
-import { isLogFlow, LogRunStage } from "./PolicyCleanupLogStages";
+import { isLogFlow, LogRunStage, UploadedPlan } from "./PolicyCleanupLogStages";
 import { isObjectFlow, ObjectRunStages } from "./PolicyCleanupObjectStages";
 import { SCHEDULE_EXTENSION_NOTICE } from "./policyInsightActions";
 
@@ -101,7 +101,8 @@ function errorWords(err: unknown): string {
   return body.message ?? body.code ?? `request failed${e?.status ? ` (status ${e.status})` : ""}`;
 }
 
-export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
+export function PolicyCleanupRunsPanel({ policyId, openRun }: { policyId: string; openRun?: { readonly runId: string } | null }) {
+  const panel = useRef<HTMLDivElement>(null);
   const [list, setList] = useState<CleanupRunList | null>(null);
   const [answer, setAnswer] = useState<CleanupRunAnswer | null>(null);
   const [error, setError] = useState("");
@@ -129,6 +130,13 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
     }
   };
 
+  // Declared after the reset above, so a run asked for while the panel is opening is not cleared by it.
+  useEffect(() => {
+    if (!openRun) return;
+    panel.current?.scrollIntoView?.({ block: "start" });
+    void act(() => getCleanupRun(openRun.runId));
+  }, [openRun]);
+
   const defaults = list?.cleanupRunDefaults;
   const scopes = list?.objectScopes ?? [];
   const threshold = Number(thresholdText || (flow === "UNUSED" ? defaults?.unusedThresholdDays
@@ -142,7 +150,7 @@ export function PolicyCleanupRunsPanel({ policyId }: { policyId: string }) {
   const startable = !flowOff && !narrowingLocked && thresholdFits && Number.isInteger(wait) && wait >= 1 && wait <= 90;
 
   return (
-    <Box data-cleanup-runs sx={{ mb: 2, p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
+    <Box ref={panel} data-cleanup-runs sx={{ mb: 2, p: 1.5, border: 1, borderColor: "divider", borderRadius: 1 }}>
       <Typography variant="subtitle1" component="h3">Cleanup runs</Typography>
       <Typography variant="caption" display="block">
         A run records approvals and what later collections show. Overwatch does not change any firewall or management server.
@@ -227,13 +235,14 @@ function CleanupRunView({ answer, busy, act }: { answer: CleanupRunAnswer; busy:
       {answer.report && !answer.report.recorded && answer.report.errorCode && (
         <Typography role="alert" variant="body2">The report was not built ({answer.report.errorCode}). The approval stands; generate it again below.</Typography>
       )}
-      {run.excluded && !isObjectFlow(run.flow) && (
+      {run.excluded && !isObjectFlow(run.flow) && run.narrowingSource !== "UPLOADED_LOG" && (
         <Typography variant="caption" display="block" data-cleanup-excluded>
           Not offered: {Object.entries(run.excluded).map(([k, n]) => `${n} ${EXCLUDED_WORDS[k] ?? words(k)}`).join(" · ")}
         </Typography>
       )}
       {run.candidates && <CandidateStage key={run.evidenceCollectedAt ?? ""} run={run} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {isLogFlow(run.flow) && !closed && <LogRunStage run={run} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
+      {run.uploadedPlan && <UploadedPlan plan={run.uploadedPlan} />}
       {run.groups && <GroupStage run={run} groups={run.groups} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {run.gate && !closed && !isObjectFlow(run.flow) && <GateStage run={run} gate={run.gate} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
       {isObjectFlow(run.flow) && <ObjectRunStages run={run} closed={closed} mayApprove={answer.may_approve === true} busy={busy} act={act} />}
@@ -670,6 +679,11 @@ function GateStage({ run, gate, mayApprove, busy, act }: { run: CleanupRunDetail
   return (
     <Box sx={{ mt: 1 }} data-cleanup-gate>
       <Typography variant="body2">Stage {stage} gate: a held rule is left out unless you override it with a reason.</Typography>
+      {run.narrowingSource === "UPLOADED_LOG" && gate.some((g) => g.result !== "PASS" && !g.overridable) && (
+        <Typography variant="body2" data-cleanup-no-override>
+          A held rule without an override stays held: every planned rule must be present, enabled and unchanged.
+        </Typography>
+      )}
       {run.flow === "CONSOLIDATION" && (
         <Typography variant="caption" display="block">A group moves as a whole. Stage 3 is prepared without a new selection when every rule passes.</Typography>
       )}

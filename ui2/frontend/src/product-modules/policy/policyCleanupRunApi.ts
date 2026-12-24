@@ -126,6 +126,35 @@ export interface CleanupNarrowCandidate {
   /** False only when the server proved the narrower rule allows observed combinations alone. */
   readonly mayAllowUnobserved?: boolean;
   readonly cells: { readonly cell: string; readonly currentEntries: number; readonly objectNames: string[]; readonly entries: string[] | string }[];
+  /** The rest is set for a run over an uploaded log only; its `cells` are empty. */
+  readonly choice?: "SEVERAL" | "SINGLE";
+  readonly plannedRules?: CleanupPlannedRule[];
+  readonly coveredRelations?: number;
+  readonly leftOutRelations?: number;
+  readonly warnings?: string[];
+  readonly operatorReason?: string;
+}
+
+/** One rule to be written by hand; addresses are withheld in a masked view. */
+export interface CleanupPlannedRule {
+  readonly position: number;
+  readonly source: string[];
+  readonly destination: string[];
+  readonly service: string[];
+}
+
+/** An approved run over an uploaded log: what was planned and what a later collection showed of it. */
+export interface CleanupUploadedPlan {
+  readonly ruleId: string;
+  readonly number: number;
+  readonly ruleName: string | null;
+  readonly plannedRules: CleanupPlannedRule[];
+  readonly warnings: string[];
+  readonly observedRules: { readonly found: number; readonly planned: number };
+  readonly observation: string;
+  readonly operatorReason?: string;
+  /** Why the reason can no longer be read. */
+  readonly operatorReasonState?: string;
 }
 
 /** One object a stage of an unused-object run offers. */
@@ -207,6 +236,8 @@ export interface CleanupRunDetail extends CleanupRunHeader {
   readonly logCandidates?: CleanupLogCandidate[];
   readonly logObjects?: CleanupLogObject[];
   readonly narrowCandidates?: CleanupNarrowCandidate[];
+  readonly narrowingSource?: "UPLOADED_LOG";
+  readonly uploadedPlan?: CleanupUploadedPlan;
   readonly excluded?: Record<string, number>;
   readonly gate?: CleanupGateRow[];
   /** The stage the gate stands in front of. */

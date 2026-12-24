@@ -1220,11 +1220,30 @@ export interface RuleTighteningResult {
   combinationsBefore?: string; combinationsAfter?: string; flowsSeenOnOneDay?: number;
   evidence?: { observedDays: number; periodStart: string; periodEnd: string; ruleRows: number; rowCount: number };
   afterRemoval?: { outcome: string; laterAllowRules: number; undecidedRules: number; coveredByLaterAllow: boolean };
+  /** Names the offered rules; sent back so that the server refuses another result. */
+  resultSha256?: string;
+  /** True only when the server would accept a choice into a cleanup run from this user. */
+  canSendToCleanup?: boolean;
 }
 /** Narrower rules for one broad rule from one log file. `mapping` is the column mapping and must name the rule column. */
 export function tightenRule(policy: string, ruleId: string, file: File, mapping: Record<string, string>): Promise<RuleTighteningResult> {
   const body = new FormData(); body.append("mapping", JSON.stringify({ ...mapping, ruleId })); body.append("file", file);
   return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-tightening`, "POST", body);
+}
+
+/** What the operator chose from one result; `positions` belong to SEVERAL only, `waitDays` absent means the server's default. */
+export interface TighteningChoice {
+  choice: "SEVERAL" | "SINGLE"; resultSha256: string; positions?: readonly number[]; reason?: string; waitDays?: number;
+}
+/** Sends the choice into a NARROWING cleanup run. The server computes the rules again from the same file and columns. */
+export function sendTighteningToCleanup(policy: string, ruleId: string, file: File, mapping: Record<string, string>,
+  { choice, resultSha256, positions, reason, waitDays }: TighteningChoice): Promise<{ cleanupRun: { runId: string } }> {
+  const body = new FormData();
+  body.append("mapping", JSON.stringify({ ...mapping, ruleId, choice, resultSha256,
+    ...(positions ? { positions: positions.join(",") } : {}), ...(reason ? { reason } : {}),
+    ...(waitDays === undefined ? {} : { waitDays: String(waitDays) }) }));
+  body.append("file", file);
+  return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-tightening/cleanup-run`, "POST", body);
 }
 
 /** What became of the rows of one upload bound by rule identity (ROU ledger amendment D17); counters only, never an identity value. */
