@@ -76,8 +76,9 @@ import com.securityexpert.nexus.ui2.service.device.backup.BackupScheduleDue;
  * backup plane and is not changed here):</b> (1) Spring's day-of-week {@code *}{@code /n} starts on Monday, classic cron on
  * Sunday: {@code *}{@code /2} fires Mon, Wed, Fri, Sun, not Sun, Tue, Thu, Sat (pinned by
  * {@link #pinObservedDayOfWeekStarStepStartsOnMondayInSpringsParser()}, the classic expectation is the {@code @Disabled}
- * {@link #dayOfWeekStarStepStartsOnSundayAsInClassicCron()}); (2) a weekday range that starts at 7 is read as starting at
- * 0 ({@code 7-7/2} fires Sun, Tue, Thu, Sat). The generators keep both out of the random draws.
+ * {@link #dayOfWeekStarStepStartsOnSundayAsInClassicCron()}); (2) a weekday range that starts at 7 and ends below it is read
+ * as starting at 0. Since Spring Framework 7.0.12 the range {@code 7-7} is Sunday only, as in classic cron (before: 0-7).
+ * The generators keep both out of the random draws.
  */
 class ScriptScheduleCatchUpSimulationTest {
 
@@ -492,8 +493,8 @@ class ScriptScheduleCatchUpSimulationTest {
         assertEquals(List.of(1, 3, 5, 0), weekdaysFiring("0 0 * * */2").stream().sorted(
                 (a, b) -> Integer.compare(a == 0 ? 7 : a, b == 0 ? 7 : b)).toList(),
                 "seed=" + SEED_A + " observed: '*/2' in the weekday field fires Mon, Wed, Fri, Sun");
-        // a range that starts at 7 is read as starting at 0: '7-7/2' fires Sun, Tue, Thu, Sat, not only Sunday
-        assertEquals(List.of(0, 2, 4, 6), weekdaysFiring("0 0 * * 7-7/2").stream().sorted().toList());
+        // Spring Framework 7.0.12: a range that starts and ends at 7 is Sunday only (7.0.9 read it as starting at 0)
+        assertEquals(List.of(0), weekdaysFiring("0 0 * * 7-7/2").stream().sorted().toList());
         // an explicit start is not affected: 0-6/2 is Sun, Tue, Thu, Sat as in classic cron
         assertEquals(List.of(0, 2, 4, 6), weekdaysFiring("0 0 * * 0-6/2").stream().sorted().toList());
     }

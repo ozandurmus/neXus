@@ -7,8 +7,11 @@ Citrix ADC source of `TOPOLOGY_SOURCES_DESIGN_2026_11_14.md` (DRAFT) section 3.2
 `LOAD_BALANCER_ARCHITECTURE_2026_11_05.md` section 3.2 (rows N1-N16, login, logout): the network-device command gate
 (`docs/AI_DEVELOPMENT_PROTOCOL.md` "Network-device command gate") applied to NetScaler NITRO REST requests. A NITRO
 read is a network-device read exactly like a CLI read; the same gate columns apply. It approves no request, gate row,
-frequency, command context or credential use. No request has been sent to any NetScaler. Written from official
+frequency, command context or credential use. No request had been sent to any NetScaler when it was written. Written from official
 documentation read on 2026-12-23 (section 8), without contacting any device or host.
+
+**Note 2026-12-24 (measured).** The fifteen literals were sent once to one unit; section 9 records the value-free
+result. The document stays DRAFT and no row is approved for regular use.
 
 **Build status (2026-12-23, PO chat: add one NetScaler as a test device and test reading).** The fifteen request literals of
 section 3 are in the gate registry as `MEASUREMENT_ONLY` rows `citrix_measure_n0a` .. `citrix_measure_n13b` and
@@ -160,3 +163,44 @@ One test unit, registered by a security_admin, default partition. No fleet run, 
   `201 Created`, `Set-Cookie:NITRO_AUTH_TOKEN=<tokenvalue>`, the session ID in the request header of later operations as
   `Cookie:NITRO_AUTH_TOKEN=<tokenvalue>`; a body `sessionid` is shown only in the second-factor answer. That the body
   value of a plain login equals the cookie value, and any URL encoding, are not stated (`UNKNOWN`).
+
+## 9. Measured 2026-12-24 (one unit, one run, value-free)
+
+The Product Owner approved the 15 literals of section 3 for one measurement run; they were sent once to one unit. Login,
+all 13 reads and logout were answered. Only outcomes and key names are recorded: no value and no object count. **One
+unit is one unit**; everything about other units, versions and partitions stays `UNKNOWN`. A documented key that is
+absent may only be unset on this unit. "Other keys" are names outside the row's "documented keys checked" list; the
+vendor reference may still document them.
+
+| Row | Outcome (HTTP) | Resource in answer | Checked keys present | Checked keys absent | Other keys |
+| --- | --- | --- | --- | --- | --- |
+| N0a | `OK` (201), session form `BODY` | - | - | - | - |
+| N15 | `OK` (200) | yes | `l2`, `l3`, `mbf`, `mode`, `usip`, `usnip` | none | `bridgebpdus`, `cka`, `dradv`, `dradv6`, `edge`, `fr`, `iradv`, `mediaclassification`, `pmtud`, `single_ip`, `sradv`, `sradv6`, `tcpb`, `ulfd` |
+| N5 | `OK` (200) | yes | `arp`, `ipaddress`, `netmask`, `state`, `td`, `type` | none | none |
+| N6 | `OK` (200) | yes | `id`, `ipaddress`, `netmask` | `td`, `ownergroup` | `stateflag` |
+| N7 | `OK` (200) | yes | `Static`, `direct`, `distance`, `dynamic`, `gateway`, `netmask`, `network`, `permanent`, `routetype`, `state`, `td` | `vlan` | none |
+| N9 | `OK` (200) | yes | `curstate`, `ipmask`, `ippattern`, `ipv46`, `listenpolicy`, `m`, `name`, `port`, `range`, `servicetype`, `td` | `ipset`, `backupvserver`, `netprofile` | none |
+| N11a | `OK` (200) | yes | `name`, `servicegroupname`, `servicename` | `weight`, `order` | `stateflag` |
+| N11b | `OK` (200) | **no** | none | all nine checked | none |
+| N12a | `OK` (200) | yes | `autoscale`, `servicegroupname`, `servicetype`, `td`, `usip` | `netprofile` | none |
+| N12b | `OK` (200) | yes | `ip`, `port`, `servername`, `servicegroupname`, `state` | none | `customserverid`, `dbsttl`, `delay`, `delay1`, `graceful`, `hashid`, `nameserver`, `orderstr`, `serverid`, `statechangetimesec`, `svrstate`, `tickssincelaststatechange`, `trofsdelay`, `weight` |
+| N12c | `OK` (200) | yes | `ipaddress`, `name`, `port`, `servername`, `serviceconftype2`, `servicetype`, `td`, `usip` | `ip`, `netprofile` | none |
+| N12d | `OK` (200) | yes | `ipaddress`, `name`, `td` | `domain` | none |
+| N13a | `OK` (200) | **no** | none | all eleven checked | none |
+| N13b | `OK` (200) | **no** | none | all three checked | none |
+| N0b | `OK` (201) | - | - | - | - |
+
+What the result answers:
+
+| Question | Answer from this unit |
+| --- | --- |
+| Session (section 2 note) | The login gave no session cookie; the body `sessionid`, sent as `Cookie: NITRO_AUTH_TOKEN=<value>`, was accepted. Which form other units give is `UNKNOWN` |
+| M-C1 | A service carries `ipaddress`, not `ip`. A service-group member binding carries `ip` |
+| M-C2 | Three get-all rows (N11b, N13a, N13b) answered without the resource key. That fits "left out when empty", but the team's object counts were not compared, so "there are none" is not proven, and it does not show what other units return |
+| M-C3 | The seven `attrs` rows were accepted, read-only properties included (`state`, `routetype`, `curstate`). In the six that returned objects no key outside the requested list came back; a requested key that is absent may be unset |
+| M-C4 | **Not answered**: no count was compared, so truncation of an unpaged get-all stays `UNKNOWN` |
+| M-C5 | All 13 reads answered the test account. The account's command policy binding was not read; that it was the built-in `read-only` policy rests on the account set-up, not on this run |
+| Paging form | **Not answered**: no paged request was sent |
+
+None of the 13 reads returned a serial number, model, software version or high-availability role key. The regular read
+contract drafted from this result is `NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md` (DRAFT).

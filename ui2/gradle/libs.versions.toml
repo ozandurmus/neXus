@@ -1,21 +1,23 @@
 [versions]
-# JUnit 6 is what Spring Boot 4.0.8 manages (spring-boot-starter-test); one platform for every module.
+# JUnit 6 is what Spring Boot 4.0.11 manages (spring-boot-starter-test); one platform for every module.
 junit = "6.0.3"
 archunit = "1.3.0"
 flyway = "10.17.0"
-postgresql = "42.7.13"
+postgresql = "42.7.15"
 jooq = "3.19.11"
 unboundid = "7.0.1"
 bouncycastle = "1.86"
 testcontainers = "1.20.1"
-# Spring Boot 4.0.8 manages Spring Framework 7.0.9 (CVE-2026-47884 / CVE-2026-47890 fixed in spring-webmvc 7.0.9).
-springboot = "4.0.8"
-# Spring Security line that Spring Boot 4.0.8 manages (spring-boot-starter-security resolves 7.0.7); used for the test artifact only.
-spring-security = "7.0.7"
+# Spring Boot 4.0.11 manages Spring Framework 7.0.12 (CVE-2026-47884 / CVE-2026-47890 fixed in spring-webmvc 7.0.9);
+# 4.0.11 also closes CVE-2026-59414 (spring-boot-security, fixed in 4.0.10).
+springboot = "4.0.11"
+# Spring Security line that Spring Boot 4.0.11 manages (spring-boot-starter-security resolves 7.0.10, which closes
+# CVE-2026-59273); used for the SAML service provider and the test artifact.
+spring-security = "7.0.10"
 snakeyaml = "2.2"
-# Security floor above Spring Boot 4.0.8's managed Tomcat 11.0.24: newest 11.0.x patch release (2026-10-06).
+# Security floor (CVE-2026-118028, fixed in 11.0.29): newest 11.0.x patch release, the one Spring Boot 4.0.11 manages.
 # Before Boot 4 the floor was 10.1.60 (Trivy 2026-09-27: critical CVEs fixed in 10.1.58).
-tomcat = "11.0.27"
+tomcat = "11.0.30"
 # Maintained drop-in fork of com.jcraft:jsch (same com.jcraft.jsch package; latest stable 0.2.x release is 0.2.26,
 # mwiede/jsch ChangeLog.md: RSA SHA-2 RFC 8332 rsa-sha2-256/512, ssh-ed25519, modern KEX and AEAD/CTR ciphers;
 # 0.2.26 prefers AES-GCM ciphers over AES-CTR and catches LinkageError on reflective algorithm class loading).
@@ -23,7 +25,7 @@ jsch = "0.2.26"
 # SNMP device metrics (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md): SNMPv3 USM client, GET/GETBULK only. Apache 2, no
 # runtime dependency; 3.13.2 released 2026-11-02.
 snmp4j = "3.13.2"
-jackson = "2.21.7"
+jackson = "2.21.9"
 # Data Sanitizer XLSX path (DATA_SANITIZER_CONTRACT.md §4); shared with the Packet Analysis export lane.
 poi = "5.5.1"
 # Packet Analysis store: must equal the DuckDB engine version of the frozen reference (1.5.6).
@@ -33,9 +35,9 @@ duckdb = "1.5.6.0"
 openpdf = "2.2.5"
 
 [libraries]
-# Already supplied by the service JDBC starter (Spring Boot 4.0.8: 7.0.2); reused by the worker.
+# Already supplied by the service JDBC starter (Spring Boot 4.0.11: 7.0.2); reused by the worker.
 hikari = { module = "com.zaxxer:HikariCP", version = "7.0.2" }
-slf4j-api = { module = "org.slf4j:slf4j-api", version = "2.0.18" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version = "2.0.20" }
 jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
 tomcat-embed-core = { module = "org.apache.tomcat.embed:tomcat-embed-core", version.ref = "tomcat" }
 tomcat-embed-el = { module = "org.apache.tomcat.embed:tomcat-embed-el", version.ref = "tomcat" }
@@ -64,7 +66,7 @@ spring-boot-starter-jdbc = { module = "org.springframework.boot:spring-boot-star
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test", version.ref = "springboot" }
 # @WebMvcTest / @AutoConfigureMockMvc moved to their own module in Spring Boot 4.
 spring-boot-webmvc-test = { module = "org.springframework.boot:spring-boot-webmvc-test", version.ref = "springboot" }
-# Spring Security 7 (version managed by the Spring Boot 4.0.8 BOM); Step 1 of docs/design/SPRING_SECURITY_MIGRATION_PLAN_2026_11_15.md.
+# Spring Security 7 (version managed by the Spring Boot 4.0.11 BOM); Step 1 of docs/design/SPRING_SECURITY_MIGRATION_PLAN_2026_11_15.md.
 spring-boot-starter-security = { module = "org.springframework.boot:spring-boot-starter-security", version.ref = "springboot" }
 # SAML 2.0 service provider (ADFS), Step 4 of the migration plan; brings OpenSAML 5 from the Shibboleth release repository.
 spring-security-saml2-service-provider = { module = "org.springframework.security:spring-security-saml2-service-provider", version.ref = "spring-security" }
@@ -75,9 +77,9 @@ snmp4j = { module = "org.snmp4j:snmp4j", version.ref = "snmp4j" }
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
 poi-ooxml = { module = "org.apache.poi:poi-ooxml", version.ref = "poi" }
 duckdb-jdbc = { module = "org.duckdb:duckdb_jdbc", version.ref = "duckdb" }
-# Metrics (enterprise phase 0.4): the version Spring Boot 4.0.8 manages; no Actuator, the scrape endpoint is NexusMetrics's own
+# Metrics (enterprise phase 0.4): the version Spring Boot 4.0.11 manages; no Actuator, the scrape endpoint is NexusMetrics's own
 # separate-port server (docs/operations/METRICS.md).
-micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-prometheus", version = "1.16.7" }
+micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-prometheus", version = "1.16.10" }
 openpdf = { module = "com.github.librepdf:openpdf", version.ref = "openpdf" }
 
 [plugins]
