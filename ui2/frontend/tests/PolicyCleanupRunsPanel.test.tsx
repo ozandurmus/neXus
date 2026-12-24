@@ -1,12 +1,9 @@
-import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyCleanupRunsPanel } from "../src/product-modules/policy/PolicyCleanupRunsPanel";
 import { SCHEDULE_EXTENSION_NOTICE } from "../src/product-modules/policy/policyInsightActions";
-
-// A page of 100 rows takes longer to draw than the default wait on a loaded test pod.
-configure({ asyncUtilTimeout: 5000 });
 
 const RUN = "aaaaaaaa-2222-4333-8444-555555555555";
 const header = { runId: RUN, flow: "UNUSED", runState: "OPEN", thresholdDays: 90, waitDays: 7, createdAt: "2026-12-01T10:00:00Z", createdBy: "USR-1" };
@@ -96,7 +93,7 @@ const next = () => fireEvent.click(button("Next page"));
 const box = (n: number) => screen.getByLabelText(`Select rule ${n}`) as HTMLInputElement;
 const tick = async (n: number) => fireEvent.click(await screen.findByLabelText(`Select rule ${n}`));
 /** Three thousand rules make these slower than the default time limit allows on a loaded test pod. */
-const SLOW = 30_000;
+const SLOW = 90_000;
 
 it("pages through every candidate and keeps the ticks of all pages for one approval", async () => {
   const fetchMock = mount(detail({ candidates: many(), candidatesTotal: 3431 }));
