@@ -122,6 +122,7 @@ class ModuleDatabaseOwnershipArchTest {
                         "..persistence.script..",
                         "..persistence.staticroute..",
                         "..persistence.supportbundle..",
+                        "..persistence.topology..",
                         "..persistence.zonematrix..")
                 .check(classes);
     }

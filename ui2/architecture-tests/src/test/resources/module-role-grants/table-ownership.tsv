@@ -101,3 +101,23 @@ generic_device_connection	diagnostics	OWNED	service,worker_general	V438; granted
 generic_device_check_request	diagnostics	OWNED	service,worker_general	V438; granted by its own migration; inserted by the manual check route, read by the worker
 ipam_dc_network	platform-shared	OWNED	service	V436; granted by its own migration (after the V363 refresh)
 ipam_vrf_mapping	platform-shared	OWNED	service	V436; granted by its own migration (after the V363 refresh)
+topology_source_read_run	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+topology_source_read_request	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+topology_source_class_read	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_aci_object	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_aci_subnet	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_address	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_address_set	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_route	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_contract	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_contract_relation	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_contract_clause	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_filter_entry	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_graph_node	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_device_selection	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_redirect_policy	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_virtual_server	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_binding	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_backend_group	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_backend	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
+ts_lb_setting	devices	OWNED	service,diagnostics,worker_general	V439; granted by its own migration
