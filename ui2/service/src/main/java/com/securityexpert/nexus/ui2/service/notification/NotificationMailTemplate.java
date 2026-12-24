@@ -137,6 +137,11 @@ public final class NotificationMailTemplate {
                 NotificationRoute.TITLES.get("log_finding_critical"), Band.RED,
                 "Open the device in Inventory, read the card's counts and times in its log findings, and plan the hardware check it names.",
                 "/?screen=inventory", "Inventory"));
+        m.put("generic_device_connection", new TypeTemplateSpec("generic_device_connection",
+                NotificationRoute.TITLES.get("generic_device_connection"), Band.RED,
+                "Check the network path to the device. For a changed certificate, compare it and accept it on the device "
+                        + "page before the device is used again.",
+                "/m/operations/health?tab=generic-devices", "Device health > Generic Devices"));
         return Map.copyOf(m);
     }
 
@@ -690,6 +695,11 @@ public final class NotificationMailTemplate {
                 for (List<String> r : rows) devices.add(cell(r, 1));
                 return plural(n, "critical log card") + " on " + plural(devices.size(), "device") + ".";
             }
+            case "generic_device_connection" -> {
+                Map<String, Integer> by = new LinkedHashMap<>();
+                for (List<String> r : rows) by.merge(cell(r, 2), 1, Integer::sum);
+                return plural(n, "connection change") + ": " + breakdown(by, false) + ".";
+            }
             default -> {
                 return plural(n, "event") + ".";
             }
@@ -779,6 +789,13 @@ public final class NotificationMailTemplate {
                     out.add(List.of(Cell.of(localTime(cell(r, 0))), Cell.of(shorten(cell(r, 1))), Cell.of(shorten(cell(r, 2))),
                             Cell.of(shorten(cell(r, 3))), Cell.of(cell(r, 4)), Cell.of(shorten(cell(r, 5))),
                             Cell.of(shorten(cell(r, 6)))));
+                }
+            }
+            case "generic_device_connection" -> {
+                headers = List.of("Time", "Device", "Event", "Why");
+                for (List<String> r : rows) {
+                    out.add(List.of(Cell.of(localTime(cell(r, 0))), Cell.of(shorten(cell(r, 1))),
+                            Cell.of(capitalize(cell(r, 2))), Cell.of(capitalize(cell(r, 3)))));
                 }
             }
             default -> throw new IllegalArgumentException("unknown notification type: " + type);
@@ -1360,6 +1377,16 @@ public final class NotificationMailTemplate {
                             List.of(t1.toString(), "FW-TANGO-04", "card.disk", "CRITICAL", "3", "2026-11-18T08:12", "2026-11-18T09:40"),
                             List.of(t2.toString(), "FW-BRAVO-02", "card.memory.dimm", "CRITICAL", "14", "2026-11-18T07:00",
                                     "2026-11-18T09:55")),
+                    0L, t2, Map.of());
+            case "generic_device_connection" -> new NotificationMailRouter.Batch(
+                    List.of(
+                            t1 + "  SW-TANGO-04  not reachable  no SSH banner  /m/operations/health?tab=generic-devices",
+                            t2 + "  FW-BRAVO-02  reachable again  connection check passed  /m/operations/health?tab=generic-devices"),
+                    List.of(
+                            List.of(t1.toString(), "SW-TANGO-04", "not reachable", "no SSH banner",
+                                    "/m/operations/health?tab=generic-devices"),
+                            List.of(t2.toString(), "FW-BRAVO-02", "reachable again", "connection check passed",
+                                    "/m/operations/health?tab=generic-devices")),
                     0L, t2, Map.of());
             default -> throw new IllegalArgumentException("unknown notification type: " + type);
         };

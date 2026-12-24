@@ -49,7 +49,7 @@ class SystemStatusStorageLivenessTest {
         }), SQLDialect.POSTGRES);
         DeviceRepository devices = (DeviceRepository) Proxy.newProxyInstance(DeviceRepository.class.getClassLoader(),
                 new Class<?>[] {DeviceRepository.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("listAll")) return List.of();
+                    if (method.getName().equals("listRegistered")) return List.of();
                     throw new UnsupportedOperationException(method.getName());
                 });
 
@@ -89,7 +89,7 @@ class SystemStatusStorageLivenessTest {
         }), SQLDialect.POSTGRES);
         DeviceRepository devices = (DeviceRepository) Proxy.newProxyInstance(DeviceRepository.class.getClassLoader(),
                 new Class<?>[] {DeviceRepository.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("listAll")) return List.of();
+                    if (method.getName().equals("listRegistered")) return List.of();
                     throw new UnsupportedOperationException(method.getName());
                 });
 

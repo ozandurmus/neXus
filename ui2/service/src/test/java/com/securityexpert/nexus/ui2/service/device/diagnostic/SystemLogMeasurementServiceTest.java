@@ -116,7 +116,7 @@ class SystemLogMeasurementServiceTest {
     @SuppressWarnings("unchecked")
     void summariesAreMaskedForAiviewByTheResponseAdviceAndPassUnchangedOtherwise() {
         var devices = mock(DeviceRepository.class);
-        when(devices.listAll()).thenReturn(List.of(device("fw-1", "gateway", "palo_alto", "edge-lab-01", "lab-cluster-01")));
+        when(devices.listRegistered()).thenReturn(List.of(device("fw-1", "gateway", "palo_alto", "edge-lab-01", "lab-cluster-01")));
         var store = mock(SystemLogMeasurementRepository.class);
         when(store.list(Optional.empty(), Optional.empty(), Optional.empty(), 200)).thenReturn(List.of(new SystemLogMeasurementRepository.Measurement(
                 "m-1", "fw-1", "palo_alto", "pan_system", Instant.parse("2026-10-15T03:12:00Z"),
@@ -155,7 +155,7 @@ class SystemLogMeasurementServiceTest {
     @SuppressWarnings("unchecked")
     void checkPointNumericSummariesKeepLargeNumbersAndAreFilteredByVendorAndSource() {
         var devices = mock(DeviceRepository.class);
-        when(devices.listAll()).thenReturn(List.of(device("gw-1", "gateway", "check_point", "edge-lab-02", null)));
+        when(devices.listRegistered()).thenReturn(List.of(device("gw-1", "gateway", "check_point", "edge-lab-02", null)));
         var store = mock(SystemLogMeasurementRepository.class);
         when(store.list(Optional.empty(), Optional.of("check_point"), Optional.of("cp_syslog_measure_stat"), 50)).thenReturn(List.of(
                 new SystemLogMeasurementRepository.Measurement("m-2", "gw-1", "check_point", "cp_syslog_measure_stat",
@@ -275,7 +275,7 @@ class SystemLogMeasurementServiceTest {
     @SuppressWarnings("unchecked")
     void theLayoutReviewSummaryKeepsItsClassesAndNumbersThroughTheAiviewMasking() {
         var devices = mock(DeviceRepository.class);
-        when(devices.listAll()).thenReturn(List.of(device("gw-1", "gateway", "check_point", "edge-lab-02", null)));
+        when(devices.listRegistered()).thenReturn(List.of(device("gw-1", "gateway", "check_point", "edge-lab-02", null)));
         var store = mock(SystemLogMeasurementRepository.class);
         when(store.list(Optional.of("gw-1"), Optional.of("check_point"), Optional.of(CpSpikeLayoutReview.SOURCE), 10)).thenReturn(List.of(
                 new SystemLogMeasurementRepository.Measurement("m-3", "gw-1", "check_point", CpSpikeLayoutReview.SOURCE,

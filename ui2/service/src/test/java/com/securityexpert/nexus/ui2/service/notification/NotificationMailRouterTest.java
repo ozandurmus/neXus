@@ -61,6 +61,10 @@ class NotificationMailRouterTest {
                         new String[] { "c:device-a:CTRL-1", "PASS" }, new String[] { "h:device-a", "reachable" });
             } else if (sql.contains("from ssh_host_key_observation o")) {
                 result = rows(create, new String[] { "empty" });
+            } else if (sql.contains("from generic_device_connection c")) {
+                result = rows(create, new String[] { "target_device_id", "connection_state", "last_result", "state_changed_at",
+                                "observed_hostname", "device_name", "announced" },
+                        new String[] { "dev-7", "NOT_REACHABLE", "TIMEOUT", AT, "SW-TANGO-04", "SW-TANGO-04", null });
             } else if (sql.contains("from audit_log")) {
                 result = rows(create, new String[] { "audit_id", "action_id", "row_pk", "occurred_at" },
                         sql.contains("local_login_failure") ? new String[] { "12", "local_login_failure", "synthetic-actor", AT }
@@ -178,7 +182,7 @@ class NotificationMailRouterTest {
                 "the watermark is the newest alert row's detected_at");
         assertEquals(0, batch.audit());
         assertTrue(NotificationMailRouter.subject("backup_size_anomaly", 3).contains("Backup size deviations"));
-        assertEquals("log_finding_critical", NotificationRoute.TYPES.getLast());
+        assertTrue(NotificationRoute.TYPES.contains("log_finding_critical"));
         assertEquals("Critical log findings", NotificationRoute.TITLES.get("log_finding_critical"));
     }
 

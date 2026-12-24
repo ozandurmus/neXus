@@ -381,7 +381,7 @@ public class SystemStatusService {
     Map<String, Object> storage(Path rootPath, Long configuredQuotaBytes) {
         // Names as the device list serves them (observed hostname, else the discovery name) -- F21, 2026-09-23.
         Map<String, com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord> summaries = new HashMap<>();
-        deviceRepository.listAll().forEach(d -> summaries.put(d.deviceId(), d));
+        deviceRepository.listRegistered().forEach(d -> summaries.put(d.deviceId(), d));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("read_at", Instant.now().toString());
         long[] manifestStoredBytes = {0L};

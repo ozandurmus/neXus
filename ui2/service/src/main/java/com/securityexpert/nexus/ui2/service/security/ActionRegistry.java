@@ -38,6 +38,11 @@ public final class ActionRegistry {
      * {@link #COMPLIANCE_EVALUATE} and {@link #ESTATE_SHELL_READ}.
      */
     public static final String DEVICE_READ = "device_read";
+    /**
+     * Generic Devices (PO record 2026-12-24): ask for one connection check now (TCP and TLS or the SSH identification line;
+     * no login, no command). Operators and above; not the replay viewer. The list itself is {@link #DEVICE_READ}.
+     */
+    public static final String GENERIC_DEVICE_CHECK = "generic_device_check";
     /** Section 4.4 row 1: the six compliance GET routes (stored evaluation results, read-only). */
     public static final String COMPLIANCE_READ = "compliance_read";
     /** Section 4.4 row 1: {@code POST /compliance/evaluate}, a re-evaluation of stored evidence (no device contact). */
@@ -618,6 +623,8 @@ public final class ActionRegistry {
         // Module structure step 2 (contract section 4.4 row 1, Option N2): the open device_read is split into explicit
         // role-mapped actions; operation_admin and operator read inventory and compliance without any write.
         register(explicit(DEVICE_READ, INVENTORY_READ_ROLES));
+        register(new ActionDescriptor(GENERIC_DEVICE_CHECK, true, Optional.of(RoleToken.OPERATOR),
+                java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)));
         register(explicit(COMPLIANCE_READ, INVENTORY_READ_ROLES));
         register(explicit(COMPLIANCE_EVALUATE, roles(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.REPLAY_VIEWER)));
         register(explicit(ESTATE_SHELL_READ, ALL_ROLES));

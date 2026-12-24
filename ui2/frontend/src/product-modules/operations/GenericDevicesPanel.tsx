@@ -1,0 +1,120 @@
+import { useState } from "react";
+import Stack from "@mui/material/Stack";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableHead from "@mui/material/TableHead";
+import TableRow from "@mui/material/TableRow";
+import Typography from "@mui/material/Typography";
+
+import {
+  listGenericDevices, requestGenericDeviceCheck, type GenericConnectionResult, type GenericDeviceRow, type GenericDevicesAnswer,
+} from "../../auth/adminApi";
+import { describeApiError } from "../../ui-kit/apiErrorText";
+import { PLANE_OPERATIONS } from "../../ui-kit/gateContext";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { vendorLabel } from "../../ui-kit/presenters";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { relativeAge } from "../../ui-kit/time";
+import type { Tone } from "../../ui-kit/tone";
+import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
+import { m3 } from "../../theme/m3Theme";
+
+const RESULT_WORDS: Readonly<Record<GenericConnectionResult, string>> = {
+  REACHABLE: "reachable",
+  NO_ROUTE_OR_REFUSED: "no route or connection refused",
+  NO_TLS_ANSWER: "connection accepted but no TLS answer",
+  CERTIFICATE_CHANGED: "certificate changed",
+  NO_SSH_BANNER: "no SSH banner",
+  TIMEOUT: "timeout",
+};
+
+/** The connection word of a row. UNKNOWN is never shown as reachable, and neither is a failure that is not yet confirmed. */
+export function connectionWord(d: GenericDeviceRow): { readonly tone: Tone; readonly word: string } {
+  if (d.disabled) return { tone: "neutral", word: "disabled, not checked" };
+  if (d.connection_state === "NOT_REACHABLE") return { tone: "bad", word: "not reachable" };
+  if (d.connection_state !== "REACHABLE") return { tone: "unknown", word: "UNKNOWN" };
+  return d.last_check_result === "REACHABLE" ? { tone: "ok", word: "reachable" } : { tone: "warn", word: "last check failed" };
+}
+
+function lastCheckWords(d: GenericDeviceRow): string {
+  if (!d.last_check_result || !d.last_checked_at) return "never checked";
+  return `${RESULT_WORDS[d.last_check_result] ?? "UNKNOWN"} · ${relativeAge(d.last_checked_at)}`;
+}
+
+/**
+ * Operations > Device health > Generic Devices (PO 2026-12-24): switches, ACI, NetScaler and F5, kept out of Inventory, with
+ * whether Overwatch can reach each one. The check opens a connection and closes it: no login and no command. "Check now" only
+ * queues a check for the worker.
+ */
+export function GenericDevicesPanel() {
+  const { data, error, rawError, refresh } = useFetchOnMount<GenericDevicesAnswer>(listGenericDevices, describeApiError);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const check = async (deviceId: string) => {
+    try {
+      const answer = await requestGenericDeviceCheck(deviceId);
+      setNotice(answer.outcome === "ALREADY_REQUESTED"
+        ? "A check of this device is already waiting. Refresh in a moment."
+        : "Check requested. Refresh in a moment to see the result.");
+      refresh();
+    } catch (err) {
+      setNotice(`The check was not requested: ${describeApiError(err)}`);
+    }
+  };
+
+  if (rawError && isRestricted(rawError)) return <RestrictedPanel area="Generic Devices" />;
+  if (error && !data) {
+    return <StatePanel variant="error" title="Generic Devices could not be read" body={error}
+      action={<M3Button emphasis="outlined" onClick={refresh}>Retry</M3Button>} />;
+  }
+  if (!data) return <Typography role="status" sx={{ p: 2 }}>Loading Generic Devices…</Typography>;
+  const devices = data.devices ?? [];
+  return (
+    <Stack spacing={1.5} data-testid="generic-devices-panel">
+      <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+        {`Switches, ACI, NetScaler and F5. Each enabled device gets one connection check every ${data.check_interval_minutes} minutes: a connection is opened and closed, with no login and no command. Two failed checks in a row turn a device to "not reachable".`}
+      </Typography>
+      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Typography variant="body2" data-testid="generic-count">{`${data.total} generic device${data.total === 1 ? "" : "s"}`}</Typography>
+        <M3Button emphasis="outlined" onClick={refresh}>Refresh</M3Button>
+      </Stack>
+      {notice && <Typography role="status" variant="body2">{notice}</Typography>}
+      {devices.length === 0 ? (
+        <StatePanel variant="empty" title="No generic device" body="No switch, ACI, NetScaler or F5 device is registered." />
+      ) : (
+        <Table size="small" aria-label="Generic devices">
+          <TableHead>
+            <TableRow>
+              <TableCell>Name</TableCell>
+              <TableCell>Vendor</TableCell>
+              <TableCell>Connection</TableCell>
+              <TableCell>Last connection check</TableCell>
+              <TableCell>Last successful read</TableCell>
+              <TableCell>Action</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {devices.map((d) => {
+              const state = connectionWord(d);
+              const name = d.name ?? "UNKNOWN name";
+              return (
+                <TableRow key={d.device_id} data-testid={`generic-row-${d.device_id}`}>
+                  <TableCell>{name}</TableCell>
+                  <TableCell>{vendorLabel(d.vendor)}</TableCell>
+                  <TableCell><StatusChip tone={state.tone} dense label={state.word} /></TableCell>
+                  <TableCell>{d.check_requested ? `${lastCheckWords(d)} (check requested)` : lastCheckWords(d)}</TableCell>
+                  <TableCell>{d.last_successful_read_at ? relativeAge(d.last_successful_read_at) : "never read"}</TableCell>
+                  <TableCell>
+                    <M3Button emphasis="text" plane={PLANE_OPERATIONS} disabled={d.disabled || d.check_requested}
+                      onClick={() => void check(d.device_id)}>Check now</M3Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+    </Stack>
+  );
+}

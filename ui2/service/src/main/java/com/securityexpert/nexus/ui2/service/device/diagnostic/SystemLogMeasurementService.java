@@ -125,7 +125,7 @@ public final class SystemLogMeasurementService {
     public List<Map<String, Object>> list(Optional<String> deviceId, Optional<String> vendor, Optional<String> source,
             int limit) {
         Map<String, DeviceSummaryRecord> byId = new java.util.HashMap<>();
-        devices.listAll().forEach(d -> byId.put(d.deviceId(), d));
+        devices.listRegistered().forEach(d -> byId.put(d.deviceId(), d));
         return measurements.list(deviceId.filter(id -> !id.isBlank()), vendor.filter(v -> !v.isBlank()),
                 source.filter(v -> !v.isBlank()), limit).stream().map(m -> {
             Map<String, Object> row = new LinkedHashMap<>();

@@ -130,6 +130,8 @@ server session and deletes the file.
 | `device-configuration <deviceId>` | Devices > device > Configuration, the structured view (`GET /devices/{deviceId}/configuration`, action `device_read`); printed unchanged. The raw stored configuration text (`/configuration/text`, a separate action) is not a verb: it stays reachable only through `api` |
 | `targets` | The narrow target list other screens use (`GET /api/v2/targets/summary`, action `target_summary_read`: every role but `policy_engineer`); printed unchanged |
 | `project-plan` | Administration > Project plan (`GET /project-plan`, action `project_plan_read`: aiview, `replay_viewer`, only); printed unchanged |
+| `generic-devices` | Operations > Device health > Generic Devices (`GET /api/v2/generic-devices`, action `device_read`; switches, ACI, NetScaler and F5 with their connection state, masked for an aiview session, printed unchanged) |
+| `generic-device-check <deviceId>` | The "Check now" button of that list (`POST /api/v2/generic-device-checks/{deviceId}`, action `generic_device_check`: operator, operation_admin, security_admin; the worker does the connection check, with no login and no command) |
 | `job-window` | Job window (`GET /api/v2/job-window`); the server's body, the CLI never computes whether a window is open |
 | `ssh-trust [deviceId]` | Administration > SSH trust: `GET /api/v2/ssh-trust[?device_id=]`, the mode and the host-key observations, printed as the server sends them |
 | `ssh-trust-mode <warn\|strict> --yes` | SSH trust: set the mode (`PUT /api/v2/ssh-trust/mode`, `security_admin`; an unknown word is a usage error before any call) |

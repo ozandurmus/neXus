@@ -162,6 +162,41 @@ export function listDevices(): Promise<{ devices: DeviceSummary[] }> {
 }
 
 /**
+ * The whole registry, Generic Devices (switches, ACI, NetScaler, F5) included: for the Administration registry only.
+ * `listDevices` is the Inventory list and leaves them out. Not cached.
+ */
+export function listRegisteredDevices(): Promise<{ devices: DeviceSummary[] }> {
+  return call("/devices?include=generic", "GET");
+}
+
+export type GenericConnectionResult =
+  "REACHABLE" | "NO_ROUTE_OR_REFUSED" | "NO_TLS_ANSWER" | "CERTIFICATE_CHANGED" | "NO_SSH_BANNER" | "TIMEOUT";
+
+/** One Generic Device with its connection state; `connection_state` is UNKNOWN until checks have said something. */
+export interface GenericDeviceRow {
+  readonly device_id: string;
+  readonly name: string | null;
+  readonly vendor: string;
+  readonly disabled: boolean;
+  readonly connection_state: "UNKNOWN" | "REACHABLE" | "NOT_REACHABLE";
+  readonly last_check_result: GenericConnectionResult | null;
+  readonly last_checked_at: string | null;
+  readonly state_changed_at: string | null;
+  readonly check_requested: boolean;
+  readonly last_successful_read_at: string | null;
+}
+
+export interface GenericDevicesAnswer {
+  readonly devices: GenericDeviceRow[];
+  readonly total: number;
+  readonly check_interval_minutes: number;
+}
+
+export function listGenericDevices(): Promise<GenericDevicesAnswer> {
+  return call("/api/v2/generic-devices", "GET");
+}
+
+/**
  * Inventory read model (NXS-LOCAL-0160): the READ CONTRACT shared with
  * NXS-LOCAL-0159's persistence layer. `collected_at` is `null` until a
  * device's first inventory run lands -- never a placeholder timestamp.

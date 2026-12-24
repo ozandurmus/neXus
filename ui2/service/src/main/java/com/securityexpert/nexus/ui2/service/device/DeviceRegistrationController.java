@@ -393,8 +393,14 @@ public final class DeviceRegistrationController {
         return ResponseEntity.ok(body);
     }
 
-    @GetMapping("/devices")
     public ResponseEntity<Map<String, Object>> listDevices() {
+        return listDevices(null);
+    }
+
+    /** {@code include=generic} adds the Generic Devices: the registry view, where they are still managed. */
+    @GetMapping("/devices")
+    public ResponseEntity<Map<String, Object>> listDevices(
+            @org.springframework.web.bind.annotation.RequestParam(name = "include", required = false) String include) {
         Map<String, DevicePlatformFacts> platformFacts = platformFactsRepository.findAll();
         Map<String, com.securityexpert.nexus.ui2.persistence.device.DevicePolicyInstall> policies = policyInstallRepository.findAll();
         Map<String, com.securityexpert.nexus.ui2.persistence.device.DeviceIdentityCheck> identityChecks = identityCheckRepository.findAll();
@@ -403,7 +409,8 @@ public final class DeviceRegistrationController {
         Map<String, java.time.Instant> inventoryAt = overviewService == null ? Map.of() : overviewService.latestInventoryAll();
         Map<String, com.securityexpert.nexus.ui2.persistence.device.DeviceOnboarding> openFlows = new java.util.HashMap<>();
         onboardingRepository.findOpen().forEach(flow -> openFlows.put(flow.deviceId(), flow));
-        List<Map<String, Object>> devices = deviceQueryService.listDevices().stream()
+        List<Map<String, Object>> devices = ("generic".equals(include)
+                ? deviceQueryService.listRegisteredDevices() : deviceQueryService.listDevices()).stream()
                 .map(summary -> {
                     Map<String, Object> body = toSummaryBody(summary,
                             Optional.ofNullable(platformFacts.get(summary.deviceId())).flatMap(DevicePlatformFacts::platformFamily));
