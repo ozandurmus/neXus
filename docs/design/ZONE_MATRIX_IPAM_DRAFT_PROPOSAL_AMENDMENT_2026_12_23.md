@@ -5,6 +5,15 @@
 DRAFT - 2026-12-23. Not implementation authority. Nothing of this text is built. It becomes binding only when the Product
 Owner approves it and `ZONE_MATRIX_CONTRACT.md` (FROZEN) records it as an amendment.
 
+**Note 2026-12-24 (a later task).** The Product Owner's night task of 2026-12-23 asked for the proposal again and said to
+leave out any step the frozen contract forbids. The engineering session of that task read the contract as not forbidding
+it: nothing is written until a person with `zone_matrix_edit` adds a proposed zone to the draft through the ordinary zone
+route, and four-eyes publishing is unchanged. The "Zones tab: Propose zones from IPAM" action was built on that reading.
+The reading differs from the one below, and the difference is for the Product Owner to resolve; if the reading below
+holds, the action is removed. The action also differs from the proposed text: it takes the IPAM zone value (a person's
+value wins, P.1), it only creates zones that do not exist and never adds blocks to an existing one (P.3), and it compares
+with the active version when there is no draft (P.2). This note amends no contract.
+
 ## Why an amendment is needed
 
 The task of 2026-12-23 (point 4) asked for a Zone Matrix draft proposal from approved IPAM networks, unless the frozen

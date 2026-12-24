@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.zonematrix;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository.Version;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
@@ -224,6 +225,22 @@ public final class ZoneMatrixService {
         out.put("family", parsed.family().name());
         out.put("zone_id", zoneId);
         out.put("zone_name", zoneId == null ? "UNASSIGNED" : content.zone(zoneId).map(ZoneMatrixContent.Zone::name).orElse(null));
+        return out;
+    }
+
+    /**
+     * The preview of the zones proposed from the stored IPAM networks (PO 2026-12-23); nothing is written to a draft. The
+     * unmasked answer shows blocks, so it is on record first (BLOCKS_VIEW, section 3.4) and is compared with what a first
+     * edit would start from: the draft, else the active version. The masked persona gets counts and no comparison.
+     */
+    public Map<String, Object> ipamProposal(String actor, boolean masked, List<IpamNetworkRepository.Network> networks) {
+        Optional<Version> base = masked ? Optional.empty() : repository.draft().or(repository::active);
+        if (!masked) record(actor, "BLOCKS_VIEW", base.map(Version::versionId).orElse(null));
+        List<ZoneMatrixIpamProposal.Existing> definition = base.map(v -> content(v).zones().stream()
+                .map(z -> new ZoneMatrixIpamProposal.Existing(z.name(), z.blocks())).toList()).orElse(List.of());
+        Map<String, Object> out = ZoneMatrixIpamProposal.answer(networks, definition, masked);
+        out.put("compared_with", base.map(Version::state).orElse(null));
+        out.put("draft_revision", base.filter(v -> v.state().equals("DRAFT")).map(Version::revision).orElse(null));
         return out;
     }
 

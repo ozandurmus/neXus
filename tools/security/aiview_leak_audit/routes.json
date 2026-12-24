@@ -215,6 +215,7 @@
   "/api/v2/topology",
   "/api/v2/topology/overrides",
   "/api/v2/zone-matrix/draft",
+  "/api/v2/zone-matrix/ipam-proposal",
   "/api/v2/zone-matrix/policies",
   "/api/v2/zone-matrix/settings",
   "/api/v2/zone-matrix/summary",
