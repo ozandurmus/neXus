@@ -74,7 +74,7 @@ public final class IpamCsv {
         }
     }
 
-    private static final class Refused extends RuntimeException {
+    static final class Refused extends RuntimeException {
         Refused(String reason) {
             super(reason, null, false, false);
         }
@@ -212,7 +212,7 @@ public final class IpamCsv {
     }
 
     /** {@code address/prefix}; an address with host bits set is refused, never silently corrected. */
-    private static String block(String address, String netmask) {
+    static String block(String address, String netmask) {
         long value = ipv4(address, "ADDRESS");
         int prefix = prefix(netmask);
         long mask = prefix == 0 ? 0 : (0xFFFF_FFFFL << (32 - prefix)) & 0xFFFF_FFFFL;
@@ -222,7 +222,7 @@ public final class IpamCsv {
         return (value >>> 24) + "." + ((value >>> 16) & 255) + "." + ((value >>> 8) & 255) + "." + (value & 255) + "/" + prefix;
     }
 
-    private static int prefix(String netmask) {
+    static int prefix(String netmask) {
         if (netmask.indexOf('.') < 0) {
             if (OCTET.matcher(netmask).matches() && Integer.parseInt(netmask) <= 32) {
                 return Integer.parseInt(netmask);
@@ -237,7 +237,7 @@ public final class IpamCsv {
         return prefix;
     }
 
-    private static long ipv4(String text, String reason) {
+    static long ipv4(String text, String reason) {
         String[] octets = text.split("\\.", -1);
         if (octets.length != 4) {
             throw new Refused(reason);

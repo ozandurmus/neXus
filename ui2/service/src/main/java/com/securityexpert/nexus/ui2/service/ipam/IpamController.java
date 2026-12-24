@@ -31,6 +31,9 @@ import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
  * with no block, VLAN or description), every write, the CSV import included, is {@code label_write},
  * {@code role:security_admin}, never aiview. The import takes the exported CSV as the request body ({@code text/csv}) and
  * is bounded by size and rows; nothing in the file is ever evaluated.
+ *
+ * <p>The data center network table and its VRF to firewall policy mapping (PO 2026-12-24) follow the same rights, upload
+ * steps and masking; policy names are answered only to a caller who may read policies.</p>
  */
 @RestController
 public final class IpamController {
@@ -46,12 +49,17 @@ public final class IpamController {
     public record MappingRequest(List<IpamNetworkService.MappingInput> entries) {
     }
 
+    public record VrfMappingRequest(List<DcNetworkService.VrfInput> entries) {
+    }
+
     private final IpamNetworkService service;
+    private final DcNetworkService dcNetworks;
     private final ActionRegistry actions;
     private final RbacEvaluator rbac;
 
-    public IpamController(IpamNetworkService service, ActionRegistry actions, RbacEvaluator rbac) {
+    public IpamController(IpamNetworkService service, DcNetworkService dcNetworks, ActionRegistry actions, RbacEvaluator rbac) {
         this.service = service;
+        this.dcNetworks = dcNetworks;
         this.actions = actions;
         this.rbac = rbac;
     }
@@ -98,6 +106,46 @@ public final class IpamController {
     @PutMapping("/api/v2/ipam/label-mapping")
     public ResponseEntity<LabelResponse> saveMapping(@RequestBody MappingRequest body, HttpServletRequest request) {
         return write(request, actor -> service.saveMapping(actor, body.entries()));
+    }
+
+    // ------------------------------------------------------------------------------------------ data center networks
+
+    /** The dry run of the data center network table: counts, unreadable rows and unmapped VRFs; nothing written. */
+    @PostMapping(path = "/api/v2/ipam/dc-networks/preview", consumes = CSV)
+    public ResponseEntity<LabelResponse> previewDcNetworks(HttpServletRequest request) {
+        return write(request, actor -> dcNetworks.preview(body(request)));
+    }
+
+    /** Replaces the table with the file of a dry run. */
+    @PostMapping(path = "/api/v2/ipam/dc-networks/commit", consumes = CSV)
+    public ResponseEntity<LabelResponse> commitDcNetworks(@RequestParam("sha256") String sha256, HttpServletRequest request) {
+        return write(request, actor -> dcNetworks.commit(actor, body(request), sha256));
+    }
+
+    @GetMapping("/api/v2/ipam/dc-networks")
+    public ResponseEntity<LabelResponse> dcNetworks(@RequestParam Map<String, String> query, HttpServletRequest request) {
+        boolean masked = masked(request);
+        return answer(200, dcNetworks.list(number(query.get("page"), 0), number(query.get("size"), 100),
+                may(request, ActionRegistry.LABEL_WRITE), masked), masked);
+    }
+
+    @GetMapping("/api/v2/ipam/dc-networks/lookup")
+    public ResponseEntity<LabelResponse> lookupDcNetwork(@RequestParam("address") String address, HttpServletRequest request) {
+        boolean masked = masked(request);
+        return guarded(() -> answer(200, dcNetworks.lookupAnswer(address, may(request, ActionRegistry.POLICY_READ), masked), masked),
+                masked);
+    }
+
+    @GetMapping("/api/v2/ipam/vrf-mapping")
+    public ResponseEntity<LabelResponse> vrfMapping(HttpServletRequest request) {
+        boolean masked = masked(request);
+        return answer(200, dcNetworks.mapping(may(request, ActionRegistry.LABEL_WRITE), may(request, ActionRegistry.POLICY_READ),
+                masked), masked);
+    }
+
+    @PutMapping("/api/v2/ipam/vrf-mapping")
+    public ResponseEntity<LabelResponse> saveVrfMapping(@RequestBody VrfMappingRequest body, HttpServletRequest request) {
+        return write(request, actor -> dcNetworks.saveMapping(actor, body.entries()));
     }
 
     /** At most one byte over the limit is read; the service refuses the longer file. */
