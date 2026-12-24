@@ -1,4 +1,4 @@
-# route authorization decision table, module compliance; kinds=19 routes=13 rows=247
+# route authorization decision table, module compliance
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}

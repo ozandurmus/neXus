@@ -35,7 +35,7 @@
 #                   platform-shared's "/" takes every route no other module claims.
 #   route_class     the module's part of the route-to-action map (service.security.routes), merged by ModuleRoutes.
 #   route_golden    the module's rows of the route authorization decision table; the whole table
-#                   (route-authorization-decision-table.golden.txt) stays the concatenation of these files.
+#                   (route-authorization-decision-table.golden.txt) holds exactly the rows of these files together.
 #   frontend_api    the module's API client; ui2/frontend/src/auth/adminApi.ts re-exports every module file.
 # Checked by ModuleRoutesTest and RouteAuthorizationDecisionTableTest (service) and moduleMap.test.ts (frontend).
 

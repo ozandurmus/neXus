@@ -27,3 +27,9 @@
 # Backlog history files are append-only logs (docs/history/backlog/<id>.md): two lanes appending to the same file
 # must both survive a rebase, not conflict (2026-11-25: most port lanes of the day came from these files).
 docs/history/backlog/*.md merge=union
+
+# Lists that every feature extends (G2795): two branches that add rows at the same place keep both. Row order carries no
+# meaning there; a doubled, missing or extra row fails RouteAuthorizationDecisionTableTest / ModuleRoleGrantDecisionFenceTest.
+# tools/security/aiview_leak_audit/routes.json is not listed on purpose: a union of JSON lines can break the file.
+ui2/architecture-tests/src/test/resources/module-role-grants/table-ownership.tsv merge=union
+ui2/service/src/test/resources/authorization/*.golden.txt merge=union

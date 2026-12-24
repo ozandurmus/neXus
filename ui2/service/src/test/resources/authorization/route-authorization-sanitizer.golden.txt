@@ -1,4 +1,4 @@
-# route authorization decision table, module sanitizer; kinds=19 routes=12 rows=228
+# route authorization decision table, module sanitizer
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | GET /api/v2/sanitize/jobs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /api/v2/sanitize/jobs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
