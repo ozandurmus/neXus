@@ -248,6 +248,46 @@ def test_a_pretest_job_is_never_held_back_by_the_lane_count(monkeypatch, tmp_pat
     assert gate.created == ["pretest"] and gate.counted == 0 and gate.waits == 0
 
 
+@pytest.mark.parametrize("scope,short", [
+    (SCOPE, True),
+    ({"java": "none", "tasks": [], "integration": False, "vitest": False, "governance": True}, True),
+    ({"java": "none", "tasks": [], "integration": True, "vitest": False, "integration_tests": ["com.x.ATest"]}, True),
+    ({"java": "none", "tasks": [], "integration": True, "vitest": False}, False),
+    (dict(SCOPE, vitest=True), False),
+    (dict(SCOPE, java="full", tasks=[]), False),
+    (dict(SCOPE, time_shift={"days": 30, "files": ["tests/a.test.ts"]}), False),
+])
+def test_a_short_run_has_no_full_phase(scope, short):
+    assert remote.short_run(scope) is short
+
+
+@pytest.mark.parametrize("used,short,pretest,free", [
+    (1, False, True, True), (2, False, False, False), (2, True, False, True), (2, True, True, False), (3, True, False, False)])
+def test_a_short_run_takes_one_more_pod_only_while_no_pretest_runs(monkeypatch, used, short, pretest, free):
+    monkeypatch.delenv("NEXUS_TEST_LANE_PODS", raising=False)
+    monkeypatch.setattr(remote, "lane_pods_in_use", lambda: used)
+    monkeypatch.setattr(remote, "pretest_running", lambda: pretest)
+    assert remote.lane_slot_free(short) is free
+
+
+def test_a_pretest_count_that_cannot_be_read_keeps_the_reserve(monkeypatch):
+    monkeypatch.setattr(remote, "kubectl", lambda *a, **k: b"not json")
+    assert remote.pretest_running() is True
+    asked = []
+    monkeypatch.setattr(remote, "kubectl", lambda *a, **k: asked.append(a) or json.dumps(
+        {"items": [job("a", [("Complete", "True")])]}).encode())
+    assert remote.pretest_running() is False
+    assert "nexus-test/origin=pretest" in asked[0][asked[0].index("-l") + 1]
+
+
+def test_a_short_job_starts_beside_two_running_lane_jobs_and_a_full_one_waits(monkeypatch, tmp_path):
+    monkeypatch.setattr(remote, "pretest_running", lambda: False)
+    gate = Gate(monkeypatch, tmp_path, [2])
+    assert remote.create_job(render("lane"), 1000, {"poll": 5}, True) is True and gate.waits == 0
+    gate = Gate(monkeypatch, tmp_path, [2])
+    assert remote.create_job(render("lane"), 20, {"poll": 5}, False) is False
+
+
 def test_the_quota_refusal_still_waits_for_every_origin(monkeypatch, tmp_path):
     for origin in ("lane", "pretest"):
         gate = Gate(monkeypatch, tmp_path, [0], refusals=2)

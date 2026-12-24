@@ -102,6 +102,9 @@ ORIGINS = ("lane", "harness", "pretest")
 ORIGIN_LABEL = "nexus-test/origin"
 PRIORITY_CLASS = {"pretest": "ui2-test-ship"}  # every other origin keeps the template's class (ui2-test)
 LANE_POD_MAX = 2
+# A short run (short_run) may take one pod more while no pretest Job exists, so it does not wait behind two full runs
+# (2026-12-24: three short runs waited 11 to 19 minutes on a host that was 60 % idle).
+SHORT_RUN_EXTRA_PODS = 1
 LANE_GATE_LOCK = Path.home() / ".config" / "nexus" / "test-origin-gate.lock"
 
 
@@ -591,6 +594,28 @@ def count_unfinished(jobs, own=None):
     return count
 
 
+def short_run(scope):
+    """True for a run of minutes: no full Java build, no whole integration suite, no vitest, no time shift."""
+    return scope["java"] != "full" and not scope["vitest"] and TIME_SHIFT_KEY not in scope \
+        and (not scope["integration"] or bool(scope.get(INTEGRATION_TESTS_KEY)))
+
+
+def pretest_running():
+    """Whether a pretest Job is unfinished. Fail closed: when it cannot be read, the pretest keeps its reserve."""
+    try:
+        listed = json.loads(kubectl("get", "jobs", "-l", "app.kubernetes.io/component=test-run,%s=pretest" % ORIGIN_LABEL,
+                                    "-o", "json"))
+        return count_unfinished(listed.get("items", [])) > 0
+    except (RuntimeError, ValueError, subprocess.SubprocessError, OSError):
+        return True
+
+
+def lane_slot_free(short):
+    """Whether one more lane or harness Job may start now."""
+    used, limit = lane_pods_in_use(), lane_pod_max()
+    return used < limit or (short and used < limit + SHORT_RUN_EXTRA_PODS and not pretest_running())
+
+
 def lane_pods_in_use():
     """Unfinished test Jobs of a lane or harness origin. A Job without the origin label (made before class 52) counts as
     a lane's: the selector `!=pretest` matches an absent label too. Fail open: a count that cannot be read is 0, the
@@ -625,16 +650,17 @@ class lane_gate:
         return False
 
 
-def create_job(job, deadline, state):
+def create_job(job, deadline, state, short=False):
     """Create the Job; while the namespace quota refuses it, heartbeat and retry until the deadline. True when created,
     False when the deadline passed first. Any other refusal raises. A lane or harness Job (origin label not `pretest`)
     is also held back while lane_pod_max() such Jobs are unfinished, so the last pods of the quota stay free for the
-    ship pretest (class 52); a pretest Job is never held back by that rule."""
+    ship pretest (class 52); a pretest Job is never held back by that rule. A `short` run may take one pod more while no
+    pretest Job is unfinished (lane_slot_free)."""
     data = json.dumps(job).encode()
     gated = job["metadata"].get("labels", {}).get(ORIGIN_LABEL) != "pretest"
     while True:
         with lane_gate() if gated else contextlib.nullcontext():
-            if not gated or lane_pods_in_use() < lane_pod_max():
+            if not gated or lane_slot_free(short):
                 result = subprocess.run(["kubectl", "-n", NAMESPACE, "create", "-f", "-"], input=data,
                                         capture_output=True, timeout=60)
                 if result.returncode == 0:
@@ -657,7 +683,7 @@ def execute(name, commit, repo, template, files, scope, image, started, deadline
     job = settle_priority(render_job(template, name, image, scope, max(MIN_DEADLINE_S, int(deadline_s) - 30),
                                      state.get("origin", "lane")), template)
     state["job"] = name
-    if not create_job(job, deadline, state):
+    if not create_job(job, deadline, state, short_run(scope)):
         return {"status": "TIMEOUT", "reason": "quota_wait"}
     pod = None
     while True:

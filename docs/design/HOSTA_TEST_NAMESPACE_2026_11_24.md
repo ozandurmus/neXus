@@ -51,7 +51,7 @@ from a failed assertion.
 |---|---|---|
 | Namespace CPU requests | 10.667 cores (8 before class 52) | `10-resource-quota.yaml` |
 | Namespace memory requests | 32 GiB (24 before class 52), under the ~40 GB HOST-A has free | same |
-| Concurrent test pods | 4 (3 before class 52). A fifth Job's pod waits for quota. Lane and harness runs hold at most 2 of them (see the amendment below) | same, `pods: "4"` |
+| Concurrent test pods | 4 (3 before class 52). A fifth Job's pod waits for quota. Lane and harness runs hold at most 2 of them, a short run a third while no pretest runs (see the amendment below) | same, `pods: "4"` |
 | One pod, maximum | 13 CPU burst (runner 8 + database 4), 8 GiB, 10 GiB ephemeral. Four always fit | `20-limit-range.yaml`, `10-resource-quota.yaml` (`limits.cpu` 52) |
 | Runner container | request 1 CPU / 6.75 GiB, limit 8 CPU / 6.75 GiB. The java, integration and vitest phases share it (see "Phases run side by side") | `40-test-run-job.yaml` |
 | PostgreSQL sidecar (integration only) | request 500m / 1 GiB, limit 4 CPU / 1 GiB. Measured 2026-11-25: 681 s at 0.5 core, 321 s at 4 cores (Mac 296 s) | same |
@@ -283,6 +283,12 @@ the namespace quota still bounds the run). A `pretest` Job is never held back by
 therefore always finds at least two free and gets the rest as lane runs finish. `hosta_test_run.py` also plans a lane or
 harness run for those two pods (`shard_quota`), so it does not ask for shards it would have to wait for: a lane run with
 vitest is one Java pod plus the vitest pod, a pretest keeps three Java pods plus the vitest pod.
+
+**Short runs (2026-12-24).** A lane or harness run without a full Java build, the whole integration suite, vitest or a time
+shift (`short_run`) may start as the third such Job while no `pretest` Job is unfinished (`lane_slot_free`). Before that,
+three short runs waited 11 to 19 minutes behind two full ones on a host that was about 60 % idle. A pretest that starts
+during a short run still finds one free pod at once and the rest within minutes; an unreadable pretest count keeps the
+former limit.
 
 **Quota 3 -> 4.** `pods` 4; `requests.cpu` 8 -> 10667m, `limits.cpu` 39 -> 52, `requests.memory` 24 -> 32 Gi, `limits.memory`
 45 -> 60 Gi, ephemeral 30 -> 40 Gi (all x 4/3). The LimitRange pod maximum is unchanged (13 CPU, 15 GiB, 10 GiB), so four of

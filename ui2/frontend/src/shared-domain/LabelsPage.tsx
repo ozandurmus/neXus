@@ -1,6 +1,6 @@
 /**
  * The Labels page (PO decision 2026-12-23): the unlabelled firewalls and policies first, the suggestions from stored names
- * with what led to each, approve / change / reject for many at once, the IPAM networks (their own tab) and the groups and
+ * and (on request) from the connected IPAM networks with what led to each, approve / change / reject for many at once, the IPAM networks (their own tab) and the groups and
  * labels themselves. A security_admin
  * edits (the server says so as `canManage`); everyone else reads. A label is an operator's classification, not evidence.
  */
@@ -24,14 +24,15 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import {
   createLabel, createLabelGroup, decideLabels, getLabelCatalog, getLabelTargets, renameLabelGroup, reorderLabelGroups,
-  reorderLabels, restoreLabel, restoreLabelGroup, retireLabel, retireLabelGroup, suggestLabels, updateLabel,
-  type CatalogGroup, type CatalogLabel, type LabelCatalog, type LabelDecision, type LabelTargetRow, type LabelTargets,
-  type TargetLabel,
+  reorderLabels, restoreLabel, restoreLabelGroup, retireLabel, retireLabelGroup, suggestLabels, suggestLabelsFromNetworks,
+  updateLabel, type CatalogGroup, type CatalogLabel, type LabelCatalog, type LabelDecision, type LabelTargetRow,
+  type LabelTargets, type NetworkCounts, type NetworkReason, type TargetLabel,
 } from "../modules/platform-shared/labelsApi";
 import { describeApiError } from "../ui-kit/apiErrorText";
 import { urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/locationStore";
 import { M3Tabs } from "../ui-kit/M3Widgets";
 import { SelectField } from "../ui-kit/SelectField";
+import { relativeAge } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 import { NetworksSection } from "./NetworksSection";
 
@@ -49,9 +50,48 @@ const REASON_WORDS: Record<string, string> = {
   INSTALLED_FIREWALL: "label of a firewall it is installed on",
 };
 
+const nameReason = (reason: string | null, matchedPart?: string | null): string => {
+  const words = REASON_WORDS[reason ?? ""] ?? "name";
+  return matchedPart ? `from ${words} “${matchedPart}”` : `from ${words}`;
+};
+
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+function networkReason(network: NetworkReason): string {
+  const values = network.values.map((v) => `${v.attribute.toLowerCase()} ${v.value}`).join(", ");
+  const where = network.virtualSystems ? ` in ${counted(network.virtualSystems, "virtual system")}` : "";
+  const old = network.stale ? ", older than 24 h" : "";
+  return `${counted(network.interfaces, "connected interface")}${where} (${values}), inventory ${relativeAge(network.collectedAt)}${old}`;
+}
+
+/** Everything that says why: the name, the connected networks, or both. */
 export function suggestionReason(label: TargetLabel): string {
-  const words = REASON_WORDS[label.reason ?? ""] ?? "name";
-  return label.matchedPart ? `from ${words} “${label.matchedPart}”` : `from ${words}`;
+  if (label.source !== "NETWORK_SUGGESTION") {
+    const name = nameReason(label.reason, label.matchedPart);
+    return label.network ? `${name} · also from ${networkReason(label.network)}` : name;
+  }
+  const network = label.network ? `from ${networkReason(label.network)}`
+    : "from connected networks earlier; the latest inventory no longer shows it";
+  return label.alsoFromName ? `${network} · also ${nameReason(label.alsoFromName.reason, label.alsoFromName.matchedPart)}` : network;
+}
+
+/** Why a firewall may lack a network suggestion. Nothing when its inventory is fresh. */
+function inventoryNote(row: LabelTargetRow): string {
+  const inventory = row.networkInventory;
+  if (!inventory || inventory.state === "FRESH") return "";
+  if (inventory.state === "MISSING") return "Networks: no inventory with interface addresses, so no network suggestion.";
+  if (inventory.state === "STALE") {
+    return `Networks: inventory ${relativeAge(inventory.collectedAt)}, older than 24 h, so no new network suggestion.`;
+  }
+  return "Networks: not every cluster member has inventory under 24 h old, so no network suggestion is withdrawn.";
+}
+
+function networkRunText(added: number, withdrawn: number, c: NetworkCounts): string {
+  return `${added} added, ${withdrawn} withdrawn. Firewalls by inventory: ${c.devicesFresh} under 24 h, ${c.devicesStale} older, `
+    + `${c.devicesMissing} without. ${c.addresses} interface addresses read from the fresh ones: `
+    + `${c.suggesting} gave a label, ${c.noNetwork} matched no network, ${c.noValue} matched a network whose values give no label, `
+    + `${c.linkNetwork} link-only network, ${c.management} management, ${c.sync} cluster sync, ${c.loopback} loopback, `
+    + `${c.linkLocal} link-local, ${c.viewsDisagree} where network views disagree. Routes are not used.`;
 }
 
 const failureText = (err: unknown): string => {
@@ -164,6 +204,7 @@ function TargetsSection({ kind, readable, rows, catalog, busy, run }: {
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [chosenLabel, setChosenLabel] = useState("");
+  const [networkRun, setNetworkRun] = useState("");
   const noun = kind === "DEVICE" ? "firewalls" : "policies";
   if (!readable) return <Alert severity="info">Your role cannot read {noun}, so their labels are not listed here.</Alert>;
 
@@ -189,6 +230,13 @@ function TargetsSection({ kind, readable, rows, catalog, busy, run }: {
     ? selected.filter((row) => !approvedOf(row).some((l) => l.labelId === chosenLabel)).map((row) => one(row, chosenLabel, "APPROVE")) : [];
   const removable = chosenLabel
     ? selected.filter((row) => row.labels.some((l) => l.labelId === chosenLabel)).map((row) => one(row, chosenLabel, "REJECT")) : [];
+  const fromNetworks = () => {
+    setNetworkRun("");
+    void run(async () => {
+      const result = await suggestLabelsFromNetworks();
+      setNetworkRun(networkRunText(result.added, result.withdrawn, result.networkEvidence));
+    });
+  };
   const toggle = (id: string) => setPicked((current) => {
     const next = new Set(current);
     if (!next.delete(id)) next.add(id);
@@ -225,8 +273,10 @@ function TargetsSection({ kind, readable, rows, catalog, busy, run }: {
           ]} />
           <Button size="small" variant="outlined" disabled={busy || !addable.length} onClick={() => void decide(addable)}>Add label · {addable.length}</Button>
           <Button size="small" variant="outlined" disabled={busy || !removable.length} onClick={() => void decide(removable)}>Remove label · {removable.length}</Button>
+          {kind === "DEVICE" && <Button size="small" variant="outlined" disabled={busy} onClick={fromNetworks}>Suggest from networks</Button>}
         </Box>
       )}
+      {networkRun && <Typography variant="caption" role="status" data-testid="label-network-run">{networkRun}</Typography>}
       <Box sx={{ overflowX: "auto" }}>
         <Table size="small" aria-label={kind === "DEVICE" ? "Firewalls and their labels" : "Policies and their labels"}>
           <TableHead>
@@ -274,6 +324,7 @@ function TargetsSection({ kind, readable, rows, catalog, busy, run }: {
                       <Box key={l.labelId} data-testid="label-suggestion" sx={{ display: "flex", gap: 0.5, flexWrap: "wrap", alignItems: "center" }}>
                         <Chip size="small" variant="outlined" label={`${nameOf(l.labelId)} suggested`} sx={{ borderStyle: "dashed" }} />
                         <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{suggestionReason(l)}</Typography>
+                        {l.conflict && <Chip size="small" color="warning" variant="outlined" label="Conflict" />}
                         {manage && (
                           <>
                             <IconButton size="small" disabled={busy} aria-label={`Approve ${nameOf(l.labelId)} for ${nameText(row)}`}
@@ -284,6 +335,14 @@ function TargetsSection({ kind, readable, rows, catalog, busy, run }: {
                         )}
                       </Box>
                     ))}
+                    {!!row.conflicts?.length && (
+                      <Typography variant="caption" sx={{ color: m3.warningInk }}>
+                        Name and network suggestions disagree in {row.conflicts.join(", ")}. Both are shown; neither is chosen.
+                      </Typography>
+                    )}
+                    {inventoryNote(row) && (
+                      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{inventoryNote(row)}</Typography>
+                    )}
                     {row.ambiguous && (
                       <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
                         Ambiguous name{row.ambiguousParts?.length ? ` (“${row.ambiguousParts.join("”, “")}”)` : ""}: no suggestion from it.
