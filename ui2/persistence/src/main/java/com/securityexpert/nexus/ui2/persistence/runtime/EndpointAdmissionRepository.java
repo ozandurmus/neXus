@@ -147,9 +147,9 @@ public final class EndpointAdmissionRepository {
 
     /**
      * Resume grace after a defer (V263): thirty minutes past the later of the admitted window's end and now, never more
-     * than two hours past the admitted window's end (PO 2026-11-23: a scheduled backup admitted 02:00-02:59 can never
-     * be claimed after 05:00, and a polling job never reaches the next six-hour slot). The claim statement keeps the
-     * admitted window end only for a claim made through an active grace, so a later in-window claim starts afresh. A job claimed without a window (an administrator's bypass job,
+     * than two hours past the admitted window's end (PO 2026-11-23: a scheduled backup admitted in the backup window
+     * [02:00, 04:00) can never be claimed after 06:00, and a polling job never reaches the next six-hour slot). The
+     * claim statement keeps the admitted window end only for a claim made through an active grace, so a later in-window claim starts afresh. A job claimed without a window (an administrator's bypass job,
      * claimable at any time anyway) has no admitted window end and gets no grace value.
      */
     static final String RESUME_ELIGIBLE_UNTIL_SQL = "case when admitted_window_end is null then null "

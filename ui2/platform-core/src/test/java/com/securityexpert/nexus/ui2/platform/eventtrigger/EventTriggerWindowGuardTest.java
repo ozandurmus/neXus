@@ -46,16 +46,18 @@ class EventTriggerWindowGuardTest {
         var resAtStart = guard.evaluate(atStart, false, false, true);
         assertEquals(GuardDecision.DEFERRED_BACKUP_WINDOW, resAtStart.decision());
         assertTrue(resAtStart.keepDirty());
-        assertEquals(istanbul(3, 0, 0), resAtStart.earliestReleaseAt());
+        assertEquals(istanbul(4, 0, 0), resAtStart.earliestReleaseAt());
 
-        Instant lastSecond = istanbul(2, 59, 59);
+        assertTrue(EventTriggerWindowGuard.isInBackupBlackout(istanbul(3, 0, 0)), "scheduled backups still start at 03:00");
+
+        Instant lastSecond = istanbul(3, 59, 59);
         assertTrue(EventTriggerWindowGuard.isInBackupBlackout(lastSecond));
         var resLastSec = guard.evaluate(lastSecond, false, false, true);
         assertEquals(GuardDecision.DEFERRED_BACKUP_WINDOW, resLastSec.decision());
         assertTrue(resLastSec.keepDirty());
-        assertEquals(istanbul(3, 0, 0), resLastSec.earliestReleaseAt());
+        assertEquals(istanbul(4, 0, 0), resLastSec.earliestReleaseAt());
 
-        Instant atRelease = istanbul(3, 0, 0);
+        Instant atRelease = istanbul(4, 0, 0);
         assertFalse(EventTriggerWindowGuard.isInBackupBlackout(atRelease));
         assertEquals(GuardDecision.ALLOWED, guard.evaluate(atRelease, false, false, true).decision());
     }

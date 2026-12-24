@@ -365,7 +365,7 @@ function TrafficCard({ traffic, now }: { readonly traffic: EventTriggerStatusTra
 
 const OUTCOME_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["SUBMIT", "Submitted for collection"],
-  ["DEFERRED_BACKUP_WINDOW", "Held for the backup window (01:45 to 03:00) or a running backup"],
+  ["DEFERRED_BACKUP_WINDOW", "Held for the backup window (01:45 to 04:00) or a running backup"],
   ["DEFERRED_WINDOW_GUARD", "Held before a scheduled 00:00, 06:00, 12:00 or 18:00 run"],
   ["DEFERRED_SOURCE_BUSY", "Held because the source was busy"],
   ["DEBOUNCED", "Merged into an earlier event (debounce)"],

@@ -25,7 +25,7 @@ type Key = "blackout_start_minute" | "blackout_end_minute" | "guard_start_minute
 
 const SHAPE: Record<Key, { shipped: number; min: number; max: number; unit: string; stricter: "LOWER" | "HIGHER" }> = {
   blackout_start_minute: { shipped: 105, min: 0, max: 105, unit: "minutes after local midnight", stricter: "LOWER" },
-  blackout_end_minute: { shipped: 180, min: 180, max: 360, unit: "minutes after local midnight", stricter: "HIGHER" },
+  blackout_end_minute: { shipped: 240, min: 240, max: 360, unit: "minutes after local midnight", stricter: "HIGHER" },
   guard_start_minute: { shipped: 45, min: 30, max: 45, unit: "minute of the hour", stricter: "LOWER" },
   quiet_debounce_seconds: { shipped: 90, min: 90, max: 600, unit: "seconds", stricter: "HIGHER" },
   max_debounce_wait_seconds: { shipped: 600, min: 600, max: 3600, unit: "seconds", stricter: "HIGHER" },
@@ -89,8 +89,8 @@ describe("Event trigger timing card (read side)", () => {
     expect(within(start).getByTestId("timing-value")).toHaveTextContent("01:45");
     expect(within(start).getByTestId("timing-bound")).toHaveTextContent("00:00 (strictest) to 01:45 (shipped)");
     const end = screen.getByTestId("timing-blackout_end_minute");
-    expect(within(end).getByTestId("timing-value")).toHaveTextContent("03:00");
-    expect(within(end).getByTestId("timing-bound")).toHaveTextContent("06:00 (strictest) to 03:00 (shipped)");
+    expect(within(end).getByTestId("timing-value")).toHaveTextContent("04:00");
+    expect(within(end).getByTestId("timing-bound")).toHaveTextContent("06:00 (strictest) to 04:00 (shipped)");
     const quiet = screen.getByTestId("timing-quiet_debounce_seconds");
     expect(within(quiet).getByTestId("timing-value")).toHaveTextContent("90 s (1 min 30 s)");
     expect(within(quiet).getByTestId("timing-shipped")).toHaveTextContent("90 s (1 min 30 s)");
@@ -277,7 +277,7 @@ describe("timing model", () => {
     expect(timingProblem("unit_hourly_cap", "0", t.settings.unit_hourly_cap)).toContain("allowed");
     expect(timingProblem("unit_hourly_cap", "2.5", t.settings.unit_hourly_cap)).toContain("whole number");
     const drafts = {
-      blackout_start_minute: "01:45", blackout_end_minute: "03:00", guard_start_minute: "45", quiet_debounce_seconds: "90",
+      blackout_start_minute: "01:45", blackout_end_minute: "04:00", guard_start_minute: "45", quiet_debounce_seconds: "90",
       max_debounce_wait_seconds: "600", unit_cooldown_seconds: "600", unit_hourly_cap: "2", fleet_hourly_cap: "30",
     };
     expect(changedTiming(t, drafts)).toEqual({ unit_hourly_cap: 2 });

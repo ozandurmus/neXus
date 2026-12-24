@@ -1,11 +1,22 @@
 package com.securityexpert.nexus.ui2.platform;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.Set;
 
-/** PO 2026-10-10: scheduled full backups have a daily window, separate from polling and manual jobs. */
+/**
+ * PO 2026-10-10: scheduled full backups have a daily window, separate from polling and manual jobs. PO 2026-12-24: a
+ * scheduled backup or MDS export may START (be claimed) until 04:00. Submission stays in the 02 hour ({@link #CRON}).
+ */
 public final class ScheduledBackupWindowPolicy {
+    /** The window opens at this hour, Europe/Istanbul. */
+    public static final int START_HOUR = 2;
+    /** How long the window lasts. The only owner of the length: every end of the window is derived from it. */
+    public static final Duration LENGTH = Duration.ofHours(2);
+    /** The local clock time at which the window ends (exclusive). */
+    public static final LocalTime END_TIME = LocalTime.of(START_HOUR, 0).plus(LENGTH);
     public static final String CRON = "0 * 2 * * *";
     public static final String ACTOR = "system:backup-scheduler";
     public static final String MDS_ACTOR = "system:mds-export-scheduler";
@@ -34,7 +45,7 @@ public final class ScheduledBackupWindowPolicy {
     }
 
     public static ZonedDateTime start(Instant instant) {
-        return instant.atZone(JobWindowPolicy.ZONE_ID).toLocalDate().atTime(2, 0).atZone(JobWindowPolicy.ZONE_ID);
+        return instant.atZone(JobWindowPolicy.ZONE_ID).toLocalDate().atTime(START_HOUR, 0).atZone(JobWindowPolicy.ZONE_ID);
     }
 
     /** 00:45 local on the day of {@code instant}. */
@@ -48,14 +59,18 @@ public final class ScheduledBackupWindowPolicy {
                 && instant.isBefore(canaryStart(instant).plusMinutes(60 - CANARY_START_MINUTE).toInstant());
     }
 
+    /** The end (exclusive) of the window that opens on the local day of {@code instant}. */
+    public static ZonedDateTime end(Instant instant) {
+        return start(instant).plus(LENGTH);
+    }
+
     public static boolean isOpen(Instant instant) {
-        return !instant.isBefore(start(instant).toInstant())
-                && instant.isBefore(start(instant).plusHours(1).toInstant());
+        return !instant.isBefore(start(instant).toInstant()) && instant.isBefore(end(instant).toInstant());
     }
 
     /** The end of the newest backup window that has closed at {@code instant}: a job submitted before it cannot open. */
     public static Instant lastClosedWindowEnd(Instant instant) {
-        var end = start(instant).plusHours(1);
+        var end = end(instant);
         return instant.isBefore(end.toInstant()) ? end.minusDays(1).toInstant() : end.toInstant();
     }
 

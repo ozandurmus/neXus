@@ -59,6 +59,7 @@ class EventTriggerTimingPostgresTest {
                 + v[7] + ", " + TAIL;
     }
 
+    /** The V367 column defaults: the shipped values, except the blackout end, which predates the 04:00 window. */
     private static final int[] SHIPPED = {105, 180, 45, 90, 600, 600, 6, 30};
 
     private static int[] with(int index, int value) {
@@ -116,7 +117,10 @@ class EventTriggerTimingPostgresTest {
         }
         EventTriggerTiming d = EventTriggerTiming.DEFAULTS;
         assertEquals(SHIPPED[0], d.blackoutStartMinute());
-        assertEquals(SHIPPED[1], d.blackoutEndMinute());
+        // The column default (03:00) is read up to the end of the backup window (04:00).
+        assertEquals(EventTriggerTiming.SHIPPED_BLACKOUT_END_MINUTE, d.blackoutEndMinute());
+        assertEquals(d, new EventTriggerTiming(SHIPPED[0], SHIPPED[1], SHIPPED[2], SHIPPED[3], SHIPPED[4], SHIPPED[5],
+                SHIPPED[6], SHIPPED[7]));
         assertEquals(SHIPPED[2], d.guardStartMinute());
         assertEquals(SHIPPED[3], d.quietDebounceSeconds());
         assertEquals(SHIPPED[4], d.maxDebounceWaitSeconds());

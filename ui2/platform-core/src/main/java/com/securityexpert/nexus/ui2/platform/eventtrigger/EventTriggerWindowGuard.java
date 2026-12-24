@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.platform.eventtrigger;
 
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
+import com.securityexpert.nexus.ui2.platform.ScheduledBackupWindowPolicy;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -25,8 +26,8 @@ public final class EventTriggerWindowGuard {
     /** Hard backup blackout start (inclusive): 01:45 Europe/Istanbul. */
     public static final LocalTime BACKUP_BLACKOUT_START = LocalTime.of(1, 45);
 
-    /** Hard backup blackout end (exclusive): 03:00 Europe/Istanbul. */
-    public static final LocalTime BACKUP_BLACKOUT_END = LocalTime.of(3, 0);
+    /** Hard backup blackout end (exclusive): the end of the scheduled backup window, Europe/Istanbul. */
+    public static final LocalTime BACKUP_BLACKOUT_END = ScheduledBackupWindowPolicy.END_TIME;
 
     /** Minute threshold for pre-window guard band (XX:45 through XX:59 before 00/06/12/18). */
     public static final int PRE_WINDOW_GUARD_START_MINUTE = 45;
@@ -75,7 +76,7 @@ public final class EventTriggerWindowGuard {
      *
      * @param decision closed guard decision
      * @param keepDirty whether {@code event_trigger_scope.dirty} MUST remain {@code true}
-     * @param earliestReleaseAt earliest known release instant (e.g. {@code 03:00} for fixed backup
+     * @param earliestReleaseAt earliest known release instant (e.g. {@link #BACKUP_BLACKOUT_END} for fixed backup
      *     blackout or upcoming {@code 00/06/12/18} slot for pre-window guard; {@code null} when
      *     release depends on completion of an active job or when no baseline snapshot exists)
      */
@@ -85,7 +86,7 @@ public final class EventTriggerWindowGuard {
         }
     }
 
-    /** Returns {@code true} if {@code instant} falls in {@code [01:45, 03:00) Europe/Istanbul}. */
+    /** Returns {@code true} if {@code instant} falls in {@code [01:45, 04:00) Europe/Istanbul}. */
     public static boolean isInBackupBlackout(Instant instant) {
         return isInBackupBlackout(instant, EventTriggerTiming.DEFAULTS);
     }

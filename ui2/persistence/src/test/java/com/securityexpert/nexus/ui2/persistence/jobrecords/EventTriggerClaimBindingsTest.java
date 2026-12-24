@@ -26,7 +26,7 @@ import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 
 /**
  * What the claim sends the database for an event-triggered job (PO 2026-11-26 Q6 safeguard 1): outside every window the
- * cheap read sees an exempt job and the claim statement runs, with the 01:45-03:00 Istanbul blackout of the clock's day.
+ * cheap read sees an exempt job and the claim statement runs, with the 01:45-04:00 Istanbul blackout of the clock's day.
  */
 class EventTriggerClaimBindingsTest {
 
@@ -57,7 +57,7 @@ class EventTriggerClaimBindingsTest {
         assertTrue(queries.stream().anyMatch(q -> q.startsWith("WITH inventory_claim_lock")), "the claim statement ran");
         // jOOQ's PostgreSQL binding converts OffsetDateTime to a JDBC timestamp string.
         assertEquals(1, Collections.frequency(bindings, "2026-10-08 01:45:00+03:00"), "blackout start");
-        // 03:00 is also the end of the 02:00 backup window ({5}, three placeholders): three binds plus the blackout end.
-        assertEquals(4, Collections.frequency(bindings, "2026-10-08 03:00:00+03:00"), "blackout end");
+        // 04:00 is also the end of the 02:00 backup window ({5}, three placeholders): three binds plus the blackout end.
+        assertEquals(4, Collections.frequency(bindings, "2026-10-08 04:00:00+03:00"), "blackout end");
     }
 }

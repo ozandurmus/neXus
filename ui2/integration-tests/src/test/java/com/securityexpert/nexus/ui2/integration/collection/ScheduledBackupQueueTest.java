@@ -46,7 +46,7 @@ class ScheduledBackupQueueTest {
             insert(fixture, "open-window", BACKUP, SCHEDULER, "2026-12-23T02:00:05", "REQUESTED", 0, device, null);
             var repository = new ScheduledBackupQueueRepository(tx);
 
-            // 02:30 on 12-23: tonight's window is open, so the newest closed one ended 12-22 03:00.
+            // 02:30 on 12-23: tonight's window is open, so the newest closed one ended 12-22 04:00.
             int ended = repository.endMissedWindows(
                     ScheduledBackupWindowPolicy.lastClosedWindowEnd(at("2026-12-23T02:30:00")));
 
@@ -64,7 +64,13 @@ class ScheduledBackupQueueTest {
                     assertNotEquals("CANCELLED", row.get("state", String.class), id);
                 }
             }
-            assertEquals(0, repository.endMissedWindows(at("2026-12-22T03:00:00")));
+            assertEquals(0, repository.endMissedWindows(at("2026-12-22T04:00:00")));
+
+            // Tonight's unclaimed job stays claimable until 04:00 and is ended only from then on.
+            assertEquals(0, repository.endMissedWindows(
+                    ScheduledBackupWindowPolicy.lastClosedWindowEnd(at("2026-12-23T03:59:59"))));
+            assertEquals(1, repository.endMissedWindows(
+                    ScheduledBackupWindowPolicy.lastClosedWindowEnd(at("2026-12-23T04:00:00"))));
         }
     }
 

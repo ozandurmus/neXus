@@ -231,7 +231,7 @@ const PENDING_DEFER_META: Readonly<Record<PendingDeferState, Omit<PendingDeferMe
     badgeLabel: "DEFERRED_BACKUP_WINDOW",
     tone: "warn",
     isPending: true,
-    defaultDetail: "Held for 01:45–03:00 backup window (DEFERRED_BACKUP_WINDOW)",
+    defaultDetail: "Held for 01:45–04:00 backup window (DEFERRED_BACKUP_WINDOW)",
   },
   DEFERRED_WINDOW_GUARD: {
     state: "DEFERRED_WINDOW_GUARD",

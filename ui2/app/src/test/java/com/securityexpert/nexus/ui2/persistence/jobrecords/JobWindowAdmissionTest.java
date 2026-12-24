@@ -69,7 +69,7 @@ class JobWindowAdmissionTest {
         var sql = DSL.using(new MockConnection(query -> {
             queries.add(query.sql());
             if (closeWindowAtLock && query.sql().equals("SELECT pg_advisory_xact_lock(294611)"))
-                instant.set(Instant.parse(backupWindow ? "2026-10-09T00:00:00Z" : "2026-10-08T22:00:00Z"));
+                instant.set(Instant.parse(backupWindow ? "2026-10-09T01:00:00Z" : "2026-10-08T22:00:00Z"));
             return new MockResult[] { new MockResult(0, DSL.using(SQLDialect.POSTGRES).newResult(
                     DSL.field("job_id", String.class), DSL.field("lease_epoch", Long.class))) };
         }), SQLDialect.POSTGRES);
@@ -157,8 +157,9 @@ class JobWindowAdmissionTest {
         assertEquals(2, Collections.frequency(bindings, "2026-10-09 02:00:00+03:00"));
         // Exact on purpose (never >=): 3 before V291 (twice in the claim predicate, once in the admitted_window_end stamp,
         // V263 window-preserving requeue); 4 since V291 because the event-trigger backup blackout end (parameter 11,
-        // EventTriggerWindowGuard.BACKUP_BLACKOUT_END 03:00 of the same day) binds the same instant as the backup window end.
-        assertEquals(4, Collections.frequency(bindings, "2026-10-09 03:00:00+03:00"));
+        // EventTriggerWindowGuard.BACKUP_BLACKOUT_END 04:00 of the same day) binds the same instant as the backup window end.
+        assertEquals(4, Collections.frequency(bindings, "2026-10-09 04:00:00+03:00"));
+        assertEquals(0, Collections.frequency(bindings, "2026-10-09 03:00:00+03:00"));
         assertTrue(bindings.contains(ScheduledBackupWindowPolicy.ACTOR));
         assertTrue(bindings.contains(ScheduledBackupWindowPolicy.MDS_ACTOR));
     }

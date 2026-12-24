@@ -136,7 +136,7 @@ public final class EventTriggerSettingsService {
     /**
      * The backup blackout and pre-window guard values read by {@link EventTriggerSubmitDecisionService}: the stored timing values
      * (V367, {@code event_trigger_timing_setting}) read through the timing service's 60-second cache, or the shipped values (01:45
-     * to 03:00, guard from minute 45) with no row and on any read failure.
+     * to 04:00, guard from minute 45) with no row and on any read failure.
      */
     public EventTriggerSubmitDecisionService.WindowSettings windowSettings() {
         EventTriggerTiming inForce = timing.get();

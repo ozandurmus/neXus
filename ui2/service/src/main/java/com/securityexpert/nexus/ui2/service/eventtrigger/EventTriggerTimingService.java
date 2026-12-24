@@ -52,7 +52,8 @@ public final class EventTriggerTimingService {
     /** The eight settable values; {@link #key()} is the name used by the route and the command line. */
     public enum Key {
         BLACKOUT_START_MINUTE("blackout_start_minute", "minutes after local midnight", 0, 105, Direction.LOWER_IS_STRICTER),
-        BLACKOUT_END_MINUTE("blackout_end_minute", "minutes after local midnight", 180, 360, Direction.HIGHER_IS_STRICTER),
+        BLACKOUT_END_MINUTE("blackout_end_minute", "minutes after local midnight",
+                EventTriggerTiming.SHIPPED_BLACKOUT_END_MINUTE, 360, Direction.HIGHER_IS_STRICTER),
         GUARD_START_MINUTE("guard_start_minute", "minute of the hour", 30, 45, Direction.LOWER_IS_STRICTER),
         QUIET_DEBOUNCE_SECONDS("quiet_debounce_seconds", "seconds", 90, 600, Direction.HIGHER_IS_STRICTER),
         MAX_DEBOUNCE_WAIT_SECONDS("max_debounce_wait_seconds", "seconds", 600, 3600, Direction.HIGHER_IS_STRICTER),

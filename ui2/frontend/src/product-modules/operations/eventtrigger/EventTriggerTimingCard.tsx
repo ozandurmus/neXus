@@ -90,7 +90,7 @@ function ShippedDialog({ onClose, onSaved }: { readonly onClose: () => void; rea
         return answer;
       }}
       onDone={() => onSaved(saved.current)} onClose={onClose}
-      footnote={<Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>The shipped values are the loosest the event trigger allows: the 01:45 to 03:00 blackout, the guard from minute 45, 90 s quiet time, 10 min longest wait, 10 min cooldown, 6 collections per unit and 30 fleet-wide per hour.</Typography>}>
+      footnote={<Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>The shipped values are the loosest the event trigger allows: the 01:45 to 04:00 blackout, the guard from minute 45, 90 s quiet time, 10 min longest wait, 10 min cooldown, 6 collections per unit and 30 fleet-wide per hour.</Typography>}>
       <Typography sx={{ ...TYPE.body, color: m3.onSurface }}>
         Every timing value goes back to its shipped value. Event-triggered collections then wait and run as they did before any value was tightened.
       </Typography>
