@@ -883,6 +883,35 @@ def test_pod_never_reruns_a_compile_or_cache_failure(pod, mode):
     assert rerun_calls(pod) == [] and "flaky" not in summary["phases"][0]
 
 
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_summary_names_a_parameterized_or_dynamic_case_without_its_display_text(tmp_path):
+    cases = [("com.example.AlphaTest", "[3] FW-TANGO-04 192.0.2.7"), ("com.example.BetaTest", "rejects FW-TANGO-04"),
+             ("com.example.Outer$Inner", "breaks()"), ("com.example.GammaTest", "breaks(String)[2]"),
+             ("not a class", "[1] x")]
+    report = tmp_path / "TEST-x.xml"
+    report.write_text('<testsuite tests="5" failures="5" errors="0" skipped="0">' + "".join(
+        f'<testcase classname="{c}" name="{n}"><failure type="java.lang.AssertionError"/></testcase>' for c, n in cases)
+        + "</testsuite>")
+    out = subprocess.run([JAVA, str(ROOT / "tools" / "delivery" / "TestRunSummary.java"), f"java=1:2:none:{report}"],
+                         capture_output=True, text=True, timeout=120).stdout
+    failed = remote.summary_from_logs(out)["phases"][0]["failed"]
+    assert sorted(failed) == sorted(f"{name} (AssertionError)" for name in (
+        "AlphaTest.parameterized_3", "BetaTest.parameterized", "Outer$Inner.breaks", "GammaTest.breaks", "<unnamed>"))
+    assert "FW-TANGO-04" not in out and "192.0.2.7" not in out
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_reruns_a_parameterized_case_and_keeps_its_flaky_name(pod):
+    gradle = pod["workspace"].parent / "gradle-parameterized"
+    gradle.write_text(Path(pod["env"]["TEST_GRADLE_BIN"]).read_text().replace(r"echo breaks\(\)", "echo '[1] 192.0.2.7'"))
+    gradle.chmod(0o755)
+    code, summary, stdout = run_pod(pod, TEST_GRADLE_BIN=str(gradle), FAKE_GRADLE_MODE="fail", FAKE_RERUN_PASS="BetaTest",
+                                    TEST_INTEGRATION="0")
+    assert code == 0, stdout
+    assert summary["phases"][0]["flaky"] == ["BetaTest.parameterized_1 (AssertionFailedError)"]
+    assert "192.0.2.7" not in stdout
+
+
 def calls(p):
     return [line.split() for line in p["calls"].read_text().splitlines()] if p["calls"].exists() else []
 

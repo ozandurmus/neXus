@@ -6,10 +6,13 @@ exactly two kinds of line:
 
   * a failed-test header of the Playwright list reporter ("✘  10 [chromium] › e2e/screens.spec.ts:113:3 › title"),
     and only when its spec path, line and every title segment match a title literal in the spec sources of the
-    shipped tree (a template literal's placeholders may only stand for a short run of plain characters);
+    shipped tree (a template literal's placeholders may only stand for a short run of plain characters). The tags the
+    list reporter appends to a title (" @mod-x @module-y") are not part of the literal and are dropped. A failed header
+    of a shipped spec file whose title is not accepted (built at run time) is reported by spec:line only;
   * the summary counts ("2 failed", "10 passed (1.2m)", "1 flaky"), digits only.
 
-Everything else (error messages, locator dumps, URLs, addresses, a title that is not in the spec files) is dropped.
+Everything else (error messages, locator dumps, URLs, addresses, a title that is not in the spec files, a path that is
+no spec file of the tree) is dropped.
 The output lines are the contract read by tools/e2e/hosta_preview_e2e.sh and tools/delivery/standalone_orchestrate.py.
 """
 from pathlib import Path
@@ -19,6 +22,8 @@ SPEC_DIR = Path("ui2/frontend/e2e")
 MAX_TITLES = 20
 TITLE_LINE = "PREVIEW E2E FAILED TEST: "
 COUNTS_LINE = "PREVIEW E2E COUNTS: "
+# Stands in for a failed title that the spec sources do not hold; the unknown title itself is never printed.
+UNTITLED = "(title built at run time)"
 # One output line: spec path, line, one space, the validated title.
 TITLE_LINE_PATTERN = r"PREVIEW E2E FAILED TEST: e2e/[A-Za-z0-9_.-]+\.spec\.ts:\d+ [^\r\n]{1,300}"
 COUNTS_LINE_PATTERN = r"PREVIEW E2E COUNTS: failed=(\d+|\?) passed=(\d+|\?) flaky=(\d+|\?)"
@@ -34,6 +39,7 @@ _HEADER = re.compile(
     r"^\s*(?P<mark>[✘✗×xX✓✔√])\s+\d+\s+(?:\[[^\]]{1,40}\]\s+›\s+)?"
     r"(?P<spec>(?:e2e/)?[A-Za-z0-9_.-]+\.spec\.ts):(?P<line>\d+):\d+\s+›\s+(?P<title>.+?)\s*$")
 _SUFFIX = re.compile(r"\s+\((?:retry #\d+|\d+(?:\.\d+)?(?:ms|s|m|h))\)$")
+_TAG = re.compile(r"\s+@[A-Za-z0-9_-]+$")
 _COUNT = re.compile(r"^\s{0,8}(?P<n>\d{1,6}) (?P<kind>failed|passed|flaky)(?: \(\d+(?:\.\d+)?(?:ms|s|m|h)\))?\s*$")
 _ADDRESS = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*::[0-9a-fA-F:]*|\b[0-9a-f]{8}-[0-9a-f]{4}-")
 _FAILED_MARKS = "✘✗×xX"
@@ -47,7 +53,8 @@ def _pattern(body, quote):
 
 
 def spec_titles(tree):
-    """{ 'e2e/name.spec.ts': {'tests': {line: [pattern, ...]}, 'describes': [pattern, ...]} } from the shipped tree."""
+    """{ 'e2e/name.spec.ts': {'tests': {line: [pattern, ...]}, 'describes': [pattern, ...], 'length': lines} } from the
+    shipped tree."""
     result = {}
     directory = Path(tree) / SPEC_DIR
     if not directory.is_dir():
@@ -57,7 +64,7 @@ def spec_titles(tree):
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        entry = {"tests": {}, "describes": []}
+        entry = {"tests": {}, "describes": [], "length": len(text.splitlines())}
         for match in _CALL.finditer(text):
             pattern = _pattern(match.group("body"), match.group("q"))
             if match.group("describe"):
@@ -78,6 +85,17 @@ def _valid(titles, spec, line, title):
         return False
     prefix = "(?:(?:" + "|".join(entry["describes"]) + ") › ){0,3}" if entry["describes"] else ""
     return re.fullmatch(prefix + "(?:" + "|".join(tests) + ")", title) is not None
+
+
+def _accepted(titles, spec, line, title):
+    """The title as the spec sources hold it (appended tags removed one by one), or None."""
+    while True:
+        if _valid(titles, spec, line, title):
+            return title
+        stripped = _TAG.sub("", title)
+        if stripped == title:
+            return None
+        title = stripped
 
 
 def extract(log, tree):
@@ -102,15 +120,20 @@ def extract(log, tree):
         spec = header.group("spec")
         spec = spec if spec.startswith("e2e/") else "e2e/" + spec
         line = int(header.group("line"))
-        if not _valid(titles, spec, line, title):
+        entry = titles.get(spec)
+        if entry is None or not 0 < line <= entry["length"]:
             continue
-        key = (spec, line, title)
+        accepted = _accepted(titles, spec, line, title)
+        # An unaccepted title stays in memory only, to tell a retry's pass from another test's.
+        key = (spec, line, accepted or title, accepted is not None)
         if header.group("mark") in _FAILED_MARKS:
             failed.setdefault(key, None)
         else:
             passed.add(key)
     # A test that failed on its first attempt and passed on a retry is flaky, not failed.
-    return [key for key in failed if key not in passed][:MAX_TITLES], counts
+    named = dict.fromkeys((spec, line, title if known else UNTITLED)
+                          for spec, line, title, known in failed if (spec, line, title, known) not in passed)
+    return list(named)[:MAX_TITLES], counts
 
 
 def report_lines(log, tree):
