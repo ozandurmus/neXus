@@ -87,6 +87,8 @@ class PathTopologyCliParityTest {
                 Row.noBody("policy-offline-analysis-delete", ANALYSIS));
         table.put("POST /api/v2/policy/policies/{id}/rule-tightening",
                 Row.multipartUpload("policy-offline-rule-tightening", POLICY, MAPPING_JSON, csvFile.toString()));
+        table.put("POST /api/v2/policy/policies/{id}/rule-tightening/cleanup-run",
+                Row.multipartUpload("policy-offline-rule-tightening-cleanup-run", POLICY, MAPPING_JSON, csvFile.toString()));
         table.put("POST /api/v2/path-analysis/query",
                 Row.json(PATH_QUERY_JSON, "path-query", PATH_QUERY_JSON));
         table.put("POST /api/v2/path-analysis/validate",
@@ -198,7 +200,7 @@ class PathTopologyCliParityTest {
         Files.writeString(csv, csvBody, StandardCharsets.UTF_8);
         Map<String, Row> table = commands(csv);
         List<String> routes = controllerRoutes();
-        assertEquals(15, routes.size(),
+        assertEquals(16, routes.size(),
                 "a controller's mapping count changed; extend PathTopologyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         assertRouteTableParity(routes, table);
@@ -306,6 +308,7 @@ class PathTopologyCliParityTest {
                 new String[] {"policy-offline-analysis-delete", ANALYSIS, "extra"},
                 new String[] {"policy-offline-rule-tightening", POLICY, MAPPING_JSON},
                 new String[] {"policy-offline-rule-tightening", POLICY, MAPPING_JSON, missing.toString()},
+                new String[] {"policy-offline-rule-tightening-cleanup-run", POLICY, MAPPING_JSON},
                 new String[] {"path-query"},
                 new String[] {"path-query", "@"},
                 new String[] {"path-query", "@" + missing},

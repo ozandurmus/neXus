@@ -18,20 +18,21 @@ final class PolicyCleanupRunPrivacy {
     static final String WITHHELD = "Withheld in AIView";
 
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9._:|-]{1,200}");
+    private static final Pattern SERVICE = Pattern.compile("(?:tcp|udp)/[0-9]{1,5}(?:-[0-9]{1,5})?");
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern TIME = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9:.]{1,18}(Z|[+-][0-9:]{2,6})?)?");
     private static final Pattern WORD = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
     private static final Pattern LABEL = Pattern.compile("(Reprint of )?Report\\.[0-9]|Final report");
     private static final Set<String> ID_KEYS = Set.of("runId", "correlationId", "policyId", "ruleId", "itemId", "previousItemId",
             "proposalId", "reportRunId", "moveTargetRuleId", "groupId", "objectId", "clusterId", "canonicalId", "anchorPolicyId",
-            "scopeRef", "memberId", "memberIds", "objectIds");
+            "scopeRef", "memberId", "memberIds", "objectIds", "analysisId");
     private static final Set<String> TIME_KEYS = Set.of("snapshotCollectedAt", "countersCollectedAt", "createdAt", "closedAt",
             "occurredAt", "reportExpiresAt", "generatedAt", "evidenceCollectedAt", "collectedAt", "lastHit", "hitsCollectedAt", PolicyZeroHits.FIELD,
             "earliestNextStage", "observedDisabledSince", "modifiedAt", "scheduleEnd", "windowFrom", "windowTo");
     private static final Set<String> WORD_KEYS = Set.of("vendor", "flow", "runState", "phase", "kind", "options", "defaultOption",
             "warnings", "logWord", "result", "reason", "note", "check", "disabledSinceState", "attributionState", "option",
             "observation", "scheduleSubKind", "scheduleBound", "category", "moveResult", "packageVerdict", "placement",
-            "newRuleObservation", "grade", "scopeKind", "unusedBasis", "candidatesFilterScope");
+            "newRuleObservation", "grade", "scopeKind", "unusedBasis", "candidatesFilterScope", "narrowingSource", "choice");
     private static final Set<String> OBJECT_NAME_KEYS = Set.of("objectName", "groupName", "canonicalName", "memberName",
             "objectNames");
     private static final Pattern OBJECT_TYPE = Pattern.compile("[a-z0-9-]{1,40}");
@@ -52,6 +53,8 @@ final class PolicyCleanupRunPrivacy {
     }
 
     static Object mask(Object value, String key, TopologyNamePseudonymizer names) {
+        // The rules planned from an uploaded log hold observed addresses: only the position and plain port services pass.
+        if (key.equals("plannedRules")) return value instanceof List<?> rules ? rules.stream().map(PolicyCleanupRunPrivacy::planned).toList() : List.of();
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> out = new LinkedHashMap<>();
             // previousObservations is keyed by item id; its values are closed observation words.
@@ -68,7 +71,7 @@ final class PolicyCleanupRunPrivacy {
         if (!(value instanceof String text)) return value;
         if (text.isEmpty()) return text;
         if (ID_KEYS.contains(key)) return ID.matcher(text).matches() ? text : WITHHELD;
-        if (key.equals("sha256") || key.equals("reportSha256")) return DIGEST.matcher(text).matches() ? text : WITHHELD;
+        if (key.equals("sha256") || key.equals("reportSha256") || key.equals("choiceSha256")) return DIGEST.matcher(text).matches() ? text : WITHHELD;
         if (TIME_KEYS.contains(key)) return TIME.matcher(text).matches() ? text : WITHHELD;
         if (WORD_KEYS.contains(key)) return word(text);
         if (key.equals("hitSource")) return text.equals("device") || text.equals("mds") ? text : WITHHELD;
@@ -83,7 +86,7 @@ final class PolicyCleanupRunPrivacy {
         if (key.equals("cell")) return RULE_CELLS.contains(text) ? text : WITHHELD;
         if (key.equals("uncounted")) return PolicyDomainIndex.REASONS.contains(text) ? text : WITHHELD;
         if (key.equals("manualCheck")) return PolicyCleanupObjectFlows.MANUAL_CHECK.equals(text) ? text : WITHHELD;
-        if (key.equals("closeReason")) return "reason present";
+        if (key.equals("closeReason") || key.equals("operatorReason")) return "reason present";
         if (OBJECT_KEYS.contains(key) || USER_KEYS.contains(key)) {
             if (text.equals("UNKNOWN") || text.equalsIgnoreCase("any")) return text;
             return USER_KEYS.contains(key) ? names.identityTokens().user(text.strip()) : names.maskPolicyName("object", text);
@@ -96,6 +99,17 @@ final class PolicyCleanupRunPrivacy {
             return text.startsWith("USR-") || text.startsWith("system:") ? text : names.identityTokens().user(text.strip());
         }
         return WITHHELD;
+    }
+
+    private static Map<String, Object> planned(Object value) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> rule)) return out;
+        out.put("position", rule.get("position"));
+        out.put("source", List.of(WITHHELD));
+        out.put("destination", List.of(WITHHELD));
+        out.put("service", rule.get("service") instanceof List<?> services ? services.stream()
+                .map(s -> s instanceof String text && SERVICE.matcher(text).matches() ? text : WITHHELD).toList() : List.of());
+        return out;
     }
 
     private static Object word(Object value) {

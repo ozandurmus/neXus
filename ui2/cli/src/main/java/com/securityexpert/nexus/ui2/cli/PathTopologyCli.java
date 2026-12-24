@@ -86,6 +86,11 @@ final class PathTopologyCli {
             new Command("policy-offline-rule-tightening", "POST", "/api/v2/policy/policies/{id}/rule-tightening", "policyId",
                     NONE, BodyKind.MULTIPART_OFFLINE_CSV,
                     "narrower rules for one broad rule from a CSV log (mapping: ruleId, a rule column, optional maxRules); nothing is stored"),
+            new Command("policy-offline-rule-tightening-cleanup-run", "POST",
+                    "/api/v2/policy/policies/{id}/rule-tightening/cleanup-run", "policyId",
+                    NONE, BodyKind.MULTIPART_OFFLINE_CSV,
+                    "send chosen narrower rules into a cleanup run (mapping as policy-offline-rule-tightening, plus choice, "
+                            + "positions, reason, optional waitDays); switched off by default"),
             new Command("path-query", "POST", "/api/v2/path-analysis/query", null,
                     NONE, BodyKind.JSON,
                     "Trace path query (body: src, dst, protocol, port[, ingress_node_id, ingress_interface_name, edge_mode])"),

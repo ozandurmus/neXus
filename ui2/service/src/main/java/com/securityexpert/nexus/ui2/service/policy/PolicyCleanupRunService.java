@@ -172,6 +172,8 @@ public class PolicyCleanupRunService {
     private final PolicyCleanupObjectFlows objects;
     private final PolicyCleanupLogFlows logs;
     private boolean narrowingAllowed;
+    private boolean uploadedLogAllowed;
+    private PolicyCleanupUploadedLog.Store uploadedChoices;
 
     PolicyCleanupRunService(PolicyCleanupRunRepository runs, PolicyProposalService proposals, PolicyProposalRepository ledger,
             Evidence evidence, Supplier<PolicyScheduleSettingsService.Cleanup> settings, Clock clock) {
@@ -188,6 +190,20 @@ public class PolicyCleanupRunService {
     /** Set from the installation property once the usage ledger is validated in the real environment (D8, Q31). */
     void allowNarrowing(boolean allowed) {
         this.narrowingAllowed = allowed;
+    }
+
+    /** The separate switch of narrowing from an uploaded log (off until the Product Owner decides), and where its choice is kept. */
+    void uploadedLogNarrowing(boolean allowed, PolicyCleanupUploadedLog.Store store) {
+        this.uploadedLogAllowed = allowed;
+        this.uploadedChoices = store;
+    }
+
+    boolean uploadedLogNarrowing() {
+        return uploadedLogAllowed;
+    }
+
+    static Answer uploadedLogOff() {
+        return fail(409, "UPLOADED_LOG_NARROWING_OFF", "Narrowing from an uploaded log is switched off.");
     }
 
     // ---------------------------------------------------------------- reads
@@ -274,24 +290,75 @@ public class PolicyCleanupRunService {
                     + PolicyInsights.UNUSED_MINIMUM_DAYS + " days.");
         }
         Integer wait = integer(body.get("waitDays"), cleanup.waitDays());
-        if (wait == null || wait < 1 || wait > 90) return fail(400, "CLEANUP_WAIT_INVALID", "The waiting period is 1 to 90 days.");
+        if (!validWait(wait)) return waitRefusal();
         if (PolicyCleanupObjectFlows.handles(flow)) {
             return objects.create(actor, policyId, flow, body.get("scopeRef"), wait);
         }
         Optional<PolicySnapshot> latest = evidence.find(policyId);
-        if (latest.isEmpty()) return fail(404, "CLEANUP_POLICY_NOT_FOUND", "No stored snapshot of this policy.");
+        Answer unusable = unusableSnapshot(latest);
+        if (unusable != null) return unusable;
         PolicySnapshot snapshot = latest.get();
-        PolicySnapshot.Metadata meta = snapshot.metadata();
-        if (!RuleVersion.VENDORS.contains(meta.vendor())) {
-            return fail(400, "CLEANUP_VENDOR_UNSUPPORTED", "Cleanup runs are recorded for Check Point and Palo Alto packages only.");
-        }
-        Instant collectedAt = instant(meta.collectedAt());
-        if (!snapshot.ruleComplete() || collectedAt == null) {
-            return fail(409, "SNAPSHOT_NOT_COMPLETE", "The stored policy snapshot is not complete; a cleanup run needs a complete snapshot.");
-        }
         Candidates candidates = FLOW_CONSOLIDATION.equals(flow) ? PolicyCleanupConsolidation.summary(snapshot)
                 : PolicyCleanupLogFlows.handles(flow) ? logs.summary(snapshot, flow)
                 : candidates(snapshot, policyId, flow, threshold);
+        return ok(wrap(detail(open(actor, policyId, flow, snapshot, threshold, wait, candidates, Map.of()))));
+    }
+
+    /**
+     * A NARROWING run over the rules an operator chose from an uploaded log ({@link PolicyCleanupUploadedLog}). {@code record} was
+     * built over the snapshot the log was analysed with; the latest one must still hold the same broad rule. The choice is stored
+     * first and removed again when the run cannot be created.
+     */
+    Answer createFromUploadedLog(String actor, String policyId, String fileName, Map<String, Object> record, String waitDays) {
+        if (!uploadedLogAllowed) return uploadedLogOff();
+        Integer wait = waitDays == null ? Integer.valueOf(settings.get().waitDays())
+                : waitDays.matches("[0-9]{1,2}") ? Integer.valueOf(waitDays) : null;
+        if (!validWait(wait)) return waitRefusal();
+        Optional<PolicySnapshot> latest = evidence.find(policyId);
+        Answer unusable = unusableSnapshot(latest);
+        if (unusable != null) return unusable;
+        String stale = PolicyCleanupUploadedLog.staleReason(latest.get(), record);
+        if (stale != null) return fail(409, stale, "The broad rule cannot be narrowed in the latest stored policy.");
+        String analysisId = uploadedChoices.save(policyId, actor, fileName, record);
+        Run created;
+        try {
+            Map<String, Object> more = new LinkedHashMap<>();
+            more.put("narrowingSource", PolicyCleanupUploadedLog.SOURCE_WORD);
+            more.put("analysisId", analysisId);
+            more.put("choiceSha256", PolicyCleanupUploadedLog.digest(record));
+            created = open(actor, policyId, PolicyCleanupLogFlows.NARROWING, latest.get(), NO_THRESHOLD, wait,
+                    new Candidates(List.of(), Map.of(), null, 1), more);
+        } catch (RuntimeException failed) {
+            uploadedChoices.delete(analysisId, actor);
+            throw failed;
+        }
+        return ok(wrap(detail(created)));
+    }
+
+    private static boolean validWait(Integer wait) {
+        return wait != null && wait >= 1 && wait <= 90;
+    }
+
+    private static Answer waitRefusal() {
+        return fail(400, "CLEANUP_WAIT_INVALID", "The waiting period is 1 to 90 days.");
+    }
+
+    /** Null when a run can be started on the latest snapshot of a rule flow. */
+    private static Answer unusableSnapshot(Optional<PolicySnapshot> latest) {
+        if (latest.isEmpty()) return fail(404, "CLEANUP_POLICY_NOT_FOUND", "No stored snapshot of this policy.");
+        if (!RuleVersion.VENDORS.contains(latest.get().metadata().vendor())) {
+            return fail(400, "CLEANUP_VENDOR_UNSUPPORTED", "Cleanup runs are recorded for Check Point and Palo Alto packages only.");
+        }
+        if (!latest.get().ruleComplete() || instant(latest.get().metadata().collectedAt()) == null) {
+            return fail(409, "SNAPSHOT_NOT_COMPLETE", "The stored policy snapshot is not complete; a cleanup run needs a complete snapshot.");
+        }
+        return null;
+    }
+
+    private Run open(String actor, String policyId, String flow, PolicySnapshot snapshot, int threshold, int wait,
+            Candidates candidates, Map<String, Object> more) {
+        PolicySnapshot.Metadata meta = snapshot.metadata();
+        Instant collectedAt = instant(meta.collectedAt());
         Instant now = clock.instant();
         String runId = UUID.randomUUID().toString();
         RunRow header = new RunRow(runId, UUID.randomUUID().toString(), flow, policyId, meta.sourceId(), meta.containerId(),
@@ -301,9 +368,18 @@ public class PolicyCleanupRunService {
         scope.put("candidates", candidates.offered());
         scope.put("excluded", candidates.excluded());
         scope.put("collectedAt", collectedAt.toString());
-        Run created = runs.create(actor, header,
+        scope.putAll(more);
+        return runs.create(actor, header,
                 List.of(step(runId, PolicyCleanupRunRepository.KIND_SCOPE, null, null, scope, actor, now)));
-        return ok(wrap(detail(created)));
+    }
+
+    /** The SCOPE detail of a run over an uploaded log; empty for every other run. */
+    private static Map<String, Object> uploadedLogScope(Run run) {
+        if (!PolicyCleanupLogFlows.NARROWING.equals(run.header().flow())) return Map.of();
+        return run.steps().stream().filter(s -> PolicyCleanupRunRepository.KIND_SCOPE.equals(s.kind())).findFirst()
+                .map(PolicyCleanupRunService::detailOf)
+                .filter(d -> PolicyCleanupUploadedLog.SOURCE_WORD.equals(d.get("narrowingSource")))
+                .orElse(Map.of());
     }
 
     /**
@@ -316,6 +392,11 @@ public class PolicyCleanupRunService {
             if (found.isEmpty()) return notFound();
             Run run = found.get();
             if (closed(run.header())) return stateRefusal();
+            // Part 2 approves stage 1 of an uploaded-log run here; until then it never reaches the ledger (I14) path below.
+            if (!uploadedLogScope(run).isEmpty()) {
+                return fail(409, "UPLOADED_LOG_APPROVAL_NOT_AVAILABLE",
+                        "A run over an uploaded log cannot be approved yet.");
+            }
             Integer stage = integer(body == null ? null : body.get("stage"), null);
             if (stage == null || stage < 1 || stage > stageCount(run.header().flow())) {
                 return fail(400, "CLEANUP_STAGE_INVALID", "No such stage in this flow.");
@@ -1668,7 +1749,10 @@ public class PolicyCleanupRunService {
             view.put("evidenceComplete", usable);
             if (action(run, 1).isEmpty()) {
                 phase = "SELECTION";
-                if (usable && PolicyCleanupLogFlows.handles(h.flow())) {
+                Map<String, Object> uploaded = uploadedLogScope(run);
+                if (usable && !uploaded.isEmpty()) {
+                    PolicyCleanupUploadedLog.selectionView(latest.get(), uploadedChoices, uploaded, view);
+                } else if (usable && PolicyCleanupLogFlows.handles(h.flow())) {
                     logs.selectionView(latest.get(), h.flow(), view);
                 } else if (usable && FLOW_CONSOLIDATION.equals(h.flow())) {
                     view.putAll(PolicyCleanupConsolidation.selectionView(latest.get()));

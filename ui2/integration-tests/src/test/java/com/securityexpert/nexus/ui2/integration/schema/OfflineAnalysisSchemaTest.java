@@ -38,6 +38,10 @@ class OfflineAnalysisSchemaTest {
             }
             assertThrows(RuntimeException.class, () -> repository.save("bad-analysis", "policy-1", "synthetic-actor", "test.csv",
                 "{\"rowCount\":1,\"rules\":[],\"parseStats\":[],\"unknownStats\":[],\"rows\":[\"synthetic-raw-marker\"]}"));
+            // A stored rule-tightening choice is found by id but never listed with the analyses.
+            repository.save("choice-1", "policy-2", "synthetic-actor", "synthetic.csv",
+                "{\"mode\":\"RULE_TIGHTENING_CHOICE\",\"rowCount\":1,\"rules\":[],\"parseStats\":{},\"unknownStats\":{}}");
+            assertTrue(repository.find("choice-1").isPresent()); assertTrue(repository.list("policy-2", 0).isEmpty());
         }
     }
 }
