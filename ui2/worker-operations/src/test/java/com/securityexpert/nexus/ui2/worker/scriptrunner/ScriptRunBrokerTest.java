@@ -972,6 +972,26 @@ class ScriptRunBrokerTest {
     }
 
     @Test
+    void lastLinesWithoutANewlineOnBothStreamsNeverShareALogLine() throws Exception {
+        // Measured on Linux with GNU sed 4.9 (2026-12-24): with one sed per stream 28 of 1500 runs mixed the two last lines.
+        Assumptions.assumeTrue(gnuSedOnPath(), "launcher behaviour needs GNU sed (pod image)");
+        Path launcherFile = temp.resolve("run.sh");
+        Files.writeString(launcherFile, ScriptRunPodSpec.LAUNCHER, StandardCharsets.UTF_8);
+        Path childScript = temp.resolve("child.sh");
+        Files.writeString(childScript, "printf last-out; printf last-err >&2\n", StandardCharsets.UTF_8);
+        for (int run = 0; run < 200; run++) {
+            Process p = new ProcessBuilder("/bin/bash", launcherFile.toString(), "/bin/bash", childScript.toString())
+                    .redirectErrorStream(true)
+                    .start();
+            byte[] raw = p.getInputStream().readAllBytes();
+            assertEquals(0, p.waitFor());
+            ScriptRunLog.Split split = ScriptRunLog.split(raw, false);
+            assertEquals("last-out\n", split.stdout(), "stdout of run " + run);
+            assertEquals("last-err\n", split.stderr(), "stderr of run " + run);
+        }
+    }
+
+    @Test
     void launcherRunShapeNamesTheInterleaveMeasuredWithBsdSedWithoutEchoingTheLog() {
         // The byte shape measured on macOS BSD sed (2026-11-26): the O-sed wrote "O|stdout-line-1", the E-sed then wrote
         // "E|stderr-line-1\n", then the O-sed wrote its own "\n". One pod-log line carries both tags.

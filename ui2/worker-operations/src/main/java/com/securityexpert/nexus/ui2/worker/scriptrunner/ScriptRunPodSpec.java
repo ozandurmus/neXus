@@ -50,6 +50,8 @@ public final class ScriptRunPodSpec {
      * stdout line {@code O|} and every stderr line {@code E|} (so the broker can split one pod log into the two streams;
      * a script cannot forge the other stream's tag because every line of its stdout gets {@code O|} first) and exits with
      * the script's own exit code. Written by the broker, never by the script's author.
+     * Each stream passes two stages: the first ends an unterminated last line (GNU sed writes that newline in a write of its
+     * own), the second tags whole lines only. In one stage the other stream's last line could land before that newline.
      */
     static final String LAUNCHER = """
             #!/bin/bash
@@ -57,7 +59,7 @@ public final class ScriptRunPodSpec {
             set -u
             if [ -r /scratch/credentials.env ]; then set -a; . /scratch/credentials.env; set +a; fi
             exec 3>&1
-            "$@" 2> >(sed -u -e 's/^/E|/' -e '$a\\' >&3) 3>&- < /dev/null | sed -u -e 's/^/O|/' -e '$a\\'
+            "$@" 2> >(sed -u -e '$a\\' | sed -u -e 's/^/E|/' >&3) 3>&- < /dev/null | sed -u -e '$a\\' | sed -u -e 's/^/O|/'
             rc=${PIPESTATUS[0]}
             exec 3>&-
             wait
