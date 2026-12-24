@@ -1106,6 +1106,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "tdb_recurring_eb2f90062a02",
+      "category": "technical_debt",
+      "title": "TDB-P1: ui2-service request handler runs out of Java heap; the request is not yet attributed (leading candidate: unguarded policy catalog reads that parse stored firewall configurations)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
