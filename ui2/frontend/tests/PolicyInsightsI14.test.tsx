@@ -6,7 +6,7 @@ import { resetSharedApiCache } from "../src/auth/apiClient";
 import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
 import {
   TYPE_LABEL, belongsToQueue, matchesQueueSubFilter, observedNarrowerCells, observedNarrowerEntries, observedNarrowerSummary,
-  offeredOptionsForInsight, queueSubFilters,
+  offeredOptionsForInsight, queueSubFilters, UNOBSERVED_COMBINATIONS_WARNING, insightSuggestion, mayAllowUnobserved,
 } from "../src/product-modules/policy/policyInsightActions";
 import type { InsightGrade, InsightType, PolicyInsight, PolicyInsightsPage } from "../src/auth/adminApi";
 
@@ -62,11 +62,12 @@ function page(insights: PolicyInsight[]): PolicyInsightsPage {
   };
 }
 
-function mount(insights: PolicyInsight[]) {
+function mount(insights: PolicyInsight[], detail?: object) {
   vi.stubGlobal("fetch", vi.fn(async (rawUrl: string) => {
     const u = new URL(String(rawUrl), "http://localhost");
     if (u.pathname === "/session/status") return new Response(JSON.stringify({ csrf_token: "csrf-synth-i14" }), { status: 200 });
     if (u.pathname.endsWith("/proposals")) return new Response(JSON.stringify({ proposals: [], proposalsNote: "", may_write: true, may_approve: true }), { status: 200 });
+    if (detail && u.searchParams.has("insightId")) return new Response(JSON.stringify(detail), { status: 200 });
     return new Response(JSON.stringify(page(insights)), { status: 200 });
   }));
   render(<ThemeProvider theme={m3Theme}><PolicyInsightsTab policy="pol-1" policyName="PKG-ALPHA-01" openRule={vi.fn()} /></ThemeProvider>);
@@ -85,6 +86,29 @@ describe("Policy Insights I14 observed narrower", () => {
     expect(matchesQueueSubFilter(i6, "broad", "observed_narrower")).toBe(false);
     expect(matchesQueueSubFilter({ ...narrowable, evidenceGrade: "NOT_EVALUABLE" }, "broad", "observed_narrower")).toBe(false);
     expect(offeredOptionsForInsight(narrowable)).toEqual([]);
+  });
+
+  it("warns unless the server proved the one rule exact", () => {
+    const flagged = (value?: boolean) => ({ ...narrowable, counter: { ...narrowable.counter, ...(value === undefined ? {} : { mayAllowUnobserved: value }) } as PolicyInsight["counter"] });
+    for (const row of [flagged(true), flagged()]) {
+      expect(mayAllowUnobserved(row)).toBe(true);
+      expect(insightSuggestion(row)).toContain(UNOBSERVED_COMBINATIONS_WARNING);
+    }
+    expect(mayAllowUnobserved(flagged(false))).toBe(false);
+    expect(insightSuggestion(flagged(false))).not.toContain(UNOBSERVED_COMBINATIONS_WARNING);
+    expect(mayAllowUnobserved(i6)).toBe(false);
+  });
+
+  it.each([[true, true], [false, false], [undefined, true]])("shows the detail alert for flag %s: %s", async (flag, shown) => {
+    const row = { ...narrowable, counter: { ...narrowable.counter, ...(flag === undefined ? {} : { mayAllowUnobserved: flag }) } as PolicyInsight["counter"] };
+    mount([row], { insight: row, rules: [], objects: [] });
+    await screen.findByRole("region", { name: "Action queues" });
+    fireEvent.click(document.querySelector<HTMLElement>('[data-queue-card="broad"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('tr[data-insight-id="i14-a"]')!);
+    const dialog = await screen.findByRole("dialog", { name: "Insight detail" });
+    await within(dialog).findByLabelText("Insight evidence");
+    const alerts = within(dialog).queryAllByRole("alert").filter(a => a.textContent?.includes(UNOBSERVED_COMBINATIONS_WARNING));
+    expect(alerts).toHaveLength(shown ? 1 : 0);
   });
 
   it("states the window and the counts of each cell, and names a cell that is too diverse", () => {

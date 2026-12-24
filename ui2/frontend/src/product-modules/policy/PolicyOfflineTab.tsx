@@ -5,7 +5,7 @@ import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, bindingFields, csvText
 import { RuleUsagePicker, type RuleChoice } from "./RuleUsagePicker";
 import { RuleUsagePolicyResult } from "./RuleUsagePolicyResult";
 import { insightsLink } from "./policyInsightsDeepLink";
-import { RuleUsageResult, ruleUsageCsv } from "./RuleUsageResult";
+import { RuleUsageResult, UNOBSERVED_LISTS_WARNING, listsMayAllowUnobserved, ruleUsageCsv } from "./RuleUsageResult";
 import { BINDING_OUTCOME_WORDS, counted } from "./ruleUsageWords";
 import { PLANE_ADMIN, useRoleAllows } from "../../app-shell/actionAccess";
 import { RestrictedDropZone } from "../../ui-kit/RestrictedDropZone";
@@ -30,6 +30,7 @@ export function offlineResultsCsv(result: OfflineAnalysisResult): string {
     else rows.push([path, value == null ? "" : String(value)]);
   };
   visit(result, "");
+  (result.rules ?? []).forEach((rule, i) => { if (listsMayAllowUnobserved(rule.narrowing)) rows.push([`rules.${i}.narrowing.warning`, UNOBSERVED_LISTS_WARNING]); });
   return csvText(rows);
 }
 /** The two analyses of Rule object usage: one rule's objects, or every rule of the policy (the former Offline analysis). */

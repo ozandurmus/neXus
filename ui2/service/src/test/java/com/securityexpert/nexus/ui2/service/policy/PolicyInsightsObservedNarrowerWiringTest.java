@@ -98,15 +98,19 @@ class PolicyInsightsObservedNarrowerWiringTest {
 
     /** {@code days} covered days ending the day before today, each with one upload and a sealed set per cell, for {@code key}. */
     static Fake ledgerWith(String key, int days, ObservedValueSetSealer sealer) {
+        return ledgerWith(key, days, sealer, SOURCE, DESTINATION, SERVICE);
+    }
+    static Fake ledgerWith(String key, int days, ObservedValueSetSealer sealer, Function<Integer, List<String>> source,
+            List<String> destination, List<String> service) {
         var fake = new Fake();
         for (int i = 0; i < days; i++) {
             LocalDate day = TODAY.minusDays(i + 1);
             String upload = "upload-" + String.format("%04d", i);
             fake.uploads.add(new StoredUpload(upload, SNAPSHOT.metadata().id(), day, List.of("device-1"), "S1", "d".repeat(64), "LIVE", 10, 10, 0, 0, List.of("device-1")));
             fake.coverage.add(new CoverageRow(key, day, CoverageWord.COVERED, 0, SnapshotBasis.SNAPSHOT_IN_FORCE));
-            fake.sets.add(set(upload, key, Cell.SOURCE, SOURCE.apply(i), sealer, day));
-            fake.sets.add(set(upload, key, Cell.DESTINATION, DESTINATION, sealer, day));
-            fake.sets.add(set(upload, key, Cell.SERVICE, SERVICE, sealer, day));
+            fake.sets.add(set(upload, key, Cell.SOURCE, source.apply(i), sealer, day));
+            fake.sets.add(set(upload, key, Cell.DESTINATION, destination, sealer, day));
+            fake.sets.add(set(upload, key, Cell.SERVICE, service, sealer, day));
         }
         return fake;
     }
@@ -182,6 +186,24 @@ class PolicyInsightsObservedNarrowerWiringTest {
         // The rule that is not High (r2) never appears, and is not counted as left out either.
         assertEquals(0, i14(ledgerWith(KEY_R2, 40, sealer), sealer).path("total").asInt());
         assertEquals("", i14Reasons(all(ledgerWith(KEY_R2, 40, sealer), sealer)).replace(PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON + "|", ""));
+    }
+
+    @Test void theWarningIsGivenUnlessOneRuleIsProvenExactAndSurvivesMasking() {
+        var sealer = sealer(7);
+        // Two or more observed values in every cell, and a reused object holding hosts nobody was seen using.
+        var warned = i14(ledgerWith(KEY_R1, 40, sealer), sealer);
+        var row = warned.path("insights").get(0);
+        assertTrue(row.path("counter").path("mayAllowUnobserved").asBoolean());
+        assertEquals(PolicyInsightsObservedNarrower.COMBINATIONS_WARNING, row.path("evidence").get(3).asText());
+        var masked = json(PolicyPrivacy.mask(mapper.convertValue(warned, Map.class), "", names, ips)).path("insights").get(0);
+        assertTrue(masked.path("counter").path("mayAllowUnobserved").asBoolean());
+        assertEquals(PolicyInsightsObservedNarrower.COMBINATIONS_WARNING, masked.path("evidence").get(3).asText());
+        // Two sources that no object holds, one destination, one port: proven exact.
+        Function<Integer, List<String>> sources = i -> List.of(i % 2 == 0 ? "192.0.2.9/32" : "192.0.2.11/32");
+        var exact = i14Row(ledgerWith(KEY_R1, 40, sealer, sources, List.of("198.51.100.8/32"), List.of("tcp/80")), sealer);
+        assertTrue(exact.path("counter").has("mayAllowUnobserved"));
+        assertFalse(exact.path("counter").path("mayAllowUnobserved").asBoolean());
+        assertEquals(3, exact.path("evidence").size());
     }
 
     @Test void theDetailAnswersForTheInsight() {

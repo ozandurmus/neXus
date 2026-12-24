@@ -1,0 +1,70 @@
+# Rule tightening from an uploaded log (design)
+
+**Status: DRAFT -- DO NOT FREEZE.** Written by a contributor session on 2026-12-24 for the Product Owner's review. It authorizes
+nothing. Section 6 records the Product Owner's decisions.
+
+## 1. Problem
+
+The product already proposes narrower cells for a broad rule: I14 (`PolicyInsightsObservedNarrower`) and the `NARROW_RULE` cleanup
+flow. Their evidence, the usage ledger, keeps the observed values of source, destination and service **separately**
+(`rou_ledger_value_set`, one row per cell). A rule written from three separate lists allows every combination of them. Example: 4
+observed relations between 4 sources, 3 destinations and 3 services become one rule with 36 combinations, 32 of them never seen. The
+one-rule offline analysis (`narrowing`) has the same property.
+
+The relation is still complete while an uploaded log is read. This design uses it there.
+
+## 2. What it does
+
+`POST /api/v2/policy/policies/{id}/rule-tightening` takes the multipart body of the offline analysis (`mapping`, then `file`), with
+`ruleId` and optionally `maxRules` in the mapping. It answers once; nothing is stored, no migration, no device contact.
+
+| Step | Class | Rule |
+|---|---|---|
+| Eligibility | `RuleTighteningAnalysis` | Check Point or Palo Alto, rule-complete snapshot, enabled allow rule, every cell resolved. Anything else is `NOT_ELIGIBLE` with a reason |
+| Attribution | `RuleTighteningAnalysis` | Only the log's own rule identity (id, uuid, or a name one rule has; surrounding spaces ignored). The lookup engine does not guess. When the action column is mapped, only accept words count and known drop words are left out; `encrypt` and `decrypt` are not accepted |
+| Synthesis | `RuleTightening` | Two rules join only when equal in two of three cells. Six join orders, smallest result, fixed tie-break. Not a proven global minimum |
+| Validation | `RuleTighteningValidator` | Reads the written entries again and looks for a counterexample: outside the original rule, a combination that was not observed, an observed relation that is lost |
+| Later rules | `RuleTighteningDownstream` | Which allow rules below would still pass the traffic once the broad rule is removed |
+
+## 3. Answers
+
+`NOT_ELIGIBLE`, `NO_TRAFFIC_OBSERVED`, `MANUAL_REVIEW_REQUIRED` (a limit; the result is never widened to fit), `VALIDATION_FAILED`
+(rules withheld), `INSUFFICIENT_EVIDENCE` (rules shown, gaps named) and `PROVISIONAL_RECOMMENDATION`. There is no "approved" answer:
+no source of authorized traffic exists in the product.
+
+Evidence gaps: `INVALID_ROWS`, `ROWS_WITHOUT_RULE_IDENTITY`,
+`ROWS_WITH_UNKNOWN_RULE` (an identity no stored rule has, on a flow that is not clearly outside this rule),
+`ACTION_VALUES_NOT_RECOGNISED` (an action of this rule's row that is neither an accept nor a drop word, blank included),
+`FLOWS_NOT_IPV4_TCP_UDP`, `FLOWS_OUTSIDE_STORED_RULE`,
+`OBSERVATION_TOO_SHORT` (default 30 days with traffic), `POLICY_OLDER_THAN_LOG`, `RULE_CHANGE_DATE_UNKNOWN`,
+`RULE_CHANGED_DURING_PERIOD`. Palo Alto rules carry no stored change date, so today they always have `RULE_CHANGE_DATE_UNKNOWN`.
+
+## 4. Limits
+
+Defaults: 200,000 distinct relations, 50 proposed rules (`maxRules` 1 to 500), 200 entries per cell, 30 days. Upload limits are those
+of the offline analysis.
+
+## 5. Not covered
+
+- IPv6, ICMP and other protocols; user, time, URL category and negated cells; Palo Alto `application-default`; dynamic objects.
+- Application and zones are carried over unchanged, so they stay as broad as they were.
+- NAT, routing, implicit and default rules, other ordered layers, and the security profile of a later rule.
+- A change of a group's members during the log period is not detected, unless a flow then falls outside the stored rule.
+- Cisco ASA and FortiGate.
+
+## 6. Product Owner decisions (2026-12-24)
+
+Source: Ozan (Product Owner), commit `76221b30e` on branch `seat/ozan`. Decision 1 was changed the same day, from "no proposal" to
+"shown with a warning". This draft is not a decision record.
+
+| # | Decision | What was built |
+|---|---|---|
+| 1 | A narrowing suggestion that may also allow combinations never seen in the logs is shown with a clear warning; it is not hidden. The older "Narrowing suggestion" of Rule object usage follows the same rule | I14 is evaluated as before and carries `mayAllowUnobserved`. It is false only when one rule is proven to allow observed combinations alone: all three cells decided, at most one observed with more than one value, and no reused object or unchanged cell holding an unobserved value. Otherwise the warning is shown on Policy Insights and on the `NARROW_RULE` cleanup candidates, and the approved item records `MAY_ALLOW_UNOBSERVED_COMBINATIONS`. The Rule object usage suggestion has the same flag (false only when at most one list holds more than one value); a stored analysis without it warns |
+| 2 | The joint source, destination and service relation is not stored for now | Not built. Only the analysis of an uploaded log uses the relation |
+| 3 | One rule and several rules are both shown; a single rule that opens extra access cannot be selected | Both are shown. One rule can be chosen only when it opens nothing unobserved; otherwise it is shown with the number of combinations it would open |
+| 4 | The screen is Policy Insights | "Narrow this rule from a log" on the detail of a broad rule (I6) |
+
+Notes for the review:
+
+- The stored I14 counts and `DEFINITION_VERSION` are unchanged; no migration.
+- A chosen result is exported as CSV. It does not start a cleanup run; the run writes one rule per broad rule today.

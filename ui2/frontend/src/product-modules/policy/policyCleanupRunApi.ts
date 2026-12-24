@@ -123,6 +123,8 @@ export interface CleanupNarrowCandidate {
   readonly number: number;
   readonly ruleName: string | null;
   readonly observedDays: number | null;
+  /** False only when the server proved the narrower rule allows observed combinations alone. */
+  readonly mayAllowUnobserved?: boolean;
   readonly cells: { readonly cell: string; readonly currentEntries: number; readonly objectNames: string[]; readonly entries: string[] | string }[];
 }
 
