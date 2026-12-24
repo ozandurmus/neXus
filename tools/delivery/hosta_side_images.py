@@ -12,6 +12,10 @@ Failure semantics are exactly run_build.sh's before: a failed Packet Analysis im
 other build has ended, so no Job is left half-watched); a failed script execution image is optional -- the deploy goes
 on and run_build.sh drops script-runner from the rollout.
 
+A build that broke off on a download is retried by the builder. When it still fails, its note carries
+IMAGE_TRANSFER_FAULT, and for a required image a closing `IMAGE_TRANSFER_FAULT <image>` line follows: hosta_deploy.sh
+shows the last lines of the deploy log, and standalone_orchestrate.py reads that line.
+
   hosta_side_images.py build --commit <sha> --service-image <main@digest> [--repo <path>] [--packet-analysis] [--script-exec]
 
 stdout carries only `PA_IMAGE=<ref>` and `SX_IMAGE=<ref>` lines (each image that was built); stderr carries the
@@ -39,6 +43,7 @@ SIDES = (("PA_IMAGE", "packet_analysis_image",
           "SCRIPT EXEC IMAGE: build failed or unavailable; details withheld "
           "(kubectl -n ui2-build logs job/" + script_exec.NAME + ")"))
 REQUIRED = {"PA_IMAGE": True, "SX_IMAGE": False}
+IMAGE_NAMES = {"PA_IMAGE": "packet-analysis", "SX_IMAGE": "script-exec"}
 
 
 def build_all(commit, base, selected, builders=None, clock=time.monotonic, err=None, repo=Path("/opt/nexus")):
@@ -63,6 +68,9 @@ def build_all(commit, base, selected, builders=None, clock=time.monotonic, err=N
                 raise RuntimeError("unexpected digest")
             with lock:
                 images[key] = ref
+        except packet_analysis.TransferFault:
+            with lock:
+                failed[key] = packet_analysis.TRANSFER_FAULT_WORD
         except BaseException:  # any error (the builders raise OSError, ValueError, RuntimeError, ...) fails this build;
             # a thread never dies silently
             with lock:
@@ -77,10 +85,16 @@ def build_all(commit, base, selected, builders=None, clock=time.monotonic, err=N
         thread.start()
     for thread in threads:
         thread.join()
+    word = packet_analysis.TRANSFER_FAULT_WORD
     for key, _, note in SIDES:
         if failed.get(key):
-            print(note, file=err, flush=True)
+            print(note + (" " + word if failed[key] == word else ""), file=err, flush=True)
     print("TIMING side_images %d" % round(clock() - started), file=err, flush=True)
+    # Last, so that it stays inside the few lines of the deploy log that reach the ship log. An optional image never
+    # prints it: its failure does not fail the deploy, so it must not explain one.
+    for key, _, _ in SIDES:
+        if REQUIRED[key] and failed.get(key) == word:
+            print(word + " " + IMAGE_NAMES[key], file=err, flush=True)
     return images, failed
 
 

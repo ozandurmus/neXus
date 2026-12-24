@@ -130,6 +130,7 @@ class TopologySecurityRouteTest {
     void theRoutesAndActionsAreExactlyTheD8Gates() {
         assertEquals(ActionRegistry.TOPOLOGY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology"));
         assertEquals(ActionRegistry.TOPOLOGY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology/overrides"));
+        assertEquals(ActionRegistry.TOPOLOGY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/topology/exits"));
         assertEquals(ActionRegistry.TOPOLOGY_OVERRIDE_WRITE,
                 SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/topology/overrides"));
         assertEquals(ActionRegistry.TOPOLOGY_OVERRIDE_WRITE,
@@ -321,6 +322,28 @@ class TopologySecurityRouteTest {
         assertFalse(overridesText.contains("synthetic override note"));
         assertFalse(overridesText.contains("\"eth4\"") || overridesText.contains("\"ethernet1/1\""));
         assertEquals("APPLIED", overrides.get("overrides").get(0).get("override_status").asText());
+    }
+
+    @Test
+    void theExitListAnswersOnTheSnapshotAndAiviewReadsItMasked() throws Exception {
+        var estate = new Estate();
+        var admin = estate.as(Set.of(RoleToken.SECURITY_ADMIN));
+        assertEquals("NOT_BUILT", json(admin, read("/api/v2/topology/exits")).get("status").asText());
+        json(admin, write("/api/v2/topology/rebuild", ""));
+        JsonNode raw = json(admin, read("/api/v2/topology/exits"));
+        assertEquals("BUILT", raw.get("status").asText());
+        assertTrue(raw.get("exits").size() > 0, "the golden estate has next hops no device holds");
+
+        var aiview = estate.as(Set.of(RoleToken.VIEWER, RoleToken.REPLAY_VIEWER));
+        var response = aiview.perform(read("/api/v2/topology/exits")).andExpect(status().isOk())
+                .andExpect(header().string(PrivacyMaskingResponseBodyAdvice.MASKED_HEADER, "true")).andReturn();
+        String maskedText = response.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        for (JsonNode row : raw.get("exits")) {
+            assertFalse(maskedText.contains("\"" + row.get("address").asText() + "\""), "raw address in the aiview body");
+        }
+        JsonNode masked = JSON.readTree(maskedText);
+        assertEquals(raw.get("exits").size(), masked.get("exits").size());
+        assertEquals(raw.get("exits").get(0).get("route_count"), masked.get("exits").get(0).get("route_count"));
     }
 
     @Test

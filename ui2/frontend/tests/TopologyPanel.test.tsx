@@ -11,6 +11,7 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/auth/adminApi")>(),
   getTopology: vi.fn(),
   getTopologyOverrides: vi.fn(),
+  getTopologyExits: vi.fn(),
   revokeTopologyOverride: vi.fn(),
   rebuildTopology: vi.fn(),
   responsesAreMasked: vi.fn(() => false),
@@ -18,6 +19,7 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => ({
 
 const getTopology = vi.mocked(api.getTopology);
 const getOverrides = vi.mocked(api.getTopologyOverrides);
+const getExits = vi.mocked(api.getTopologyExits);
 const revoke = vi.mocked(api.revokeTopologyOverride);
 const responsesAreMasked = vi.mocked(api.responsesAreMasked);
 const refusal = (status: number, body: Record<string, unknown>): ApiError => ({ status, body });
@@ -54,6 +56,8 @@ beforeEach(() => {
   vi.mocked(api.rebuildTopology).mockReset();
   responsesAreMasked.mockReturnValue(false);
   getOverrides.mockResolvedValue({ overrides: [] });
+  getExits.mockReset();
+  getExits.mockResolvedValue({ status: "BUILT", total_routes: 0, unplaced_routes: 0, units_without_routes: 0, devices_without_inventory: 0, exits: [] });
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -68,6 +72,29 @@ describe("TopologyPanel", () => {
     expect(await screen.findByTestId("topology-conflicts")).toBeInTheDocument();
     expect(getTopology).toHaveBeenCalledTimes(1);
     expect(getOverrides).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the exit addresses in the server's order with the cap counted", async () => {
+    getTopology.mockResolvedValue(built([]));
+    const row = (i: number) => ({ address: `192.0.2.${i}`, network: "192.0.2.0/24", route_count: 100 - i, firewall_count: 2, default_route: i === 1, vsx_link: false, share_percent: 3.5 });
+    getExits.mockResolvedValue({ status: "BUILT", total_routes: 2000, unplaced_routes: 0, units_without_routes: 0, devices_without_inventory: 0, exits: Array.from({ length: 27 }, (_, i) => row(i + 1)) });
+    render(wrap(<TopologyPanel />));
+    await open();
+    const section = await screen.findByTestId("topology-exits");
+    expect(section).toHaveTextContent("27 next-hop addresses");
+    expect(section).toHaveTextContent("+2 more");
+    const rows = within(section).getAllByRole("row");
+    expect(rows).toHaveLength(26);
+    expect(rows[1]).toHaveTextContent("192.0.2.1");
+    expect(rows[1]).toHaveTextContent("yes");
+  });
+
+  it("exits that cannot be read are UNKNOWN, not an empty list", async () => {
+    getTopology.mockResolvedValue(built([]));
+    getExits.mockRejectedValue(new Error("synthetic"));
+    render(wrap(<TopologyPanel />));
+    await open();
+    expect(await screen.findByTestId("topology-exits-unknown")).toBeInTheDocument();
   });
 
   it("not built: says so in words, offers the rebuild button, lists no conflicts", async () => {

@@ -103,6 +103,8 @@ class PathTopologyCliParityTest {
                 Row.noBody("path-comparison", ANALYSIS));
         table.put("GET /api/v2/topology",
                 Row.noBody("topology"));
+        table.put("GET /api/v2/topology/exits",
+                Row.noBody("topology-exits"));
         table.put("GET /api/v2/topology/overrides",
                 Row.noBody("topology-overrides"));
         table.put("POST /api/v2/topology/overrides",
@@ -206,7 +208,7 @@ class PathTopologyCliParityTest {
         Files.writeString(csv, csvBody, StandardCharsets.UTF_8);
         Map<String, Row> table = commands(csv);
         List<String> routes = controllerRoutes();
-        assertEquals(18, routes.size(),
+        assertEquals(19, routes.size(),
                 "a controller's mapping count changed; extend PathTopologyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         assertRouteTableParity(routes, table);

@@ -49,6 +49,14 @@ public final class TopologyController {
         return ok(TopologyView.topology(topology.current(), topology.latestSnapshot()));
     }
 
+    @GetMapping("/api/v2/topology/exits")
+    public ResponseEntity<?> exits(HttpServletRequest request) {
+        if (!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) {
+            topology.requestRefreshCheck();
+        }
+        return ok(TopologyView.exits(topology.current()));
+    }
+
     @GetMapping("/api/v2/topology/overrides")
     public ResponseEntity<?> overrides(HttpServletRequest request) {
         return ok(TopologyView.overrides(topology.overrides(), PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)));

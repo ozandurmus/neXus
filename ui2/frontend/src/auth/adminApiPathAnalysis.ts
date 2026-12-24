@@ -246,6 +246,29 @@ export interface TopologySnapshotView {
 /** Reads the held topology (`GET /api/v2/topology`, masked for aiview) to resolve neighbour segments attached to path nodes. */
 export const getTopology = () => call<TopologySnapshotView>("/api/v2/topology", "GET");
 
+export interface TopologyExitView {
+  readonly address: string;
+  readonly network?: string | null;
+  readonly route_count: number;
+  readonly firewall_count: number;
+  readonly default_route: boolean;
+  readonly vsx_link: boolean;
+  readonly share_percent: number;
+}
+export interface TopologyExitsResponse {
+  readonly status: "BUILT" | "NOT_BUILT" | string;
+  readonly built_at?: string;
+  readonly total_addresses?: number;
+  readonly total_routes?: number;
+  readonly unplaced_routes?: number;
+  readonly units_without_routes?: number;
+  readonly devices_without_inventory?: number;
+  readonly exits: readonly TopologyExitView[];
+}
+
+/** Reads the next-hop addresses no known device holds (`GET /api/v2/topology/exits`, masked for aiview). */
+export const getTopologyExits = () => call<TopologyExitsResponse>("/api/v2/topology/exits", "GET");
+
 export interface TopologyOverrideEnd {
   readonly device_id?: string | null;
   readonly context?: string | null;
