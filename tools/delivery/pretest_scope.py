@@ -4,8 +4,8 @@
 The queue wrapper used to run every Java test (about 5,600) plus vitest before every ship (8-10 minutes). When every
 changed path sits inside Gradle modules (`ui2/<module>/...`) and/or the frontend, only those modules and the modules
 that depend on them (any configuration, runtimeOnly included) need their tests, plus `architecture-tests`, which
-reads the whole code base. Anything else -- build files, the dependency lockfile, gradle properties, tools, deploy
-manifests, scripts, an unknown path, an unparseable diff -- selects the full suite, as does `--full`. Documentation
+reads the whole code base, and the modules whose tests read a changed source file by its name (source_readers).
+Anything else -- build files, the dependency lockfile, gradle properties, tools, deploy manifests, scripts, an unknown path, an unparseable diff -- selects the full suite, as does `--full`. Documentation
 paths need no tests of their own and never widen the scope. The nightly run keeps the full suite.
 
   pretest_scope.py [--repo DIR] [--base origin/main] [--branch HEAD]      # git diff --name-only base...branch
@@ -504,6 +504,29 @@ def service_test_filters(service_paths: set[str], module_map: "ModuleMap", repo:
     return [SERVICE_PACKAGE_ROOT + package + ".*" for package in packages] + list(SERVICE_ALWAYS_TESTS)
 
 
+def source_readers(paths: list[str], repo: Path, modules: list[str]) -> set[str]:
+    """The modules with a test that names a changed main source file ("ZoneMatrixController.java") and its module in
+    strings; the file name alone also matches fixture text such as "src/A.java". Ship
+    D20261224-40 ran :service, :app and :architecture-tests for a new route; the :cli test that reads the controller did not
+    run, and every full run after it failed."""
+    names: dict[str, set[str]] = {}
+    for path in paths:
+        if re.fullmatch(r"ui2/[a-z-]+/src/main/java/.+/[A-Za-z0-9_]+\.java", path):
+            names.setdefault(path.rsplit("/", 1)[1], set()).add(path.split("/")[1])
+    if not names:
+        return set()
+    wanted = re.compile(r'["/](' + "|".join(re.escape(name) for name in sorted(names)) + r')"')
+    found = set()
+    for module in modules:
+        for test in sorted((repo / "ui2" / module / "src/test/java").rglob("*.java")):
+            source = test.read_text(encoding="utf-8", errors="replace")
+            owners = {owner for hit in wanted.findall(source) for owner in names[hit]} - {module}
+            if any(re.search(r'["/]%s["/]' % re.escape(owner), source) for owner in owners):
+                found.add(module)
+                break
+    return found
+
+
 def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     paths = [p for p in paths if p]
     if not paths:
@@ -576,6 +599,10 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     if undeclared:
         return full("%s gradle_tests of %s miss %s" % (MODULE_MAP_PATH, ", ".join(sorted(owners)) or "-",
                                                          " ".join(undeclared)))
+    # A test may read another module's source file by name (the command line parity tests read the controllers); no Gradle
+    # dependency says so. Added after the declared check: the map lists what depends on a module, not who reads its text.
+    readers = source_readers(paths, repo, modules) - set(NOT_IN_PRESHIP) - set(AGGREGATE_MODULES)
+    tasks = [":%s:test" % module for module in modules if module in selected | readers]
     filters = None
     # Narrow only when :service:test is selected by the service packages alone (no other changed module reaches it).
     if service_paths and ":service:test" in tasks and "service" not in dependents_closure(changed - {"service"}, graph) \
