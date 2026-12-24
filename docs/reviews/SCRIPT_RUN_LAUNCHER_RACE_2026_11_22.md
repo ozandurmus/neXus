@@ -109,3 +109,14 @@ launcher change under SCRIPT_EXECUTION_CONTRACT review, not taken here.
 - On the build Mac the behavioural launcher check is now skipped; it runs only where GNU sed is on PATH (Linux
   test-runner image, or a Mac with GNU sed first on PATH).
 - Residual Linux hazards in section 4 (unterminated last line, very long lines) remain unmeasured.
+
+## 8. Linux measurement and fix (2026-12-24)
+
+- Measured on Linux with GNU sed 4.9, 16 launchers in parallel, a child that ends both streams without a newline: 28 of 1500 runs
+  mixed the two last lines (`E|...O|...` or `O|...E|...` in one log line). The first hazard of section 4 is CONFIRMED.
+- It also explains `ScriptRunPodSpecHostileValueOracleTest.check6LauncherTagsEveryLineAndKeepsTheExitCode` failing now and then
+  since 2026-12-02: some of its plans end both streams that way, with no pause between.
+- `ScriptRunPodSpec.LAUNCHER` now has two stages per stream: the first ends the last line, the second tags whole lines. Same
+  measurement with the new text: 0 of 1500. Tags, exit code and the fd 3 rules are unchanged.
+- Test: `ScriptRunBrokerTest.lastLinesWithoutANewlineOnBothStreamsNeverShareALogLine` (200 runs).
+- Still open: lines longer than PIPE_BUF (4096 bytes) written by both streams at the same moment can still mix.
