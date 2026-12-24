@@ -1,0 +1,509 @@
+package com.securityexpert.nexus.ui2.accesspath.sourcereach;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import com.securityexpert.nexus.ui2.accesspath.rulequery.Intervals;
+import com.securityexpert.nexus.ui2.accesspath.rulequery.PortSet;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.PolicyObjects.Addresses;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.PolicyObjects.Services;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.PortVerdict;
+import com.securityexpert.nexus.ui2.accesspath.sourcereach.SourceReachResult.RuleRef;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
+
+/**
+ * One policy with its rules read once, and its first match over whole sets: the source, destination and port box asked for
+ * is cut by one rule after the other until nothing is left, so a /8 costs what one address costs.
+ *
+ * <p>A box a rule certainly matches is decided by it; a box it only could match is UNKNOWN with that rule and reason, as an
+ * earlier unresolved rule makes {@code HopPolicyEvaluator} UNKNOWN. Check Point ordered layers must all pass, an inline
+ * layer decides what its parent rule matched.</p>
+ */
+final class PreparedPolicy {
+
+    static final String WORK_LIMIT = "work limit";
+    static final String TIME = "time or content constraint";
+    static final String ZONE_REQUIRED = "ZONE_REQUIRED";
+    static final String INSTALL_ON_UNPROVEN = "INSTALL_ON_UNPROVEN";
+    static final String PAN_TARGET_UNPROVEN = "PAN_TARGET_UNPROVEN";
+    static final String SNAPSHOT_INCOMPLETE = "SNAPSHOT_INCOMPLETE";
+    static final String UNSUPPORTED_VENDOR = "UNSUPPORTED_VENDOR";
+    static final String ASA_INTERFACE_UNKNOWN = "ASA_INTERFACE_UNKNOWN";
+    static final String FGT_INTRAZONE_UNKNOWN = "FGT_INTRAZONE_UNKNOWN";
+    static final String PAN_DEFAULT_RULE_OVERRIDE = "PAN_DEFAULT_RULE_OVERRIDE";
+    static final String LAYERS_UNPROVEN = "multiple ordered layers not evaluated";
+    static final String INLINE_UNSUPPORTED = "inline layer evaluation unsupported";
+
+    private static final Set<String> PERMIT = Set.of("Accept", "allow", "permit", "accept");
+    private static final Set<String> DENY = Set.of("Drop", "Reject", "deny", "drop", "reset-client", "reset-server",
+            "reset-both");
+    private static final Set<String> INERT = Set.of("tag", "layer-name", "last-modified", "last-modifier", "log-setting");
+    private static final Set<String> PAN_TARGET = Set.of("target/negate", "target-selectors", "target-vsys", "target-tags",
+            "target-unrecognized");
+    private static final Intervals EMPTY = Intervals.none(Intervals.ADDRESS_MAX);
+    private static final Intervals FULL = Intervals.all(Intervals.ADDRESS_MAX);
+    private static final int MAX_DEPTH = 32;
+
+    enum Action {
+        PERMIT, DROP, APPLY, OTHER
+    }
+
+    /** Source and destination addresses a rule takes together. */
+    record Box(Intervals source, Intervals destination) {
+    }
+
+    /**
+     * @param certain  what the rule matches for sure, with {@code certainPorts}
+     * @param possible what it could match, with {@code possiblePorts}
+     * @param reason   why the part that is possible but not certain is UNKNOWN
+     */
+    record Match(Rule rule, RuleRef ref, Action action, List<Box> certain, List<Box> possible, PortSet certainPorts,
+            PortSet possiblePorts, String reason, Addresses destination, Services services) {
+    }
+
+    /** One protocol; ICMP and the other IP protocols have no ports and stand as one value each. */
+    enum Protocol {
+        TCP, UDP, ICMP, OTHER;
+
+        private static final Intervals ONE = Intervals.of(0, 0, 0);
+        private static final Intervals NONE = Intervals.none(0);
+
+        Intervals of(PortSet set) {
+            return switch (this) {
+                case TCP -> set.tcp();
+                case UDP -> set.udp();
+                case ICMP -> set.icmp() ? ONE : NONE;
+                case OTHER -> set.other() ? ONE : NONE;
+            };
+        }
+
+        PortSet set(Intervals ports) {
+            return switch (this) {
+                case TCP -> new PortSet(ports, PortSet.NONE.udp(), false, false);
+                case UDP -> new PortSet(PortSet.NONE.tcp(), ports, false, false);
+                case ICMP -> PortSet.ICMP;
+                case OTHER -> PortSet.OTHER_PROTOCOL;
+            };
+        }
+    }
+
+    record Piece(Intervals source, Intervals destination, Protocol protocol, Intervals ports) {
+    }
+
+    record Decided(Piece piece, PortVerdict verdict, RuleRef rule, String reason) {
+    }
+
+    static final class WorkLimit extends RuntimeException {
+        WorkLimit() {
+            super(WORK_LIMIT, null, false, false);
+        }
+    }
+
+    static final class Budget {
+        private int left;
+
+        Budget(int limit) {
+            this.left = limit;
+        }
+
+        private void spend() {
+            if (--left < 0) throw new WorkLimit();
+        }
+    }
+
+    final String id;
+    final String name;
+    final PolicyObjects objects;
+    /** The ordered layers; every vendor but Check Point has one. */
+    final List<List<Match>> layers = new ArrayList<>();
+    /** Check Point inline layers by the id of their parent rule. */
+    final Map<String, List<Match>> inline = new HashMap<>();
+    /** Collected Palo Alto default overrides, after every rule. */
+    private final List<Match> defaults = new ArrayList<>();
+    /** Why nothing of this policy can be decided, or {@code null}. */
+    private String problem;
+    /** Why traffic no rule matched is UNKNOWN, or {@code null}: it has no matching rule. */
+    private String unmatched;
+
+    private final PolicySnapshot snapshot;
+    private final SourceReachInput.Policy policy;
+    private final Instant asOf;
+    private final Map<String, Intervals> zones = new LinkedHashMap<>();
+    private Intervals ambiguous = EMPTY;
+    private Intervals zoned = EMPTY;
+
+    PreparedPolicy(SourceReachInput.Policy policy, Instant asOf) {
+        this.policy = policy;
+        this.snapshot = policy.snapshot().withPageSplitsMerged();
+        this.asOf = asOf;
+        this.id = snapshot.metadata().id();
+        this.name = snapshot.metadata().name();
+        this.objects = new PolicyObjects(snapshot);
+        zones();
+        read();
+    }
+
+    private String vendor() {
+        return snapshot.metadata().vendor();
+    }
+
+    private void zones() {
+        for (var zone : policy.zones().entrySet()) {
+            Intervals set = Intervals.union(Intervals.ADDRESS_MAX,
+                    zone.getValue().stream().map(n -> Intervals.network(n).orElse(EMPTY)).toList());
+            ambiguous = ambiguous.union(zoned.intersect(set));
+            zoned = zoned.union(set);
+            zones.put(zone.getKey(), set);
+        }
+    }
+
+    private void read() {
+        String vendor = vendor();
+        if (!Set.of("CP", "PAN", "ASA", "FGT").contains(vendor)) {
+            problem = UNSUPPORTED_VENDOR;
+            return;
+        }
+        if (!snapshot.ruleComplete()) problem = SNAPSHOT_INCOMPLETE;
+        // Which access lists a packet meets depends on its interfaces, which are no part of this answer.
+        else if (vendor.equals("ASA")) problem = ASA_INTERFACE_UNKNOWN;
+        List<Section> sections = snapshot.sections().stream()
+                .filter(s -> !PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), s)).toList();
+        if (vendor.equals("CP")) checkPoint(sections);
+        else layers.add(matches(sections.stream().flatMap(s -> s.rules().stream().map(r -> Map.entry(s, r))).toList()));
+        if (vendor.equals("PAN")) panDefaults();
+        if (vendor.equals("FGT")) fortiGateEnd();
+    }
+
+    /** Ordered layers are told apart by their label; inside one the rule numbers must rise, else the order is unproven. */
+    private void checkPoint(List<Section> sections) {
+        List<List<Map.Entry<Section, Rule>>> ordered = new ArrayList<>();
+        Map<String, List<Map.Entry<Section, Rule>>> children = new LinkedHashMap<>();
+        Map<String, Integer> lastNumber = new HashMap<>();
+        String label = null;
+        for (Section section : sections) {
+            if (!"CP access layer".equals(section.source())) {
+                if (problem == null) problem = LAYERS_UNPROVEN;
+            }
+            if (section.rules().isEmpty()) continue;
+            String parent = section.parentRuleId();
+            List<String> labels = section.rules().stream()
+                    .map(r -> String.join("\n", r.extras().getOrDefault("layer-name", List.of()))).distinct().toList();
+            boolean labelled = labels.size() == 1 && !labels.get(0).isBlank();
+            List<Map.Entry<Section, Rule>> layer;
+            if (parent == null) {
+                if (ordered.isEmpty() || labelled && !labels.get(0).equals(label)) {
+                    ordered.add(new ArrayList<>());
+                    lastNumber.remove(null);
+                } else if (!labelled && problem == null) {
+                    problem = LAYERS_UNPROVEN;
+                }
+                label = labelled ? labels.get(0) : null;
+                layer = ordered.get(ordered.size() - 1);
+            } else {
+                layer = children.computeIfAbsent(parent, k -> new ArrayList<>());
+            }
+            if (labels.size() > 1 && problem == null) problem = LAYERS_UNPROVEN;
+            for (Rule rule : section.rules()) {
+                if (rule.number() <= lastNumber.getOrDefault(parent, 0) && problem == null) problem = LAYERS_UNPROVEN;
+                lastNumber.put(parent, rule.number());
+                layer.add(Map.entry(section, rule));
+            }
+        }
+        for (var layer : ordered) layers.add(matches(layer));
+        children.forEach((parent, layer) -> inline.put(parent, matches(layer)));
+        if (layers.isEmpty() && problem == null) problem = LAYERS_UNPROVEN;
+    }
+
+    private List<Match> matches(List<Map.Entry<Section, Rule>> rules) {
+        List<Match> out = new ArrayList<>();
+        for (var entry : rules) {
+            Match match = match(entry.getKey(), entry.getValue());
+            if (match != null) out.add(match);
+        }
+        return out;
+    }
+
+    private static RuleRef ref(Section section, Rule rule) {
+        return new RuleRef(rule.id(), String.valueOf(rule.number()), rule.name(), section.name());
+    }
+
+    /** {@code null}: the rule takes no part (disabled, not on this firewall, or proven expired). */
+    private Match match(Section section, Rule rule) {
+        if (Boolean.FALSE.equals(rule.enabled())) return null;
+        RulePlacement.Placement placement = policy.placement().of(snapshot, rule);
+        if (placement == RulePlacement.Placement.SKIP || expired(rule)) return null;
+        String vendor = vendor();
+        List<String> hard = new ArrayList<>();
+        if (placement == RulePlacement.Placement.UNKNOWN) {
+            hard.add(vendor.equals("CP") ? INSTALL_ON_UNPROVEN : PAN_TARGET_UNPROVEN);
+        }
+        Action action = PERMIT.contains(rule.action()) ? Action.PERMIT : DENY.contains(rule.action()) ? Action.DROP
+                : vendor.equals("CP") && "Apply Layer".equals(rule.action()) ? Action.APPLY : Action.OTHER;
+        if (action == Action.OTHER) hard.add("non-terminal or unknown action");
+        if (rule.enabled() == null) hard.add("enabled state is unknown");
+        constraints(rule, action, hard);
+        Addresses source = objects.addresses(rule.source());
+        Addresses destination = objects.addresses(rule.destination());
+        Services services = objects.services(rule.service(), rule.application());
+        application(rule, hard);
+
+        boolean placed = vendor.equals("PAN") || vendor.equals("FGT");
+        List<String> from = rule.extras().getOrDefault("from", List.of());
+        List<String> to = rule.extras().getOrDefault("to", List.of());
+        if (placed && (from.isEmpty() || to.isEmpty())) hard.add("zone evidence not collected");
+        String type = String.join(",", rule.extras().getOrDefault("rule-type", List.of("universal")));
+        if (!Set.of("universal", "intrazone", "interzone").contains(type)) hard.add("zone rule type constraint");
+
+        List<Box> certain = new ArrayList<>();
+        List<Box> possible = new ArrayList<>();
+        boxes(source, destination, placed ? from : List.of("any"), placed ? to : List.of("any"), type, certain, possible);
+        if (!hard.isEmpty()) certain = new ArrayList<>();
+        List<String> why = new ArrayList<>(hard);
+        why.addAll(source.problems());
+        why.addAll(destination.problems());
+        why.addAll(services.problems());
+        return new Match(rule, ref(section, rule), action, certain, possible, services.lower(), services.upper(),
+                why.isEmpty() ? ZONE_REQUIRED : why.get(0), destination, services);
+    }
+
+    /** Everything a packet must also meet: with such a condition the rule never matches for sure. */
+    private void constraints(Rule rule, Action action, List<String> hard) {
+        String vendor = vendor();
+        for (var entry : rule.extras().entrySet()) {
+            String key = entry.getKey();
+            List<String> values = entry.getValue();
+            if (Set.of("time", "schedule", "vpn", "content").contains(key)) {
+                for (String reference : values) {
+                    PolicyObject object = snapshot.objects().get(reference);
+                    if (object == null || !object.status().equals("RESOLVED") || !object.type().equals("any")) hard.add(TIME);
+                }
+            } else if (key.equals("source-user") || key.equals("category")) {
+                if (!values.equals(List.of("any"))) hard.add(PolicyObjects.USER);
+            } else if (vendor.equals("ASA") && (key.equals("user") || key.equals("security-group"))
+                    || vendor.equals("FGT") && key.equals("user")) {
+                hard.add(PolicyObjects.USER);
+            } else if (!(INERT.contains(key) || Set.of("from", "to", "rule-type").contains(key)
+                    || key.startsWith("track-") || key.startsWith("profile-setting/")
+                    || vendor.equals("CP") && key.equals("install-on")
+                    || vendor.equals("CP") && key.equals("inline-layer") && action == Action.APPLY
+                    || vendor.equals("PAN") && PAN_TARGET.contains(key)
+                    || vendor.equals("ASA") && (key.equals("asa-direction") || key.equals("asa-acl"))
+                    || vendor.equals("FGT") && (key.equals("source-translation-type") || key.equals("translated-source")))) {
+                hard.add("unsupported rule constraint");
+            }
+        }
+        if (vendor.equals("CP") && !rule.extras().containsKey("time")) hard.add("time evidence not collected");
+    }
+
+    /** Palo Alto names applications in their own column; an empty one elsewhere means no limit. */
+    private void application(Rule rule, List<String> hard) {
+        var cell = rule.application();
+        if (cell.refs().isEmpty() && !cell.negated()) {
+            if (vendor().equals("PAN")) hard.add(PolicyObjects.APPLICATION);
+            return;
+        }
+        boolean any = !cell.negated() && cell.refs().stream().anyMatch(reference -> {
+            PolicyObject object = snapshot.objects().get(reference);
+            return object != null && object.type().equals("any") && object.status().equals("RESOLVED");
+        });
+        if (!any) hard.add(PolicyObjects.APPLICATION);
+    }
+
+    /** As {@code PolicyScheduleExpiry}: only a rule whose every schedule is proven past its end cannot match. */
+    private boolean expired(Rule rule) {
+        if (asOf == null) return false;
+        List<String> references = new ArrayList<>(rule.extras().getOrDefault("time", List.of()));
+        references.addAll(rule.extras().getOrDefault("schedule", List.of()));
+        return !references.isEmpty() && references.stream().allMatch(reference -> {
+            PolicyObject object = snapshot.objects().get(reference);
+            return object != null && "RESOLVED".equals(object.status()) && !"time-group".equals(object.type())
+                    && object.schedule() != null && "expired".equals(object.schedule().status(asOf));
+        });
+    }
+
+    // ------------------------------------------------------------------ zones
+
+    private record Side(Intervals lower, Intervals upper) {
+    }
+
+    /** The addresses behind the zones: an address in no known zone, or in two, could be in any of them. */
+    private Side side(List<String> names) {
+        if (names.contains("any")) return new Side(FULL, FULL);
+        Intervals listed = Intervals.union(Intervals.ADDRESS_MAX,
+                names.stream().map(n -> zones.getOrDefault(n, EMPTY)).toList());
+        return new Side(listed.minus(ambiguous), listed.union(zoned.complement()));
+    }
+
+    private void boxes(Addresses source, Addresses destination, List<String> from, List<String> to, String type,
+            List<Box> certain, List<Box> possible) {
+        List<Side[]> pairs = new ArrayList<>();
+        Intervals unzoned = zoned.complement();
+        List<String> known = List.copyOf(zones.keySet());
+        if (type.equals("intrazone")) {
+            for (String zone : from.contains("any") ? known : from) {
+                Side side = side(List.of(zone));
+                pairs.add(new Side[] {side, side});
+            }
+            pairs.add(new Side[] {new Side(EMPTY, unzoned), new Side(EMPTY, unzoned)});
+        } else if (type.equals("interzone")) {
+            for (String first : from.contains("any") ? known : from) {
+                for (String second : to.contains("any") ? known : to) {
+                    if (!first.equals(second)) pairs.add(new Side[] {side(List.of(first)), side(List.of(second))});
+                }
+            }
+            pairs.add(new Side[] {new Side(EMPTY, unzoned), new Side(EMPTY, FULL)});
+            pairs.add(new Side[] {new Side(EMPTY, FULL), new Side(EMPTY, unzoned)});
+        } else {
+            pairs.add(new Side[] {side(from), side(to)});
+        }
+        for (Side[] pair : pairs) {
+            add(certain, source.lower().intersect(pair[0].lower()), destination.lower().intersect(pair[1].lower()));
+            add(possible, source.upper().intersect(pair[0].upper()), destination.upper().intersect(pair[1].upper()));
+        }
+    }
+
+    private static void add(List<Box> boxes, Intervals source, Intervals destination) {
+        if (!source.isEmpty() && !destination.isEmpty()) boxes.add(new Box(source, destination));
+    }
+
+    // ------------------------------------------------------------------ what follows the last rule
+
+    /**
+     * A collected override of a local firewall's default rule that allows: traffic no rule matched could pass by it, so it
+     * is judged as a last rule. Without one there is no matching rule; the vendor default is never assumed.
+     */
+    private void panDefaults() {
+        List<Map.Entry<Section, Rule>> rules = snapshot.sections().stream()
+                .filter(s -> PolicySnapshot.PAN_LOCAL_DEFAULT.equals(s.name()))
+                .flatMap(s -> s.rules().stream().map(r -> Map.entry(s, r))).toList();
+        if (rules.stream().noneMatch(e -> PERMIT.contains(e.getValue().action()))) return;
+        for (var entry : rules) {
+            Rule rule = entry.getValue();
+            List<Box> certain = new ArrayList<>();
+            List<Box> possible = new ArrayList<>();
+            boxes(Addresses.exact(FULL), Addresses.exact(FULL), List.of("any"), List.of("any"),
+                    String.join(",", rule.extras().getOrDefault("rule-type", List.of("universal"))), certain, possible);
+            defaults.add(new Match(rule, ref(entry.getKey(), rule), PERMIT.contains(rule.action()) ? Action.PERMIT : Action.DROP,
+                    certain, possible, PortSet.ALL, PortSet.ALL, PAN_DEFAULT_RULE_OVERRIDE, Addresses.exact(FULL),
+                    Services.exact(PortSet.ALL)));
+        }
+    }
+
+    /** Only the single implicit deny proves a drop; a zone's intrazone allow is not evaluated (A0-FG-10). */
+    private void fortiGateEnd() {
+        List<Section> implicit = snapshot.sections().stream().filter(s -> "FGT implicit".equals(s.source())).toList();
+        boolean denyOnly = implicit.size() == 1 && implicit.get(0).rules().size() == 1
+                && "deny".equals(implicit.get(0).rules().get(0).action());
+        if (!denyOnly) unmatched = FGT_INTRAZONE_UNKNOWN;
+    }
+
+    // ------------------------------------------------------------------ first match
+
+    /** What this policy decides for every source, destination and port asked; each of them ends up in exactly one result. */
+    List<Decided> decide(Intervals source, Intervals destination, PortSet ports, Budget budget) {
+        List<Decided> out = new ArrayList<>();
+        List<Decided> passing = new ArrayList<>();
+        for (Protocol protocol : Protocol.values()) {
+            Intervals asked = protocol.of(ports);
+            if (!asked.isEmpty()) {
+                passing.add(new Decided(new Piece(source, destination, protocol, asked), PortVerdict.PASSES, null, null));
+            }
+        }
+        if (problem != null) {
+            return passing.stream().map(d -> new Decided(d.piece(), PortVerdict.UNKNOWN, null, problem)).toList();
+        }
+        // Every ordered layer must pass; a drop anywhere is a drop, else the first UNKNOWN stays.
+        for (List<Match> layer : layers) {
+            List<Decided> next = new ArrayList<>();
+            for (Decided before : passing) {
+                List<Decided> here = new ArrayList<>();
+                layer(layer, before.piece(), here, 0, budget);
+                for (Decided d : here) {
+                    if (d.verdict() == PortVerdict.DROPPED) out.add(d);
+                    else if (before.verdict() == PortVerdict.UNKNOWN) {
+                        next.add(new Decided(d.piece(), before.verdict(), before.rule(), before.reason()));
+                    } else next.add(d);
+                }
+            }
+            passing = next;
+        }
+        out.addAll(passing);
+        return out;
+    }
+
+    private void layer(List<Match> matches, Piece asked, List<Decided> out, int depth, Budget budget) {
+        List<Piece> left = new ArrayList<>(List.of(asked));
+        List<Match> all = matches;
+        if (depth == 0 && !defaults.isEmpty()) {
+            all = new ArrayList<>(matches);
+            all.addAll(defaults);
+        }
+        for (Match match : all) {
+            if (left.isEmpty()) break;
+            for (Box box : match.certain()) {
+                left = take(left, box, match.certainPorts(), budget, hit -> decided(match, hit, out, depth, budget));
+            }
+            for (Box box : match.possible()) {
+                left = take(left, box, match.possiblePorts(), budget,
+                        hit -> out.add(new Decided(hit, PortVerdict.UNKNOWN, match.ref(), match.reason())));
+            }
+        }
+        for (Piece piece : left) {
+            out.add(unmatched == null
+                    ? new Decided(piece, PortVerdict.DROPPED, null, SourceReachResult.NO_MATCHING_RULE)
+                    : new Decided(piece, PortVerdict.UNKNOWN, null, unmatched));
+        }
+    }
+
+    private void decided(Match match, Piece hit, List<Decided> out, int depth, Budget budget) {
+        switch (match.action()) {
+            case PERMIT -> out.add(new Decided(hit, PortVerdict.PASSES, match.ref(), null));
+            case DROP -> out.add(new Decided(hit, PortVerdict.DROPPED, match.ref(), null));
+            case APPLY -> {
+                List<Match> child = inline.get(Objects.requireNonNull(match.rule().id()));
+                if (child == null || depth >= MAX_DEPTH) {
+                    out.add(new Decided(hit, PortVerdict.UNKNOWN, match.ref(), INLINE_UNSUPPORTED));
+                } else {
+                    layer(child, hit, out, depth + 1, budget);
+                }
+            }
+            case OTHER -> out.add(new Decided(hit, PortVerdict.UNKNOWN, match.ref(), match.reason()));
+        }
+    }
+
+    /** Hands the part of each piece the rule takes to {@code hit} and returns the rest. */
+    private static List<Piece> take(List<Piece> pieces, Box box, PortSet ports, Budget budget, Consumer<Piece> hit) {
+        List<Piece> rest = new ArrayList<>();
+        for (Piece piece : pieces) {
+            budget.spend();
+            Intervals source = piece.source().intersect(box.source());
+            Intervals destination = piece.destination().intersect(box.destination());
+            Intervals taken = piece.ports().intersect(piece.protocol().of(ports));
+            if (source.isEmpty() || destination.isEmpty() || taken.isEmpty()) {
+                rest.add(piece);
+                continue;
+            }
+            keep(rest, piece.source().minus(box.source()), piece.destination(), piece.protocol(), piece.ports());
+            keep(rest, source, piece.destination().minus(box.destination()), piece.protocol(), piece.ports());
+            keep(rest, source, destination, piece.protocol(), piece.ports().minus(taken));
+            hit.accept(new Piece(source, destination, piece.protocol(), taken));
+        }
+        return rest;
+    }
+
+    private static void keep(List<Piece> out, Intervals source, Intervals destination, Protocol protocol, Intervals ports) {
+        if (!source.isEmpty() && !destination.isEmpty() && !ports.isEmpty()) {
+            out.add(new Piece(source, destination, protocol, ports));
+        }
+    }
+}

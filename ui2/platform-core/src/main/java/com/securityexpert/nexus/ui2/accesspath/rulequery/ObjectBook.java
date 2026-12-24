@@ -457,20 +457,8 @@ final class ObjectBook {
         }
     }
 
-    /** {@code a.b.c.d}, {@code a.b.c.d/len} for a whole network, else {@code first - last}. */
     static String text(Intervals set) {
-        List<String> out = new ArrayList<>();
-        for (long[] r : set.ranges()) {
-            long size = r[1] - r[0] + 1;
-            if (size == 1) {
-                out.add(Intervals.addressText(r[0]));
-            } else if (Long.bitCount(size) == 1 && r[0] % size == 0) {
-                out.add(Intervals.addressText(r[0]) + "/" + (32 - Long.numberOfTrailingZeros(size)));
-            } else {
-                out.add(Intervals.addressText(r[0]) + " - " + Intervals.addressText(r[1]));
-            }
-        }
-        return String.join(", ", out);
+        return set.text();
     }
 
     Leaves serviceMembers(List<Ref> refs, int budget) {

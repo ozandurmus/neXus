@@ -7,30 +7,30 @@ import java.util.List;
  * What a service side opens: TCP ports, UDP ports, other IP protocols and ICMP. A rule that only opens ICMP opens no port
  * ({@link #opensNothing}).
  */
-record PortSet(Intervals tcp, Intervals udp, boolean other, boolean icmp) {
+public record PortSet(Intervals tcp, Intervals udp, boolean other, boolean icmp) {
 
-    static final PortSet NONE = new PortSet(Intervals.none(Intervals.PORT_MAX), Intervals.none(Intervals.PORT_MAX), false, false);
-    static final PortSet ALL = new PortSet(Intervals.all(Intervals.PORT_MAX), Intervals.all(Intervals.PORT_MAX), true, true);
-    static final PortSet ICMP = new PortSet(NONE.tcp, NONE.udp, false, true);
-    static final PortSet OTHER_PROTOCOL = new PortSet(NONE.tcp, NONE.udp, true, false);
+    public static final PortSet NONE = new PortSet(Intervals.none(Intervals.PORT_MAX), Intervals.none(Intervals.PORT_MAX), false, false);
+    public static final PortSet ALL = new PortSet(Intervals.all(Intervals.PORT_MAX), Intervals.all(Intervals.PORT_MAX), true, true);
+    public static final PortSet ICMP = new PortSet(NONE.tcp, NONE.udp, false, true);
+    public static final PortSet OTHER_PROTOCOL = new PortSet(NONE.tcp, NONE.udp, true, false);
 
-    static PortSet tcp(long first, long last) {
+    public static PortSet tcp(long first, long last) {
         return new PortSet(Intervals.of(Intervals.PORT_MAX, first, last), NONE.udp, false, false);
     }
 
-    static PortSet udp(long first, long last) {
+    public static PortSet udp(long first, long last) {
         return new PortSet(NONE.tcp, Intervals.of(Intervals.PORT_MAX, first, last), false, false);
     }
 
-    PortSet union(PortSet o) {
+    public PortSet union(PortSet o) {
         return new PortSet(tcp.union(o.tcp), udp.union(o.udp), other || o.other, icmp || o.icmp);
     }
 
-    PortSet complement() {
+    public PortSet complement() {
         return new PortSet(tcp.complement(), udp.complement(), !other, !icmp);
     }
 
-    PortSet intersect(PortSet o) {
+    public PortSet intersect(PortSet o) {
         return new PortSet(tcp.intersect(o.tcp), udp.intersect(o.udp), other && o.other, icmp && o.icmp);
     }
 
@@ -38,12 +38,12 @@ record PortSet(Intervals tcp, Intervals udp, boolean other, boolean icmp) {
         return tcp.covers(o.tcp) && udp.covers(o.udp) && (other || !o.other) && (icmp || !o.icmp);
     }
 
-    boolean isFull() {
+    public boolean isFull() {
         return tcp.isFull() && udp.isFull() && other && icmp;
     }
 
     /** No port and no other protocol: nothing, or ICMP only. */
-    boolean opensNothing() {
+    public boolean opensNothing() {
         return tcp.isEmpty() && udp.isEmpty() && !other;
     }
 
@@ -61,7 +61,7 @@ record PortSet(Intervals tcp, Intervals udp, boolean other, boolean icmp) {
     }
 
     /** For example {@code [tcp/443, tcp/8000-8100, udp/53]}; {@code [any]} for everything. */
-    List<String> texts() {
+    public List<String> texts() {
         if (tcp.isFull() && udp.isFull()) return List.of("any");
         List<String> out = new ArrayList<>();
         add(out, "tcp", tcp);
