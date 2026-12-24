@@ -31,6 +31,7 @@ class ZoneMatrixSecurityTest {
                 "GET /api/v2/zone-matrix/versions", ActionRegistry.ZONE_MATRIX_READ,
                 "GET /api/v2/zone-matrix/versions/00000000-0000-4000-8000-000000000001", ActionRegistry.ZONE_MATRIX_READ,
                 "GET /api/v2/zone-matrix/draft", ActionRegistry.ZONE_MATRIX_READ,
+                "GET /api/v2/zone-matrix/ipam-proposal", ActionRegistry.ZONE_MATRIX_READ,
                 "POST /api/v2/zone-matrix/lookup", ActionRegistry.ZONE_MATRIX_ZONES_READ,
                 "POST /api/v2/zone-matrix/draft/zones", ActionRegistry.ZONE_MATRIX_EDIT,
                 "PUT /api/v2/zone-matrix/draft/zones/zone-1", ActionRegistry.ZONE_MATRIX_EDIT,

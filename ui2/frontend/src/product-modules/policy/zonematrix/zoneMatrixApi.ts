@@ -468,6 +468,49 @@ export const getZoneDraft = (blocks: boolean) => apiCall<ZoneDraftResponse>(`${B
 export const lookupZoneAddress = (address: string, versionId?: string) =>
   apiCall<ZoneLookupResult>(`${BASE}/lookup`, "POST", versionId ? { address, version_id: versionId } : { address });
 
+/** How one proposed zone stands against the zone definition it was compared with. */
+export type IpamZoneStatus =
+  "NEW" | "SAME" | "DIFFERS" | "NAME_CLASH" | "NAME_NOT_USABLE" | "TOO_MANY_BLOCKS" | "NOTHING_TO_ADD" | "NOT_COMPARED";
+
+/** One proposed zone. The block lists are absent in the masked view; a list holds at most 200, its `_count` all. */
+export interface IpamProposedZone {
+  readonly value: string;
+  readonly status: IpamZoneStatus;
+  readonly networks: number;
+  readonly person_zone_networks: number;
+  readonly block_count: number;
+  readonly addresses: string;
+  /** Every block of a `NEW` zone, never cut; `null` for the others. */
+  readonly blocks?: readonly string[] | null;
+  readonly ipam_only?: readonly string[];
+  readonly ipam_only_count?: number;
+  readonly zone_only?: readonly string[];
+  readonly zone_only_count?: number;
+  readonly held_elsewhere?: readonly string[];
+  readonly held_elsewhere_count?: number;
+}
+
+export interface IpamZoneProposalResponse {
+  readonly masked: boolean;
+  readonly last_import_at: string | null;
+  readonly import_sources: readonly string[];
+  readonly compared_with: "DRAFT" | "ACTIVE" | null;
+  readonly draft_revision: number | null;
+  readonly counts: {
+    readonly total: number; readonly used: number; readonly unzoned: number; readonly link_only: number;
+    readonly disabled: number; readonly missing: number; readonly conflicted: number; readonly unreadable: number;
+    readonly person_zone: number;
+  };
+  readonly zones: readonly IpamProposedZone[];
+  readonly conflict_count: number;
+  readonly conflicts?: readonly { readonly block: string; readonly values: readonly string[] }[];
+  readonly unzoned?: readonly string[];
+  readonly unzoned_count?: number;
+}
+
+/** Draft zones proposed from the stored IPAM networks: a preview. The unmasked read shows blocks and is audited. */
+export const getIpamZoneProposal = () => apiCall<IpamZoneProposalResponse>(`${BASE}/ipam-proposal`, "GET");
+
 /** `revision` is the draft revision the editor is looking at; `null` when there is no draft yet. */
 export const createZone = (revision: number | null, zone: ZoneInput) =>
   apiCall<ZoneEditResult>(`${BASE}/draft/zones`, "POST", { revision, ...zone });

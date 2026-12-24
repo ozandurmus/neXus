@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.zonematrix;
 
+import com.securityexpert.nexus.ui2.persistence.ipam.IpamNetworkRepository;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
@@ -40,6 +41,7 @@ public final class ZoneMatrixController {
     private final ActionRegistry actions;
 
     private final ZoneMatrixSettingsService settings;
+    private IpamNetworkRepository ipamNetworks;
 
     /** Without the settings service the two settings routes answer 503; nothing else changes. */
     public ZoneMatrixController(ZoneMatrixService service, ZoneMatrixRunService runs, RbacEvaluator rbac, ActionRegistry actions) {
@@ -50,6 +52,12 @@ public final class ZoneMatrixController {
     public ZoneMatrixController(ZoneMatrixService service, ZoneMatrixRunService runs, RbacEvaluator rbac, ActionRegistry actions,
             ZoneMatrixSettingsService settings) {
         this.service = service; this.runs = runs; this.rbac = rbac; this.actions = actions; this.settings = settings;
+    }
+
+    /** The stored IPAM network list, for the zone proposal only; without it that route answers 503. */
+    @Autowired(required = false)
+    public void setIpamNetworks(IpamNetworkRepository ipamNetworks) {
+        this.ipamNetworks = ipamNetworks;
     }
 
     public record ZoneRequest(Long revision, String name, String description, String role, java.util.List<String> blocks) {}
@@ -79,6 +87,23 @@ public final class ZoneMatrixController {
     @GetMapping("/api/v2/zone-matrix/draft")
     public ResponseEntity<?> draft(@RequestParam(name = "blocks", defaultValue = "0") String blocks, HttpServletRequest request) {
         return run(() -> with(service.draft(view(request, blocks), actor(request), masked(request), reviewer(request)), request));
+    }
+
+    /**
+     * Draft zones proposed from the stored IPAM networks (PO 2026-12-23): a preview only. A person adds a proposed zone
+     * through {@code POST /draft/zones}; no IPAM or device call is made. The unmasked answer carries blocks and so needs
+     * {@code zone_matrix_zones_read}; the masked persona gets counts and masked values.
+     */
+    @GetMapping("/api/v2/zone-matrix/ipam-proposal")
+    public ResponseEntity<?> ipamProposal(HttpServletRequest request) {
+        boolean masked = masked(request);
+        ResponseEntity<?> answer = run(() -> {
+            if (!masked && !permitted(request, ActionRegistry.ZONE_MATRIX_ZONES_READ))
+                throw new Refused(403, "ZONE_BLOCKS_NOT_PERMITTED", "the proposal shows zone blocks; it needs zone_matrix_zones_read");
+            if (ipamNetworks == null) throw new Refused(503, "IPAM_UNAVAILABLE", "the IPAM network list is not available");
+            return with(service.ipamProposal(actor(request), masked, ipamNetworks.all()), request);
+        });
+        return ResponseEntity.status(answer.getStatusCode()).cacheControl(CacheControl.noStore()).body(answer.getBody());
     }
 
     @PostMapping("/api/v2/zone-matrix/lookup")
