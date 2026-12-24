@@ -51,7 +51,7 @@ them. `GET` only, apart from session login and logout. Never issued: `nsrunningc
 | 4 Timeout | 30 s per request; response cap 16 MiB; run ceiling 15 minutes |
 | 5 Retry | None. A failed read ends with its outcome class and the run continues with the next row. A failed N0a ends the run (`AUTH_FAILED` / `SESSION_START_FAILED`) |
 | 6 Maximum frequency per endpoint | Measurement only: one PO-approved run against the PO-chosen test unit. No schedule. At most 2 requests per second |
-| 7 Session reuse | One N0a per run; its `NITRO_AUTH_TOKEN` value is sent as the `Cookie` header on every read and on N0b; requests strictly serial; no second session; N0b is sent after success and after failure whenever a session cookie was issued. The cookie value is never written to disk, log or audit row. No session timeout value is sent |
+| 7 Session reuse | One N0a per run; its `NITRO_AUTH_TOKEN` value is sent as the `Cookie` header on every read and on N0b; requests strictly serial; no second session; N0b is sent after success and after failure whenever a session cookie was issued. The cookie value is never written to disk, log or audit row. No session timeout value is sent. **Note 2026-12-24:** the session value is the `NITRO_AUTH_TOKEN` cookie; if the answer set none, and only for a 2xx answer with error number 0, the top-level string `sessionid` of the body. Either is sent the same way (`Cookie: NITRO_AUTH_TOKEN=<value>`, not decoded or re-encoded) and logged out. A value with control characters, non-ASCII, space, `;` or `,`, or over 4096 characters, is refused |
 | Paging | **None proposed.** The 14.1 reference shows `?pagesize=#no;pageno=#no` on the resource pages and `?pagesize=10&pageno=3` in its introduction; the two disagree. Whether an unpaged `GET` returns every object, or truncates, is `UNKNOWN` (M-C4) |
 | Partitions | The account's default partition only. Whether other partitions exist is not read (section 5) |
 | Literal wire form | Sent byte for byte as written in the row |
@@ -70,7 +70,7 @@ names present and absent, other key names (names only, bounded).
 
 | # | Exact literal | Why | Unsupported behaviour | Secret risk | Documented answer | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| N0a | `POST /nitro/v1/config/login` with `Content-Type: application/json` and body `{"login":{"username":"<USER>","password":"<SECRET>"}}`, both filled only by code from the credential-store reference | Every read needs the session | 401 -> `AUTH_FAILED`; any other non-2xx, or a 2xx without the cookie -> `SESSION_START_FAILED`; no read is sent, no second attempt. A cookie issued on a failed start is still logged out | **High.** The body carries the password; the answer's `Set-Cookie` carries the session token. Body never logged; token in memory only | `201 Created`, `Set-Cookie:NITRO_AUTH_TOKEN=<tokenvalue>; path=/nitro/v1` | PROPOSED |
+| N0a | `POST /nitro/v1/config/login` with `Content-Type: application/json` and body `{"login":{"username":"<USER>","password":"<SECRET>"}}`, both filled only by code from the credential-store reference | Every read needs the session | 401 -> `AUTH_FAILED`; any other non-2xx, or a 2xx without the cookie -> `SESSION_START_FAILED`; no read is sent, no second attempt. A cookie issued on a failed start is still logged out. **Note 2026-12-24:** the session may also come from the body `sessionid` (section 2, "Session reuse"). An accepted login (2xx, error number 0) with no session of either form -> `LOGIN_ACCEPTED_NO_SESSION`. An error answer's `sessionid` (second-factor challenge) is never used. The projection adds `sessionForm` (`COOKIE` / `BODY` / `NONE`) and, when `NONE`, only the names of the cookies set and of the top-level body keys (at most 16 each, 64 characters) | **High.** The body carries the password; the answer's `Set-Cookie` carries the session token. Body never logged; token in memory only | `201 Created`, `Set-Cookie:NITRO_AUTH_TOKEN=<tokenvalue>; path=/nitro/v1` | PROPOSED |
 | N0b | `POST /nitro/v1/config/logout` with `Content-Type: application/json`, the session `Cookie` and body `{"logout":{}}` | Ends the session the run opened | Any outcome is recorded; it does not change the result of the reads | The cookie header carries the token; the answer is not parsed beyond key names | `201 Created` | PROPOSED |
 
 ### 3.2 Reads
@@ -155,3 +155,8 @@ One test unit, registered by a security_admin, default partition. No fleet run, 
   `https://docs.netscaler.com/us/en/citrix-adc/current-release/system/authentication-and-authorization-for-system-user/user-usergroups-command-policies.html`:
   the built-in `read-only` policy ("Read-only access to all show commands except show ns runningConfig, show ns
   ns.conf, and the show commands for the NetScaler command group").
+- Added 2026-12-24 (login answer and session header), "Performing basic NetScaler operations",
+  `https://developer-docs.netscaler.com/en-us/adc-nitro-api/current-release/performing-basic-netscaler-operations.html`:
+  `201 Created`, `Set-Cookie:NITRO_AUTH_TOKEN=<tokenvalue>`, the session ID in the request header of later operations as
+  `Cookie:NITRO_AUTH_TOKEN=<tokenvalue>`; a body `sessionid` is shown only in the second-factor answer. That the body
+  value of a plain login equals the cookie value, and any URL encoding, are not stated (`UNKNOWN`).

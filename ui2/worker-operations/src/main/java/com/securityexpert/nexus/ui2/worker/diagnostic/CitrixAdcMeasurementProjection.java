@@ -23,14 +23,17 @@ import com.securityexpert.nexus.ui2.jobs.diagnostic.CitrixAdcCommandMeasurement.
  * projection holds the outcome class, elapsed milliseconds, the HTTP status, a size bucket, the NITRO error number, for a read
  * the item count and the item key names against the row's documented names, and the secret-shape booleans.
  *
- * <p>Never projected: any address, object name, host name, account name, cookie, message text, header or body excerpt. Every
- * field name is {@code UNVERIFIED} until measured.</p>
+ * <p>The login row says which session form was used ({@link CitrixAdcLoginSession.Form}) and, when none, the bounded names of
+ * the cookies set and of the top-level body keys.</p>
+ *
+ * <p>Never projected: any address, object name, host name, account name, session or cookie value, message text, header or body
+ * excerpt. Every field name is {@code UNVERIFIED} until measured.</p>
  */
 public final class CitrixAdcMeasurementProjection {
     private CitrixAdcMeasurementProjection() {}
 
     public enum Outcome {
-        OK, AUTH_FAILED, SESSION_START_FAILED, HTTP_4XX, HTTP_5XX, NOT_JSON, QUERY_FORM_REJECTED, NITRO_ERROR, TIMEOUT,
+        OK, AUTH_FAILED, SESSION_START_FAILED, LOGIN_ACCEPTED_NO_SESSION, HTTP_4XX, HTTP_5XX, NOT_JSON, QUERY_FORM_REJECTED, NITRO_ERROR, TIMEOUT,
         TLS_REFUSED, CHANNEL_FAILED, OVER_CAP
     }
 
@@ -79,7 +82,13 @@ public final class CitrixAdcMeasurementProjection {
         if (status >= 300 && status < 400) projection.put("reason", "REDIRECT_NOT_FOLLOWED");
         boolean withdrawn = false;
         if (row.login()) {
-            projection.put("sessionCookiePresent", answered.sessionCookie() != null);
+            CitrixAdcLoginSession session = answered.session();
+            projection.put("sessionCookiePresent", session.form() == CitrixAdcLoginSession.Form.COOKIE);
+            projection.put("sessionForm", session.form().name());
+            if (session.form() == CitrixAdcLoginSession.Form.NONE) {
+                projection.put("cookieNames", session.cookieNames());
+                projection.put("bodyKeyNames", session.bodyKeyNames());
+            }
         } else if (row.read() && walk != null && status >= 200 && status < 300) {
             withdrawn = walk.secret.containsValue(Boolean.TRUE);
             projection.put("resourcePresent", walk.resourcePresent);
@@ -98,7 +107,10 @@ public final class CitrixAdcMeasurementProjection {
         boolean nitroError = walk != null && walk.errorCode != null && walk.errorCode != 0;
         if (row.login()) {
             if (status == 401) return Outcome.AUTH_FAILED;
-            return success && !nitroError && answered.sessionCookie() != null ? Outcome.OK : Outcome.SESSION_START_FAILED;
+            if (!success || nitroError) return Outcome.SESSION_START_FAILED;
+            if (answered.sessionCookie() != null) return Outcome.OK;
+            // Error number 0 stated, but no session of either form: not to be mistaken for a refused account.
+            return walk != null && walk.errorCode != null ? Outcome.LOGIN_ACCEPTED_NO_SESSION : Outcome.SESSION_START_FAILED;
         }
         if (answered.overCap()) return Outcome.OVER_CAP;
         if (success) {

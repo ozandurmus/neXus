@@ -23,6 +23,9 @@ amendment: no row has been run. Open: the measurement job needs an `ENROLLED` de
 (`PO_DECISION_RECORD_2026_09_14B_...`) admits only the enrollment confirm against `DRAFT`; a Nexus is registered `DRAFT` with
 no confirm (onboarding draft B-1 / O-2), so the PO decides how the first measurement target is admitted.
 
+**Addendum 2026-12-24** (this document stays DRAFT). The rows were measured once on one switch on 2026-12-23 and
+2026-12-24; section 6 records the value-free result. Statements above that no row has been run describe 2026-12-16.
+
 Authority: `PO_DECISION_RECORD_2026_12_15_PATH_ANALYSIS_TUFIN_PARITY.md` (RATIFIED) Q3; AGENTS.md "Network action
 taxonomy", "Vendor semantics law", "Raw-evidence law", "Identity law"; shape of `DEVICE_FIRST_CONTACT_COMMAND_GATE_ENTRIES.md`
 and `CP_INVENTORY_COMMAND_GATE_ENTRIES.md`. Source ids (T-n, S-n) refer to the Sources list of the onboarding draft.
@@ -110,6 +113,40 @@ depends on directly:
 - **NQ-6 polling frequency start value** — recommendation: on demand only until the Nexus stratum is
   `REAL_ENV_VALIDATED`; then once every 24 h per device with the existing worker concurrency; never more than once
   per hour without a new gate review.
+
+## 6. Measured 2026-12-23 and 2026-12-24 (value-free)
+
+One Cisco NX-OS switch, PO-approved read-only requests, rows `nxos_measure_n1` .. `n16`. Only outcomes and key names are
+recorded here. One unit is one unit: nothing below is proven for another switch, platform or release. The measurement
+approval is not an approval for a regular read set; every row in §2 stays `PROPOSED` for that purpose.
+
+The supplied results carry no row state, secret-presence flags, identity result, sizes, timings, pager count, line count
+or table row counts. Each of these is `UNKNOWN` here and is checked in the stored measurement record before a row enters a
+regular read set. "Readable" means one strict JSON object was read (for N7: a non-empty text with no error line); it does
+not prove that any value can be parsed.
+
+| Row | Outcome | Readable | Key names | What it answers; what stays `UNKNOWN` |
+| --- | --- | --- | --- | --- |
+| N1 | `OK` | yes | `ROW_package_list`, `TABLE_package_list`, `bios_cmpl_time`, `bios_ver_str`, `bootflash_size`, `chassis_id`, `cpu_name`, `header_str`, `host_name`, `kern_uptm_days`, `kern_uptm_hrs`, `kern_uptm_mins`, `kern_uptm_secs`, `kick_cmpl_time`, `kick_file_name`, `kick_tmstmp`, `kickstart_ver_str`, `manufacturer`, `mem_type`, `memory`, `nxos_cmpl_time`, `nxos_file_name`, `nxos_tmstmp`, `nxos_ver_str`, `package_id`, `plugins`, `proc_board_id`, `release_type`, `rr_ctime`, `rr_reason`, `rr_service`, `rr_sys_ver`, `rr_usecs` | O-3: the interactive shell works (an exec channel was not tried). `proc_board_id` exists. Both `nxos_ver_str` and `kickstart_ver_str` exist; which names the running release is `UNKNOWN`. O-1: release values not recorded |
+| N2 | `OK` | yes | `ROW_inv`, `TABLE_inv`, `desc`, `name`, `productid`, `serialnum`, `vendorid` | The JSON names (S-14) are now seen. `serialnum` exists; whether an entry is named `Chassis` is not shown by key names. Relation of its serial to `proc_board_id` is `UNKNOWN` |
+| N3 | `OK` | yes | `ROW_vdc`, `TABLE_vdc`, `lc-support`, `mac`, `state`, `vdc_id`, `vdc_name`, `vtype` | The command is accepted on this unit, although §2 expected a refusal on Nexus 9000. Platform and VDC count are `UNKNOWN` |
+| N4 | `OK` | yes | `ROW_vrf`, `TABLE_vrf`, `vrf_id`, `vrf_name`, `vrf_reason`, `vrf_state` | VRF list, id and state fields exist. State vocabulary `UNKNOWN` |
+| N5 | `OK`, `REJOINED` | yes | `ROW_intf`, `TABLE_intf`, `admin-state`, `bbyte-consumed`, `bbyte-fwd`, `bbyte-orig`, `bbyte-recv`, `bbyte-sent`, `bcast-addr`, `bpkt-consumed`, `bpkt-fwd`, `bpkt-orig`, `bpkt-recv`, `bpkt-sent`, `dir-bcast`, `icmp-redirect`, `intf-name`, `iod`, `ip-disabled`, `ip-forwarding`, `ip-ls-type`, `ip-unreach`, `lbyte-consumed`, `lbyte-fwd`, `lbyte-orig`, `lbyte-recv`, `lbyte-sent`, `lcl-proxy-arp`, `link-state`, `lpkt-consumed`, `lpkt-fwd`, `lpkt-orig`, `lpkt-recv`, `lpkt-sent`, `maddr`, `masklen`, `mbyte-consumed`, `mbyte-fwd`, `mbyte-orig`, `mbyte-recv`, `mbyte-sent`, `mpkt-consumed`, `mpkt-fwd`, `mpkt-orig`, `mpkt-recv`, `mpkt-sent`, `mrouting`, `mtu`, `num-addr`, `num-maddr`, `port-unreach`, `pref`, `prefix`, `proto-state`, `proxy-arp`, `stats-last-reset`, `subnet`, `tag`, `ubyte-consumed`, `ubyte-fwd`, `ubyte-orig`, `ubyte-recv`, `ubyte-sent`, `upkt-consumed`, `upkt-fwd`, `upkt-orig`, `upkt-recv`, `upkt-sent`, `urpf-mode`, `vrf-name-out` | Interface, VRF, `prefix` / `masklen` and the three state fields exist. No key for a secondary address was seen: its shape is `UNKNOWN` |
+| N6 | `OK`, `REJOINED` | yes | `ROW_addrf`, `ROW_path`, `ROW_prefix`, `ROW_vrf`, `TABLE_addrf`, `TABLE_path`, `TABLE_prefix`, `TABLE_vrf`, `addrf`, `attached`, `clientname`, `ifname`, `ipnexthop`, `ipprefix`, `mcast-nhops`, `metric`, `pref`, `type`, `ubest`, `ucast-nhops`, `uptime`, `vrf-name-out` | VRF → address family → prefix → path nesting, next hop, interface, source (`clientname`), preference and metric exist. Value vocabularies and the shape of a discard route or a next hop in another VRF are `UNKNOWN` |
+| N7 | `OK` (text) | answered | none (text row) | The brief form is accepted. The column layout was not recorded |
+| N8 | `REFUSED` | no | none | VRRPv2 not readable here. Why (feature, role, syntax) is `UNKNOWN`; it does not prove VRRP is off |
+| N9 | `REFUSED` | no | none | As N8 |
+| N10 | `OK`, `REJOINED` | yes | `ROW_cfcFeatureCtrlTable`, `TABLE_cfcFeatureCtrlTable`, `cfcFeatureCtrlAction2`, `cfcFeatureCtrlIndex2`, `cfcFeatureCtrlInstanceNum2`, `cfcFeatureCtrlLastAction2`, `cfcFeatureCtrlLastActionResult2`, `cfcFeatureCtrlLastFailureReason2`, `cfcFeatureCtrlName2`, `cfcFeatureCtrlOpStatus2`, `cfcFeatureCtrlOpStatusReason2`, `cfcFeatureCtrlTag2` | A feature name and an operational status field exist. Values were not recorded: which features are on, and the status vocabulary, are `UNKNOWN`. So the cause of N8, N9, N11, N12, N16 stays `UNKNOWN` |
+| N11 | `REFUSED` | no | none | vPC state not readable here; it does not prove vPC is off |
+| N12 | `REFUSED` | no | none | The pair test of onboarding draft §4.2 cannot run from this measurement |
+| N13 | `OK`, `REJOINED` | yes | `ROW_ip_ipv6_mac`, `ROW_seqno`, `TABLE_ip_ipv6_mac`, `TABLE_seqno`, `acl_name`, `dest_any`, `dest_ip_prefix`, `dest_port1_num`, `dest_port1_str`, `dest_port2_num`, `dest_port_op`, `icmp_str`, `ip`, `op_ip_ipv6_mac`, `permitdeny`, `proto_str`, `seqno`, `show_summary`, `src_any`, `src_ip_prefix`, `src_port1_num`, `src_port1_str`, `src_port_op` | S-12 JSON form exists: name, sequence, action, protocol, `any` / prefix and port operators. No key for an object-group reference or a host/wildcard form was seen: those shapes are `UNKNOWN` |
+| N14 | `OK`, `REJOINED` | yes | `ROW_ip_ipv6_mac`, `TABLE_ip_ipv6_mac`, `acl_name`, `active_if_header`, `conf_if_header`, `num_ace`, `op_ip_ipv6_mac`, `show_summary` | ACL name and entry count exist. No interface or direction key was seen under the two header keys: **ACL bindings are not readable from this measurement**. Whether none is configured or the JSON omits them is `UNKNOWN` |
+| N15 | `EMPTY` | no | none | The answer had nothing. It does not prove that no object group exists; the shape is `UNKNOWN` |
+| N16 | `REFUSED` | no | none | PBR presence is `UNKNOWN`; it does not prove PBR is off |
+
+Other open items: O-2 has its two identity reads answered (N1, N2), but the identity result was not supplied. O-4 (paging of
+`| json`) is `UNKNOWN` (pager count not supplied); no terminal setting was changed. O-5, O-6, O-7, NQ-3 (account role),
+NQ-7 and NQ-11 are not answered by these results. NQ-5: `| json` was answered on the rows marked readable.
 
 ## Cross-references
 

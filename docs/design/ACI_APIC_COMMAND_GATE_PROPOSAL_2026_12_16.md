@@ -42,6 +42,9 @@ case-sensitive match (`changePassword` in the A0a / A0c answers only); their val
 the five words still discards the row. Open item (4) stands: the model reference has a count class (`moCount`) that A15's
 literal does not name.
 
+**Addendum 2026-12-24.** The rows were measured once against one APIC on 2026-12-23 and 2026-12-24; section 8 records
+the value-free result. Statements above that no request has been sent describe 2026-12-17.
+
 An APIC REST read is a network-device read exactly like a CLI read: every gate column of the Nexus proposal
 (`NEXUS_COMMAND_GATE_PROPOSAL_2026_12_16.md`, whose shape this document copies) applies.
 
@@ -264,6 +267,78 @@ The T1 draft and TS design are not edited by this document; the T1 freeze applie
 | AQ-4 | Multi-Pod / Multi-Site, the APIC release, and other facts the reads cannot see (T1 Q-5, M-A9): ask the team, or add reads? | Ask the team with the account request: APIC release per fabric; Multi-Pod in use (and whether location-aware PBR or `programLocalPodOnly` is used); Multi-Site / Nexus Dashboard Orchestrator managing any tenant (stretched BDs, `virtual` subnets); Remote Leaf; backup PBR policies; Layer 1/2 PBR. Record answers as `feature_confirmations`; until answered, affected paths stay `UNKNOWN` (2026-12-15 Q16). No topology, pod or site reads in this step |
 | AQ-5 | Approve the T1 §4.4 additions as built into the literals here (A1 `pcEnfDir`, A2 `ctrl`, A6 `l3extIp` with `rsp-subtree=full`, A7 `pref`, A8 per-direction graph relations, A11 `isCopy`, A12 `l3Dest` and `vnsRsLIfCtxToInstP`, A13 the five policy flags and destination order)? | Yes, as part of the one measured set; each only widens the parse scope of a read already approved in principle, and none adds a class outside the configuration families of TS §3.1 |
 | AQ-6 | `rsp-prop-include=config-only`: leave out (default `all`, parse-scope drop in memory) as proposed, or add to A2-A13? | Leave out (§1, §4). If the PO wants the smaller answers, add it after the measurement shows which needed properties survive it |
+
+## 8. Measured 2026-12-23 and 2026-12-24 (value-free)
+
+One APIC, PO-approved read-only requests, rows `apic_measure_*`. Only outcomes, class names and property names are recorded.
+One controller of one fabric is one unit: nothing below is proven for another fabric or release. The measurement approval
+is not an approval for a regular read set; every row in §2 stays `PROPOSED` for that purpose.
+
+The supplied results carry no counts, value classes, sizes, timings, page counts or `refreshTimeoutSeconds`; each is
+`UNKNOWN` here. An `OK` read row means, by the projection's own rules, that the secret-output guard did not trip and that
+no class outside the literal appeared. A class the literal names but the answer does not carry is "not seen", never "does
+not exist".
+
+| Row | Outcome | Readable | Classes seen | Named in the literal, not seen | What it answers |
+| --- | --- | --- | --- | --- | --- |
+| A0a | `OK`, 200 | yes | session | - | TS section open item (1): the pinned channel and the login work against this unit |
+| A0b | `OK`, 200 | yes | session | - | The logout request is accepted; CT-A1 (whether it ends the session) stays `UNKNOWN` |
+| A0c | `UNKNOWN`, `NOT_DUE` | not sent | - | - | AQ-3 is not answered: the refresh was never issued, so its URL form stays MEDIUM |
+| A1 | `OK`, 200 | yes | `fvCtx` | - | `pcEnfPref` and `pcEnfDir` exist (AQ-5) |
+| A2 | `OK`, 200 | yes | `fvBD`, `fvRsCtx`, `fvSubnet` | - | `fvSubnet` `ctrl`, `virtual`, `scope` and `fvBD` `unicastRoute` exist (AQ-5) |
+| A3 | `OK`, 200 | yes | `fvAEPg`, `fvRsBd`, `fvRsCons`, `fvRsProv`, `fvSubnet` | - | `pcEnfPref`, `prefGrMemb`, `isAttrBasedEPg`, `matchT` exist |
+| A4 | `OK`, 200 | yes | `l3extOut`, `l3extRsEctx` | - | VRF relation `tDn` exists |
+| A5 | `OK`, 200 | yes | `fvRsCons`, `fvRsProv`, `l3extInstP`, `l3extSubnet` | - | External subnets and contract relations exist |
+| A6 | `OK`, 200 | yes | `l3extIp`, `l3extRsPathL3OutAtt` | `l3extMember` | `rsp-subtree=full` is accepted and `l3extIp` returns (CT-A4, AQ-5). Per-side vPC addresses are `UNKNOWN` |
+| A7 | `OK`, 200 | yes | `ipNexthopP`, `ipRouteP` | - | `pref` on route and next hop exists (AQ-5) |
+| A8 | `OK`, 200 | yes | `vzBrCP`, `vzRsSubjFiltAtt`, `vzRsSubjGraphAtt`, `vzSubj` | `vzInTerm`, `vzOutTerm`, `vzRsFiltAtt`, `vzRsInTermGraphAtt`, `vzRsOutTermGraphAtt` | M-A4 (per-direction shape) stays `UNKNOWN` |
+| A9 | `OK`, 200 | yes | `vzEntry` | - | Protocol and port properties exist |
+| A10 | `OK`, 200 | yes | `vzAny`, `vzRsAnyToCons`, `vzRsAnyToProv` | - | M-A1 for `vzAny`: this account on this fabric reads it |
+| A11 | `OK`, 200 | yes | `vnsAbsGraph`, `vnsAbsNode` | - | `funcType`, `routingMode`, `isCopy` exist; their case and values (M-A2) are `UNKNOWN` |
+| A12 | `OK`, 200 | yes | `vnsLDevCtx`, `vnsLIfCtx`, `vnsRsLDevCtxToLDev`, `vnsRsLIfCtxToBD`, `vnsRsLIfCtxToSvcRedirectPol` | `vnsRsLIfCtxToInstP` | M-A3: the model-named redirect relation is returned. Counts were not supplied. `l3Dest` exists |
+| A13 | `OK`, 200 | yes | `vnsRedirectDest`, `vnsSvcRedirectPol` | - | M-A7: a property `weight` exists on the destination; its meaning is `UNKNOWN`. `AnycastEnabled`, `programLocalPodOnly`, `isL3OutPbr` exist |
+| A14 | `OK`, 200 | yes | `vnsGraphInst`, `vnsNodeInst` | - | `configSt` exists; its values are `UNKNOWN` |
+| A15 | no result supplied | - | - | - | AQ-2 and ESG presence stay `UNKNOWN`; open item (4) stands |
+
+M-A1 is otherwise answered for A1-A14 (200 and a non-empty answer). M-A5, M-A6, the counts of M-A8, M-A9, AQ-1's
+choice of fabric, AQ-4 and AQ-6 are not answered. The backup redirect relation (M-A8) was not requested. Open item (3):
+`fvCtx` and other classes carry `ownerKey` and passed the guard, so the exact-name exemption holds on this unit.
+
+Property names per class (names only):
+
+- A1 `fvCtx`: annotation, bdEnforcedEnable, childAction, descr, dn, extMngdBy, ipDataPlaneLearning, knwMcastAct, lcOwn, modTs, monPolDn, name, nameAlias, ownerKey, ownerTag, pcEnfDir, pcEnfDirUpdated, pcEnfPref, pcTag, scope, seg, status, uid, userdom, vrfId, vrfIndex
+- A2 `fvBD`: OptimizeWanBandwidth, annotation, arpFlood, bcastP, childAction, configIssues, descr, dn, enableRogueExceptMac, epClear, epMoveDetectMode, extMngdBy, hostBasedRouting, intersiteBumTrafficAllow, intersiteL2Stretch, ipLearning, ipv6McastAllow, lcOwn, limitIpLearnToSubnets, llAddr, mac, mcastARPDrop, mcastAllow, modTs, monPolDn, mtu, multiDstPktAct, name, nameAlias, ownerKey, ownerTag, pcTag, scope, seg, serviceBdRoutingDisable, status, type, uid, unicastRoute, unkMacUcastAct, unkMcastAct, userdom, v6unkMcastAct, vmac
+- A2 `fvRsCtx`: annotation, childAction, extMngdBy, forceResolve, lcOwn, modTs, monPolDn, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnFvCtxName, uid, userdom
+- A2 and A3 `fvSubnet`: annotation, childAction, configIssues, ctrl, debugMessage, descr, extMngdBy, ip, ipDPLearning, lcOwn, modTs, monPolDn, name, nameAlias, preferred, rn, scope, status, uid, userdom, virtual
+- A3 `fvAEPg`: annotation, childAction, configIssues, configSt, descr, dn, exceptionTag, extMngdBy, floodOnEncap, fwdCtrl, hasMcastSource, isAttrBasedEPg, isSharedSrvMsiteEPg, lcOwn, matchT, modTs, monPolDn, name, nameAlias, pcEnfPref, pcTag, pcTagAllocSrc, prefGrMemb, prio, scope, shutdown, status, triggerSt, txId, uid, userdom
+- A3 `fvRsBd`: annotation, childAction, extMngdBy, forceResolve, lcOwn, modTs, monPolDn, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnFvBDName, uid, userdom
+- A3 and A5 `fvRsCons`: accessPrivilege, annotation, childAction, ctrctUpd, deplInfo, extMngdBy, forceResolve, intent, lcOwn, modTs, monPolDn, prio, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnVzBrCPName, triggerSt, uid, updateCollection, userdom
+- A3 and A5 `fvRsProv`: accessPrivilege, annotation, childAction, ctrctUpd, extMngdBy, forceResolve, intent, lcOwn, matchT, modTs, monPolDn, prio, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnVzBrCPName, triggerSt, uid, updateCollection, userdom
+- A4 `l3extOut`: annotation, childAction, descr, dn, enforceRtctrl, extMngdBy, lcOwn, modTs, monPolDn, mplsEnabled, name, nameAlias, ownerKey, ownerTag, policyAtBLOnly, status, targetDscp, uid, userdom, vxlanEnabled
+- A4 `l3extRsEctx`: annotation, childAction, extMngdBy, forceResolve, lcOwn, modTs, monPolDn, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnFvCtxName, uid, userdom
+- A5 `l3extInstP`: annotation, childAction, configIssues, configSt, descr, dn, exceptionTag, extMngdBy, floodOnEncap, isSharedSrvMsiteEPg, lcOwn, matchT, mcast, modTs, monPolDn, name, nameAlias, pcEnfPref, pcTag, pcTagAllocSrc, prefGrMemb, prio, scope, status, targetDscp, triggerSt, txId, uid, userdom
+- A5 `l3extSubnet`: aggregate, annotation, childAction, configIssues, debugMessage, descr, extMngdBy, ip, lcOwn, modTs, monPolDn, name, nameAlias, rn, scope, status, uid, userdom
+- A6 `l3extRsPathL3OutAtt`: addr, annotation, autostate, childAction, configIssues, descr, dn, encap, encapScope, extMngdBy, forceResolve, ifInstT, ipv6Dad, isMultiPodDirect, lcOwn, llAddr, mac, modTs, mode, monPolDn, mtu, rType, state, stateQual, status, tCl, tDn, tType, targetDscp, uid, userdom
+- A6 `l3extIp`: addr, annotation, childAction, descr, extMngdBy, ipv6Dad, lcOwn, modTs, monPolDn, name, nameAlias, rn, status, uid, userdom
+- A7 `ipRouteP`: aggregate, annotation, childAction, descr, dn, extMngdBy, fromPfxLen, ip, lcOwn, modTs, monPolDn, name, nameAlias, pref, rtCtrl, status, toPfxLen, type, uid, userdom
+- A7 `ipNexthopP`: annotation, childAction, descr, extMngdBy, lcOwn, modTs, monPolDn, name, nameAlias, nhAddr, pref, rn, status, type, uid, userdom
+- A8 `vzBrCP`: accessPrivilege, annotation, childAction, configIssues, descr, dn, extMngdBy, intent, lcOwn, modTs, monPolDn, name, nameAlias, ownerKey, ownerTag, prio, reevaluateAll, scope, status, targetDscp, uid, userdom
+- A8 `vzSubj`: accessPrivilege, annotation, childAction, configIssues, consMatchT, descr, extMngdBy, lcOwn, modTs, monPolDn, name, nameAlias, prio, provMatchT, revFltPorts, rn, status, targetDscp, uid, userdom
+- A8 `vzRsSubjFiltAtt`: accessPrivilege, action, annotation, childAction, directives, extMngdBy, forceResolve, lcOwn, modTs, monPolDn, priorityOverride, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnVzFilterName, uid, userdom
+- A8 `vzRsSubjGraphAtt`: accessPrivilege, annotation, childAction, directives, extMngdBy, forceResolve, lcOwn, modTs, monPolDn, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnVnsAbsGraphName, uid, userdom
+- A9 `vzEntry`: accessPrivilege, annotation, applyToFrag, arpOpc, childAction, dFromPort, dToPort, descr, dn, etherT, extMngdBy, icmpv4T, icmpv6T, lcOwn, matchDscp, modTs, monPolDn, name, nameAlias, prot, sFromPort, sToPort, stateful, status, tcpRules, uid, userdom
+- A10 `vzAny`: annotation, childAction, configSt, descr, dn, extMngdBy, lcOwn, matchT, modTs, monPolDn, name, nameAlias, pcTag, prefGrMemb, status, txId, uid, useAnyDef, userdom
+- A10 `vzRsAnyToCons`: annotation, childAction, deplInfo, extMngdBy, forceResolve, intent, lcOwn, modTs, monPolDn, prio, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnVzBrCPName, uid, updateCollection, userdom
+- A10 `vzRsAnyToProv`: annotation, childAction, extMngdBy, forceResolve, intent, lcOwn, matchT, modTs, monPolDn, prio, rType, rn, state, stateQual, status, tCl, tContextDn, tDn, tRn, tType, tnVzBrCPName, uid, updateCollection, userdom
+- A11 `vnsAbsGraph`: annotation, childAction, configInfo, configIssues, configSt, descr, dn, extMngdBy, filterBetweenNodes, lcOwn, modTs, monPolDn, name, nameAlias, ownerKey, ownerTag, status, svcRuleType, type, uiTemplateType, uid, userdom
+- A11 `vnsAbsNode`: annotation, childAction, configIssues, configSt, descr, extMngdBy, funcTemplateType, funcType, isCopy, lcOwn, managed, modTs, monPolDn, name, nameAlias, ownerKey, ownerTag, rn, routingMode, sequenceNumber, shareEncap, status, uid, unkMacUcastAct, userdom
+- A12 `vnsLDevCtx`: annotation, childAction, context, ctrctNameOrLbl, descr, dn, extMngdBy, graphNameOrLbl, lcOwn, modTs, monPolDn, name, nameAlias, nodeNameOrLbl, status, uid, userdom
+- A12 `vnsLIfCtx`: acl, annotation, childAction, configIssues, configSt, connNameOrLbl, ctxDn, descr, extMngdBy, l3Dest, lcOwn, modTs, monPolDn, name, nameAlias, permitHandoff, permitLog, prefGrMemb, rn, ruleType, status, uid, userdom
+- A12 `vnsRsLDevCtxToLDev`, `vnsRsLIfCtxToBD`, `vnsRsLIfCtxToSvcRedirectPol`: annotation, childAction, extMngdBy, forceResolve, lcOwn, modTs, monPolDn, rType, rn, state, stateQual, status, tCl, tDn, tType, uid, userdom
+- A13 `vnsSvcRedirectPol`: AnycastEnabled, annotation, childAction, descr, destType, dn, extMngdBy, hashingAlgorithm, isL3OutPbr, lcOwn, maxThresholdPercent, minThresholdPercent, modTs, monPolDn, name, nameAlias, ownerKey, ownerTag, pcTag, programLocalPodOnly, resilientHashEnabled, sortByName, srcMacRewriteEnabled, status, thresholdDownAction, thresholdEnable, uid, userdom
+- A13 `vnsRedirectDest`: annotation, childAction, ctxSeg, descr, destName, extMngdBy, ip, ip2, lcOwn, mac, modTs, monPolDn, name, nameAlias, podId, rn, status, uid, userdom, weight
+- A14 `vnsGraphInst`: absGraphAnnotation, childAction, configInfo, configIssues, configSt, ctrctDn, descr, dn, graphDn, isCloudRedirect, lcOwn, modTs, monPolDn, name, nameAlias, ownerKey, ownerTag, reqEPgClassIds, reqEPgVlans, reqExtInEncs, reqExtOutEncs, reqFabInEncs, reqRevFabInEncs, scopeDn, status, type, usedEPgClassIds, usedEPgVlans, usedExtInEncs, usedExtOutEncs, usedFabInEncs, usedRevFabInEncs
+- A14 `vnsNodeInst`: childAction, configIssues, configSt, ctxName, descr, encap, funcTemplateType, funcType, isCopy, lcOwn, ldevInst, managed, modTs, monPolDn, name, nameAlias, ownerKey, ownerTag, rn, routingMode, sequenceNumber, shareEncap, status, unkMacUcastAct
 
 ## Cross-references
 

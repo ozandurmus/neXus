@@ -35,15 +35,21 @@ public interface CitrixAdcRestChannel {
     sealed interface Exchange {
         /**
          * An HTTP answer: status, the body held in memory (at most the cap; the caller wipes it after projecting), the number of
-         * bytes read, whether more than the cap came, and, for the login only, the value of the session cookie the answer set
-         * ({@code null} when it set none; the caller wipes it after the run).
+         * bytes read, whether more than the cap came, and, for the login only, the session the answer gave
+         * ({@link CitrixAdcLoginSession}; the caller wipes its value after the run).
          */
-        record Answered(int status, byte[] body, long bytes, boolean overCap, char[] sessionCookie) implements Exchange {
+        record Answered(int status, byte[] body, long bytes, boolean overCap, CitrixAdcLoginSession session) implements Exchange {
             public Answered {
                 body = body == null ? new byte[0] : body;
+                session = session == null ? CitrixAdcLoginSession.none() : session;
             }
 
-            /** Never prints the body or the cookie. */
+            /** The session value of either form, sent later in the {@code Cookie} header; {@code null} when there is none. */
+            public char[] sessionCookie() {
+                return session.value();
+            }
+
+            /** Never prints the body or the session. */
             @Override public String toString() {
                 return "Answered[status=" + status + ", bytes=" + bytes + ", overCap=" + overCap + "]";
             }

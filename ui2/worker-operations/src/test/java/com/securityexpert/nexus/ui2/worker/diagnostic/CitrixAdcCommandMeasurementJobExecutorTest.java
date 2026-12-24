@@ -55,7 +55,8 @@ class CitrixAdcCommandMeasurementJobExecutorTest {
 
     private static CitrixAdcRestChannel.Exchange answer(int status, String body, char[] sessionCookie) {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        return new CitrixAdcRestChannel.Exchange.Answered(status, bytes, bytes.length, false, sessionCookie);
+        return new CitrixAdcRestChannel.Exchange.Answered(status, bytes, bytes.length, false, sessionCookie == null ? null
+                : new CitrixAdcLoginSession(sessionCookie, CitrixAdcLoginSession.Form.COOKIE, List.of(), List.of()));
     }
 
     private static final class Channel implements CitrixAdcRestChannel {
