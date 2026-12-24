@@ -1471,6 +1471,39 @@ def test_run_failure_keeps_substep_despite_cleanup(tmp_path, monkeypatch, operat
     assert "synthetic withheld detail" not in log.read_text()
 
 
+@pytest.mark.parametrize("deadline,reason", [(False, "E2E_TESTS_FAILED"), (True, "TIMEOUT:PreviewFailure")])
+def test_a_failed_e2e_job_is_named_as_the_e2e_tests_step(tmp_path, monkeypatch, deadline, reason):
+    monkeypatch.setattr(preview.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(preview, "k", lambda *a, **kw: "")
+    for name in ("create", "assert_module_claims", "setup_workload", "cleanup", "report_failed_tests"):
+        monkeypatch.setattr(preview, name, lambda *a: None)
+    monkeypatch.setattr(preview, "worker_templates", lambda *a: [])
+    monkeypatch.setattr(preview, "policies", lambda *a: [])
+    monkeypatch.setattr(preview, "build_images", lambda *a: [IMAGE, IMAGE])
+    monkeypatch.setattr(preview, "setup_database", lambda *a: "192.0.2.10")
+    monkeypatch.setattr(preview, "setup_worker_services", lambda *a: {})
+    monkeypatch.setattr(preview, "setup_service", lambda *a: "192.0.2.20")
+    monkeypatch.setattr(preview, "load", local_load)
+    monkeypatch.setattr(preview, "e2e_manifest", lambda *a: {})
+
+    def fail(*a, **kw):
+        raise preview.PreviewJobFailed(deadline)
+
+    monkeypatch.setattr(preview, "wait_job", fail)
+    with pytest.raises(preview.PreviewFailure) as caught:
+        preview.run(ROOT, COMMIT)
+    assert preview.failure_line(caught.value) == f"PREVIEW E2E: FAIL phase=preview_e2e step=e2e tests reason={reason}"
+
+
+def test_wait_job_tells_a_failed_job_and_its_deadline(monkeypatch):
+    for extra, deadline in (({}, False), ({"reason": "DeadlineExceeded"}, True)):
+        condition = dict(type="Failed", status="True", **extra)
+        monkeypatch.setattr(preview, "k", lambda *a, **kw: json.dumps({"status": {"conditions": [condition]}}))
+        with pytest.raises(preview.PreviewJobFailed) as caught:
+            preview.wait_job("ns", "job")
+        assert caught.value.deadline is deadline
+
+
 def test_postgres_error_keeps_schema_names_and_masks_entire_row():
     stderr = ('ERROR: new row for relation "jobs" violates check constraint '
               '"chk_jobs_diagnostic_port"\nDETAIL: Failing row contains '

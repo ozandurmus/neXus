@@ -12,7 +12,7 @@ import org.w3c.dom.*;
  *
  * Arguments: one per phase, {@code <name>=<exit code>:<seconds>:<reason>:<report path>[,<report path>...]}; a path is
  * a directory of TEST-*.xml files or one XML file. Failure messages, display names and parameters never leave the pod:
- * a failed test is reported as Class.method (Java), file > test title (vitest) or module > test function (pytest and
+ * a failed test is reported as Class.method (Java; Class.parameterized[_index] when the case name is no identifier), file > test title (vitest) or module > test function (pytest and
  * governance, parameters dropped) in a closed character set. The tsc phase has no JUnit report: its one path is the raw
  * compiler log, read only for diagnostic lines ({@code file(line,col): error TSnnnn: ...}); a failed name is
  * "file > TSnnnn", never the message. A clean run is one check (tests=1); N diagnostics are N failures. A non-zero exit
@@ -36,6 +36,7 @@ class TestRunSummary {
     static final int MAX_FAILED = 40;
     static final String IDENT = "[A-Za-z_$][A-Za-z0-9_$]*";
 
+    static final java.util.regex.Pattern INVOCATION = java.util.regex.Pattern.compile("^\\[(\\d{1,6})\\]");
     static final int MAX_RERUN_CASES = 2;
     static final java.util.regex.Pattern SECURITY_NAME = java.util.regex.Pattern.compile(
             "security|authz|authori[sz]|authenticat|credential|redact|sanitiz|transport|lease|admission|privacy|secret"
@@ -258,8 +259,14 @@ class TestRunSummary {
 
     static String javaName(Element c) {
         String cls = c.getAttribute("classname").replaceFirst("^.*\\.", "");
-        String method = c.getAttribute("name").replaceFirst("[(\\[].*$", "").strip();
-        String name = cls.matches(IDENT) && method.matches(IDENT) ? cls + "." + method : "<unnamed>";
+        String display = c.getAttribute("name");
+        String method = display.replaceFirst("[(\\[].*$", "").strip();
+        if (!method.matches(IDENT)) {
+            // A parameterized or dynamic case: its display text can carry data, so only the invocation index is kept.
+            var index = INVOCATION.matcher(display);
+            method = index.find() ? "parameterized_" + index.group(1) : "parameterized";
+        }
+        String name = cls.matches(IDENT) ? cls + "." + method : "<unnamed>";
         String type = failureType(c);
         return type == null ? name : name + " (" + type + ")";
     }

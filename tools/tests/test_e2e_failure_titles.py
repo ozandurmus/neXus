@@ -76,6 +76,35 @@ def test_ansi_colour_codes_do_not_hide_a_title(tmp_path):
     assert titles.extract(row, tree)[0] == [("e2e/screens.spec.ts", SINGLE, "single quoted title")]
 
 
+def test_tags_appended_by_the_list_reporter_are_not_part_of_the_title(tmp_path):
+    tree = tree_with_spec(tmp_path)
+    text = log(
+        # A loop-built title, a plain one inside a describe, both tagged, no retry.
+        f"  ✘  1 screens.spec.ts:{DYNAMIC}:3 › overview: renders its screen without loading errors @smoke @module-devices (5.0s)",
+        f"  ✘  2 screens.spec.ts:{PLAIN}:3 › group one › a plain title @mod-inventory (retry #1) (1.0m)",
+        # A hook failure has the same header as any other failure of its test.
+        f"  ✘  3 screens.spec.ts:{SINGLE}:1 › single quoted title @shell (30.0s)")
+    assert titles.extract(text, tree)[0] == [
+        ("e2e/screens.spec.ts", DYNAMIC, "overview: renders its screen without loading errors"),
+        ("e2e/screens.spec.ts", PLAIN, "group one › a plain title"),
+        ("e2e/screens.spec.ts", SINGLE, "single quoted title")]
+
+
+def test_a_title_built_at_run_time_is_named_by_spec_and_line_only(tmp_path):
+    tree = tree_with_spec(tmp_path)
+    text = log(
+        f"  ✘  1 screens.spec.ts:{DYNAMIC}:3 › R&D (192.0.2.7): renders its screen without loading errors @shell (1.0s)",
+        f"  ✘  2 screens.spec.ts:{DYNAMIC}:3 › FW-TANGO-04 & more: renders its screen without loading errors (1.0s)",
+        # Passed on retry: flaky, not failed.
+        f"  ✘  3 screens.spec.ts:{SINGLE}:1 › built & retried (1.0s)",
+        f"  ✓  4 screens.spec.ts:{SINGLE}:1 › built & retried (retry #1) (1.0s)",
+        "  1 failed")
+    lines = titles.report_lines(text, tree)
+    assert lines == [f"PREVIEW E2E FAILED TEST: e2e/screens.spec.ts:{DYNAMIC} (title built at run time)",
+                     "PREVIEW E2E COUNTS: failed=1 passed=? flaky=?"]
+    assert re.fullmatch(titles.TITLE_LINE_PATTERN, lines[0])
+
+
 def test_anything_that_is_not_a_spec_title_is_dropped(tmp_path):
     tree = tree_with_spec(tmp_path)
     text = log(
@@ -85,15 +114,20 @@ def test_anything_that_is_not_a_spec_title_is_dropped(tmp_path):
         f"  ✘  1 e2e/screens.spec.ts:{SINGLE}:1 › single quoted title for host 192.0.2.7",
         f"  ✘  2 e2e/screens.spec.ts:{SINGLE}:1 › FW-TANGO-04 is down",
         f"  ✘  3 e2e/screens.spec.ts:{PLAIN}:3 › not a title in the spec",
-        # Wrong line, wrong spec file, no spec at all.
-        f"  ✘  4 e2e/screens.spec.ts:{SINGLE + 1}:1 › single quoted title",
+        # A line beyond the file, wrong spec file, no spec at all.
+        "  ✘  4 e2e/screens.spec.ts:9999:1 › single quoted title",
         f"  ✘  5 e2e/other.spec.ts:{SINGLE}:1 › single quoted title",
         "  ✘  6 something › single quoted title",
         # A dynamic title whose placeholder carries an address or a long run of text.
         f"  ✘  7 e2e/screens.spec.ts:{DYNAMIC}:3 › 192.0.2.7: renders its screen without loading errors",
         f"  ✘  8 e2e/screens.spec.ts:{DYNAMIC}:3 › {'x' * 200}: renders its screen without loading errors",
         f"  ✘  9 e2e/screens.spec.ts:{DYNAMIC}:3 › overview: renders its screen without loading errors; Received: FW-TANGO-04")
-    assert titles.report_lines(text, tree) == []
+    lines = titles.report_lines(text, tree)
+    # Only the spec path and line of a shipped spec survive; never the unknown title.
+    assert lines[-1] == "PREVIEW E2E COUNTS: failed=? passed=? flaky=?"
+    assert lines[:-1] and all(re.fullmatch(r"PREVIEW E2E FAILED TEST: e2e/screens\.spec\.ts:\d+ \(title built at run time\)", row)
+                              for row in lines[:-1])
+    assert not any(word in "".join(lines) for word in ("192.0.2.7", "FW-TANGO-04", "not a title", "xxxx"))
 
 
 def test_a_missing_spec_directory_names_nothing(tmp_path):

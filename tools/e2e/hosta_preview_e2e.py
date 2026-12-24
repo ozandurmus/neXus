@@ -266,6 +266,8 @@ def failure_line(error):
         reason = "DB_COPY_FAILED:OTHER"
     elif error.phase == "preview_db_copy":
         reason = "DB_COPY_FAILED:" + error.reason
+    elif error.reason == "E2E_TESTS_FAILED":
+        reason = error.reason
     else:
         reason = f"{error.reason}:{error.exception_class}"
     line = (f"PREVIEW E2E: FAIL phase={error.phase} step={error.step} "
@@ -626,13 +628,22 @@ def report_failed_tests(repo, namespace, job):
             LOG.flush()
 
 
+class PreviewJobFailed(RuntimeError):
+    """The Job itself ended Failed; `deadline` says its active deadline ended it."""
+
+    def __init__(self, deadline):
+        super().__init__("Preview job failed; logs withheld")
+        self.deadline = deadline
+
+
 def wait_job(namespace, name, timeout=1800):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         job = json.loads(k(namespace, "get", "job", name, "-o", "json"))
-        conditions = {c["type"] for c in job.get("status", {}).get("conditions", []) if c.get("status") == "True"}
+        true = [c for c in job.get("status", {}).get("conditions", []) if c.get("status") == "True"]
+        conditions = {c["type"] for c in true}
         if "Failed" in conditions:
-            raise RuntimeError("Preview job failed; logs withheld")
+            raise PreviewJobFailed(any(c.get("reason") == "DeadlineExceeded" for c in true))
         if "Complete" in conditions:
             return job
         time.sleep(2)
@@ -1874,9 +1885,13 @@ def run(repo, commit, tree=None):
                 STEP = "wait e2e job"
                 try:
                     wait_job(NS, preview_name("ui2-preview-e2e"), timeout=930)
-                except RuntimeError:
+                except RuntimeError as error:
                     # Before cleanup removes the namespace: name the failing tests (titles only).
                     report_failed_tests(repo, NS, preview_name("ui2-preview-e2e"))
+                    if isinstance(error, PreviewJobFailed):
+                        # The tests are the failing step, not the last kubectl call that observed it.
+                        _set_step("e2e tests")
+                        raise PreviewFailure("TIMEOUT" if error.deadline else "E2E_TESTS_FAILED") from None
                     raise
         finally:
             cleanup(owner)
