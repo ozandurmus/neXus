@@ -172,14 +172,18 @@ def _merge_once(url: str, head: str | None = None) -> "subprocess.CompletedProce
 
     2026-11-15: GitHub refused a rebase merge of a clean 84-commit branch with no cause found; the squash lands the
     same net change as one commit. `head` (2026-11-23): GitHub merges only if the pull request's head is still exactly
-    that commit (`--match-head-commit`), the one the preview and the pre-merge security gate checked."""
+    that commit (`--match-head-commit`), the one the preview and the pre-merge security gate checked.
+
+    `--admin` (PO 2026-12-23): `main` is locked to the owner's account and gh refuses even the bypass actor's merge
+    without it. It also skips every GitHub-side required check, so our own checks before the merge (security verdict,
+    CI wait) are the gate and must not be weakened."""
     pin = ["--match-head-commit", head] if head else []
-    merge = subprocess.run(["gh", "pr", "merge", url, *pin, "--rebase"], cwd=str(REPO_ROOT), capture_output=True,
-                           text=True)
+    merge = subprocess.run(["gh", "pr", "merge", url, *pin, "--admin", "--rebase"], cwd=str(REPO_ROOT),
+                           capture_output=True, text=True)
     if merge.returncode != 0 and ("can't be rebased" in merge.stderr or "cannot be rebased" in merge.stderr):
         print("rebase merge refused by GitHub (can't be rebased); retrying once with --squash", flush=True)
-        merge = subprocess.run(["gh", "pr", "merge", url, *pin, "--squash"], cwd=str(REPO_ROOT), capture_output=True,
-                               text=True)
+        merge = subprocess.run(["gh", "pr", "merge", url, *pin, "--admin", "--squash"], cwd=str(REPO_ROOT),
+                               capture_output=True, text=True)
     return merge
 
 

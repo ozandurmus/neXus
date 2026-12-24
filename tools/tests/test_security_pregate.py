@@ -791,8 +791,8 @@ def test_merge_is_pinned_to_the_head_commit_on_rebase_and_squash(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(so.subprocess, "run", fake_run)
     assert so._merge_pull_request("https://example.invalid/pr/1", head=COMMIT).returncode == 0
-    assert [c[4:] for c in calls] == [["--match-head-commit", COMMIT, "--rebase"],
-                                      ["--match-head-commit", COMMIT, "--squash"]]
+    assert [c[4:] for c in calls] == [["--match-head-commit", COMMIT, "--admin", "--rebase"],
+                                      ["--match-head-commit", COMMIT, "--admin", "--squash"]]
 
 
 def test_conftest_doubles_both_import_names():

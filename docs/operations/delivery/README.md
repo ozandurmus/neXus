@@ -57,6 +57,7 @@ Check your setup with one harmless call from a clean worktree of `origin/main`:
    `--pytest --governance` (tools/, project/, docs/). Fix until green.
 4. Push your branch. Until phase 2 is live, tell the PO seat the branch name; it queues it for shipping. The harness runs
    again on HOST-A, then the ship queue merges, deploys and runs the end-to-end checks on the live service.
+   The merge uses `gh pr merge --admin` pinned to the checked commit, because only the owner's account may change `main`.
 5. Your work is done when it is live and its checks passed, not when you commit.
 
 ## 5. PO seat (own or peer)
