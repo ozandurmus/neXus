@@ -78,6 +78,7 @@ final class PolicyRulesCsv {
     static Result render(Map<String, Object> body, int matched, int cap, Map<String, RouRuleLedgerView.RuleLedger> ledger) {
         Map<?, ?> metadata = body.get("metadata") instanceof Map<?, ?> m ? m : Map.of();
         String policy = text(metadata.get("name")), collectedAt = text(metadata.get("collectedAt"));
+        String zeroHits = PolicyZeroHits.sentence(metadata.get(PolicyZeroHits.FIELD));
         Map<String, Map<?, ?>> objects = new HashMap<>();
         if (body.get("objects") instanceof List<?> list) for (Object o : list) if (o instanceof Map<?, ?> m && m.get("id") != null) objects.put(String.valueOf(m.get("id")), m);
         StringBuilder csv = new StringBuilder(ledger == null ? COUNTER_HEADER : HEADER + LEDGER_HEADER + RULEBASE_HEADER + SCHEDULE_HEADER + "\r\n");
@@ -87,7 +88,7 @@ final class PolicyRulesCsv {
             String rulebase = text(section.get("rulebase")).isEmpty() ? "UNKNOWN" : text(section.get("rulebase"));
             for (Object r : rules) {
                 if (!(r instanceof Map<?, ?> rule)) continue;
-                row(csv, policy, sectionName, rule, objects, collectedAt, ledger, rulebase);
+                row(csv, policy, sectionName, rule, objects, collectedAt, zeroHits, ledger, rulebase);
             }
         }
         boolean capped = matched > cap;
@@ -96,9 +97,9 @@ final class PolicyRulesCsv {
     }
 
     private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,
-            Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase) {
+            String zeroHits, Map<String, RouRuleLedgerView.RuleLedger> ledger, String rulebase) {
         Map<?, ?> extras = rule.get("extras") instanceof Map<?, ?> m ? m : Map.of();
-        var hits = hits(rule.get("hitCounts"));
+        var hits = hits(rule.get("hitCounts"), zeroHits);
         List<Object> fields = Arrays.asList(policy, rule.get("number"), section, RuleLabel.text(text(rule.get("name")), text(rule.get("comment"))), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
             cell(rule.get("source"), objects), cell(rule.get("destination"), objects), cell(rule.get("service"), objects), cell(rule.get("application"), objects),
             join(extra(extras, "source-user", objects), extra(extras, "user", objects)),
@@ -224,15 +225,15 @@ final class PolicyRulesCsv {
     /**
      * Hit count, last hit and the counters' collection time as the usage column prints them, except that a count that was
      * not collected (no counters, or no count in them) is UNKNOWN, never 0. A zero count with no recorded last hit is "0" and
-     * "None recorded", exactly as the table says it.
+     * the sentence of {@link PolicyZeroHits}, as the table's tooltip says it.
      */
-    private static String[] hits(Object counters) {
+    private static String[] hits(Object counters, String zeroHits) {
         if (!(counters instanceof Map<?, ?> counts)) return new String[] {"UNKNOWN", "UNKNOWN", "UNKNOWN"};
         Object count = counts.get("hits");
         String last = text(counts.get("lastHit")), collected = text(counts.get("collectedAt"));
         String hits = count instanceof Number n ? String.valueOf(n.longValue()) : "UNKNOWN";
-        boolean none = count instanceof Number n && n.longValue() == 0 && last.isEmpty();
-        return new String[] {hits, none ? "None recorded" : last.isEmpty() ? "UNKNOWN" : last, collected.isEmpty() ? "UNKNOWN" : collected};
+        boolean none = PolicyZeroHits.applies(count, last);
+        return new String[] {hits, none ? zeroHits : last.isEmpty() ? "UNKNOWN" : last, collected.isEmpty() ? "UNKNOWN" : collected};
     }
 
     /** The viewer's {@code scheduleLabel} (PolicyRuleViewer.tsx), word for word. */

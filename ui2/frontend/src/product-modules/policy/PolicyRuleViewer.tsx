@@ -18,6 +18,7 @@ import { ZONE_UNKNOWN_STATUS_SENTENCE } from "./scheduleStateWords";
 import { ScheduleStateLine } from "./ScheduleStateLine";
 import { ColumnDetail } from "../../ui-kit/DataTable";
 import { useUnusedDays } from "./unusedDaysSetting";
+import { countersSinceDay, isZeroHit, zeroHitLastHitWords, zeroHitSentence } from "./policyZeroHitWords";
 import { DEFAULT_FRESHNESS_THRESHOLDS, useFreshnessThresholds, type FreshnessThresholds } from "./snapshotFreshnessSetting";
 import { DEFAULT_SNAPSHOT_OLD_DAYS, DEFAULT_SNAPSHOT_STALE_HOURS } from "../../auth/policyScheduleSettingsApi";
 import { fitColumns, useElementWidth, type ColumnPriority } from "../../ui-kit/fitColumns";
@@ -176,16 +177,18 @@ const hitsCollectionSentence = (vendor?: string) => vendor && HITS_NOT_READ_VEND
 /**
  * The usage words of one rule, from the counter exactly as the management server returned it (design 2026-12-09 section 9 item 2).
  * `hitCounts` missing is UNKNOWN; `null` is "No counter returned"; zero hits with no last-hit date is "unused" by the manager's own
- * counter (no window is guessed); a count without a time is partial.
+ * counter (no window is guessed); a count without a time is partial. A zero-hit rule says since when the policy's counters count
+ * (`oldestFirstHit`, the policy's fact).
  */
-export function usageWords(rule: Pick<PolicyRule, "hitCounts" | "hygiene">, now: Date = new Date(), staleDays = 90, vendor?: string): UsageWords {
+export function usageWords(rule: Pick<PolicyRule, "hitCounts" | "hygiene">, now: Date = new Date(), staleDays = 90, vendor?: string, oldestFirstHit?: string): UsageWords {
   const counts = rule.hitCounts;
   const window = (rule.hygiene?.counterWindow || COUNTERS_AS_REPORTED).replace(/\.\s*$/, "");
   if (counts === undefined) return { hits: "UNKNOWN", lastHit: "UNKNOWN", detail: "Hit evidence is missing from this snapshot.", state: "unknown", window };
   if (counts === null) return { hits: "No counter returned", lastHit: "No counter returned", detail: `The manager returned no counter for this rule. ${hitsCollectionSentence(vendor)}`, state: "not-collected", window };
   const level = counts.level && counts.level !== "UNKNOWN" ? ` · level ${counts.level}` : "";
   const provenance = `${counts.source === "mds" ? "Management server counters" : "Firewall counters"}${level} · collected ${formatStamp(counts.collectedAt)} · ${window}.`;
-  if (counts.hits === 0 && !counts.lastHit) return { hits: "0", lastHit: "No date returned", detail: `The manager reports zero hits and no last-hit date. ${provenance}`, state: "never", window };
+  if (isZeroHit(counts.hits, counts.lastHit)) return { hits: "0", lastHit: countersSinceDay(oldestFirstHit) ? zeroHitLastHitWords(oldestFirstHit) : "No date returned",
+    detail: `${zeroHitSentence(oldestFirstHit)} ${provenance}`, state: "never", window };
   const hits = counts.hits == null ? "UNKNOWN" : counts.hits.toLocaleString("en-US");
   if (!counts.lastHit) return { hits, lastHit: "UNKNOWN", detail: `${counts.hits == null ? "Hit count not reported by the source" : "Last-hit time not reported by the source"}. ${provenance}`, state: "partial", window };
   const last = Date.parse(counts.lastHit);
@@ -469,8 +472,8 @@ function LedgerCard({ rule, ledger, cardSx, cardTitle, big }: { rule: PolicyRule
   </Box></Tooltip>;
 }
 /** The evidence cards: usage, permissiveness, hygiene, schedule. Each UNKNOWN says why. */
-export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), vendor, ledger = LEDGER_UNAVAILABLE }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date; vendor?: string; ledger?: RuleLedgerLoad }) {
-  const usage = usageWords(rule, now, useUnusedDays().days, vendor), permissive = permissivenessWords(rule);
+export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), vendor, ledger = LEDGER_UNAVAILABLE, oldestFirstHit }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date; vendor?: string; ledger?: RuleLedgerLoad; oldestFirstHit?: string }) {
+  const usage = usageWords(rule, now, useUnusedDays().days, vendor, oldestFirstHit), permissive = permissivenessWords(rule);
   const status = rule.timeStatus ?? "unknown";
   const zoneUnknown = status === "unknown" && rule.timeStatusReason === "TIMEZONE_UNKNOWN";
   const findings = rule.hygiene?.findings ?? [];
@@ -604,8 +607,8 @@ const WITHHELD = "Withheld in AIView";
 /** `Rule 12: name`, `Rule 12: comment`, `Rule 12` -- the one label rule (ruleLabel.ts), as the row's accessible name. */
 const ruleAria = (rule: PolicyRule) => { const text = ruleLabelText(rule.name, rule.comment === WITHHELD ? "" : rule.comment); return text ? `Rule ${rule.number}: ${text}` : `Rule ${rule.number}`; };
 /** The rule table's columns for one render context. Built once per change of its inputs (see {@link PolicyRuleTable}), so the memoised rows share them. */
-function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor, ledger, staleDays }: {
-  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string; ledger: RuleLedgerLoad; staleDays: number;
+function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor, ledger, staleDays, oldestFirstHit }: {
+  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string; ledger: RuleLedgerLoad; staleDays: number; oldestFirstHit?: string;
 }): Column[] {
   const cell = (key: "source" | "destination" | "service" | "application") => (rule: PolicyRule, api: { open: () => void }) => <CompactCell cell={rule[key]} objects={objects} openObject={openObject} onMore={api.open} />;
   // Widths at 1440 (N4): the object columns get the room, the action and the number give it up; a short header word where
@@ -628,13 +631,13 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
     ...(showApplication ? [{ key: "application", priority: 2, label: "Application", short: "Apps", width: "7%", cell: cell("application") } as Column] : []),
     { key: "action", priority: 1, label: "Action", width: "5%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
     { key: "usage", priority: 2, label: "Hits and last hit (counter)", short: COUNTER_HEADER, width: showApplication ? "9%" : "10%", cell: rule => {
-      const usage = usageWords(rule, now, staleDays, vendor);
+      const usage = usageWords(rule, now, staleDays, vendor, oldestFirstHit);
       const tone = usage.state === "stale" ? m3.warningInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
       return <Box title={usage.detail} data-usage-state={usage.state} sx={{ minWidth: 0 }}>
         <Box component="span" data-field="hits" sx={{ display: "block", fontSize: 12.5, fontWeight: usage.state === "unknown" || usage.state === "not-collected" ? 600 : 500, fontVariantNumeric: "tabular-nums", color: usage.state === "unknown" || usage.state === "not-collected" ? m3.neutralInk : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {usage.hits}{usage.state === "never" || usage.state === "recent" || usage.state === "stale" || (usage.state === "partial" && usage.hits !== "UNKNOWN") ? " hits" : ""}</Box>
         <Box component="span" data-field="lastHit" sx={{ ...line2, color: tone, fontWeight: usage.state === "never" ? 600 : 400 }}>
-          {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? "no last-hit date returned" : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
+          {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? zeroHitLastHitWords(oldestFirstHit) : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
       </Box>;
     } },
     { key: "seenInLogs", priority: 3, label: "Seen in logs (usage ledger)", short: SEEN_IN_LOGS_HEADER, sortable: false, width: showApplication ? "10%" : "11%", cell: rule => {
@@ -734,7 +737,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
   }), [Boolean(openHygiene)]);
   const showApplication = metadata.vendor === "PAN" || sections.some(section => section.rules.some(rule => rule.application.refs.length > 0));
   const staleDays = useUnusedDays().days;
-  const allColumns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor, ledger, staleDays }), [showApplication, objects, stable, now, metadata.vendor, ledger, staleDays]);
+  const allColumns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor, ledger, staleDays, oldestFirstHit: metadata.oldestFirstHit }), [showApplication, objects, stable, now, metadata.vendor, ledger, staleDays, metadata.oldestFirstHit]);
   // fitColumns pilot (UI design language v2): priority-2 columns leave the row when the table is compact, priority-3 ones
   // are never row columns; both are listed in the open rule's detail. Unmeasured (no layout) shows every priority 1-2 column.
   const tableBox = useRef<HTMLDivElement>(null);
@@ -878,7 +881,7 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
       </Stack><Box sx={{ minWidth: 0 }}>
         {tab === "Overview" && <Box sx={{ display: "grid", gap: 1.5 }}>
           <RuleFields rule={rule} objects={objects} openObject={openObject} />
-          <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} ledger={ledger} />
+          <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} ledger={ledger} oldestFirstHit={metadata.oldestFirstHit} />
           {!!rule.hitCounts?.firewalls.length && <Box sx={{ overflowX: "auto" }}><Typography variant="body2">Hits: {rule.hitCounts.hits ?? "UNKNOWN"} · First hit: {rule.hitCounts.firstHit ? formatStamp(rule.hitCounts.firstHit) : "not reported"} · Source: {rule.hitCounts.source} · Collected: {formatStamp(rule.hitCounts.collectedAt)} · {usageWords(rule, now, 90, metadata.vendor).window}</Typography>
             {<Table size="small" aria-label="Per-firewall hit counts"><TableHead><TableRow>
               {["Firewall", "Context", "Hits", "First hit", "Last hit", "Created", "Modified", "Collected"].map(label => <TableCell key={label}>{label}</TableCell>)}
