@@ -3,6 +3,7 @@
  * refers to), and writing a narrower rule above a broad catch-all rule. Later stages use the common gate.
  */
 import { useState } from "react";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -13,6 +14,7 @@ import {
   approveCleanupStage, type CleanupFlow, type CleanupLogCandidate, type CleanupLogObject, type CleanupNarrowCandidate,
   type CleanupRunAnswer, type CleanupRunDetail,
 } from "./policyCleanupRunApi";
+import { UNOBSERVED_COMBINATIONS_WARNING } from "./policyInsightActions";
 
 export const isLogFlow = (flow: CleanupFlow) => flow === "LOG_FINDINGS" || flow === "NARROWING";
 
@@ -114,6 +116,7 @@ function NarrowStage({ run, mayApprove, busy, act, candidates }: Props & { candi
             observed {c.observedDays ?? "UNKNOWN"} days
             {c.cells.map((cell) => ` · ${cell.cell}: ${[listWords(cell.objectNames), listWords(cell.entries)].filter((t) => t !== "-").join(", ") || "-"}`).join("")}
           </Typography>
+          {c.mayAllowUnobserved !== false && <Alert severity="warning" sx={{ width: "100%" }}>{UNOBSERVED_COMBINATIONS_WARNING}</Alert>}
         </Stack>
       ))}
       {total > shown.length && <Typography variant="body2" data-cleanup-more>+{total - shown.length} more rules are not listed; only listed rules can be approved here.</Typography>}

@@ -56,7 +56,7 @@ import {
   allInsightsTotal, expiringChipLabel, expiredQueueScheduleText, extraCardCounts, formatProposalTitle, isObjectInsight, i9HorizonDays, i9SubKind, pageHorizonDays, scheduleBoundWord, scheduleUsedByWords, SCHEDULE_EXTENSION_NOTICE, shadowedButHit, unusedObservationSentence, unusedRowSentences, insightGradeColor, insightParties, insightSuggestion,
   invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
-  matchesReviewFilter, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
+  matchesReviewFilter, UNOBSERVED_COMBINATIONS_WARNING, mayAllowUnobserved, observedNarrowerEntries, observedNarrowerSummary, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
   queueNotEvaluable, queueSubFilters, raiseText, recertificationBadgeMeta, recertificationOwnerHintLabel,
   removeBasketByRuleKeys, ruleKeyOf, saveBasket, saveChangeList,
   shadowSubKind, storedProposalToBasketItems, summarizeBasket, updateBasketItemReason, upsertBasketItems,
@@ -1902,6 +1902,7 @@ export function PolicyInsightsTab({
             ) : insight.insightType === "I14" ? (
               <Box data-observed-narrower>
                 <Typography variant="body2">Observed narrower (I14) · {observedNarrowerSummary(insight)}</Typography>
+                {mayAllowUnobserved(insight) && <Typography variant="caption" data-unobserved-warning sx={{ display: "block", color: m3.warningInk, fontWeight: 600 }}>⚠ {UNOBSERVED_COMBINATIONS_WARNING}</Typography>}
                 {observedNarrowerEntries(insight).map(group => {
                   const capped = formatCappedItems(group.items, 5);
                   return <Typography key={group.dimension} variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>

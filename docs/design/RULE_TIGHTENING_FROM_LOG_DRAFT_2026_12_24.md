@@ -1,7 +1,7 @@
 # Rule tightening from an uploaded log (design)
 
 **Status: DRAFT -- DO NOT FREEZE.** Written by a contributor session on 2026-12-24 for the Product Owner's review. It authorizes
-nothing. Section 6 lists the questions that need a decision.
+nothing. Section 6 records the Product Owner's decisions.
 
 ## 1. Problem
 
@@ -52,22 +52,19 @@ of the offline analysis.
 - A change of a group's members during the log period is not detected, unless a flow then falls outside the stored rule.
 - Cisco ASA and FortiGate.
 
-## 6. Product Owner answers
+## 6. Product Owner decisions (2026-12-24)
 
-Given on 2026-12-24 through the contributor, in chat. They are written here as received; this draft is not a decision record, and the
-change of the frozen I14 row (ledger amendment section 12, design 6.2 step 2) needs one before merge.
+Source: Ozan (Product Owner), commit `76221b30e` on branch `seat/ozan`. Decision 1 was changed the same day, from "no proposal" to
+"shown with a warning". This draft is not a decision record.
 
-| Question | Answer | What was built |
+| # | Decision | What was built |
 |---|---|---|
-| Should I14 and `NARROW_RULE` keep proposing from separate cell lists? | No proposal. Minimum privilege comes first | I14 is given only when one rule is proven exact: all three cells known, at most one of them observed with more than one value, and only existing objects that hold observed values alone. Every other rule is named by a new reason. `NARROW_RULE` reads I14, so it follows |
-| Should the ledger store observed relations? | Not decided; asked for the trade-off | Not built. Without it most broad rules get no automatic proposal, only the one from an uploaded log |
-| One narrower rule, or several? | Offer both and let the operator choose | Both are shown. One rule can be chosen only when it opens nothing unobserved (first answer); otherwise it is shown with the number of combinations it would open |
-| Which screen? | Policy Insights | "Narrow this rule from a log" on the detail of a broad rule (I6) |
+| 1 | A narrowing suggestion that may also allow combinations never seen in the logs is shown with a clear warning; it is not hidden. The older "Narrowing suggestion" of Rule object usage follows the same rule | I14 is evaluated as before and carries `mayAllowUnobserved`. It is false only when one rule is proven to allow observed combinations alone: all three cells decided, at most one observed with more than one value, and no reused object or unchanged cell holding an unobserved value. Otherwise the warning is shown on Policy Insights and on the `NARROW_RULE` cleanup candidates, and the approved item records `MAY_ALLOW_UNOBSERVED_COMBINATIONS`. The Rule object usage suggestion has the same flag (false only when at most one list holds more than one value); a stored analysis without it warns |
+| 2 | The joint source, destination and service relation is not stored for now | Not built. Only the analysis of an uploaded log uses the relation |
+| 3 | One rule and several rules are both shown; a single rule that opens extra access cannot be selected | Both are shown. One rule can be chosen only when it opens nothing unobserved; otherwise it is shown with the number of combinations it would open |
+| 4 | The screen is Policy Insights | "Narrow this rule from a log" on the detail of a broad rule (I6) |
 
 Notes for the review:
 
-- The stored count codes are closed by a database check (V411). The new reason is stored as `TOO_DIVERSE_TO_REPLACE`, so no migration is
-  needed. `DEFINITION_VERSION` stays 2: the ledger holds no value set yet, so no stored I14 count changes its meaning.
-- The one-rule and whole-policy analyses of Rule object usage still show a "Narrowing suggestion" made of separate lists. It is
-  unchanged here and has the same property; it needs the same decision.
+- The stored I14 counts and `DEFINITION_VERSION` are unchanged; no migration.
 - A chosen result is exported as CSV. It does not start a cleanup run; the run writes one rule per broad rule today.

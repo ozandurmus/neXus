@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, screenFromSearch } from "../src/App";
 import { PolicyOfflineTab, ruleRefusalText } from "../src/product-modules/policy/PolicyOfflineTab";
 import { formatStamp } from "../src/ui-kit/time";
-import { NOT_SEEN_WORDING, RuleUsageResult, ruleUsageCsv } from "../src/product-modules/policy/RuleUsageResult";
+import { NarrowingSuggestion, NOT_SEEN_WORDING, RuleUsageResult, UNOBSERVED_LISTS_WARNING, ruleUsageCsv } from "../src/product-modules/policy/RuleUsageResult";
 import { RuleUsageScreen, ruleUsageModeFromUrl } from "../src/product-modules/policy/RuleUsageScreen";
 import { activeLeafId, groupOfLeaf } from "../src/app-shell/navModel";
 import { deleteOfflineAnalysis, getOfflineAnalysis, getPolicy, listOfflineAnalyses, listPolicies, uploadOfflineAnalysis,
@@ -261,6 +261,12 @@ describe("Rule object usage: the one-rule result", () => {
     const { unmount } = show({ ...oneRule, rules: [{ ...oneRule.rules[0], objectUsage: [{ ...usage[3], name: "GROUP-ECHO", reason: null }] }] });
     expect(rowOf("GROUP-ECHO")).toHaveTextContent("No reason was given by the server.");
     unmount();
+  });
+
+  it.each([[true, true], [false, false], [undefined, true]])("warns about the narrowing lists for flag %s: %s", (flag, shown) => {
+    const rule = oneRule.rules[0];
+    render(<NarrowingSuggestion rule={{ ...rule, narrowing: { ...rule.narrowing, mayAllowUnobserved: flag } }} />);
+    expect(screen.queryByText(UNOBSERVED_LISTS_WARNING) !== null).toBe(shown);
   });
 
   it("summarises the not seen members per dimension, with today's narrowing suggestion", () => {

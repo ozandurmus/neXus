@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { getPolicyInsight, type InsightChangeTrace, type InsightChangeTraceRule, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
 import { isZeroHit, zeroHitLastHitWords, zeroHitSentence } from "./policyZeroHitWords";
-import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CP_UNUSED_CAVEAT_SENTENCES, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, buildBasketItem, coverReasons,
-  i9ScheduleStateWords, i9SubKind, insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
+import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CP_UNUSED_CAVEAT_SENTENCES, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, UNOBSERVED_COMBINATIONS_WARNING, buildBasketItem, coverReasons,
+  i9ScheduleStateWords, i9SubKind, insightGradeColor, insightHeadline, insightSuggestion, mayAllowUnobserved, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
   type BasketItem, type ChangeItem, type OptionKind, type SuggestedAction } from "./policyInsightActions";
 import { StatusPill } from "../../ui-kit/StatusPill";
 import { formatCount } from "../../ui-kit/format";
@@ -220,6 +220,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     <Typography data-insight-headline sx={{ mt: 1.5, fontSize: 15, fontWeight: 600, lineHeight: 1.45 }}>{insightHeadline(insight, detail, vendor)}</Typography>
     <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>{insight.evidenceGrade}: {GRADE_EXPLAIN[insight.evidenceGrade] ?? "UNKNOWN"} Raise to: {raiseText(insight)}.</Typography>
     <UsageGapsNote insight={insight} />
+    {mayAllowUnobserved(insight) && <Alert severity="warning" data-unobserved-warning sx={{ mt: 1 }}>{UNOBSERVED_COMBINATIONS_WARNING}</Alert>}
     {insight.insightCaveats.includes("INSTALL_STATE_NOT_VERIFIED") && <Typography role="note" variant="caption" display="block" sx={{ mt: 0.5, color: m3.warningInk }}>{INSTALL_CAVEAT}</Typography>}
 
     {insight.rules.length > 0 && <RuleComparison insight={insight} detail={detail} vendor={vendor} days={days} openRule={openRule} openObject={openObject} />}
@@ -278,7 +279,9 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     <Typography component="h3" sx={sectionTitle}>Evidence</Typography>
     <Box component="ul" aria-label="Insight evidence" sx={{ m: 0, pl: 2.5 }}>
       {/* The zero-hit sentence of an unused rule is said once, with its counter below. */}
-      {insight.evidence.filter(e => !(insight.insightType === "I10" && isZeroHit(counter.hits, counter.lastHit) && e === zeroHitSentence(detail.oldestFirstHit)))
+      {/* The unobserved-combinations warning is said once, in the alert above. */}
+      {insight.evidence.filter(e => e !== UNOBSERVED_COMBINATIONS_WARNING
+        && !(insight.insightType === "I10" && isZeroHit(counter.hits, counter.lastHit) && e === zeroHitSentence(detail.oldestFirstHit)))
         .map(e => <li key={e}><Typography variant="body2">{e}</Typography></li>)}
       {insight.evidence.length === 0 && <li><Typography variant="body2">Derived from the stored object inventory and where-used counts.</Typography></li>}
     </Box>

@@ -1146,7 +1146,7 @@ export interface OfflineRule {
   zeroTraffic: string; severity: string; memberStatus: string; lookupReason?: string;
   unseenMembers: { memberId: string; name: string; dimension: string }[];
   narrowing: { memberStatus?: string; suggestionNote?: string; observedSource?: string[]; observedDestination?: string[];
-    observedService?: string[]; coveragePercent?: number; coveredFlows?: number; caution?: string };
+    observedService?: string[]; coveragePercent?: number; coveredFlows?: number; caution?: string; mayAllowUnobserved?: boolean };
   /** One-rule mode: every object and nested member of the rule's source, destination and service cells. Whole-policy mode: a capped list (NOT_SEEN first), see objectUsageTruncated. */
   objectUsage?: RuleObjectUsage[];
   /** Whole-policy mode only (ROU ledger L7). */

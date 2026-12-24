@@ -146,8 +146,9 @@ public final class PolicyInsights {
         PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
         PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, PanObjectInsights.INDICATED_EVIDENCE,
         PolicyInsightsObservedNarrower.PROPOSAL, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
-        PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, PolicyInsightsObservedNarrower.COMBINATIONS_REASON, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON,
+        PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON,
         PolicyInsightsObservedNarrower.LEDGER_UNREADABLE, PolicyInsightsObservedNarrower.VALUE_SET_UNREADABLE, PolicyInsightsObservedNarrower.RULE_KEY_MISSING,
+        PolicyInsightsObservedNarrower.COMBINATIONS_WARNING,
         PanObjectInsights.SCOPE_FAILED, PanObjectInsights.SCOPE_OLDER_RUN, PanObjectInsights.NO_SNAPSHOT, PanObjectInsights.SNAPSHOT_INCOMPLETE,
         PanObjectInsights.AMBIGUOUS, PanObjectInsights.PRECEDENCE, PanObjectInsights.DYNAMIC_OBJECT, PanObjectInsights.DYNAMIC_GROUP);
     /** What the object counts of a Palo Alto package count (the tab prints it); fixed text, the scope names travel as their own fields. */
@@ -1272,11 +1273,15 @@ public final class PolicyInsights {
                     narrowTo.put(dimension, Collections.unmodifiableMap(proposal));
                 }
             }
+            counter.put("mayAllowUnobserved", f.mayAllowUnobserved());
             counter.put("cells", Collections.unmodifiableList(cells));
             counter.put("narrowTo", Collections.unmodifiableMap(narrowTo));
             out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I14", rule.id()), "I14", SUPPORTED, "package",
                 List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(), SUPPORTED, NONE, List.of(),
-                List.of(f.evidence(), f.window(), f.proposal()), Collections.unmodifiableMap(counter)));
+                f.mayAllowUnobserved()
+                    ? List.of(f.evidence(), f.window(), f.proposal(), PolicyInsightsObservedNarrower.COMBINATIONS_WARNING)
+                    : List.of(f.evidence(), f.window(), f.proposal()),
+                Collections.unmodifiableMap(counter)));
         }
     }
     /**

@@ -63,12 +63,21 @@ class OfflineAnalysisTest {
         assertEquals(100, narrow.get("coveragePercent")); assertEquals(3L, narrow.get("coveredFlows"));
         assertEquals(List.of("192.0.2.8/31"), narrow.get("observedSource")); assertEquals(List.of("198.51.100.8/31"), narrow.get("observedDestination"));
         assertEquals(List.of("tcp/443-444", "udp/53"), narrow.get("observedService"));
+        assertEquals(true, narrow.get("mayAllowUnobserved"));
         String json = new ObjectMapper().writeValueAsString(result);
         for (String forbidden : List.of("\"rows\":", "\"mapping\":", "\"headers\":", "\"csv\":", "\"raw\":", "192.0.2.8,198.51.100.8")) assertFalse(json.contains(forbidden));
         assertEquals("WHOLE_POLICY", result.get("mode"));
         assertEquals(Set.of("mode", "policyId", "collectedAt", "rowCount", "invalidRows", "flowCount", "attributedFlows", "periodStart", "periodEnd",
             "parseStats", "unknownStats", "verdictStats", "agreementCount", "disagreementCount", "comparisonUnknownCount", "comparisonEnabled",
             "comparisonNote", "attributionNote", "limitations", "caution", "rules"), result.keySet());
+    }
+    @Test void theNarrowingWarningCountsValuesAndIsOffOnlyWithAtMostOneListOfSeveral() throws Exception {
+        var snapshot = pan(rule("r1", "any", "any", "allow", true));
+        var exact = analyze(snapshot, HEADER + "192.0.2.8,198.51.100.8,443,tcp\n192.0.2.9,198.51.100.8,443,tcp\n");
+        assertEquals(false, ((Map<?, ?>) rules(exact).get(0).get("narrowing")).get("mayAllowUnobserved"));
+        // Neighbouring values make one entry each but are still two sources and two destinations.
+        var crossed = analyze(snapshot, HEADER + "192.0.2.8,198.51.100.8,443,tcp\n192.0.2.9,198.51.100.9,443,tcp\n");
+        assertEquals(true, ((Map<?, ?>) rules(crossed).get(0).get("narrowing")).get("mayAllowUnobserved"));
     }
     @Test void limitsNeverPublishPartialResultsAndMappingsMustBeUnambiguous() throws Exception {
         var snapshot = pan(rule("r1", "any", "any", "allow", true)); String text = HEADER + "192.0.2.8,198.51.100.8,443,tcp\n";

@@ -17,15 +17,15 @@ import java.util.Set;
  * LedgerState#LOGGED}: {@code UNKNOWN}, {@code NOT_AUDITABLE}, {@code NOT_LOGGED}, {@code LOG_UNKNOWN} and {@code ASA} never
  * produce I14 (ROU-L9). Per cell (source, destination, service): fewer than the minimum days (default {@link #MIN_VALUE_SET_DAYS}, an operator setting) of observed values is
  * "under observation", never an insight; any set that was too diverse to keep inside the window makes the cell "too diverse"
- * (UNKNOWN, no proposal); otherwise the proposal is the existing objects that hold observed values only (design 6.2 step 2, greedy,
- * never an object that also holds a value nobody was seen using), then the smallest prefixes or port ranges for what no object
+ * (UNKNOWN, no proposal); otherwise the proposal is the existing objects that cover the observed values (design 6.2 step 2, greedy,
+ * only objects inside the cell and strictly narrower than it), then the smallest prefixes or port ranges for what no object
  * covers (step 3). The proposal never contains an address or port outside the cell's own current content, and at most
  * {@link #MAX_REPLACEMENT_RULES} entries (step 5); above that the cell is "too diverse to replace".
  *
- * <p>The ledger keeps the observed values of each cell apart, so it cannot say which source used which destination and port. One rule
- * written from three lists allows every combination of them. A finding is therefore given only when that is proven to be exactly what
- * was observed: at least two of the three cells were observed with a single value ({@link #oneRuleIsExact}). Every other rule is
- * named by {@link #COMBINATIONS_REASON} and gets no proposal (docs/design/RULE_TIGHTENING_FROM_LOG_DRAFT_2026_12_24.md section 6).
+ * <p>The ledger keeps the observed values of each cell apart, so one rule written from the three proposals may allow combinations of
+ * source, destination and service that were never seen. The finding is still given, and {@link Finding#mayAllowUnobserved} with
+ * {@link #COMBINATIONS_WARNING} says so unless {@link #onlyObservedCombinations} proves otherwise
+ * (docs/design/RULE_TIGHTENING_FROM_LOG_DRAFT_2026_12_24.md section 6).
  *
  * <p>The finding is graded {@link #GRADE} (SUPPORTED, never PROVEN) and carries the contract wording {@link #EVIDENCE} and the
  * window sentence {@link #windowSentence}. The observed ranges are plain values: they exist only in this call and in the finding's
@@ -62,14 +62,15 @@ final class PolicyInsightsObservedNarrower {
     static final String TOO_DIVERSE_TO_REPLACE_REASON = "The observed values of these rules need more than " + MAX_REPLACEMENT_RULES
         + " replacement entries in a cell; too diverse to replace.";
     static final String CELL_NOT_RESOLVED_REASON = "A cell of these rules cannot be resolved to addresses or ports from the stored snapshot; observed-narrower is not evaluated.";
-    static final String COMBINATIONS_REASON = "One narrower rule for these rules could allow combinations of source, destination and service that were not observed;"
-        + " the ledger does not keep which of them were used together, so no narrowing is proposed.";
+    /** The warning of a finding whose one rule is not proven to allow only observed combinations. */
+    static final String COMBINATIONS_WARNING = "Warning: this one rule may also allow combinations of source, destination and service that were"
+        + " never seen in the logs. The ledger does not keep which of them were used together.";
     static final String LEDGER_UNREADABLE = "The usage ledger could not be read; observed-narrower is not evaluated.";
     static final String VALUE_SET_UNREADABLE = "A stored observed value set could not be opened; observed-narrower is not evaluated for these rules.";
     static final String RULE_KEY_MISSING = "A usage ledger rule key cannot be built for these rules from the stored snapshot; observed-narrower is not evaluated for them.";
     /** Every evidence string of an I14 package; PolicyPrivacy passes these unchanged. */
     static final Set<String> TEXTS = Set.of(PROPOSAL, UNDER_OBSERVATION_REASON, TOO_DIVERSE_REASON, TOO_DIVERSE_TO_REPLACE_REASON,
-        COMBINATIONS_REASON, CELL_NOT_RESOLVED_REASON, LEDGER_UNREADABLE, VALUE_SET_UNREADABLE, RULE_KEY_MISSING);
+        CELL_NOT_RESOLVED_REASON, LEDGER_UNREADABLE, VALUE_SET_UNREADABLE, RULE_KEY_MISSING, COMBINATIONS_WARNING);
 
     /** The ledger state of the rule's logging, as I13 judges it (ROU-L5, ROU-L9); only {@code LOGGED} can give an I14. */
     enum LedgerState { LOGGED, UNKNOWN, NOT_AUDITABLE, NOT_LOGGED, LOG_UNKNOWN, ASA }
@@ -81,7 +82,7 @@ final class PolicyInsightsObservedNarrower {
     enum CellState { NARROWABLE, NOT_BROADER, UNDER_OBSERVATION, TOO_DIVERSE, TOO_DIVERSE_TO_REPLACE, CELL_NOT_RESOLVED }
 
     /** What a rule comes to: {@code FINDING}, one of the closed reasons (counted by the package), or {@code NONE}. */
-    enum Kind { FINDING, UNDER_OBSERVATION, TOO_DIVERSE, TOO_DIVERSE_TO_REPLACE, COMBINATIONS_NOT_KNOWN, CELL_NOT_RESOLVED, NONE }
+    enum Kind { FINDING, UNDER_OBSERVATION, TOO_DIVERSE, TOO_DIVERSE_TO_REPLACE, CELL_NOT_RESOLVED, NONE }
 
     /**
      * An inclusive range of one key space: IPv4 addresses as unsigned 32-bit numbers, or services as the port (tcp) and the port plus
@@ -141,7 +142,7 @@ final class PolicyInsightsObservedNarrower {
 
     /** One I14 finding: the rule's window and the result of each of its cells. */
     record Finding(String type, String grade, String ruleKey, int observedDays, int windowDays, List<CellResult> cells, String evidence,
-            String window, String proposal) {}
+            String window, String proposal, boolean mayAllowUnobserved) {}
 
     /** The answer for one rule: a finding, or the closed reason there is none. */
     record Result(Kind kind, Finding finding) {
@@ -159,13 +160,12 @@ final class PolicyInsightsObservedNarrower {
         List<CellResult> cells = new ArrayList<>();
         for (CellFacts cell : rule.cells()) cells.add(evaluate(cell, minValueSetDays));
         List<CellResult> narrowable = cells.stream().filter(c -> c.state() == CellState.NARROWABLE).toList();
-        boolean decided = cells.stream().allMatch(c -> c.state() == CellState.NARROWABLE || c.state() == CellState.NOT_BROADER);
-        if (!narrowable.isEmpty() && decided) {
-            if (!oneRuleIsExact(rule.cells())) return new Result(Kind.COMBINATIONS_NOT_KNOWN, null);
+        if (!narrowable.isEmpty()) {
             int days = narrowable.stream().mapToInt(CellResult::observedDays).min().orElse(0);
-            return new Result(Kind.FINDING, new Finding(TYPE, GRADE, rule.ruleKey(), days, WINDOW_DAYS, List.copyOf(cells), EVIDENCE, windowSentence(days), PROPOSAL));
+            return new Result(Kind.FINDING, new Finding(TYPE, GRADE, rule.ruleKey(), days, WINDOW_DAYS, List.copyOf(cells), EVIDENCE, windowSentence(days), PROPOSAL,
+                !onlyObservedCombinations(rule.cells(), cells)));
         }
-        // No proposal, or a cell whose observed values are not known (it would stay broad next to the narrowed ones): the most informative closed reason of the cells (never silent when a cell is unknown).
+        // No cell gives a proposal: the most informative closed reason of the cells (never silent when a cell is unknown).
         for (CellState reason : List.of(CellState.UNDER_OBSERVATION, CellState.TOO_DIVERSE, CellState.TOO_DIVERSE_TO_REPLACE, CellState.CELL_NOT_RESOLVED)) {
             if (cells.stream().anyMatch(c -> c.state() == reason)) return new Result(Kind.valueOf(reason.name()), null);
         }
@@ -173,29 +173,48 @@ final class PolicyInsightsObservedNarrower {
     }
 
     /**
-     * True when the product of the observed cells is proven to hold nothing but observed combinations: all three cells are known and at
-     * most one of them was observed with more than one value, so each of its values was seen with the only value of the other two. The
-     * values are counted before they are cut to the cell's current content: a flow outside it may be the only one a value was seen in.
+     * True only when one rule of the proposed and unchanged cells is proven to hold nothing but observed combinations: all three cells
+     * are decided, at most one was observed with more than one value (counted before the cut to the cell's content: a flow outside it
+     * may be the only one a value was seen in), and no reused object or unchanged cell holds a value that was not observed.
      */
-    private static boolean oneRuleIsExact(List<CellFacts> cells) {
-        if (cells.stream().map(CellFacts::dimension).distinct().count() != Dimension.values().length) return false;
-        return cells.stream().filter(c -> size(c.observed()) > 1).count() <= 1;
+    private static boolean onlyObservedCombinations(List<CellFacts> facts, List<CellResult> results) {
+        if (facts.stream().map(CellFacts::dimension).distinct().count() != Dimension.values().length) return false;
+        if (facts.stream().filter(c -> size(c.observed()) > 1).count() > 1) return false;
+        for (int i = 0; i < facts.size(); i++) {
+            CellFacts cell = facts.get(i);
+            CellResult result = results.get(i);
+            if (result.state() == CellState.NARROWABLE) {
+                // The listed entries are observed values by construction; a reused object may hold more.
+                for (Candidate c : cell.candidates()) {
+                    if (result.objectIds().contains(c.objectId()) && !subset(c.ranges(), cell.observed())) return false;
+                }
+            } else if (result.state() != CellState.NOT_BROADER || !subset(universe(cell), cell.observed())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** What the cell allows today. */
+    private static List<Range> universe(CellFacts cell) {
+        return cell.any() ? List.of(new Range(0, cell.dimension() == Dimension.SERVICE ? SERVICE_MAX : ADDRESS_MAX)) : cell.content();
     }
 
     private static CellResult evaluate(CellFacts cell, int minValueSetDays) {
         if (!cell.cellResolved()) return result(cell, CellState.CELL_NOT_RESOLVED, 0);
         if (cell.observedDays() < minValueSetDays) return result(cell, CellState.UNDER_OBSERVATION, 0);
         if (cell.tooDiverse()) return result(cell, CellState.TOO_DIVERSE, 0);
-        List<Range> universe = cell.any() ? List.of(new Range(0, cell.dimension() == Dimension.SERVICE ? SERVICE_MAX : ADDRESS_MAX)) : cell.content();
+        List<Range> universe = universe(cell);
         // Never wider than the cell: what was observed outside the cell's current content is dropped (an older, wider cell).
         List<Range> observed = intersect(cell.observed(), universe);
         if (observed.isEmpty()) return result(cell, CellState.UNDER_OBSERVATION, 0);
         int observedEntries = entries(cell.dimension(), observed).size();
         if (size(observed) == size(universe)) return result(cell, CellState.NOT_BROADER, observedEntries);
-        // Design 6.2 step 2: reuse existing objects first (only observed values in them), the one covering the most observed values first.
+        // Design 6.2 step 2: reuse existing objects first (inside the cell, narrower than it), the one covering the most observed values first.
         List<Candidate> usable = new ArrayList<>();
         for (Candidate c : cell.candidates()) {
-            if (!c.ranges().isEmpty() && subset(c.ranges(), observed)) usable.add(c);
+            if (c.ranges().isEmpty() || size(c.ranges()) >= size(universe) || !subset(c.ranges(), universe)) continue;
+            if (size(intersect(c.ranges(), observed)) > 0) usable.add(c);
         }
         List<String> objectIds = new ArrayList<>();
         List<Range> uncovered = observed, reused = new ArrayList<>();

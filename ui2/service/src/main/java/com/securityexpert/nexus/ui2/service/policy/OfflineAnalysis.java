@@ -403,8 +403,14 @@ public final class OfflineAnalysis {
                 var source = cidrs(traffic.source.navigableKeySet()); var destination = cidrs(traffic.destination.navigableKeySet()); var services = ports(traffic.service.navigableKeySet());
                 if (source.size() > 50 || destination.size() > 50 || services.size() > 50)
                     out.put("narrowing", Map.of("memberStatus", "UNKNOWN", "suggestionNote", SET_LIMIT));
-                else out.put("narrowing", Map.of("memberStatus", "RESOLVED", "observedSource", source, "observedDestination", destination,
-                    "observedService", services, "coveragePercent", 100, "coveredFlows", traffic.flows, "caution", CAUTION));
+                else {
+                    // The relations between the three values are not kept: the lists are proven to open only observed combinations
+                    // when at most one of them holds more than one value (values, not CIDR or port-range entries).
+                    boolean mayAllowUnobserved = observed.stream().filter(values -> values.size() > 1).count() > 1;
+                    out.put("narrowing", Map.of("memberStatus", "RESOLVED", "observedSource", source, "observedDestination", destination,
+                        "observedService", services, "coveragePercent", 100, "coveredFlows", traffic.flows, "caution", CAUTION,
+                        "mayAllowUnobserved", mayAllowUnobserved));
+                }
             }
         } catch (Unknown unknown) { unseen.clear(); out.put("memberStatus", "UNKNOWN"); out.put("lookupReason", unknown.getMessage()); }
         return out;

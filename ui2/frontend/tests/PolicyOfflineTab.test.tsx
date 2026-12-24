@@ -127,7 +127,7 @@ it("viewer sees stored masked results, uncertainty and export but no upload or d
   expect(detail).toHaveTextContent("OBJECT-BRAVO"); expect(detail).toHaveTextContent(/Coverage: 100%/);
   fireEvent.click(screen.getByRole("button", { name: "Open rule in Policy" })); expect(openRule).toHaveBeenCalledWith("r1", "p1");
   const csv = offlineResultsCsv({ ...result, fileName: "=synthetic-formula", uploader: " +synthetic-formula" });
-  expect(csv).toContain("'=synthetic-formula"); expect(csv).toContain("' +synthetic-formula"); expect(csv).toContain("rules.0.narrowing.coveragePercent"); expect(csv).toContain("parseStats.0.statReason");
+  expect(csv).toContain("'=synthetic-formula"); expect(csv).toContain("' +synthetic-formula"); expect(csv).toContain("rules.0.narrowing.coveragePercent"); expect(csv).toContain("rules.0.narrowing.warning"); expect(csv).toContain("parseStats.0.statReason");
 });
 it("admin confirms mapping, sees progress, uploads once and deletes the stored analysis", async () => {
   vi.mocked(listOfflineAnalyses).mockResolvedValue({ analyses: [result], canManage: true });

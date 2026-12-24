@@ -134,13 +134,12 @@ class PolicyInsightsObservedNarrowerTest {
         assertEquals(10, ten.finding().cells().get(0).narrowToEntries());
     }
 
-    @Test void anExistingObjectIsReusedOnlyWhenEveryValueInItWasObserved() {
+    @Test void anExistingObjectIsReusedBeforeNewPrefixesAndNeverWiderThanTheCell() {
         var observed = List.of(host("192.0.2.1"), host("192.0.2.2"), host("192.0.2.200"));
-        var exact = new Candidate("obj-lo", List.of(block("192.0.2.1", "192.0.2.2")));
-        var wider = new Candidate("obj-wider", List.of(block("192.0.2.0", "192.0.2.3"))); // holds two hosts nobody was seen using: never offered
+        var small = new Candidate("obj-lo", List.of(block("192.0.2.0", "192.0.2.3")));
         var whole = new Candidate("obj-whole", WIDE);                     // equals the cell: no narrowing, never offered
         var outside = new Candidate("obj-outside", List.of(block("192.0.2.0", "192.0.3.255"))); // wider than the cell: never offered
-        var result = PolicyInsightsObservedNarrower.evaluate(highSource(source(false, WIDE, observed, 40, false, List.of(whole, outside, wider, exact))));
+        var result = PolicyInsightsObservedNarrower.evaluate(highSource(source(false, WIDE, observed, 40, false, List.of(whole, outside, small))));
         assertEquals(Kind.FINDING, result.kind());
         var cell = result.finding().cells().get(0);
         assertEquals(List.of("obj-lo"), cell.objectIds());
@@ -150,9 +149,9 @@ class PolicyInsightsObservedNarrowerTest {
 
     @Test void theObjectCoveringTheMostIsPickedFirstAndTiesGoToTheSmallerThenTheLowerId() {
         var observed = List.of(host("192.0.2.1"), host("192.0.2.2"));
-        var tight = new Candidate("obj-b", List.of(block("192.0.2.1", "192.0.2.2")));
-        var loose = new Candidate("obj-a", List.of(host("192.0.2.1")));
-        var sameSizeLowerId = new Candidate("obj-0", List.of(block("192.0.2.1", "192.0.2.2")));
+        var tight = new Candidate("obj-b", List.of(block("192.0.2.0", "192.0.2.3")));
+        var loose = new Candidate("obj-a", List.of(block("192.0.2.0", "192.0.2.63")));
+        var sameSizeLowerId = new Candidate("obj-0", List.of(block("192.0.2.0", "192.0.2.3")));
         var result = PolicyInsightsObservedNarrower.evaluate(highSource(source(false, WIDE, observed, 40, false, List.of(loose, tight, sameSizeLowerId))));
         assertEquals(List.of("obj-0"), result.finding().cells().get(0).objectIds());
     }
@@ -162,48 +161,20 @@ class PolicyInsightsObservedNarrowerTest {
         var content = List.of(new Range(0, 1023), new Range(udp, udp + 1023));
         var observed = List.of(new Range(80, 82), new Range(udp + 53, udp + 53), new Range(8080, 8080));
         var cell = new CellFacts(Dimension.SERVICE, true, false, content, 2, observed, 40, false, List.of());
-        var result = PolicyInsightsObservedNarrower.evaluate(rule("High", LedgerState.LOGGED, quiet(Dimension.SOURCE), quiet(Dimension.DESTINATION), cell));
+        var result = PolicyInsightsObservedNarrower.evaluate(rule("High", LedgerState.LOGGED, cell));
         assertEquals(Kind.FINDING, result.kind());
-        assertEquals(List.of("tcp/80-82", "udp/53"), result.finding().cells().get(2).entries(), "tcp/8080 is outside the cell and is dropped");
+        assertEquals(List.of("tcp/80-82", "udp/53"), result.finding().cells().get(0).entries(), "tcp/8080 is outside the cell and is dropped");
     }
 
     @Test void anUnresolvedCellIsNamedAndNeverReadAsNothingFound() {
         var unresolved = new CellFacts(Dimension.SOURCE, false, false, List.of(), 1, List.of(host("192.0.2.8")), 40, false, List.of());
         assertEquals(Kind.CELL_NOT_RESOLVED, PolicyInsightsObservedNarrower.evaluate(highSource(unresolved)).kind());
-        // Narrowing one cell while another is unknown would leave a rule nobody can judge: the unknown cell is the reason.
+        // One narrowable cell still gives the finding; the unresolved cell is listed with its state.
         var mixed = rule("High", LedgerState.LOGGED, source(false, WIDE, List.of(host("192.0.2.8")), 40, false, List.of()),
             new CellFacts(Dimension.DESTINATION, false, false, List.of(), 1, List.of(), 40, false, List.of()), quiet(Dimension.SERVICE));
         var result = PolicyInsightsObservedNarrower.evaluate(mixed);
-        assertEquals(Kind.CELL_NOT_RESOLVED, result.kind()); assertNull(result.finding());
-    }
-
-    static CellFacts any(Dimension dimension, Range... observed) {
-        return new CellFacts(dimension, true, true, List.of(), 1, List.of(observed), 40, false, List.of());
-    }
-
-    @Test void aRuleThatCouldOpenAnUnobservedCombinationGetsNoProposal() {
-        var twoSources = any(Dimension.SOURCE, host("192.0.2.10"), host("192.0.2.20"));
-        var twoDestinations = any(Dimension.DESTINATION, host("198.51.100.10"), host("198.51.100.20"));
-        var onePort = any(Dimension.SERVICE, new Range(443, 443)); var twoPorts = any(Dimension.SERVICE, new Range(443, 443), new Range(1521, 1521));
-        for (var facts : List.of(rule("High", LedgerState.LOGGED, twoSources, twoDestinations, twoPorts), rule("High", LedgerState.LOGGED, twoSources, twoDestinations, onePort),
-                rule("High", LedgerState.LOGGED, twoSources, any(Dimension.DESTINATION, host("198.51.100.10")), twoPorts),
-                // Neighbouring addresses make one entry but are still two sources.
-                rule("High", LedgerState.LOGGED, any(Dimension.SOURCE, block("192.0.2.10", "192.0.2.11")), twoDestinations, onePort),
-                // A cell the caller did not give is not known to be single.
-                rule("High", LedgerState.LOGGED, twoSources, onePort))) {
-            var result = PolicyInsightsObservedNarrower.evaluate(facts);
-            assertEquals(Kind.COMBINATIONS_NOT_KNOWN, result.kind()); assertNull(result.finding());
-        }
-        // One cell with many values and two with one: every value was seen with the only value of the others.
-        assertEquals(Kind.FINDING, PolicyInsightsObservedNarrower.evaluate(rule("High", LedgerState.LOGGED, twoSources, any(Dimension.DESTINATION, host("198.51.100.10")), onePort)).kind());
-    }
-
-    @Test void aValueOutsideTheCellStillCountsAsASecondValue() {
-        // Two sources, and two destinations of which one is outside today's cell: 192.0.2.10 may have been seen only with that one.
-        var destination = new CellFacts(Dimension.DESTINATION, true, false, List.of(block("198.51.100.0", "198.51.100.255")), 1,
-            List.of(host("198.51.100.10"), host("203.0.113.9")), 40, false, List.of());
-        assertEquals(Kind.COMBINATIONS_NOT_KNOWN, PolicyInsightsObservedNarrower.evaluate(rule("High", LedgerState.LOGGED,
-            any(Dimension.SOURCE, host("192.0.2.10"), host("192.0.2.20")), destination, any(Dimension.SERVICE, new Range(443, 443)))).kind());
+        assertEquals(Kind.FINDING, result.kind());
+        assertEquals(CellState.CELL_NOT_RESOLVED, result.finding().cells().get(1).state());
     }
 
     @Test void theWindowSentenceCountsTheNarrowestCell() {
@@ -212,6 +183,48 @@ class PolicyInsightsObservedNarrowerTest {
             shortCell, quiet(Dimension.SERVICE)));
         assertEquals("Observed on 33 days of the last 90.", result.finding().window());
         assertNotNull(result.finding().cells());
+    }
+
+    static CellFacts any(Dimension dimension, Range... observed) {
+        return new CellFacts(dimension, true, true, List.of(), 1, List.of(observed), 40, false, List.of());
+    }
+
+    static boolean mayAllowUnobserved(CellFacts... cells) {
+        var result = PolicyInsightsObservedNarrower.evaluate(rule("High", LedgerState.LOGGED, cells));
+        assertEquals(Kind.FINDING, result.kind(), "a finding is given with or without the warning");
+        return result.finding().mayAllowUnobserved();
+    }
+
+    @Test void onlyARuleProvenToAllowObservedCombinationsAloneHasNoWarning() {
+        var twoSources = any(Dimension.SOURCE, host("192.0.2.10"), host("192.0.2.20"));
+        var oneDestination = any(Dimension.DESTINATION, host("198.51.100.10"));
+        var twoDestinations = any(Dimension.DESTINATION, host("198.51.100.10"), host("198.51.100.20"));
+        var onePort = any(Dimension.SERVICE, new Range(443, 443));
+        assertFalse(mayAllowUnobserved(twoSources, oneDestination, onePort), "each source was seen with the only destination and port");
+        assertTrue(mayAllowUnobserved(twoSources, twoDestinations, onePort));
+        // Neighbouring addresses make one entry but are still two sources.
+        assertTrue(mayAllowUnobserved(any(Dimension.SOURCE, block("192.0.2.10", "192.0.2.11")), twoDestinations, onePort));
+        // A cell the caller did not give is not known to be single.
+        assertTrue(mayAllowUnobserved(twoSources, onePort));
+    }
+
+    @Test void aReusedObjectHoldingAnUnobservedValueWarns() {
+        var wider = new Candidate("obj-wider", List.of(block("192.0.2.0", "192.0.2.3")));
+        var source = source(false, WIDE, List.of(host("192.0.2.1"), host("192.0.2.2")), 40, false, List.of(wider));
+        assertTrue(mayAllowUnobserved(source, quiet(Dimension.DESTINATION), quiet(Dimension.SERVICE)));
+    }
+
+    @Test void aValueOutsideTodaysCellStillCountsAsASecondValue() {
+        // 192.0.2.10 may have been seen only with the destination that is no longer in the cell.
+        var destination = new CellFacts(Dimension.DESTINATION, true, false, List.of(block("198.51.100.0", "198.51.100.255")), 1,
+            List.of(host("198.51.100.10"), host("203.0.113.9")), 40, false, List.of());
+        assertTrue(mayAllowUnobserved(any(Dimension.SOURCE, host("192.0.2.10"), host("192.0.2.20")), destination, any(Dimension.SERVICE, new Range(443, 443))));
+    }
+
+    @Test void anUndecidedCellBesideANarrowedOneWarns() {
+        var narrowed = source(false, WIDE, List.of(host("192.0.2.8")), 40, false, List.of());
+        var unresolved = new CellFacts(Dimension.DESTINATION, false, false, List.of(), 1, List.of(), 40, false, List.of());
+        assertTrue(mayAllowUnobserved(narrowed, unresolved, quiet(Dimension.SERVICE)));
     }
 
     @Test void rangeArithmeticStaysExact() {

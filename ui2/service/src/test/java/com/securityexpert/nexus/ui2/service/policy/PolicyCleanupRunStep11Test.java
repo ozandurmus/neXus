@@ -195,6 +195,8 @@ class PolicyCleanupRunStep11Test {
                 Map.of("source", Map.of("objectIds", List.of(), "entries", List.of("192.0.2.0/24"))))));
         String runId = start("NARROWING");
         assertEquals("r1", list(run(service.get(runId)), "narrowCandidates").get(0).get("ruleId"));
+        // The stubbed insight carries no flag: missing means warn.
+        assertEquals(true, list(run(service.get(runId)), "narrowCandidates").get(0).get("mayAllowUnobserved"));
         run(service.approveStage(ACTOR, runId, select("r1", "NARROW_RULE")));
         // The administrator writes the narrower rule directly above the broad one.
         current = collected(1, rule("r-new", 1, List.of("net")), rule("r1", 2, List.of("any")));

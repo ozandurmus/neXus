@@ -203,6 +203,12 @@ export function DimensionTree({ label, entries, notSeenOnly, summary }: {
   </Box>;
 }
 
+/** The warning of a suggestion whose separate lists are not proven to open observed combinations only. */
+export const UNOBSERVED_LISTS_WARNING = "Warning: one rule made from these lists may also allow combinations of source, destination and service that were never seen in the logs. The lists do not say which of them were used together.";
+/** An analysis stored before the flag existed warns too. */
+export const listsMayAllowUnobserved = (narrowing: OfflineRule["narrowing"] | undefined): boolean =>
+  narrowing?.memberStatus === "RESOLVED" && narrowing.mayAllowUnobserved !== false;
+
 /** Today's narrowing suggestion for one rule; the whole-policy view and the one-rule tightening summary both show it. */
 export function NarrowingSuggestion({ rule }: { readonly rule: OfflineRule }) {
   const narrowing = rule.narrowing ?? {};
@@ -211,7 +217,8 @@ export function NarrowingSuggestion({ rule }: { readonly rule: OfflineRule }) {
     <Table size="small" aria-label={`Narrowing for rule ${rule.number}`}><TableHead><TableRow><TableCell>Observed sources</TableCell><TableCell>Observed destinations</TableCell><TableCell>Observed services</TableCell></TableRow></TableHead><TableBody><TableRow>
       <TableCell>{narrowing.observedSource?.join(", ")}</TableCell><TableCell>{narrowing.observedDestination?.join(", ")}</TableCell><TableCell>{narrowing.observedService?.join(", ")}</TableCell>
     </TableRow></TableBody></Table>
-    <Typography>Coverage: {narrowing.coveragePercent}% of {narrowing.coveredFlows} attributed flows. Preserve the existing action, zones, application and placement constraints. Combining independent sets may also admit unobserved combinations.</Typography>
+    <Typography>Coverage: {narrowing.coveragePercent}% of {narrowing.coveredFlows} attributed flows. Preserve the existing action, zones, application and placement constraints.</Typography>
+    {listsMayAllowUnobserved(narrowing) && <Alert severity="warning">{UNOBSERVED_LISTS_WARNING}</Alert>}
     <Typography>{narrowing.caution}</Typography>
   </>}</>;
 }

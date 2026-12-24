@@ -146,7 +146,7 @@ final class PolicyInsightsObservedNarrowerFacts {
     }
 
     private static final List<String> ORDER = List.of(PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON,
-        PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, PolicyInsightsObservedNarrower.COMBINATIONS_REASON, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON,
+        PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON,
         PolicyInsightsObservedNarrower.VALUE_SET_UNREADABLE, PolicyInsightsObservedNarrower.RULE_KEY_MISSING);
 
     private static Map<String, Integer> ordered(Map<String, Integer> reasons) {
@@ -186,7 +186,6 @@ final class PolicyInsightsObservedNarrowerFacts {
             case UNDER_OBSERVATION -> count(reasons, PolicyInsightsObservedNarrower.UNDER_OBSERVATION_REASON);
             case TOO_DIVERSE -> count(reasons, PolicyInsightsObservedNarrower.TOO_DIVERSE_REASON);
             case TOO_DIVERSE_TO_REPLACE -> count(reasons, PolicyInsightsObservedNarrower.TOO_DIVERSE_TO_REPLACE_REASON);
-            case COMBINATIONS_NOT_KNOWN -> count(reasons, PolicyInsightsObservedNarrower.COMBINATIONS_REASON);
             case CELL_NOT_RESOLVED -> count(reasons, PolicyInsightsObservedNarrower.CELL_NOT_RESOLVED_REASON);
             case NONE -> { }
         }
