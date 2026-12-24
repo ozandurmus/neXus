@@ -26,6 +26,8 @@ it("loads counts, filters and threshold, links rules and compares covering vs sh
   fireEvent.click(await screen.findByRole("button", { name: "2 · RULE-BRAVO-02" }));
   expect(openRule).toHaveBeenCalledWith("r2", 180);
   expect(screen.getByText("conflict: 1")).toBeInTheDocument();
+  // It is rendered inside the Insights tab panel, so it declares none of its own.
+  expect(screen.queryByRole("tabpanel")).toBeNull();
   fireEvent.click(screen.getByText("Compare rules"));
   expect(await screen.findByText("Covering rule")).toBeInTheDocument(); expect(screen.getByText("Shadowed rule")).toBeInTheDocument();
   const comparison = screen.getByLabelText("Shadow comparison");

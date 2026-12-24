@@ -126,7 +126,8 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
   }, [data]);
   // Only words the server accepts are offered; a type it reports outside the list is omitted rather than sent and refused.
   const typeOptions = objectTypes;
-  return <Box role="tabpanel" aria-label={tab} sx={{ minWidth: 0 }}>
+  // Objects is the panel of its own Policy tab; Installation is a section inside the Rules panel, so it is no second panel.
+  return <Box {...(tab === "Objects" ? { role: "tabpanel", "aria-label": tab } : {})} sx={{ minWidth: 0 }}>
     <Typography variant="subtitle2">{containerCaption(metadata.vendor)}: {metadata.containerName}</Typography>
     <Stack direction="row" flexWrap="wrap" gap={1} sx={{ my: 2 }}>
       <TextField size="small" label={`Search ${tab.toLowerCase()}`} value={search} inputProps={{ maxLength: 1000 }} onChange={e => setSearch(e.target.value)} />

@@ -212,7 +212,7 @@ export function PolicyChangesTab({ policies, devices, openRule, policyId = "", s
   const unfinished = data && data.rows.length > 0 ? unfinishedOf(judged) : 0;
   const groups = data ? groupByCollection(data.rows) : [];
   const open = (group: ChangeGroup) => toggled.get(group.key) ?? !group.initialCapture;
-  return <Box role="tabpanel" aria-label="Changes">
+  return <Box>
     {policyId && <ToggleButtonGroup exclusive size="small" aria-label="Changes scope" value={scope} sx={{ mb: 1 }}
       onChange={(_, value: "selected" | "all" | null) => { if (value) chooseScope(value); }}>
       <ToggleButton value="selected" aria-label="Selected policy">Selected policy</ToggleButton>

@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { fullMode, latencyViolation, pathTemplate, validateAllowlist } from "../e2e/latency";
 import { requestViolation, sanitizedPath } from "../e2e/requestPath";
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
 
 it("reports methods and static path words while masking every unknown segment", () => {
   for (const identity of ["synthetic-id", "192.0.2.10", "FW-TANGO-04", "SYNTHETIC-SERIAL-01", "%64evices", "a%2Fb"]) {
@@ -24,6 +27,14 @@ it("enforces a strict 3 second boundary and withholds identities and queries", (
   expect(latencyViolation(url, 3001)).toBe("API latency budget exceeded: /api/v2/jobs/{id} (3001 ms > 3000 ms)");
   expect(pathTemplate("https://example.invalid/api/private-value/192.0.2.10")).toBe("/api/{unmapped}");
 });
+it("names the route pattern of the reads the route walk's screens make, never an identifier", () => {
+  const origin = "https://example.invalid";
+  expect(pathTemplate(`${origin}/api/v2/log-findings/chips?x=1`)).toBe("/api/v2/log-findings/chips");
+  expect(pathTemplate(`${origin}/api/v2/compliance/firewalls`)).toBe("/api/v2/compliance/firewalls");
+  expect(pathTemplate(`${origin}/api/v2/policy/policies/synthetic-id`)).toBe("/api/v2/policy/policies/{id}");
+  expect(latencyViolation(`${origin}/api/v2/policy/policies/synthetic-id/rule-usage-ledger/rules?ruleIds=a`, 3983))
+    .toBe("API latency budget exceeded: /api/v2/policy/policies/{id}/rule-usage-ledger/rules (3983 ms > 3000 ms)");
+});
 it("requires reason, valid expiry, bounded budget and a known unique template", () => {
   const entry = { path: "/api/v2/jobs", reason: "Synthetic load investigation", expires: "2099-01-01", budgetMs: 5000 };
   expect(() => validateAllowlist([entry], "2026-09-30")).not.toThrow();
@@ -35,6 +46,9 @@ it("requires reason, valid expiry, bounded budget and a known unique template", 
   expect(latencyViolation("https://example.invalid/api/v2/jobs", 5001, [entry])).not.toBeNull();
 });
 it("defaults to quick, opts into full and rejects misspelled modes", () => {
+  // Full mode checks the real allowlist against today: pin a day before its expiry. The nightly run keeps the check.
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-24T00:00:00Z"));
   vi.stubEnv("NEXUS_E2E_MODE", undefined);
   expect(fullMode()).toBe(false);
   vi.stubEnv("NEXUS_E2E_MODE", "full");

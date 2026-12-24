@@ -1,5 +1,6 @@
 import type { DeviceSummary, JobPageView } from "../src/auth/adminApi";
 import { baseURL } from "./settings.mjs";
+import { LEGACY_REWRITES } from "./legacyRewrites";
 import { browserGet, expect, test } from "./fixtures";
 
 /**
@@ -57,17 +58,7 @@ test(
   "legacy query-string addresses permanently rewrite to canonical Schema v1 URLs and strip untrusted target_ref",
   { tag: ["@shell", "@mod-inventory", "@mod-policy", "@mod-operations", "@mod-recovery"] },
   async ({ page, safety }) => {
-    const rewrites: ReadonlyArray<readonly [string, string, string, string]> = [
-      ["/?screen=inventory", "/m/inventory/devices", "", "Devices"],
-      ["/?screen=configuration", "/m/inventory/devices", "", "Devices"],
-      ["/?screen=inventory&view=lifecycle", "/m/inventory/lifecycle", "", "Lifecycle and security"],
-      ["/?screen=administration&tab=scheduled-jobs", "/admin/collection", "", "Scheduled jobs"],
-      ["/?screen=operations&tab=jobs", "/m/operations/jobs", "", "Operations"],
-      ["/?screen=path_analysis&target_ref=forged", "/m/policy/trace", "?mode=path", "Trace"],
-      ["/?screen=backups&section=deviations", "/m/recovery/deviations", "", "Backups"],
-    ];
-
-    for (const [legacyUrl, expectedPath, expectedSearch, expectedHeading] of rewrites) {
+    for (const [legacyUrl, expectedPath, expectedSearch, expectedHeading] of LEGACY_REWRITES) {
       await page.goto(legacyUrl);
       await expect(page.getByRole("heading", { name: expectedHeading, exact: true }).first()).toBeVisible();
       const landed = new URL(page.url());

@@ -83,7 +83,7 @@ export function PolicyChangeInvestigationTab({ policies, devices, openRule, open
   const done = run.kind === "data" ? run : null;
   if (failure?.kind === "restricted") return <RestrictedPanel area="Policy change investigation" />;
 
-  return <Box role="tabpanel" aria-label="Policy change investigation">
+  return <Box>
     <Typography variant="body2" sx={{ mb: 1 }}>
       Which rule revisions were recorded for the chosen policies in a range, with who is evidenced, when it is evidenced and what the read covers.
       The range is half-open: the start is included, the end is not. A run lists recorded changes only; it never states that nothing changed.</Typography>

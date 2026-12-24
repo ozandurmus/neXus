@@ -117,7 +117,7 @@ export function PolicyLookupTab({ policies, policy, selectPolicy, openRule }: {
   const advancedOpen = isFgt
     || Boolean((!isAsa && (query.sourceZone || query.destinationZone)) || query.target || query.context)
     || undefined;
-  return <Box role="tabpanel" aria-label="Lookup">
+  return <Box>
     <Typography variant="h6">Policy intent lookup</Typography>
     <Typography variant="body2">NAT, routing and anti-spoofing are not evaluated; IPv6 is unsupported. This is not observed traffic. {scopeGuidance}</Typography>
     <Box component="form" onSubmit={event => void submit(event)} sx={{ my: 2 }}>

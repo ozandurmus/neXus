@@ -23,7 +23,7 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
   { screen: "inventory", tabList: "Labels sections", labels: ["Firewalls", "Policies", "Groups and labels"],
     href: "/m/inventory/labels", query: "screen=inventory&view=labels", heading: "Labels" },
   { screen: "operations", tabList: "Operations sections", labels: ["HA and failover", "Jobs", "Device health", "Policy installation", "Static routes", "Script execution", "Event trigger"],
-    moved: ["Device health", "Static routes", "Script execution"] },
+    moved: ["Device health", "Policy installation", "Static routes", "Script execution"] },
   // Module structure step 8d: one page per Operations rail entry, its sections the tabs of one strip.
   { screen: "operations", tabList: "Device health sections", labels: ["Health metrics", "Fleet log findings", "Rare log events"],
     href: "/m/operations/health", query: "screen=operations&tab=health", heading: "Device health" },

@@ -56,6 +56,7 @@ describe("Trace (C3): one screen, two modes", () => {
     fireEvent.click(await screen.findByRole("option", { name: policy.name }));
     expect(screen.getByTestId("lookup-advanced")).not.toHaveAttribute("open");
     // One visible mode panel at a time: the path form is hidden, not shown beside the lookup.
+    expect(document.querySelector('[role="tabpanel"] [role="tabpanel"]')).toBeNull();
     const panel = within(screen.getByRole("tabpanel", { name: "Policy rule lookup" }));
     fireEvent.change(panel.getByLabelText(/^Source\s*\*?$/), { target: { value: "192.0.2.8" } });
     fireEvent.change(panel.getByLabelText(/^Destination\s*\*?$/), { target: { value: "198.51.100.8" } });
@@ -119,6 +120,19 @@ describe("Changes and install (C3, module step 8b): one entry for the timeline, 
     // A capped list says what it did not show, and every control is a filter or a link: no write control on this view.
     expect(screen.getByTestId("policy-install-scope")).toHaveTextContent("Showing 1 of 3 targets. +2 more not shown");
     expect(screen.queryByRole("button", { name: /^(install|verify|schedule|push|apply|deploy)\b/i })).toBeNull();
+  });
+
+  it("has one tab panel per view, named by its tab, and none inside another", async () => {
+    stub();
+    render(themed(<ChangesScreen />));
+    const tabs = screen.getByRole("tablist", { name: "Changes views" });
+    for (const [name, ready] of [["Policy rule revisions", "No rule changes match these filters."], ["Policy change investigation", "Investigation request"]] as const) {
+      fireEvent.click(within(tabs).getByRole("tab", { name }));
+      if (name === "Policy change investigation") await screen.findByRole("form", { name: ready });
+      else await screen.findByText(ready);
+      expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+      expect(screen.getByRole("tabpanel", { name })).toBeInTheDocument();
+    }
   });
 
   it("opens the policy view scoped to the policy of ?policy_id (the old Policy screen Changes tab)", async () => {

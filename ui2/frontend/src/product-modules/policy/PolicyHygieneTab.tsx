@@ -116,7 +116,7 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
   const unknownOnPage = data ? data.rows.filter(row => rowReasons(row).length > 0).length : 0;
   const pageCovers = data ? (data.total <= data.pageSize && page === 0 ? `all ${n(data.total)} matching rules` : `the ${data.rows.length} rules on this page (of ${n(data.total)} matching; other pages are not summed)`) : "";
   const unknownTotal = typeof data?.counts.unknown === "number" ? data.counts.unknown : 0;
-  return <Box role="tabpanel" aria-label="Hygiene">
+  return <Box>
     <Typography variant="body2">Stored-snapshot analysis. A rule is <b>proven</b> only when the stored evidence decides it; everything else is UNKNOWN (not provable), never guessed. Counts are rules per class. The table lists proven findings; rules whose only result is not provable are under "not provable (UNKNOWN)".</Typography>
     {/* Coverage first: how much of the policy the analysis could decide, hit counters as their own question, then why it could not decide the rest, in plain words. */}
     {(coverage || error) && <Box role="region" aria-label="Analysis coverage" data-budget-reached={data?.budgetReached ? "true" : undefined} sx={{ my: 2, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2, bgcolor: m3.scLowest }}>
