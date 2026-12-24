@@ -20,6 +20,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.BackupEndpointEligibili
 import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.JobRecordDao;
+import com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress;
 import com.securityexpert.nexus.ui2.platform.ActionClass;
 import com.securityexpert.nexus.ui2.platform.HostnameFingerprint;
 import com.securityexpert.nexus.ui2.platform.WorkerActor;
@@ -297,6 +298,10 @@ public final class BackupJobExecutor {
         // it (newest N snapshots per device by the policy's depth, standard backups by age), so a snapshot recorded as
         // standard would escape the depth rule shown on the Backups screen.
         String backupType = BackupArtefactManifestRecord.BACKUP_TYPE_STANDARD;
+        // The credential the credential failure alert is kept under: the one the run actually signed in with.
+        Optional<String> signInCredentialRef = request.credentialRef();
+        // A Panorama keeps a partial backup when its SSH sign-in is rejected; the alert still has to hear about it.
+        boolean partialSignInRejected = false;
         Optional<BackupResult> viaCyberController = Optional.empty();
         if (com.securityexpert.nexus.ui2.jobs.admission.BackupCapabilityIds.HTTPS_VENDOR_BACKUP.equals(capabilityId)
                 && "radware".equals(vendor) && httpsVendorExecutor != null) {
@@ -364,17 +369,20 @@ public final class BackupJobExecutor {
                 || "palo_alto".equals(vendor)) && panBackupExecutor != null) {
             // The device's credential reference; PaloAltoBackupExecutor resolves it and generates the key.
             String credentialRef = deviceRecord.map(com.securityexpert.nexus.ui2.persistence.device.DeviceRecord::credentialReferenceId).orElse("");
-            com.securityexpert.nexus.ui2.jobs.transport.ApiTarget target =
-                    new com.securityexpert.nexus.ui2.jobs.transport.ApiTarget(targetDeviceId, request.connectionTarget().host());
+            signInCredentialRef = Optional.of(credentialRef);
+            com.securityexpert.nexus.ui2.jobs.transport.ApiTarget target = new com.securityexpert.nexus.ui2.jobs.transport.ApiTarget(
+                    targetDeviceId, panApiAddress(request.connectionTarget().host(), targetDeviceId));
             boolean panorama = deviceRecord.map(r -> "management_server".equals(r.role())).orElse(false);
             var panResult = panorama ? panBackupExecutor.executePanoramaBackup(target, credentialRef, targetDeviceId, jobId, "")
                     : panBackupExecutor.executeBackup(target, credentialRef, targetDeviceId, jobId, "");
             if (panResult.success() && panResult.metadata() != null && panResult.missing() != null) {
                 result = new BackupResult.Partial(panResult.metadata(), panResult.artefactId(), panResult.missing());
+                partialSignInRejected = panResult.sshSignInRejected();
             } else if (panResult.success() && panResult.metadata() != null) {
                 result = new BackupResult.Completed(panResult.metadata(), panResult.artefactId(), Optional.empty(), Optional.empty());
             } else {
-                result = new BackupResult.ConnectFailed(panResult.errorMessage() != null ? panResult.errorMessage() : "PAN-OS XML API export failed");
+                result = new BackupResult.ConnectFailed(panResult.errorMessage() != null ? panResult.errorMessage() : "PAN-OS XML API export failed",
+                        panResult.sshSignInRejected());
             }
         } else if ((com.securityexpert.nexus.ui2.jobs.admission.BackupCapabilityIds.CP_GAIA_SNAPSHOT.equals(capabilityId)
                 || request.connectionTarget().endpointId().contains("snapshot") || jobId.contains("snap")) && snapshotExecutor != null) {
@@ -405,7 +413,7 @@ public final class BackupJobExecutor {
         if (result instanceof BackupResult.Completed completed) {
             JobOutcome completedOutcome = handleCompleted(jobId, leaseEpoch, targetDeviceId, completed, confirmFacts, backupType);
             if (completedOutcome instanceof JobOutcome.Completed) {
-                credentialAlerts.succeeded(request.credentialRef());
+                credentialAlerts.succeeded(signInCredentialRef);
             }
             return completedOutcome;
         }
@@ -423,15 +431,29 @@ public final class BackupJobExecutor {
             }
             String reason = "partial: stored without " + partial.missing();
             leaseRepository.transitionState(jobId, leaseEpoch, JobState.EXECUTING, JobState.FAILED, ACTOR, ACTION_FAILED, reason);
+            if (partialSignInRejected) {
+                credentialAlerts.authenticationFailed(signInCredentialRef, vendor, jobId, targetDeviceId);
+            }
             return new JobOutcome.Failed(reason);
         }
 
         leaseRepository.transitionState(jobId, leaseEpoch, JobState.EXECUTING, JobState.FAILED, ACTOR, ACTION_FAILED, describeFailure(result));
         if (result instanceof BackupResult.ConnectFailed connectFailed && connectFailed.authentication()) {
             // V207: the first authentication failure of a credential alerts; two devices in one scheduled run hold the rest.
-            credentialAlerts.authenticationFailed(request.credentialRef(), vendor, jobId, targetDeviceId);
+            credentialAlerts.authenticationFailed(signInCredentialRef, vendor, jobId, targetDeviceId);
         }
         return new JobOutcome.Failed(describeFailure(result));
+    }
+
+    /**
+     * The XML API address of a Palo Alto backup: the request's host plus the port the device's endpoint names. The
+     * request's own port is the SSH one (22 when nothing is configured), so it cannot be used. 443 is the default.
+     */
+    private String panApiAddress(String host, String deviceId) {
+        String bracketed = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+        int port = deviceRepository.findEndpointByDeviceId(deviceId)
+                .map(endpoint -> EndpointAddress.port(endpoint.addressRef(), 443)).orElse(443);
+        return port == 443 ? bracketed : bracketed + ":" + port;
     }
 
     private BackupResult sparkBackup(BackupRequest request, String deviceId, String jobId) {

@@ -48,6 +48,7 @@ class PaloAltoBackupExecutorTest {
         int exportStatus = 200;
 
         boolean sshReachable = true;
+        ConnectResult sshResult;
         String keygenFailure;
         final List<String> shellCommands = new ArrayList<>();
         ExecResult showConfigResult;
@@ -59,6 +60,7 @@ class PaloAltoBackupExecutorTest {
             assertEquals(22, t.port(), "the set-format read opens the device's own SSH port");
             assertEquals("fw", t.host(), "the SSH host is the API host without scheme");
             assertEquals("cred-ref-1", s.credentialRef(), "the device's collection credential opens the CLI");
+            if (sshResult != null) return sshResult;
             return sshReachable ? new ConnectResult.Authenticated(() -> "ssh-1") : new ConnectResult.AuthenticationFailed("NO_ROUTE");
         }
         @Override public ExecResult execInteractive(TransportSession s, ExecSpec e, Duration d) {
@@ -197,7 +199,31 @@ class PaloAltoBackupExecutorTest {
 
         assertFalse(result.success());
         assertFalse(store.finished, "half a bundle is never stored");
-        assertTrue(result.errorMessage().startsWith("pan_set_config_unavailable:"), result.errorMessage());
+        assertEquals("pan_set_config_unavailable: ssh connect: NOT_EVALUABLE", result.errorMessage());
+        assertFalse(result.sshSignInRejected(), "only a rejected sign-in reaches the credential alert");
+    }
+
+    @Test
+    void aFailedSignInIsNamedByASafeClassAndNeverByTheLibraryText() {
+        String libraryText = "Auth fail for methods 'password' " + "backup-user" + "@192.0.2.10";
+        assertSignIn(new ConnectResult.AuthenticationFailed(libraryText), "AUTH_FAILED", true);
+        assertSignIn(new ConnectResult.AuthenticationFailed("AUTH_FAILED"), "AUTH_FAILED", true);
+        assertSignIn(new ConnectResult.AuthenticationFailed("Algorithm negotiation fail: kex at 192.0.2.10"), "NEGOTIATION", false);
+        assertSignIn(new ConnectResult.AuthenticationFailed("NOT_EVALUABLE"), "NOT_EVALUABLE", false);
+        assertSignIn(new ConnectResult.AuthenticationFailed("session failed for 192.0.2.10"), "NOT_EVALUABLE", false);
+        assertSignIn(new ConnectResult.TimedOut("ssh_connect_timeout: 192.0.2.10"), "TIMEOUT", false);
+        assertSignIn(new ConnectResult.HostKeyRejected("TRUST_ENTRY_MISSING"), "HostKeyRejected", false);
+    }
+
+    private static void assertSignIn(ConnectResult connectResult, String cause, boolean rejected) {
+        FakeTransport transport = new FakeTransport();
+        transport.sshResult = connectResult;
+
+        var result = executor(transport, new MemoryStore())
+                .executeBackup(new ApiTarget("ep-1", "https://fw"), "cred-ref-1", "dev-1", "job-1", "");
+
+        assertEquals("pan_set_config_unavailable: ssh connect: " + cause, result.errorMessage());
+        assertEquals(rejected, result.sshSignInRejected(), cause);
     }
 
     @Test

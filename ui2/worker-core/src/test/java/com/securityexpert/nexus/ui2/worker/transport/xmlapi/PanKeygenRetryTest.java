@@ -153,6 +153,22 @@ class PanKeygenRetryTest {
         assertEquals("TIMEOUT_CONNECT_TIMEOUT", PanKeygenRetry.safeLogCode(timeout));
     }
 
+    @Test void anUnresolvedNameInsideAConnectExceptionIsDnsNotRefusedAndRetriesAsBefore() {
+        var refusedByName = new java.net.ConnectException();
+        refusedByName.initCause(new java.nio.channels.UnresolvedAddressException());
+        var outer = new java.net.ConnectException();
+        outer.initCause(refusedByName);
+        assertEquals("xml api call did not complete: DNS_UNRESOLVED", PanKeygenRetry.ioFailureReason(outer));
+
+        AtomicInteger calls = new AtomicInteger();
+        List<Long> waits = new ArrayList<>();
+        XmlApiResult r = run(waits, calls, n -> new XmlApiResult.Failed(PanKeygenRetry.ioFailureReason(outer)));
+        assertEquals(3, calls.get());
+        assertEquals(List.of(100L, 200L), waits);
+        assertEquals("pan keygen TRANSPORT_ERROR [DNS_UNRESOLVED]: no usable key after 3 attempt(s)",
+                ((XmlApiResult.Failed) r).reason());
+    }
+
     @Test void describeKeygenFailurePreservesFailedReasonAndSafeHttpOrXmlCodesOnly() {
         assertEquals("palo alto key generation failed: pan keygen TIMEOUT [READ_TIMEOUT]: no usable key after 3 attempt(s)",
                 PanKeygenRetry.describeKeygenFailure(new XmlApiResult.Failed(
