@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.ServiceLoader;
+import java.util.stream.Stream;
 
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.bootstrap.BackupRetrievalFactory;
@@ -15,6 +17,7 @@ import com.securityexpert.nexus.ui2.jobs.bootstrap.CredentialAdministrationFacto
 import com.securityexpert.nexus.ui2.jobs.bootstrap.LocalIdentityAdministrationFactory;
 import com.securityexpert.nexus.ui2.jobs.bootstrap.LocalIdentityBootstrapFactory;
 import com.securityexpert.nexus.ui2.jobs.bootstrap.SecurityAdminBootstrapFactory;
+import com.securityexpert.nexus.ui2.platform.CliCommand;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort;
 import com.securityexpert.nexus.ui2.platform.CredentialStorePort.CredentialKind;
 import com.securityexpert.nexus.ui2.platform.GroupReferenceCipher;
@@ -64,7 +67,9 @@ public final class CliEntryPoint {
             case "role-bind-revoke" -> roleBindRevoke(args);
             case "backup-retrieve" -> backupRetrieve(args);
             default -> {
-                int exit = new NexusSessionCli(NexusSessionCli.defaultHome()).run(args);
+                Optional<CliCommand> supplied = supplied().filter(c -> c.name().equals(args[0])).findFirst();
+                int exit = supplied.isPresent() ? supplied.get().run(args)
+                        : new NexusSessionCli(NexusSessionCli.defaultHome()).run(args);
                 if (exit < 0) {
                     System.err.println("unknown command: " + args[0]);
                     printUsage();
@@ -78,10 +83,16 @@ public final class CliEntryPoint {
         }
     }
 
+    /** The commands other modules of the boot jar supply ({@link CliCommand}). */
+    private static Stream<CliCommand> supplied() {
+        return ServiceLoader.load(CliCommand.class).stream().map(ServiceLoader.Provider::get);
+    }
+
     private static void printUsage() {
         System.out.println("usage: overwatch-cli <command> (nexus-cli is an alias)");
         System.out.println("session commands (the screen's buttons, over the same routes and role gates):");
         NexusSessionCli.printUsage();
+        supplied().forEach(c -> System.out.println(c.usage()));
         System.out.println("bootstrap and store commands (direct database access, deployment-time):");
         System.out.println("  bootstrap-security-admin <jdbcUrl> <migrateUser> <migratePasswordFile> "
                 + "<groupReferenceDn> <groupReferenceKeyBase64> <groupReferenceKeyId>");

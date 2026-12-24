@@ -30,14 +30,32 @@ class AccessPathServiceTest {
 
     private static final List<String> SECRETS = List.of("192.0.2.10", "198.51.100.20", "203.0.113.5", "FW-TANGO-04",
             "RTR-ALFA-01", "synthetic-rule-name", "synthetic-object", "synthetic-service", "synthetic-list",
-            "synthetic query name", "0f0f0f0f-1111-2222-3333-444444444444");
+            "synthetic query name", "0f0f0f0f-1111-2222-3333-444444444444", "synthetic-group", "synthetic-inner",
+            "synthetic-member", "203.0.113.77", "203.0.113.88", "2001:db8::7", "synthetic-fqdn.example", "4711");
 
-    private static final class Store implements AccessPathStore {
-        private final List<String> writes = new ArrayList<>();
-        private boolean enabled = true;
+    private static final String MEMBERS = """
+            {"sources":{"total":2501,"members":[{"group":"synthetic-group","member":"synthetic-member","value":"203.0.113.77",
+              "path":["synthetic-group","synthetic-inner"]},
+              {"group":"","member":"203.0.113.88","value":"203.0.113.77 - 203.0.113.88","path":[]},
+              {"group":"","member":"synthetic-member","value":"2001:db8::7","path":[]},
+              {"group":"","member":"synthetic-member","value":"synthetic-fqdn.example","path":[]},
+              {"group":"","member":"synthetic-member","value":null,"path":[]}]},
+             "destinations":{"total":1,"members":[{"group":"","member":"synthetic-member","value":"203.0.113.88/29","path":[]}]},
+             "services":{"total":1,"members":[{"group":"","member":"synthetic-service","value":"tcp 443","path":[]}]}}
+            """;
+
+    static final class Store implements AccessPathStore {
+        final List<String> writes = new ArrayList<>();
+        final List<String> actors = new ArrayList<>();
+        boolean enabled = true;
+        String reference = "cred-1";
+        String state = "DONE";
+        String failure;
+        int failedPairs;
+        List<Integer> unreadable = List.of(4);
 
         @Override public Optional<Settings> settings() {
-            return Optional.of(new Settings("tufin.example", 443, enabled, "cred-1", READ));
+            return Optional.of(new Settings("tufin.example", 443, enabled, reference, READ));
         }
 
         @Override public void saveSettings(String actor, String host, int port, boolean on, String credentialReferenceId) {
@@ -50,16 +68,20 @@ class AccessPathServiceTest {
 
         @Override public Optional<Query> query(String queryId) {
             return QUERY.equals(queryId) ? Optional.of(new Query(QUERY, "synthetic query name", List.of("192.0.2.10"),
-                    List.of("198.51.100.20"), "any", READ, null)) : Optional.empty();
+                    List.of("198.51.100.20"), "tcp:443", READ, null, "[[\"192.0.2.10\",\"198.51.100.20\",\"tcp:443\"],"
+                    + "[\"203.0.113.5\",\"198.51.100.20\",\"udp:53\"]]",
+                    unreadable)) : Optional.empty();
         }
 
-        @Override public String create(String actor, String name, List<String> sources, List<String> destinations, String service) {
+        @Override public String create(String actor, String name, List<String> sources, List<String> destinations, String service,
+                String accessesJson, List<Integer> unreadableLines) {
             writes.add("create");
+            actors.add(actor);
             return QUERY;
         }
 
         @Override public boolean update(String actor, String queryId, String name, List<String> sources, List<String> destinations,
-                String service) {
+                String service, String accessesJson, List<Integer> unreadableLines) {
             return true;
         }
 
@@ -85,8 +107,8 @@ class AccessPathServiceTest {
         }
 
         @Override public Optional<Run> run(String runId) {
-            return RUN.equals(runId) ? Optional.of(new Run(RUN, QUERY, "TUFIN", "DONE", null, "any", READ, READ, false, 1, 1, 0,
-                    Map.of("BLOCKED", 1), 2, 3, READ, READ)) : Optional.empty();
+            return RUN.equals(runId) ? Optional.of(new Run(RUN, QUERY, "TUFIN", state, failure, "any", READ, READ, false, 1, 1,
+                    failedPairs, Map.of("BLOCKED", 1), 2, 3, READ, READ)) : Optional.empty();
         }
 
         @Override public List<Pair> pairs(String runId, int offset, int limit) {
@@ -100,8 +122,8 @@ class AccessPathServiceTest {
             RuleRow rule = new RuleRow("FW-TANGO-04", "Checkpoint", "BLOCKING", "12", "synthetic-rule-name",
                     "0f0f0f0f-1111-2222-3333-444444444444", values, false, values, false,
                     "[{\"name\":\"synthetic-service\",\"type\":\"service-tcp\"}]", false, "[]", "Drop", "synthetic-list",
-                    "BLOCKS_REMAINING", false);
-            return List.of(new Pair(1, "192.0.2.10", "198.51.100.20", "DONE", null, "BLOCKED", READ, detail, 2, 3, 0,
+                    "BLOCKS_REMAINING", false, "4711", null, MEMBERS);
+            return List.of(new Pair(1, "192.0.2.10", "198.51.100.20", "tcp:443", "DONE", null, "BLOCKED", READ, detail, 2, 3, 0,
                     List.of(rule)));
         }
 
@@ -150,6 +172,14 @@ class AccessPathServiceTest {
         assertEquals("TUFIN", body.get("source"));
         String text = json(body);
         for (String value : SECRETS.subList(0, 9)) assertTrue(text.contains(value), value);
+        for (String value : SECRETS.subList(11, SECRETS.size())) assertTrue(text.contains(value), value);
+        assertTrue(text.contains("\"service\":\"tcp:443\""));
+        assertTrue(text.contains("\"tufinRuleId\":\"4711\""));
+        assertTrue(text.contains("\"total\":2501"));
+        assertTrue(text.contains("\"firewallCount\":1"));
+        Map<?, ?> pair = (Map<?, ?>) ((List<?>) body.get("pairs")).get(0);
+        assertEquals("12", ((Map<?, ?>) ((List<?>) pair.get("blockingRules")).get(0)).get("ruleNumber"));
+        assertEquals(List.of(), pair.get("permittingRules"));
         assertTrue(text.contains("\"readAt\":\"2026-12-23T10:00:00Z\""));
         assertTrue(text.contains("\"excludedUserRules\":2"));
         assertTrue(text.contains("\"ciscoListsIgnored\":3"));
@@ -168,6 +198,9 @@ class AccessPathServiceTest {
         String pairs = json(service.pairs(RUN, 0, true));
         assertTrue(pairs.contains("\"name\":\"Any\""));
         assertTrue(pairs.contains("\"action\":\"Drop\""));
+        assertTrue(pairs.contains("\"value\":\"tcp 443\""), "a port is no identity");
+        assertTrue(pairs.contains("\"value\":\"withheld\""), "what cannot be classified is withheld");
+        assertTrue(pairs.contains("\"total\":2501"));
         assertEquals(false, service.list(true, true).get("canRun"));
     }
 
@@ -192,10 +225,29 @@ class AccessPathServiceTest {
     void anInvalidQueryAndASwitchedOffConnectionAreRefusedBeforeAnyWrite() {
         AccessPathService service = service();
         assertEquals(400, assertThrows(AccessPathService.Refusal.class,
-                () -> service.create("actor", "q", List.of("192.0.2.10"), List.of("198.51.100.20"), "tcp:22")).status());
+                () -> service.create("actor", "q", List.of("192.0.2.10"), List.of("198.51.100.20"), "tcp:0", null)).status());
         assertEquals(404, assertThrows(AccessPathService.Refusal.class, () -> service.start("actor", "not-an-id", null)).status());
         store.enabled = false;
         assertEquals(409, assertThrows(AccessPathService.Refusal.class, () -> service.start("actor", QUERY, null)).status());
         assertTrue(store.writes.isEmpty());
+    }
+
+    @Test
+    void aLineQueryIsShownWithAllItsAddresses() throws Exception {
+        String list = json(service().list(false, true));
+        assertTrue(list.contains("\"sources\":[\"192.0.2.10\",\"203.0.113.5\"]"), list);
+        assertTrue(list.contains("\"service\":\"lines\""));
+        assertTrue(list.contains("\"unreadableLines\":[4]"));
+    }
+
+    @Test
+    void pastedLinesBecomeAQueryAndNoReadableLineNamesTheLines() {
+        AccessPathService service = service();
+        service.create("actor", "q", null, null, null, "192.0.2.10 198.51.100.20 TCP 443");
+        assertEquals(List.of("create"), store.writes);
+        var refusal = assertThrows(AccessPathService.Refusal.class,
+                () -> service.create("actor", "q", null, null, null, "synthetic words\n192.0.2.10 TCP 443"));
+        assertEquals(400, refusal.status());
+        assertEquals("No line could be read. Unreadable lines: 1, 2.", refusal.getMessage());
     }
 }

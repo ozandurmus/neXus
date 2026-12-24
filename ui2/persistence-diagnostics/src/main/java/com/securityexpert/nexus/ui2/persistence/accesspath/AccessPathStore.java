@@ -7,8 +7,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The store of the access path report (V422): the Tufin connection row, saved queries, their runs and results. The list values
- * of a rule row and the detail of a pair are JSON texts the caller wrote; this store does not read them.
+ * The store of the access path report (V422, V424): the Tufin connection row, saved queries, their runs and results. The list
+ * values and members of a rule row and the detail of a pair are JSON texts the caller wrote; this store does not read them.
  */
 public interface AccessPathStore {
 
@@ -21,8 +21,13 @@ public interface AccessPathStore {
         }
     }
 
+    /**
+     * {@code accessesJson}: {@code null} for a list query, else the accesses of a line query as
+     * {@code [["source","destination","service"], ...]}; its {@code sources}, {@code destinations} and {@code service} then
+     * hold the first access only. {@code unreadableLines}: the pasted lines that could not be read.
+     */
     record Query(String queryId, String name, List<String> sources, List<String> destinations, String service, Instant updatedAt,
-            Instant retiredAt) {
+            Instant retiredAt, String accessesJson, List<Integer> unreadableLines) {
     }
 
     /** {@code pairsDone} counts every answered pair, failed ones included; {@code pairsFailed} is that failed part. */
@@ -31,7 +36,7 @@ public interface AccessPathStore {
             Map<String, Integer> verdicts, int excludedUserRules, int ciscoListsIgnored, Instant firstReadAt, Instant lastReadAt) {
     }
 
-    record Pair(int pairNo, String sourceIp, String destinationIp, String state, String failureCode, String verdict,
+    record Pair(int pairNo, String sourceIp, String destinationIp, String service, String state, String failureCode, String verdict,
             Instant readAt, String detailJson, int excludedUserRules, int ciscoListsIgnored, int unverifiedSourceRules,
             List<RuleRow> rules) {
     }
@@ -39,7 +44,7 @@ public interface AccessPathStore {
     record RuleRow(String firewall, String vendor, String role, String ruleNumber, String ruleName, String ruleUid,
             String sourcesJson, boolean sourceNegated, String destinationsJson, boolean destinationNegated, String servicesJson,
             boolean serviceNegated, String applicationsJson, String action, String listName, String note,
-            boolean sourceUnverified) {
+            boolean sourceUnverified, String tufinRuleId, String detailUnreadable, String membersJson) {
     }
 
     /** A claimed run: only the holder of {@code claimToken} writes to it. */
@@ -47,7 +52,7 @@ public interface AccessPathStore {
     }
 
     /** One pair still to ask. */
-    record PendingPair(int pairNo, String sourceIp, String destinationIp) {
+    record PendingPair(int pairNo, String sourceIp, String destinationIp, String service) {
     }
 
     // ------------------------------------------------------------------ the connection row
@@ -62,10 +67,12 @@ public interface AccessPathStore {
 
     Optional<Query> query(String queryId);
 
-    String create(String actor, String name, List<String> sources, List<String> destinations, String service);
+    String create(String actor, String name, List<String> sources, List<String> destinations, String service,
+            String accessesJson, List<Integer> unreadableLines);
 
     /** False when there is no such query or it is retired. */
-    boolean update(String actor, String queryId, String name, List<String> sources, List<String> destinations, String service);
+    boolean update(String actor, String queryId, String name, List<String> sources, List<String> destinations, String service,
+            String accessesJson, List<Integer> unreadableLines);
 
     boolean retire(String actor, String queryId);
 

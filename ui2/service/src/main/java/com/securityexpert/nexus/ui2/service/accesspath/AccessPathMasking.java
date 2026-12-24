@@ -19,6 +19,7 @@ final class AccessPathMasking {
 
     private static final Pattern RULE_NUMBER = Pattern.compile("[0-9][0-9.\\-]{0,19}");
     private static final Pattern WORD = Pattern.compile("[A-Za-z][A-Za-z_\\-]{0,39}");
+    private static final Pattern PORT = Pattern.compile("((tcp|udp|[0-9]{1,3}) )?[0-9]{1,5}(-[0-9]{1,5})?");
     private static final List<String> ACTIONS = List.of("accept", "allow", "permit", "deny", "drop", "reject", "block", "reset",
             "reset-client", "reset-server", "reset-both");
 
@@ -99,6 +100,28 @@ final class AccessPathMasking {
             case "group-with-exclusion" -> "group";
             default -> type;
         };
+    }
+
+    /** One member of a rule's source, destination or service: group and member names, its value and the groups on the way. */
+    Map<String, Object> member(Map<String, Object> member, String namespace) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("group", member.get("group") instanceof String g && !g.isEmpty() ? names.maskPolicyName("group", g) : "");
+        out.put("member", value(member.get("member") instanceof String m ? m : null, null, namespace));
+        out.put("value", member.get("value") instanceof String v ? memberValue(v) : null);
+        out.put("path", member.get("path") instanceof List<?> path
+                ? path.stream().map(p -> names.maskPolicyName("group", String.valueOf(p))).toList() : List.of());
+        return out;
+    }
+
+    /** A port is no identity, an address or network is masked, a range on both ends; anything else is withheld. */
+    private String memberValue(String value) {
+        if (value.isEmpty() || PORT.matcher(value).matches()) return value;
+        if (isAddress(value)) return ips.mask(value);
+        String[] range = value.split(" - ", -1);
+        if (range.length == 2 && AccessPathInput.isIpv4(range[0]) && AccessPathInput.isIpv4(range[1])) {
+            return ips.mask(range[0]) + " - " + ips.mask(range[1]);
+        }
+        return "withheld";
     }
 
     List<Map<String, Object>> values(List<Map<String, Object>> values, String namespace) {

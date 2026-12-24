@@ -13,6 +13,14 @@ public interface AccessPathEngine {
     /** One pair. Both addresses are validated IPv4 literals and {@code service} is a value {@link AccessPathInput} accepts. */
     PathAnswer path(String sourceIp, String destinationIp, String service) throws Failure, InterruptedException;
 
+    /**
+     * The rule detail of an answer this engine gave. A rule that could not be read is reported as such by the returned
+     * {@link RuleDetails}, not thrown; only a failure that {@link Failure#stopsRun() stops the run} is thrown.
+     */
+    default RuleDetails details(PathAnswer answer) throws Failure, InterruptedException {
+        return RuleDetails.NOT_OFFERED;
+    }
+
     /** Why a pair has no answer: a closed code word, never a message, an address or a response text. */
     final class Failure extends Exception {
         private static final long serialVersionUID = 1L;

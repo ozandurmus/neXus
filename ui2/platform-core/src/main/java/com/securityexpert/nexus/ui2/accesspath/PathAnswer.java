@@ -13,13 +13,21 @@ public record PathAnswer(List<Device> devices) {
         devices = List.copyOf(devices);
     }
 
-    /** {@code type} {@code mgmt} is a firewall; every other type is a hop only. */
+    /**
+     * {@code type} {@code mgmt} is a firewall; every other type is a hop only. {@code id} is the engine's own id of the device
+     * ({@code null}: none given); it is opaque and only the engine that wrote it reads it.
+     */
     public record Device(String name, String type, String vendor, List<String> incomingInterfaces, List<NextHop> next,
-            List<RuleList> ruleLists) {
+            List<RuleList> ruleLists, String id) {
         public Device {
             incomingInterfaces = List.copyOf(incomingInterfaces);
             next = List.copyOf(next);
             ruleLists = List.copyOf(ruleLists);
+        }
+
+        public Device(String name, String type, String vendor, List<String> incomingInterfaces, List<NextHop> next,
+                List<RuleList> ruleLists) {
+            this(name, type, vendor, incomingInterfaces, next, ruleLists, null);
         }
     }
 

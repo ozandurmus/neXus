@@ -1,44 +1,91 @@
 package com.securityexpert.nexus.ui2.worker.accesspath;
 
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathEngine;
 import com.securityexpert.nexus.ui2.accesspath.AccessPathInput;
 import com.securityexpert.nexus.ui2.accesspath.PathAnswer;
+import com.securityexpert.nexus.ui2.accesspath.RuleDetails;
 import com.securityexpert.nexus.ui2.worker.transport.https.PinnedManagementGet;
 import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMaterial;
 
 /**
- * The only request the access path report sends to Tufin SecureTrack
- * (PO_DECISION_RECORD_2026_12_23_ACCESS_PATH_REPORT_TUFIN_BACKED.md): the topology path GET. A timeout, a cut answer, an
- * unreadable answer or a server error is tried once more; a refused credential or an unproven certificate is not, and ends the
- * run. Neither the header, the answer nor an address is logged or put in an exception.
+ * The requests the access path report sends to Tufin SecureTrack
+ * (PO_DECISION_RECORD_2026_12_23_TUFIN_DIRECT_QUERY.md): the topology path, the device list, the rule search, and the network
+ * objects and services of a device. Every one is a GET, built here from typed values only and checked against the approved
+ * shapes before it is sent. A timeout, a cut answer, an unreadable answer or a server error is tried once more; a refused
+ * credential or an unproven certificate is not, ends the run, and no further request is sent. Neither the header, the answer
+ * nor an address is logged or put in an exception.
  */
 final class TufinPathClient implements AccessPathEngine {
 
-    static final String PATH = "/securetrack/api/topology/path";
+    private static final String API = "/securetrack/api";
+    static final String PATH = API + "/topology/path";
+    static final String DEVICES = API + "/devices";
     static final Duration TIMEOUT = Duration.ofSeconds(120);
     static final int MAX_BYTES = 20 * 1024 * 1024;
+    static final int IDS_PER_REQUEST = 40;
 
-    /** The transport; production is {@link PinnedManagementGet#get}. */
+    private static final Pattern ID = Pattern.compile("[0-9]{1,19}");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static final String IP = "[0-9]{1,3}(\\.[0-9]{1,3}){3}";
+    private static final String NUMBER = "[0-9]{1,19}";
+    private static final String ENCODED = "([A-Za-z0-9._*\\-]|%[0-9A-F]{2})";
+    private static final String KINDS = "(network_objects|services)";
+    private static final List<Pattern> APPROVED = List.of(
+            Pattern.compile(Pattern.quote(PATH) + "\\?src=" + IP + "&dst=" + IP
+                    + "&service=(any|(tcp|udp):[0-9]{1,5})&includeIncompletePaths=true"),
+            Pattern.compile(Pattern.quote(DEVICES)),
+            Pattern.compile(API + "/rule_search/" + NUMBER + "\\?search_text=uid%3A" + ENCODED + "{1,200}&start=0&count=5"),
+            Pattern.compile(API + "/devices/" + NUMBER + "/" + KINDS + "/" + NUMBER + "(," + NUMBER + "){0,39}"),
+            Pattern.compile(API + "/devices/" + NUMBER + "/" + KINDS + "\\?name=" + ENCODED + "{1,1000}&start=0&count=50"));
+
+    /** The two object lists of a device; {@code item} is the field one element is written under. */
+    enum Kind {
+        NETWORK_OBJECTS("network_objects", "network_object"),
+        SERVICES("services", "service");
+
+        final String list;
+        final String item;
+
+        Kind(String list, String item) {
+            this.list = list;
+            this.item = item;
+        }
+    }
+
+    /** The transport; production is {@link PinnedManagementGet#get}. It has no method but GET. */
     interface Channel {
         PinnedManagementGet.Reply get(String pathAndQuery, Map<String, String> headers, Duration timeout, int maxBytes)
                 throws InterruptedException;
     }
 
+    private interface Reading<T> {
+        T read(byte[] body) throws IOException;
+    }
+
     private final Channel channel;
     private final Supplier<PanCredentialMaterial> credential;
+    private final TufinRuleDetails details;
+    private volatile Failure refused;
 
     TufinPathClient(Channel channel, Supplier<PanCredentialMaterial> credential) {
         this.channel = channel;
         this.credential = credential;
+        this.details = new TufinRuleDetails(this::read);
     }
 
     @Override
@@ -46,38 +93,93 @@ final class TufinPathClient implements AccessPathEngine {
         return "TUFIN";
     }
 
+    static boolean approved(String request) {
+        return APPROVED.stream().anyMatch(p -> p.matcher(request).matches());
+    }
+
     static String request(String sourceIp, String destinationIp, String service) {
-        if (!AccessPathInput.isIpv4(sourceIp) || !AccessPathInput.isIpv4(destinationIp) || !AccessPathInput.ANY.equals(service)) {
-            throw new IllegalArgumentException("TUFIN_REQUEST_NOT_ALLOWED");
+        if (!AccessPathInput.isIpv4(sourceIp) || !AccessPathInput.isIpv4(destinationIp) || !AccessPathInput.isService(service)) {
+            throw notAllowed();
         }
         return PATH + "?src=" + sourceIp + "&dst=" + destinationIp + "&service=" + service + "&includeIncompletePaths=true";
     }
 
+    static boolean isId(String value) {
+        return value != null && ID.matcher(value).matches();
+    }
+
+    static String ruleSearch(String deviceId, String uid) {
+        if (!isId(deviceId) || uid == null || uid.isBlank() || uid.length() > 80) throw notAllowed();
+        return API + "/rule_search/" + deviceId + "?search_text=" + encoded("uid:" + uid) + "&start=0&count=5";
+    }
+
+    static String objects(String deviceId, Kind kind, List<String> ids) {
+        if (!isId(deviceId) || ids.isEmpty() || ids.size() > IDS_PER_REQUEST || !ids.stream().allMatch(TufinPathClient::isId)) {
+            throw notAllowed();
+        }
+        return DEVICES + "/" + deviceId + "/" + kind.list + "/" + String.join(",", ids);
+    }
+
+    static String objectsByName(String deviceId, Kind kind, String name) {
+        if (!isId(deviceId) || name == null || name.isBlank() || name.length() > 255) throw notAllowed();
+        return DEVICES + "/" + deviceId + "/" + kind.list + "?name=" + encoded(name) + "&start=0&count=50";
+    }
+
+    private static String encoded(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static IllegalArgumentException notAllowed() {
+        return new IllegalArgumentException("TUFIN_REQUEST_NOT_ALLOWED");
+    }
+
     @Override
     public PathAnswer path(String sourceIp, String destinationIp, String service) throws Failure, InterruptedException {
-        String request = request(sourceIp, destinationIp, service);
+        return exchange(request(sourceIp, destinationIp, service), TufinPathResponseParser::parse);
+    }
+
+    @Override
+    public RuleDetails details(PathAnswer answer) throws Failure, InterruptedException {
+        return details.of(answer);
+    }
+
+    /** One of the detail answers as a JSON object. */
+    JsonNode read(String request) throws Failure, InterruptedException {
+        return exchange(request, body -> {
+            try (var parser = MAPPER.createParser(body)) {
+                JsonNode root = parser.readValueAsTree();
+                if (root == null || !root.isObject() || parser.nextToken() != null) throw new IOException("TUFIN_ANSWER_INVALID");
+                return root;
+            }
+        });
+    }
+
+    private <T> T exchange(String request, Reading<T> reading) throws Failure, InterruptedException {
+        if (!approved(request)) throw notAllowed();
+        Failure earlier = refused;
+        if (earlier != null) throw new Failure(earlier.code(), true);
         Map<String, String> headers = headers();
         Failure last = null;
         for (int attempt = 0; attempt < 2; attempt++) {
             PinnedManagementGet.Reply reply = channel.get(request, headers, TIMEOUT, MAX_BYTES);
             if (reply.failure() != null) {
                 switch (reply.failure()) {
-                    case CERTIFICATE_CHANGED -> throw new Failure("CERTIFICATE_CHANGED", true);
-                    case TLS_REFUSED -> throw new Failure("TLS_REFUSED", true);
+                    case CERTIFICATE_CHANGED -> throw stop("CERTIFICATE_CHANGED");
+                    case TLS_REFUSED -> throw stop("TLS_REFUSED");
                     case TIMEOUT -> last = new Failure("TIMEOUT", false);
                     case CHANNEL_FAILED -> last = new Failure("UNREACHABLE", false);
                 }
                 continue;
             }
             try {
-                if (reply.status() == 401 || reply.status() == 403) throw new Failure("AUTH_REFUSED", true);
+                if (reply.status() == 401 || reply.status() == 403) throw stop("AUTH_REFUSED");
                 if (reply.overCap()) throw new Failure("ANSWER_TOO_LARGE", false);
                 if (reply.status() >= 500) {
                     last = new Failure("HTTP_" + reply.status(), false);
                     continue;
                 }
                 if (reply.status() != 200) throw new Failure("HTTP_" + reply.status(), false);
-                return TufinPathResponseParser.parse(reply.body());
+                return reading.read(reply.body());
             } catch (IOException unreadable) {
                 last = new Failure("ANSWER_UNREADABLE", false);
             } finally {
@@ -85,6 +187,12 @@ final class TufinPathClient implements AccessPathEngine {
             }
         }
         throw last;
+    }
+
+    /** Remembers the refusal, so that no further request reaches the server and no account is locked by repeats. */
+    private Failure stop(String code) {
+        refused = new Failure(code, true);
+        return refused;
     }
 
     private Map<String, String> headers() {

@@ -48,7 +48,7 @@ class AccessPathRunnerTest {
 
         @Override public List<PendingPair> pendingPairs(String runId) {
             return java.util.stream.IntStream.rangeClosed(1, 3).filter(n -> !saved.containsKey(n))
-                    .mapToObj(n -> new PendingPair(n, "192.0.2." + n, "198.51.100.20")).toList();
+                    .mapToObj(n -> new PendingPair(n, "192.0.2." + n, "198.51.100.20", "any")).toList();
         }
 
         @Override public boolean savePair(Claim claim, Pair pair) {
@@ -76,12 +76,13 @@ class AccessPathRunnerTest {
             throw new UnsupportedOperationException();
         }
 
-        @Override public String create(String actor, String name, List<String> sources, List<String> destinations, String service) {
+        @Override public String create(String actor, String name, List<String> sources, List<String> destinations, String service,
+                String accessesJson, List<Integer> unreadableLines) {
             throw new UnsupportedOperationException();
         }
 
         @Override public boolean update(String actor, String queryId, String name, List<String> sources, List<String> destinations,
-                String service) {
+                String service, String accessesJson, List<Integer> unreadableLines) {
             throw new UnsupportedOperationException();
         }
 

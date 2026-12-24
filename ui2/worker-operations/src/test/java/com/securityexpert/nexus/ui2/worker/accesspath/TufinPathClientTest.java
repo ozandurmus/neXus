@@ -78,10 +78,61 @@ class TufinPathClientTest {
     }
 
     @Test
-    void refusesAnythingThatIsNotAnAddressAndTheServiceAny() {
+    void refusesAnythingThatIsNotAnAddressAndAService() {
         assertThrows(IllegalArgumentException.class, () -> client().path("192.0.2.10&x=1", "198.51.100.20", "any"));
-        assertThrows(IllegalArgumentException.class, () -> client().path("192.0.2.10", "198.51.100.20", "tcp:22"));
+        for (String service : List.of("tcp:0", "tcp:65536", "icmp:8", "tcp:22&x=1", "ssh", "")) {
+            assertThrows(IllegalArgumentException.class, () -> client().path("192.0.2.10", "198.51.100.20", service), service);
+        }
         assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    void onePortIsAskedAsProtocolAndPort() throws Exception {
+        client(ok(ANSWER)).path("192.0.2.10", "198.51.100.20", "tcp:443");
+        client(ok(ANSWER)).path("192.0.2.10", "198.51.100.20", "udp:53");
+        assertEquals(List.of(
+                "/securetrack/api/topology/path?src=192.0.2.10&dst=198.51.100.20&service=tcp:443&includeIncompletePaths=true",
+                "/securetrack/api/topology/path?src=192.0.2.10&dst=198.51.100.20&service=udp:53&includeIncompletePaths=true"),
+                requests);
+    }
+
+    @Test
+    void onlyTheApprovedRequestsCanBeBuiltOrSent() {
+        assertEquals("/securetrack/api/rule_search/20?search_text=uid%3AUID-7&start=0&count=5",
+                TufinPathClient.ruleSearch("20", "UID-7"));
+        assertEquals("/securetrack/api/devices/20/network_objects/1,2",
+                TufinPathClient.objects("20", TufinPathClient.Kind.NETWORK_OBJECTS, List.of("1", "2")));
+        assertEquals("/securetrack/api/devices/20/services?name=a%20b%2F..%3Fx%3D1&start=0&count=50",
+                TufinPathClient.objectsByName("20", TufinPathClient.Kind.SERVICES, "a b/..?x=1"));
+        for (String built : List.of(TufinPathClient.DEVICES, TufinPathClient.ruleSearch("20", "a&b=c"),
+                TufinPathClient.objectsByName("20", TufinPathClient.Kind.SERVICES, "x&y#z"))) {
+            assertTrue(TufinPathClient.approved(built), built);
+        }
+        for (String refused : List.of("/securetrack/api/devices/20/rules?uid=UID-7", "/securetrack/api/devices/20",
+                "/securetrack/api/devices/../users", "/securetrack/api/users", "/securetrack/api/devices?x=1",
+                "https://other.example/securetrack/api/devices", "/securetrack/api/devices/20/network_objects/1/usage",
+                "/securetrack/api/rule_search/20?search_text=text&start=0&count=5")) {
+            assertFalse(TufinPathClient.approved(refused), refused);
+            assertThrows(IllegalArgumentException.class, () -> client().read(refused), refused);
+        }
+        assertThrows(IllegalArgumentException.class, () -> TufinPathClient.ruleSearch("20/..", "UID-7"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TufinPathClient.objects("20", TufinPathClient.Kind.SERVICES, List.of("1?x=2")));
+        assertThrows(IllegalArgumentException.class, () -> TufinPathClient.objects("20", TufinPathClient.Kind.SERVICES,
+                java.util.Collections.nCopies(41, "1")));
+        assertTrue(requests.isEmpty());
+        assertEquals(List.of("get"), java.util.Arrays.stream(TufinPathClient.Channel.class.getDeclaredMethods())
+                .map(java.lang.reflect.Method::getName).toList());
+    }
+
+    @Test
+    void afterARefusedLoginNothingMoreIsSent() {
+        TufinPathClient client = client(status(401));
+        fails(client);
+        AccessPathEngine.Failure again = assertThrows(AccessPathEngine.Failure.class, () -> client.read(TufinPathClient.DEVICES));
+        assertEquals("AUTH_REFUSED", again.code());
+        assertTrue(again.stopsRun());
+        assertEquals(1, requests.size());
     }
 
     @Test

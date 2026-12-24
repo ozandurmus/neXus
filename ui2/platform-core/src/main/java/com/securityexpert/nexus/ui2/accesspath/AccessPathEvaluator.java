@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -33,6 +34,9 @@ import com.securityexpert.nexus.ui2.accesspath.PairEvaluation.Verdict;
  *   <li>Rules for users are left out: a rule whose users are not any, and a Check Point rule with an access role.</li>
  *   <li>A Cisco rule list counts only for the interface the traffic enters or leaves.</li>
  *   <li>A deciding firewall without rules makes the answer UNKNOWN, never BLOCKED.</li>
+ *   <li>A permit whose rule or whose object could not be read makes the answer UNKNOWN, never OPEN.</li>
+ *   <li>For one protocol and port every rule of the answer matches that port, so the first rule without an application or URL
+ *       limit decides; for {@code any} a rule decides only when it takes every service.</li>
  * </ul>
  */
 public final class AccessPathEvaluator {
@@ -61,7 +65,13 @@ public final class AccessPathEvaluator {
         return "mgmt".equals(device.type());
     }
 
+    /** The {@code any} service with no rule detail. */
     public static PairEvaluation evaluate(PathAnswer answer, SourceTypes types) {
+        return evaluate(answer, types, RuleDetails.NOT_OFFERED, AccessPathInput.ANY);
+    }
+
+    public static PairEvaluation evaluate(PathAnswer answer, SourceTypes types, RuleDetails details, String service) {
+        boolean onePort = !AccessPathInput.ANY.equals(service);
         Map<String, PathAnswer.Device> devices = byName(answer);
         if (devices.isEmpty()) {
             return new PairEvaluation(Verdict.NO_ROUTE, List.of(), List.of(), List.of(), 0, 0, 0, false);
@@ -103,7 +113,8 @@ public final class AccessPathEvaluator {
             Set<String> names = new LinkedHashSet<>(group);
             names.addAll(reach(entry, Set.of(), devices, next));
             if (names.stream().noneMatch(targets::contains)) continue;
-            routes.add(route(entry, names, devices, next, targets, types, judged));
+            routes.add(route(entry, names, devices, next, targets,
+                    device -> judged.computeIfAbsent(device.name(), k -> judge(device, types, details, onePort))));
         }
 
         Verdict verdict = routes.isEmpty() ? Verdict.NO_ROUTE
@@ -136,7 +147,7 @@ public final class AccessPathEvaluator {
             out.merge(d.name(), d, (a, b) -> new PathAnswer.Device(a.name(), a.type(), a.vendor(),
                     Stream.concat(a.incomingInterfaces().stream(), b.incomingInterfaces().stream()).toList(),
                     Stream.concat(a.next().stream(), b.next().stream()).toList(),
-                    Stream.concat(a.ruleLists().stream(), b.ruleLists().stream()).toList()));
+                    Stream.concat(a.ruleLists().stream(), b.ruleLists().stream()).toList(), a.id() != null ? a.id() : b.id()));
         }
         return out;
     }
@@ -158,7 +169,7 @@ public final class AccessPathEvaluator {
     }
 
     private static Route route(String entry, Set<String> names, Map<String, PathAnswer.Device> devices,
-            Map<String, Set<String>> next, Set<String> targets, SourceTypes types, Map<String, Judged> judged) {
+            Map<String, Set<String>> next, Set<String> targets, Function<PathAnswer.Device, Judged> judge) {
         List<Hop> hops = new ArrayList<>();
         List<Firewall> firewalls = new ArrayList<>();
         Set<String> blocks = new HashSet<>();
@@ -167,7 +178,7 @@ public final class AccessPathEvaluator {
             PathAnswer.Device device = devices.get(name);
             hops.add(new Hop(name, device.type(), device.vendor()));
             if (!isFirewall(device)) continue;
-            Judged result = judged.computeIfAbsent(name, k -> judge(device, types));
+            Judged result = judge.apply(device);
             // An ACI service redirect hands the traffic to the firewall and takes it back: it cannot be passed by.
             boolean redirected = names.stream().anyMatch(other -> "aci".equals(devices.get(other).type())
                     && next.get(other).contains(name) && next.get(name).contains(other));
@@ -178,7 +189,10 @@ public final class AccessPathEvaluator {
         }
         boolean blocked = firewalls.stream().anyMatch(f -> f.mandatory() && blocks.contains(f.name()))
                 || cut(entry, blocks, devices, next, targets);
-        boolean unknown = !blocked && (firewalls.stream().anyMatch(f -> f.mandatory() && blocksOrUnknown.contains(f.name()))
+        // An unread permit leaves the route unknown also where the firewall has an alternative.
+        boolean unread = firewalls.stream().anyMatch(f -> f.unknownReason() == UnknownReason.RULE_NOT_READ
+                || f.unknownReason() == UnknownReason.OBJECT_NOT_READ);
+        boolean unknown = !blocked && (unread || firewalls.stream().anyMatch(f -> f.mandatory() && blocksOrUnknown.contains(f.name()))
                 || cut(entry, blocksOrUnknown, devices, next, targets));
         return new Route(blocked ? RouteVerdict.BLOCKED : unknown ? RouteVerdict.UNKNOWN : RouteVerdict.OPEN, hops, firewalls);
     }
@@ -190,8 +204,10 @@ public final class AccessPathEvaluator {
         private final String list;
         private final Note note;
         private final boolean unverified;
+        private final RuleDetails.Detail detail;
 
-        private Reached(PathAnswer.Rule rule, String list, Note note, boolean unverified) {
+        private Reached(PathAnswer.Rule rule, String list, Note note, boolean unverified, RuleDetails.Detail detail) {
+            this.detail = detail;
             this.rule = rule;
             this.list = list;
             this.note = note;
@@ -208,7 +224,10 @@ public final class AccessPathEvaluator {
         private int ignoredLists;
     }
 
-    private static Judged judge(PathAnswer.Device device, SourceTypes types) {
+    private record Kept(PathAnswer.Rule rule, RuleDetails.Detail detail) {
+    }
+
+    private static Judged judge(PathAnswer.Device device, SourceTypes types, RuleDetails details, boolean onePort) {
         Judged out = new Judged();
         out.device = device;
         boolean checkPoint = letters(device.vendor()).contains("checkpoint");
@@ -220,16 +239,19 @@ public final class AccessPathEvaluator {
                 continue;
             }
             if (list.rules().isEmpty()) continue;
-            List<PathAnswer.Rule> kept = new ArrayList<>();
+            List<Kept> kept = new ArrayList<>();
             for (PathAnswer.Rule rule : list.rules()) {
-                if (forUsers(rule, checkPoint, device.name(), types)) {
+                boolean users = forUsers(rule, checkPoint, device.name(), types);
+                RuleDetails.Detail detail = users ? null : details.of(device, rule).orElse(null);
+                if (users || detail != null && detail.forUsers()) {
                     out.excluded.add(rule.uid() == null || rule.uid().isBlank() ? list.name() + "#" + rule.number() : rule.uid());
                 } else {
-                    kept.add(rule);
+                    kept.add(new Kept(rule, detail));
                 }
             }
             // A list of user rules only says nothing about a server: it is unknown, not a permit and not a block.
-            FirewallVerdict verdict = kept.isEmpty() ? FirewallVerdict.UNKNOWN : list(list.name(), kept, checkPoint, device, types, out);
+            FirewallVerdict verdict = kept.isEmpty() ? FirewallVerdict.UNKNOWN
+                    : list(list.name(), kept, checkPoint, onePort, device, types, out);
             if (kept.isEmpty() && out.unknownReason == null) out.unknownReason = UnknownReason.NO_RULES;
             if (worst == null || verdict.compareTo(worst) < 0) worst = verdict;
         }
@@ -242,25 +264,33 @@ public final class AccessPathEvaluator {
         return out;
     }
 
-    private static FirewallVerdict list(String listName, List<PathAnswer.Rule> rules, boolean checkPoint, PathAnswer.Device device,
-            SourceTypes types, Judged out) {
+    private static FirewallVerdict list(String listName, List<Kept> rules, boolean checkPoint, boolean onePort,
+            PathAnswer.Device device, SourceTypes types, Judged out) {
+        UnknownReason unread = null;
         boolean permits = false;
         boolean permitsAllPorts = false;
         boolean partlyBlocked = false;
         boolean onlyExcept = false;
         boolean notEvaluated = false;
-        for (PathAnswer.Rule rule : rules) {
+        for (Kept kept : rules) {
+            PathAnswer.Rule rule = kept.rule();
             String action = rule.action() == null ? "" : rule.action().strip().toLowerCase(Locale.ROOT);
             boolean everyService = isAll(rule.services()) && !rule.serviceNegated();
-            boolean full = everyService && isAll(rule.applications()) && isAll(rule.urlCategories());
+            boolean unlimited = isAll(rule.applications()) && isAll(rule.urlCategories());
+            // Does the rule take all of the traffic asked about? For one port, the engine matched that port already.
+            boolean takesAll = unlimited && (onePort || everyService);
             Note note;
             if (PERMIT.contains(action)) {
                 permits = true;
-                if (full) permitsAllPorts = true;
-                note = full ? Note.PERMITS_ALL : Note.PERMITS;
+                if (takesAll && !onePort) permitsAllPorts = true;
+                note = takesAll && !onePort ? Note.PERMITS_ALL : Note.PERMITS;
+                if (kept.detail() != null && kept.detail().unreadable() != null) {
+                    unread = kept.detail().unreadable() == RuleDetails.Unreadable.RULE_NOT_READ
+                            ? UnknownReason.RULE_NOT_READ : UnknownReason.OBJECT_NOT_READ;
+                }
             } else if (DENY.contains(action)) {
-                note = full ? Note.BLOCKS_REMAINING : Note.BLOCKS_SERVICES;
-                if (!full) {
+                note = takesAll ? Note.BLOCKS_REMAINING : Note.BLOCKS_SERVICES;
+                if (!takesAll) {
                     partlyBlocked = true;
                     onlyExcept |= rule.serviceNegated();
                 }
@@ -268,15 +298,20 @@ public final class AccessPathEvaluator {
                 notEvaluated = true;
                 note = Note.ACTION_NOT_EVALUATED;
             }
-            out.reached.add(new Reached(rule, listName, note, checkPoint && notVerified(rule, device.name(), types)));
+            out.reached.add(new Reached(rule, listName, note, checkPoint && notVerified(rule, device.name(), types),
+                    kept.detail()));
             // Nothing below a rule that takes all remaining traffic is reached.
-            if (note == Note.PERMITS_ALL || note == Note.BLOCKS_REMAINING) break;
+            if (note != Note.ACTION_NOT_EVALUATED && takesAll) break;
         }
         if (notEvaluated) {
             out.unknownReason = UnknownReason.ACTION_NOT_EVALUATED;
             return FirewallVerdict.UNKNOWN;
         }
         if (!permits) return FirewallVerdict.BLOCKS;
+        if (unread != null) {
+            out.unknownReason = unread;
+            return FirewallVerdict.UNKNOWN;
+        }
         if (!permitsAllPorts || onlyExcept) return FirewallVerdict.PERMITS_SPECIFIC;
         return partlyBlocked ? FirewallVerdict.PERMITS_ALL_EXCEPT : FirewallVerdict.PERMITS_ALL;
     }
@@ -306,11 +341,18 @@ public final class AccessPathEvaluator {
 
     private static RuleRow row(PathAnswer.Device device, Role role, Reached reached, SourceTypes types) {
         PathAnswer.Rule rule = reached.rule;
-        return new RuleRow(device.name(), device.vendor(), role, rule.number(), rule.name(), rule.uid(),
-                values(device.name(), rule.sources(), types), rule.sourceNegated(),
-                values(device.name(), rule.destinations(), types), rule.destinationNegated(),
-                values(device.name(), rule.services(), types), rule.serviceNegated(),
-                values(device.name(), rule.applications(), types), rule.action(), reached.list, reached.note, reached.unverified);
+        RuleDetails.Detail detail = reached.detail;
+        // The number inside a path answer can be older than the rule's current one.
+        String number = detail == null || detail.ruleNumber() == null ? rule.number() : detail.ruleNumber();
+        return new RuleRow(device.name(), device.vendor(), role, number, rule.name(), rule.uid(),
+                values(device.name(), rule.sources(), types),
+                rule.sourceNegated() || detail != null && detail.sourceNegated(),
+                values(device.name(), rule.destinations(), types),
+                rule.destinationNegated() || detail != null && detail.destinationNegated(),
+                values(device.name(), rule.services(), types),
+                rule.serviceNegated() || detail != null && detail.serviceNegated(),
+                values(device.name(), rule.applications(), types), rule.action(), reached.list, reached.note, reached.unverified,
+                detail);
     }
 
     private static List<Value> values(String firewall, List<String> names, SourceTypes types) {

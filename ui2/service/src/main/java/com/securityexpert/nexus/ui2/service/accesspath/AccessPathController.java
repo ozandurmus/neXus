@@ -31,7 +31,11 @@ import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 @RestController
 public final class AccessPathController {
 
-    public record QueryRequest(String name, List<String> sources, List<String> destinations, String service) {
+    /**
+     * Either {@code sources}, {@code destinations} and {@code service}, or {@code lines}: pasted text with one access per line
+     * (source, destination, TCP or UDP and port).
+     */
+    public record QueryRequest(String name, List<String> sources, List<String> destinations, String service, String lines) {
     }
 
     public record RunRequest(String resumeRunId) {
@@ -56,14 +60,15 @@ public final class AccessPathController {
     @PostMapping("/api/v2/access-path-reports")
     public ResponseEntity<AccessPathResponse> create(@RequestBody QueryRequest body, HttpServletRequest request) {
         return write(request, ActionRegistry.ACCESS_PATH_REPORT_RUN,
-                actor -> service.create(actor, body.name(), body.sources(), body.destinations(), body.service()));
+                actor -> service.create(actor, body.name(), body.sources(), body.destinations(), body.service(), body.lines()));
     }
 
     @PutMapping("/api/v2/access-path-reports/queries/{id}")
     public ResponseEntity<AccessPathResponse> update(@PathVariable String id, @RequestBody QueryRequest body,
             HttpServletRequest request) {
         return write(request, ActionRegistry.ACCESS_PATH_REPORT_RUN,
-                actor -> service.update(actor, id, body.name(), body.sources(), body.destinations(), body.service()));
+                actor -> service.update(actor, id, body.name(), body.sources(), body.destinations(), body.service(),
+                        body.lines()));
     }
 
     @PostMapping("/api/v2/access-path-reports/queries/{id}/retire")
