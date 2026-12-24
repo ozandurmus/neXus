@@ -116,6 +116,14 @@ public final class BackupJobExecutor {
         return this;
     }
 
+    /** BK-12 / BW-4: unset (tests of other behaviour), only the enrollment check runs at claim. */
+    private BackupClaimAuthorization claimAuthorization;
+
+    public BackupJobExecutor withClaimAuthorization(BackupClaimAuthorization authorization) {
+        this.claimAuthorization = Objects.requireNonNull(authorization, "authorization");
+        return this;
+    }
+
     /**
      * Called with (storage reference, manifest artefact id) once a backup's manifest row is on record, so a row derived
      * while the bundle was written (the ASA saved-state relation) can be re-keyed to the id the manifest uses. Best
@@ -261,16 +269,19 @@ public final class BackupJobExecutor {
     }
 
     private JobOutcome executeScoped(String jobId, long leaseEpoch, String targetDeviceId, BackupRequest request, String capabilityId) {
-        Optional<com.securityexpert.nexus.ui2.jobs.device.DeviceEnrollmentSnapshot> enrollment =
-                deviceEnrollmentReadPort.findEnrollment(targetDeviceId);
-        if (enrollment.isEmpty() || !enrollment.get().permitsReadCollection()) {
+        BackupClaimAuthorization.Verdict claim = BackupClaimAuthorization.check(deviceEnrollmentReadPort, claimAuthorization,
+                jobId, targetDeviceId);
+        if (claim.refusal().isPresent()) {
+            String reason = claim.refusal().get();
             leaseRepository.transitionState(jobId, leaseEpoch, JobState.CLAIMED, JobState.REJECTED, ACTOR,
-                    ACTION_CLAIM_TIME_DEVICE_CHECK);
-            return new JobOutcome.Rejected("DEVICE_NOT_ELIGIBLE_AT_CLAIM_TIME");
+                    BackupClaimAuthorization.DEVICE_NOT_ELIGIBLE.equals(reason)
+                            ? ACTION_CLAIM_TIME_DEVICE_CHECK : BackupClaimAuthorization.ACTION_REFUSED, reason);
+            return new JobOutcome.Rejected(reason);
         }
 
         if (!leaseRepository.transitionState(jobId, leaseEpoch, JobState.CLAIMED, JobState.EXECUTING, ACTOR,
-                ACTION_CLAIM_TO_EXECUTING)) {
+                claim.authorizationUnknown() ? ACTION_CLAIM_TO_EXECUTING + BackupClaimAuthorization.UNKNOWN_SUFFIX
+                        : ACTION_CLAIM_TO_EXECUTING)) {
             return new JobOutcome.ZombieStopped();
         }
 

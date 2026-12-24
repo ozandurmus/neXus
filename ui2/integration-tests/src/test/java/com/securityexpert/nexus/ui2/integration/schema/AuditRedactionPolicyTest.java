@@ -1125,7 +1125,9 @@ class AuditRedactionPolicyTest {
             "script_run.credential_refs_used", 2, "script_run.egress_declared", 2,
             "script_run.output_tail", 2, "script_run.output_wrapped_data_key", 1,
             "script_version.credential_refs", 2, "script_version.secret_findings", 2,
-            "script_version.wrapped_data_key", 1);
+            "script_version.wrapped_data_key", 1,
+            // V435: the reason given with a backup request, operator free text.
+            "backup_job_authorization.reason", 2);
 
     private static java.util.Map<String, Integer> declaredRedactions(Object... pairs) {
         java.util.Map<String, Integer> declared = new java.util.LinkedHashMap<>();

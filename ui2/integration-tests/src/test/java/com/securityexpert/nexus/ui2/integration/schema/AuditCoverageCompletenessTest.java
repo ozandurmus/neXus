@@ -106,6 +106,8 @@ class AuditCoverageCompletenessTest {
             Map.entry("access_path_tufin_setting", Set.of("tr_audit_access_path_tufin_setting")),
             Map.entry("access_path_query", Set.of("tr_audit_access_path_query")),
             Map.entry("access_path_run", Set.of("tr_audit_access_path_run", "tr_audit_access_path_run_state")),
+            // V435 backup job authorization: the insert-only facts that admitted a backup job (reason redacted)
+            Map.entry("backup_job_authorization", Set.of("tr_audit_backup_job_authorization")),
             // V427 Tufin rule queries: a run when it is queued, ends, is cancelled or removed
             Map.entry("tufin_rule_query_run", Set.of("tr_audit_tufin_rule_query_run", "tr_audit_tufin_rule_query_run_state")),
             // V432: a saved rule query on every change

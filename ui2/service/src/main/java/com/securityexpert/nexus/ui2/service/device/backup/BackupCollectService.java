@@ -13,6 +13,7 @@ import com.securityexpert.nexus.ui2.jobs.admission.BackupCapabilityIds;
 import com.securityexpert.nexus.ui2.jobs.admission.JobAdmissionService;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
+import com.securityexpert.nexus.ui2.persistence.jobrecords.BackupJobAuthorization;
 import com.securityexpert.nexus.ui2.platform.ScheduledBackupWindowPolicy;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
@@ -71,6 +72,29 @@ public final class BackupCollectService {
         return this;
     }
 
+    /**
+     * BK-12 / BW-4: which authority holds {@code role:backup_admin} for a person who was just admitted, as opaque ids.
+     * Empty when it cannot be established; the worker then does not start the job.
+     */
+    @FunctionalInterface
+    public interface RequesterAuthority {
+        record Grant(String authority, String bindingId) {
+        }
+
+        Optional<Grant> grantFor(String actorFingerprint);
+    }
+
+    private static final java.util.Set<String> SCHEDULE_ACTORS = java.util.Set.of(ScheduledBackupWindowPolicy.ACTOR,
+            ScheduledBackupWindowPolicy.MDS_ACTOR, ScheduledBackupWindowPolicy.CANARY_ACTOR);
+
+    private RequesterAuthority requesterAuthority;
+
+    /** With it, every admitted backup keeps its reason and authorization with the job, for the check at claim. */
+    public BackupCollectService withRequesterAuthority(RequesterAuthority authority) {
+        this.requesterAuthority = Objects.requireNonNull(authority, "authority");
+        return this;
+    }
+
     private static final int MIN_REASON_LENGTH = 8;
 
     private final DeviceRepository deviceRepository;
@@ -102,6 +126,12 @@ public final class BackupCollectService {
 
     public Outcome requestCollect(String deviceId, String actorFingerprint, String reason, Optional<String> clientNonce,
             String backupType) {
+        return requestCollect(deviceId, actorFingerprint, reason, clientNonce, backupType,
+                () -> authorizationOf(actorFingerprint, reason));
+    }
+
+    private Outcome requestCollect(String deviceId, String actorFingerprint, String reason, Optional<String> clientNonce,
+            String backupType, java.util.function.Supplier<Optional<BackupJobAuthorization>> authorization) {
         if (reason == null || reason.strip().length() < MIN_REASON_LENGTH) {
             return new Outcome.AdmissionRefused("REASON_TOO_SHORT",
                     "a backup requires a reason of at least eight characters (BK-12)");
@@ -199,13 +229,41 @@ public final class BackupCollectService {
         String nonce = clientNonce.filter(value -> !value.isBlank()).orElseGet(this::minuteBucket);
         String idempotencyKey = deviceId + ":" + capabilityId + ":" + nonce;
 
-        AdmissionResult admission = jobAdmissionService.submit(capabilityId, deviceId,
-                idempotencyKey, actorFingerprint, ActionRegistry.DEVICE_BACKUP_COLLECT);
+        AdmissionResult admission = submit(capabilityId, deviceId, idempotencyKey, actorFingerprint, authorization.get());
         return switch (admission) {
             case AdmissionResult.Admitted admitted -> new Outcome.Admitted(admitted.jobId());
             case AdmissionResult.Deduplicated deduplicated -> new Outcome.Admitted(deduplicated.jobId());
             case AdmissionResult.Refused refused -> new Outcome.AdmissionRefused(refused.code(), refused.reason());
         };
+    }
+
+    /** What is kept with the job: a scheduled run's own authorization, else the requesting person's. */
+    private Optional<BackupJobAuthorization> authorizationOf(String actorFingerprint, String reason) {
+        if (requesterAuthority == null || reason == null) {
+            return Optional.empty();
+        }
+        String kept = reason.strip();
+        if (SCHEDULE_ACTORS.contains(actorFingerprint)) {
+            return Optional.of(BackupJobAuthorization.schedule(kept));
+        }
+        Optional<RequesterAuthority.Grant> grant;
+        try {
+            grant = requesterAuthority.grantFor(actorFingerprint);
+        } catch (RuntimeException e) {
+            LOG.warning("[BACKUP_AUTHORIZATION] requester authority could not be read: " + e.getClass().getSimpleName());
+            grant = Optional.empty();
+        }
+        return Optional.of(BackupJobAuthorization.person(kept, grant.map(RequesterAuthority.Grant::authority).orElse(null),
+                grant.map(RequesterAuthority.Grant::bindingId).orElse(null)));
+    }
+
+    private AdmissionResult submit(String capabilityId, String deviceId, String idempotencyKey, String actorFingerprint,
+            Optional<BackupJobAuthorization> authorization) {
+        return authorization.isPresent()
+                ? jobAdmissionService.submitBackup(capabilityId, deviceId, idempotencyKey, actorFingerprint,
+                        ActionRegistry.DEVICE_BACKUP_COLLECT, authorization.get())
+                : jobAdmissionService.submit(capabilityId, deviceId, idempotencyKey, actorFingerprint,
+                        ActionRegistry.DEVICE_BACKUP_COLLECT);
     }
 
     /** Off unless UI2_CP_MANAGEMENT_GAIA_BACKUP=enabled (PO 2026-10-16: "şimdilik kapalı"). */
@@ -264,9 +322,9 @@ public final class BackupCollectService {
             return 0;
         }
         try {
-            AdmissionResult admission = jobAdmissionService.submit(BackupCapabilityIds.CREDENTIAL_CANARY, canary.get(),
+            AdmissionResult admission = submit(BackupCapabilityIds.CREDENTIAL_CANARY, canary.get(),
                     canary.get() + ":" + BackupCapabilityIds.CREDENTIAL_CANARY + ":" + day, actorFingerprint,
-                    ActionRegistry.DEVICE_BACKUP_COLLECT);
+                    authorizationOf(actorFingerprint, "Nightly credential canary"));
             return admission instanceof AdmissionResult.Refused ? 0 : 1;
         } catch (com.securityexpert.nexus.ui2.platform.JobWindowPolicy.OutsideWindow e) {
             return 0;
@@ -305,6 +363,12 @@ public final class BackupCollectService {
                 : Optional.empty();
         var devices = deviceRepository.listAll();
         if (scheduled) devices = oldestBackupFirst(devices);
+        // One read of the requester's authority for the whole run, at the first device that reaches admission.
+        var once = new java.util.concurrent.atomic.AtomicReference<Optional<BackupJobAuthorization>>();
+        java.util.function.Supplier<Optional<BackupJobAuthorization>> authorization = () -> {
+            if (once.get() == null) once.set(authorizationOf(actorFingerprint, reason));
+            return once.get();
+        };
         for (var device : devices) {
             if (!device.backupTarget()
                     || device.enrollmentState() != com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState.ENROLLED) {
@@ -317,7 +381,7 @@ public final class BackupCollectService {
                 held++;
                 continue;
             }
-            if (requestCollect(device.deviceId(), actorFingerprint, reason, nonce) instanceof Outcome.Admitted) {
+            if (requestCollect(device.deviceId(), actorFingerprint, reason, nonce, "backup", authorization) instanceof Outcome.Admitted) {
                 admitted++;
             }
         }

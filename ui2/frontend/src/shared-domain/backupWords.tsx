@@ -3,6 +3,7 @@ import { LazyTooltip } from "../ui-kit/LazyTooltip";
 import { StatusChip } from "../ui-kit/M3Widgets";
 import type { Tone } from "../ui-kit/tone";
 import { shellAdminHref } from "../contracts/links";
+import { BACKUP_CLAIM_REFUSAL_WORDS } from "../ui-kit/presenters";
 import type { DeviceSummary } from "../auth/adminApi";
 
 
@@ -172,6 +173,9 @@ export function attemptWords(
   const archiveComplete = options?.archiveComplete ?? true;
   // A scheduled job that no worker claimed before its backup window closed: a missed backup, never a success.
   if (cleaned === "BACKUP_WINDOW_MISSED") return { word: "Missed backup window", tone: "bad", inline: null, detail: cleaned };
+  // Refused by the worker when it claimed the job: nothing was sent to the device.
+  const refused = cleaned ? BACKUP_CLAIM_REFUSAL_WORDS[cleaned] : undefined;
+  if (refused) return { word: "Not started", tone: "bad", inline: refused, detail: cleaned };
   if (cleaned && /host_key_mismatch/i.test(cleaned)) return { word: "Host key mismatch", tone: "bad", inline: null, detail: cleaned };
   if (cleaned && /^credential_unresolvable\b/i.test(cleaned)) {
     const detail = cleaned.replace(/^credential_unresolvable[\s:.-]*/i, "").trim();
