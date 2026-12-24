@@ -38,7 +38,11 @@ public final class JooqDeviceRepository
             + "coalesce(d.observed_hostname, dc.display_name) as observed_hostname, "
             + "coalesce(d.observed_model, dc.model, c_parent.model) as observed_model, "
             + "coalesce(d.observed_software_version, dc.software_version, c_parent.software_version) as observed_software_version, "
-            + "coalesce(d.observed_ha_role, inv_ha.role) as observed_ha_role, "
+            // Cisco ASA: the role is the latest inventory run's, so it is as old as inventory_collected_at; a run that
+            // read no role is UNKNOWN, never the "active" an older read left on the row. Before any run, the first contact's.
+            + "case when d.vendor_hint = 'cisco_asa' and inv_run.run_id is not null "
+            + "then (select a.role from device_inventory_ha a where a.run_id = inv_run.run_id and a.context = 'physical' limit 1) "
+            + "else coalesce(d.observed_ha_role, inv_ha.role) end as observed_ha_role, "
             + "coalesce(c_parent.display_name, d.cluster_member_ref, dc.cluster_reference) as cluster_member_ref, "
             + "(d.ha_pair_claim is not null and (d.cluster_member_ref is null "
             + "or (d.cluster_member_ref <> d.ha_pair_claim and d.peer_follow_outcome <> 'CORROBORATED'))) as ha_peer_unconfirmed, "
@@ -75,7 +79,7 @@ public final class JooqDeviceRepository
             + "      and c_vs.display_name like dc.display_name || '_%' "
             + ") vs_info on true "
             + "left join lateral ( "
-            + "    select virtual_systems from device_inventory_run dir where dir.device_id = d.device_id order by collected_at desc limit 1 "
+            + "    select run_id, virtual_systems from device_inventory_run dir where dir.device_id = d.device_id order by collected_at desc limit 1 "
             + ") inv_run on true "
             // The HA role the last inventory run observed on the physical context (cphaprob stat / show
             // high-availability state): the first-contact read often has none, the inventory always does.

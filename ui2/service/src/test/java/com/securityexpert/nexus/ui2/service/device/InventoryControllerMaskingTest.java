@@ -17,11 +17,13 @@ import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryAddress;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryContext;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryInterface;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRoute;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.InventoryRun;
+import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.device.inventory.ClusterInventoryMerger;
 import com.securityexpert.nexus.ui2.service.device.inventory.InventoryCollectService;
 import com.securityexpert.nexus.ui2.service.device.inventory.InventoryQueryService;
@@ -63,6 +65,30 @@ class InventoryControllerMaskingTest {
     @Test
     void paloAltoPrimarySecondaryAndIpv6AddressesAreMaskedOnBothEndpoints() throws Exception {
         verifyInventoryEndpoints("paloalto");
+    }
+
+    /** The Cisco ASA pair's cluster view for aiview: the member names and the pair reference are pseudonyms. */
+    @Test
+    void asaFailoverPairNamesAndReferenceAreMaskedInTheClusterView() throws Exception {
+        String ref = "asa-failover|" + "0".repeat(16);
+        String name = "fw-tango-04";
+        var members = java.util.stream.Stream.of("active", "standby").map(role -> new DeviceSummaryRecord(
+                "synthetic-asa-" + role, "gateway", "cisco_asa", DeviceEnrollmentState.ENROLLED, Optional.of(name),
+                Optional.empty(), Optional.empty(), Optional.of(role), Optional.of(ref))).toList();
+        var query = mock(InventoryQueryService.class);
+        when(query.clusterInventory(ref)).thenReturn(
+                new InventoryQueryService.ClusterInventoryOutcome.Found(ref, members, List.of()));
+        var mvc = MockMvcBuilders.standaloneSetup(new InventoryController(query, mock(InventoryCollectService.class)))
+                .setControllerAdvice(advice).build();
+
+        var masked = mvc.perform(get("/clusters/{ref}/inventory", ref).requestAttr(
+                GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true)).andExpect(status().isOk()).andReturn();
+        JsonNode body = JSON.readTree(masked.getResponse().getContentAsString());
+
+        assertThat(body.toString()).doesNotContain(name).doesNotContain(ref);
+        assertThat(body.get("members")).hasSize(2)
+                .allSatisfy(member -> assertThat(member.get("hostname").asText()).isNotBlank());
+        assertThat(body.get("cluster_member_ref").asText()).isNotBlank();
     }
 
     private void verifyInventoryEndpoints(String vendor) throws Exception {

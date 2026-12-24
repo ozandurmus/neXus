@@ -25,6 +25,7 @@ import { Icon } from "../../ui-kit/Icon";
 import { deviceNameLabel } from "../../shared-domain/deviceCopy";
 import { statusWord } from "../../ui-kit/presenters";
 import type { DeviceSummary } from "../../auth/adminApi";
+import { relativeAge } from "../../ui-kit/time";
 
 /**
  * One "Live" rule for the sidebar rows, cluster rows, the list count and the detail header: enrolled, and evidence has
@@ -41,6 +42,24 @@ export function deviceLiveWithInventory(device: DeviceSummary, inventoryCollecte
   return device.enrollment_state === "ENROLLED" && Boolean(
     device.ip_addresses?.trim() || device.inventory_collected_at || inventoryCollectedAt,
   );
+}
+
+/** A Cisco ASA whose failover claim no second enrolled member corroborates: one side's word, never a confirmed pair. */
+export function isOneSidedAsaClaim(device: { readonly vendor_hint: string; readonly ha_peer_unconfirmed?: boolean; readonly cluster_member_ref: string | null }): boolean {
+  return device.vendor_hint === "cisco_asa" && Boolean(device.ha_peer_unconfirmed) && !device.cluster_member_ref;
+}
+
+export const ASA_ONE_SIDED_NOTE = "One side's claim only: this device's saved configuration names a failover link that no single second enrolled ASA "
+  + "reports, so it is not joined into a pair. The other unit is UNKNOWN.";
+
+/**
+ * How old a Cisco ASA member's role is. The role is the latest inventory read's own (none read = UNKNOWN), so its age is
+ * that read's; a role with no inventory read yet came from the first contact, whose time is not kept here.
+ */
+export function asaRoleAge(device: { readonly ha_role: string | null; readonly inventory_collected_at?: string | null }): string {
+  const at = device.inventory_collected_at;
+  if (!at) return device.ha_role ? "role from first contact, age UNKNOWN" : "role not read yet";
+  return device.ha_role ? `role read ${relativeAge(at)}` : `no role in the read ${relativeAge(at)}`;
 }
 
 /** Role tokens a collector writes when it found no HA role: none of them is a role worth a pill. */

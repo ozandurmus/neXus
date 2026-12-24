@@ -27,7 +27,7 @@ import { formatCount, joinDot } from "../../ui-kit/format";
 import { plural } from "../../ui-kit/plural";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { RoleChip } from "../../ui-kit/States";
-import { FilterBar, ListSettingsMenu, contentVersionText, downloadText, isDeviceLive, knownHaRole, orderMembers, toCsv, vsListOf } from "./DeviceShared";
+import { ASA_ONE_SIDED_NOTE, asaRoleAge, isOneSidedAsaClaim, FilterBar, ListSettingsMenu, contentVersionText, downloadText, isDeviceLive, knownHaRole, orderMembers, toCsv, vsListOf } from "./DeviceShared";
 export { isDeviceLive } from "./DeviceShared";
 import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { useListSearch } from "../../ui-kit/listSearch";
@@ -258,7 +258,10 @@ function DeviceRow({
             sx={{ fontSize: 11, lineHeight: "15px", color: m3.onSurfaceVar, flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {metaLine}
           </Typography>
-          {treeRole && <RoleChip role={treeRole} dense />}
+          {treeRole && (device.vendor_hint === "cisco_asa"
+            ? <span title={asaRoleAge(device)}><RoleChip role={treeRole} dense /></span>
+            : <RoleChip role={treeRole} dense />)}
+          {isOneSidedAsaClaim(device) && <span title={ASA_ONE_SIDED_NOTE}><StatusChip tone="neutral" label="HA: peer not confirmed" dense /></span>}
           {!isLive && (
             <StatusChip
               tone={isEnrolled ? "neutral" : enrollmentStateTone(device.enrollment_state)}
