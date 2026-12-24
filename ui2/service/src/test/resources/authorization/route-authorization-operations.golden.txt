@@ -1,4 +1,4 @@
-# route authorization decision table, module operations; kinds=19 routes=245 rows=4655
+# route authorization decision table, module operations
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | GET /api/v2/asa-failover/approvals | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | GET /api/v2/asa-failover/approvals | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
