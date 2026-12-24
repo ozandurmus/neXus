@@ -14,6 +14,11 @@ plus the Mac's runner files into the pod, waits, and reads back the pod's one TE
 lines (".") while it waits, then exactly one line: RESULT {json}. The Job and the temp directory are deleted on every
 path out: done, error, deadline, HUP/INT/TERM, or the ssh session closing (a heartbeat write fails).
 
+Waiting and the time limit. While a Job cannot be created yet, every look prints `WAIT <place> <seconds waited>` (place 0:
+outside the order) and the creation prints `STARTED`. The run's deadline is counted from the creation of the Job; the
+wait has its own bound, QUEUE_WAIT_MAX_S, and ends as `queue_timeout`. A lane or harness run that is cut while it still
+waits keeps its place for TICKET_KEEP_S: the next call for the same origin, tree and scope takes it over (waiting_ticket).
+
 Lane test images (ship failure class 41). When the candidate's own dependency files differ from the recorded image (the pod
 answers IMAGE_STALE), the host side keys the candidate's dependency fingerprint (the same file set and text as
 test_runner_pod.sh --fingerprint), looks the key up in ~/.config/nexus/lane-test-images, and otherwise builds one image for
@@ -112,6 +117,13 @@ ROOM_MEMORY_KB = 20 * 1024 * 1024   # a full run peaks near 7 GiB; the rest stay
 ROOM_SPACING_S = 90         # a pod shows in the load only after its source copy and Gradle start
 LANE_GATE_LOCK = Path.home() / ".config" / "nexus" / "test-origin-gate.lock"
 TICKET_STALE_S = 60         # a waiting run renews its ticket on every look; one not renewed this long has no session left
+TICKET_KEEP_S = 600         # an abandoned ticket keeps its place this long for a new call of the same run, then is removed
+# The bound of one call's wait for pods, all its Jobs together (answer `queue_timeout`). The run's own time limit starts
+# only when its Job is created. The Mac session holds the same bound (hosta_test_run.py RunLimit), as does the harness step.
+QUEUE_WAIT_MAX_S = 90 * 60
+# The host's lines while a run goes on, read by the Mac session.
+STARTED = "STARTED"
+WAIT_LINE = re.compile(r"WAIT (\d{1,4}) (\d{1,7})")
 PROC = Path("/proc")
 
 
@@ -516,12 +528,17 @@ def kubectl(*args, data=None, timeout=60):
     return result.stdout
 
 
-def heartbeat():
+def say(line):
+    """One line to the caller while the run goes on; a closed session ends the run."""
     try:
-        sys.stdout.write(".\n")
+        sys.stdout.write(line + "\n")
         sys.stdout.flush()
     except (BrokenPipeError, OSError):
         raise Cancelled()
+
+
+def heartbeat():
+    say(".")
 
 
 def emit(result):
@@ -635,34 +652,104 @@ def room_marker():
     return LANE_GATE_LOCK.with_name("test-room-last-pod")
 
 
+def ticket_key(origin, tree, scope):
+    """What makes two calls the same run for the order of waiting: who asked, the tree and the exact scope."""
+    return hashlib.sha256(json.dumps([origin, tree, scope], sort_keys=True).encode()).hexdigest()
+
+
 class waiting_ticket:
     """The place of one lane or harness Job among those waiting for a pod: a file whose name starts with the time the wait
-    began. Best effort: without the directory a run has no ticket and is not ordered."""
+    began. Best effort: without the directory a run has no ticket and is not ordered.
 
-    def __init__(self, name):
+    A run cut while it waits parks its ticket (moved to test-parked/, a directory of its own: a run of an older checkout,
+    which knows nothing of parking, then never takes a parked ticket for a waiting run); a session that died without doing
+    so leaves one that is no longer renewed. Either kind holds nobody back, is taken over by the next call with the same
+    `key` (take_over) and is removed after TICKET_KEEP_S. The file says the key, the seconds taken over from earlier calls and when this call
+    began to wait; its modification time is the last moment this call was waiting. A file that cannot be read is never
+    taken over: the run then waits as any new one."""
+
+    def __init__(self, name, key=None):
+        self.name, self.key = name, key
+        self.prior_s = 0  # the waiting time taken over from earlier calls of this run
+        self.since = None
         self.path = LANE_GATE_LOCK.with_name("test-waiting") / ("%020d-%s" % (time.time_ns(), name))
+        self.parked = LANE_GATE_LOCK.with_name("test-parked")
+
+    @staticmethod
+    def _listed(directory):
+        try:
+            return list(directory.iterdir())
+        except OSError:
+            return []
 
     def renew(self):
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.touch()
+            now = time.time()
+            if not self.path.exists():
+                self.since = now if self.since is None else self.since
+                self.path.write_text(json.dumps({"key": self.key, "prior_s": self.prior_s, "since": self.since}))
+            os.utime(self.path, (now, now))
         except OSError:
             pass
 
-    def first(self):
-        """True when no run that began to wait earlier still waits. Tickets of ended sessions are removed on the way."""
-        try:
-            older = [other for other in self.path.parent.iterdir() if other.name < self.path.name]
-        except OSError:
-            return True
-        for other in older:
+    def take_over(self):
+        """Take the place of the oldest abandoned ticket of this run that is older than this one. The rename is atomic, so
+        two calls can never both take over one ticket."""
+        if not self.key:
+            return
+        for other in sorted(self._listed(self.parked) + self._listed(self.path.parent), key=lambda entry: entry.name):
+            if other.name >= self.path.name:
+                return
             try:
-                if time.time() - other.stat().st_mtime < TICKET_STALE_S:
-                    return False
-                other.unlink()
+                info, now = other.stat(), time.time()
+                age = now - info.st_mtime
+                if age >= TICKET_KEEP_S or not (other.parent == self.parked or age >= TICKET_STALE_S):
+                    continue
+                data = json.loads(other.read_text())
+                if data["key"] != self.key:
+                    continue
+                waited = max(0, int(data["prior_s"])) + max(0, int(info.st_mtime - data["since"]))
+                mine = self.path.with_name("%s-%s" % (other.name.split("-", 1)[0], self.name))
+                os.rename(other, mine)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # gone, taken by another call, or unreadable
+            self.drop()
+            self.path, self.prior_s, self.since = mine, waited, now
+            try:
+                mine.write_text(json.dumps({"key": self.key, "prior_s": waited, "since": now}))
+                os.utime(mine, (now, now))
+            except OSError:
+                pass
+            return
+
+    def ahead(self):
+        """How many runs that began to wait earlier still wait. Expired tickets are removed on the way."""
+        count = 0
+        for other in self._listed(self.parked) + self._listed(self.path.parent):
+            try:
+                age = time.time() - other.stat().st_mtime
+                if age >= TICKET_KEEP_S:
+                    other.unlink()
+                elif other.parent != self.parked and other.name < self.path.name and age < TICKET_STALE_S:
+                    count += 1
             except OSError:
                 pass  # that run ended between the listing and the look
-        return True
+        return count
+
+    def first(self):
+        """True when no run that began to wait earlier still waits."""
+        return self.ahead() == 0
+
+    def park(self):
+        """The run was cut while it waited: keep its place, holding nobody back."""
+        try:
+            now = time.time()
+            self.parked.mkdir(parents=True, exist_ok=True)
+            os.utime(self.path, (now, now))
+            os.rename(self.path, self.parked / self.path.name)
+        except OSError:
+            pass
 
     def drop(self):
         try:
@@ -724,35 +811,47 @@ class lane_gate:
         return False
 
 
-def create_job(job, deadline, state, short=False):
-    """Create the Job; while the namespace quota refuses it, heartbeat and retry until the deadline. True when created,
-    False when the deadline passed first. Any other refusal raises. A lane or harness Job (origin label not `pretest`)
+def create_job(job, until, state, short=False, key=None):
+    """Create the Job; while the namespace quota refuses it, say where the run stands and retry until `until`. True when
+    created, False when `until` passed first. Any other refusal raises. A lane or harness Job (origin label not `pretest`)
     is also held back while lane_pod_max() such Jobs are unfinished, so the last pods of the quota stay free for the
     ship pretest (class 52); a pretest Job is never held back by that rule. Without a
     pretest it may also use the host's free room (lane_slot_free). Waiting lane and harness Jobs start in the order they
-    began to wait (waiting_ticket)."""
+    began to wait (waiting_ticket); a run cut while waiting, or out of waiting time, keeps its place under `key`."""
     data = json.dumps(job).encode()
     gated = job["metadata"].get("labels", {}).get(ORIGIN_LABEL) != "pretest"
-    ticket = waiting_ticket(job["metadata"]["name"]) if gated else None
+    ticket = waiting_ticket(job["metadata"]["name"], key) if gated else None
+    began, created = time.monotonic(), False
     try:
         while True:
             with lane_gate() if gated else contextlib.nullcontext():
                 if ticket:
                     ticket.renew()
+                    ticket.take_over()
                 if not gated or lane_slot_free(short, ticket.first()):
                     result = subprocess.run(["kubectl", "-n", NAMESPACE, "create", "-f", "-"], input=data,
                                             capture_output=True, timeout=60)
                     if result.returncode == 0:
+                        created = True
+                        say("STARTED")
                         return True
                     if not QUOTA_REFUSED.search(result.stderr or b""):
                         raise RuntimeError("kubectl failed")
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= until:
+                if ticket:
+                    ticket.park()
                 return False
-            heartbeat()
-            wait(deadline, state["poll"])
+            waited = (ticket.prior_s if ticket else 0) + state.get("waited_s", 0) + time.monotonic() - began
+            say("WAIT %d %d" % (ticket.ahead() + 1 if ticket else 0, waited))
+            wait(until, state["poll"])
+    except Cancelled:
+        if ticket and not created:
+            ticket.park()
+        raise
     finally:
         if ticket:
-            ticket.drop()
+            state["taken_over_s"] = state.get("taken_over_s", 0) + ticket.prior_s
+            ticket.drop()  # nothing left to remove after park()
 
 
 def job_conditions(name):
@@ -760,13 +859,26 @@ def job_conditions(name):
     return {c["type"] for c in job.get("status", {}).get("conditions", []) if c.get("status") == "True"}
 
 
-def execute(name, commit, repo, template, files, scope, image, started, deadline, deadline_s, state):
-    """One Job from `image` for the candidate at `commit`, to its answer: the result dict of run()."""
+def execute(name, commit, repo, template, files, scope, image, started, deadline_s, state):
+    """One Job from `image` for the candidate at `commit`, to its answer: the result dict of run(). state["deadline"] is
+    counted here: `deadline_s` after the first Job's creation, moved on by the time a later Job of the same run waited."""
     job = settle_priority(render_job(template, name, image, scope, max(MIN_DEADLINE_S, int(deadline_s) - 30),
                                      state.get("origin", "lane")), template)
     state["job"] = name
-    if not create_job(job, deadline, state, short_run(scope)):
-        return {"status": "TIMEOUT", "reason": "quota_wait"}
+    origin = state.get("origin", "lane")
+    queue_from = time.monotonic()
+    created = create_job(job, queue_from + max(0, QUEUE_WAIT_MAX_S - state.get("waited_s", 0)), state,
+                         short_run(scope), ticket_key(origin, state.get("tree", ""), scope))
+    waited = time.monotonic() - queue_from
+    state["waited_s"] = state.get("waited_s", 0) + waited
+    if not created:
+        return {"status": "TIMEOUT", "reason": "queue_timeout", "queued_s": round(state["waited_s"]),
+                "taken_over_s": state.get("taken_over_s", 0)}
+    if state.get("counting"):
+        state["deadline"] += waited
+    else:
+        state["deadline"], state["counting"] = time.monotonic() + int(deadline_s), True
+    deadline = state["deadline"]
     pod = None
     while True:
         if time.monotonic() >= deadline:
@@ -811,14 +923,16 @@ def execute(name, commit, repo, template, files, scope, image, started, deadline
     if summary["status"] == "PASS" and "Complete" not in conditions:
         return {"status": "ERROR", "reason": "summary_contradicts_job"}
     return {"status": summary["status"], "reason": summary["reason"], "summary": summary,
-            "queued_s": queued_s, "host_s": round(time.monotonic() - started)}
+            "queued_s": queued_s, "host_s": round(time.monotonic() - started),
+            "taken_over_s": state.get("taken_over_s", 0)}
 
 
 def run(name, commit, tree, deadline_s, payload, stdin, state):
     if not RUN.fullmatch(name) or not SHA.fullmatch(commit) or not SHA.fullmatch(tree):
         raise ValueError("arguments")
     started = time.monotonic()
-    deadline = started + int(deadline_s)
+    state["tree"] = tree
+    state["deadline"] = started + int(deadline_s)  # counted anew from the creation of the first Job (execute)
     work = state["work"] = tempfile.mkdtemp(prefix="nexus-test-run-")
     bundle = os.path.join(work, "c.bundle")
     # Drain the whole bundle before any answer: an early exit must never leave the sender writing into a closed pipe.
@@ -857,7 +971,7 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
         key = None  # nothing is guessed about a tree whose dependency files cannot be read: no lane image for it
     cached = lane_cache_get(key, LANE_ROOT) if key else None
     args = (name, commit, repo, data["job"], data["files"], scope)
-    tail = (started, deadline, deadline_s, state)
+    tail = (started, deadline_s, state)
     result = execute(*args, cached or image, *tail)
     if not key:
         return result
@@ -870,7 +984,7 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
         lane_cache_drop(key, LANE_ROOT)  # the registry no longer has it: build once more below
     elif cached or result.get("status") != "IMAGE_STALE":
         return result
-    reference, reason = ensure_lane_image(key, commit, repo, deadline, state)
+    reference, reason = ensure_lane_image(key, commit, repo, state["deadline"], state)
     if not reference:
         lane_log(LANE_ROOT, key, commit, reason)
         return stale_result(reason)

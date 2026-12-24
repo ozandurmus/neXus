@@ -131,7 +131,8 @@ def test_every_slice_is_a_gradle_module_that_depends_on_the_core_only():
 # ---- what a single-unit persistence change selects --------------------------------------------------------------------
 
 TASKS_OF_A_SLICE_CHANGE = {
-    "persistence-policy": ("policy", ["persistence-policy", "service", "worker-policy", "app", "architecture-tests"]),
+    "persistence-policy": ("policy", ["persistence-policy", "service", "worker-policy", "worker-operations", "app",
+                                      "architecture-tests"]),
     "persistence-devices": ("lifecycle", ["persistence-devices", "service", "worker-devices", "app", "architecture-tests"]),
     "persistence-configuration": ("device/configuration", ["persistence-configuration", "service", "worker-configuration",
                                                            "worker-devices", "app", "architecture-tests"]),

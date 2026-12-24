@@ -55,7 +55,8 @@ from a failed assertion.
 | One pod, maximum | 13 CPU burst (runner 8 + database 4), 8 GiB, 10 GiB ephemeral. Six always fit | `20-limit-range.yaml`, `10-resource-quota.yaml` (`limits.cpu` 78) |
 | Runner container | request 1 CPU / 6.75 GiB, limit 8 CPU / 6.75 GiB. The java, integration and vitest phases share it (see "Phases run side by side") | `40-test-run-job.yaml` |
 | PostgreSQL sidecar (integration only) | request 500m / 1 GiB, limit 4 CPU / 1 GiB. Measured 2026-11-25: 681 s at 0.5 core, 321 s at 4 cores (Mac 296 s) | same |
-| Time | `--timeout` 300 to 3600 s, default 2700. The host side stops 60 s earlier and the Job's `activeDeadlineSeconds` 30 s before that | `hosta_test_run.py` |
+| Time | `--timeout` 300 to 3600 s, default 2700, counted from the creation of the Job (2026-12-24). The host side stops 60 s earlier and the Job's `activeDeadlineSeconds` 30 s before that | `hosta_test_run.py` |
+| Waiting for a pod | 90 minutes per call (`QUEUE_WAIT_MAX_S`), then `TIMEOUT queue_timeout`; not part of the time above | `hosta_test_run_remote.py` |
 
 Production always wins. PriorityClass `ui2-test` is -1000, below `ui2-low` (-100), below the default (0) and below every
 production class. Its `preemptionPolicy` is `Never`. Under memory pressure the kubelet evicts a test pod first, and
@@ -120,14 +121,14 @@ is under 6 minutes).
 | Dependency files changed since the image | A lane image for the tree's dependency fingerprint is built on HOST-A (or taken from the cache) and the Job runs again from it; only when that is impossible `IMAGE_STALE` (3) with a `lane_image_*` reason (see "Lane test images") | Job deleted |
 | Image pull error | `ERROR image_pull` (2) | Job deleted |
 | Database sidecar or password init fails | `ERROR database` (2) | Job deleted |
-| Quota full (three runs active) | Heartbeats until the deadline, then `TIMEOUT pod_not_started` (2) | Job deleted |
+| No pod free (quota or lane maximum) | `WAIT` lines, then `TIMEOUT queue_timeout` (2) after 90 minutes | No Job; a lane or harness run keeps its place for 10 minutes |
 | Pod evicted or preempted | `ERROR preempted` (2) | Job deleted |
 | Gradle cannot resolve offline | `ERROR offline_miss` (2), so the image needs a rebuild | Job deleted |
 | Compile error in the candidate | `FAIL compile` (1) | Job deleted |
 | Frontend bundle does not build (`tsc` or `vite`) | `ERROR frontend_build` (2), no phase. Run the scope on the Mac | Job deleted |
 | Missing, duplicate or invalid summary line | `ERROR no_summary` (2) | Job deleted |
 | Integration test skipped (no database carrier) | that phase `FAIL` | Job deleted |
-| Session deadline | `TIMEOUT session_deadline` (2) | The session closes, so the host side deletes the Job. A bounded second ssh call deletes it by name |
+| Session deadline (counted from the Job's creation) | `TIMEOUT session_deadline` (2) | The session closes, so the host side deletes the Job. A bounded second ssh call deletes it by name |
 | SIGHUP/INT/TERM on the Mac | `ERROR interrupted`, exit 128+signal | The same two cleanup paths. The temporary ref is always removed |
 | ssh session lost | The host side's next heartbeat write fails | The host side deletes the Job and its temp directory |
 | Host side killed outright | — | The Job's `activeDeadlineSeconds` and `ttlSecondsAfterFinished: 600` bound it |
@@ -298,8 +299,21 @@ fixed limit.
 **Order of waiting runs (2026-12-24).** A free place went to whichever waiting run looked first, so one check waited about 70
 minutes while later runs passed it. A waiting lane or harness Job now holds a ticket file (`test-waiting/`, named by the time
 the wait began, renewed on every look) and only the oldest live ticket may take a place. A ticket not renewed for 60 s belongs
-to an ended session and is removed. The pretest is outside this order, and so is the extra place of a short run. A run
+to an ended session and holds nobody back. The pretest is outside this order, and so is the extra place of a short run. A run
 started from an older checkout has no ticket and does not follow the order.
+
+**A cut run keeps its place (2026-12-24).** Measured: a lane's shell tool killed a waiting call after 20 minutes and the
+restart waited 23 minutes more at the end of the line. A lane or harness run that is cut while it waits (or ends as
+`queue_timeout`) parks its ticket in `test-parked/` (a run of an older checkout does not see it there). The next call for the same origin, commit tree and scope takes over the place and the
+waiting time (`taken_over_s` in the result line); nobody else can, and the rename is atomic, so only one call gets it. A
+ticket nobody takes over is removed after 10 minutes and never holds a later run back. A ticket file that cannot be read
+is not taken over: the run waits as any new one. While it waits the caller prints on stderr, at once and then at least
+every minute, `[hosta-test] <run> waiting for a test pod: place N in line, M min waited`. The time limit of the run starts
+with its Job, so waiting does not use it up.
+
+**Passed shards (2026-12-24).** The lane harness gives both of its HOST-A tries one `--passed-shards` file. A shard that
+passed is not run again for the same tree and shard scope: its result and run name are taken over, for up to 2 hours.
+A failure is never taken over.
 
 **Quota 3 -> 4.** `pods` 4; `requests.cpu` 8 -> 10667m, `limits.cpu` 39 -> 52, `requests.memory` 24 -> 32 Gi, `limits.memory`
 45 -> 60 Gi, ephemeral 30 -> 40 Gi (all x 4/3). The LimitRange pod maximum is unchanged (13 CPU, 15 GiB, 10 GiB), so four of

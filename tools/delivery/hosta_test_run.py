@@ -20,7 +20,7 @@ NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
                     [--tasks :<module>:test,...] [--integration] [--integration-tests a.b.FooTest,...] [--vitest] [--tsc] [--pytest] [--governance]
                     [--build] [--time-shift tests/a.test.tsx,... [--time-shift-days 30]]
-                    [--timeout 2700] [--origin lane|harness|pretest]
+                    [--timeout 2700] [--origin lane|harness|pretest] [--passed-shards FILE]
 
 Origin (ship failure class 52, 2026-12-10): `--origin` (or NEXUS_TEST_ORIGIN; default `lane`) labels every Job of the run
 `nexus-test/origin=<origin>` so the pods in use can be counted by who asked. `pretest` (the ship pretest, jt_hosta.py) runs
@@ -41,10 +41,17 @@ relative vitest files, comma-separated) with `--time-shift-days N` (default 30) 
 days ahead (NEXUS_TEST_CLOCK_SHIFT_DAYS, the harness's time_shift, ship failure class 1) as phase `time_shift`, whose failed
 names use the vitest phase's `file > test` form so the caller can tell a time bomb from a test that fails today too.
 
-Bounded: --timeout (300..3600 s) ends the session; the host side has its own deadline 60 s earlier and the Job its own
-activeDeadlineSeconds. On HUP/INT/TERM, a timeout or a missing answer the session is closed (the host side deletes its
-Job when its next heartbeat write fails) and one more bounded ssh call deletes the Job by name; the temporary ref is
-always removed. Nothing is ever applied to the cluster beyond the one Job.
+Bounded: --timeout (300..3600 s) counts from the creation of the Job and then ends the session; the host side has its own
+deadline 60 s earlier and the Job its own activeDeadlineSeconds. Waiting for a pod does not use that time: it has its own
+bound (hosta_test_run_remote.QUEUE_WAIT_MAX_S, 90 minutes, `queue_timeout`), and while it waits the caller prints the place
+in line and the minutes waited on stderr, at once and then at least every minute. A lane or harness run cut while it waits
+keeps its place for 10 minutes: the same call again (origin, tree, scope) takes it over (`taken_over_s`). On HUP/INT/TERM,
+a timeout or a missing answer the session is closed (the host side deletes its Job when its next heartbeat write fails) and
+one more bounded ssh call deletes the Job by name; the temporary ref is always removed. Nothing is ever applied to the
+cluster beyond the one Job.
+
+--passed-shards FILE (the lane harness, both tries of one run): a shard that passed is written there, and a later call for
+the same tree and shard scope takes that result over (with its run name) instead of running it again, for up to 2 hours.
 """
 import argparse
 import base64
@@ -75,6 +82,8 @@ EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IM
 SSH_OPTIONS = ["-T", "-o", "BatchMode=yes", *hosta_ssh.HOSTA_SSH_OPTIONS]
 MIN_TIMEOUT_S, MAX_TIMEOUT_S, HOST_MARGIN_S = 300, 3600, 60
 CLEANUP_TIMEOUT_S = 45
+NOTICE_S = 50  # a waiting run prints its place again after this long: never more than a minute apart
+PASSED_MAX_AGE_S = 2 * 3600
 
 
 class Stop(Exception):
@@ -95,6 +104,108 @@ def host_name():
 
 def git(repo, *args, **kwargs):
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=120, **kwargs)
+
+
+def tell(line):
+    """Progress for a person or a log, on stderr: stdout carries the one JSON line and nothing else."""
+    try:
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+class RunLimit:
+    """How long a session may still take, from the host's STARTED and WAIT lines. The run's limit (`timeout_s`) counts from
+    the creation of its Job and stands still while a later Job of the run waits; waiting has its own bound, which the host
+    side ends first (HOST_MARGIN_S). Before the host says anything the limit counts from the start of the call, so a
+    session that hangs while it sends the candidate is bounded as before."""
+
+    def __init__(self, name, timeout_s, now):
+        self.name, self.timeout_s = name, timeout_s
+        self.deadline = now + timeout_s
+        self.since = None  # when the present wait began
+        self.waited = 0.0  # this call's earlier waits
+        self.counting = False
+        self.place, self.host_waited, self.heard, self.printed = 0, 0, now, None
+
+    def host_line(self, line, now):
+        """True when the line was one of the two this class reads."""
+        match = remote.WAIT_LINE.fullmatch(line)
+        if match:
+            if self.since is None:
+                self.since, self.printed = now, None
+            self.place, self.host_waited, self.heard = int(match.group(1)), int(match.group(2)), now
+            return True
+        if line != remote.STARTED:
+            return False
+        waited = 0.0 if self.since is None else now - self.since
+        if self.counting:
+            self.deadline += waited
+        else:
+            self.deadline, self.counting = now + self.timeout_s, True
+        self.waited += waited
+        self.since = None
+        return True
+
+    def left(self, now):
+        if self.since is None:
+            return self.deadline - now
+        return self.since + remote.QUEUE_WAIT_MAX_S - self.waited + HOST_MARGIN_S - now
+
+    def reason(self):
+        return "session_deadline" if self.since is None else "queue_timeout"
+
+    def notice(self, now):
+        """The line to print now, or None: at once when a wait begins, then every NOTICE_S."""
+        if self.since is None or (self.printed is not None and now - self.printed < NOTICE_S):
+            return None
+        self.printed = now
+        place = "place %d in line" % self.place if self.place else "no free pod in the quota"
+        return "[hosta-test] %s waiting for a test pod: %s, %d min waited" % (
+            self.name, place, (self.host_waited + now - self.heard) // 60)
+
+
+class PassedShards:
+    """The shards that passed in an earlier try (--passed-shards FILE). Only a PASS of the same tree and shard scope, at
+    most PASSED_MAX_AGE_S old, is taken over. A file that cannot be read or written only means the shard runs."""
+
+    def __init__(self, path, tree, now=time.time):
+        self.path, self.tree, self.now = Path(path), tree, now
+        self.lock = threading.Lock()
+
+    def _fresh(self):
+        try:
+            records = json.loads(self.path.read_text())
+            return [r for r in records if 0 <= self.now() - r["at"] <= PASSED_MAX_AGE_S]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+
+    def find(self, scope):
+        for record in self._fresh():
+            try:
+                result = record["result"]
+                if record["tree"] != self.tree or record["scope"] != scope or result["status"] != "PASS" \
+                        or not remote.RUN.fullmatch(result["run"]) \
+                        or remote.validate_summary(result["summary"])["status"] != "PASS":
+                    continue
+                return dict(result, taken_over=True)
+            except (KeyError, TypeError, ValueError):
+                continue
+        return None
+
+    def add(self, scope, result):
+        if result.get("status") != "PASS":
+            return
+        with self.lock:
+            records = [r for r in self._fresh() if (r.get("tree"), r.get("scope")) != (self.tree, scope)]
+            records.append({"tree": self.tree, "scope": scope, "at": self.now(), "result": result})
+            try:
+                temporary = self.path.with_name(self.path.name + ".tmp")
+                temporary.write_text(json.dumps(records))
+                temporary.replace(self.path)
+            except OSError:
+                pass
 
 
 def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None, tsc=False, pytest_phase=False,
@@ -160,6 +271,9 @@ def remote_command(name, commit, tree, deadline_s, data):
     return " ".join(shlex.quote(p) for p in ("python3", "-I", "-c", code, name, commit, tree, str(deadline_s), data))
 
 
+TIME_KEYS = ("queued_s", "host_s", "taken_over_s")
+
+
 def parse_result(lines, name, commit, tree):
     """The host's one RESULT line, checked; ERROR when it is missing, duplicated or does not fit this run."""
     results = [line[len("RESULT "):] for line in lines if line.startswith("RESULT ")]
@@ -178,10 +292,10 @@ def parse_result(lines, name, commit, tree):
                 raise ValueError("status contradicts the summary")
         elif status in ("PASS", "FAIL", "IMAGE_STALE"):
             raise ValueError("a test verdict needs its summary")
-        for key in ("queued_s", "host_s"):
+        for key in TIME_KEYS:
             if key in result and (type(result[key]) is not int or result[key] < 0):
                 raise ValueError(key)
-        extra = set(result) - {"status", "reason", "summary", "queued_s", "host_s", "run", "commit", "tree"}
+        extra = set(result) - {"status", "reason", "summary", "run", "commit", "tree", *TIME_KEYS}
         if extra:
             raise ValueError("unknown keys")
         return result
@@ -241,7 +355,7 @@ def session(repo, commit, tree, scope, timeout_s, host, cancel=None, clock=time.
     name = "ui2-test-run-" + uuid.uuid4().hex[:12]
     ref = "refs/test-run/%s-%s" % (name, commit)
     started = clock()
-    deadline = started + timeout_s
+    limit = RunLimit(name, timeout_s, started)
     bundle = ssh = None
     lines, abnormal = [], True
     if git(repo, "update-ref", ref, commit).returncode:
@@ -260,11 +374,16 @@ def session(repo, commit, tree, scope, timeout_s, host, cancel=None, clock=time.
                 lines_queue.put(raw.decode("utf-8", "replace").rstrip("\n"))
             lines_queue.put(None)
         threading.Thread(target=reader, daemon=True).start()
+        tell("[hosta-test] %s: sending the candidate to HOST-A; its time limit of %d s starts with its Job" % (name, timeout_s))
         while True:
-            left = deadline - clock()
+            now = clock()
+            left = limit.left(now)
             if left <= 0:
-                result = {"status": "TIMEOUT", "reason": "session_deadline"}
+                result = {"status": "TIMEOUT", "reason": limit.reason()}
                 break
+            notice = limit.notice(now)
+            if notice:
+                tell(notice)
             if cancel is not None and cancel.is_set():
                 result = {"status": "ERROR", "reason": "interrupted"}
                 break
@@ -277,7 +396,7 @@ def session(repo, commit, tree, scope, timeout_s, host, cancel=None, clock=time.
                 result = parse_result(lines, name, commit, tree)
                 abnormal = result.get("reason") in ("no_host_result", "invalid_host_result")
                 break
-            if line != "." and len(lines) < 100:
+            if not limit.host_line(line, clock()) and line != "." and len(lines) < 100:
                 lines.append(line[:200_000])
     finally:
         with _SignalsHeld():
@@ -346,8 +465,8 @@ def merge_results(results, commit, tree):
     else:
         summary = test_shards.merge_summaries([r["summary"] for r in results])
         merged.update(status=summary["status"], reason=summary["reason"], summary=summary)
-    for key in ("queued_s", "host_s"):
-        values = [r[key] for r in results if type(r.get(key)) is int]
+    for key in TIME_KEYS:
+        values = [r[key] for r in results if type(r.get(key)) is int and not r.get("taken_over")]
         if values:
             merged[key] = max(values)
     return merged
@@ -357,7 +476,7 @@ def _shard_report(result, scope):
     """What the caller may keep per shard: names, scope, status and timings; never more than the summary carries."""
     report = {"run": result.get("run", ""), "scope": scope, "status": result.get("status"),
               "reason": result.get("reason"), "wall_s": result.get("wall_s")}
-    for key in ("queued_s", "host_s"):
+    for key in (*TIME_KEYS, "taken_over"):
         if key in result:
             report[key] = result[key]
     if isinstance(result.get("summary"), dict):
@@ -366,15 +485,19 @@ def _shard_report(result, scope):
     return report
 
 
-def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic, runner=None, origin="lane"):
+def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic, runner=None, origin="lane",
+               passed=None):
     """The shards side by side, one session each; returns (merged result, per-shard reports). A shard that ends without
     a test verdict (ERROR, TIMEOUT, NOT_CONFIGURED, IMAGE_STALE) cancels the others: the run cannot pass any more.
-    HUP/INT/TERM (Stop in the main thread) cancels every shard and waits for their cleanups before it propagates."""
+    HUP/INT/TERM (Stop in the main thread) cancels every shard and waits for their cleanups before it propagates.
+    With `passed` (PassedShards) a shard that passed in an earlier try is not run again."""
     runner = runner or session
     if origin != "lane":
         runner = functools.partial(runner, origin=origin)
     cancel = threading.Event()
-    results = [None] * len(shards)
+    results = [passed.find(scope) if passed else None for scope in shards]
+    for result in filter(None, results):
+        tell("[hosta-test] %s passed before for this tree: its result is taken over" % result["run"])
 
     def work(index, scope):
         try:
@@ -383,7 +506,9 @@ def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic
             results[index] = {"status": "ERROR", "reason": "runner"}
         if results[index].get("status") not in ("PASS", "FAIL"):
             cancel.set()
-    threads = [threading.Thread(target=work, args=(i, s), daemon=True) for i, s in enumerate(shards)]
+        elif passed:
+            passed.add(scope, results[index])
+    threads = [threading.Thread(target=work, args=(i, s), daemon=True) for i, s in enumerate(shards) if results[i] is None]
     for thread in threads:
         thread.start()
     try:
@@ -399,7 +524,8 @@ def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic
     return merge_results(results, commit, tree), [_shard_report(r, s) for r, s in zip(results, shards)]
 
 
-def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monotonic, plan=None, origin="lane"):
+def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monotonic, plan=None, origin="lane",
+        passed_shards=None):
     tree = git(repo, "rev-parse", commit + "^{tree}").stdout.strip()
     if not remote.SHA.fullmatch(tree):
         raise ValueError("tree")
@@ -408,7 +534,8 @@ def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monoton
     if len(plan["shards"]) <= 1:
         result = session(repo, commit, tree, scope, timeout_s, host, clock=clock, origin=origin)
     else:
-        result, reports = run_shards(repo, commit, tree, plan["shards"], timeout_s, host, clock=clock, origin=origin)
+        result, reports = run_shards(repo, commit, tree, plan["shards"], timeout_s, host, clock=clock, origin=origin,
+                                     passed=PassedShards(passed_shards, tree) if passed_shards else None)
         result["shards"] = reports
     result["shard_plan"] = {"java_pods": plan["java_pods"], "vitest_pod": plan["vitest_pod"], "why": plan["why"]}
     result["scope"] = scope
@@ -439,7 +566,10 @@ def main(argv=None):
     parser.add_argument("--time-shift", default="", help="comma-separated ui2/frontend vitest files to run once more with "
                         "the clock shifted (phase time_shift)")
     parser.add_argument("--time-shift-days", type=int, default=30, help="days the time_shift phase moves the clock ahead")
-    parser.add_argument("--timeout", type=int, default=2700, help="whole-run bound in seconds (300..3600)")
+    parser.add_argument("--timeout", type=int, default=2700,
+                        help="bound of the run in seconds (300..3600), counted from the creation of its Job")
+    parser.add_argument("--passed-shards", type=Path, help="file that keeps passed shards: one that passed for the same tree "
+                        "and scope is not run again")
     parser.add_argument("--origin", choices=remote.ORIGINS, default=None,
                         help="who asked: lane (default; NEXUS_TEST_ORIGIN), harness, or pretest (the ship pretest: higher "
                         "PriorityClass, may use every pod of the quota)")
@@ -476,7 +606,7 @@ def main(argv=None):
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
     try:
-        return run(args.repo, commit, scope, args.timeout, host, origin=origin)
+        return run(args.repo, commit, scope, args.timeout, host, origin=origin, passed_shards=args.passed_shards)
     except Stop as stopped:
         print(json.dumps({"status": "ERROR", "reason": "interrupted"}))
         return stopped.code

@@ -49,7 +49,7 @@ shared_suffixes: [build.gradle.kts, gradle.lockfile]
 
 modules:
   policy:
-    gradle_tests: [":persistence-policy:test", ":service:test", ":worker-policy:test", ":app:test", ":cli:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence-policy:test", ":service:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [policy]
     ui_bundle: true
     shared: false

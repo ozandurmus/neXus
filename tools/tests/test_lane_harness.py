@@ -880,6 +880,28 @@ def test_carrier_hosta_runner_error_ends_infra_and_never_runs_on_the_mac(carrier
         assert checks[step_id]["status"] == "held" and "ALERT infra" in checks[step_id]["detail"]
 
 
+def test_carrier_hosta_both_tries_share_one_fresh_passed_shards_file_and_the_bound_allows_for_the_wait(carrier, tmp_path, monkeypatch):
+    repo = carrier["repo"]
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
+    commit(repo)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / lh.PASSED_SHARDS_FILE).write_text("[left by an earlier harness run]")
+    bounds, real_run = [], lh.Context.run
+
+    def run(self, argv, *, step_id, **kwargs):
+        if step_id == "hosta-tests":
+            bounds.append((kwargs["timeout"], (logs / lh.PASSED_SHARDS_FILE).exists()))
+        return real_run(self, argv, step_id=step_id, **kwargs)
+    monkeypatch.setattr(lh.Context, "run", run)
+    code, report, calls = carrier["run"](2, {"status": "TIMEOUT", "reason": "queue_timeout"}, "--jobs", "1",
+                                         "--log-dir", str(logs))
+    files = [argv[argv.index("--passed-shards") + 1] for argv in calls]
+    assert code == 20 and files == [str(logs / lh.PASSED_SHARDS_FILE)] * 2
+    assert bounds == [(2700 + 90 * 60 + 120, False)] * 2
+    assert "queue_timeout" in report["infra_alert"] and "no free test pod" in report["infra_alert"]
+
+
 def test_carrier_hosta_runner_that_cannot_start_ends_infra(carrier, tmp_path):
     repo = carrier["repo"]
     write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")

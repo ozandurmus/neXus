@@ -345,7 +345,11 @@ def test_a_ticket_whose_session_ended_holds_nobody_back(monkeypatch, tmp_path):
     old = time.time() - remote.TICKET_STALE_S - 1
     remote.os.utime(gone.path, (old, old))
     assert remote.create_job(render("harness"), 1000, {"poll": 5}) is True
-    assert gate.waits == 0 and not gone.path.exists()
+    assert gate.waits == 0 and gone.path.exists(), "it holds nobody back and can still be taken over"
+    expired = time.time() - remote.TICKET_KEEP_S - 1
+    remote.os.utime(gone.path, (expired, expired))
+    assert remote.create_job(render("harness"), 1000, {"poll": 5}) is True
+    assert not gone.path.exists()
 
 
 def test_a_short_run_passes_the_order_only_for_its_extra_place(monkeypatch, tmp_path):
@@ -407,3 +411,193 @@ def test_a_pretest_job_keeps_the_ship_class_when_the_cluster_has_it_and_a_lane_j
     asked.clear()
     assert remote.settle_priority(render("lane"), template())["spec"]["template"]["spec"]["priorityClassName"] == "ui2-test"
     assert asked == []
+
+
+# ------------------------------------------------------------------------------------------------ a cut run keeps its place
+
+TREE, OTHER_TREE = "b" * 40, "c" * 40
+
+
+class Clock:
+    """The host's clock and ticket directory, faked: no test here waits."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        self.now = 1_000_000.0
+        monkeypatch.setattr(remote, "LANE_GATE_LOCK", tmp_path / "gate" / "lock")
+        monkeypatch.setattr(remote, "time", types.SimpleNamespace(
+            monotonic=lambda: self.now, time=lambda: self.now, time_ns=lambda: int(self.now * 1e9)))
+
+    def ticket(self, name, key):
+        ticket = remote.waiting_ticket(name, key)
+        ticket.renew()
+        return ticket
+
+    def cut(self, name, key, waited):
+        """A run that waited `waited` seconds and was then cut."""
+        ticket = self.ticket(name, key)
+        self.now += waited
+        ticket.renew()
+        ticket.park()
+        return ticket
+
+
+def key(origin="lane", tree=TREE, scope=SCOPE):
+    return remote.ticket_key(origin, tree, scope)
+
+
+def test_the_same_tree_scope_and_origin_take_over_the_place_and_the_waiting_time(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    cut = clock.cut("first", key(), 1200)
+    clock.now += 30
+    between = clock.ticket("between", key(tree=OTHER_TREE))
+    clock.now += 30
+    again = clock.ticket("again", key())
+    assert again.first() is False
+    again.take_over()
+    assert again.prior_s == 1200 and again.first() is True and between.ahead() == 1
+    assert again.path.name == cut.path.name.replace("first", "again")
+    assert sorted(t.name for t in again.path.parent.iterdir()) == sorted([again.path.name, between.path.name])
+    assert list(again.parked.iterdir()) == []
+    clock.now += 100
+    again.renew()
+    again.park()  # cut a second time: the next call takes over both waits
+    third = clock.ticket("third", key())
+    third.take_over()
+    assert third.prior_s == 1300
+
+
+@pytest.mark.parametrize("other", [key(tree=OTHER_TREE), key(scope=dict(SCOPE, tasks=[":cli:test"])), key("harness")])
+def test_another_tree_scope_or_origin_starts_at_the_end(monkeypatch, tmp_path, other):
+    clock = Clock(monkeypatch, tmp_path)
+    cut = clock.cut("first", key(), 600)
+    later = clock.ticket("later", other)
+    mine = later.path
+    later.take_over()
+    assert later.path == mine and later.prior_s == 0 and (cut.parked / cut.path.name).exists()
+
+
+def test_a_parked_place_expires_after_ten_minutes_and_is_removed(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    clock.cut("first", key(), 60)
+    clock.now += remote.TICKET_KEEP_S - 1
+    in_time = clock.ticket("in-time", key(tree=OTHER_TREE))
+    assert in_time.ahead() == 0 and len(list(in_time.parked.iterdir())) == 1
+    clock.now += 1
+    late = clock.ticket("late", key())
+    late.take_over()
+    assert late.prior_s == 0
+    late.ahead()
+    assert list(late.parked.iterdir()) == []
+    assert remote.TICKET_KEEP_S == 600
+
+
+def test_an_abandoned_ticket_never_holds_back_the_run_behind_it(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    clock.cut("cut", key(), 5)
+    behind = clock.ticket("behind", key(tree=OTHER_TREE))
+    assert behind.first() is True, "a parked ticket holds nobody back, at once"
+    silent = clock.ticket("silent", key(scope=dict(SCOPE, tasks=[":cli:test"])))  # its session dies without a word
+    clock.now += 40
+    last = clock.ticket("last", key())
+    behind.drop()
+    assert last.first() is False
+    clock.now += remote.TICKET_STALE_S - 40
+    last.renew()
+    assert last.first() is True and silent.path.exists()
+    heir = clock.ticket("heir", key(scope=dict(SCOPE, tasks=[":cli:test"])))
+    heir.take_over()
+    assert heir.prior_s == 0 and not silent.path.exists() and heir.path.name.endswith("-heir")
+
+
+def test_two_calls_at_the_same_moment_cannot_both_take_over_one_place(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    clock.cut("cut", key(), 900)
+    one, two = clock.ticket("one", key()), clock.ticket("two", key())
+    real_rename, raced = remote.os.rename, []
+
+    def rename(source, target):
+        if not raced:  # the other call takes the ticket between this call's look and its rename
+            raced.append(True)
+            two.take_over()
+        real_rename(source, target)
+    monkeypatch.setattr(remote.os, "rename", rename)
+    one.take_over()
+    assert (one.prior_s, two.prior_s) == (0, 900)
+    assert one.path.exists() and two.path.exists() and len(list(one.path.parent.iterdir())) == 2
+
+
+@pytest.mark.parametrize("content", ["", "not json", "[]", "{}", "key only", None])
+def test_a_ticket_that_cannot_be_read_is_not_taken_over_and_the_run_waits_as_before(monkeypatch, tmp_path, content):
+    clock = Clock(monkeypatch, tmp_path)
+    cut = clock.cut("first", key(), 60)
+    parked = cut.parked / cut.path.name
+    parked.unlink()
+    if content is None:
+        parked.mkdir()
+    else:
+        parked.write_text(json.dumps({"key": key()}) if content == "key only" else content)
+    remote.os.utime(parked, (clock.now, clock.now))
+    later = clock.ticket("later", key())
+    later.take_over()
+    assert later.prior_s == 0 and later.path.name.endswith("-later") and later.first() is True
+
+
+def test_a_run_cut_while_it_waits_parks_its_ticket_and_the_same_call_takes_it_over(monkeypatch, tmp_path):
+    gate = Gate(monkeypatch, tmp_path, [2])
+    monkeypatch.setattr(remote, "time", types.SimpleNamespace(
+        monotonic=lambda: gate.now, time=lambda: 1e6 + gate.now, time_ns=lambda: int((1e6 + gate.now) * 1e9)))
+    lines, cut = [], [True]
+
+    def say(line):
+        lines.append(line)
+        if cut and len(lines) == 3:
+            raise remote.Cancelled()
+    monkeypatch.setattr(remote, "say", say)
+    with pytest.raises(remote.Cancelled):
+        remote.create_job(render("lane"), 1000, {"poll": 5}, key=key())
+    assert lines[:2] == ["WAIT 1 0", "WAIT 1 5"] and gate.created == []
+    ticket, = (tmp_path / "gate" / "test-parked").iterdir()
+    assert list((tmp_path / "gate" / "test-waiting").iterdir()) == []
+    cut.clear()
+    gate.counts, state = [0], {"poll": 5}
+    assert remote.create_job(render("lane"), 1000, state, key=key()) is True
+    assert state["taken_over_s"] == 10 and lines[-1] == remote.STARTED and gate.created == ["lane"]
+    assert list(ticket.parent.iterdir()) == [] and list((tmp_path / "gate" / "test-waiting").iterdir()) == []
+
+
+def waiting_execute(monkeypatch, state, waits):
+    """remote.execute() up to the pod's first look, with each Job's creation waiting the next number of seconds."""
+    def create(job, until, state_, short=False, key=None):
+        seconds = waits.pop(0)
+        remote.time.sleep(seconds)
+        return True
+    monkeypatch.setattr(remote, "create_job", create)
+    monkeypatch.setattr(remote, "pod_state", lambda name: (None, "image_pull"))
+    return lambda: remote.execute(RUN_NAME, "a" * 40, "/nowhere", template(), {}, SCOPE, IMAGE, 0, 2640, state)
+
+
+def test_a_wait_longer_than_the_time_limit_leaves_the_whole_limit_once_the_job_starts(monkeypatch, tmp_path):
+    clock = Clock(monkeypatch, tmp_path)
+    remote.time.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
+    state = {"poll": 5, "deadline": clock.now + 2640}
+    execute = waiting_execute(monkeypatch, state, [5000, 300])
+    assert execute()["reason"] == "image_pull"
+    assert state["deadline"] == clock.now + 2640
+    first = state["deadline"]
+    clock.now += 100  # the run goes on: a lane image is built, then a second Job waits
+    execute()
+    assert state["deadline"] == first + 300 and state["waited_s"] == 5300
+
+
+def test_the_wait_has_its_own_bound_and_its_own_reason(monkeypatch, tmp_path):
+    gate = Gate(monkeypatch, tmp_path, [2])
+    monkeypatch.setattr(remote, "QUEUE_WAIT_MAX_S", 20)
+    state = {"poll": 5, "tree": TREE, "deadline": 100.0}
+    result = remote.execute(RUN_NAME, "a" * 40, "/nowhere", template(), {}, SCOPE, IMAGE, 0.0, 2640, state)
+    assert result == {"status": "TIMEOUT", "reason": "queue_timeout", "queued_s": 20, "taken_over_s": 0}
+    assert gate.created == [] and state["deadline"] == 100.0
+    assert len(list((tmp_path / "gate" / "test-parked").iterdir())) == 1, "the second try keeps the place"
+
+
+def test_the_bound_of_the_wait_is_ninety_minutes():
+    assert remote.QUEUE_WAIT_MAX_S == 90 * 60

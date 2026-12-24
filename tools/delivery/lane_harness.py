@@ -1355,7 +1355,8 @@ def step_integration(ctx: Context, step: dict) -> Out:
         return on_carrier(ctx, step, "integration", _integration_local)
     if mode == "hosta":
         argv = ctx.expand(step["hosta_cmd"])
-        rc, tail, timed_out = ctx.run(argv, step_id="integration-hosta", timeout=step.get("timeout_s", 3000))
+        rc, tail, timed_out = ctx.run(argv, step_id="integration-hosta",
+                                      timeout=step.get("timeout_s", 3000) + _queue_wait_max_s())
         if rc == 0:
             return Out("pass", "HOST-A integration job passed", extra={"carrier": "hosta"})
         if rc in (2, 3) or timed_out:  # 3: the host cannot run this tree yet (no image, image stale)
@@ -1548,6 +1549,18 @@ IMAGE_STALE_MAIN_NOTE = "IMAGE_STALE on current main: rebuild with hosta_test_ru
 # (hosta_test_run_remote.py). Only when that build is impossible does the run answer IMAGE_STALE with one of these reasons.
 LANE_IMAGE_PREFIX = "lane_image_"
 HEX40 = re.compile(r"[0-9a-f]{40}")
+# Both HOST-A tries of one harness run share this file (hosta_test_run.py --passed-shards): a shard that passed is not run
+# again when another one died.
+PASSED_SHARDS_FILE = "hosta-passed-shards.json"
+
+
+def _queue_wait_max_s() -> int:
+    """How long a hosta_test_run.py call may wait for a pod on top of its own time limit (hosta_test_run_remote.py, the
+    one constant both its sides use). A kill bound around such a call adds it, or it ends a run that only waits."""
+    spec = importlib.util.spec_from_file_location("harness_hosta_remote", Path(__file__).with_name("hosta_test_run_remote.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.QUEUE_WAIT_MAX_S
 
 
 def _hosta_merge_commit(ctx: Context) -> tuple[str, str, bool]:
@@ -1665,6 +1678,8 @@ def _hosta_infra(rc: int, result: dict, timed_out: bool) -> dict | None:
         return {"kind": "death", "detail": "HOST-A phase %s ended in ERROR (%s)" % (", ".join(errored), reason or "-")}
     if reason in HOSTA_DEATH_REASONS and not timed_out:
         return {"kind": "death", "detail": "HOST-A run died (%s)" % ("pod evicted: " + reason if reason in HOSTA_EVICTED else reason)}
+    if reason == "queue_timeout" and not timed_out:
+        return {"kind": "queue", "detail": "HOST-A had no free test pod within the wait bound (queue_timeout)"}
     why = "timed out" if timed_out else "exit %s, %s/%s" % (rc, status or "no answer", reason or "-")
     return {"kind": "unreachable", "detail": "HOST-A unreachable or its runner failed (%s)" % why}
 
@@ -1700,15 +1715,17 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     argv += ["--" + name for name in FLAG_PHASES if plan[name]]
     if plan["time_shift"]:
         argv += ["--time-shift", ",".join(plan["time_shift"]["files"]), "--time-shift-days", str(plan["time_shift"]["days"])]
+    argv += ["--passed-shards", str(ctx.log_dir / PASSED_SHARDS_FILE)]
     ctx.say("[carrier] HOST-A run: %s" % ", ".join(asked))
-    rc, tail, timed_out = ctx.run(argv, step_id="hosta-tests", timeout=timeout + 120)
+    bound = timeout + _queue_wait_max_s() + 120
+    rc, tail, timed_out = ctx.run(argv, step_id="hosta-tests", timeout=bound)
     result = _last_json(read_tail(ctx.log_dir / "hosta-tests.log", 1 << 20)) or {}
     status = result.get("status")
     summary = result.get("summary") if isinstance(result.get("summary"), dict) else None
     run.update({"exit": rc, "status": status, "run": result.get("run", ""), "wall_s": result.get("wall_s"),
                 "host_reason": str(result.get("reason") or "")})
     if timed_out:
-        run["reason"] = "the HOST-A run timed out after %ss" % (timeout + 120)
+        run["reason"] = "the HOST-A run timed out after %ss" % bound
     elif rc not in (0, 1):
         run["reason"] = "HOST-A runner exit %s (%s/%s)" % (rc, status or "no answer", result.get("reason") or "-")
     elif summary is None or not isinstance(summary.get("phases"), list) or HOSTA_EXIT.get(status) != rc:
@@ -1749,6 +1766,8 @@ def hosta_run(ctx: Context) -> dict:
     end as INFRA (exit 20). There is no Mac fallback (PO 2026-12-09)."""
     with ctx.hosta_lock:
         if ctx.hosta is None:
+            ctx.log_dir.mkdir(parents=True, exist_ok=True)
+            (ctx.log_dir / PASSED_SHARDS_FILE).unlink(missing_ok=True)  # nothing of an earlier harness run is taken over
             run = _call_hosta(ctx)
             run["attempts"] = []
             if run.get("infra"):
