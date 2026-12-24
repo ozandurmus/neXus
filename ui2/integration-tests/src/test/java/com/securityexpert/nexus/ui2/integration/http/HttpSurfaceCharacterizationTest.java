@@ -1103,9 +1103,13 @@ class HttpSurfaceCharacterizationTest {
                 .orElseThrow().resp().header("cache-control"));
     }
 
-    /** Tomcat itself refuses a malformed request target (400) before any servlet filter runs; that answer cannot carry headers a filter writes. */
+    /**
+     * Tomcat itself refuses a malformed request target (400), and since 11.0.30 an over-long one with 414 (before: 400), before
+     * any servlet filter runs; that answer cannot carry headers a filter writes.
+     */
     private static boolean answeredByTomcatBeforeTheFilterChain(Entry entry) {
-        return entry.label().startsWith("odd target") && entry.resp().status() == 400;
+        return entry.label().startsWith("odd target")
+                && (entry.resp().status() == 400 || entry.resp().status() == 414);
     }
 
     @Test

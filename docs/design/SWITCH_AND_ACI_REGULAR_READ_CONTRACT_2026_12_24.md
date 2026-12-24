@@ -259,11 +259,13 @@ kind, so names already handed out stay the same.
 
 ## 7. F5 and NetScaler
 
-Out of this contract: the F5 unit gives no web answer yet and NetScaler has no read yet. Both would reuse the
-confirm-on-pin path (4.2, subject to their own identity evidence), the existing certificate store, the topology-source
-read run, failure and staleness rules (3.3, 3.4), the `TSRC-` kind and the daily schedule. Their literals, parsers,
-tables and `VS-` / `POOL-` kinds are their own work. NetScaler's certificate rule is its own record
-(`PO_DECISION_RECORD_2026_12_23_CITRIX_ADC_CERTIFICATE_PINNING.md`).
+Out of this contract: the F5 unit gives no web answer yet and NetScaler has no regular read. **Correction 2026-12-24:**
+this sentence said NetScaler had no read yet; one unit has since been read once by the measurement run
+(`CITRIX_ADC_COMMAND_GATE_PROPOSAL_2026_12_23.md` section 9), and its regular read contract is drafted in
+`NETSCALER_REGULAR_READ_CONTRACT_2026_12_24.md`. Both would reuse the confirm-on-pin path (4.2, subject to their own
+identity evidence), the existing certificate store, the topology-source read run, failure and staleness rules (3.3, 3.4),
+the `TSRC-` kind and the daily schedule. Their literals, parsers, tables and `VS-` / `POOL-` kinds are their own work.
+NetScaler's certificate rule is its own record (`PO_DECISION_RECORD_2026_12_23_CITRIX_ADC_CERTIFICATE_PINNING.md`).
 
 ## 8. Contradictions (reported, not reconciled)
 
