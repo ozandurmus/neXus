@@ -56,7 +56,8 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 # Always selected: it scans every module's classes and the repository layout.
 ALWAYS = ("architecture-tests",)
-# Never run by the pre-ship suite (it needs a database; the ship's integration step covers it).
+# Never run by the pre-ship suite: it needs a database. Nothing else in a default ship waits for it either (GitHub's
+# `integration` check is advisory), so the lane harness runs the classes a diff can break (affected_integration_tests).
 NOT_IN_PRESHIP = ("integration-tests",)
 # ui2/worker is a compatibility aggregate over worker-* and app: a change under it still counts as a changed module, but
 # its own test task is never emitted (it re-runs every worker module on a merged classpath).
@@ -95,6 +96,17 @@ TEST_SCOPE_KINDS = ("bookkeeping", "tools", "architecture", "compile")
 GRADLE_TEST_KINDS = ("architecture", "compile")
 # A changed bookkeeping file that has its own tool check besides the governance tests every pretest runs.
 BOOKKEEPING_TOOL_TESTS = {"docs/repo_inventory.csv": "tools/tests/test_live_tooling_discovery.py"}
+
+
+# The integration classes a diff can break (2026-12-23: a Policy Insights DEFINITION_VERSION change reached main with
+# failing integration tests). More than the maximum is not run: the whole suite is what the lead time cannot take.
+INTEGRATION_TEST_ROOT = "ui2/integration-tests/src/test/java/"
+INTEGRATION_MAX_CLASSES = 12
+MAIN_CLASS_RE = re.compile(r"ui2/[a-z0-9-]+/src/main/java/(.+)\.java")
+TEST_ANNOTATION = re.compile(r"@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b")
+CONSTANT_DECL = re.compile(r"\bstatic\s+final\s+[\w.<>\[\]?, ]+?\s([A-Z][A-Z0-9_]*)\s*=")
+# A string literal (kept) or a comment (dropped): a class named only in a comment is not used by the test.
+COMMENT_OR_STRING = re.compile(r'("(?:\\.|[^"\\\n])*")|//[^\n]*|/\*.*?\*/', re.S)
 
 
 class ModuleMapError(ValueError):
@@ -645,6 +657,105 @@ def gate_list(paths: list[str], repo: Path = REPO, lanes: dict[str, list[str]] |
     verdict["tool_commands"] = [list(command) for command in PRETEST_TOOL_COMMANDS]
     verdict["project_plan_reader"] = any(p.startswith(PROJECT_PLAN_READER_PREFIX) for p in paths if p)
     return verdict
+
+
+def _java_source(path: Path) -> str:
+    return COMMENT_OR_STRING.sub(lambda m: m.group(1) or " ", path.read_text(encoding="utf-8", errors="replace"))
+
+
+def _names(source: str, package: str, fqn: str) -> bool:
+    """Whether Java `source` of `package` uses the class `fqn`: its simple name, and a way to resolve it (same package,
+    an import of it or of its package, or the qualified name)."""
+    owner, _, simple = fqn.rpartition(".")
+    if simple not in source or not re.search(r"\b%s\b" % re.escape(simple), source):
+        return False
+    return (package == owner or re.search(r"\b%s\b" % re.escape(fqn), source) is not None
+            or re.search(r"\bimport\s+%s\.\*\s*;" % re.escape(owner), source) is not None)
+
+
+def changed_constants(repo: Path, base: str, head: str, paths: list[str]) -> dict[str, set[str]] | None:
+    """main source path -> the names of the `static final` constants whose declaration line the diff adds, removes or
+    changes; None when a diff cannot be read."""
+    found: dict[str, set[str]] = {}
+    for path in paths:
+        if not MAIN_CLASS_RE.fullmatch(path):
+            continue
+        result = subprocess.run(["git", "diff", "-U0", "--no-renames", base, head, "--", path], cwd=str(repo),
+                                capture_output=True, text=True, errors="replace", timeout=120)
+        if result.returncode != 0:
+            return None
+        names = {name for line in result.stdout.splitlines()
+                 if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
+                 for name in CONSTANT_DECL.findall(line)}
+        if names:
+            found[path] = names
+    return found
+
+
+def affected_integration_tests(paths: list[str], repo: Path = REPO, constants: dict[str, set[str]] | None = None,
+                               maximum: int = INTEGRATION_MAX_CLASSES) -> dict:
+    """The integration test classes these changed paths can break: {"run": bool, "classes": [qualified names], "why"}.
+    A class is affected when it names a changed main class (or changed integration-test source), when it is itself changed,
+    or when it names a main class that reads a constant whose declaration changed (`constants`, changed_constants).
+    `run` is False when nothing is affected, when the answer cannot be determined (only a test helper names the class) or
+    when more than `maximum` classes are; `why` says which, so a report never reads as if the suite had run."""
+    changed: dict[str, str] = {}                              # qualified name -> path
+    for path in paths:
+        match = MAIN_CLASS_RE.fullmatch(path)
+        if match:
+            name = match.group(1)
+        elif path.startswith(INTEGRATION_TEST_ROOT) and path.endswith(".java"):
+            name = path[len(INTEGRATION_TEST_ROOT):-len(".java")]
+        else:
+            continue
+        if not name.endswith(("package-info", "module-info")):
+            changed[name.replace("/", ".")] = path
+    if not changed:
+        return {"run": False, "classes": [], "why": "no changed Java class that an integration test could name"}
+    tests, helpers = {}, {}
+    root = repo / INTEGRATION_TEST_ROOT
+    for file in sorted(root.rglob("*.java")):
+        fqn = file.relative_to(root).as_posix()[:-len(".java")].replace("/", ".")
+        source = _java_source(file)
+        (tests if TEST_ANNOTATION.search(source) else helpers)[fqn] = source
+    if not tests:
+        return {"run": False, "classes": [], "why": "cannot be determined: no integration test source found"}
+    targets = set(changed)
+    wanted = {(fqn, name) for fqn, path in changed.items() for name in (constants or {}).get(path, ())}
+    if wanted:
+        for file in sorted(repo.glob("ui2/*/src/main/java/**/*.java")):
+            raw = file.read_text(encoding="utf-8", errors="replace")
+            if not any(name in raw for _fqn, name in wanted):
+                continue
+            source = COMMENT_OR_STRING.sub(lambda m: m.group(1) or " ", raw)
+            reader = MAIN_CLASS_RE.fullmatch(file.relative_to(repo).as_posix()).group(1).replace("/", ".")
+            for fqn, name in wanted:
+                simple = fqn.rpartition(".")[2]
+                if (re.search(r"\b%s\.%s\b" % (re.escape(simple), name), source) and _names(source, reader.rpartition(".")[0], fqn)) \
+                        or (re.search(r"\bimport\s+static\s+%s\.(?:%s|\*)\s*;" % (re.escape(fqn), name), source)
+                            and re.search(r"\b%s\b" % name, source)):
+                    targets.add(reader)
+    classes, only_helpers = [], set()
+    for fqn, source in tests.items():
+        package = fqn.rpartition(".")[0]
+        if fqn in changed or any(_names(source, package, target) for target in targets):
+            classes.append(fqn)
+    for target in changed:
+        if not any(target == fqn or _names(source, fqn.rpartition(".")[0], target) for fqn, source in tests.items()) \
+                and any(_names(source, fqn.rpartition(".")[0], target) for fqn, source in helpers.items()):
+            only_helpers.add(target.rpartition(".")[2])
+    unknown = ("; not determined for %s (named only by test helper sources)" % ", ".join(sorted(only_helpers))
+               if only_helpers else "")
+    simple = ", ".join(c.rpartition(".")[2] for c in classes[:maximum]) \
+        + (" (+%d more)" % (len(classes) - maximum) if len(classes) > maximum else "")
+    if len(classes) > maximum:
+        return {"run": False, "classes": classes, "why": "%d integration classes name a changed class, more than %d: none "
+                "run (%s)%s" % (len(classes), maximum, simple, unknown)}
+    if not classes:
+        return {"run": False, "classes": [], "why": ("cannot be determined: " + unknown[2:]) if only_helpers else
+                "no integration test class names one of the %d changed class(es)" % len(changed)}
+    return {"run": True, "classes": classes, "why": "%d integration class(es) name a changed class: %s%s" % (
+        len(classes), simple, unknown)}
 
 
 def changed_paths(repo: Path, base: str, branch: str) -> list[str] | None:

@@ -57,6 +57,7 @@ import dataclasses
 import fcntl
 import glob
 import hashlib
+import importlib.util
 import io
 import json
 import math
@@ -305,6 +306,7 @@ class Context:
     changed: list = dataclasses.field(default_factory=list)
     tier: str = "A"
     scope: dict | None = None
+    affected: dict | None = None
     frontend_built: bool = False
     derived_commits: list = dataclasses.field(default_factory=list)
     notes: list = dataclasses.field(default_factory=list)
@@ -407,6 +409,7 @@ class Context:
         names = self.git("diff", "--name-only", "--no-renames", "-z", self.merge_base, "HEAD", check=True).stdout
         self.changed = sorted(p for p in names.split("\0") if p)
         self.scope = None
+        self.affected = None
 
     def any_changed(self, when: str, when_not: str | None = None) -> bool:
         pattern, excluded = re.compile(when), re.compile(when_not) if when_not else None
@@ -1529,7 +1532,7 @@ def step_accept(ctx: Context, step: dict) -> Out:
 # phase; the accept commands of the lane meta are routed by accept_route.
 CARRIED = {"java_scoped": "java", "project_plan_reader": "java", "integration": "integration",
            "migration_integration": "integration", "frontend_vitest": "vitest", "frontend_tsc": "tsc",
-           "frontend_build": "build", "time_shift": "time_shift"}
+           "frontend_build": "build", "time_shift": "time_shift", "integration_affected": "integration"}
 CMD_PHASES = ("pytest", "governance")
 # Phases that need only the flag, no scope logic of their own (tsc and build also need the frontend to be in scope).
 FLAG_PHASES = ("build", "tsc", "pytest", "governance")
@@ -1618,13 +1621,18 @@ def hosta_plan(ctx: Context) -> dict:
         elif extra_tasks:
             java, tasks = "scoped", extra_tasks
     integration = (wanted("integration") or "integration" in accept["phases"]) and ctx.args.integration == "hosta"
+    # Only the affected classes when nothing else asks for the integration phase (a whole-suite asker covers them).
+    narrowed = []
+    if integration and "integration" not in accept["phases"] \
+            and all(s.get("builtin") == "integration_affected" for s in wanted_steps("integration")):
+        narrowed = list(affected_integration(ctx)["classes"])
     front = _frontend(ctx) is not None and _frontend_needed(ctx)
     shift = None
     if wanted("time_shift") and _frontend(ctx) is not None:
         files = time_shift_files(ctx)
         if files:
             shift = {"days": int(wanted_steps("time_shift")[0].get("shift_days", 30)), "files": files}
-    return {"java": java, "integration": integration, "tasks": tasks,
+    return {"java": java, "integration": integration, "integration_tests": narrowed, "tasks": tasks,
             "vitest": (wanted("vitest") and front) or "vitest" in accept["phases"],
             "build": (wanted("build") and front) or "build" in accept["phases"],
             "tsc": (wanted("tsc") and front) or "tsc" in accept["phases"],
@@ -1667,6 +1675,7 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
         if "java" not in only:
             plan["java"] = "none"
         plan["integration"] = plan["integration"] and "integration" in only
+        plan["integration_tests"] = plan["integration_tests"] if plan["integration"] else []
         plan["vitest"] = plan["vitest"] and "vitest" in only
         for name in FLAG_PHASES:
             plan[name] = plan[name] and name in only
@@ -1686,6 +1695,7 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     argv += ["--commit", tested_commit, "--base", ctx.base_sha, "--java", plan["java"], "--timeout", str(timeout)]
     argv += ["--tasks", ",".join(plan["tasks"])] if plan["tasks"] else []
     argv += ["--integration"] if plan["integration"] else []
+    argv += ["--integration-tests", ",".join(plan["integration_tests"])] if plan["integration_tests"] else []
     argv += ["--vitest"] if plan["vitest"] else []
     argv += ["--" + name for name in FLAG_PHASES if plan[name]]
     if plan["time_shift"]:
@@ -1922,25 +1932,31 @@ def _migration_local(ctx: Context, step: dict) -> Out:
     integration = next((s for s in ctx.manifest["steps"] if s.get("builtin") == "integration"), None)
     if integration is not None and step_selected(ctx, integration, ctx.args.profile) is None:
         return Out("skipped", "covered: the integration step of this profile runs the whole PostgreSQL 16 suite")
+    return _named_integration_local(ctx, step, step.get("tests") or MIGRATION_TESTS, "migration-tests",
+                                    "migration schema tests")
+
+
+def _named_integration_local(ctx: Context, step: dict, names, log_id: str, label: str) -> Out:
+    """:integration-tests:test --tests <names> against the local embedded PostgreSQL 16 (--carrier mac only)."""
     front = _frontend(ctx)
     if front is not None and not ctx.frontend_built:
         built = _build_frontend(ctx, front, 900)
         if built.status != "pass":
             return built
-    tests = [arg for name in step.get("tests") or MIGRATION_TESTS for arg in ("--tests", name)]
+    tests = [arg for name in names for arg in ("--tests", name)]
     try:
         with EmbeddedPostgres() as database:
             argv = ["./gradlew", *ctx.gradle_flags(), "-PfrontendPrebuilt=true", ":integration-tests:test", *tests]
-            rc, tail, timed_out = ctx.run(argv, step_id="migration-tests", cwd=ctx.worktree / "ui2",
+            rc, tail, timed_out = ctx.run(argv, step_id=log_id, cwd=ctx.worktree / "ui2",
                                           env={"UI2_TEST_JDBC_URL": database.jdbc_url}, timeout=step.get("timeout_s", 3000))
     except EmbeddedPostgresError as error:
         return Out("error", "no PostgreSQL 16 carrier: %s" % error)
     total, failures = parse_junit(ctx.worktree / "ui2", "integration-tests/build/test-results/test/*.xml")
-    dead = local_infra(ctx.step_log("migration-tests"), rc, len(failures))
+    dead = local_infra(ctx.step_log(log_id), rc, len(failures))
     if dead:
         return Out("infra", "Gradle died of infrastructure on the Mac (%s)" % dead, tail,
                    {"infra": {"kind": dead, "carrier": "mac", "tests": total}})
-    summary = "%d migration schema tests, %d failure(s), embedded PostgreSQL 16" % (total, len(failures))
+    summary = "%d %s, %d failure(s), embedded PostgreSQL 16" % (total, label, len(failures))
     if rc == 0 and total:
         return Out("pass", summary, extra={"carrier": "embedded", "tests": total})
     listing = "\n".join("FAIL %s.%s | %s" % (c.split(".")[-1], n, m) for _, c, n, m in failures[:30])
@@ -1955,6 +1971,28 @@ def step_migration_integration(ctx: Context, step: dict) -> Out:
     if mode == "hosta" and ctx.args.carrier == "hosta":
         return on_carrier(ctx, step, "integration", _migration_local)
     return _local_with_retry(ctx, step, "integration", _migration_local)
+
+
+# -- the integration classes a lane can break (2026-12-23: DEFINITION_VERSION 1 -> 2 reached main with them failing) ------
+def step_integration_affected(ctx: Context, step: dict) -> Out:
+    if ctx.args.integration == "skip":
+        return Out("skipped", "skipped by --integration skip; this report is not complete", extra={"skipped_by_flag": True})
+    found = affected_integration(ctx)
+
+    def local(context: Context, this: dict) -> Out:
+        return _named_integration_local(context, this, found["classes"], "integration-affected",
+                                        "tests of the affected integration classes")
+
+    if ctx.args.integration == "hosta" and ctx.args.carrier == "hosta":
+        out = on_carrier(ctx, step, "integration", local)
+    else:
+        out = _local_with_retry(ctx, step, "integration", local)
+    if out.status == "pass" and not out.extra.get("tests"):
+        out.status = "fail"
+        out.detail = "no test ran although classes were selected; " + out.detail
+    out.detail = "%s; %s" % (found["why"], out.detail)
+    out.extra = dict(out.extra, classes=found["classes"])
+    return out
 
 
 # -- ship failure classes 1, 8, 11, 17, 18 and the per-lane security scan (G1599) ---------------------------------------
@@ -2259,7 +2297,7 @@ BUILTINS = {
     "java_scoped": step_java, "frontend_tsc": step_frontend_tsc, "frontend_vitest": step_vitest,
     "frontend_build": step_frontend_build_carried, "integration": step_integration, "accept": step_accept,
     "project_plan_reader": step_project_plan_reader,
-    "migration_integration": step_migration_integration,
+    "migration_integration": step_migration_integration, "integration_affected": step_integration_affected,
     "wall_clock_asserts": step_wall_clock_asserts, "test_shape_rules": step_test_shape_rules,
     "security_diff_scan": step_security_diff_scan, "time_shift": step_time_shift, "screen_smoke": step_screen_smoke,
 }
@@ -2349,7 +2387,8 @@ def load_reuse(path: str | None, ctx: Context) -> dict | None:
 # One gate list (G1599, ship failure class 3): the pretest's set -- tooling checks, ProjectPlanReaderTest, the Gradle tasks
 # and frontend tests of pretest_scope.gate_list -- runs in every profile, quick included, so a harness PASS means the
 # pretest set already passed for this tree. Only the production bundle build (Gradle builds it when the service is in
-# scope) and the PostgreSQL integration suite (the ship's own integration step) stay out of quick.
+# scope) and the whole PostgreSQL integration suite stay out of quick. The ship does not run that suite either before the
+# merge, so quick runs the integration classes that name a changed class (step integration_affected).
 QUICK_SKIPPED = ("frontend_build", "integration")
 
 
@@ -2359,14 +2398,54 @@ def step_selected(ctx: Context, step: dict, profile: str) -> str | None:
         if "quick" in step.get("profiles", ()):         # a step written for the quick profile only
             profile = "quick"
         elif step["id"] in QUICK_SKIPPED or step.get("builtin") in QUICK_SKIPPED:
-            return "not in the pretest test set: the quick profile leaves it to the ship"
+            return "not in the pretest test set: the quick profile does not run it"
         else:
             profile = "lane"
     if profile not in step.get("profiles", ["lane"]):
         return "not in profile %s" % profile
     if step.get("when") and not ctx.any_changed(step["when"], step.get("when_not")):
         return "no changed path matches its `when`"
+    if step.get("builtin") == "integration_affected":
+        return _affected_skip(ctx)
     return None
+
+
+def _pretest_scope():
+    """The pretest_scope.py beside this harness (the module map and the affected-integration selection)."""
+    spec = importlib.util.spec_from_file_location("harness_pretest_scope", Path(__file__).with_name("pretest_scope.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def affected_integration(ctx: Context) -> dict:
+    """pretest_scope.affected_integration_tests of this lane's changed paths, computed once per tree."""
+    with ctx.lock:
+        if ctx.affected is None:
+            pretest = _pretest_scope()
+            constants = pretest.changed_constants(ctx.worktree, ctx.merge_base, ctx.head, ctx.changed)
+            if constants is None:
+                ctx.affected = {"run": False, "classes": [], "why": "cannot be determined: the diff could not be read"}
+            else:
+                ctx.affected = pretest.affected_integration_tests(ctx.changed, ctx.worktree, constants)
+        return ctx.affected
+
+
+def _affected_skip(ctx: Context) -> str | None:
+    """Why integration_affected does not run (None: it runs). The reason is the report line, and a note when integration
+    classes could break and were not run."""
+    for step in ctx.manifest["steps"]:
+        if step.get("builtin") in ("integration", "migration_integration") and step_selected(ctx, step, ctx.args.profile) is None:
+            return "covered: the %s step runs the whole PostgreSQL 16 suite" % step["id"]
+    found = affected_integration(ctx)
+    if found["run"]:
+        return None
+    if found["classes"] or "cannot be determined" in found["why"] or "not determined" in found["why"]:
+        note = "warn: integration tests NOT run: %s" % found["why"]
+        with ctx.lock:
+            if note not in ctx.notes:
+                ctx.notes.append(note)
+    return "not run: " + found["why"]
 
 
 def execute_step(ctx: Context, step: dict) -> dict:

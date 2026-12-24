@@ -7,6 +7,7 @@
 #   TEST_JAVA         none | scoped | full     scoped runs TEST_GRADLE_TASKS; full runs every module's test task
 #   TEST_GRADLE_TASKS ":worker:test :architecture-tests:test ..."   (scoped only; each token is :<module>:test)
 #   TEST_INTEGRATION  0 | 1                    :integration-tests:test against the sidecar
+#   TEST_INTEGRATION_TESTS "a.b.FooTest ..."   empty (the whole suite) or the only classes the integration phase runs
 #   TEST_VITEST       0 | 1                    vitest run in ui2/frontend
 #   TEST_TSC          0 | 1                    `tsc --noEmit -p .` in ui2/frontend (the frontend_tsc check; phase `tsc`)
 #   TEST_PYTEST       0 | 1                    the Python tooling regression (checks.yaml live_tooling_regression: every test
@@ -106,6 +107,12 @@ elif [ "${TEST_JAVA:-none}" = full ]; then
   tasks=(test -x :integration-tests:test)
 fi
 
+integration_filter=()
+for name in ${TEST_INTEGRATION_TESTS:-}; do
+  [[ "$name" =~ ^com\.securityexpert\.([A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*$ ]] || { error_line ERROR bad_scope; exit 2; }
+  integration_filter+=(--tests "$name")
+done
+
 # The image must have been seeded from exactly these dependency files; otherwise nothing runs.
 if [ ! -s "$seed" ] || ! fingerprint "$workspace" | cmp -s - "$seed"; then
   error_line IMAGE_STALE dependency_files_changed
@@ -187,7 +194,7 @@ if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   chmod 0700 "$py_tmp"
   chmod g-s "$py_tmp" 2>/dev/null || true
   printf '[safe]\n\tdirectory = *\n' > "$scratch/gitconfig"
-  py_unset=(-u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
+  py_unset=(-u TEST_BUILD -u TEST_TIME_SHIFT_DAYS -u TEST_TIME_SHIFT_FILES -u TEST_PYTEST_TARGETS -u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_INTEGRATION_TESTS -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES -u GRADLE_USER_HOME -u GRADLE_RO_DEP_CACHE -u USER -u LOGNAME -u LNAME -u USERNAME)
   pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
   if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
     at=@
@@ -304,7 +311,7 @@ if [ "${#tasks[@]}" -gt 0 ]; then
 fi
 if [ "${TEST_INTEGRATION:-0}" = 1 ]; then
   run_phase integration "$scratch/integration.log" "$integration_ui2/integration-tests/build/test-results/test" -- \
-    in_dir "$integration_ui2" env GRADLE_USER_HOME="$gradle_home/integration" "${gradle[@]}" :integration-tests:test &
+    in_dir "$integration_ui2" env GRADLE_USER_HOME="$gradle_home/integration" "${gradle[@]}" :integration-tests:test ${integration_filter[@]+"${integration_filter[@]}"} &
 fi
 if [ "${TEST_VITEST:-0}" = 1 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }

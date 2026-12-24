@@ -18,7 +18,7 @@ NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
   3 NOT_CONFIGURED / IMAGE_STALE (the host cannot run this tree yet: run the same scope on the Mac instead)
 
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
-                    [--tasks :<module>:test,...] [--integration] [--vitest] [--tsc] [--pytest] [--governance]
+                    [--tasks :<module>:test,...] [--integration] [--integration-tests a.b.FooTest,...] [--vitest] [--tsc] [--pytest] [--governance]
                     [--build] [--time-shift tests/a.test.tsx,... [--time-shift-days 30]]
                     [--timeout 2700] [--origin lane|harness|pretest]
 
@@ -98,7 +98,7 @@ def git(repo, *args, **kwargs):
 
 
 def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None, tsc=False, pytest_phase=False,
-                governance=False, build=False, time_shift=None, pytest_targets=None):
+                governance=False, build=False, time_shift=None, pytest_targets=None, integration_tests=None):
     """The host-side scope object. `java scoped` follows pretest_scope.py and falls back to full exactly as it says;
     its frontend verdict turns vitest on (never off). `tasks` (the lane harness's module_tests check) names the Gradle
     test tasks outright: pretest_scope.py is not asked and the scope check below still refuses anything but
@@ -110,6 +110,9 @@ def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None
               if on}
     if pytest_targets:
         extras["pytest_targets"] = list(pytest_targets)
+    if integration_tests:
+        integration = True
+        extras[remote.INTEGRATION_TESTS_KEY] = list(integration_tests)
     if time_shift:
         extras[remote.TIME_SHIFT_KEY] = time_shift
     if tasks:
@@ -425,6 +428,8 @@ def main(argv=None):
     parser.add_argument("--tasks", default="", help="comma-separated Gradle test tasks (:<module>:test) for a scoped run, "
                         "instead of the pretest_scope.py ones")
     parser.add_argument("--integration", action="store_true", help="run :integration-tests:test (PostgreSQL 16)")
+    parser.add_argument("--integration-tests", default="", help="comma-separated qualified integration test classes: run "
+                        "only these in the integration phase (implies --integration)")
     parser.add_argument("--vitest", action="store_true", help="run vitest even when the scope has no frontend change")
     parser.add_argument("--tsc", action="store_true", help="run the frontend type check (tsc --noEmit -p .)")
     parser.add_argument("--pytest", action="store_true", help="run the Python tooling regression (live_tooling_regression)")
@@ -454,7 +459,8 @@ def main(argv=None):
                                tasks=[t for t in args.tasks.split(",") if t], tsc=args.tsc, pytest_phase=args.pytest,
                                governance=args.governance, build=args.build,
                                time_shift=time_shift_of(args.time_shift, args.time_shift_days),
-                               pytest_targets=[x for x in args.pytest_targets.split(",") if x])
+                               pytest_targets=[x for x in args.pytest_targets.split(",") if x],
+                               integration_tests=[x for x in args.integration_tests.split(",") if x])
     except ValueError:
         return fail("empty_scope")
     try:

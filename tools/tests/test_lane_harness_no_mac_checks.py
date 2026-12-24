@@ -31,7 +31,7 @@ STATIC_BUILTINS = {"agent_outcome", "preconditions", "main_conflict", "guarded_p
                    "whitespace", "secret_scan", "forbidden_tokens", "migration_rule", "test_integrity", "wall_clock_asserts",
                    "test_shape_rules", "queue_overlap", "security_diff_scan", "screen_smoke", "accept"}
 TEST_BUILTINS = {"java_scoped", "project_plan_reader", "frontend_build", "frontend_tsc", "frontend_vitest", "time_shift",
-                 "integration", "migration_integration"}
+                 "integration", "migration_integration", "integration_affected"}
 
 
 # ---------------------------------------------------------------------------------------------------------------------

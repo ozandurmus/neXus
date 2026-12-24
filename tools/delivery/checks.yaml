@@ -11,7 +11,7 @@
 #   cmd         argv list, run in the worktree (`{python}` is this interpreter, `{base}` the base ref)
 #   profiles    which `--profile` runs it: lane (default, everything) and/or pretest (tests only, what jt.sh ran).
 #               `quick` runs every lane step except QUICK_SKIPPED in lane_harness.py (the bundle build and the
-#               integration suite): one gate list (G1599) -- the test steps are selected by pretest_scope.gate_list,
+#               whole integration suite; `integration_affected` runs the classes a diff can break): one gate list (G1599) -- the test steps are selected by pretest_scope.gate_list,
 #               the function the ship pretest uses, so a quick PASS already covers the pretest's test set.
 #   when        regex over the changed paths; the step runs only when one path matches
 #   when_not    paths matching this regex are ignored for `when`
@@ -279,6 +279,16 @@ steps:
     # PO 2026-11-25: the ui2-test namespace (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md) carries the integration
     # suite off the Mac; exit 0 PASS, 1 FAIL, 2 ERROR, 3 NOT_CONFIGURED/IMAGE_STALE.
     hosta_cmd: ["python3", "tools/delivery/hosta_test_run.py", "--repo", ".", "--java", "none", "--integration"]
+  # 7c'. The quick profile's integration step (2026-12-23: a constant change reached main with integration tests that fail on
+  #    it; the ship does not wait for the suite). Only the classes that name a changed class, or a class that reads a changed
+  #    constant (pretest_scope.affected_integration_tests); more than 12 or not determinable: skipped, and the line says so.
+  - id: integration_affected
+    builtin: integration_affected
+    group: java
+    profiles: [quick]
+    tree_bound: true
+    when: '^ui2/[^/]+/src/(main|test)/java/'
+    timeout_s: 3000
   # 7d. Class 23 (G1611): a lane that adds or changes a migration runs the PostgreSQL 16 schema tests
   #    (AuditRedactionPolicyTest, AuditPresentationAllowlistMatchesLiveSchemaTest, MigrationLint, the Flyway apply tests)
   #    in every profile, quick included. After `integration`: when that step runs in the profile it already covers them.

@@ -76,6 +76,10 @@ OPTIONAL_FLAGS = {"tsc": "TEST_TSC", "pytest": "TEST_PYTEST", "governance": "TES
 # lane's changed vitest files once more with the clock N days ahead (the harness's time_shift, ship failure class 1).
 TIME_SHIFT_KEY = "time_shift"
 PYTEST_TARGETS_KEY = "pytest_targets"
+# The integration phase narrowed to named test classes (`--tests` each): the lane harness's integration_affected step.
+INTEGRATION_TESTS_KEY = "integration_tests"
+INTEGRATION_TEST_CLASS = re.compile(r"com\.securityexpert\.(?:[A-Za-z0-9_]+\.)*[A-Z][A-Za-z0-9_]*")
+MAX_INTEGRATION_TESTS = 40
 TIME_SHIFT_ENV = ("TEST_TIME_SHIFT_DAYS", "TEST_TIME_SHIFT_FILES")
 TIME_SHIFT_FILE = re.compile(r"tests/[A-Za-z0-9_./-]{1,200}\.test\.tsx?")
 MAX_TIME_SHIFT_FILES, MAX_TIME_SHIFT_DAYS = 200, 366
@@ -111,8 +115,14 @@ def validate_scope(scope):
     """{java: none|scoped|full, tasks: [...], integration: bool, vitest: bool[, tsc|pytest|governance|build: bool][,
     time_shift: {days, files}]} -> the same, or ValueError."""
     required = {"java", "tasks", "integration", "vitest"}
-    if not isinstance(scope, dict) or not required <= set(scope) <= required | set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY}:
+    optional_keys = set(OPTIONAL_FLAGS) | {TIME_SHIFT_KEY, PYTEST_TARGETS_KEY, INTEGRATION_TESTS_KEY}
+    if not isinstance(scope, dict) or not required <= set(scope) <= required | optional_keys:
         raise ValueError("scope keys")
+    if INTEGRATION_TESTS_KEY in scope:
+        classes = scope[INTEGRATION_TESTS_KEY]
+        if not scope["integration"] or not isinstance(classes, list) or not classes or len(classes) > MAX_INTEGRATION_TESTS \
+                or not all(isinstance(c, str) and INTEGRATION_TEST_CLASS.fullmatch(c) for c in classes):
+            raise ValueError("integration tests")
     if TIME_SHIFT_KEY in scope:
         validate_time_shift(scope[TIME_SHIFT_KEY])
     if PYTEST_TARGETS_KEY in scope:
@@ -248,6 +258,7 @@ def render_job(template, name, image, scope, deadline_s, origin="lane"):
     shift = scope.get(TIME_SHIFT_KEY) or {}
     optional.update(zip(TIME_SHIFT_ENV, (str(shift.get("days", 0)), " ".join(shift.get("files") or []))))
     optional["TEST_PYTEST_TARGETS"] = " ".join(scope.get(PYTEST_TARGETS_KEY) or [])
+    optional["TEST_INTEGRATION_TESTS"] = " ".join(scope.get(INTEGRATION_TESTS_KEY) or [])
     runner["env"] = [e for e in runner["env"] if e["name"] not in optional] + [
         {"name": name_, "value": value} for name_, value in optional.items()]
     if not scope["integration"]:
